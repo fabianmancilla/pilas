@@ -38,7 +38,7 @@ npm run tauri dev           # app en modo desarrollo
 ```
 
 - **Modelos locales:** levanta LM Studio (`lms server start`) y carga **un solo modelo pesado a la vez**, porque la memoria es unificada. Edita `~/.pilas/agent/models.json` para agregar modelos.
-- **Modelos remotos:** `node engine/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --agent-dir ~/.pilas/agent auth login <proveedor>`. También puedes definir la variable de API key del proveedor.
+- **Modelos remotos:** `login.cmd <proveedor>` guarda la key en `~/.pilas/agent/auth.json`, sin mostrarla. **Z.AI GLM Coding Plan** ya está conectado (`login.cmd zai`). Orquestador por defecto: `zai/glm-5.4` (en `~/.pilas/agent/settings.json`). Tu plan **no** incluye los modelos `*-highspeed` (error 429 código 1311).
 - **Claude Code:** usa el `claude` instalado con su propio login. Pilas **no** reutiliza tokens OAuth de Claude en Pi. El modo `plan` es solo lectura; el modo `edit` acepta ediciones. Los comandos de shell que requieren aprobación se niegan, salvo los permitidos en `.claude/settings.json` del proyecto.
 
 Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
