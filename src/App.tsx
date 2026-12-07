@@ -1,0 +1,291 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { rpc, startPi, stopPi, type PiModel } from "./pi/bridge";
+import { initialState, reducer, type Item } from "./pi/store";
+import "./App.css";
+
+const STATUS_LABEL = {
+  stopped: "detenido",
+  starting: "arrancando…",
+  idle: "listo",
+  working: "trabajando",
+} as const;
+
+function fmtTokens(n: number) {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+function fmtMs(ms?: number) {
+  if (ms === undefined) return "";
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function argSummary(args: Record<string, unknown>) {
+  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? "";
+  const s = String(v).replace(/\s+/g, " ").trim();
+  return s.length > 110 ? `${s.slice(0, 109)}…` : s;
+}
+
+function useElapsed(running: boolean) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+}
+
+function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
+  useElapsed(item.status === "running");
+  const elapsed = item.durationMs ?? Date.now() - item.startedAt;
+  return (
+    <div className={`tool tool-${item.status}`}>
+      <div className="tool-head">
+        <span className="dot" />
+        <strong>{item.name}</strong>
+        <span className="muted">{argSummary(item.args)}</span>
+        <span className="tool-time">{fmtMs(elapsed)}</span>
+      </div>
+      {item.output && <pre className="tool-output">{item.output.slice(-2000)}</pre>}
+    </div>
+  );
+}
+
+function ChatItem({ item }: { item: Item }) {
+  switch (item.kind) {
+    case "user":
+      return <div className="msg msg-user">{item.text}</div>;
+    case "assistant":
+      return (
+        <div className="msg msg-assistant">
+          {item.thinking && (
+            <details className="thinking" open={item.streaming && !item.text}>
+              <summary>razonamiento</summary>
+              <pre>{item.thinking}</pre>
+            </details>
+          )}
+          <div className="msg-text">
+            {item.text}
+            {item.streaming && <span className="caret" />}
+          </div>
+          {item.error && <div className="msg-error">⚠ {item.error}</div>}
+          {item.model && <div className="msg-model">{item.model}</div>}
+        </div>
+      );
+    case "tool":
+      return <ToolCard item={item} />;
+    case "notice":
+      return <div className={`notice notice-${item.tone}`}>{item.text}</div>;
+  }
+}
+
+export default function App() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const [models, setModels] = useState<PiModel[]>([]);
+  const [model, setModel] = useState("");
+  const [cwd, setCwd] = useState("");
+  const [input, setInput] = useState("");
+  const [showLog, setShowLog] = useState(false);
+  const streamRef = useRef<HTMLDivElement>(null);
+
+  const running = state.status === "idle" || state.status === "working";
+  const jobs = useMemo(
+    () => state.items.filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool").reverse(),
+    [state.items],
+  );
+  const activeJobs = jobs.filter((j) => j.status === "running").length;
+
+  const refreshModels = useCallback(async () => {
+    const [list, st] = await Promise.all([rpc<{ models: PiModel[] }>({ type: "get_available_models" }), rpc({ type: "get_state" })]);
+    setModels(list.data?.models ?? []);
+    const m = st.data?.model;
+    setModel(m ? `${m.provider}::${m.id}` : "");
+  }, []);
+
+  const start = useCallback(async () => {
+    dispatch({ type: "starting" });
+    try {
+      const info = await startPi((ev) => dispatch({ type: "bridge", ev }), cwd);
+      setCwd(info.cwd);
+      if (info.extensions.length) {
+        dispatch({ type: "notice", text: `Extensiones: ${info.extensions.map((p) => p.split(/[\\/]/).pop()).join(", ")}` });
+      }
+      await refreshModels();
+    } catch (e) {
+      dispatch({ type: "notice", text: String(e), tone: "error" });
+      dispatch({ type: "bridge", ev: { kind: "exited", code: null } });
+    }
+  }, [cwd, refreshModels]);
+
+  // Arranca Pi al abrir la app.
+  const booted = useRef(false);
+  useEffect(() => {
+    if (booted.current) return;
+    booted.current = true;
+    void start();
+  }, [start]);
+
+  // Autoscroll mientras llegan eventos.
+  useEffect(() => {
+    const el = streamRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+  }, [state.items]);
+
+  async function pickModel(value: string) {
+    setModel(value);
+    const [provider, modelId] = value.split("::");
+    const r = await rpc({ type: "set_model", provider, modelId });
+    if (!r.success) dispatch({ type: "notice", text: `No pude cambiar el modelo: ${r.error}`, tone: "error" });
+  }
+
+  async function send(mode: "prompt" | "steer" | "follow_up") {
+    const message = input.trim();
+    if (!message || !running) return;
+    setInput("");
+    const command =
+      mode === "prompt" && state.status === "working"
+        ? { type: "prompt", message, streamingBehavior: "steer" }
+        : { type: mode, message };
+    try {
+      const r = await rpc(command);
+      if (!r.success) dispatch({ type: "notice", text: r.error ?? "Pi rechazó el mensaje", tone: "error" });
+    } catch (e) {
+      dispatch({ type: "notice", text: String(e), tone: "error" });
+    }
+  }
+
+  async function abort() {
+    await rpc({ type: "clear_queue" }).catch(() => undefined);
+    await rpc({ type: "abort" }, 60_000).catch((e) => dispatch({ type: "notice", text: String(e), tone: "error" }));
+  }
+
+  async function newSession() {
+    await rpc({ type: "new_session" });
+    dispatch({ type: "clear" });
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          Pilas<span>π</span>
+        </div>
+        <span className={`status status-${state.status}`}>
+          <span className="dot" />
+          {STATUS_LABEL[state.status]}
+        </span>
+        <select value={model} onChange={(e) => void pickModel(e.target.value)} disabled={!running}>
+          {!model && <option value="">(sin modelo)</option>}
+          {models.map((m) => (
+            <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
+              {m.provider} / {m.name ?? m.id}
+            </option>
+          ))}
+        </select>
+        <input
+          className="cwd"
+          value={cwd}
+          onChange={(e) => setCwd(e.target.value)}
+          placeholder="carpeta de trabajo"
+          title="Carpeta de trabajo (se aplica al reiniciar Pi)"
+        />
+        <div className="spacer" />
+        <span className="usage" title="tokens de entrada / salida / leídos de caché · costo">
+          ↑{fmtTokens(state.usage.input)} ↓{fmtTokens(state.usage.output)} ⟳{fmtTokens(state.usage.cacheRead)} · $
+          {state.usage.cost.toFixed(3)}
+        </span>
+        <button onClick={() => void newSession()} disabled={!running}>
+          Nueva
+        </button>
+        {running ? (
+          <button onClick={() => void stopPi()}>Detener Pi</button>
+        ) : (
+          <button className="primary" onClick={() => void start()} disabled={state.status === "starting"}>
+            Iniciar Pi
+          </button>
+        )}
+      </header>
+
+      <main className="layout">
+        <section className="chat">
+          <div className="stream" ref={streamRef}>
+            {state.items.length === 0 && (
+              <div className="empty">
+                <h2>¡Ponte pilas!</h2>
+                <p>Escribe una tarea. Pilas puede delegar trabajo pesado a Claude Code y verás su avance en vivo a la derecha.</p>
+              </div>
+            )}
+            {state.items.map((it) => (
+              <ChatItem key={it.id} item={it} />
+            ))}
+          </div>
+
+          {(state.queue.steering.length > 0 || state.queue.followUp.length > 0) && (
+            <div className="queue">
+              En cola: {[...state.queue.steering.map((s) => `↪ ${s}`), ...state.queue.followUp.map((s) => `⏭ ${s}`)].join(" · ")}
+            </div>
+          )}
+
+          <div className="composer">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send("prompt");
+                }
+              }}
+              placeholder={
+                state.status === "working"
+                  ? "Corrige el rumbo (Enter) o encola para después (⏭)…"
+                  : "¿Qué hacemos? (Enter envía, Shift+Enter salto de línea)"
+              }
+              disabled={!running}
+              rows={3}
+            />
+            <div className="composer-actions">
+              {state.status === "working" ? (
+                <>
+                  <button onClick={() => void send("steer")} disabled={!input.trim()} title="Se entrega tras la herramienta en curso">
+                    ↪ Corregir
+                  </button>
+                  <button onClick={() => void send("follow_up")} disabled={!input.trim()} title="Se entrega cuando termine">
+                    ⏭ Después
+                  </button>
+                  <button className="danger" onClick={() => void abort()}>
+                    ■ Parar
+                  </button>
+                </>
+              ) : (
+                <button className="primary" onClick={() => void send("prompt")} disabled={!running || !input.trim()}>
+                  Enviar
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <aside className="side">
+          <div className="side-head">
+            <h3>Trabajos</h3>
+            <span className="muted">{activeJobs > 0 ? `${activeJobs} en curso` : "sin trabajos activos"}</span>
+          </div>
+          <div className="jobs">
+            {jobs.length === 0 && <p className="muted small">Aquí aparecen herramientas y subagentes (Claude Code, etc.) con su avance en vivo.</p>}
+            {jobs.map((j) => (
+              <ToolCard key={j.id} item={j} />
+            ))}
+          </div>
+          <button className="log-toggle" onClick={() => setShowLog((v) => !v)}>
+            {showLog ? "Ocultar" : "Ver"} registro del motor ({state.log.length})
+          </button>
+          {showLog && (
+            <pre className="log">
+              {state.log.slice(-150).join("\n")}
+            </pre>
+          )}
+        </aside>
+      </main>
+    </div>
+  );
+}
