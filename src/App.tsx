@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { rpc, startPi, stopPi, type PiModel } from "./pi/bridge";
+import { enabledModelPatterns, filterModels, rpc, startPi, stopPi, type PiModel } from "./pi/bridge";
 import { initialState, reducer, type Item } from "./pi/store";
 import "./App.css";
 
@@ -95,10 +95,20 @@ export default function App() {
   const activeJobs = jobs.filter((j) => j.status === "running").length;
 
   const refreshModels = useCallback(async () => {
-    const [list, st] = await Promise.all([rpc<{ models: PiModel[] }>({ type: "get_available_models" }), rpc({ type: "get_state" })]);
-    setModels(list.data?.models ?? []);
-    const m = st.data?.model;
-    setModel(m ? `${m.provider}::${m.id}` : "");
+    const [list, st, patterns] = await Promise.all([
+      rpc<{ models: PiModel[] }>({ type: "get_available_models" }),
+      rpc({ type: "get_state" }),
+      enabledModelPatterns().catch(() => [] as string[]),
+    ]);
+    const all = list.data?.models ?? [];
+    const current = st.data?.model as PiModel | undefined;
+    const visible = filterModels(all, patterns);
+    // El modelo activo siempre se muestra, aunque quede fuera del filtro.
+    if (current && !visible.some((m) => m.provider === current.provider && m.id === current.id)) {
+      visible.unshift(current);
+    }
+    setModels(visible);
+    setModel(current ? `${current.provider}::${current.id}` : "");
   }, []);
 
   const start = useCallback(async () => {

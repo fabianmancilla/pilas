@@ -39,6 +39,29 @@ export function stopPi(): Promise<void> {
   return invoke("pi_stop");
 }
 
+/** Patrones `enabledModels` de ~/.pilas/agent/settings.json (vacío = todos). */
+export function enabledModelPatterns(): Promise<string[]> {
+  return invoke<string[]>("pi_enabled_models");
+}
+
+/**
+ * Filtra modelos con los patrones de `enabledModels` (formato de `--models` de Pi):
+ * `proveedor/id` o solo `id`, `*` como comodín, sufijo `:nivel` ignorado, sin distinguir mayúsculas.
+ */
+export function filterModels(models: PiModel[], patterns: string[]): PiModel[] {
+  const regexes = patterns
+    .map((p) => p.trim().replace(/:[a-z]+$/i, ""))
+    .filter(Boolean)
+    .map((p) => ({
+      full: p.includes("/") && !p.startsWith("*"),
+      re: new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, "i"),
+    }));
+  if (regexes.length === 0) return models;
+  return models.filter((m) =>
+    regexes.some(({ full, re }) => re.test(`${m.provider}/${m.id}`) || (!full && re.test(m.id))),
+  );
+}
+
 /** Comando RPC de Pi (sin `id`; Rust lo asigna y correlaciona la respuesta). */
 export function rpc<T = any>(command: Record<string, unknown>, timeoutMs?: number): Promise<RpcResponse<T>> {
   return invoke<RpcResponse<T>>("pi_request", { command, timeoutMs: timeoutMs ?? null });

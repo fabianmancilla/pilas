@@ -363,6 +363,26 @@ pub async fn pi_stop(state: State<'_, PiState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Patrones `enabledModels` de `~/.pilas/agent/settings.json` (vacío = mostrar todos).
+/// Pi los usa para el arranque y el ciclo de modelos, pero `get_available_models` no los
+/// aplica; la UI filtra con ellos para no ofrecer modelos fuera del plan.
+#[tauri::command]
+pub fn pi_enabled_models() -> Result<Vec<String>, String> {
+    let path = agent_dir()?.join("settings.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("no pude leer {}: {e}", path.display())),
+    };
+    let json: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("settings.json inválido ({}): {e}", path.display()))?;
+    Ok(json
+        .get("enabledModels")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default())
+}
+
 async fn stop_session(state: &PiState) {
     let mut guard = state.session.lock().await;
     if let Some(session) = guard.as_mut() {
