@@ -363,6 +363,24 @@ pub async fn pi_stop(state: State<'_, PiState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Envía un registro a Pi sin esperar respuesta (p. ej. `extension_ui_response`).
+#[tauri::command]
+pub async fn pi_send(state: State<'_, PiState>, message: Value) -> Result<(), String> {
+    if !message.is_object() {
+        return Err("el mensaje debe ser un objeto JSON".into());
+    }
+    let mut line = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    let mut guard = state.session.lock().await;
+    let session = guard.as_mut().ok_or("Pi no está corriendo")?;
+    session
+        .stdin
+        .write_all(&line)
+        .await
+        .map_err(|e| format!("no pude escribir a Pi: {e}"))?;
+    session.stdin.flush().await.map_err(|e| e.to_string())
+}
+
 /// Patrones `enabledModels` de `~/.pilas/agent/settings.json` (vacío = mostrar todos).
 /// Pi los usa para el arranque y el ciclo de modelos, pero `get_available_models` no los
 /// aplica; la UI filtra con ellos para no ofrecer modelos fuera del plan.

@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { enabledModelPatterns, filterModels, rpc, startPi, stopPi, type PiModel } from "./pi/bridge";
+import {
+  enabledModelPatterns,
+  filterModels,
+  rpc,
+  send as sendToPi,
+  startPi,
+  steerSubagent,
+  stopPi,
+  stopSubagent,
+  type PiModel,
+  type SubagentView,
+} from "./pi/bridge";
 import { initialState, reducer, type Item } from "./pi/store";
 import "./App.css";
 
@@ -78,6 +89,63 @@ function ChatItem({ item }: { item: Item }) {
   }
 }
 
+const SUB_STATUS: Record<string, string> = {
+  queued: "en cola",
+  running: "trabajando",
+  completed: "listo",
+  error: "error",
+  stopped: "detenido",
+  aborted: "abortado",
+};
+
+function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) => void }) {
+  const active = a.status === "running" || a.status === "queued";
+  useElapsed(active);
+  const elapsed = active && a.startedAt ? Date.now() - a.startedAt : a.durationMs;
+  const tone = active ? "running" : a.status === "completed" ? "done" : "error";
+  const label = a.name ?? a.type ?? "agente";
+
+  async function steer() {
+    const msg = window.prompt(`Corregir a «${label}»:`);
+    if (!msg?.trim()) return;
+    const r = await steerSubagent(a.id, msg.trim()).catch((e) => ({ success: false, error: String(e) }));
+    if (!r.success) onError(`No pude corregir a ${label}: ${r.error}`);
+  }
+  async function stop() {
+    const r = await stopSubagent(a.id).catch((e) => ({ success: false, error: String(e) }));
+    if (!r.success) onError(`No pude detener a ${label}: ${r.error}`);
+  }
+
+  return (
+    <div className={`tool tool-${tone} subagent`} style={{ marginLeft: Math.max(0, (a.depth ?? 1) - 1) * 14 }}>
+      <div className="tool-head">
+        <span className="dot" />
+        <strong>{label}</strong>
+        <span className="muted">{a.description}</span>
+        <span className="tool-time">{fmtMs(elapsed)}</span>
+      </div>
+      <div className="sub-meta">
+        <span>{SUB_STATUS[a.status ?? ""] ?? a.status}</span>
+        {a.model && <span>{a.model}</span>}
+        <span>🔧 {a.toolUses ?? 0}</span>
+        {a.tokens?.total ? <span>{fmtTokens(a.tokens.total)} tok</span> : null}
+        {a.costUsd ? <span>${a.costUsd.toFixed(3)}</span> : null}
+        {a.workflowId && <span>workflow</span>}
+      </div>
+      {a.lastSteer && <div className="sub-steer">↪ {a.lastSteer}</div>}
+      {(a.error || a.result) && <pre className="tool-output">{(a.error ?? a.result ?? "").slice(0, 1200)}</pre>}
+      {active && (
+        <div className="sub-actions">
+          <button onClick={() => void steer()}>↪ Corregir</button>
+          <button className="danger" onClick={() => void stop()}>
+            ■ Detener
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [models, setModels] = useState<PiModel[]>([]);
@@ -92,7 +160,32 @@ export default function App() {
     () => state.items.filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool").reverse(),
     [state.items],
   );
-  const activeJobs = jobs.filter((j) => j.status === "running").length;
+  const subagents = state.subagents?.agents ?? [];
+  const activeSubagents = subagents.filter((a) => a.status === "running" || a.status === "queued").length;
+  const activeJobs = jobs.filter((j) => j.status === "running").length + activeSubagents;
+  const totalCost = state.usage.cost + state.usage.toolCost + (state.subagents?.totalCostUsd ?? 0);
+  const notifyError = useCallback((text: string) => dispatch({ type: "notice", text, tone: "error" }), []);
+
+  // Diálogos pedidos por extensiones: se responden siempre, para no dejar a Pi esperando.
+  const dialog = state.dialogs[0];
+  useEffect(() => {
+    if (!dialog) return;
+    const text = [dialog.title, dialog.message].filter(Boolean).join("\n\n");
+    let reply: Record<string, unknown>;
+    if (dialog.method === "confirm") {
+      reply = { confirmed: window.confirm(text) };
+    } else if (dialog.method === "select") {
+      const opts = dialog.options ?? [];
+      const answer = window.prompt(`${text}\n\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\nNúmero:`);
+      const n = Number(answer);
+      reply = answer && opts[n - 1] !== undefined ? { value: opts[n - 1] } : { cancelled: true };
+    } else {
+      const answer = window.prompt(text || dialog.placeholder || "", dialog.prefill ?? "");
+      reply = answer === null ? { cancelled: true } : { value: answer };
+    }
+    void sendToPi({ type: "extension_ui_response", id: dialog.id, ...reply }).catch(notifyError);
+    dispatch({ type: "dialogDone", id: dialog.id });
+  }, [dialog, notifyError]);
 
   const refreshModels = useCallback(async () => {
     const [list, st, patterns] = await Promise.all([
@@ -201,7 +294,7 @@ export default function App() {
         <div className="spacer" />
         <span className="usage" title="tokens de entrada / salida / leídos de caché · costo">
           ↑{fmtTokens(state.usage.input)} ↓{fmtTokens(state.usage.output)} ⟳{fmtTokens(state.usage.cacheRead)} · $
-          {state.usage.cost.toFixed(3)}
+          {totalCost.toFixed(3)}
         </span>
         <button onClick={() => void newSession()} disabled={!running}>
           Nueva
@@ -276,6 +369,21 @@ export default function App() {
         </section>
 
         <aside className="side">
+          {subagents.length > 0 && (
+            <>
+              <div className="side-head">
+                <h3>Subagentes</h3>
+                <span className="muted">
+                  {activeSubagents > 0 ? `${activeSubagents} activos` : `${subagents.length} terminados`}
+                </span>
+              </div>
+              <div className="subagents">
+                {subagents.map((a) => (
+                  <SubagentCard key={a.id} a={a} onError={notifyError} />
+                ))}
+              </div>
+            </>
+          )}
           <div className="side-head">
             <h3>Trabajos</h3>
             <span className="muted">{activeJobs > 0 ? `${activeJobs} en curso` : "sin trabajos activos"}</span>

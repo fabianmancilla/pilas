@@ -46,6 +46,31 @@ child.stdout.on("data", (chunk) => {
     if (msg.type === "message_update" && msg.assistantMessageEvent?.type === "text_delta")
       process.stdout.write(msg.assistantMessageEvent.delta);
     if (msg.type === "agent_settled") settled(msg);
+    if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:subagents" && msg.widgetLines?.[0]) {
+      const snap = JSON.parse(msg.widgetLines[0]);
+      const line = snap.agents
+        .map((a) => `${a.id.slice(0, 8)}:${a.type}:${a.status}:${a.model ?? "?"}:tools=${a.toolUses ?? 0}` +
+          (a.lastSteer ? `:steer="${a.lastSteer}"` : "") +
+          (a.result ? `:result=…${a.result.slice(-80).replace(/\s+/g, " ")}` : ""))
+        .join(" | ");
+      if (line && line !== globalThis.__lastSnap) console.error(`[subagentes] ${line}`);
+      globalThis.__lastSnap = line;
+      // SMOKE_STEER="msg" corrige al primer subagente activo; SMOKE_STOP=1 detiene al segundo.
+      const active = snap.agents.filter((a) => a.status === "running");
+      if (process.env.SMOKE_STEER && active[0] && !globalThis.__steered) {
+        globalThis.__steered = true;
+        req({ type: "prompt", message: `/pilas-steer ${active[0].id} ${process.env.SMOKE_STEER}` })
+          .then((r) => console.error(`[steer] ${JSON.stringify(r.data ?? r.error)}`));
+      }
+      if (process.env.SMOKE_STOP && active[1] && !globalThis.__stopped) {
+        globalThis.__stopped = true;
+        req({ type: "prompt", message: `/pilas-stop ${active[1].id}` }, 20000)
+          .then((r) => console.error(`[stop] ${JSON.stringify(r.data ?? r.error)}`));
+      }
+    }
+    if (msg.type === "extension_ui_request" && msg.method === "notify") {
+      console.error(`[notify:${msg.notifyType ?? "info"}] ${msg.message}`);
+    }
   }
 });
 
@@ -76,6 +101,8 @@ try {
     process.stdout.write("respuesta: ");
     const s = await Promise.race([settledP, new Promise((_, r) => setTimeout(() => r(new Error("timeout run")), 180000))]);
     console.log(`\nagent_settled aborted=${s.aborted}`);
+    // SMOKE_LINGER=ms: sigue escuchando tras el primer agent_settled (subagentes en segundo plano)
+    if (process.env.SMOKE_LINGER) await new Promise((r) => setTimeout(r, Number(process.env.SMOKE_LINGER)));
     const stats = await req({ type: "get_session_stats" });
     console.log("tokens:", JSON.stringify(stats.data.tokens), "contexto:", JSON.stringify(stats.data.contextUsage));
   }

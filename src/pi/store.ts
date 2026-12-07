@@ -1,4 +1,4 @@
-import { textOf, type BridgeEvent, type PiEvent } from "./bridge";
+import { textOf, type BridgeEvent, type PiEvent, type SubagentSnapshot } from "./bridge";
 
 export type Status = "stopped" | "starting" | "idle" | "working";
 
@@ -25,12 +25,26 @@ export type Item =
     }
   | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" };
 
-export type Usage = { input: number; output: number; cacheRead: number; cost: number };
+/** `cost` = modelo principal; `toolCost` = trabajadores con costo propio (p. ej. claude_code). */
+export type Usage = { input: number; output: number; cacheRead: number; cost: number; toolCost: number };
+
+/** Diálogo pedido por una extensión (select/confirm/input/editor); hay que responderlo. */
+export type Dialog = {
+  id: string;
+  method: "select" | "confirm" | "input" | "editor";
+  title?: string;
+  message?: string;
+  options?: string[];
+  placeholder?: string;
+  prefill?: string;
+};
 
 export type State = {
   status: Status;
   items: Item[];
   usage: Usage;
+  subagents: SubagentSnapshot | null;
+  dialogs: Dialog[];
   queue: { steering: string[]; followUp: string[] };
   log: string[];
   pid?: number;
@@ -42,12 +56,15 @@ export type Action =
   | { type: "starting" }
   | { type: "bridge"; ev: BridgeEvent }
   | { type: "notice"; text: string; tone?: "info" | "warn" | "error" }
-  | { type: "clear" };
+  | { type: "clear" }
+  | { type: "dialogDone"; id: string };
 
 export const initialState: State = {
   status: "stopped",
   items: [],
-  usage: { input: 0, output: 0, cacheRead: 0, cost: 0 },
+  usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
+  subagents: null,
+  dialogs: [],
   queue: { steering: [], followUp: [] },
   log: [],
 };
@@ -145,6 +162,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           output: state.usage.output + (u.output ?? 0),
           cacheRead: state.usage.cacheRead + (u.cacheRead ?? 0),
           cost: state.usage.cost + (u.cost?.total ?? 0),
+          toolCost: state.usage.toolCost,
         },
         items: updateAt(state.items, index, (it) =>
           it.kind !== "assistant"
@@ -189,6 +207,10 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "tool_execution_end":
       return {
         ...state,
+        usage: {
+          ...state.usage,
+          toolCost: state.usage.toolCost + (Number(e.result?.details?.costUsd) || 0),
+        },
         items: updateTool(state.items, e.toolCallId, (it) => ({
           ...it,
           status: e.isError ? "error" : "done",
@@ -209,8 +231,52 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "extension_error":
       return notice(state, `Error en extensión ${e.extensionPath}: ${e.error}`, "error");
 
+    case "extension_ui_request":
+      return onExtensionUi(state, e);
+
     default:
       return state;
+  }
+}
+
+function onExtensionUi(state: State, e: PiEvent): State {
+  switch (e.method) {
+    case "setWidget":
+      if (e.widgetKey === "pilas:subagents") {
+        try {
+          return { ...state, subagents: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
+        } catch {
+          return state;
+        }
+      }
+      return state;
+    case "notify":
+      return notice(
+        state,
+        String(e.message ?? ""),
+        e.notifyType === "error" ? "error" : e.notifyType === "warning" ? "warn" : "info",
+      );
+    case "select":
+    case "confirm":
+    case "input":
+    case "editor":
+      return {
+        ...state,
+        dialogs: [
+          ...state.dialogs,
+          {
+            id: e.id,
+            method: e.method,
+            title: e.title,
+            message: e.message,
+            options: e.options,
+            placeholder: e.placeholder,
+            prefill: e.prefill,
+          },
+        ],
+      };
+    default:
+      return state; // setStatus, setTitle, set_editor_text: sin uso por ahora
   }
 }
 
@@ -226,6 +292,8 @@ export function reducer(state: State, action: Action): State {
       return notice(state, action.text, action.tone);
     case "clear":
       return { ...state, items: [], usage: initialState.usage };
+    case "dialogDone":
+      return { ...state, dialogs: state.dialogs.filter((d) => d.id !== action.id) };
     case "bridge": {
       const ev = action.ev;
       switch (ev.kind) {
@@ -242,6 +310,7 @@ export function reducer(state: State, action: Action): State {
             ...notice(state, `Pi terminó (código ${ev.code ?? "?"}).`, ev.code === 0 ? "info" : "warn"),
             status: "stopped",
             pid: undefined,
+            dialogs: [],
             items: state.items
               .map((it): Item =>
                 it.kind === "assistant" && it.streaming

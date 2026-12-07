@@ -19,7 +19,7 @@ node engine/…/pi --mode rpc --agent-dir ~/.pilas/agent -e engine/extensions/*.
 | Ruta | Qué es |
 |---|---|
 | `engine/package.json` | Versión **fijada** de Pi (`@earendil-works/pi-coding-agent` 1.8.0). Actualizar = cambiar la versión y correr `npm run smoke`. |
-| `engine/extensions/` | Extensiones TS de Pilas. Todo `*.ts` aquí se carga automáticamente. Aquí van memoria, subagentes y auto-mejora. |
+| `engine/extensions/` | Extensiones TS de Pilas. Todo `*.ts` aquí se carga automáticamente: `claude-code.ts` (trabajador Claude Code), `subagents.ts` (carga `@tintinweb/pi-subagents` 0.26.3, versión fijada) y `pilas-bridge.ts` (lleva el estado de los subagentes a la UI y registra `/pilas-steer` y `/pilas-stop`). |
 | `engine/scripts/smoke-rpc.mjs` | Prueba del protocolo RPC sin la interfaz. |
 | `src-tauri/src/pi.rs` | Puente Rust ↔ Pi. |
 | `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS del puente + reducer de eventos de Pi. |
@@ -51,10 +51,11 @@ Verificado el 7 dic 2026:
 - Al cerrar la ventana termina el árbol de procesos: funciona.
 
 Pendiente:
-- [ ] Subagentes en paralelo (`@tintinweb/pi-subagents` o una extensión propia).
+- [x] Subagentes en paralelo (`pi-subagents` + `pilas-bridge.ts`). Verificado con el motor: 2 en paralelo, corregir a mitad de la tarea y detener. Ajustes en `~/.pilas/agent/subagents.json` (descripción `compact` y workflows como skill): el prompt base pasa de ~10.4K a ~4.9K tokens. Pruebas: `SMOKE_STEER="..."`, `SMOKE_STOP=1` y `SMOKE_LINGER=ms` en `smoke-rpc.mjs`.
+- [ ] Revisar el panel de subagentes en la UI (hecho, pero sin prueba visual).
 - [ ] Memoria con presupuesto fijo de tokens y recuperación bajo demanda.
 - [ ] Ciclo de auto-mejora: fricción → retrospectiva → lecciones.
 - [ ] Uso de computadora vía cua-driver (MCP).
-- [ ] Sumar el costo de `claude_code` (en `details.costUsd`) al contador de la barra superior.
+- [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [ ] Renderizar Markdown en el chat.
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.

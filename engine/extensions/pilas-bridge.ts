@@ -1,0 +1,197 @@
+/**
+ * Pilas · puente de subagentes hacia la UI.
+ *
+ * pi-subagents publica su ciclo de vida en el bus interno `pi.events` (subagents:*), que no
+ * sale por el protocolo RPC. Esta extensión mantiene una foto de todos los subagentes y la
+ * envía al host con `ctx.ui.setWidget("pilas:subagents", [json])`, que Pi sí transmite en
+ * modo RPC como `extension_ui_request`. Mientras hay agentes vivos refresca cada segundo
+ * (duración, herramientas usadas, tokens) con `subagents:rpc:list`.
+ *
+ * También registra comandos para que la UI controle subagentes sin pasar por el modelo
+ * (los comandos de extensión se ejecutan al instante, incluso durante un turno):
+ *   /pilas-steer <id> <mensaje>   corrige el rumbo de un subagente
+ *   /pilas-stop <id>              lo detiene
+ */
+import { randomUUID } from "node:crypto";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const WIDGET_KEY = "pilas:subagents";
+const LIFECYCLE = [
+  "subagents:created",
+  "subagents:started",
+  "subagents:completed",
+  "subagents:failed",
+  "subagents:steered",
+  "subagents:compacted",
+] as const;
+
+type Usage = { input?: number; output?: number; cacheRead?: number; cost?: { total?: number } };
+
+type AgentView = {
+  id: string;
+  type?: string;
+  name?: string;
+  description?: string;
+  status?: string;
+  depth?: number;
+  model?: string;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+  toolUses?: number;
+  tokens?: { input?: number; output?: number; total?: number };
+  costUsd?: number;
+  result?: string;
+  error?: string;
+  parentAgentId?: string;
+  workflowId?: string;
+  lastSteer?: string;
+  updatedAt: number;
+};
+
+type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
+
+const ACTIVE = new Set(["running", "queued"]);
+const clip = (s: unknown, n: number) => {
+  const t = typeof s === "string" ? s : s == null ? "" : String(s);
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+export default function (pi: ExtensionAPI) {
+  const agents = new Map<string, AgentView>();
+  const workflows = new Map<string, Record<string, unknown>>();
+  const ownCost = new Map<string, number>(); // suma de subagents:usage por agente (sin doble conteo)
+  let ui: UI | undefined;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+  const merge = (data: any) => {
+    if (!data?.id) return;
+    const prev = agents.get(data.id);
+    const next: AgentView = {
+      ...prev,
+      id: data.id,
+      type: data.type ?? prev?.type,
+      name: data.name ?? prev?.name,
+      description: data.description ?? prev?.description,
+      status: data.status ?? prev?.status,
+      depth: data.depth ?? prev?.depth,
+      model: data.model ?? prev?.model,
+      startedAt: data.startedAt ?? prev?.startedAt,
+      completedAt: data.completedAt ?? prev?.completedAt,
+      durationMs: data.durationMs ?? prev?.durationMs,
+      toolUses: data.toolUses ?? prev?.toolUses,
+      tokens: data.tokens ?? prev?.tokens,
+      result: data.result !== undefined ? clip(data.result, 4000) : prev?.result,
+      error: data.error ?? prev?.error,
+      parentAgentId: data.parentAgentId ?? prev?.parentAgentId,
+      workflowId: data.workflowId ?? prev?.workflowId,
+      updatedAt: Date.now(),
+    };
+    next.costUsd = ownCost.get(data.id) ?? prev?.costUsd;
+    agents.set(data.id, next);
+  };
+
+  const flush = () => {
+    flushTimer = undefined;
+    if (!ui) return;
+    const list = [...agents.values()].sort((a, b) => (a.startedAt ?? a.updatedAt) - (b.startedAt ?? b.updatedAt));
+    const totalCost = [...ownCost.values()].reduce((a, b) => a + b, 0);
+    const snapshot = { v: 1, at: Date.now(), totalCostUsd: totalCost, agents: list, workflows: [...workflows.values()] };
+    try {
+      ui.setWidget(WIDGET_KEY, [JSON.stringify(snapshot)]);
+    } catch {
+      /* la UI puede no estar lista todavía */
+    }
+  };
+
+  const schedule = () => {
+    if (!flushTimer) flushTimer = setTimeout(flush, 150);
+    ensurePolling();
+  };
+
+  const rpc = <T>(channel: string, payload: Record<string, unknown> = {}, timeoutMs = 2000) =>
+    new Promise<{ success: boolean; data?: T; error?: string }>((resolve) => {
+      const requestId = randomUUID();
+      const timer = setTimeout(() => {
+        off();
+        resolve({ success: false, error: "sin respuesta de pi-subagents" });
+      }, timeoutMs);
+      const off = pi.events.on(`${channel}:reply:${requestId}`, (reply: any) => {
+        clearTimeout(timer);
+        off();
+        resolve(reply);
+      });
+      pi.events.emit(channel, { requestId, ...payload });
+    });
+
+  const anyActive = () => [...agents.values()].some((a) => ACTIVE.has(a.status ?? ""));
+
+  const ensurePolling = () => {
+    if (pollTimer || !anyActive()) return;
+    pollTimer = setInterval(async () => {
+      const reply = await rpc<{ agents: any[] }>("subagents:rpc:list");
+      if (reply.success) for (const a of reply.data?.agents ?? []) merge(a);
+      flush();
+      if (!anyActive()) {
+        clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+    }, 1000);
+  };
+
+  for (const ev of LIFECYCLE) {
+    pi.events.on(ev, (data: any) => {
+      merge(data);
+      if (ev === "subagents:steered" && data?.id) {
+        const a = agents.get(data.id);
+        if (a) a.lastSteer = clip(data.message, 200);
+      }
+      schedule();
+    });
+  }
+
+  pi.events.on("subagents:usage", (data: any) => {
+    if (!data?.id) return;
+    const u: Usage = data.usage ?? {};
+    ownCost.set(data.id, (ownCost.get(data.id) ?? 0) + (u.cost?.total ?? 0));
+    if (data.model && agents.has(data.id)) agents.get(data.id)!.model = data.model;
+    merge({ id: data.id, type: data.type, description: data.description, depth: data.depth, model: data.model });
+    schedule();
+  });
+
+  for (const ev of ["subagents:workflow_started", "subagents:workflow_settled"]) {
+    pi.events.on(ev, (data: any) => {
+      if (data?.id) workflows.set(data.id, { ...workflows.get(data.id), ...data });
+      schedule();
+    });
+  }
+
+  pi.on("session_start", async (_event, ctx) => {
+    ui = ctx.ui as unknown as UI;
+    agents.clear();
+    workflows.clear();
+    ownCost.clear();
+    flush();
+  });
+
+  pi.registerCommand("pilas-steer", {
+    description: "Pilas: corrige el rumbo de un subagente (/pilas-steer <id> <mensaje>)",
+    handler: async (args, ctx) => {
+      const m = /^\s*(\S+)\s+([\s\S]+)$/.exec(args ?? "");
+      if (!m) return ctx.ui.notify("Uso: /pilas-steer <id> <mensaje>", "warning");
+      const reply = await rpc("subagents:rpc:steer", { agentId: m[1], message: m[2].trim() });
+      if (!reply.success) ctx.ui.notify(`No pude corregir ${m[1]}: ${reply.error}`, "error");
+    },
+  });
+
+  pi.registerCommand("pilas-stop", {
+    description: "Pilas: detiene un subagente (/pilas-stop <id>)",
+    handler: async (args, ctx) => {
+      const id = (args ?? "").trim();
+      if (!id) return ctx.ui.notify("Uso: /pilas-stop <id>", "warning");
+      const reply = await rpc("subagents:rpc:stop", { agentId: id, settleTimeoutMs: 5000 }, 10_000);
+      if (!reply.success) ctx.ui.notify(`No pude detener ${id}: ${reply.error}`, "error");
+    },
+  });
+}

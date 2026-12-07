@@ -153,6 +153,26 @@ select, input, textarea {
 .side-head h3 { margin: 0; font-size: 14px; }
 .jobs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .muted { color: var(--muted); }
+.subagents {
+  max-height: 45%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.sub-steer { margin-top: 4px; font-size: 11px; color: var(--accent); }
+.sub-actions { display: flex; gap: 6px; margin-top: 6px; }
+.sub-actions button { padding: 2px 10px; font-size: 12px; }
 .small { font-size: 12px; }
 .log-toggle { font-size: 12px; }
 .log {

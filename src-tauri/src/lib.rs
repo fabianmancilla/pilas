@@ -9,6 +9,7 @@ pub fn run() {
             pi::pi_start,
             pi::pi_request,
             pi::pi_stop,
+            pi::pi_send,
             pi::pi_enabled_models
         ])
         .run(tauri::generate_context!())

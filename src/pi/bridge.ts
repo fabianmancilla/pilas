@@ -67,6 +67,46 @@ export function rpc<T = any>(command: Record<string, unknown>, timeoutMs?: numbe
   return invoke<RpcResponse<T>>("pi_request", { command, timeoutMs: timeoutMs ?? null });
 }
 
+/** Envía un registro a Pi sin esperar respuesta (respuestas a diálogos de extensiones). */
+export function send(message: Record<string, unknown>): Promise<void> {
+  return invoke("pi_send", { message });
+}
+
+/** Foto de subagentes que publica engine/extensions/pilas-bridge.ts. */
+export type SubagentView = {
+  id: string;
+  type?: string;
+  name?: string;
+  description?: string;
+  status?: string;
+  depth?: number;
+  model?: string;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+  toolUses?: number;
+  tokens?: { input?: number; output?: number; total?: number };
+  costUsd?: number;
+  result?: string;
+  error?: string;
+  parentAgentId?: string;
+  workflowId?: string;
+  lastSteer?: string;
+};
+
+export type SubagentSnapshot = {
+  v: 1;
+  at: number;
+  totalCostUsd: number;
+  agents: SubagentView[];
+  workflows: Array<Record<string, any>>;
+};
+
+/** Controla subagentes vía comandos de pilas-bridge (se ejecutan al instante, incluso en un turno). */
+export const steerSubagent = (id: string, message: string) =>
+  rpc({ type: "prompt", message: `/pilas-steer ${id} ${message}` });
+export const stopSubagent = (id: string) => rpc({ type: "prompt", message: `/pilas-stop ${id}` }, 20_000);
+
 /** Texto plano de un contenido de mensaje/resultado de Pi. */
 export function textOf(content: unknown): string {
   if (typeof content === "string") return content;
