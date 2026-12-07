@@ -1,0 +1,157 @@
+{
+  "key": "embgemma2-q4",
+  "model": "onnx-community/embeddinggemma-2-ONNX",
+  "dtype": "q4",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 768,
+  "loadMs": 123739,
+  "queryMsMedian": 25.7,
+  "queryMsP90": 29.7,
+  "docMsMedian": 32.4,
+  "rssMB": 574,
+  "dense": {
+    "r1": 0.7708333333333334,
+    "r5": 0.9791666666666666,
+    "mrr": 0.856795634920635
+  },
+  "hybrid": {
+    "r1": 0.7083333333333334,
+    "r5": 0.9166666666666666,
+    "mrr": 0.7984375
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "dist-sidecar",
+        "pref-npm",
+        "distract-comfy-desktop"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "pilas-webview-huerfanos"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cuánta memoria tiene la máquina",
+      "gold": [
+        "pc-hardware"
+      ],
+      "got": [
+        "distract-hermes-memoria",
+        "pc-hardware",
+        "mem-capas"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "gm-reserve",
+        "tool-computeruse"
+      ],
+      "rank": 5
+    },
+    {
+      "q": "el parser de mensajes del agente se rompe con ciertos caracteres unicode",
+      "gold": [
+        "pilas-jsonl",
+        "code-rust-lines"
+      ],
+      "got": [
+        "pilas-smoke",
+        "mem-escritura",
+        "pilas-jsonl"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "pc-ssd",
+        "pref-motores",
+        "gm-modelos"
+      ],
+      "rank": 5
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "pilas-jsonl",
+        "pilas-smoke",
+        "pilas-claude"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "gm-modelos",
+        "gm-motor",
+        "distract-comfy-desktop"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo local uso para pruebas rápidas",
+      "gold": [
+        "lmstudio-modelo-barato"
+      ],
+      "got": [
+        "lmstudio-server",
+        "lmstudio-modelo-barato",
+        "distract-genima"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "anthropic-tos",
+        "pref-idioma",
+        "pilas-highspeed"
+      ],
+      "rank": 7
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "distract-zerebro",
+        "distract-comfy-desktop",
+        "tool-npm-scripts"
+      ],
+      "rank": 4
+    }
+  ]
+}

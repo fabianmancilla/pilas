@@ -1,0 +1,253 @@
+{
+  "key": "qwen3-0.6b-q8",
+  "model": "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+  "dtype": "q8",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 1024,
+  "loadMs": 1283,
+  "queryMsMedian": 50.4,
+  "queryMsP90": 62,
+  "docMsMedian": 50.3,
+  "rssMB": 902,
+  "dense": {
+    "r1": 0.6041666666666666,
+    "r5": 0.8333333333333334,
+    "mrr": 0.7182539682539683
+  },
+  "hybrid": {
+    "r1": 0.6875,
+    "r5": 0.9166666666666666,
+    "mrr": 0.7763888888888889
+  },
+  "misses": [
+    {
+      "q": "¿en qué idioma le contesto?",
+      "gold": [
+        "pref-idioma"
+      ],
+      "got": [
+        "emb-harrier",
+        "lmstudio-modelo-barato",
+        "pref-idioma"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "mem-escritura",
+        "dist-sidecar",
+        "pilas-subagentes"
+      ],
+      "rank": 13
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "pc-congelamiento"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cuánta memoria tiene la máquina",
+      "gold": [
+        "pc-hardware"
+      ],
+      "got": [
+        "gm-reserve",
+        "distract-hermes-memoria",
+        "pc-hardware"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "dónde están guardadas las voces para texto a voz",
+      "gold": [
+        "pc-ssd"
+      ],
+      "got": [
+        "mem-escritura",
+        "gm-reserve",
+        "distract-tts"
+      ],
+      "rank": 7
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "anthropic-tos",
+        "tool-computeruse",
+        "pilas-stack"
+      ],
+      "rank": 24
+    },
+    {
+      "q": "cómo evito que queden procesos zombis cuando cierro la ventana",
+      "gold": [
+        "pilas-job"
+      ],
+      "got": [
+        "pilas-webview-huerfanos",
+        "pilas-job",
+        "gm-updates"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "pilas-highspeed",
+        "pilas-filtro",
+        "gm-modelos"
+      ],
+      "rank": 8
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "pilas-smoke",
+        "gm-video",
+        "emb-harrier"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "qué estilo visual usamos en la app de generación de imágenes",
+      "gold": [
+        "gm-diseno"
+      ],
+      "got": [
+        "pilas-filtro",
+        "gm-modelos",
+        "distract-genima"
+      ],
+      "rank": 12
+    },
+    {
+      "q": "con qué se generan los videos ahora",
+      "gold": [
+        "gm-video"
+      ],
+      "got": [
+        "gm-motor",
+        "distract-comfy-desktop",
+        "distract-genima"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "el agente se lanza dos veces al iniciar en modo desarrollo",
+      "gold": [
+        "code-react-strict"
+      ],
+      "got": [
+        "pilas-arranque",
+        "code-react-strict",
+        "pilas-smoke"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo de vectores puede correr en el acelerador neuronal",
+      "gold": [
+        "emb-npu"
+      ],
+      "got": [
+        "pilas-filtro",
+        "emb-npu",
+        "pilas-highspeed"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el modelo de Microsoft da malos resultados en búsquedas",
+      "gold": [
+        "emb-harrier"
+      ],
+      "got": [
+        "pilas-filtro",
+        "distract-genima",
+        "emb-harrier"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "cómo organizo los distintos niveles de memoria",
+      "gold": [
+        "mem-capas"
+      ],
+      "got": [
+        "distract-hermes-memoria",
+        "mem-capas",
+        "mem-escritura"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo local uso para pruebas rápidas",
+      "gold": [
+        "lmstudio-modelo-barato"
+      ],
+      "got": [
+        "pilas-filtro",
+        "lmstudio-modelo-barato",
+        "lmstudio-server"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "connection refused al puerto 11434",
+      "gold": [
+        "ollama-apagado"
+      ],
+      "got": [
+        "code-vite-port",
+        "ollama-apagado",
+        "distract-zerebro"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué falta para empaquetar la app y compartirla",
+      "gold": [
+        "dist-sidecar",
+        "code-tauri-csp"
+      ],
+      "got": [
+        "gm-reserve",
+        "pilas-job",
+        "tool-computeruse"
+      ],
+      "rank": 8
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "tool-npm-scripts",
+        "distract-zerebro",
+        "code-tauri-csp"
+      ],
+      "rank": 4
+    }
+  ]
+}

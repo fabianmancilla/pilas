@@ -1,0 +1,205 @@
+{
+  "key": "harrier-0.6b-q4",
+  "model": "onnx-community/harrier-oss-v1-0.6b-ONNX",
+  "dtype": "q4",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 1024,
+  "loadMs": 2791,
+  "queryMsMedian": 55.5,
+  "queryMsP90": 61.2,
+  "docMsMedian": 56.5,
+  "rssMB": 486,
+  "dense": {
+    "r1": 0.6875,
+    "r5": 0.9166666666666666,
+    "mrr": 0.800719246031746
+  },
+  "hybrid": {
+    "r1": 0.7083333333333334,
+    "r5": 0.8958333333333334,
+    "mrr": 0.7957093253968256
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "pilas-zai",
+        "pref-npm",
+        "tool-npm-scripts"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "gm-video"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "tool-computeruse",
+        "pilas-webview-huerfanos",
+        "gm-reserve"
+      ],
+      "rank": 7
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "lmstudio-modelo-barato",
+        "pilas-zai",
+        "lmstudio-server"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "por qué el prompt del sistema es tan pesado con los agentes hijos",
+      "gold": [
+        "pilas-tokens"
+      ],
+      "got": [
+        "pilas-arranque",
+        "pilas-tokens",
+        "pilas-zai"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "pilas-webview-huerfanos",
+        "gm-golden",
+        "code-tauri-csp"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "pilas-arranque",
+        "gm-golden",
+        "pc-herramientas"
+      ],
+      "rank": 12
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "gm-modelos",
+        "gm-motor",
+        "distract-comfy-desktop"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "por qué ya no usamos LTX",
+      "gold": [
+        "gm-ltx"
+      ],
+      "got": [
+        "distract-vram",
+        "gm-ltx",
+        "pilas-jsonl"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "con qué se generan los videos ahora",
+      "gold": [
+        "gm-video"
+      ],
+      "got": [
+        "distract-vram",
+        "gm-video",
+        "distract-genima"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el agente se lanza dos veces al iniciar en modo desarrollo",
+      "gold": [
+        "code-react-strict"
+      ],
+      "got": [
+        "pilas-arranque",
+        "code-react-strict",
+        "pilas-subagentes"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "¿los agentes hijos pueden guardar recuerdos?",
+      "gold": [
+        "mem-escritura"
+      ],
+      "got": [
+        "distract-hermes-memoria",
+        "mem-capas",
+        "pilas-arranque"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "qué falta para empaquetar la app y compartirla",
+      "gold": [
+        "dist-sidecar",
+        "code-tauri-csp"
+      ],
+      "got": [
+        "gm-reserve",
+        "code-tauri-csp",
+        "pilas-webview-huerfanos"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "pilas-tokens",
+        "gm-updates",
+        "gm-ltx"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "tool-msys",
+        "emb-harrier",
+        "pc-npu-driver"
+      ],
+      "rank": 8
+    }
+  ]
+}

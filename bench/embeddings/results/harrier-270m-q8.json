@@ -1,0 +1,230 @@
+{
+  "key": "harrier-270m-q8",
+  "model": "onnx-community/harrier-oss-v1-270m-ONNX",
+  "dtype": "q8",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 640,
+  "loadMs": 1473,
+  "queryMsMedian": 127.1,
+  "queryMsP90": 131.5,
+  "docMsMedian": 135.5,
+  "rssMB": 468,
+  "dense": {
+    "r1": 0.6458333333333334,
+    "r5": 0.9583333333333334,
+    "mrr": 0.7645833333333331
+  },
+  "hybrid": {
+    "r1": 0.6458333333333334,
+    "r5": 0.9166666666666666,
+    "mrr": 0.7609871031746032
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "tool-bash",
+        "pc-npu-driver",
+        "pref-npm"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "pc-npu-driver"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "tool-computeruse",
+        "gm-reserve",
+        "pilas-job"
+      ],
+      "rank": 5
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "pc-ssd",
+        "gm-modelos",
+        "distract-steer"
+      ],
+      "rank": 17
+    },
+    {
+      "q": "por qué el prompt del sistema es tan pesado con los agentes hijos",
+      "gold": [
+        "pilas-tokens"
+      ],
+      "got": [
+        "pilas-job",
+        "pc-congelamiento",
+        "pilas-arranque"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "gm-reserve",
+        "code-tauri-csp",
+        "gm-golden"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "pc-herramientas",
+        "gm-reserve",
+        "pilas-arranque"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "gm-modelos",
+        "distract-comfy-desktop",
+        "gm-motor"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "con qué se generan los videos ahora",
+      "gold": [
+        "gm-video"
+      ],
+      "got": [
+        "mem-capas",
+        "gm-video",
+        "distract-vram"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "¿actualizo ComfyUI a la última versión?",
+      "gold": [
+        "gm-updates",
+        "gm-golden"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "gm-reserve",
+        "gm-updates"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "el agente se lanza dos veces al iniciar en modo desarrollo",
+      "gold": [
+        "code-react-strict"
+      ],
+      "got": [
+        "pilas-arranque",
+        "code-react-strict",
+        "pilas-webview"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el servidor de desarrollo no arranca porque el puerto está ocupado",
+      "gold": [
+        "code-vite-port"
+      ],
+      "got": [
+        "ollama-apagado",
+        "code-vite-port",
+        "pc-npu-driver"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo de vectores puede correr en el acelerador neuronal",
+      "gold": [
+        "emb-npu"
+      ],
+      "got": [
+        "pc-ssd",
+        "mem-capas",
+        "emb-npu"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "¿los agentes hijos pueden guardar recuerdos?",
+      "gold": [
+        "mem-escritura"
+      ],
+      "got": [
+        "mem-capas",
+        "distract-hermes-memoria",
+        "mem-escritura"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué modelo local uso para pruebas rápidas",
+      "gold": [
+        "lmstudio-modelo-barato"
+      ],
+      "got": [
+        "lmstudio-server",
+        "distract-genima",
+        "lmstudio-modelo-barato"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué falta para empaquetar la app y compartirla",
+      "gold": [
+        "dist-sidecar",
+        "code-tauri-csp"
+      ],
+      "got": [
+        "gm-reserve",
+        "dist-sidecar",
+        "code-tauri-csp"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "mem-capas",
+        "anthropic-tos",
+        "pref-motores"
+      ],
+      "rank": 3
+    }
+  ]
+}

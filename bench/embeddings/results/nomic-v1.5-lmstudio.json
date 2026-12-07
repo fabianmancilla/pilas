@@ -1,0 +1,328 @@
+{
+  "key": "nomic-v1.5-lmstudio",
+  "model": "text-embedding-nomic-embed-text-v1.5",
+  "dtype": "-",
+  "device": "iGPU (LM Studio)",
+  "dims": 768,
+  "loadMs": 90,
+  "queryMsMedian": 12.7,
+  "queryMsP90": 43.2,
+  "docMsMedian": 14.8,
+  "rssMB": null,
+  "dense": {
+    "r1": 0.4791666666666667,
+    "r5": 0.6875,
+    "mrr": 0.5565972222222223
+  },
+  "hybrid": {
+    "r1": 0.5208333333333334,
+    "r5": 0.8125,
+    "mrr": 0.657514880952381
+  },
+  "misses": [
+    {
+      "q": "¿en qué idioma le contesto?",
+      "gold": [
+        "pref-idioma"
+      ],
+      "got": [
+        "mem-capas",
+        "mem-escritura",
+        "distract-tts"
+      ],
+      "rank": 13
+    },
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "anthropic-tos",
+        "mem-capas",
+        "pilas-zai"
+      ],
+      "rank": 8
+    },
+    {
+      "q": "se me trabó la compu al cargar dos modelos grandes, qué hago",
+      "gold": [
+        "pc-congelamiento"
+      ],
+      "got": [
+        "gm-golden",
+        "pc-ssd",
+        "pilas-highspeed"
+      ],
+      "rank": 10
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "gm-video",
+        "pc-tdr"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "cuánta memoria tiene la máquina",
+      "gold": [
+        "pc-hardware"
+      ],
+      "got": [
+        "mem-capas",
+        "distract-hermes-memoria",
+        "gm-golden"
+      ],
+      "rank": 27
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "anthropic-tos",
+        "pilas-claude",
+        "pilas-version-pi"
+      ],
+      "rank": 15
+    },
+    {
+      "q": "no puedo volver a abrir Pilas, algo tiene agarrada la carpeta del navegador embebido",
+      "gold": [
+        "pilas-webview-huerfanos"
+      ],
+      "got": [
+        "dist-sidecar",
+        "tool-computeruse",
+        "gm-diseno"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "el parser de mensajes del agente se rompe con ciertos caracteres unicode",
+      "gold": [
+        "pilas-jsonl",
+        "code-rust-lines"
+      ],
+      "got": [
+        "pilas-zai",
+        "anthropic-tos",
+        "pilas-jsonl"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "cómo evito que queden procesos zombis cuando cierro la ventana",
+      "gold": [
+        "pilas-job"
+      ],
+      "got": [
+        "tool-computeruse",
+        "mem-capas",
+        "gm-golden"
+      ],
+      "rank": 43
+    },
+    {
+      "q": "¿puedo usar mi login de Claude directamente en el harness?",
+      "gold": [
+        "pilas-claude",
+        "anthropic-tos"
+      ],
+      "got": [
+        "pilas-zai",
+        "gm-golden",
+        "pc-ssd"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "por qué tarda en iniciar el motor",
+      "gold": [
+        "pilas-arranque"
+      ],
+      "got": [
+        "gm-video",
+        "gm-reserve",
+        "pref-motores"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "pilas-jsonl",
+        "gm-diseno",
+        "pilas-webview"
+      ],
+      "rank": 19
+    },
+    {
+      "q": "aparecen en el selector modelos que no están en el plan",
+      "gold": [
+        "pilas-filtro",
+        "pilas-highspeed"
+      ],
+      "got": [
+        "pc-ssd",
+        "distract-tts",
+        "gm-diseno"
+      ],
+      "rank": 11
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "gm-golden",
+        "pc-ssd",
+        "gm-reserve"
+      ],
+      "rank": 21
+    },
+    {
+      "q": "por qué ya no usamos LTX",
+      "gold": [
+        "gm-ltx"
+      ],
+      "got": [
+        "distract-vram",
+        "gm-ltx",
+        "pc-ssd"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "con qué se generan los videos ahora",
+      "gold": [
+        "gm-video"
+      ],
+      "got": [
+        "gm-diseno",
+        "distract-genima",
+        "distract-tts"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "los campos del enum serializado salen en snake_case aunque puse camelCase",
+      "gold": [
+        "code-serde"
+      ],
+      "got": [
+        "pref-npm",
+        "mem-escritura",
+        "pilas-zai"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "el agente se lanza dos veces al iniciar en modo desarrollo",
+      "gold": [
+        "code-react-strict"
+      ],
+      "got": [
+        "pilas-zai",
+        "distract-steer",
+        "pilas-webview"
+      ],
+      "rank": 8
+    },
+    {
+      "q": "qué modelo de vectores puede correr en el acelerador neuronal",
+      "gold": [
+        "emb-npu"
+      ],
+      "got": [
+        "gm-modelos",
+        "distract-genima",
+        "pc-congelamiento"
+      ],
+      "rank": 13
+    },
+    {
+      "q": "el modelo de Microsoft da malos resultados en búsquedas",
+      "gold": [
+        "emb-harrier"
+      ],
+      "got": [
+        "pc-congelamiento",
+        "lmstudio-server",
+        "lmstudio-modelo-barato"
+      ],
+      "rank": 5
+    },
+    {
+      "q": "¿los agentes hijos pueden guardar recuerdos?",
+      "gold": [
+        "mem-escritura"
+      ],
+      "got": [
+        "pilas-zai",
+        "mem-presupuesto",
+        "tool-webextract"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "connection refused al puerto 11434",
+      "gold": [
+        "ollama-apagado"
+      ],
+      "got": [
+        "code-vite-port",
+        "pilas-jsonl",
+        "gm-diseno"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "qué falta para empaquetar la app y compartirla",
+      "gold": [
+        "dist-sidecar",
+        "code-tauri-csp"
+      ],
+      "got": [
+        "gm-reserve",
+        "anthropic-tos",
+        "distract-comfy-desktop"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "mem-escritura",
+        "pref-idioma",
+        "anthropic-tos"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "tool-npm-scripts",
+        "pilas-job"
+      ],
+      "rank": 48
+    }
+  ]
+}

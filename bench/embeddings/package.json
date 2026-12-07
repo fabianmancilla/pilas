@@ -1,0 +1,9 @@
+{
+  "name": "pilas-bench-embeddings",
+  "private": true,
+  "type": "module",
+  "description": "Mini benchmark de embeddings para la memoria de Pilas (español + técnico).",
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  }
+}

@@ -1,0 +1,216 @@
+{
+  "key": "harrier-270m-q4",
+  "model": "onnx-community/harrier-oss-v1-270m-ONNX",
+  "dtype": "q4",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 640,
+  "loadMs": 2607,
+  "queryMsMedian": 17,
+  "queryMsP90": 21.6,
+  "docMsMedian": 16,
+  "rssMB": 603,
+  "dense": {
+    "r1": 0.6666666666666666,
+    "r5": 0.9375,
+    "mrr": 0.7871775793650793
+  },
+  "hybrid": {
+    "r1": 0.6458333333333334,
+    "r5": 0.9583333333333334,
+    "mrr": 0.7672123015873016
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "dist-sidecar",
+        "tool-msys",
+        "pc-ssd"
+      ],
+      "rank": 7
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "gm-ltx"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cuánta memoria tiene la máquina",
+      "gold": [
+        "pc-hardware"
+      ],
+      "got": [
+        "distract-hermes-memoria",
+        "gm-reserve",
+        "pc-hardware"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "tool-computeruse",
+        "pilas-job",
+        "pilas-webview"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "pc-ssd",
+        "mem-capas",
+        "distract-steer"
+      ],
+      "rank": 10
+    },
+    {
+      "q": "por qué el prompt del sistema es tan pesado con los agentes hijos",
+      "gold": [
+        "pilas-tokens"
+      ],
+      "got": [
+        "pc-congelamiento",
+        "pilas-job",
+        "code-react-strict"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "gm-reserve",
+        "pilas-smoke",
+        "code-tauri-csp"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "pc-herramientas",
+        "gm-reserve",
+        "gm-golden"
+      ],
+      "rank": 8
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "gm-modelos",
+        "distract-comfy-desktop",
+        "gm-motor"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "con qué se generan los videos ahora",
+      "gold": [
+        "gm-video"
+      ],
+      "got": [
+        "mem-capas",
+        "gm-video",
+        "distract-vram"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el agente se lanza dos veces al iniciar en modo desarrollo",
+      "gold": [
+        "code-react-strict"
+      ],
+      "got": [
+        "pilas-arranque",
+        "code-react-strict",
+        "pilas-webview"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el servidor de desarrollo no arranca porque el puerto está ocupado",
+      "gold": [
+        "code-vite-port"
+      ],
+      "got": [
+        "ollama-apagado",
+        "code-vite-port",
+        "lmstudio-server"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "qué modelo de vectores puede correr en el acelerador neuronal",
+      "gold": [
+        "emb-npu"
+      ],
+      "got": [
+        "pc-ssd",
+        "emb-npu",
+        "pilas-arranque"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "¿los agentes hijos pueden guardar recuerdos?",
+      "gold": [
+        "mem-escritura"
+      ],
+      "got": [
+        "mem-capas",
+        "distract-hermes-memoria",
+        "mem-escritura"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué modelo local uso para pruebas rápidas",
+      "gold": [
+        "lmstudio-modelo-barato"
+      ],
+      "got": [
+        "lmstudio-server",
+        "distract-genima",
+        "lmstudio-modelo-barato"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "mem-capas",
+        "pref-motores",
+        "pilas-highspeed"
+      ],
+      "rank": 2
+    }
+  ]
+}
