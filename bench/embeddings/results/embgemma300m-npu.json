@@ -1,0 +1,72 @@
+{
+  "key": "embgemma300m-npu",
+  "model": "embed-gemma:300m",
+  "dtype": "-",
+  "device": "NPU (FastFlowLM)",
+  "dims": 768,
+  "loadMs": 280,
+  "queryMsMedian": 239.5,
+  "queryMsP90": 249.1,
+  "docMsMedian": 262.2,
+  "rssMB": null,
+  "dense": {
+    "r1": 0.9166666666666666,
+    "r5": 1,
+    "mrr": 0.9496527777777777
+  },
+  "hybrid": {
+    "r1": 0.7291666666666666,
+    "r5": 0.9375,
+    "mrr": 0.8172123015873015
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "dist-sidecar",
+        "distract-comfy-desktop",
+        "pref-npm"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "pc-congelamiento"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "tool-computeruse",
+        "gm-reserve"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "gm-updates",
+        "pilas-version-pi",
+        "pilas-webview"
+      ],
+      "rank": 2
+    }
+  ]
+}

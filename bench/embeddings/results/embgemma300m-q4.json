@@ -1,0 +1,96 @@
+{
+  "key": "embgemma300m-q4",
+  "model": "onnx-community/embeddinggemma-300m-ONNX",
+  "dtype": "q4",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 768,
+  "loadMs": 119893,
+  "queryMsMedian": 17.9,
+  "queryMsP90": 23,
+  "docMsMedian": 23.2,
+  "rssMB": 321,
+  "dense": {
+    "r1": 0.875,
+    "r5": 1,
+    "mrr": 0.93125
+  },
+  "hybrid": {
+    "r1": 0.7083333333333334,
+    "r5": 0.9583333333333334,
+    "mrr": 0.8045138888888889
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "dist-sidecar",
+        "pref-npm",
+        "pilas-subagentes"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "tool-computeruse",
+        "pref-npm"
+      ],
+      "rank": 5
+    },
+    {
+      "q": "qué modelo coordina a los demás por defecto",
+      "gold": [
+        "pilas-zai"
+      ],
+      "got": [
+        "gm-modelos",
+        "pilas-zai",
+        "lmstudio-modelo-barato"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "quiero subir de versión el harness sin romper nada",
+      "gold": [
+        "pilas-version-pi"
+      ],
+      "got": [
+        "gm-updates",
+        "pilas-version-pi",
+        "emb-harrier"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "gm-motor",
+        "gm-modelos"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "emb-harrier",
+        "pc-herramientas",
+        "tool-npm-scripts"
+      ],
+      "rank": 2
+    }
+  ]
+}

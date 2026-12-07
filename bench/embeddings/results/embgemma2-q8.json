@@ -1,0 +1,157 @@
+{
+  "key": "embgemma2-q8",
+  "model": "onnx-community/embeddinggemma-2-ONNX",
+  "dtype": "q8",
+  "device": "CPU (onnxruntime-node)",
+  "dims": 768,
+  "loadMs": 359544,
+  "queryMsMedian": 205.1,
+  "queryMsP90": 226.2,
+  "docMsMedian": 220,
+  "rssMB": 420,
+  "dense": {
+    "r1": 0.7708333333333334,
+    "r5": 0.9791666666666666,
+    "mrr": 0.8548611111111111
+  },
+  "hybrid": {
+    "r1": 0.7083333333333334,
+    "r5": 0.9166666666666666,
+    "mrr": 0.7984375
+  },
+  "misses": [
+    {
+      "q": "qué gestor de paquetes uso en sus repos",
+      "gold": [
+        "pref-npm"
+      ],
+      "got": [
+        "pilas-zai",
+        "dist-sidecar",
+        "pref-npm"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "los renders largos de video se cortan porque el driver de la tarjeta se reinicia",
+      "gold": [
+        "pc-tdr"
+      ],
+      "got": [
+        "distract-vram",
+        "pc-tdr",
+        "pc-congelamiento"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cuánta memoria tiene la máquina",
+      "gold": [
+        "pc-hardware"
+      ],
+      "got": [
+        "distract-hermes-memoria",
+        "pc-hardware",
+        "gm-reserve"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "la app de escritorio truena con 'Ya se está usando el recurso solicitado' al abrirla",
+      "gold": [
+        "pilas-webview"
+      ],
+      "got": [
+        "distract-comfy-desktop",
+        "tool-computeruse",
+        "gm-reserve"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "no puedo volver a abrir Pilas, algo tiene agarrada la carpeta del navegador embebido",
+      "gold": [
+        "pilas-webview-huerfanos"
+      ],
+      "got": [
+        "tool-computeruse",
+        "pilas-webview-huerfanos",
+        "dist-sidecar"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "el parser de mensajes del agente se rompe con ciertos caracteres unicode",
+      "gold": [
+        "pilas-jsonl",
+        "code-rust-lines"
+      ],
+      "got": [
+        "pilas-smoke",
+        "pilas-jsonl",
+        "mem-escritura"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "cómo pruebo el protocolo sin abrir la app",
+      "gold": [
+        "pilas-smoke"
+      ],
+      "got": [
+        "pilas-jsonl",
+        "pilas-smoke",
+        "pilas-version-pi"
+      ],
+      "rank": 2
+    },
+    {
+      "q": "dónde vive el ComfyUI que usa GenerMedia",
+      "gold": [
+        "gm-motor"
+      ],
+      "got": [
+        "gm-modelos",
+        "distract-comfy-desktop",
+        "gm-motor"
+      ],
+      "rank": 3
+    },
+    {
+      "q": "qué modelo local uso para pruebas rápidas",
+      "gold": [
+        "lmstudio-modelo-barato"
+      ],
+      "got": [
+        "lmstudio-server",
+        "distract-genima",
+        "emb-npu"
+      ],
+      "rank": 4
+    },
+    {
+      "q": "qué opina el usuario sobre quedarse con un solo proveedor de IA",
+      "gold": [
+        "pref-motores"
+      ],
+      "got": [
+        "anthropic-tos",
+        "distract-tts",
+        "pref-idioma"
+      ],
+      "rank": 6
+    },
+    {
+      "q": "tengo instalado el compilador de C++ de Microsoft?",
+      "gold": [
+        "pc-herramientas"
+      ],
+      "got": [
+        "tool-npm-scripts",
+        "distract-tablero",
+        "distract-comfy-desktop"
+      ],
+      "rank": 5
+    }
+  ]
+}
