@@ -197,7 +197,7 @@ Regla de oro: **el estado de la tarea lo decides tú; el estado de la ejecución
 Reglas:
 1. Una tarea **termina en Revisión, no en Hecho**: tú la cierras (salvo rutinas de "solo informar").
 2. Una ejecución a la vez por tarea; varias tareas a la vez con **límite global (4)**, **1 con modelo local** y límite opcional por proyecto. Lo que no cabe queda *En cola* y se ve.
-3. Dos tareas que editan el **mismo repo** trabajan cada una en su copia (worktree); al aceptar se integra. En proyectos sin código no hace falta.
+3. Dos tareas que editan el **mismo repo** trabajan a la vez sobre la misma carpeta, sin copias aisladas (decisión del 8 dic: casi nunca se cambian los mismos archivos a la vez). Si coinciden en un archivo, Pilas ordena sus cambios: una escritura a la vez por archivo, nadie pisa una versión que no ha visto y cada cambio queda registrado con copia de antes y de después. La tarea muestra qué archivos cambió y cuáles tocó también otra.
 4. Las conversaciones sueltas viven en **General**; cualquier conversación se puede *Convertir en tarea* o *Mover a proyecto*.
 5. Notificación de Windows **solo** para Pregunta, Permiso y Falla. Lo demás espera en Inicio.
 6. Lo que una rutina hace sin supervisión usa un modo de permisos propio (por defecto **solo mirar**); si necesita algo riesgoso, deja un aviso de Permiso en vez de hacerlo.
@@ -225,7 +225,7 @@ Reglas:
 | Fase | Entrega | Valor |
 |---|---|---|
 | 1 | Proyectos, General y tareas (una a la vez); lista/tablero; `Ctrl+K`; tarea = conversación que se reabre | Orden y backlog desde el día 1 |
-| 2 | Varias a la vez: grupo de procesos, Inicio con *En curso* y bandeja unificada, copias aisladas, Revisión e intentos | Paralelismo con control |
+| 2 | Varias a la vez: grupo de procesos, Inicio con *En curso* y bandeja unificada, cola de cambios por archivo, Revisión e intentos | Paralelismo con control |
 | 3 | Rutinas: programador, permisos sin supervisión, recuperación, *Probar ahora* | Trabajo que ocurre solo |
 | 4 | Ruta y avance: Ahora/Siguiente/Después + hitos, resumen vivo del proyecto, revisión semanal, "planifica conmigo" | Visión y seguimiento |
 

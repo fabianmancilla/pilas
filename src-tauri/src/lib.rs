@@ -1,5 +1,6 @@
 mod admission;
 mod broker;
+mod changes;
 mod db;
 mod helpers;
 mod ids;
@@ -69,6 +70,7 @@ pub fn run() {
                 cfg.sessions_root = dir.into();
             }
             let sessions_root = cfg.sessions_root.clone();
+            let changes_dir = cfg.changes_dir.clone();
             app.manage(subs);
             app.manage(pool::Pool::new(db.clone(), cfg, sink));
             app.manage(work::SessionsRoot(sessions_root.clone()));
@@ -77,6 +79,11 @@ pub fn run() {
             std::thread::spawn(move || {
                 if let Err(e) = db.backup_daily() {
                     eprintln!("[pilas] {e}");
+                }
+                // Copias de archivos (cola de cambios) que nadie tocó en 30 días.
+                let n = changes::gc_blobs(&changes_dir, std::time::Duration::from_secs(30 * 86_400));
+                if n > 0 {
+                    eprintln!("[pilas] cambios: borré {n} copias viejas");
                 }
                 match sessions::import_sessions(&db, &sessions_root) {
                     Ok(r) => {
@@ -141,6 +148,7 @@ pub fn run() {
             work::app_quit,
             work::turns_set_caps,
             work::pool_set_max_active,
+            work::run_changes,
             tray::app_info,
             work::permissions_set_global,
             pi::models_set_default,

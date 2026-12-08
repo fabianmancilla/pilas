@@ -48,6 +48,8 @@ export type WorkState = {
   inbox: InboxItem[];
   /** `turns`: modelos, modelo local y escritorio en uso o con fila (repartidor de turnos). */
   pool: { active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] };
+  /** Sube cada vez que una ejecución cambia un archivo (Tarea › archivos cambiados se vuelve a pedir). */
+  changesRev: Record<string, number>;
   /** Tareas vistas o cambiadas (las vistas las leen de aquí). */
   tasks: Record<string, Task>;
   /** Sube con cada cambio de tarea: las listas se vuelven a pedir. */
@@ -63,6 +65,7 @@ let state: WorkState = {
   runs: {},
   inbox: [],
   pool: { active: 0, queued: 0, live: 0, maxActive: 4, turns: [] },
+  changesRev: {},
   tasks: {},
   tasksVersion: 0,
   quitAsk: null,
@@ -220,6 +223,9 @@ function onEvent(ev: AppEvent) {
       return;
     case "inboxChanged":
       refreshInbox();
+      return;
+    case "changesChanged":
+      set({ changesRev: { ...state.changesRev, [ev.runId]: (state.changesRev[ev.runId] ?? 0) + 1 } });
       return;
     case "poolChanged":
       set({ pool: { active: ev.active, queued: ev.queued, live: ev.live, maxActive: ev.maxActive ?? 4, turns: ev.turns ?? [] } });

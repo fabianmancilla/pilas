@@ -29,7 +29,9 @@ type Rule = { id: string; re: RegExp; reason: string };
 const SHELL_RULES: Rule[] = [
   { id: "borrado-recursivo", re: /\brm\s+(-[a-z]*\s+)*-[a-z]*r|\brm\s+--recursive|\b(rmdir|rd)\s+\/s|\bdel\s+(\/[a-z]\s+)*\/[sq]|Remove-Item\b[^|;&\n]*-Recurse/i, reason: "borrar carpetas o archivos en masa" },
   { id: "git-push", re: /\bgit\s+push\b/i, reason: "publicar cambios en un remoto (git push)" },
-  { id: "git-destructivo", re: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|rebase\b|stash\s+(drop|clear)|checkout\s+--\s|checkout\s+\.\s*$|restore\s+(?!--staged)\S)/i, reason: "descartar cambios o reescribir la historia de git" },
+  { id: "git-destructivo", re: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|rebase\b|stash\s+(drop|clear)|checkout\s+--\s|checkout\s+\.(\s*$|\s*[;&|])|restore\s+(?!--staged)\S)/i, reason: "descartar cambios o reescribir la historia de git" },
+  // `git stash` a secas aparta TODOS los cambios sin commit, también los de otras tareas que trabajan ahí.
+  { id: "git-stash", re: /\bgit\s+stash(?=\s*($|[;&|)])|\s+(push|save)\b|\s+-)/i, reason: "apartar con git stash los cambios sin commit (también los de otras tareas)" },
   { id: "publicar-paquete", re: /\b(npm|pnpm|yarn)\s+(publish|unpublish)\b|\bcargo\s+publish\b|\btwine\s+upload\b/i, reason: "publicar un paquete" },
   { id: "instalar-sistema", re: /\b(npm|pnpm|yarn)\s+(i|install|add)\b[^|;&\n]*\s(-g|--global)\b|\b(winget|choco|scoop)\s+(install|uninstall|upgrade)\b|\bpip3?\s+install\b|\buv\s+tool\s+install\b|\bcargo\s+install\b|\bmsiexec\b|\bAdd-AppxPackage\b/i, reason: "instalar o desinstalar software" },
   { id: "script-remoto", re: /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sh|bash|zsh|iex|Invoke-Expression|powershell|pwsh|python)\b/i, reason: "descargar y ejecutar un script" },
@@ -37,6 +39,37 @@ const SHELL_RULES: Rule[] = [
   { id: "matar-procesos", re: /\btaskkill\b|\bStop-Process\b|\bkill\s+-9\b|\bpkill\b|\bkillall\b/i, reason: "terminar procesos" },
   { id: "secretos", re: /auth\.json|\.ssh[\\/]|id_(rsa|ed25519)|\.env(\.[a-z]+)?\b|credentials|\.npmrc|\.git-credentials/i, reason: "tocar credenciales o secretos" },
 ];
+
+/**
+ * Qué cambios sin commit descartaría (o apartaría) un comando de git: `"all"` (todo el árbol:
+ * `reset --hard`, `clean -f`, `stash`, `checkout .`), las rutas que nombra (`checkout -- a b`,
+ * `restore a b`) o `null` si no descarta nada. El guardián lo usa para no tocar los cambios de otras
+ * tareas que trabajan en el mismo repositorio.
+ */
+export function discardTargets(command: string): "all" | string[] | null {
+  let all = false;
+  const paths: string[] = [];
+  for (const part of command.split(/[;&|\n]+/)) {
+    const m = /\bgit\s+(.*)$/i.exec(part.trim());
+    if (!m) continue;
+    const words = m[1].trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
+    const [sub, ...rest] = words;
+    const files = (from: string[]) => from.filter((w) => w && !w.startsWith("-"));
+    if (/^reset$/i.test(sub) && rest.includes("--hard")) all = true;
+    else if (/^clean$/i.test(sub) && rest.some((w) => /^-[a-z]*f/i.test(w))) all = true;
+    else if (/^stash$/i.test(sub) && (rest.length === 0 || /^(push|save)$/i.test(rest[0]) || rest[0].startsWith("-"))) all = true;
+    else if (/^checkout$/i.test(sub) && (rest.includes("--") || rest[0] === ".")) {
+      const named = rest.includes("--") ? files(rest.slice(rest.indexOf("--") + 1)) : ["."];
+      if (named.some((w) => w === "." || /[*?]/.test(w))) all = true;
+      else paths.push(...named);
+    } else if (/^restore$/i.test(sub) && !(rest.includes("--staged") && !rest.includes("--worktree"))) {
+      const named = files(rest.filter((w) => !/^--source=/.test(w)));
+      if (named.length === 0 || named.some((w) => w === "." || /[*?]/.test(w))) all = true;
+      else paths.push(...named);
+    }
+  }
+  return all ? "all" : paths.length ? paths : null;
+}
 
 const SENSITIVE_PATH = /([\\/]\.git[\\/])|([\\/]\.ssh[\\/])|auth\.json$|\.env(\.[a-z]+)?$|\.npmrc$|\.git-credentials$/i;
 

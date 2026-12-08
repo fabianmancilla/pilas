@@ -12,10 +12,15 @@ use serde_json::Value;
 /// (broker.rs; protocolo probado en bench/turnos). Nunca llegan a la UI.
 pub const TURN_KEY: &str = "pilas:turno";
 
-/// Registro del canal de turnos (pedido o liberación): el pool no lo reenvía a la ventana.
+/// Título del diálogo con que el guardián le pregunta algo a Pilas (`{kind, …}`; p. ej. qué cambios
+/// sin aceptar tienen otras tareas en este repositorio). Lo responde el pool; nunca llega a la UI.
+pub const QUERY_KEY: &str = "pilas:consulta";
+
+/// Registro del canal de turnos o de consultas: el pool no lo reenvía a la ventana.
 pub fn is_turn_record(v: &Value) -> bool {
+    let title = v.get("title").and_then(Value::as_str);
     v.get("type").and_then(Value::as_str) == Some("extension_ui_request")
-        && (v.get("title").and_then(Value::as_str) == Some(TURN_KEY) || v.get("widgetKey").and_then(Value::as_str) == Some(TURN_KEY))
+        && (title == Some(TURN_KEY) || title == Some(QUERY_KEY) || v.get("widgetKey").and_then(Value::as_str) == Some(TURN_KEY))
 }
 
 /// Diálogo pedido por una extensión (permiso del guardián o pregunta) que espera respuesta.
@@ -39,8 +44,11 @@ pub enum Effect {
     /// El guardián pide turno (`pilas:turno`): lo responde el repartidor, nunca la UI. Con datos
     /// inválidos llega con campos vacíos y el pool lo concede para no trabar a nadie.
     TurnAsked { dialog_id: String, lease: String, resource: String, who: String },
-    /// Soltó un turno o abandonó su pedido (abortado).
-    TurnReleased { lease: String, why: String },
+    /// Soltó un turno o abandonó su pedido (abortado). `change`: lo que escribió en un archivo con
+    /// ese turno (`{path, key, tool, before, after, added, removed}`; F2.6).
+    TurnReleased { lease: String, why: String, change: Option<Value> },
+    /// Consulta del guardián (`pilas:consulta`): la responde el pool.
+    Query { dialog_id: String, query: Value },
     /// Pi no tiene más trabajo automático para este turno (`agent_settled`).
     TurnSettled { aborted: bool, error: Option<String> },
 }
@@ -69,11 +77,14 @@ impl Tracker {
                         resource: field(&info, "resource"),
                         who: field(&info, "who"),
                     });
+                } else if method == "input" && str_of("title") == QUERY_KEY {
+                    out.push(Effect::Query { dialog_id: str_of("id").to_string(), query: json_of(str_of("placeholder")) });
                 } else if method == "setWidget" && str_of("widgetKey") == TURN_KEY {
                     let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
                     let lease = field(&info, "release");
                     if !lease.is_empty() {
-                        out.push(Effect::TurnReleased { lease, why: field(&info, "why") });
+                        let change = info.get("change").filter(|c| c.is_object()).cloned();
+                        out.push(Effect::TurnReleased { lease, why: field(&info, "why"), change });
                     }
                 } else if matches!(method, "select" | "confirm" | "input" | "editor") {
                     let id = str_of("id").to_string();
@@ -306,17 +317,23 @@ mod tests {
         let release = json!({"type": "extension_ui_request", "id": "w1", "method": "setWidget", "widgetKey": "pilas:turno",
             "widgetLines": ["{\"release\":\"L1\",\"why\":\"message_end\"}"]});
         let bad = json!({"type": "extension_ui_request", "id": "t2", "method": "input", "title": "pilas:turno", "placeholder": "no es json"});
-        let fx = feed(&mut t, &[ask.clone(), release.clone(), bad]);
+        let wrote = json!({"type": "extension_ui_request", "id": "w2", "method": "setWidget", "widgetKey": "pilas:turno",
+            "widgetLines": [r#"{"release":"F1","why":"escrito","change":{"path":"C:\\x\\a.ts","after":"h2"}}"#]});
+        let query = json!({"type": "extension_ui_request", "id": "q1", "method": "input", "title": "pilas:consulta",
+            "placeholder": r#"{"kind":"otros-cambios","cwd":"C:\\x"}"#});
+        let fx = feed(&mut t, &[ask.clone(), release.clone(), bad, wrote, query.clone()]);
         assert_eq!(
             fx,
             [
                 Effect::TurnAsked { dialog_id: "t1".into(), lease: "L1".into(), resource: "model:zai/glm-5.4".into(), who: "principal".into() },
-                Effect::TurnReleased { lease: "L1".into(), why: "message_end".into() },
+                Effect::TurnReleased { lease: "L1".into(), why: "message_end".into(), change: None },
                 Effect::TurnAsked { dialog_id: "t2".into(), lease: String::new(), resource: String::new(), who: String::new() },
+                Effect::TurnReleased { lease: "F1".into(), why: "escrito".into(), change: Some(json!({"path": "C:\\x\\a.ts", "after": "h2"})) },
+                Effect::Query { dialog_id: "q1".into(), query: json!({"kind": "otros-cambios", "cwd": "C:\\x"}) },
             ]
         );
-        assert!(t.open_dialogs.is_empty(), "un pedido de turno no es un diálogo abierto");
-        assert!(is_turn_record(&ask) && is_turn_record(&release));
+        assert!(t.open_dialogs.is_empty(), "un pedido de turno o una consulta no son diálogos abiertos");
+        assert!(is_turn_record(&ask) && is_turn_record(&release) && is_turn_record(&query));
         assert!(!is_turn_record(&json!({"type": "extension_ui_request", "method": "input", "title": "¿Nombre?"})));
         assert!(!is_turn_record(&json!({"type": "message_end", "title": "pilas:turno"})));
     }

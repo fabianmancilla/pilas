@@ -1,5 +1,5 @@
 // Prueba de la política de permisos: node engine/scripts/policy-test.ts
-import { classify, type Mode } from "../lib/policy.ts";
+import { classify, discardTargets, type Mode } from "../lib/policy.ts";
 
 const P = "C:\\Users\\fabia\\dev\\pilas";
 type Case = [Mode, string, Record<string, unknown>, string | null];
@@ -16,6 +16,12 @@ const cases: Case[] = [
   ["seguro", "bash", { command: "git reset --hard HEAD" }, "shell:git-destructivo"],
   ["seguro", "bash", { command: "git restore --staged a.ts" }, null],
   ["seguro", "bash", { command: "git restore a.ts" }, "shell:git-destructivo"],
+  ["seguro", "bash", { command: "git checkout . && npm test" }, "shell:git-destructivo"],
+  ["seguro", "bash", { command: "git stash" }, "shell:git-stash"],
+  ["seguro", "bash", { command: "git stash -u && npm test" }, "shell:git-stash"],
+  ["seguro", "bash", { command: "git stash push -m prueba" }, "shell:git-stash"],
+  ["seguro", "bash", { command: "git stash list" }, null],
+  ["seguro", "bash", { command: "git stash pop" }, null],
   ["seguro", "bash", { command: "npm install react" }, null],
   ["seguro", "bash", { command: "npm i -g typescript" }, "shell:instalar-sistema"],
   ["seguro", "bash", { command: "winget install Git.Git" }, "shell:instalar-sistema"],
@@ -60,5 +66,31 @@ for (const [mode, tool, input, want] of cases) {
   if (!ok) fail++;
   console.log(`${ok ? "ok  " : "FALLA"} ${mode.padEnd(8)} ${tool.padEnd(16)} ${JSON.stringify(input).slice(0, 60).padEnd(60)} → ${got}${ok ? "" : `  (esperaba ${want})`}`);
 }
-console.log(fail ? `\n${fail} fallas` : `\n${cases.length} casos OK`);
+// Qué descartaría un comando de git (el guardián lo cruza con los cambios de otras tareas).
+const targets: Array<[string, "all" | string[] | null]> = [
+  ["git status && git diff", null],
+  ["git reset --hard HEAD", "all"],
+  ["git clean -fd", "all"],
+  ["git clean -n", null],
+  ["git stash", "all"],
+  ["git stash -u", "all"],
+  ["git stash list", null],
+  ["git stash pop", null],
+  ["git checkout . && npm test", "all"],
+  ["git checkout -- src/a.ts docs/b.md", ["src/a.ts", "docs/b.md"]],
+  ["git checkout -- .", "all"],
+  ["git checkout main", null],
+  ["git restore a.ts", ["a.ts"]],
+  ["git restore --staged a.ts", null],
+  ["git restore --staged --worktree a.ts", ["a.ts"]],
+  ["git restore --source=HEAD~1 a.ts", ["a.ts"]],
+  ["git restore '*.ts'", "all"],
+];
+for (const [command, want] of targets) {
+  const got = discardTargets(command);
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} descarta  ${command.padEnd(44)} → ${JSON.stringify(got)}${ok ? "" : `  (esperaba ${JSON.stringify(want)})`}`);
+}
+console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length} casos OK`);
 process.exit(fail ? 1 : 0);

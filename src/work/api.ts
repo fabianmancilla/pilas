@@ -184,6 +184,7 @@ export type AppEvent =
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
   | { kind: "inboxChanged"; item: InboxItem | null }
+  | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number };
@@ -211,6 +212,20 @@ export const quickStart = (input: QuickStart) => invoke<RunAndTask>("task_quick_
 export const runPrompt = (runId: string, message: string, mode: PromptMode = "prompt") =>
   invoke<Run>("run_prompt", { runId, message, mode });
 export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
+
+/** Un archivo que cambió una ejecución (cola de cambios por archivo, src-tauri/src/changes.rs). */
+export type FileChange = {
+  path: string;
+  edits: number;
+  added: number;
+  removed: number;
+  /** No existía antes de su primer cambio. */
+  created: boolean;
+  lastAt: number;
+  /** Otras tareas que también lo cambiaron mientras esta trabajaba (o con cambios sin aceptar en él). */
+  also: { runId: string; taskId: string; title: string; state: RunState }[];
+};
+export const runChanges = (runId: string) => invoke<FileChange[]>("run_changes", { runId });
 export const runRpc = <T = any>(runId: string, command: Record<string, unknown>, timeoutMs?: number) =>
   invoke<{ success: boolean; data?: T; error?: string; command: string }>("run_rpc", { runId, command, timeoutMs: timeoutMs ?? null });
 export const runDialogReply = (runId: string, dialogId: string, reply: Record<string, unknown>) =>

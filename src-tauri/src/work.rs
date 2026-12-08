@@ -430,6 +430,12 @@ pub async fn settings_set(db: DbState<'_>, key: String, value: String) -> Result
     db.setting_set(&key, &value)
 }
 
+/// Archivos que cambió una ejecución y quién más los tocó (Tarea › Cambios; changes.rs).
+#[tauri::command]
+pub async fn run_changes(db: DbState<'_>, run_id: String) -> Result<Vec<crate::changes::FileChanges>, String> {
+    db.changes_for_run(&run_id)
+}
+
 /// Ajuste (pilas.db): cuántas ejecuciones trabajan a la vez (admission.rs).
 pub const MAX_ACTIVE_KEY: &str = "pool.max_active";
 

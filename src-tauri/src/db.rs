@@ -25,7 +25,7 @@ use crate::{
 
 pub type R<T> = Result<T, String>;
 
-fn err<E: std::fmt::Display>(e: E) -> String {
+pub(crate) fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
@@ -114,6 +114,24 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // 2 — Fase 2: cuántas ejecuciones del proyecto a la vez (NULL = automático; admission.rs).
     "ALTER TABLE projects ADD COLUMN max_parallel INTEGER;",
+    // 3 — F2.6: diario de cambios por archivo (changes.rs). Hashes SHA-256 del contenido; las copias
+    //     van en ~/.pilas/cambios.
+    r#"
+    CREATE TABLE changes (
+      id INTEGER PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES runs(id),
+      path TEXT NOT NULL,
+      path_key TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      before_hash TEXT,
+      after_hash TEXT NOT NULL,
+      added INTEGER NOT NULL DEFAULT 0,
+      removed INTEGER NOT NULL DEFAULT 0,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX changes_by_run ON changes(run_id, path_key);
+    CREATE INDEX changes_by_path ON changes(path_key, at);
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -153,7 +171,7 @@ pub struct Project {
     pub position: f64,
     pub created_at: i64,
     pub archived_at: Option<i64>,
-    /// Ejecuciones a la vez; `None` = automático (una por repositorio git hasta las copias aisladas).
+    /// Ejecuciones a la vez; `None` = automático (sin límite propio; solo el global de Ajustes).
     pub max_parallel: Option<i64>,
 }
 
@@ -468,7 +486,7 @@ impl Db {
         Ok(db)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         // Un pánico con el candado tomado no invalida SQLite: seguir con la conexión.
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }

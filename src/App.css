@@ -395,6 +395,12 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 
 .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #e8edf5; color: var(--muted); white-space: nowrap; }
 .chip.late { background: #fdecec; color: var(--err); }
+.chip.shared { background: #fff4e0; color: #8a5a00; border: none; cursor: pointer; }
+/* Tarea › archivos cambiados (cola de cambios por archivo) */
+.changed-files { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; margin-top: 6px; }
+.changed-files .delta { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); font-size: 12px; }
+.changed-files ul { list-style: none; margin: 2px 0 0; padding: 0 0 0 14px; width: 100%; display: grid; gap: 3px; max-height: 180px; overflow: auto; }
+.changed-files li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: #fff; color: var(--muted); white-space: nowrap; }
 .pill.st-doing, .pill.run-working, .pill.run-starting, .pill.run-queued { color: var(--accent); border-color: #c9d4f2; background: var(--accent-soft); }
 .pill.st-review, .pill.run-review, .pill.st-done { color: var(--ok); border-color: #bfe5cf; background: #eefaf3; }

@@ -63,6 +63,29 @@ pub(crate) fn extension_files(engine: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Quien reescribe `settings.json` desde Pilas lo hace de a uno (leer → cambiar → escribir).
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Escribe completo o nada (temporal + `rename`): varias ejecuciones arrancan a la vez y un proceso
+/// Pi que lee `settings.json` en ese instante nunca debe verlo vacío o a medias.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension(format!("tmp-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+    std::fs::write(&tmp, text).map_err(|e| format!("no pude escribir {}: {e}", tmp.display()))?;
+    let mut last = None;
+    for _ in 0..10 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            // En Windows un antivirus o un lector sin FILE_SHARE_DELETE pueden trabarlo un instante.
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!("no pude escribir {}: {}", path.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+}
+
 /// El guardián (`engine/guard/`) se registra en `settings.json → extensions` y no con `-e`:
 /// así Pi también lo carga dentro de cada subagente (las `-e` solo llegan a la sesión principal).
 /// Se reescribe en cada arranque para que la ruta siga al motor (desarrollo o instalado).
@@ -72,6 +95,7 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
         return Err(format!("falta el guardián de permisos: {}", guard.display()));
     }
     let path = agent_dir.join("settings.json");
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut json: Value = match std::fs::read_to_string(&path) {
         Ok(t) => serde_json::from_str(&t)
             .map_err(|e| format!("settings.json inválido ({}): {e}", path.display()))?,
@@ -109,7 +133,7 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
         return Ok(());
     }
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// Modelo con el que arrancan las tareas sin modelo propio ni del proyecto (`defaultProvider` +
@@ -122,13 +146,13 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
         .filter(|(p, m)| !p.is_empty() && !m.is_empty())
         .ok_or("modelo inválido: usa proveedor/id")?;
     let agent = agent_dir()?;
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut json = read_settings(&agent)?;
     let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
     obj.insert("defaultProvider".into(), Value::String(provider.to_string()));
     obj.insert("defaultModel".into(), Value::String(id.to_string()));
-    let path = agent.join("settings.json");
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
+    write_atomic(&agent.join("settings.json"), &text)
 }
 
 /// `proveedor/id` con el que Pi arranca (`defaultProvider` + `defaultModel` de settings.json).

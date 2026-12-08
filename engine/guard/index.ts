@@ -9,15 +9,19 @@
  * 3. Turnos (F2.1, con PILAS_TURNS=1): antes de cada llamada al modelo y antes de usar el escritorio
  *    pide turno a Pilas, que reparte entre todos los procesos (src-tauri/src/broker.rs). Sin Pilas,
  *    el punto 2 sigue dentro del proceso como antes.
+ * 4. Cola de cambios por archivo (F2.6, ./files.ts): `edit` y `write` toman el turno del archivo y no
+ *    pisan versiones que la tarea no vio; los comandos de git que descartarían cambios sin aceptar de
+ *    OTRA tarea en el mismo repositorio se frenan (en cualquier modo).
  *
- * No registra herramientas ni texto de prompt: 0 tokens.
+ * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
-import { classify } from "../lib/policy.ts";
+import { classify, discardTargets } from "../lib/policy.ts";
 import { projectRoot } from "../lib/project.ts";
-import { acquireTurn, modelResource, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
+import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
+import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
 
 export default function (pi: ExtensionAPI) {
   const rt = guardRuntime();
@@ -47,6 +51,40 @@ export default function (pi: ExtensionAPI) {
     if (ctx.hasUI) setTurnUI(ctx.ui);
   });
 
+  registerFileTools(pi, who);
+
+  /** Si el comando descartaría cambios sin aceptar de OTRA tarea en este repositorio, por qué no. */
+  async function discardsOthers(command: string, ctx: any): Promise<string | undefined> {
+    const targets = discardTargets(command);
+    if (!targets) return undefined;
+    const others = await queryPilas({ kind: "otros-cambios", cwd: ctx.cwd }, ctx.signal);
+    if (!Array.isArray(others) || others.length === 0) return undefined;
+    let hit = others as { title: string; files: string[] }[];
+    if (targets !== "all") {
+      // Solo las rutas que nombra (o carpetas que las contienen).
+      const named = await Promise.all(targets.map((t) => fileKey(resolveLikePi(t, ctx.cwd))));
+      const sep = process.platform === "win32" ? "\\" : "/";
+      const touches = async (f: string) => {
+        const k = await fileKey(f);
+        return named.some((n) => k === n || k.startsWith(n.endsWith(sep) ? n : n + sep));
+      };
+      hit = [];
+      for (const o of others as { title: string; files: string[] }[]) {
+        const files = [];
+        for (const f of o.files) if (await touches(f)) files.push(f);
+        if (files.length) hit.push({ title: o.title, files });
+      }
+      if (hit.length === 0) return undefined;
+    }
+    const list = hit
+      .map((o) => `«${o.title}»: ${o.files.slice(0, 4).map((f) => f.split(/[\\/]/).pop()).join(", ")}${o.files.length > 4 ? "…" : ""}`)
+      .join("; ");
+    return (
+      `No: ese comando descartaría cambios sin aceptar de otra tarea de Pilas en este repositorio (${list}). ` +
+      "Para deshacer lo tuyo, usa edit sobre tus propios cambios o nombra solo tus archivos."
+    );
+  }
+
   pi.on("tool_call", async (event: any, ctx: any) => {
     // --- un solo modelo local a la vez (antes de lanzar el subagente) ---
     if (event.toolName === "Agent" && typeof event.input?.model === "string") {
@@ -58,6 +96,12 @@ export default function (pi: ExtensionAPI) {
           reason: `Pilas permite un solo modelo local a la vez y ya está en uso ${busy}. Usa ${busy} o un modelo remoto para este subagente.`,
         };
       }
+    }
+
+    // --- cambios de otras tareas: git no los descarta (en cualquier modo; antes de preguntar) ---
+    if (event.toolName === "bash" || event.toolName === "powershell") {
+      const why = await discardsOthers(String(event.input?.command ?? ""), ctx);
+      if (why) return { block: true, reason: why };
     }
 
     // --- permisos ---

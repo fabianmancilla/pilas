@@ -20,6 +20,7 @@ use crate::{
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PoolConfig, PromptMode, Sink},
 };
+use serde_json::{json, Value};
 
 struct TempDir(PathBuf);
 impl Drop for TempDir {
@@ -76,7 +77,39 @@ struct FakeServer {
     desktop: Gauge,
 }
 
+/// Lo que contesta el modelo falso: llamar una herramienta (nombre, argumentos) o texto.
+enum Reply {
+    Tool(String, Value),
+    Text(String),
+}
+
+/// Decide la respuesta a partir del cuerpo de la petición (`messages`, en formato OpenAI).
+type Script = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
+
+/// Texto de un mensaje (cadena o partes).
+fn text_of(m: &Value) -> String {
+    match &m["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""),
+        _ => String::new(),
+    }
+}
+
+/// Con `tool`, la primera respuesta de cada conversación pide esa herramienta y luego contesta «ok».
 fn fake_server(delay: Duration, tool: Option<&'static str>) -> FakeServer {
+    fake_server_with(
+        delay,
+        Arc::new(move |body: &Value| {
+            let used = body["messages"].as_array().is_some_and(|m| m.iter().any(|x| x["role"] == "tool"));
+            match tool {
+                Some(name) if !used => Reply::Tool(name.into(), json!({})),
+                _ => Reply::Text("ok".into()),
+            }
+        }),
+    )
+}
+
+fn fake_server_with(delay: Duration, script: Script) -> FakeServer {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (model, desktop) = (Gauge::default(), Gauge::default());
@@ -84,7 +117,7 @@ fn fake_server(delay: Duration, tool: Option<&'static str>) -> FakeServer {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
-            let (model, desktop) = (m.clone(), d.clone());
+            let (model, desktop, script) = (m.clone(), d.clone(), script.clone());
             std::thread::spawn(move || {
                 use std::io::{Read, Write};
                 let mut buf = Vec::new();
@@ -117,16 +150,19 @@ fn fake_server(delay: Duration, tool: Option<&'static str>) -> FakeServer {
                 }
                 model.enter();
                 std::thread::sleep(delay);
-                let chunk = |delta: &str, finish: &str| {
-                    format!("data: {{\"id\":\"f\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m1\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n")
+                let request: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let n = request["messages"].as_array().map_or(0, Vec::len);
+                let (delta, finish) = match script(&request) {
+                    Reply::Tool(name, args) => (
+                        json!({"tool_calls": [{"index": 0, "id": format!("call_{n}"), "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}),
+                        "tool_calls",
+                    ),
+                    Reply::Text(t) => (json!({"role": "assistant", "content": t}), "stop"),
                 };
-                let answer = match tool.filter(|_| !body.contains("\"role\":\"tool\"")) {
-                    Some(name) => {
-                        let call = format!(r#"{{"tool_calls":[{{"index":0,"id":"call_1","type":"function","function":{{"name":"{name}","arguments":"{{}}"}}}}]}}"#);
-                        format!("{}{}", chunk(&call, "null"), chunk("{}", "\"tool_calls\""))
-                    }
-                    None => format!("{}{}", chunk(r#"{"role":"assistant","content":"ok"}"#, "null"), chunk("{}", "\"stop\"")),
+                let chunk = |delta: &Value, finish: Value| {
+                    json!({"id": "f", "object": "chat.completion.chunk", "created": 0, "model": "m1", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
                 };
+                let answer = format!("data: {}\n\ndata: {}\n\n", chunk(&delta, Value::Null), chunk(&json!({}), json!(finish)));
                 model.leave();
                 let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{answer}data: [DONE]\n\n").as_bytes());
                 let _ = s.flush();
@@ -159,6 +195,7 @@ fn test_pool_env(tmp: &TempDir, agent_dir: PathBuf, max_active: usize, env: &[(&
     let sink: Sink = Arc::new(move |e| ev.lock().unwrap().push(e));
     let mut cfg = PoolConfig::new(crate::pi::engine_dir(), agent_dir);
     cfg.sessions_root = tmp.0.join("sessions");
+    cfg.changes_dir = tmp.0.join("cambios");
     cfg.extra_env = vec![
         ("PILAS_RETRO_CATCHUP".into(), "0".into()),
         ("PILAS_RETRO_MIN_TURNS".into(), "99".into()),
@@ -194,6 +231,7 @@ fn pool_con_pi_real() {
         let sink: Sink = Arc::new(move |e| ev.lock().unwrap().push(e));
         let mut cfg = PoolConfig::new(crate::pi::engine_dir(), crate::pi::agent_dir().unwrap());
         cfg.sessions_root = tmp.0.join("sessions");
+        cfg.changes_dir = tmp.0.join("cambios");
         cfg.idle_timeout = Duration::from_secs(3);
         cfg.reap_every = Duration::from_secs(1);
         // Esta prueba es de la cola con límite 1 (F1); la de varios a la vez es turnos_con_pi_real.
@@ -322,8 +360,7 @@ fn pool_con_pi_real() {
     });
 }
 
-/// Varias a la vez con procesos reales: repartidor de turnos (F2.1; criterio 5 de la Fase 2) y quién
-/// entra a trabajar (F2.2: uno por repositorio git hasta las copias aisladas).
+/// Varias a la vez con procesos reales: repartidor de turnos (F2.1; criterio 5 de la Fase 2).
 /// `cargo test --lib -- --ignored turnos_con_pi_real --nocapture` (~1 min, glm-5-turbo).
 #[test]
 #[ignore = "usa Pi real y el modelo zai/glm-5-turbo"]
@@ -342,6 +379,7 @@ fn turnos_con_pi_real() {
         let sink: Sink = Arc::new(move |e| ev.lock().unwrap().push(e));
         let mut cfg = PoolConfig::new(crate::pi::engine_dir(), crate::pi::agent_dir().unwrap());
         cfg.sessions_root = tmp.0.join("sessions");
+        cfg.changes_dir = tmp.0.join("cambios");
         cfg.extra_env = vec![
             ("PILAS_RETRO_CATCHUP".into(), "0".into()),
             ("PILAS_RETRO_MIN_TURNS".into(), "99".into()),
@@ -398,24 +436,7 @@ fn turnos_con_pi_real() {
         assert_eq!(pool.turn_peak("model:zai/glm-5-turbo"), 1);
         lap("D recuperada");
 
-        // 3) Dos tareas en el mismo repositorio: la segunda espera en cola, dice por qué, y entra al
-        //    terminar la primera (cada una en su copia llega con F2.6).
-        let repo = tmp.0.join("repo");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        let in_repo = |title: &str, msg: &str| {
-            let cwd = Some(repo.to_string_lossy().into_owned());
-            pool.start(NewRun { task_id: new_task(title).id, model: model.clone(), cwd, ..Default::default() }, msg, false).unwrap()
-        };
-        let f = in_repo("Repo F", "Responde solo: f");
-        let g = in_repo("Repo G", "Responde solo: g");
-        assert_eq!(g.state, RunState::Queued, "{g:?}");
-        assert_eq!(g.activity.as_deref(), Some("en cola: otra tarea trabaja en este repositorio"));
-        let f = wait_run(&db, &f.id, "F en revisión", |r| r.state == RunState::Review, 120).await;
-        let g = wait_run(&db, &g.id, "G en revisión", |r| r.state == RunState::Review, 120).await;
-        assert!(g.started_at.unwrap() >= f.ended_at.unwrap(), "G empezó antes de que F terminara");
-        lap("mismo repositorio: G esperó en cola a que F terminara");
-
-        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).chain([d.id.as_str(), e.id.as_str(), f.id.as_str(), g.id.as_str()]).collect();
+        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).chain([d.id.as_str(), e.id.as_str()]).collect();
         let total: f64 = ids.iter().map(|id| db.run_get(id).unwrap().unwrap().cost).sum();
         lap(&format!("costo total ${total:.4}"));
         pool.shutdown();
@@ -486,7 +507,16 @@ fn un_escritorio_a_la_vez() {
             })
             .collect();
         for r in &runs {
-            let done = wait_run(&db, &r.id, "revisión", |r| r.state == RunState::Review, 120).await;
+            let done = wait_run(&db, &r.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 120).await;
+            if done.state == RunState::Failed {
+                for e in events.lock().unwrap().iter() {
+                    match e {
+                        AppEvent::RunStderr { run_id, line } => eprintln!("[stderr {run_id}] {line}"),
+                        AppEvent::RunProcess { run_id, pid, alive, code } => eprintln!("[proceso {run_id}] pid {pid} vivo={alive} código={code:?}"),
+                        _ => {}
+                    }
+                }
+            }
             assert!(done.error.is_none(), "{done:?}");
         }
         let waits: Vec<String> = events
@@ -503,6 +533,222 @@ fn un_escritorio_a_la_vez() {
         assert_eq!(fake.desktop.peak(), 1, "dos tareas usaron el escritorio a la vez");
         assert!(waits.iter().any(|w| w.starts_with("esperando el escritorio (lo usa «Clic ")), "{waits:?}");
         assert_eq!(pool.turn_peak("desktop"), 1);
+        pool.shutdown();
+    });
+}
+
+/// F2.6, cola de cambios por archivo (criterio 2 de la Fase 2): tres tareas del mismo repositorio
+/// entran a la vez y editan EL MISMO archivo. Ningún cambio se empalma ni se pierde: el archivo termina
+/// con las 12 líneas, el diario las encadena (cada cambio parte del anterior), nunca hubo dos
+/// escrituras a la vez y cada tarea tuvo que releer cuando otra lo había cambiado. Modelo falso.
+/// `cargo test --lib -- --ignored un_archivo_varias_tareas --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn un_archivo_varias_tareas() {
+    tauri::async_runtime::block_on(async {
+        const K: usize = 4;
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-archivo-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let file = repo.join("notas.md");
+        std::fs::write(&file, "<<FIN>>\n").unwrap();
+        let rereads = Arc::new(AtomicUsize::new(0));
+        let (target, seen) = (file.to_string_lossy().into_owned(), rereads.clone());
+        // Cada tarea agrega K líneas «línea <marca><n>» antes de <<FIN>>; si el guardián la frena
+        // («vuelve a leerlo»), lee y sigue.
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let mark = msgs.iter().filter(|m| m["role"] == "user").find_map(|m| text_of(m).split("marca: ").nth(1).and_then(|r| r.chars().next())).unwrap_or('?');
+            let done = msgs.iter().filter(|m| m["role"] == "tool" && text_of(m).starts_with("Successfully replaced")).count();
+            if msgs.last().is_some_and(|m| m["role"] == "tool" && text_of(m).contains("Vuelve a leerlo")) {
+                seen.fetch_add(1, Ordering::SeqCst);
+                return Reply::Tool("read".into(), json!({"path": target}));
+            }
+            if done < K {
+                let line = format!("línea {mark}{}\n<<FIN>>", done + 1);
+                Reply::Tool("edit".into(), json!({"path": target, "edits": [{"oldText": "<<FIN>>", "newText": line}]}))
+            } else {
+                Reply::Text("listo".into())
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(80), script);
+        // «127.1»: parece remoto, así las tres entran juntas (con un modelo local irían en fila).
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 4, &[("PILAS_PERMISSIONS", "auto".to_string())]);
+        let runs: Vec<Run> = ["A", "B", "C"]
+            .iter()
+            .map(|m| {
+                let task = db.task_create(&NewTask { title: format!("Tarea {m}"), ..Default::default() }).unwrap();
+                let cwd = Some(repo.to_string_lossy().into_owned());
+                let msg = format!("Agrega {K} líneas a notas.md, marca: {m}");
+                pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), cwd, ..Default::default() }, &msg, false).unwrap()
+            })
+            .collect();
+        assert!(runs.iter().all(|r| r.state != RunState::Queued), "las tres del mismo repositorio entran a la vez: {runs:?}");
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "revisión", |r| r.state == RunState::Review, 120).await;
+            assert!(done.error.is_none(), "{done:?}");
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for m in ["A", "B", "C"] {
+            for k in 1..=K {
+                assert_eq!(text.matches(&format!("línea {m}{k}\n")).count(), 1, "falta o se repite «línea {m}{k}»:\n{text}");
+            }
+        }
+        assert_eq!(text.matches("<<FIN>>").count(), 1, "{text}");
+        // Diario: 3·K cambios, cada uno sobre el anterior (si dos se hubieran empalmado, uno partiría
+        // de una versión vieja).
+        let rows: Vec<(String, Option<String>, String)> = {
+            let conn = db.conn_for_tests();
+            let mut st = conn.prepare("SELECT run_id, before_hash, after_hash FROM changes ORDER BY id").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows.len(), 3 * K);
+        for w in rows.windows(2) {
+            assert_eq!(w[1].1.as_deref(), Some(w[0].2.as_str()), "un cambio no partió del anterior");
+        }
+        let a = db.changes_for_run(&runs[0].id).unwrap();
+        let mut also: Vec<&str> = a[0].also.iter().map(|o| o.title.as_str()).collect();
+        also.sort();
+        assert_eq!((a.len(), a[0].edits, also), (1, K as i64, vec!["Tarea B", "Tarea C"]));
+        let copies = std::fs::read_dir(tmp.0.join("cambios")).unwrap().flatten().flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten()).count();
+        assert_eq!(copies, 3 * K + 1, "una copia por versión del archivo");
+        let reread = rereads.load(Ordering::SeqCst);
+        lap(&format!(
+            "3 tareas, {} cambios al mismo archivo, encadenados; máximo {} escritura a la vez; {reread} relecturas por cambios de otra tarea; {copies} copias",
+            rows.len(),
+            pool.turn_peak_max("file:")
+        ));
+        assert_eq!(pool.turn_peak_max("file:"), 1);
+        assert!(reread >= 2, "cada tarea que llegó después tuvo que leer lo de las otras");
+        pool.shutdown();
+    });
+}
+
+/// Pi que muere al arrancar (antes de recibir el mensaje): se reintenta con el MISMO mensaje y, si
+/// sigue muriendo, la tarea falla diciendo el código y las últimas líneas de stderr.
+/// `cargo test --lib -- --ignored arranque_que_falla --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn arranque_que_falla() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-arranque-{}", new_id("d"))));
+        let got_original = Arc::new(AtomicUsize::new(0));
+        let seen = got_original.clone();
+        let fake = fake_server_with(
+            Duration::from_millis(50),
+            Arc::new(move |body: &Value| {
+                let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+                if msgs.iter().any(|m| m["role"] == "user" && text_of(m).contains("mensaje original Z")) {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                Reply::Text("ok".into())
+            }),
+        );
+        let fixture = crate::pi::engine_dir().join("scripts").join("fixtures").join("die-at-start.ts");
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[fixture]);
+        let start = |pool: &Arc<Pool>, db: &Db, title: &str| {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), ..Default::default() }, "Responde ok: mensaje original Z", false).unwrap()
+        };
+
+        // 1) Muere una vez: el segundo intento arranca y recibe el mensaje original.
+        let marker = tmp.0.join("ya-murio");
+        let (db, _ev, pool) = test_pool_env(&tmp, agent.clone(), 4, &[("PILAS_TEST_DIE_ONCE", marker.to_string_lossy().into_owned())]);
+        let a = start(&pool, &db, "Muere una vez");
+        let a = wait_run(&db, &a.id, "revisión o falla", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(a.state, RunState::Review, "{a:?}");
+        assert!(marker.exists(), "la primera vez sí murió");
+        assert!(got_original.load(Ordering::SeqCst) >= 1, "el reintento mandó el mensaje original");
+        lap("Pi murió al arrancar una vez: reintentó con el mismo mensaje y terminó");
+        pool.shutdown();
+
+        // 2) Muere siempre: falla con el código y el stderr (no un «terminó antes de responder» mudo).
+        let tmp2 = TempDir(tmp.0.join("dos"));
+        std::fs::create_dir_all(&tmp2.0).unwrap();
+        let (db, _ev, pool) = test_pool_env(&tmp2, agent, 4, &[("PILAS_TEST_DIE_ALWAYS", "1".to_string())]);
+        let b = start(&pool, &db, "Muere siempre");
+        let b = wait_run(&db, &b.id, "falla", |r| r.state == RunState::Failed, 60).await;
+        let err = b.error.unwrap_or_default();
+        lap(&format!("muere siempre → falló: {}", err.replace('\n', " ⏎ ")));
+        assert!(err.contains("código 1") && err.contains("prueba: Pi muere al arrancar"), "{err}");
+        pool.shutdown();
+    });
+}
+
+/// La cola de cambios también vale dentro de los subagentes (el guardián corre en ellos y pide el
+/// turno por la UI de la sesión principal): la tarea X cambió el archivo y quedó en revisión; un
+/// subagente de la tarea Y quiere editarlo sin haberlo leído → lo frena, lo lee, edita, y el cambio
+/// queda en el diario a nombre de Y. Modelo falso.
+/// `cargo test --lib -- --ignored subagente_en_la_cola_de_cambios --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn subagente_en_la_cola_de_cambios() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-subagente-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let file = repo.join("notas.md");
+        std::fs::write(&file, "<<FIN>>\n").unwrap();
+        let (target, blocked) = (file.to_string_lossy().into_owned(), Arc::new(AtomicUsize::new(0)));
+        let sub_blocked = blocked.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let user = msgs.iter().filter(|m| m["role"] == "user").map(text_of).collect::<Vec<_>>().join("\n");
+            let tools: Vec<String> = msgs.iter().filter(|m| m["role"] == "tool").map(text_of).collect();
+            let edited = tools.iter().any(|t| t.starts_with("Successfully replaced"));
+            let edit = |line: &str| Reply::Tool("edit".into(), json!({"path": target, "edits": [{"oldText": "<<FIN>>", "newText": format!("{line}\n<<FIN>>")}]}));
+            if user.contains("SUBAGENTE") {
+                if tools.last().is_some_and(|t| t.contains("Vuelve a leerlo")) {
+                    sub_blocked.fetch_add(1, Ordering::SeqCst);
+                    return Reply::Tool("read".into(), json!({"path": target}));
+                }
+                return if edited { Reply::Text("hecho".into()) } else { edit("línea S (subagente de Y)") };
+            }
+            if user.contains("TAREA X") {
+                return if edited { Reply::Text("listo".into()) } else { edit("línea X") };
+            }
+            // Principal de Y: lanza el subagente y espera su resultado.
+            if tools.is_empty() {
+                Reply::Tool("Agent".into(), json!({"prompt": "SUBAGENTE: agrega tu línea a notas.md", "description": "Editar notas", "subagent_type": "general-purpose", "run_in_background": false}))
+            } else {
+                Reply::Text("listo".into())
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(50), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 4, &[("PILAS_PERMISSIONS", "auto".to_string())]);
+        let start = |title: &str, msg: &str| {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            let cwd = Some(repo.to_string_lossy().into_owned());
+            pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), cwd, ..Default::default() }, msg, false).unwrap()
+        };
+        let x = start("Tarea X", "TAREA X: agrega tu línea");
+        let x = wait_run(&db, &x.id, "X en revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(x.state, RunState::Review, "{x:?}");
+        let y = start("Tarea Y", "TAREA Y: delega en un subagente");
+        let y = wait_run(&db, &y.id, "Y en revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(y.state, RunState::Review, "{y:?}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("línea X\n") && text.contains("línea S (subagente de Y)\n"), "{text}");
+        let rows: Vec<(String, Option<String>, String)> = {
+            let conn = db.conn_for_tests();
+            let mut st = conn.prepare("SELECT run_id, before_hash, after_hash FROM changes ORDER BY id").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!((rows[0].0.as_str(), rows[1].0.as_str()), (x.id.as_str(), y.id.as_str()), "el cambio del subagente va a nombre de su tarea");
+        assert_eq!(rows[1].1.as_deref(), Some(rows[0].2.as_str()), "el subagente partió de la versión de X");
+        assert_eq!(blocked.load(Ordering::SeqCst), 1, "el subagente tuvo que leer lo de X antes de editar");
+        let also: Vec<String> = db.changes_for_run(&y.id).unwrap()[0].also.iter().map(|o| o.title.clone()).collect();
+        assert_eq!(also, ["Tarea X"]);
+        lap("el subagente de Y pidió el turno del archivo, lo frenaron por el cambio de X, leyó y editó; diario a nombre de Y");
         pool.shutdown();
     });
 }

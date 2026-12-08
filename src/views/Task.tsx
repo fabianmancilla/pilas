@@ -5,6 +5,7 @@
  * escribir continúa su conversación.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
   getTask,
@@ -17,11 +18,13 @@ import {
   runPrompt,
   runSetOptions,
   runStop,
+  runChanges,
   runsOfTask,
   taskRun,
   GENERAL,
   RUN_STATE_LABEL,
   TASK_STATUS_LABEL,
+  type FileChange,
   type PromptMode,
   type Run,
   type Task,
@@ -50,6 +53,66 @@ function useDraft(taskId: string): [string, (v: string) => void] {
 }
 
 const shortPath = (p: string) => p.replace(/^C:\\Users\\[^\\]+/i, "~");
+
+/** Ruta relativa a la carpeta de la tarea si está dentro (sin distinguir mayúsculas, como Windows). */
+const relPath = (p: string, cwd: string) => {
+  const base = cwd.replace(/[\\/]+$/, "").toLowerCase();
+  const low = p.toLowerCase();
+  return low.startsWith(`${base}\\`) || low.startsWith(`${base}/`) ? p.slice(base.length + 1) : shortPath(p);
+};
+
+/** Archivos que cambió esta ejecución (cola de cambios por archivo) y si otra tarea tocó los mismos. */
+function ChangedFiles({ runId, cwd }: { runId: string; cwd: string }) {
+  const rev = useWork((s) => s.changesRev[runId] ?? 0);
+  const [files, setFiles] = useState<FileChange[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    // Mientras edita llegan varios avisos seguidos: se pide una vez cuando se calman.
+    const t = setTimeout(() => void runChanges(runId).then((f) => alive && setFiles(f)).catch(() => undefined), rev ? 300 : 0);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [runId, rev]);
+  if (files.length === 0) return null;
+  const added = files.reduce((n, f) => n + f.added, 0);
+  const removed = files.reduce((n, f) => n + f.removed, 0);
+  const shared = files.filter((f) => f.also.length > 0).length;
+  return (
+    <div className="changed-files">
+      <button className="link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? "▾" : "▸"} {files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}
+      </button>
+      <span className="delta">
+        +{added} −{removed}
+      </span>
+      {shared > 0 && (
+        <span className="chip shared" title="Pilas ordenó los cambios para que no se pisaran (cada tarea leyó lo de la otra antes de cambiarlo). Revisa que juntos tengan sentido.">
+          ⚠ {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
+        </span>
+      )}
+      {open && (
+        <ul>
+          {files.map((f) => (
+            <li key={f.path}>
+              <button className="link mono" title={`${f.path}\nMostrar en la carpeta`} onClick={() => void revealItemInDir(f.path).catch(toastError)}>
+                {relPath(f.path, cwd)}
+              </button>
+              <span className="delta">{f.created ? "nuevo" : `+${f.added} −${f.removed}`}</span>
+              {f.edits > 1 && <span className="muted">{f.edits} cambios</span>}
+              {f.also.map((o) => (
+                <button key={o.runId} className="chip shared" title={`Ir a «${o.title}» (${RUN_STATE_LABEL[o.state] ?? o.state})`} onClick={() => navigate({ kind: "task", id: o.taskId })}>
+                  también «{o.title.length > 32 ? `${o.title.slice(0, 31)}…` : o.title}»
+                </button>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function TaskView({ id }: { id: string }) {
   const cached = useWork((s) => s.tasks[id]);
@@ -431,6 +494,7 @@ export function TaskView({ id }: { id: string }) {
             </span>
           )}
         </div>
+        {shown && <ChangedFiles runId={shown.id} cwd={shown.cwd} />}
       </header>
 
       <div className="task-body">

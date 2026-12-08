@@ -1,5 +1,5 @@
 // Lanza una instancia de Pilas AISLADA para probar la UI por CDP (scripts/ui/cdp.mjs).
-//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223] [--escritorio]
+//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223] [--escritorio] [--exe <pilas.exe>]
 //   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] --salir      (sale de esa instancia, como Bandeja › Salir)
 // - Todo vive en <carpeta>: base, proyectos, sesiones, perfil de WebView2 y la carpeta del agente
 //   (memoria, skills, ajustes, permisos). No toca ~/.pilas ni la ventana real (pueden convivir: la
@@ -27,7 +27,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const dir = resolve(opt("--dir") ?? join(process.env.LOCALAPPDATA ?? homedir(), "Temp", "pilas-ui-prueba"));
 const port = String(opt("--puerto") ?? 9223);
 const copy = opt("--copiar");
-const exe = join(root, "src-tauri", "target", "debug", "pilas.exe");
+// --exe: otro ejecutable (p. ej. `cargo build --target-dir target/prueba` cuando tu Pilas abierta
+// tiene tomado target/debug/pilas.exe y cargo no puede reemplazarlo).
+const exe = resolve(opt("--exe") ?? join(root, "src-tauri", "target", "debug", "pilas.exe"));
 if (!existsSync(exe)) {
   console.error(`No existe ${exe}: corre «cargo build» en src-tauri.`);
   process.exit(1);

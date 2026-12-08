@@ -322,7 +322,7 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
       <select
         className="parallel-select"
         value={String(project.maxParallel ?? 0)}
-        title="Cuántas tareas de este proyecto trabajan a la vez. Automático: sin límite propio, pero una a la vez si la carpeta es un repositorio git (dos agentes editando el mismo repo se pisarían)."
+        title="Cuántas tareas de este proyecto trabajan a la vez. Automático: sin límite propio (solo el de Ajustes). Si dos tareas cambian el mismo archivo, Pilas ordena sus cambios para que no se pisen ni se pierdan."
         onChange={(e) => save({ maxParallel: Number(e.target.value) })}
       >
         <option value="0">a la vez: automático</option>

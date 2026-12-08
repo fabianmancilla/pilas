@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use crate::{
     admission::{self, Slot},
+    changes,
     broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
     db::{Db, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     model::{RunEvent, RunState, TaskEvent},
@@ -30,6 +31,8 @@ use crate::{
 /// Red de seguridad del repartidor: un turno que el guardián nunca soltó se libera solo.
 const TURN_TTL_MODEL: Duration = Duration::from_secs(15 * 60);
 const TURN_TTL_DESKTOP: Duration = Duration::from_secs(60 * 60);
+/// Un archivo se toma solo mientras se escribe (milisegundos): más de esto es un proceso trabado.
+const TURN_TTL_FILE: Duration = Duration::from_secs(2 * 60);
 
 /// Lo que se le manda a Pi tras recuperar una caída a mitad de turno.
 pub const RECOVERY_PROMPT: &str = "[Pilas] El proceso se reinició por una falla. Continúa la tarea desde donde \
@@ -51,12 +54,15 @@ pub struct PoolConfig {
     /// Repartidor de turnos (broker.rs): los procesos piden turno antes de cada llamada al modelo.
     pub turns: bool,
     pub limits: Limits,
+    /// Copias del contenido de antes y de después de cada cambio (changes.rs; `PILAS_CHANGES_DIR`).
+    pub changes_dir: PathBuf,
 }
 
 impl PoolConfig {
     pub fn new(engine: PathBuf, agent_dir: PathBuf) -> Self {
         PoolConfig {
             sessions_root: agent_dir.join("sessions"),
+            changes_dir: agent_dir.parent().unwrap_or(&agent_dir).join("cambios"),
             engine,
             agent_dir,
             // UX-PROYECTOS: límite global 4 (cada proceso pesa ~0.7 GB). Ajustable en Ajustes.
@@ -83,6 +89,8 @@ pub enum AppEvent {
     RunChanged { run: Run },
     TaskChanged { task: Task },
     InboxChanged { item: Option<InboxItem> },
+    /// Una ejecución cambió un archivo (Tarea › Cambios: `run_changes`).
+    ChangesChanged { run_id: String },
     /// `max_active`: límite global (Ajustes). `turns`: modelos, modelo local y escritorio en uso o
     /// con fila (broker.rs).
     PoolChanged { active: usize, queued: usize, live: usize, max_active: usize, turns: Vec<TurnUse> },
@@ -130,6 +138,9 @@ struct Inner {
     slots: HashMap<String, Slot>,
     /// Límite global de ejecuciones trabajando (Ajustes; empieza en `PoolConfig::max_active`).
     max_active: usize,
+    /// Cómo terminó el último proceso de cada ejecución (código y últimas líneas de stderr): el
+    /// proceso ya no está cuando `launch` arma el error.
+    last_exit: HashMap<String, (Option<i32>, VecDeque<String>)>,
 }
 
 pub struct Pool {
@@ -454,6 +465,12 @@ impl Pool {
         Resource::parse(resource).map(|r| self.lock().broker.peak(&r)).unwrap_or(0)
     }
 
+    /// El mayor pico entre los recursos cuya clave empieza con `prefix` (p. ej. `file:`).
+    #[cfg(test)]
+    pub fn turn_peak_max(&self, prefix: &str) -> usize {
+        self.lock().broker.peak_max(prefix)
+    }
+
     /// Ningún turno concedido ni en fila.
     #[cfg(test)]
     pub fn turns_idle(&self) -> bool {
@@ -498,10 +515,6 @@ impl Pool {
             priority: if run.as_ref().is_some_and(|r| r.origin == "routine") { 1 } else { 0 },
             project_id: project.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
             project_limit: project.as_ref().and_then(|p| p.max_parallel).filter(|n| *n > 0).map(|n| n as usize),
-            repo: run
-                .as_ref()
-                .and_then(|r| crate::sessions::git_root(Path::new(&r.cwd)))
-                .map(|p| p.to_string_lossy().replace('/', "\\").to_lowercase()),
             local: model.is_some_and(|m| crate::pi::is_local_model(&self.cfg.agent_dir, &m)),
         }
     }
@@ -586,9 +599,47 @@ impl Pool {
     // ─────────────────────── Arranque ───────────────────────
 
     async fn launch(self: Arc<Self>, run_id: String, message: String) {
-        if let Err(e) = self.launch_inner(&run_id, &message).await {
-            let tail = self.stderr_tail(&run_id);
-            self.fail(&run_id, &if tail.is_empty() { e } else { format!("{e}\n{tail}") });
+        let mut tries = 0u64;
+        loop {
+            tries += 1;
+            let Err(e) = self.launch_inner(&run_id, &message).await else { return };
+            // El vigilante del proceso suelta las respuestas pendientes antes de avisar la salida:
+            // esperar a que `on_exit` lo retire para saber si murió.
+            if e.starts_with("Pi terminó antes de responder") {
+                for _ in 0..40 {
+                    if self.proc_of(&run_id).is_none() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+            // ¿Pi murió mientras arrancaba (sin haber recibido el mensaje)? Se reintenta con el MISMO
+            // mensaje (no con el de recuperación: la conversación aún no tiene nada).
+            let died = self.proc_of(&run_id).is_none();
+            let starting = self.db.run_get(&run_id).ok().flatten().is_some_and(|r| r.state == RunState::Starting);
+            if died && starting && tries < 3 {
+                eprintln!("[pool] {run_id}: Pi no arrancó ({e}); reintento {tries} de 2");
+                tokio::time::sleep(Duration::from_millis(400 * tries)).await;
+                continue;
+            }
+            // Las últimas líneas de stderr pueden llegar un instante después de la salida.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let exit = self.lock().last_exit.remove(&run_id);
+            let detail = match exit {
+                Some((code, tail)) => {
+                    // Sin el aviso normal de Pi al crear una sesión con id propio.
+                    let tail = tail.iter().filter(|l| !l.starts_with("Warning: No project session found")).cloned().collect::<Vec<_>>();
+                    let tail = tail.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join("\n");
+                    let code = code.map(|c| format!(" (código {c})")).unwrap_or_default();
+                    if tail.is_empty() { format!("{e}{code}") } else { format!("{e}{code}\n{tail}") }
+                }
+                None => {
+                    let tail = self.stderr_tail(&run_id);
+                    if tail.is_empty() { e } else { format!("{e}\n{tail}") }
+                }
+            };
+            self.fail(&run_id, &detail);
+            return;
         }
     }
 
@@ -653,6 +704,7 @@ impl Pool {
         if self.cfg.turns {
             env.push(("PILAS_TURNS".to_string(), "1".to_string()));
         }
+        env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
         env.extend(self.cfg.extra_env.iter().cloned());
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
@@ -731,10 +783,15 @@ impl Pool {
     fn on_stderr(&self, run_id: &str, generation: u64, line: String) {
         let attached = {
             let mut i = self.lock();
-            if let Some(l) = i.live.get_mut(run_id).filter(|l| l.generation == generation) {
-                l.stderr_tail.push_back(clip(&line, 300));
-                while l.stderr_tail.len() > 12 {
-                    l.stderr_tail.pop_front();
+            let tail = match i.live.get_mut(run_id).filter(|l| l.generation == generation) {
+                Some(l) => Some(&mut l.stderr_tail),
+                // El proceso ya salió: las líneas que llegan tarde van a su registro de salida.
+                None => i.last_exit.get_mut(run_id).map(|(_, t)| t),
+            };
+            if let Some(t) = tail {
+                t.push_back(clip(&line, 300));
+                while t.len() > 12 {
+                    t.pop_front();
                 }
             }
             i.attached.contains(run_id)
@@ -753,7 +810,16 @@ impl Pool {
             }
             Effect::DialogOpened(d) => self.dialog_opened(run_id, generation, d),
             Effect::TurnAsked { dialog_id, lease, resource, who } => self.turn_asked(run_id, generation, dialog_id, lease, resource, who),
-            Effect::TurnReleased { lease, why: _ } => self.turn_released(run_id, &lease),
+            Effect::TurnReleased { lease, why: _, change } => {
+                if let Some(c) = change.as_ref().and_then(changes::ChangeIn::from_json) {
+                    match self.db.change_record(run_id, &c) {
+                        Ok(()) => self.emit(AppEvent::ChangesChanged { run_id: run_id.to_string() }),
+                        Err(e) => eprintln!("[cambios] no pude registrar {} de {run_id}: {e}", c.path),
+                    }
+                }
+                self.turn_released(run_id, &lease)
+            }
+            Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
         }
     }
@@ -765,7 +831,7 @@ impl Pool {
         let Some(resource) = Resource::parse(&resource).filter(|_| !lease.is_empty()) else {
             // Pedido mal formado: se concede para no trabar la ejecución (sigue sin turno).
             eprintln!("[turnos] pedido inválido de {run_id} ({resource:?}): se deja pasar");
-            self.send_grants(vec![Grant { owner, dialog_id, lease }]);
+            self.send_grants(vec![Grant { owner, dialog_id, lease, resource: None }]);
             return;
         };
         let priority = self.lock().live.get(run_id).map(|l| l.priority).unwrap_or(0);
@@ -782,8 +848,49 @@ impl Pool {
         self.emit_pool();
     }
 
-    /// Responde `ok` al diálogo `pilas:turno` de cada concesión. Si su proceso ya no está, el turno
-    /// se suelta (y quizá pasa a otro).
+    /// Lo que se responde al conceder: `ok`, o para un archivo cuyo último cambio es de otra tarea,
+    /// `{"ok":true,"other":{title, after, at, state}}` (el guardián no deja pisar esa versión sin leerla).
+    fn grant_value(&self, g: &Grant) -> String {
+        let Some(Resource::File(key)) = &g.resource else { return "ok".into() };
+        match self.db.change_last_other(key, &g.owner.run_id) {
+            Ok(Some(o)) => json!({"ok": true, "other": {"title": o.title, "after": o.after, "at": o.at, "state": o.state}}).to_string(),
+            Ok(None) => "ok".into(),
+            Err(e) => {
+                eprintln!("[cambios] {e}");
+                "ok".into()
+            }
+        }
+    }
+
+    /// Consultas del guardián (`pilas:consulta`). `otros-cambios`: cambios sin aceptar de otras tareas
+    /// en el repositorio de `cwd` (`[{title, files}]`), para no descartarlos con git.
+    fn answer_query(&self, run_id: &str, generation: u64, dialog_id: String, q: &Value) {
+        let answer = match q.get("kind").and_then(Value::as_str) {
+            Some("otros-cambios") => {
+                let cwd = PathBuf::from(q.get("cwd").and_then(Value::as_str).unwrap_or_default());
+                let root = crate::sessions::git_root(&cwd).unwrap_or(cwd);
+                let mut key = changes::path_key(&root.to_string_lossy());
+                if !key.ends_with(std::path::MAIN_SEPARATOR) {
+                    key.push(std::path::MAIN_SEPARATOR);
+                }
+                let open = self.db.changes_open_in(&key, run_id).unwrap_or_default();
+                Value::Array(open.into_iter().map(|(title, files)| json!({"title": title, "files": files})).collect())
+            }
+            _ => Value::Null,
+        };
+        let proc = self.lock().live.get(run_id).filter(|l| l.generation == generation).map(|l| l.proc.clone());
+        if let Some(p) = proc {
+            tauri::async_runtime::spawn(async move {
+                let rec = json!({"type": "extension_ui_response", "id": dialog_id, "value": answer.to_string()});
+                if let Err(e) = p.send(&rec).await {
+                    eprintln!("[consulta] no pude responder: {e}");
+                }
+            });
+        }
+    }
+
+    /// Responde el diálogo `pilas:turno` de cada concesión (`grant_value`). Si su proceso ya no está,
+    /// el turno se suelta (y quizá pasa a otro).
     fn send_grants(&self, grants: Vec<Grant>) {
         let mut pending = grants;
         let mut touched: Vec<String> = Vec::new();
@@ -795,8 +902,9 @@ impl Pool {
             match proc {
                 Some(p) => {
                     let me = self.arc();
+                    let value = self.grant_value(&g);
                     tauri::async_runtime::spawn(async move {
-                        let rec = json!({"type": "extension_ui_response", "id": g.dialog_id, "value": "ok"});
+                        let rec = json!({"type": "extension_ui_response", "id": g.dialog_id, "value": value});
                         if let Err(e) = p.send(&rec).await {
                             eprintln!("[turnos] no pude conceder a {}: {e}", g.owner.run_id);
                             let more = me.lock().broker.release(&g.lease);
@@ -817,7 +925,8 @@ impl Pool {
     fn refresh_waiting(&self, run_id: &str) {
         let (first, held, activity, holder) = {
             let i = self.lock();
-            let first = i.broker.waiting_of(run_id).into_iter().next();
+            // Los turnos de archivo duran milisegundos: no cambian el estado ni el texto de la tarea.
+            let first = i.broker.waiting_of(run_id).into_iter().find(|(r, _)| !matches!(r, Resource::File(_)));
             let holder = first.as_ref().filter(|(r, _)| !matches!(r, Resource::Model(_))).and_then(|(r, _)| i.broker.holder_of(r).cloned());
             (first, i.broker.held_by(run_id), i.live.get(run_id).and_then(|l| l.tracker.activity().map(String::from)), holder)
         };
@@ -1003,7 +1112,9 @@ impl Pool {
             match i.live.get(run_id) {
                 Some(l) if l.generation == generation => {
                     let r = (l.stopping, l.proc.pid);
-                    i.live.remove(run_id);
+                    if let Some(l) = i.live.remove(run_id) {
+                        i.last_exit.insert(run_id.to_string(), (code, l.stderr_tail));
+                    }
                     r
                 }
                 _ => return, // proceso viejo
@@ -1021,6 +1132,11 @@ impl Pool {
         let Ok(Some(run)) = self.db.run_get(run_id) else { return };
         if !run.state.is_active() {
             return; // se cayó sin trabajo: se reanuda cuando haga falta
+        }
+        if run.state == RunState::Starting {
+            // Murió mientras arrancaba (aún sin el mensaje): lo reintenta `launch` con el mismo mensaje.
+            self.pump();
+            return;
         }
         self.expire_dialogs(run_id, "caducó");
         let crashes = {
@@ -1073,7 +1189,7 @@ impl Pool {
     }
 
     fn reap(&self) {
-        let (expired, grants) = self.lock().broker.expire(Instant::now(), TURN_TTL_MODEL, TURN_TTL_DESKTOP);
+        let (expired, grants) = self.lock().broker.expire(Instant::now(), TURN_TTL_MODEL, TURN_TTL_DESKTOP, TURN_TTL_FILE);
         for a in &expired {
             eprintln!("[turnos] venció el turno de {} de {} ({}): nadie lo soltó", a.resource.label(), a.owner.run_id, a.who);
         }
