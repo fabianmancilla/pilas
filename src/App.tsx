@@ -4,6 +4,7 @@ import {
   filterModels,
   forgetMemory,
   requestMemoryList,
+  runRetro,
   rpc,
   send as sendToPi,
   startPi,
@@ -13,6 +14,7 @@ import {
   type PiModel,
   type MemorySnapshot,
   type MemoryNoteView,
+  type RetroSnapshot,
   type SubagentView,
 } from "./pi/bridge";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -153,13 +155,67 @@ function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) 
 
 const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
 
+const VERDICT: Record<string, string> = { useful: "útil", irrelevant: "irrelevante", wrong: "incorrecta" };
+
+function RetroBlock({ retro, onError }: { retro: RetroSnapshot | null; onError: (msg: string) => void }) {
+  const last = retro?.last;
+  const when = last ? new Date(last.at).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" }) : "";
+  return (
+    <div className="retro">
+      <div className="retro-head">
+        <strong>Auto-mejora</strong>
+        <span className="muted small">{retro?.running ? "revisando sesión…" : last ? `última: ${when}` : "sin retrospectivas"}</span>
+        <button
+          className="link"
+          disabled={!!retro?.running}
+          title="Revisa esta sesión: guarda el episodio, aprende lecciones y califica las notas usadas"
+          onClick={() => void runRetro().catch((e) => onError(String(e)))}
+        >
+          retrospectiva
+        </button>
+      </div>
+      {last && !retro?.running && (
+        <div className="retro-body">
+          {last.error ? (
+            <div className="notice-error small">⚠ {last.error}</div>
+          ) : (
+            <>
+              <div className="muted small">
+                {last.userTurns} turnos · {last.frictions} fricciones · {last.model}
+              </div>
+              {last.lessons.map((l, i) => (
+                <div key={i} className="retro-item">
+                  <span className="retro-tag">{l.status === "saved" ? "nueva" : l.status === "updated" ? "corregida" : l.status}</span> {l.text}
+                </div>
+              ))}
+              {last.feedback.length > 0 && (
+                <div className="muted small">
+                  Notas usadas: {last.feedback.map((f) => `${f.id} ${VERDICT[f.verdict] ?? f.verdict}${f.result === "deleted" || f.result === "borrada" ? " (borrada)" : ""}`).join(" · ")}
+                </div>
+              )}
+              {last.skills.map((s, i) => (
+                <div key={i} className="retro-item">
+                  <span className="retro-tag">skill sugerida</span> {s.name}: {s.why}
+                </div>
+              ))}
+              {!last.lessons.length && !last.skills.length && <div className="muted small">Sin lecciones nuevas.</div>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MemoryPanel({
   mem,
   list,
+  retro,
   onError,
 }: {
   mem: MemorySnapshot;
   list: MemoryNoteView[] | null;
+  retro: RetroSnapshot | null;
   onError: (msg: string) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -229,6 +285,7 @@ function MemoryPanel({
       ) : (
         <p className="muted small">El último turno no necesitó memoria.</p>
       )}
+      <RetroBlock retro={retro} onError={onError} />
     </div>
   );
 }
@@ -456,7 +513,7 @@ export default function App() {
         </section>
 
         <aside className="side">
-          {state.memory && <MemoryPanel mem={state.memory} list={state.memoryList} onError={notifyError} />}
+          {state.memory && <MemoryPanel mem={state.memory} list={state.memoryList} retro={state.retro} onError={notifyError} />}
           {subagents.length > 0 && (
             <>
               <div className="side-head">

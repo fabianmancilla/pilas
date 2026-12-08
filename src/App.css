@@ -181,6 +181,12 @@ select, input, textarea {
 .mem-id { color: var(--accent); }
 .mem-x { margin-left: auto; padding: 0 6px; border: none; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
 .mem-x:hover { color: var(--err); }
+.retro { border-top: 1px dashed var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.retro-head { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.retro-head .link { margin-left: auto; }
+.retro-body { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+.retro-item { font-size: 12px; }
+.retro-tag { font-family: var(--mono); font-size: 10.5px; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; }
 button.link { border: none; background: none; padding: 0; color: var(--accent); font-family: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
 .log-toggle { font-size: 12px; }
 .log {

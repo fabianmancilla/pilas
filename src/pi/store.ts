@@ -1,4 +1,4 @@
-import { textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type SubagentSnapshot } from "./bridge";
+import { textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 
 export type Status = "stopped" | "starting" | "idle" | "working";
 
@@ -46,6 +46,7 @@ export type State = {
   subagents: SubagentSnapshot | null;
   memory: MemorySnapshot | null;
   memoryList: MemoryNoteView[] | null;
+  retro: RetroSnapshot | null;
   dialogs: Dialog[];
   queue: { steering: string[]; followUp: string[] };
   log: string[];
@@ -68,6 +69,7 @@ export const initialState: State = {
   subagents: null,
   memory: null,
   memoryList: null,
+  retro: null,
   dialogs: [],
   queue: { steering: [], followUp: [] },
   log: [],
@@ -250,6 +252,13 @@ function onExtensionUi(state: State, e: PiEvent): State {
         try {
           const data = e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null;
           return e.widgetKey === "pilas:memory" ? { ...state, memory: data } : { ...state, memoryList: data?.notes ?? null };
+        } catch {
+          return state;
+        }
+      }
+      if (e.widgetKey === "pilas:retro") {
+        try {
+          return { ...state, retro: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
         } catch {
           return state;
         }

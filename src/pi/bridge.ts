@@ -117,6 +117,22 @@ export type MemorySnapshot = {
   lastRecall: { query: string; tokens: number; ms: number; notes: MemoryNoteView[] } | null;
 };
 
+/** Resultado de retro.ts (widget pilas:retro). */
+export type RetroOutcome = {
+  sessionFile: string;
+  at: number;
+  model: string;
+  episode?: { id: string; text: string };
+  lessons: Array<{ status: string; id?: string; text: string }>;
+  feedback: Array<{ id: string; verdict: string; result: string }>;
+  skills: Array<{ name: string; why: string }>;
+  frictions: number;
+  userTurns: number;
+  error?: string;
+};
+export type RetroSnapshot = { v: 1; running: string | null; last: RetroOutcome | null; model: string };
+export const runRetro = () => rpc({ type: "prompt", message: "/pilas-retro" });
+
 export const forgetMemory = (id: string) => rpc({ type: "prompt", message: `/pilas-memory-forget ${id}` });
 export const requestMemoryList = () => rpc({ type: "prompt", message: "/pilas-memory-list" });
 

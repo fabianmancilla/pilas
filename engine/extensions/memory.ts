@@ -14,11 +14,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { Embedder } from "../lib/embedder.ts";
-import { approxTokens, MemoryStore, type Hit, type Kind } from "../lib/memory-store.ts";
+import { approxTokens, type Hit, type Kind } from "../lib/memory-store.ts";
+import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 
 const BUDGET = Number(process.env.PILAS_MEMORY_BUDGET) || 800;
 const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
@@ -74,10 +73,8 @@ const fmtNote = (h: { id: string; kind: Kind; scope: string; text: string }) =>
   `- [${h.id}${h.scope === "project" ? "·proyecto" : ""}] ${h.text}`;
 
 export default function (pi: ExtensionAPI) {
-  const dir = join(getAgentDir(), "memory");
+  const { dir, embedder, store } = memoryRuntime();
   const corePath = join(dir, "core.md");
-  const embedder = new Embedder();
-  const store = new MemoryStore(join(dir, "memory.db"), embedder);
 
   let ui: UI | undefined;
   let cwd = process.cwd();
@@ -110,6 +107,8 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
+  pi.events.on(MEMORY_CHANGED, () => publish());
+
   // Carga el modelo en segundo plano; al terminar, calcula embeddings pendientes.
   embedder
     .warmup()
@@ -141,6 +140,8 @@ export default function (pi: ExtensionAPI) {
           const block = `<memoria_relevante>\n${chosen.map(fmtNote).join("\n")}\n</memoria_relevante>`;
           recall = { block, hits: chosen, query: event.prompt, tokens: approxTokens(block), ms: Math.round(performance.now() - t0) };
           store.markUsed(chosen.map((h) => h.id));
+          // Rastro para la retrospectiva (no entra al contexto del modelo).
+          pi.appendEntry("pilas-recall", { query: event.prompt.slice(0, 300), ids: chosen.map((h) => h.id) });
         }
       } catch (err) {
         ctx.ui.notify(`Memoria: no pude buscar (${err instanceof Error ? err.message : err})`, "warning");

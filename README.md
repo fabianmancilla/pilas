@@ -58,6 +58,25 @@ Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
 - La UI muestra qué notas se usaron en cada turno y deja ver o borrar todas las notas y editar el núcleo.
 - Pruebas: `node engine/scripts/memory-test.ts` (calidad y respaldo, sin Pi) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
 
+## Auto-mejora
+
+```
+fricción (automática, 0 tokens) → retrospectiva (modelo barato, fuera del contexto) → memoria
+```
+
+1. **Fricción:** se registran sin costo, como entradas `pilas-friction` de la sesión que no entran al contexto: errores de herramientas, turnos abortados y correcciones del usuario a mitad de turno. Las notas que se inyectaron quedan en entradas `pilas-recall`.
+2. **Retrospectiva:** `PILAS_RETRO_MODEL` (por defecto `zai/glm-5-turbo`) recibe la sesión resumida (≈4K tokens como máximo), las fricciones, las notas usadas y las lecciones parecidas que ya existen. Devuelve JSON con:
+   - un **episodio** (uno por sesión, se actualiza si la sesión se vuelve a revisar);
+   - **hasta 3 lecciones** con evidencia, que se deduplican o reemplazan a una existente con `replaces`;
+   - un **veredicto por nota usada**: útil +1, irrelevante -1, o incorrecta, que se corrige o se borra. Una nota que llega a -3 se borra sola;
+   - **skills sugeridas**: solo se proponen, no se crean.
+3. **Cuándo corre:**
+   - con el botón *retrospectiva* de la UI (`/pilas-retro`);
+   - al iniciar cada sesión, sobre las sesiones de los últimos 7 días sin revisar o que siguieron usándose después de su revisión (máximo 3). Así sobrevive a cierres bruscos de la app.
+4. **Costo en el prompt principal:** 0 tokens. No registra herramientas; es solo un comando.
+
+Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <modelo> "<prompt>"`.
+
 ## Estado (esqueleto)
 
 Verificado el 7 dic 2026:
@@ -69,9 +88,9 @@ Pendiente:
 - [x] Subagentes en paralelo (`pi-subagents` + `pilas-bridge.ts`). Verificado con el motor: 2 en paralelo, corregir a mitad de la tarea y detener. Ajustes en `~/.pilas/agent/subagents.json` (descripción `compact` y workflows como skill): el prompt base pasa de ~10.4K a ~4.9K tokens. Pruebas: `SMOKE_STEER="..."`, `SMOKE_STOP=1` y `SMOKE_LINGER=ms` en `smoke-rpc.mjs`.
 - [ ] Revisar el panel de subagentes en la UI (hecho, pero sin prueba visual).
 - [x] Memoria con presupuesto fijo de tokens (`engine/extensions/memory.ts`, `engine/lib/`). Detalles abajo.
-- [ ] Episodios automáticos al cerrar sesión. Llegan con la auto-mejora; hoy solo se guardan con `memory_save kind=episode`.
-- [ ] Pasarle a `claude_code` las 2-3 lecciones relevantes dentro de la tarea delegada.
-- [ ] Ciclo de auto-mejora: fricción → retrospectiva → lecciones.
+- [x] Episodios automáticos: la retrospectiva guarda uno por sesión.
+- [x] `claude_code` recibe hasta 3 lecciones relevantes dentro de la tarea delegada (puntaje ≥ 0.35).
+- [x] Ciclo de auto-mejora (`engine/extensions/retro.ts`). Detalles abajo.
 - [ ] Uso de computadora vía cua-driver (MCP).
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [ ] Renderizar Markdown en el chat.
