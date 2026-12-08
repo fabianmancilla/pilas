@@ -1,0 +1,49 @@
+# Auditoría (8 dic 2026)
+
+Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
+
+## Corregido en esta revisión
+
+| Hueco | Evidencia | Arreglo |
+|---|---|---|
+| La retrospectiva revisaba sesiones de **subagentes** como si fueran del usuario | episodio `yaks4m` salió de `Explore#…` | `retro.ts` las detecta (`parentSession` o nombre `Tipo#xxxxxxxx`) y las marca `skipped: subagente` (probado) |
+| Al reiniciar Pi, el `exited` tardío del proceso viejo podía marcar como detenido al nuevo | canales distintos, mismo reducer | `bridge.ts`: solo el canal del arranque más reciente entrega eventos; `starting` cierra lo que quedó abierto |
+| "Sesión nueva" dejaba el panel de subagentes y la cola de la sesión anterior | `clear` solo limpiaba items | también limpia `subagents` y `queue` |
+| SQLite sin `busy_timeout`: dos procesos (app + pruebas) fallaban con `SQLITE_BUSY` | | `PRAGMA busy_timeout = 5000` |
+| `projectRoot` copiado en 3 archivos (riesgo de claves de proyecto distintas) | memory.ts, retro.ts | todos importan `lib/project.ts` |
+
+## Máquinas de estado implícitas
+
+| Dónde | Estados | Riesgo |
+|---|---|---|
+| Proceso Pi (`pi.rs` + `store.status`) | stopped → starting → idle ⇄ working → stopped | No hay estado *caído*: si Pi muere, la UI queda en "detenido" y la conversación no se reanuda. Transiciones repartidas entre Rust, `App.start()` y el reducer. |
+| Turno (items `streaming`, tools `running`) | se infiere de eventos | Depende de `lastStreaming()`; si se pierde un `message_start`, el texto no tiene dónde ir. Aceptable. |
+| Subagentes (`pilas-bridge.ts`) | estados de pi-subagents + polling on/off | El polling se apaga solo; correcto. |
+| Retrospectiva (`retro.ts`) | `running`/`last` en memoria + tabla `retros` | Sin "en curso" en la base: dos procesos pueden revisar la misma sesión a la vez. |
+| Embeddings | idle → loading → ready / error | Con error cae a búsqueda por palabras. Correcto. |
+| Diálogos de extensiones | cola + `window.confirm/prompt` | Bloquea toda la ventana mientras está abierto. No sirve para aprobar acciones de escritorio. |
+
+**Recomendación:** formalizar solo la del proceso Pi (enum + transiciones en un solo lugar, con *caído → reiniciando → reanudado*). Las demás están bien como están.
+
+## Pendiente, por prioridad
+
+### Alta (antes de control de escritorio)
+1. **Permisos:** `bash`, `write`, `edit` y `claude_code` (acceptEdits) corren sin aprobación. Pi permite bloquear con el hook `tool_call` → extensión `permissions.ts` + diálogo de aprobación no bloqueante en la UI.
+2. **El escritorio es un recurso único:** hasta 4 subagentes en paralelo podrían pelear por mouse y teclado. Dar las herramientas de computer use solo al agente principal (o un "turno" exclusivo).
+3. **Modelos locales en paralelo:** `maxConcurrent` es global, no por proveedor. Dos subagentes con modelos locales pesados pueden congelar Windows (ya pasó). Limitar a 1 local a la vez.
+4. **Recuperación tras caída:** reabrir la última sesión (`switch_session`) y recargar el chat (`get_messages`).
+
+### Media
+5. Los subagentes **no cargan las extensiones de Pilas** (Pi solo pasa `-e` a la sesión principal; verificado con sonda): no reciben lecciones. Inyectarlas en la tarea como se hace con `claude_code`.
+6. Escritores en paralelo sobre el mismo repo sin aislamiento → usar `isolation: worktree` de pi-subagents para los que editan.
+7. El chat re-renderiza todo en cada token: sesiones largas se volverán lentas (memo + virtualización).
+8. Sin vigilante: si el proveedor se cuelga, "trabajando" no termina solo (existe *Detener*).
+
+### Empaquetado
+9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
+
+## ¿Lista la arquitectura para lo que sigue?
+
+- **Control de escritorio:** la base sí. Pi trae MCP nativo (`pi-mcp`, exposición diferida vía `tool_search` = 0 tokens hasta usarse) y pasa imágenes de las herramientas al modelo; `glm-5.4` y `glm-5.3-flash` aceptan imágenes (los locales no). Faltan los puntos 1–3.
+- **Versión empaquetada:** falta el punto 9.
+- **Local + remoto a la vez:** Pi lo soporta; falta el punto 3.

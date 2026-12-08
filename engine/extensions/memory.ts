@@ -12,7 +12,8 @@
  * La UI recibe qué notas se usaron vía setWidget("pilas:memory").
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { projectRoot } from "../lib/project.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -32,16 +33,6 @@ const CORE_SEED = `- Escribe en español de México; directo, sin relleno.
 `;
 
 type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
-
-function projectRoot(cwd: string): string {
-  let dir = resolve(cwd);
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return dir;
-    const up = dirname(dir);
-    if (up === dir) return resolve(cwd);
-    dir = up;
-  }
-}
 
 function readCore(path: string): { text: string; truncated: boolean } {
   if (!existsSync(path)) {
