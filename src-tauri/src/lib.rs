@@ -1,3 +1,4 @@
+mod broker;
 mod db;
 mod helpers;
 mod ids;
@@ -54,6 +55,10 @@ pub fn run() {
                 sink_subs.send(e)
             });
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
+            // Cupos del repartidor de turnos (Ajustes › Modelos); sin ajuste, los de broker.rs.
+            if let Ok(Some(caps)) = db.setting_get(broker::CAPS_KEY) {
+                cfg.limits = broker::Limits::from_json(&caps);
+            }
             // Pruebas aisladas: sesiones en otra carpeta (junto con PILAS_DB y PILAS_PROJECTS_DIR).
             if let Some(dir) = std::env::var_os("PILAS_SESSIONS_DIR") {
                 cfg.sessions_root = dir.into();
@@ -129,6 +134,7 @@ pub fn run() {
             work::settings_get,
             work::settings_set,
             work::app_quit,
+            work::turns_set_caps,
             tray::app_info,
             work::permissions_set_global,
             pi::models_set_default,

@@ -6,6 +6,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
+/** Uso de un recurso del repartidor de turnos (broker.rs): modelo remoto, modelo local o escritorio. */
+export type TurnUse = { resource: string; label: string; inUse: number; cap: number; waiting: number };
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
@@ -178,7 +180,7 @@ export type AppEvent =
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
   | { kind: "inboxChanged"; item: InboxItem | null }
-  | { kind: "poolChanged"; active: number; queued: number; live: number }
+  | { kind: "poolChanged"; active: number; queued: number; live: number; turns: TurnUse[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number };
 
@@ -261,6 +263,9 @@ export const appInfo = () => invoke<{ test: boolean }>("app_info");
 /** Salir de Pilas: sin `force`, si algo trabaja Rust pregunta primero (evento quitRequested). */
 export const quitApp = (force = false) => invoke<void>("app_quit", { force });
 export const setSetting = (key: string, value: string) => invoke<void>("settings_set", { key, value });
+/** Cupos del repartidor de turnos: `{"zai/*": 5}` (peticiones a la vez por modelo). Valen ya. */
+export const TURN_CAPS_KEY = "turns.caps";
+export const setTurnCaps = (caps: Record<string, number>) => invoke<void>("turns_set_caps", { caps: JSON.stringify(caps) });
 
 // ─────────────────────── Modelos y chat ───────────────────────
 

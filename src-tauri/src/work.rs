@@ -426,6 +426,15 @@ pub async fn settings_set(db: DbState<'_>, key: String, value: String) -> Result
     db.setting_set(&key, &value)
 }
 
+/// Cupos del repartidor de turnos (`{"zai/*": 5, "zai/glm-5.4": 4, "*": 8}`): se guardan y valen ya.
+#[tauri::command]
+pub async fn turns_set_caps(db: DbState<'_>, pool: PoolState<'_>, caps: String) -> Result<(), String> {
+    serde_json::from_str::<serde_json::Map<String, Value>>(&caps).map_err(|e| format!("cupos inválidos: {e}"))?;
+    db.setting_set(crate::broker::CAPS_KEY, &caps)?;
+    pool.set_limits(crate::broker::Limits::from_json(&caps));
+    Ok(())
+}
+
 /// Conversación de una sesión sin arrancar Pi.
 #[tauri::command]
 pub async fn session_read(path: String) -> Result<SessionView, String> {

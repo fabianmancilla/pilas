@@ -93,10 +93,21 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
         .filter(|v| !v.as_str().is_some_and(is_pilas_guard))
         .collect();
     list.insert(0, Value::String(guard_s));
-    if obj.get("extensions") == Some(&Value::Array(list.clone())) {
+    let mut changed = false;
+    if obj.get("extensions") != Some(&Value::Array(list.clone())) {
+        obj.insert("extensions".into(), Value::Array(list));
+        changed = true;
+    }
+    // Reintentos más largos que los de Pi (3: 2, 4 y 8 s): con el repartidor un 429/1302 de z.ai es
+    // raro (títulos, retrospectivas u otras apps con la misma cuenta) y casi siempre pasa en segundos.
+    // Solo si no hay un bloque `retry`: lo que el usuario haya puesto manda.
+    if !obj.contains_key("retry") {
+        obj.insert("retry".into(), serde_json::json!({ "maxRetries": 5, "baseDelayMs": 2000 }));
+        changed = true;
+    }
+    if !changed {
         return Ok(());
     }
-    obj.insert("extensions".into(), Value::Array(list));
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }
@@ -242,5 +253,29 @@ mod tests {
         assert_eq!((m[0].provider.as_str(), m[0].id.as_str(), m[0].reasoning), ("lmstudio", "qwen/qwen4-35b-a3b", false));
         assert_eq!((m[1].id.as_str(), m[1].context.as_str(), m[1].reasoning, m[1].images), ("glm-5.4", "1M", true, true));
         assert!(parse_model_table("Error: no models").is_empty());
+    }
+
+    #[test]
+    fn ajustes_que_pilas_necesita() {
+        let tmp = std::env::temp_dir().join(format!("pilas-pi-{}", std::process::id()));
+        let engine = tmp.join("engine");
+        std::fs::create_dir_all(engine.join("guard")).unwrap();
+        std::fs::write(engine.join("guard").join("index.ts"), "").unwrap();
+        let agent = tmp.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let read = || serde_json::from_str::<Value>(&std::fs::read_to_string(agent.join("settings.json")).unwrap()).unwrap();
+        // Sin settings.json: guardián primero y reintentos de Pilas.
+        ensure_guard_extension(&agent, &engine).unwrap();
+        let s = read();
+        assert!(s["extensions"][0].as_str().unwrap().ends_with("index.ts"));
+        assert_eq!(s["retry"]["maxRetries"], 5);
+        // Un bloque retry propio no se toca; otra extensión se conserva después del guardián.
+        std::fs::write(agent.join("settings.json"), r#"{"retry": {"maxRetries": 1}, "extensions": ["C:\\otra\\ext.ts"]}"#).unwrap();
+        ensure_guard_extension(&agent, &engine).unwrap();
+        let s = read();
+        assert_eq!(s["retry"], serde_json::json!({"maxRetries": 1}));
+        assert_eq!(s["extensions"].as_array().unwrap().len(), 2);
+        assert!(s["extensions"][1].as_str().unwrap().ends_with("ext.ts"));
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }
