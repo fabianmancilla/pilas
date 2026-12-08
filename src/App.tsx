@@ -121,7 +121,7 @@ function fmtMs(ms?: number) {
 }
 
 function argSummary(args: Record<string, unknown>) {
-  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? "";
+  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? args.text ?? args.name ?? args.query ?? (args.pid ? `pid ${args.pid}` : "");
   const s = String(v).replace(/\s+/g, " ").trim();
   return s.length > 110 ? `${s.slice(0, 109)}…` : s;
 }
@@ -142,10 +142,13 @@ function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
     <div className={`tool tool-${item.status}`}>
       <div className="tool-head">
         <span className="dot" />
-        <strong>{item.name}</strong>
+        <strong>{item.name.startsWith("mcp__escritorio__") ? `🖥 ${item.name.slice(17)}` : item.name}</strong>
         <span className="muted">{argSummary(item.args)}</span>
         <span className="tool-time">{elapsed > 0 ? fmtMs(elapsed) : ""}</span>
       </div>
+      {item.image && (
+        <img className="tool-shot" src={item.image} alt="captura" title="Clic para abrir en grande" onClick={() => window.open(item.image, "_blank")} />
+      )}
       {item.output && <pre className="tool-output">{item.output.slice(-2000)}</pre>}
     </div>
   );

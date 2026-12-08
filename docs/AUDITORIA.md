@@ -34,6 +34,8 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 4. **Recuperación tras caída:** reabrir la última sesión (`switch_session`) y recargar el chat (`get_messages`).
 
 ### Media
+- (nuevo) Los subagentes heredan secciones del prompt que mencionan herramientas que no tienen (`claude_code`, `memory_*`, `tool_search`): gastan tokens y los confunden. Revisar `prompt_mode` de pi-subagents.
+- (nuevo) Mientras una herramienta espera permiso, su tarjeta cuenta tiempo como si estuviera corriendo; mostrar "esperando permiso".
 5. Los subagentes **no cargan las extensiones de Pilas** (Pi solo pasa `-e` a la sesión principal; verificado con sonda): no reciben lecciones. Inyectarlas en la tarea como se hace con `claude_code`.
 6. Escritores en paralelo sobre el mismo repo sin aislamiento → usar `isolation: worktree` de pi-subagents para los que editan.
 7. El chat re-renderiza todo en cada token: sesiones largas se volverán lentas (memo + virtualización).

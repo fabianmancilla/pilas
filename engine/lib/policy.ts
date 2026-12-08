@@ -33,7 +33,7 @@ const SHELL_RULES: Rule[] = [
   { id: "publicar-paquete", re: /\b(npm|pnpm|yarn)\s+(publish|unpublish)\b|\bcargo\s+publish\b|\btwine\s+upload\b/i, reason: "publicar un paquete" },
   { id: "instalar-sistema", re: /\b(npm|pnpm|yarn)\s+(i|install|add)\b[^|;&\n]*\s(-g|--global)\b|\b(winget|choco|scoop)\s+(install|uninstall|upgrade)\b|\bpip3?\s+install\b|\buv\s+tool\s+install\b|\bcargo\s+install\b|\bmsiexec\b|\bAdd-AppxPackage\b/i, reason: "instalar o desinstalar software" },
   { id: "script-remoto", re: /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sh|bash|zsh|iex|Invoke-Expression|powershell|pwsh|python)\b/i, reason: "descargar y ejecutar un script" },
-  { id: "sistema", re: /\b(shutdown|restart-computer|stop-computer|format|diskpart|bcdedit|mkfs|sudo)\b|\breg(\.exe)?\s+(add|delete|import)\b|\bsetx\b|\bsc(\.exe)?\s+(delete|stop|config|create)\b|\bSet-ExecutionPolicy\b|\bdd\s+if=/i, reason: "cambiar la configuración del sistema" },
+  { id: "sistema", re: /\b(shutdown|restart-computer|stop-computer|diskpart|bcdedit|mkfs|sudo)\b|(^|[;&|]\s*)format(\.com)?\s+[a-z]:|\bFormat-Volume\b|\breg(\.exe)?\s+(add|delete|import)\b|\bsetx\b|\bsc(\.exe)?\s+(delete|stop|config|create)\b|\bSet-ExecutionPolicy\b|\bdd\s+if=/i, reason: "cambiar la configuración del sistema" },
   { id: "matar-procesos", re: /\btaskkill\b|\bStop-Process\b|\bkill\s+-9\b|\bpkill\b|\bkillall\b/i, reason: "terminar procesos" },
   { id: "secretos", re: /auth\.json|\.ssh[\\/]|id_(rsa|ed25519)|\.env(\.[a-z]+)?\b|credentials|\.npmrc|\.git-credentials/i, reason: "tocar credenciales o secretos" },
 ];
@@ -52,18 +52,31 @@ function abs(p: string, cwd: string): string {
 
 const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** Herramientas MCP que solo observan (por nombre), por si el servidor no declara `readOnlyHint`. */
+const MCP_READ_ONLY = /^(get_|list_|zoom$|verify_state$|page$|check_permissions$|health_report$)/;
+
 /** Herramientas que solo leen: nunca preguntan. */
 const READ_ONLY = new Set(["read", "grep", "find", "ls", "memory_search", "get_subagent_result", "tool_search"]);
 
 /**
  * `null` = se permite sin preguntar. `project` = raíz del proyecto (escrituras dentro: libres en modo seguro).
  */
-export function classify(mode: Mode, toolName: string, input: Record<string, any>, cwd: string, project: string): Risk | null {
+export function classify(
+  mode: Mode,
+  toolName: string,
+  input: Record<string, any>,
+  cwd: string,
+  project: string,
+  hints?: { readOnly?: boolean },
+): Risk | null {
   if (mode === "auto" || READ_ONLY.has(toolName)) return null;
 
   if (toolName.startsWith("mcp__")) {
-    const server = toolName.split("__")[1] ?? "mcp";
-    return { key: `mcp:${server}`, reason: `usar la herramienta externa «${server}»`, detail: `${toolName} ${clip(JSON.stringify(input ?? {}), 200)}` };
+    const [, server = "mcp", tool = ""] = toolName.split("__");
+    // Mirar (capturas, listas de ventanas) no pregunta; actuar sí. En estricto pregunta todo.
+    if (mode !== "estricto" && (hints?.readOnly === true || MCP_READ_ONLY.test(tool))) return null;
+    const reason = server === "escritorio" ? "controlar el escritorio (clic, teclado, abrir apps)" : `usar la herramienta externa «${server}»`;
+    return { key: `mcp:${server}`, reason, detail: `${tool} ${clip(JSON.stringify(input ?? {}), 200)}` };
   }
 
   if (toolName === "bash" || toolName === "powershell") {

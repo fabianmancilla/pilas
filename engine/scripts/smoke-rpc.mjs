@@ -175,5 +175,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (process.exitCode) console.log("eventos:", JSON.stringify(counts));
-  child.kill();
+  // Matar el árbol completo (Pi + servidores MCP como cua-driver); child.kill() deja huérfanos en Windows.
+  if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else child.kill();
 }

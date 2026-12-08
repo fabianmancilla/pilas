@@ -50,7 +50,8 @@ export default function (pi: ExtensionAPI) {
     }
 
     // --- permisos ---
-    const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd));
+    const hints = (pi as any).getAllTools?.().find((t: any) => t.name === event.toolName)?.annotations;
+    const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint });
     if (!risk) return;
     const fallback = ctx.hasUI
       ? async (): Promise<Decision> => ((await ctx.ui.confirm("Permiso", `${risk.reason}\n${risk.detail}`, { timeout: 300_000 })) ? "once" : "deny")

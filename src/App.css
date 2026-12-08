@@ -250,6 +250,8 @@ select, input, textarea {
 .local-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2f8; border: 1px solid var(--border); white-space: nowrap; }
 .status-recovering .dot { background: #c98a00; animation: pulse 1s infinite; }
 
+.tool-shot { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border: 1px solid var(--border); border-radius: 6px; cursor: zoom-in; object-fit: contain; background: #f7f9fc; }
+
 .panel-error { font-size: 12px; color: var(--err); border: 1px solid #f1c4c4; border-radius: 8px; padding: 6px 8px; background: #fff; }
 button.link { border: none; background: none; padding: 0; color: var(--accent); font-family: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
 .log-toggle { font-size: 12px; }
