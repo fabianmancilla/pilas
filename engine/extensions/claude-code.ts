@@ -12,9 +12,35 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { memoryRuntime } from "../lib/memory-runtime.ts";
+import { projectRoot } from "../lib/project.ts";
 
 const CLAUDE_BIN = process.env.PILAS_CLAUDE_BIN || "claude";
 const MAX_PROGRESS_LINES = 20;
+const LESSON_MIN_SCORE = 0.35; // un poco más estricto que la memoria del orquestador (0.32)
+const LESSON_MAX = 3;
+
+/** Lecciones de la memoria de Pilas relevantes para la tarea (Claude Code no ve la conversación). */
+export async function lessonsFor(task: string, cwd: string): Promise<{ block: string; ids: string[] }> {
+  try {
+    const { store } = memoryRuntime();
+    const project = projectRoot(cwd);
+    const hits = await store.search(task, { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 3000 });
+    const top = hits[0]?.score ?? 0;
+    const chosen = hits
+      .filter((h) => h.via !== "embeddings" || (h.score >= LESSON_MIN_SCORE && h.score >= top - 0.12))
+      .slice(0, LESSON_MAX);
+    if (!chosen.length) return { block: "", ids: [] };
+    store.markUsed(chosen.map((h) => h.id));
+    return {
+      block: `\n\nLecciones de experiencias anteriores en esta máquina (tenlas en cuenta):\n${chosen.map((h) => `- ${h.text}`).join("\n")}`,
+      ids: chosen.map((h) => h.id),
+    };
+  } catch (err) {
+    if (process.env.PILAS_DEBUG) console.error("lessonsFor:", err);
+    return { block: "", ids: [] }; // la memoria es opcional para el trabajador
+  }
+}
 
 type ClaudeEvent = {
   type: string;
@@ -84,6 +110,7 @@ export default function (pi: ExtensionAPI) {
         params.mode === "plan" ? "plan" : "acceptEdits",
       ];
       if (params.resumeSessionId) args.push("--resume", params.resumeSessionId);
+      const lessons = params.resumeSessionId ? { block: "", ids: [] as string[] } : await lessonsFor(params.task, cwd);
 
       const progress: string[] = [];
       let sessionId: string | undefined;
@@ -103,6 +130,7 @@ export default function (pi: ExtensionAPI) {
         if (ev.session_id) sessionId = ev.session_id;
         if (ev.type === "system" && ev.subtype === "init") {
           push(`▶ Claude Code iniciado${ev.model ? ` (${ev.model})` : ""} en ${cwd}`);
+          if (lessons.ids.length) push(`🧠 ${lessons.ids.length} lecciones de memoria incluidas (${lessons.ids.join(", ")})`);
         } else if (ev.type === "assistant") {
           for (const block of ev.message?.content ?? []) {
             if (block.type === "text" && block.text?.trim()) push(`💬 ${brief(block.text, 160)}`);
@@ -147,7 +175,7 @@ export default function (pi: ExtensionAPI) {
           resolve(code);
         });
         // La tarea va por stdin: evita problemas de comillas/saltos de línea en Windows.
-        child.stdin.end(params.task);
+        child.stdin.end(params.task + lessons.block);
       });
 
       if (signal?.aborted) throw new Error("Claude Code cancelado.");
@@ -172,6 +200,7 @@ export default function (pi: ExtensionAPI) {
         details: {
           status: "done",
           sessionId,
+          lessonIds: lessons.ids,
           numTurns: final.num_turns,
           durationMs: final.duration_ms,
           costUsd: final.total_cost_usd,

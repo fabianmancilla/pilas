@@ -28,7 +28,11 @@ export type Note = {
   updatedAt: number;
   uses: number;
   lastUsed: number | null;
+  /** Retroalimentación de las retrospectivas: +1 útil, -1 irrelevante/incorrecta. */
+  helpful: number;
 };
+
+export type RetroRecord = { sessionFile: string; at: number; model: string; result: unknown };
 
 export type Hit = Note & { score: number; via: "embeddings" | "palabras" };
 
@@ -101,6 +105,14 @@ export class MemoryStore {
         INSERT INTO notes_fts(rowid, text) VALUES (new.rowid, new.text);
       END;
     `);
+    const cols = (this.db.prepare("PRAGMA table_info(notes)").all() as any[]).map((c) => c.name);
+    if (!cols.includes("helpful")) this.db.exec("ALTER TABLE notes ADD COLUMN helpful INTEGER NOT NULL DEFAULT 0");
+    this.db.exec(`CREATE TABLE IF NOT EXISTS retros (
+      session_file TEXT PRIMARY KEY,
+      at INTEGER NOT NULL,
+      model TEXT,
+      result TEXT
+    )`);
     for (const row of this.db.prepare("SELECT id, embedding FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
       this.vectors.set(row.id, fromBlob(row.embedding));
     }
@@ -118,6 +130,7 @@ export class MemoryStore {
       updatedAt: r.updated_at,
       uses: r.uses,
       lastUsed: r.last_used,
+      helpful: r.helpful ?? 0,
     };
   }
 
@@ -230,8 +243,8 @@ export class MemoryStore {
       for (const n of pool) {
         const v = this.vectors.get(n.id);
         if (!v) continue;
-        // Pequeño empujón a lo del proyecto actual: a igualdad, lo local gana.
-        const score = cosine(q, v) + (n.scope === "project" ? 0.02 : 0);
+        // Empujones pequeños: lo del proyecto actual y lo que las retrospectivas marcaron útil.
+        const score = cosine(q, v) + (n.scope === "project" ? 0.02 : 0) + 0.01 * Math.max(-3, Math.min(3, n.helpful));
         hits.push({ ...n, score, via: "embeddings" });
       }
       return hits.sort((a, b) => b.score - a.score).slice(0, opts.limit);
@@ -246,6 +259,46 @@ export class MemoryStore {
       .filter((r) => allowed.has(r.id))
       .slice(0, opts.limit)
       .map((r) => ({ ...allowed.get(r.id)!, score: -r.rank, via: "palabras" as const }));
+  }
+
+  /** Ajusta la utilidad de una nota; si baja de -2 se considera obsoleta y se borra. */
+  rate(id: string, delta: number): "kept" | "deleted" | "missing" {
+    const note = this.get(id);
+    if (!note) return "missing";
+    const next = note.helpful + delta;
+    if (next <= -3) {
+      this.forget(id);
+      return "deleted";
+    }
+    this.db.prepare("UPDATE notes SET helpful = ? WHERE id = ?").run(next, id);
+    return "kept";
+  }
+
+  hasRetro(sessionFile: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM retros WHERE session_file = ?").get(sessionFile);
+  }
+
+  /** Momento de la última retrospectiva de una sesión (undefined si nunca se revisó). */
+  retroAt(sessionFile: string): number | undefined {
+    const r = this.db.prepare("SELECT at FROM retros WHERE session_file = ?").get(sessionFile) as any;
+    return r?.at;
+  }
+
+  /** Nota de un tipo creada desde cierta sesión (p. ej. el episodio de esa sesión). */
+  findBySource(source: string, kind: Kind): Note | undefined {
+    const r = this.db.prepare("SELECT * FROM notes WHERE source = ? AND kind = ? ORDER BY updated_at DESC LIMIT 1").get(source, kind);
+    return r ? this.row(r) : undefined;
+  }
+
+  saveRetro(r: RetroRecord) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO retros (session_file, at, model, result) VALUES (?, ?, ?, ?)")
+      .run(r.sessionFile, r.at, r.model, JSON.stringify(r.result));
+  }
+
+  lastRetro(): RetroRecord | undefined {
+    const r = this.db.prepare("SELECT * FROM retros ORDER BY at DESC LIMIT 1").get() as any;
+    return r ? { sessionFile: r.session_file, at: r.at, model: r.model, result: JSON.parse(r.result ?? "null") } : undefined;
   }
 
   markUsed(ids: string[]) {

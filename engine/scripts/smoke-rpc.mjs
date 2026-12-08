@@ -15,7 +15,9 @@ const exts = readdirSync(join(engine, "extensions"))
   .flatMap((f) => ["-e", join(engine, "extensions", f)]);
 
 const [modelArg, promptArg] = process.argv.slice(2);
-const child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-session", "--agent-dir", agentDir, ...exts], {
+// SMOKE_PERSIST=1 guarda la sesión en disco (para probar la retrospectiva de sesiones anteriores).
+const sessionArgs = process.env.SMOKE_PERSIST ? [] : ["--no-session"];
+const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, "--agent-dir", agentDir, ...exts], {
   stdio: ["pipe", "pipe", "pipe"],
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });
@@ -24,7 +26,10 @@ child.stderr.on("data", (d) => process.stderr.write(`[stderr] ${d}`));
 const pending = new Map();
 const counts = {};
 let settled;
-const settledP = new Promise((r) => (settled = r));
+let settledP = new Promise((r) => (settled = r));
+const nextSettled = () => (settledP = new Promise((r) => (settled = r)));
+let retroDone;
+const retroP = new Promise((r) => (retroDone = r));
 let buf = "";
 child.stdout.setEncoding("utf8");
 child.stdout.on("data", (chunk) => {
@@ -76,6 +81,16 @@ child.stdout.on("data", (chunk) => {
           .then((r) => console.error(`[stop] ${JSON.stringify(r.data ?? r.error)}`));
       }
     }
+    if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:retro" && msg.widgetLines?.[0]) {
+      const r = JSON.parse(msg.widgetLines[0]);
+      if (r.running) console.error(`[retro] corriendo: ${r.running}`);
+      else if (r.last && r.last.at !== globalThis.__lastRetroAt) {
+        globalThis.__lastRetroAt = r.last.at;
+        const mine = r.last.sessionFile === globalThis.__sessionFile;
+        console.error(`[retro] listo${mine ? " (esta sesión)" : " (sesión anterior)"} ${r.last.model}: ${JSON.stringify({ episode: r.last.episode?.text, lessons: r.last.lessons, feedback: r.last.feedback, skills: r.last.skills, frictions: r.last.frictions, error: r.last.error }, null, 1).slice(0, 3000)}`);
+        if (mine) retroDone(r.last);
+      }
+    }
     if (msg.type === "extension_ui_request" && msg.method === "notify") {
       console.error(`[notify:${msg.notifyType ?? "info"}] ${msg.message}`);
     }
@@ -94,6 +109,7 @@ const req = (cmd, timeout = 30000) =>
 try {
   const t0 = Date.now();
   const state = await req({ type: "get_state" });
+  globalThis.__sessionFile = state.data?.sessionFile;
   console.log(`get_state ok (${Date.now() - t0} ms) model=${state.data?.model?.provider}/${state.data?.model?.id}`);
   const models = await req({ type: "get_available_models" });
   console.log("modelos:", models.data.models.map((m) => `${m.provider}/${m.id}`).join(", ") || "(ninguno)");
@@ -109,6 +125,19 @@ try {
     process.stdout.write("respuesta: ");
     const s = await Promise.race([settledP, new Promise((_, r) => setTimeout(() => r(new Error("timeout run")), 180000))]);
     console.log(`\nagent_settled aborted=${s.aborted}`);
+    // SMOKE_FOLLOWUP="msg": segundo turno en la misma sesión
+    if (process.env.SMOKE_FOLLOWUP) {
+      nextSettled();
+      process.stdout.write("\nrespuesta 2: ");
+      await req({ type: "prompt", message: process.env.SMOKE_FOLLOWUP });
+      await Promise.race([settledP, new Promise((_, r) => setTimeout(() => r(new Error("timeout run 2")), 180000))]);
+      console.log("");
+    }
+    // SMOKE_RETRO=1: retrospectiva de esta sesión, espera el resultado
+    if (process.env.SMOKE_RETRO) {
+      await req({ type: "prompt", message: "/pilas-retro" });
+      await Promise.race([retroP, new Promise((_, r) => setTimeout(() => r(new Error("timeout retro")), 240000))]);
+    }
     // SMOKE_LINGER=ms: sigue escuchando tras el primer agent_settled (subagentes en segundo plano)
     if (process.env.SMOKE_LINGER) await new Promise((r) => setTimeout(r, Number(process.env.SMOKE_LINGER)));
     const stats = await req({ type: "get_session_stats" });
