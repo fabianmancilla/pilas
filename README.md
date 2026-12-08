@@ -89,6 +89,18 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
 
+## Control del escritorio
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Motor | `engine/lib/tools-install.ts` | **cua-driver 0.52.0 fijado** (URL oficial + SHA-256). Pilas lo descarga sola la primera vez a `~/.pilas/tools/cua-driver-0.52.0/` (≈16 s); nada de instaladores del sistema. Cambiar de versión = editar la tabla y probar. |
+| Conexión | `engine/extensions/desktop.ts` | `pi.registerMcpServer("escritorio", …)` → solo la **sesión principal** (los subagentes no lo ven: verificado). Exposición `hidden` + 32 herramientas curadas en `deferred` (se encuentran con `tool_search`): **+266 tokens** al prompt base. Ocultas: portapapeles, matar procesos, config, descargas, `run_script` (además deshabilitado). Telemetría de cua apagada solo para esta copia (`CUA_TELEMETRY=0`). |
+| Permisos | `engine/lib/policy.ts` | Mirar (`get_*`, `list_*`, `zoom`, `verify_state`) no pregunta; actuar (clic, teclear, abrir apps) pide permiso, clave `mcp:escritorio` ("permitir en esta sesión" vale para todo el escritorio). |
+| Contexto | `engine/lib/images.ts` | Solo las **2 últimas capturas** viajan al modelo (`PILAS_KEEP_SCREENSHOTS`); las viejas se cambian por texto en el hook `context` (efímero). |
+| UI | `src/App.tsx` | Las tarjetas de trabajos muestran la última captura en vivo (clic = grande); la UI conserva 12. |
+
+Pruebas: `node engine/scripts/images-test.ts`, `node engine/scripts/policy-test.ts`.
+
 ## Estado (esqueleto)
 
 Verificado el 7 dic 2026:

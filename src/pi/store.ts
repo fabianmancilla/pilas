@@ -1,4 +1,4 @@
-import { textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
+import { imageOf, textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 
 /**
  * Ciclo de vida del proceso Pi (máquina de estados explícita).
@@ -46,6 +46,8 @@ export type Item =
       args: Record<string, unknown>;
       status: "running" | "done" | "error";
       output: string;
+      /** última captura de pantalla que devolvió (escritorio) */
+      image?: string;
       startedAt: number;
       durationMs?: number;
     }
@@ -250,11 +252,11 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "tool_execution_update":
       return {
         ...state,
-        items: updateTool(state.items, e.toolCallId, (it) => ({ ...it, output: textOf(e.partialResult) })),
+        items: updateTool(state.items, e.toolCallId, (it) => ({ ...it, output: textOf(e.partialResult), image: imageOf(e.partialResult) ?? it.image })),
       };
 
     case "tool_execution_end":
-      return {
+      return pruneImages({
         ...state,
         usage: {
           ...state.usage,
@@ -264,9 +266,10 @@ function onPiEvent(state: State, e: PiEvent): State {
           ...it,
           status: e.isError ? "error" : "done",
           output: textOf(e.result) || it.output,
+          image: imageOf(e.result) ?? it.image,
           durationMs: e.durationMs ?? Date.now() - it.startedAt,
         })),
-      };
+      });
 
     case "queue_update":
       return { ...state, queue: { steering: e.steering ?? [], followUp: e.followUp ?? [] } };
@@ -357,6 +360,24 @@ function notice(state: State, text: string, tone: "info" | "warn" | "error" = "i
   return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone }] };
 }
 
+const MAX_UI_IMAGES = 12;
+
+/** La UI guarda solo las últimas capturas (cada una pesa cientos de KB en memoria). */
+function pruneImages(state: State): State {
+  let seen = 0;
+  let changed = false;
+  const items = state.items.slice();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== "tool" || !it.image) continue;
+    if (++seen > MAX_UI_IMAGES) {
+      items[i] = { ...it, image: undefined };
+      changed = true;
+    }
+  }
+  return changed ? { ...state, items } : state;
+}
+
 /** Reconstruye el chat desde `get_messages` (al reabrir una sesión tras una caída). */
 export function itemsFromMessages(messages: any[]): Item[] {
   const items: Item[] = [];
@@ -379,7 +400,7 @@ export function itemsFromMessages(messages: any[]): Item[] {
     } else if (m.role === "toolResult") {
       const i = tools.get(m.toolCallId);
       const it = i !== undefined ? items[i] : undefined;
-      if (it && it.kind === "tool") items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content) };
+      if (it && it.kind === "tool") items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content) };
     }
   }
   if (items.length) items.push({ kind: "notice", id: uid("n"), text: "Conversación reabierta tras reiniciar Pi.", tone: "info" });

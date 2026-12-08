@@ -151,6 +151,21 @@ export const steerSubagent = (id: string, message: string) =>
 export const stopSubagent = (id: string) => rpc({ type: "prompt", message: `/pilas-stop ${id}` }, 20_000);
 
 /** Texto plano de un contenido de mensaje/resultado de Pi. */
+/** Última imagen (captura de pantalla) de un resultado de herramienta, como data URL. */
+export function imageOf(content: unknown): string | undefined {
+  const blocks = Array.isArray(content)
+    ? content
+    : content && typeof content === "object" && "content" in content
+      ? (content as { content: unknown }).content
+      : undefined;
+  if (!Array.isArray(blocks)) return undefined;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b?.type === "image" && typeof b.data === "string") return `data:${b.mimeType ?? "image/png"};base64,${b.data}`;
+  }
+  return undefined;
+}
+
 export function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
