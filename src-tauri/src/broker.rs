@@ -8,7 +8,10 @@
 //! - **modelo local**: una petición a la vez entre todos los procesos (memoria unificada: dos modelos
 //!   pesados congelaron Windows);
 //! - **escritorio**: un dueño a la vez (lo pide la primera acción de escritorio de un turno del agente y
-//!   lo suelta al terminar ese turno).
+//!   lo suelta al terminar ese turno);
+//! - **archivo** (F2.6, cola de cambios por archivo): una escritura a la vez por archivo entre todos los
+//!   procesos. Lo pide `edit`/`write` justo antes de leer para modificar y lo suelta al escribir
+//!   (milisegundos): nadie espera teniendo otro archivo tomado, así que no hay bloqueos cruzados.
 //!
 //! Puro y sin procesos: `pool.rs` le pasa pedidos, liberaciones y procesos que terminan, y manda las
 //! concesiones que devuelve. Orden: prioridad (tus tareas antes que las rutinas) y luego llegada.
@@ -28,14 +31,20 @@ pub enum Resource {
     /// Modelo que corre en esta PC (`proveedor/id`).
     Local(String),
     Desktop,
+    /// Ruta normalizada (absoluta; en Windows, en minúsculas y con `\\`).
+    File(String),
 }
 
 impl Resource {
-    /// Lo que manda el guardián: `model:zai/glm-5.4` · `local:lmstudio/qwen3` · `desktop`.
+    /// Lo que manda el guardián: `model:zai/glm-5.4` · `local:lmstudio/qwen3` · `desktop` ·
+    /// `file:c:\\dev\\pilas\\readme.md`.
     pub fn parse(s: &str) -> Option<Resource> {
         let s = s.trim();
         if s == "desktop" {
             return Some(Resource::Desktop);
+        }
+        if let Some(path) = s.strip_prefix("file:") {
+            return (!path.trim().is_empty()).then(|| Resource::File(path.to_string()));
         }
         let (kind, model) = s.split_once(':')?;
         let (provider, id) = model.split_once('/')?;
@@ -56,6 +65,7 @@ impl Resource {
             Resource::Model(m) => short(m),
             Resource::Local(m) => format!("el modelo local {}", short(m)),
             Resource::Desktop => "el escritorio".into(),
+            Resource::File(p) => format!("el archivo {}", p.rsplit(['\\', '/']).next().unwrap_or(p)),
         }
     }
 
@@ -65,6 +75,7 @@ impl Resource {
             Resource::Model(m) => format!("model:{m}"),
             Resource::Local(m) => format!("local:{m}"),
             Resource::Desktop => "desktop".into(),
+            Resource::File(p) => format!("file:{p}"),
         }
     }
 }
@@ -94,6 +105,8 @@ pub struct Grant {
     pub owner: Owner,
     pub dialog_id: String,
     pub lease: String,
+    /// `None` = pedido inválido que se deja pasar.
+    pub resource: Option<Resource>,
 }
 
 /// Ajuste (pilas.db) con los cupos: JSON de `Limits::from_json`.
@@ -213,11 +226,16 @@ impl Broker {
 
     /// Red de seguridad: un turno concedido hace más de su `ttl` (el guardián nunca lo soltó) se libera.
     /// Devuelve lo vencido (para el registro) y lo que eso permite conceder.
-    pub fn expire(&mut self, now: Instant, model_ttl: Duration, desktop_ttl: Duration) -> (Vec<Ask>, Vec<Grant>) {
+    pub fn expire(&mut self, now: Instant, model_ttl: Duration, desktop_ttl: Duration, file_ttl: Duration) -> (Vec<Ask>, Vec<Grant>) {
+        let ttl = |r: &Resource| match r {
+            Resource::Desktop => desktop_ttl,
+            Resource::File(_) => file_ttl,
+            _ => model_ttl,
+        };
         let old: Vec<String> = self
             .held
             .iter()
-            .filter(|(_, h)| now.saturating_duration_since(h.since) > if h.ask.resource == Resource::Desktop { desktop_ttl } else { model_ttl })
+            .filter(|(_, h)| now.saturating_duration_since(h.since) > ttl(&h.ask.resource))
             .map(|(lease, _)| lease.clone())
             .collect();
         let expired: Vec<Ask> = old.iter().filter_map(|l| self.held.remove(l)).map(|h| h.ask).collect();
@@ -264,15 +282,21 @@ impl Broker {
     }
 
     #[cfg(test)]
+    pub fn peak_max(&self, prefix: &str) -> usize {
+        self.peaks.iter().filter(|(r, _)| r.key().starts_with(prefix)).map(|(_, n)| *n).max().unwrap_or(0)
+    }
+
+    #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.held.is_empty() && self.queue.is_empty()
     }
 
-    /// Recursos en uso o con fila, ordenados por nombre.
+    /// Recursos en uso o con fila, ordenados por nombre. Los archivos no: sus turnos duran
+    /// milisegundos y solo harían ruido en la UI.
     pub fn snapshot(&self) -> Vec<TurnUse> {
         let mut seen: Vec<Resource> = Vec::new();
         for r in self.held.values().map(|h| &h.ask.resource).chain(self.queue.iter().map(|q| &q.ask.resource)) {
-            if !seen.contains(r) {
+            if !seen.contains(r) && !matches!(r, Resource::File(_)) {
                 seen.push(r.clone());
             }
         }
@@ -302,7 +326,7 @@ impl Broker {
             Resource::Model(m) => self.in_use(r) < self.limits.cap(m),
             // Una petición local a la vez, del modelo que sea.
             Resource::Local(_) => !self.held.values().any(|h| matches!(h.ask.resource, Resource::Local(_))),
-            Resource::Desktop => self.in_use(r) == 0,
+            Resource::Desktop | Resource::File(_) => self.in_use(r) == 0,
         }
     }
 
@@ -313,7 +337,7 @@ impl Broker {
         while i < self.queue.len() {
             if self.can_grant(&self.queue[i].ask.resource) {
                 let q = self.queue.remove(i);
-                grants.push(Grant { owner: q.ask.owner.clone(), dialog_id: q.ask.dialog_id.clone(), lease: q.ask.lease.clone() });
+                grants.push(Grant { owner: q.ask.owner.clone(), dialog_id: q.ask.dialog_id.clone(), lease: q.ask.lease.clone(), resource: Some(q.ask.resource.clone()) });
                 let r = q.ask.resource.clone();
                 self.held.insert(q.ask.lease.clone(), Held { ask: q.ask, since: Instant::now() });
                 let n = self.in_use(&r);
@@ -422,6 +446,33 @@ mod tests {
     }
 
     #[test]
+    fn una_escritura_a_la_vez_por_archivo() {
+        let a = r"file:c:\dev\pilas\readme.md";
+        let b2 = r"file:c:\dev\pilas\src\app.tsx";
+        assert_eq!(Resource::parse(a), Some(Resource::File(r"c:\dev\pilas\readme.md".into())));
+        assert_eq!(Resource::parse(a).unwrap().label(), "el archivo readme.md");
+        assert_eq!(Resource::parse(a).unwrap().key(), a);
+        assert_eq!(Resource::parse("file:  "), None);
+        let mut b = broker("{}");
+        assert_eq!(leases(&b.ask(ask("w1", "r1", a, 0))), ["w1"]);
+        // El mismo archivo espera (aunque sea otra parte del mismo proceso); otro archivo no.
+        assert!(b.ask(ask("w2", "r2", a, 0)).is_empty());
+        assert!(b.ask(ask("w3", "r1", a, 0)).is_empty());
+        assert_eq!(leases(&b.ask(ask("w4", "r2", b2, 0))), ["w4"]);
+        let g = b.release("w1");
+        assert_eq!(leases(&g), ["w2"]);
+        assert_eq!(g[0].resource, Some(Resource::File(r"c:\dev\pilas\readme.md".into())));
+        assert_eq!(leases(&b.release("w2")), ["w3"]);
+        // No salen en la lista de turnos de la UI.
+        assert!(b.snapshot().is_empty());
+        // Red de seguridad propia: un archivo tomado más de su plazo se suelta.
+        let later = Instant::now() + Duration::from_secs(300);
+        let (expired, _) = b.expire(later, Duration::from_secs(3600), Duration::from_secs(3600), Duration::from_secs(120));
+        assert_eq!(expired.len(), 2);
+        assert_eq!(b.peak(&Resource::File(r"c:\dev\pilas\readme.md".into())), 1);
+    }
+
+    #[test]
     fn abandonar_soltar_desconocido_y_repetido() {
         let mut b = broker(r#"{"zai/*": 1}"#);
         b.ask(ask("a", "r1", "model:zai/glm-5.4", 0));
@@ -459,10 +510,10 @@ mod tests {
         b.ask(ask("a", "r1", "model:zai/glm-5.4", 0));
         b.ask(ask("e", "r1", "desktop", 0));
         b.ask(ask("b", "r2", "model:zai/glm-5.4", 0));
-        let (expired, grants) = b.expire(Instant::now(), Duration::from_secs(60), Duration::from_secs(60));
+        let (expired, grants) = b.expire(Instant::now(), Duration::from_secs(60), Duration::from_secs(60), Duration::from_secs(60));
         assert!(expired.is_empty() && grants.is_empty());
         let later = Instant::now() + Duration::from_secs(120);
-        let (expired, grants) = b.expire(later, Duration::from_secs(60), Duration::from_secs(600));
+        let (expired, grants) = b.expire(later, Duration::from_secs(60), Duration::from_secs(600), Duration::from_secs(600));
         assert_eq!(expired.iter().map(|a| a.lease.as_str()).collect::<Vec<_>>(), ["a"], "el escritorio tiene más plazo");
         assert_eq!(leases(&grants), ["b"]);
         // Subir el cupo concede lo que esperaba.

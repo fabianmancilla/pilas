@@ -149,7 +149,7 @@ CREATE TABLE milestones (
 | Proyecto sin carpeta propia | `~/Pilas/<Nombre>/` (visible en el Explorador, fuera de OneDrive) |
 | General | `~/Pilas/General/` |
 | Sesiones nuevas | `~/.pilas/agent/sessions/<id-proyecto>/` (`--session-dir`); las viejas se quedan donde están |
-| Copias aisladas [F2] | `~/.pilas/worktrees/<id-proyecto>/<id-tarea>/` |
+| Cola de cambios por archivo [F2] | diario `changes` en pilas.db; copias de antes y de después en `~/.pilas/cambios/<xx>/<sha256>.gz` (30 días) |
 
 ## 4. Máquinas de estado (explícitas, en `model.rs`)
 
@@ -308,8 +308,8 @@ Hecho cuando (verificado el 8 dic):
 | F2.3 | Servicio de embeddings compartido (Node en 127.0.0.1 con token; lo arranca y lo mata Rust); `embedder.ts` como cliente, con respaldo local | M |
 | F2.4 | Retro al terminar cada ejecución, una a la vez y disparada por Rust (sin duplicados); el episodio entra al Historial del proyecto | S |
 | F2.5 | Bandeja unificada: permisos y preguntas de todos los procesos, con su tarea y respuesta ahí mismo; notificación de Windows solo para pregunta, permiso y falla | M |
-| F2.6 | Copias aisladas (`git worktree`): automática si ya hay otra ejecución activa en ese repo, o a mano; "Preparar copia" por proyecto (nada / enlazar `node_modules` y `.venv` / comando); integrar al *Aceptar*; un conflicto vuelve a revisión con la opción "pide a Pilas que lo resuelva" | L |
-| F2.7 | Revisión completa: Resultados (cambios, archivos nuevos, capturas) y *Otro intento* con otro modelo o con Claude Code, para comparar | M |
+| F2.6 ✅ | Cola de cambios por archivo, **sin copias aisladas** (decisión del 8 dic: casi nunca se cambian los mismos archivos a la vez, pero por si acaso): varias tareas del mismo repositorio trabajan a la vez; `edit`/`write` toman el turno de su archivo solo mientras escriben; nadie pisa una versión que no vio (si la cambió otra tarea, primero la lee y conserva sus cambios); git no descarta cambios sin aceptar de otra tarea; diario + copias de cada cambio; la tarea muestra sus archivos y quién más los tocó | M |
+| F2.7 | Revisión completa: Resultados (diff por archivo desde el diario de cambios y sus copias, archivos nuevos, capturas) y *Otro intento* con otro modelo o con Claude Code (sin copias aisladas: deshacer antes los cambios del intento anterior con el diario, o seguir encima) | M |
 | F2.8 | Herramienta `task_plan` → panel Plan y "paso actual" en Inicio (meta ≤ +150 tokens, medido) | S |
 | F2.9 | Selección múltiple → *Ejecutar en paralelo*; "Mientras no estabas"; costo por tarea y por proyecto; chat virtualizado | M |
 | F2.10 | Escrituras concurrentes que faltan: `.usage.json` de skills atómico; reclamo de retro en la tabla `retros` | S |
@@ -321,12 +321,13 @@ Puntos de control (cada uno deja la app funcionando y con commit):
   - F2.2 ✅ 8 dic: `admission.rs` (decisión pura): 4 a la vez (Ajustes, `pool.max_active`, 1 a 8), *a la vez* por proyecto (`projects.max_parallel`, migración 2; vacío = automático: una por repositorio git hasta F2.6), una con modelo local, tus tareas antes que las rutinas, lo bloqueado no tapa a lo demás. La que espera dice por qué (`run.activity`) en Tarea, Inicio y Proyecto; cambiar el límite de un proyecto recalcula la cola. Probado en la UI (instancia aislada): Ajustes guarda el límite y el proyecto «de una en una» dejó la segunda tarea en cola con su razón hasta que terminó la primera.
   - Punto E ✅ 8 dic: criterios 1, 5 y 6 verificados (abajo).
 - **F** (F2.3–F2.5, F2.10): embeddings compartidos, retro disparada por Rust, bandeja unificada con notificaciones, escrituras concurrentes. Criterios 3 y 4.
-- **G** (F2.6–F2.7): copias aisladas e integración; revisión completa. Criterio 2.
+- **G** (F2.6–F2.7): cola de cambios por archivo; revisión completa. Criterio 2.
+  - F2.6 ✅ 8 dic: `broker.rs` (`Resource::File`), `changes.rs` (diario, migración 3), `engine/guard/files.ts` (edit/write con `operations` propias), `policy.ts` (`discardTargets`, `git stash`), Tarea › archivos cambiados. La regla «una por repositorio» de F2.2 se quitó. Arreglos que salieron al probar varios procesos de verdad: la memoria (`memory.db`) respondía «database is locked» al arrancar varios Pi a la vez y Pi moría (código 1); un Pi que moría al arrancar dejaba la tarea fallida sin reintento (y la recuperación mandaba el mensaje de «te interrumpieron» en vez del original); el error no decía el código ni el stderr; `settings.json` se reescribía sin candado ni de forma atómica.
 - **H** (F2.8–F2.9): plan y paso actual, ejecutar en paralelo, costos, chat virtualizado. Criterio 7.
 
 Hecho cuando:
 1. 8 ejecuciones a la vez contra GLM-5.4 (`bench/pool/concurrencia.mjs`, ahora con el repartidor) terminan sin un solo 1302 visible. ✅ (punto E) Con `ocho_a_la_vez_sin_1302`, el pool real con el repartidor (`concurrencia.mjs` lanza Pi sin pool): 8 de 8 terminaron, 0 reintentos, máximo 5 peticiones a la vez, 3 esperas de turno; 14.8 s, $0.048.
-2. 4 tareas reales a la vez, 2 de ellas en el mismo repo y cada una en su copia, terminan y se integran.
+2. ~~4 tareas reales a la vez, 2 de ellas en el mismo repo y cada una en su copia, terminan y se integran.~~ Cambió el 8 dic (sin copias aisladas): varias tareas a la vez en el mismo repositorio, cambiando incluso el mismo archivo, terminan sin que un cambio se empalme ni se pierda, y la tarea muestra qué archivos cambió y cuáles tocó también otra. ✅ (F2.6) `un_archivo_varias_tareas`: 3 tareas entraron juntas en el mismo repo e hicieron 12 cambios al mismo archivo, encadenados (cada uno parte del anterior), máximo 1 escritura a la vez, 9 relecturas forzadas por cambios de otra, 13 copias.
 3. Con 4 trabajando, Pilas ocupa ≤ 2.3 GB (`bench/pool/mem.ps1`).
 4. Un permiso de una tarea en segundo plano llega a Inicio con notificación y se responde sin abrir la tarea.
 5. Matar un proceso a mano libera sus turnos y la tarea se recupera. ✅ (punto E) `turnos_con_pi_real`: se mató el proceso (`taskkill /T /F`) con el turno tomado; la tarea que esperaba lo recibió 0.5 s después y la otra se recuperó.

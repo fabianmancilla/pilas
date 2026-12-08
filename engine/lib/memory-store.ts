@@ -68,6 +68,22 @@ function ftsQuery(text: string): string | null {
   return [...new Set(words)].map((w) => `"${w}"`).join(" OR ");
 }
 
+/**
+ * Reintenta `fn` si SQLite responde «database is locked»: con varios procesos Pi arrancando a la vez,
+ * SQLite contesta eso AL INSTANTE (sin usar busy_timeout) cuando una conexión que leía quiere
+ * escribir mientras otra escribe, para no trabarse entre las dos.
+ */
+function withBusyRetry<T>(fn: () => T, tries = 20): T {
+  for (let i = 1; ; i++) {
+    try {
+      return fn();
+    } catch (e: any) {
+      if (i >= tries || !/database is locked|SQLITE_BUSY/i.test(String(e?.message ?? e))) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * i); // ~5 s en total
+    }
+  }
+}
+
 export class MemoryStore {
   readonly db: DatabaseSync;
   private vectors = new Map<string, Float32Array>();
@@ -76,10 +92,36 @@ export class MemoryStore {
   constructor(path: string, embedder: Embedder) {
     this.embedder = embedder;
     mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
+    // Varios procesos Pi abren esta base a la vez (F2: varias tareas). La espera por el candado vale
+    // desde la apertura: con `busy_timeout` después de `journal_mode = WAL`, una base nueva (o en
+    // recuperación) respondía «database is locked» y Pi no arrancaba (código 1).
+    this.db = new DatabaseSync(path, { timeout: 5000 } as any);
+    this.db.exec("PRAGMA busy_timeout = 5000;");
+    withBusyRetry(() => this.db.exec("PRAGMA journal_mode = WAL;"));
+    // Esquema y migraciones en UNA transacción con el candado de escritura desde el principio
+    // (BEGIN IMMEDIATE sí espera): dos procesos no crean ni agregan columnas a la vez.
+    withBusyRetry(() => {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.migrate();
+        this.db.exec("COMMIT");
+      } catch (e) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // ya no había transacción
+        }
+        throw e;
+      }
+    });
+    for (const row of this.db.prepare("SELECT id, embedding FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
+      this.vectors.set(row.id, fromBlob(row.embedding));
+    }
+  }
+
+  /** Esquema y migraciones (dentro de la transacción del constructor). */
+  private migrate() {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS notes (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -114,9 +156,6 @@ export class MemoryStore {
       model TEXT,
       result TEXT
     )`);
-    for (const row of this.db.prepare("SELECT id, embedding FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
-      this.vectors.set(row.id, fromBlob(row.embedding));
-    }
   }
 
   private row(r: any): Note {

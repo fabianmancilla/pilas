@@ -135,5 +135,141 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   check("sin PILAS_TURNS (fuera de Pilas) no pide turnos", calls.length === before);
 }
 
+// 4. Cola de cambios por archivo (F2.6): edit/write toman el turno del archivo, no pisan versiones que
+//    la conversación no vio, registran el cambio y guardan copias; git no descarta cambios de otras.
+{
+  const { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { sha, lineDelta } = await import("../guard/files.ts");
+  const pkg: any = await import("@earendil-works/pi-coding-agent");
+  const dir = mkdtempSync(join(tmpdir(), "pilas-archivos-"));
+  const copies = join(dir, "copias");
+  process.env.PILAS_CHANGES_DIR = copies;
+  process.env.PILAS_TURNS = "1";
+  const prevMode = guardRuntime().mode;
+  const calls: Array<{ kind: "input" | "widget"; title: string; data: any }> = [];
+  let grant: (data: any) => string | undefined = () => "ok";
+  let query: (data: any) => any = () => [];
+  const ui = {
+    input: async (title: string, placeholder?: string) => {
+      const data = JSON.parse(placeholder ?? "null");
+      calls.push({ kind: "input", title, data });
+      return title === "pilas:consulta" ? JSON.stringify(query(data)) : grant(data);
+    },
+    setWidget: (key: string, lines?: string[]) => calls.push({ kind: "widget", title: key, data: lines ? JSON.parse(lines[0]) : null }),
+    confirm: async () => true,
+  };
+  const h: Record<string, Function> = {};
+  const tools: Record<string, any> = {};
+  guard({ on: (ev: string, fn: Function) => (h[ev] = fn), registerTool: (t: any) => (tools[t.name] = t) } as any);
+  const ctx = { hasUI: true, ui, cwd: dir, sessionManager: {} };
+  await h.session_start({}, ctx);
+  const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
+  check(
+    "reemplaza edit y write por las mismas herramientas de Pi (0 tokens de más)",
+    same(tools.edit, pkg.createEditToolDefinition(dir)) && same(tools.write, pkg.createWriteToolDefinition(dir)),
+  );
+  const run = (name: string, params: any) => tools[name].execute(`t${calls.length}`, params, undefined, undefined, ctx);
+  const fails = async (name: string, params: any) => {
+    try {
+      await run(name, params);
+      return "";
+    } catch (e: any) {
+      return String(e?.message ?? e);
+    }
+  };
+  const read = (path: string) => h.tool_result({ toolName: "read", input: { path }, isError: false }, ctx);
+  const file = join(dir, "notas.md");
+  const text = () => readFileSync(file, "utf8");
+  const copy = (s: string) => existsSync(join(copies, sha(s).slice(0, 2), `${sha(s)}.gz`));
+
+  writeFileSync(file, "uno\ndos\ntres\n");
+  await run("edit", { path: "notas.md", edits: [{ oldText: "dos", newText: "DOS" }] });
+  const ask = calls.find((c) => c.kind === "input" && c.title === "pilas:turno");
+  const rel = calls.find((c) => c.kind === "widget");
+  check("edit pide el turno de su archivo", ask?.data.resource?.startsWith("file:") && ask.data.resource.toLowerCase().endsWith("notas.md"));
+  const ch = rel?.data.change;
+  check(
+    "lo suelta con el cambio: hash de antes y de después, +1 −1",
+    rel?.data.release === ask?.data.lease && rel?.data.why === "escrito" && ch?.before === sha("uno\ndos\ntres\n") && ch?.after === sha("uno\nDOS\ntres\n") && ch?.added === 1 && ch?.removed === 1 && ch?.tool === "edit",
+  );
+  check("guarda copia de antes y de después", copy("uno\ndos\ntres\n") && copy("uno\nDOS\ntres\n"));
+
+  // Otra tarea cambió el archivo después (Pilas lo dice al conceder) y esta conversación no vio esa versión.
+  writeFileSync(file, "uno\nDOS\ntres\ncuatro (de la otra tarea)\n");
+  grant = () => JSON.stringify({ ok: true, other: { title: "Tarea A", after: sha(text()), at: Date.now() - 5000, state: "working" } });
+  const m1 = await fails("edit", { path: "notas.md", edits: [{ oldText: "tres", newText: "TRES" }] });
+  check("no pisa una versión de otra tarea que no ha visto", /Tarea A/.test(m1) && /Vuelve a leerlo/.test(m1) && text().includes("cuatro") && !text().includes("TRES"));
+  check("y suelta el turno sin cambio", calls.at(-1)?.kind === "widget" && calls.at(-1)?.data.why === "sin cambios" && !calls.at(-1)?.data.change);
+  check("write tampoco", /Tarea A/.test(await fails("write", { path: "notas.md", content: "x\n" })) && text().includes("cuatro"));
+  await read("notas.md");
+  await run("edit", { path: "notas.md", edits: [{ oldText: "tres", newText: "TRES" }] });
+  check("después de leer esa versión, edita y conserva lo de la otra tarea", text() === "uno\nDOS\nTRES\ncuatro (de la otra tarea)\n");
+  grant = () => "ok";
+
+  // Cambió fuera (editor) desde que lo leyó: write no sobrescribe; edit sí sigue.
+  await read("notas.md");
+  writeFileSync(file, text() + "cinco (desde el editor)\n");
+  const m2 = await fails("write", { path: "notas.md", content: "todo nuevo\n" });
+  check("write no sobrescribe cambios que no vio", /cambió desde que lo leíste/.test(m2) && text().includes("cinco"));
+  await run("edit", { path: "notas.md", edits: [{ oldText: "uno", newText: "UNO" }] });
+  check("edit sí sigue (su oldText exacto protege lo demás)", text().startsWith("UNO") && text().includes("cinco"));
+  await run("write", { path: "notas.md", content: "todo nuevo\n" });
+  check("tras su propio cambio, write sí sobrescribe", text() === "todo nuevo\n");
+
+  calls.length = 0;
+  await run("write", { path: "sub/nuevo.txt", content: "hola\nmundo\n" });
+  const ch2 = calls.find((c) => c.kind === "widget")?.data.change;
+  check("write crea un archivo nuevo (antes: no existía; +2)", readFileSync(join(dir, "sub", "nuevo.txt"), "utf8") === "hola\nmundo\n" && ch2?.before === null && ch2?.added === 2 && ch2?.tool === "write");
+
+  // Dos ediciones a la vez al mismo archivo (mismo proceso): las dos quedan.
+  writeFileSync(file, "a\nb\nc\n");
+  await read("notas.md");
+  await Promise.all([
+    run("edit", { path: "notas.md", edits: [{ oldText: "a", newText: "A" }] }),
+    run("edit", { path: "notas.md", edits: [{ oldText: "c", newText: "C" }] }),
+  ]);
+  check("dos ediciones a la vez al mismo archivo: ninguna se pierde", text() === "A\nb\nC\n");
+
+  // Sin Pilas (smoke, Pi a mano): no pide turnos ni consulta.
+  delete process.env.PILAS_TURNS;
+  calls.length = 0;
+  await run("edit", { path: "notas.md", edits: [{ oldText: "b", newText: "B" }] });
+  check("sin Pilas edita sin pedir turnos", calls.length === 0 && text() === "A\nB\nC\n");
+  process.env.PILAS_TURNS = "1";
+
+  // git: no descartar cambios sin aceptar de otra tarea en el repositorio.
+  guardRuntime().setMode("seguro", false);
+  query = () => [{ title: "Tarea A", files: [join(dir, "notas.md")] }];
+  const bash = (command: string) => h.tool_call({ toolName: "bash", input: { command } }, ctx);
+  const b1 = await bash("git checkout -- .");
+  check("git checkout -- . se frena si otra tarea tiene cambios", b1?.block === true && /Tarea A/.test(b1.reason) && /notas\.md/.test(b1.reason));
+  check("git stash también", (await bash("git stash"))?.block === true);
+  check("restaurar un archivo de otra tarea también", (await bash("git restore notas.md"))?.block === true);
+  check("restaurar solo archivos propios sí pasa (con el permiso de siempre)", (await bash("git restore mio.ts")) === undefined);
+  query = () => [];
+  check("sin cambios de otras tareas, git sigue como siempre", (await bash("git checkout -- .")) === undefined);
+  calls.length = 0;
+  await bash("git status && npm test");
+  check("un comando que no descarta no consulta a Pilas", !calls.some((c) => c.title === "pilas:consulta"));
+
+  // Una Pilas de antes (sin PILAS_CHANGES_DIR): ni turnos de archivo ni consultas (la consulta le
+  // llegaría al usuario como pregunta).
+  delete process.env.PILAS_CHANGES_DIR;
+  calls.length = 0;
+  query = () => [{ title: "Tarea A", files: [join(dir, "notas.md")] }];
+  await run("edit", { path: "notas.md", edits: [{ oldText: "B", newText: "b" }] });
+  await bash("git checkout -- .");
+  check("con una Pilas de antes no pide turnos de archivo ni consulta", calls.length === 0 && text() === "A\nb\nC\n");
+  process.env.PILAS_CHANGES_DIR = copies;
+
+  check("líneas: cambiar una = +1 −1; archivo nuevo de 2 = +2", same(lineDelta("a\nb\n", "a\nB\n"), { added: 1, removed: 1 }) && same(lineDelta("", "x\ny\n"), { added: 2, removed: 0 }));
+  guardRuntime().setMode(prevMode, false);
+  delete process.env.PILAS_TURNS;
+  delete process.env.PILAS_CHANGES_DIR;
+  rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(fail ? `\n${fail} fallas` : "\ntodo OK");
 process.exit(fail ? 1 : 0);
