@@ -14,9 +14,9 @@
  * Disparadores: /pilas-retro (botón en la UI) para la sesión actual, y al iniciar cada sesión
  * se ponen al día las sesiones anteriores sin retrospectiva (sobrevive a cierres bruscos).
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { projectRoot } from "../lib/project.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 import type { Note } from "../lib/memory-store.ts";
@@ -117,30 +117,29 @@ function digest(entries: Entry[]) {
   return { transcript, frictions, usedIds: [...usedIds], userTurns };
 }
 
-function readSessionFile(path: string): { entries: Entry[]; cwd?: string } {
+/**
+ * Lee una sesión guardada. `subagent` = la creó pi-subagents (encabezado con `parentSession`
+ * o nombre `Tipo#xxxxxxxx`): no es una conversación del usuario y la retrospectiva la ignora.
+ */
+function readSessionFile(path: string): { entries: Entry[]; cwd?: string; subagent: boolean } {
   const entries: Entry[] = [];
   let cwd: string | undefined;
+  let subagent = false;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
       const e = JSON.parse(line);
-      if (e.type === "session") cwd = e.cwd;
+      if (e.type === "session") {
+        cwd = e.cwd;
+        if (e.parentSession) subagent = true;
+      }
+      if (e.type === "session_info" && /#[0-9a-f]{8}$/i.test(String(e.name ?? ""))) subagent = true;
       entries.push(e);
     } catch {
       /* línea dañada: se ignora */
     }
   }
-  return { entries, cwd };
-}
-
-function projectRoot(cwd: string): string {
-  let dir = resolve(cwd);
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return dir;
-    const up = dirname(dir);
-    if (up === dir) return resolve(cwd);
-    dir = up;
-  }
+  return { entries, cwd, subagent };
 }
 
 function parseJson(text: string): RetroJson {
@@ -305,9 +304,9 @@ export default function (pi: ExtensionAPI) {
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, CATCHUP_MAX);
     for (const { f } of candidates) {
-      const { entries, cwd } = readSessionFile(f);
-      if (digest(entries).userTurns < MIN_USER_TURNS) {
-        store.saveRetro({ sessionFile: f, at: now, model: "-", result: { skipped: "pocos turnos" } });
+      const { entries, cwd, subagent } = readSessionFile(f);
+      if (subagent || digest(entries).userTurns < MIN_USER_TURNS) {
+        store.saveRetro({ sessionFile: f, at: now, model: "-", result: { skipped: subagent ? "subagente" : "pocos turnos" } });
         continue;
       }
       void enqueue(ctx, { sessionFile: f, entries, cwd: cwd ?? ctx.cwd }, { force: false, notify: false });

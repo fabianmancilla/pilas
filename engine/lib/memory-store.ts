@@ -79,6 +79,7 @@ export class MemoryStore {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS notes (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,

@@ -305,14 +305,25 @@ function notice(state: State, text: string, tone: "info" | "warn" | "error" = "i
   return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone }] };
 }
 
+/** Cierra mensajes y herramientas que seguían abiertos cuando Pi terminó o se reinició. */
+function interruptOpen(items: Item[]): Item[] {
+  return items.map((it): Item =>
+    it.kind === "assistant" && it.streaming
+      ? { ...it, streaming: false, error: "interrumpido" }
+      : it.kind === "tool" && it.status === "running"
+        ? { ...it, status: "error", output: `${it.output}\n(interrumpido)` }
+        : it,
+  );
+}
+
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "starting":
-      return { ...state, status: "starting" };
+      return { ...state, status: "starting", dialogs: [], items: interruptOpen(state.items) };
     case "notice":
       return notice(state, action.text, action.tone);
     case "clear":
-      return { ...state, items: [], usage: initialState.usage };
+      return { ...state, items: [], usage: initialState.usage, subagents: null, queue: initialState.queue };
     case "dialogDone":
       return { ...state, dialogs: state.dialogs.filter((d) => d.id !== action.id) };
     case "bridge": {
@@ -332,15 +343,7 @@ export function reducer(state: State, action: Action): State {
             status: "stopped",
             pid: undefined,
             dialogs: [],
-            items: state.items
-              .map((it): Item =>
-                it.kind === "assistant" && it.streaming
-                  ? { ...it, streaming: false, error: "interrumpido" }
-                  : it.kind === "tool" && it.status === "running"
-                    ? { ...it, status: "error", output: `${it.output}\n(interrumpido)` }
-                    : it,
-              )
-              .concat(),
+            items: interruptOpen(state.items),
           };
         case "stderr":
           return { ...state, log: pushLog(state.log, `stderr  ${ev.line}`) };
