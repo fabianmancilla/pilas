@@ -8,7 +8,7 @@
     "opener:default",
     {
       "identifier": "opener:allow-open-path",
-      "allow": [{ "path": "$HOME/.pilas/**" }]
+      "allow": [{ "path": "$HOME/.pilas/**" }, { "path": "$HOME/**/.pi/skills/**" }]
     }
   ]
 }

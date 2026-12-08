@@ -34,6 +34,7 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 4. **Recuperación tras caída:** reabrir la última sesión (`switch_session`) y recargar el chat (`get_messages`).
 
 ### Media
+- (nuevo) Un script guardado en un skill oculta sus comandos al guardián (`bash script.sh` no coincide con las reglas). Mitigación actual: escribir en `scripts/` siempre pide permiso y muestra el contenido. Idea: re-clasificar el contenido del script al ejecutarlo.
 - (nuevo) Los subagentes heredan secciones del prompt que mencionan herramientas que no tienen (`claude_code`, `memory_*`, `tool_search`): gastan tokens y los confunden. Revisar `prompt_mode` de pi-subagents.
 - (nuevo) Mientras una herramienta espera permiso, su tarjeta cuenta tiempo como si estuviera corriendo; mostrar "esperando permiso".
 5. Los subagentes **no cargan las extensiones de Pilas** (Pi solo pasa `-e` a la sesión principal; verificado con sonda): no reciben lecciones. Inyectarlas en la tarea como se hace con `claude_code`.

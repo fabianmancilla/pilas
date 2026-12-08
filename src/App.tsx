@@ -18,6 +18,10 @@ import {
   type MemoryNoteView,
   type RetroSnapshot,
   type SubagentView,
+  type SkillCandidate,
+  type SkillsSnapshot,
+  applySkill,
+  deleteSkill,
 } from "./pi/bridge";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { initialState, reducer, type Dialog, type Item, type PermissionsSnapshot } from "./pi/store";
@@ -252,6 +256,95 @@ function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) 
   );
 }
 
+/** Borrador de skill propuesto por la retrospectiva: se revisa y se aplica con un clic. */
+function SkillCandidateCard({ c, source, onError }: { c: SkillCandidate; source: string; onError: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const patching = c.action === "patch";
+  return (
+    <div className="retro-item skill-cand">
+      <div>
+        <span className="retro-tag">{patching ? "mejorar skill" : "skill nuevo"}</span> <strong>{c.name}</strong>: {c.why}
+      </div>
+      {c.body && (
+        <div className="skill-cand-actions">
+          <button className="link" onClick={() => setOpen((v) => !v)}>
+            {open ? "ocultar borrador" : "ver borrador"}
+          </button>
+          <button
+            className="link"
+            disabled={done}
+            onClick={() =>
+              void applySkill(c, source)
+                .then(() => setDone(true))
+                .catch((e) => onError(String(e)))
+            }
+          >
+            {done ? "aplicado ✓" : patching ? "aplicar mejora" : "crear skill"}
+          </button>
+        </div>
+      )}
+      {open && c.body && (
+        <div className="sub-result">
+          {c.description && <p className="muted small">{c.description}</p>}
+          <Markdown text={c.body} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SkillsPanel({ snap, onError }: { snap: SkillsSnapshot; onError: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const own = snap.skills.filter((s) => s.author === "pilas").length;
+  return (
+    <div className="skills">
+      <div className="side-head">
+        <h3>Skills</h3>
+        <span className="muted" title="Lo que cuestan sus descripciones en cada prompt">
+          {snap.skills.length} ({own} de Pilas) · ~{snap.promptTokens} tok{snap.warn ? " ⚠" : ""}
+        </span>
+      </div>
+      {snap.skills.length === 0 ? (
+        <p className="muted small">Pilas guardará aquí los procedimientos que aprenda (o pídele «guarda esto como skill»).</p>
+      ) : (
+        <>
+          <button className="link" onClick={() => setOpen((v) => !v)}>
+            {open ? "ocultar" : "ver skills"}
+          </button>
+          {open && (
+            <div className="mem-list">
+              {snap.skills.map((s) => (
+                <div key={`${s.scope}:${s.name}`} className="mem-note">
+                  <div className="mem-note-head">
+                    <span className="mem-id">{s.name}</span>
+                    <span>{s.author === "pilas" ? "de Pilas" : "tuyo"}</span>
+                    {s.scope === "project" && <span>proyecto</span>}
+                    <span>usado {s.uses}×</span>
+                    <button className="link" onClick={() => void openPath(s.file).catch((e) => onError(String(e)))}>
+                      abrir
+                    </button>
+                    <button
+                      className="mem-x"
+                      title="Borrar (queda respaldo en .trash)"
+                      onClick={() => {
+                        if (window.confirm(`¿Borrar el skill «${s.name}»? Queda un respaldo en .trash.`)) void deleteSkill(s.name).catch((e) => onError(String(e)));
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div>{s.description}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
 
 const VERDICT: Record<string, string> = { useful: "útil", irrelevant: "irrelevante", wrong: "incorrecta" };
@@ -296,9 +389,7 @@ function RetroBlock({ retro, onError }: { retro: RetroSnapshot | null; onError: 
                 </div>
               )}
               {last.skills.map((s, i) => (
-                <div key={i} className="retro-item">
-                  <span className="retro-tag">skill sugerida</span> {s.name}: {s.why}
-                </div>
+                <SkillCandidateCard key={`${last.at}-${i}`} c={s} source={last.sessionFile} onError={onError} />
               ))}
               {!last.lessons.length && !last.skills.length && <div className="muted small">Sin lecciones nuevas.</div>}
             </>
@@ -669,6 +760,11 @@ export default function App() {
           {state.memory && (
             <ErrorBoundary name="Memoria">
               <MemoryPanel mem={state.memory} list={state.memoryList} retro={state.retro} onError={notifyError} />
+            </ErrorBoundary>
+          )}
+          {state.skills && (
+            <ErrorBoundary name="Skills">
+              <SkillsPanel snap={state.skills} onError={notifyError} />
             </ErrorBoundary>
           )}
           {subagents.length > 0 && (

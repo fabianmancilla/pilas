@@ -134,11 +134,23 @@ export type RetroOutcome = {
   episode?: { id: string; text: string };
   lessons: Array<{ status: string; id?: string; text: string }>;
   feedback: Array<{ id: string; verdict: string; result: string }>;
-  skills: Array<{ name: string; why: string }>;
+  skills: SkillCandidate[];
   frictions: number;
   userTurns: number;
   error?: string;
 };
+export type SkillCandidate = { action?: "create" | "patch"; name: string; why: string; description?: string; body?: string; scope?: "global" | "project" };
+
+/** Skills disponibles (engine/extensions/skills.ts). */
+export type SkillView = { name: string; description: string; scope: "global" | "project"; author: string; uses: number; lastUsed?: number; updated: number; file: string };
+export type SkillsSnapshot = { v: 1; promptTokens: number; warn: boolean; skills: SkillView[] };
+
+/** base64 de texto UTF-8 (para pasar el borrador como argumento de un comando). */
+const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+export const applySkill = (c: SkillCandidate, source?: string) =>
+  rpc({ type: "prompt", message: `/pilas-skill-apply ${b64(JSON.stringify({ ...c, source }))}` });
+export const deleteSkill = (name: string) => rpc({ type: "prompt", message: `/pilas-skill-delete ${name}` });
+
 export type RetroSnapshot = { v: 1; running: string | null; last: RetroOutcome | null; model: string };
 export const runRetro = () => rpc({ type: "prompt", message: "/pilas-retro" });
 

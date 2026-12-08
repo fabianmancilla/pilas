@@ -1,3 +1,4 @@
+import type { SkillsSnapshot } from "./bridge";
 import { imageOf, textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 
 /**
@@ -89,6 +90,7 @@ export type State = {
   memoryList: MemoryNoteView[] | null;
   retro: RetroSnapshot | null;
   permissions: PermissionsSnapshot | null;
+  skills: SkillsSnapshot | null;
   dialogs: Dialog[];
   queue: { steering: string[]; followUp: string[] };
   log: string[];
@@ -116,6 +118,7 @@ export const initialState: State = {
   memoryList: null,
   retro: null,
   permissions: null,
+  skills: null,
   dialogs: [],
   queue: { steering: [], followUp: [] },
   log: [],
@@ -305,6 +308,13 @@ function onExtensionUi(state: State, e: PiEvent): State {
       if (e.widgetKey === "pilas:retro") {
         try {
           return { ...state, retro: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
+        } catch {
+          return state;
+        }
+      }
+      if (e.widgetKey === "pilas:skills") {
+        try {
+          return { ...state, skills: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
         } catch {
           return state;
         }

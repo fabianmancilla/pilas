@@ -105,6 +105,17 @@ export function classify(
     return null;
   }
 
+  if (toolName === "skill_manage") {
+    // Escribir procedimientos propios es parte de aprender: libre en "seguro", salvo scripts y borrar.
+    const name = String(input?.name ?? "");
+    if (input?.action === "delete") return { key: `skill:borrar:${name}`, reason: `borrar el skill «${name}»`, detail: name };
+    if (input?.action === "write_file" && /^scripts[\\/]/.test(String(input?.path ?? ""))) {
+      return { key: `skill:script:${name}`, reason: `guardar un script ejecutable en el skill «${name}»`, detail: `${input.path}\n${clip(String(input?.content ?? ""), 400)}` };
+    }
+    if (mode === "estricto") return { key: "skill:escribir", reason: "crear o cambiar un skill", detail: `${input?.action} ${name}` };
+    return null;
+  }
+
   if (mode === "estricto" && (toolName === "memory_forget" || toolName === "memory_save")) {
     return { key: `memoria:${toolName}`, reason: "cambiar la memoria", detail: clip(JSON.stringify(input ?? {}), 200) };
   }
