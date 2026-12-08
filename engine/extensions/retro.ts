@@ -155,7 +155,9 @@ export default function (pi: ExtensionAPI) {
   let ui: UI | undefined;
   let running: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
-  let last: RetroOutcome | undefined = (store.lastRetro()?.result as RetroOutcome) ?? undefined;
+  // Solo retrospectivas reales (las sesiones omitidas por pocos turnos no traen resultado).
+  const prev = store.lastRetro()?.result as RetroOutcome | { skipped: string } | null | undefined;
+  let last: RetroOutcome | undefined = prev && "lessons" in prev ? prev : undefined;
 
   const publish = () => {
     try {

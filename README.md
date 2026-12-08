@@ -93,5 +93,5 @@ Pendiente:
 - [x] Ciclo de auto-mejora (`engine/extensions/retro.ts`). Detalles abajo.
 - [ ] Uso de computadora vía cua-driver (MCP).
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
-- [ ] Renderizar Markdown en el chat.
+- [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.

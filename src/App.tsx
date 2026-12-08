@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Markdown } from "./components/Markdown";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import {
   enabledModelPatterns,
   filterModels,
@@ -68,6 +70,17 @@ function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   );
 }
 
+/** Texto del asistente en Markdown; durante el streaming se re-renderiza con prioridad baja. */
+function AssistantText({ text, streaming }: { text: string; streaming: boolean }) {
+  const deferred = useDeferredValue(text);
+  return (
+    <div className="msg-text">
+      <Markdown text={streaming ? deferred : text} />
+      {streaming && <span className="caret" />}
+    </div>
+  );
+}
+
 function ChatItem({ item }: { item: Item }) {
   switch (item.kind) {
     case "user":
@@ -81,10 +94,7 @@ function ChatItem({ item }: { item: Item }) {
               <pre>{item.thinking}</pre>
             </details>
           )}
-          <div className="msg-text">
-            {item.text}
-            {item.streaming && <span className="caret" />}
-          </div>
+          <AssistantText text={item.text} streaming={item.streaming} />
           {item.error && <div className="msg-error">⚠ {item.error}</div>}
           {item.model && <div className="msg-model">{item.model}</div>}
         </div>
@@ -140,7 +150,12 @@ function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) 
         {a.workflowId && <span>workflow</span>}
       </div>
       {a.lastSteer && <div className="sub-steer">↪ {a.lastSteer}</div>}
-      {(a.error || a.result) && <pre className="tool-output">{(a.error ?? a.result ?? "").slice(0, 1200)}</pre>}
+      {a.error && <pre className="tool-output">{a.error.slice(0, 1200)}</pre>}
+      {!a.error && a.result && (
+        <div className="sub-result">
+          <Markdown text={a.result.slice(0, 4000)} />
+        </div>
+      )}
       {active && (
         <div className="sub-actions">
           <button onClick={() => void steer()}>↪ Corregir</button>
@@ -158,7 +173,10 @@ const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", e
 const VERDICT: Record<string, string> = { useful: "útil", irrelevant: "irrelevante", wrong: "incorrecta" };
 
 function RetroBlock({ retro, onError }: { retro: RetroSnapshot | null; onError: (msg: string) => void }) {
-  const last = retro?.last;
+  const raw = retro?.last as (RetroSnapshot["last"] & { skipped?: string }) | null | undefined;
+  const last = raw && !raw.skipped
+    ? { ...raw, lessons: raw.lessons ?? [], feedback: raw.feedback ?? [], skills: raw.skills ?? [] }
+    : null;
   const when = last ? new Date(last.at).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" }) : "";
   return (
     <div className="retro">
@@ -462,7 +480,9 @@ export default function App() {
               </div>
             )}
             {state.items.map((it) => (
-              <ChatItem key={it.id} item={it} />
+              <ErrorBoundary key={it.id} name="mensaje">
+                <ChatItem item={it} />
+              </ErrorBoundary>
             ))}
           </div>
 
@@ -513,7 +533,11 @@ export default function App() {
         </section>
 
         <aside className="side">
-          {state.memory && <MemoryPanel mem={state.memory} list={state.memoryList} retro={state.retro} onError={notifyError} />}
+          {state.memory && (
+            <ErrorBoundary name="Memoria">
+              <MemoryPanel mem={state.memory} list={state.memoryList} retro={state.retro} onError={notifyError} />
+            </ErrorBoundary>
+          )}
           {subagents.length > 0 && (
             <>
               <div className="side-head">
@@ -524,7 +548,9 @@ export default function App() {
               </div>
               <div className="subagents">
                 {subagents.map((a) => (
-                  <SubagentCard key={a.id} a={a} onError={notifyError} />
+                  <ErrorBoundary key={a.id} name="subagente">
+                    <SubagentCard a={a} onError={notifyError} />
+                  </ErrorBoundary>
                 ))}
               </div>
             </>
