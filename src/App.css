@@ -524,6 +524,7 @@ button.link.folder:hover { color: var(--accent); text-decoration: underline; }
 .retro-episode.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13px; }
 .setting-row select { width: 280px; max-width: 55%; }
+.setting-row .cap-input { width: 72px; text-align: right; }
 .core-text { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 .warn { color: var(--warn); }
 button.link.recall-toggle { text-align: left; text-decoration: none; }

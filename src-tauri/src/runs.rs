@@ -8,6 +8,16 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+/// Título del diálogo con que el guardián pide turno y clave del widget con que lo suelta
+/// (broker.rs; protocolo probado en bench/turnos). Nunca llegan a la UI.
+pub const TURN_KEY: &str = "pilas:turno";
+
+/// Registro del canal de turnos (pedido o liberación): el pool no lo reenvía a la ventana.
+pub fn is_turn_record(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("extension_ui_request")
+        && (v.get("title").and_then(Value::as_str) == Some(TURN_KEY) || v.get("widgetKey").and_then(Value::as_str) == Some(TURN_KEY))
+}
+
 /// Diálogo pedido por una extensión (permiso del guardián o pregunta) que espera respuesta.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dialog {
@@ -26,6 +36,11 @@ pub struct Dialog {
 pub enum Effect {
     Activity(Option<String>),
     DialogOpened(Dialog),
+    /// El guardián pide turno (`pilas:turno`): lo responde el repartidor, nunca la UI. Con datos
+    /// inválidos llega con campos vacíos y el pool lo concede para no trabar a nadie.
+    TurnAsked { dialog_id: String, lease: String, resource: String, who: String },
+    /// Soltó un turno o abandonó su pedido (abortado).
+    TurnReleased { lease: String, why: String },
     /// Pi no tiene más trabajo automático para este turno (`agent_settled`).
     TurnSettled { aborted: bool, error: Option<String> },
 }
@@ -44,7 +59,23 @@ impl Tracker {
         match str_of("type") {
             "extension_ui_request" => {
                 let method = str_of("method");
-                if matches!(method, "select" | "confirm" | "input" | "editor") {
+                let json_of = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+                let field = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                if method == "input" && str_of("title") == TURN_KEY {
+                    let info = json_of(str_of("placeholder"));
+                    out.push(Effect::TurnAsked {
+                        dialog_id: str_of("id").to_string(),
+                        lease: field(&info, "lease"),
+                        resource: field(&info, "resource"),
+                        who: field(&info, "who"),
+                    });
+                } else if method == "setWidget" && str_of("widgetKey") == TURN_KEY {
+                    let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
+                    let lease = field(&info, "release");
+                    if !lease.is_empty() {
+                        out.push(Effect::TurnReleased { lease, why: field(&info, "why") });
+                    }
+                } else if matches!(method, "select" | "confirm" | "input" | "editor") {
                     let id = str_of("id").to_string();
                     let title = str_of("title").to_string();
                     let d = Dialog {
@@ -101,6 +132,11 @@ impl Tracker {
             _ => {}
         }
         out
+    }
+
+    /// Lo que está haciendo según los eventos (para volver a mostrarlo al dejar de esperar turno).
+    pub fn activity(&self) -> Option<&str> {
+        self.activity.as_deref()
     }
 
     /// Quita un diálogo (respondido o vencido). Devuelve si ya no queda ninguno.
@@ -260,6 +296,29 @@ mod tests {
         }
         assert!(!t.close_dialog("d1"));
         assert!(t.close_dialog("d2"));
+    }
+
+    #[test]
+    fn turnos_no_son_dialogos_ni_avisos() {
+        let mut t = Tracker::default();
+        let ask = json!({"type": "extension_ui_request", "id": "t1", "method": "input", "title": "pilas:turno",
+            "placeholder": "{\"lease\":\"L1\",\"resource\":\"model:zai/glm-5.4\",\"who\":\"principal\"}"});
+        let release = json!({"type": "extension_ui_request", "id": "w1", "method": "setWidget", "widgetKey": "pilas:turno",
+            "widgetLines": ["{\"release\":\"L1\",\"why\":\"message_end\"}"]});
+        let bad = json!({"type": "extension_ui_request", "id": "t2", "method": "input", "title": "pilas:turno", "placeholder": "no es json"});
+        let fx = feed(&mut t, &[ask.clone(), release.clone(), bad]);
+        assert_eq!(
+            fx,
+            [
+                Effect::TurnAsked { dialog_id: "t1".into(), lease: "L1".into(), resource: "model:zai/glm-5.4".into(), who: "principal".into() },
+                Effect::TurnReleased { lease: "L1".into(), why: "message_end".into() },
+                Effect::TurnAsked { dialog_id: "t2".into(), lease: String::new(), resource: String::new(), who: String::new() },
+            ]
+        );
+        assert!(t.open_dialogs.is_empty(), "un pedido de turno no es un diálogo abierto");
+        assert!(is_turn_record(&ask) && is_turn_record(&release));
+        assert!(!is_turn_record(&json!({"type": "extension_ui_request", "method": "input", "title": "¿Nombre?"})));
+        assert!(!is_turn_record(&json!({"type": "message_end", "title": "pilas:turno"})));
     }
 
     #[test]

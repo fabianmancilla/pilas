@@ -1,0 +1,56 @@
+/**
+ * Turnos (F2.1): antes de cada llamada al modelo, y antes de usar el escritorio, el guardián pide
+ * turno a Pilas. Rust (src-tauri/src/broker.rs) reparte entre TODOS los procesos: cupo por modelo
+ * remoto, un modelo local a la vez y un dueño del escritorio.
+ *
+ * Protocolo (probado en bench/turnos): diálogo `input` titulado "pilas:turno" con
+ * `{lease, resource, who}`; Rust responde "ok" cuando hay lugar. Se suelta con el widget
+ * "pilas:turno" `{release, why}`. Los subagentes piden por la UI de la sesión principal.
+ *
+ * Solo con PILAS_TURNS=1 (lo pone el pool de Pilas): sin él (smoke, bench, Pi a mano) nadie espera.
+ */
+import { randomUUID } from "node:crypto";
+
+export const TURN_KEY = "pilas:turno";
+
+export type TurnUI = {
+  input: (title: string, placeholder?: string, opts?: { signal?: AbortSignal }) => Promise<string | undefined>;
+  setWidget: (key: string, lines: string[] | undefined) => void;
+};
+
+/** El turno; `skip` = no hace falta esperar (sin repartidor); `aborted` = se canceló esperando. */
+export type TurnResult = { lease: string } | { skip: true } | { aborted: true };
+
+const UI_KEY = Symbol.for("pilas.turns.ui");
+const g = globalThis as Record<symbol, unknown>;
+
+export const turnsEnabled = () => process.env.PILAS_TURNS === "1";
+
+/** La sesión principal registra su UI (los subagentes no tienen). */
+export function setTurnUI(ui: TurnUI | undefined) {
+  g[UI_KEY] = ui;
+}
+
+const currentUI = () => g[UI_KEY] as TurnUI | undefined;
+
+/** `model:zai/glm-5.4` o `local:lmstudio/qwen3` (lo que entiende broker.rs). */
+export function modelResource(m: { provider: string; id: string }, local: boolean): string {
+  return `${local ? "local" : "model"}:${m.provider}/${m.id}`;
+}
+
+export async function acquireTurn(resource: string, who: string, signal?: AbortSignal, ui: TurnUI | undefined = currentUI()): Promise<TurnResult> {
+  if (!turnsEnabled() || !ui) return { skip: true };
+  // Con el signal ya abortado Pi ni siquiera emitiría el pedido.
+  if (signal?.aborted) return { aborted: true };
+  const lease = randomUUID();
+  const answer = await ui.input(TURN_KEY, JSON.stringify({ lease, resource, who }), { signal });
+  if (answer === "ok") return { lease };
+  // Pi no le avisa a Rust que el diálogo se cerró: sin esto el pedido quedaría en la fila.
+  const aborted = signal?.aborted === true;
+  ui.setWidget(TURN_KEY, [JSON.stringify({ release: lease, why: aborted ? "abandonado" : `respuesta ${answer ?? "vacía"}` })]);
+  return aborted ? { aborted: true } : { skip: true };
+}
+
+export function releaseTurn(lease: string | undefined, why: string, ui: TurnUI | undefined = currentUI()) {
+  if (lease) ui?.setWidget(TURN_KEY, [JSON.stringify({ release: lease, why })]);
+}

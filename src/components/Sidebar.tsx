@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { navigate, useRoute } from "../nav";
 import { createProject, GENERAL, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { refreshProjects, useWork } from "../work/store";
+import { refreshProjects, turnsTitle, useWork, waitingTurns } from "../work/store";
 import { toastError } from "./ui";
 
 type Live = { working: boolean; attention: number };
@@ -115,9 +115,10 @@ export function Sidebar() {
 
       <div className="nav-spacer" />
       <NavItem label="Ajustes" active={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} title="Modelos, permisos, memoria y skills globales; salir de Pilas" />
-      <div className="nav-foot" title="Ejecuciones trabajando ahora / esperando lugar">
+      <div className="nav-foot" title={turnsTitle(pool.turns) || "Ejecuciones trabajando ahora / esperando lugar"}>
         {pool.active > 0 ? `${pool.active} trabajando` : "nada trabajando"}
         {pool.queued > 0 && ` · ${pool.queued} en cola`}
+        {waitingTurns(pool.turns) > 0 && ` · ${waitingTurns(pool.turns)} esperando turno`}
       </div>
     </nav>
   );

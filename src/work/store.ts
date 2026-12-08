@@ -22,8 +22,19 @@ import {
   type Task,
   type TaskPatch,
   type TaskStatus,
+  type TurnUse,
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
+
+/** Peticiones esperando turno (de modelo, modelo local o escritorio) en todo Pilas. */
+export const waitingTurns = (turns: TurnUse[]) => turns.reduce((n, t) => n + t.waiting, 0);
+
+/** «glm-5.4: 5 de 5 en uso, 2 esperando · el escritorio: en uso» (para un title). */
+export function turnsTitle(turns: TurnUse[]): string {
+  return turns
+    .map((t) => `${t.label}: ${t.cap > 1 ? `${t.inUse} de ${t.cap} en uso` : t.inUse > 0 ? "en uso" : "libre"}${t.waiting > 0 ? `, ${t.waiting} esperando` : ""}`)
+    .join(" · ");
+}
 
 export type RunEntry = { run: Run; task: Task };
 
@@ -35,7 +46,8 @@ export type WorkState = {
   runs: Record<string, RunEntry>;
   /** Avisos abiertos ("Necesita tu atención"). */
   inbox: InboxItem[];
-  pool: { active: number; queued: number; live: number };
+  /** `turns`: modelos, modelo local y escritorio en uso o con fila (repartidor de turnos). */
+  pool: { active: number; queued: number; live: number; turns: TurnUse[] };
   /** Tareas vistas o cambiadas (las vistas las leen de aquí). */
   tasks: Record<string, Task>;
   /** Sube con cada cambio de tarea: las listas se vuelven a pedir. */
@@ -50,7 +62,7 @@ let state: WorkState = {
   projects: [],
   runs: {},
   inbox: [],
-  pool: { active: 0, queued: 0, live: 0 },
+  pool: { active: 0, queued: 0, live: 0, turns: [] },
   tasks: {},
   tasksVersion: 0,
   quitAsk: null,
@@ -210,7 +222,7 @@ function onEvent(ev: AppEvent) {
       refreshInbox();
       return;
     case "poolChanged":
-      set({ pool: { active: ev.active, queued: ev.queued, live: ev.live } });
+      set({ pool: { active: ev.active, queued: ev.queued, live: ev.live, turns: ev.turns ?? [] } });
       return;
     case "quitRequested":
       set({ quitAsk: { active: ev.active } });

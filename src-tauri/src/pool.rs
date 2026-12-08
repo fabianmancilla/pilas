@@ -19,11 +19,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
+    broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
     db::{Db, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     model::{RunEvent, RunState, TaskEvent},
     proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
-    runs::{clip, Dialog, Effect, Tracker},
+    runs::{clip, is_turn_record, Dialog, Effect, Tracker},
 };
+
+/// Red de seguridad del repartidor: un turno que el guardián nunca soltó se libera solo.
+const TURN_TTL_MODEL: Duration = Duration::from_secs(15 * 60);
+const TURN_TTL_DESKTOP: Duration = Duration::from_secs(60 * 60);
 
 /// Lo que se le manda a Pi tras recuperar una caída a mitad de turno.
 pub const RECOVERY_PROMPT: &str = "[Pilas] El proceso se reinició por una falla. Continúa la tarea desde donde \
@@ -42,6 +47,9 @@ pub struct PoolConfig {
     pub recover_window: Duration,
     /// Variables para todos los procesos (p. ej. `PILAS_DESKTOP=0`).
     pub extra_env: Vec<(String, String)>,
+    /// Repartidor de turnos (broker.rs): los procesos piden turno antes de cada llamada al modelo.
+    pub turns: bool,
+    pub limits: Limits,
 }
 
 impl PoolConfig {
@@ -56,6 +64,8 @@ impl PoolConfig {
             recover_max: 3,
             recover_window: Duration::from_secs(120),
             extra_env: Vec::new(),
+            turns: true,
+            limits: Limits::default(),
         }
     }
 }
@@ -71,7 +81,8 @@ pub enum AppEvent {
     RunChanged { run: Run },
     TaskChanged { task: Task },
     InboxChanged { item: Option<InboxItem> },
-    PoolChanged { active: usize, queued: usize, live: usize },
+    /// `turns`: modelos, modelo local y escritorio en uso o con fila (broker.rs).
+    PoolChanged { active: usize, queued: usize, live: usize, turns: Vec<TurnUse> },
     /// *Salir* con tareas trabajando: la ventana pregunta antes (tray.rs).
     QuitRequested { active: usize },
 }
@@ -97,6 +108,8 @@ struct Live {
     /// Lo apagamos nosotros (inactividad, cierre): su salida no es una caída.
     stopping: bool,
     stderr_tail: VecDeque<String>,
+    /// Para el repartidor: 0 = tus tareas; 1 = rutinas.
+    priority: u8,
 }
 
 #[derive(Default)]
@@ -109,6 +122,7 @@ struct Inner {
     attached: HashSet<String>,
     crashes: HashMap<String, Vec<Instant>>,
     generation: u64,
+    broker: Broker,
 }
 
 pub struct Pool {
@@ -121,7 +135,8 @@ pub struct Pool {
 
 impl Pool {
     pub fn new(db: Arc<Db>, cfg: PoolConfig, sink: Sink) -> Arc<Pool> {
-        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(Inner::default()), me: me.clone() });
+        let inner = Inner { broker: Broker::new(cfg.limits.clone()), ..Default::default() };
+        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone() });
         pool.recover_after_restart();
         let weak = Arc::downgrade(&pool);
         let every = pool.cfg.reap_every;
@@ -377,6 +392,13 @@ impl Pool {
     }
 
 
+    /// Cupos del repartidor (Ajustes): valen ya; subirlos concede lo que esperaba.
+    pub fn set_limits(&self, limits: Limits) {
+        let grants = self.lock().broker.set_limits(limits);
+        self.send_grants(grants);
+        self.emit_pool();
+    }
+
     /// Los eventos crudos de esta ejecución van a la UI (la tarea abierta).
     pub fn attach(&self, run_id: &str) {
         self.lock().attached.insert(run_id.to_string());
@@ -394,6 +416,18 @@ impl Pool {
     #[cfg(test)]
     pub fn live_count(&self) -> usize {
         self.lock().live.len()
+    }
+
+    /// Máximo de turnos simultáneos que hubo de un recurso (`model:zai/glm-5-turbo`, `desktop`…).
+    #[cfg(test)]
+    pub fn turn_peak(&self, resource: &str) -> usize {
+        Resource::parse(resource).map(|r| self.lock().broker.peak(&r)).unwrap_or(0)
+    }
+
+    /// Ningún turno concedido ni en fila.
+    #[cfg(test)]
+    pub fn turns_idle(&self) -> bool {
+        self.lock().broker.is_idle()
     }
 
     /// Apaga todos los procesos (al salir de Pilas). Sus ejecuciones conservan el estado.
@@ -527,6 +561,9 @@ impl Pool {
         }
         // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
         env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
+        if self.cfg.turns {
+            env.push(("PILAS_TURNS".to_string(), "1".to_string()));
+        }
         env.extend(self.cfg.extra_env.iter().cloned());
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
@@ -567,7 +604,15 @@ impl Pool {
         let proc = PiProc::spawn(&spec, handlers)?;
         i.live.insert(
             run.id.clone(),
-            Live { generation, proc: proc.clone(), tracker: Tracker::default(), last_used: Instant::now(), stopping: false, stderr_tail: VecDeque::new() },
+            Live {
+                generation,
+                proc: proc.clone(),
+                tracker: Tracker::default(),
+                last_used: Instant::now(),
+                stopping: false,
+                stderr_tail: VecDeque::new(),
+                priority: if run.origin == "routine" { 1 } else { 0 },
+            },
         );
         drop(i);
         self.emit(AppEvent::RunProcess { run_id: run.id.clone(), pid: proc.pid, alive: true, code: None });
@@ -585,7 +630,8 @@ impl Pool {
             l.last_used = Instant::now();
             (l.tracker.on_record(&v), attached)
         };
-        if attached {
+        // Los turnos son entre Pi y Rust: la ventana no los ve.
+        if attached && !is_turn_record(&v) {
             self.emit(AppEvent::RunEvent { run_id: run_id.to_string(), data: v });
         }
         for e in effects {
@@ -617,8 +663,113 @@ impl Pool {
                 }
             }
             Effect::DialogOpened(d) => self.dialog_opened(run_id, generation, d),
+            Effect::TurnAsked { dialog_id, lease, resource, who } => self.turn_asked(run_id, generation, dialog_id, lease, resource, who),
+            Effect::TurnReleased { lease, why: _ } => self.turn_released(run_id, &lease),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
         }
+    }
+
+    // ─────────────────────── Turnos (broker.rs) ───────────────────────
+
+    fn turn_asked(&self, run_id: &str, generation: u64, dialog_id: String, lease: String, resource: String, who: String) {
+        let owner = Owner { run_id: run_id.to_string(), generation };
+        let Some(resource) = Resource::parse(&resource).filter(|_| !lease.is_empty()) else {
+            // Pedido mal formado: se concede para no trabar la ejecución (sigue sin turno).
+            eprintln!("[turnos] pedido inválido de {run_id} ({resource:?}): se deja pasar");
+            self.send_grants(vec![Grant { owner, dialog_id, lease }]);
+            return;
+        };
+        let priority = self.lock().live.get(run_id).map(|l| l.priority).unwrap_or(0);
+        let grants = self.lock().broker.ask(Ask { lease, owner, dialog_id, resource, who, priority });
+        self.send_grants(grants);
+        self.refresh_waiting(run_id);
+        self.emit_pool();
+    }
+
+    fn turn_released(&self, run_id: &str, lease: &str) {
+        let grants = self.lock().broker.release(lease);
+        self.send_grants(grants);
+        self.refresh_waiting(run_id);
+        self.emit_pool();
+    }
+
+    /// Responde `ok` al diálogo `pilas:turno` de cada concesión. Si su proceso ya no está, el turno
+    /// se suelta (y quizá pasa a otro).
+    fn send_grants(&self, grants: Vec<Grant>) {
+        let mut pending = grants;
+        let mut touched: Vec<String> = Vec::new();
+        while let Some(g) = pending.pop() {
+            if !touched.contains(&g.owner.run_id) {
+                touched.push(g.owner.run_id.clone());
+            }
+            let proc = self.lock().live.get(&g.owner.run_id).filter(|l| l.generation == g.owner.generation).map(|l| l.proc.clone());
+            match proc {
+                Some(p) => {
+                    let me = self.arc();
+                    tauri::async_runtime::spawn(async move {
+                        let rec = json!({"type": "extension_ui_response", "id": g.dialog_id, "value": "ok"});
+                        if let Err(e) = p.send(&rec).await {
+                            eprintln!("[turnos] no pude conceder a {}: {e}", g.owner.run_id);
+                            let more = me.lock().broker.release(&g.lease);
+                            me.send_grants(more);
+                        }
+                    });
+                }
+                None => pending.extend(self.lock().broker.release(&g.lease)),
+            }
+        }
+        for run_id in touched {
+            self.refresh_waiting(&run_id);
+        }
+    }
+
+    /// La ejecución *espera turno* si todo lo suyo está en fila (nada concedido), con el motivo en la
+    /// actividad; al recibirlo vuelve a *trabajando* con lo que estaba haciendo.
+    fn refresh_waiting(&self, run_id: &str) {
+        let (first, held, activity, holder) = {
+            let i = self.lock();
+            let first = i.broker.waiting_of(run_id).into_iter().next();
+            let holder = first.as_ref().filter(|(r, _)| !matches!(r, Resource::Model(_))).and_then(|(r, _)| i.broker.holder_of(r).cloned());
+            (first, i.broker.held_by(run_id), i.live.get(run_id).and_then(|l| l.tracker.activity().map(String::from)), holder)
+        };
+        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
+        let mut changed = false;
+        let mut patch = RunPatch::default();
+        match (first, held) {
+            (Some((resource, place)), 0) if matches!(run.state, RunState::Working | RunState::Waiting) => {
+                if run.state == RunState::Working {
+                    changed |= self.db.run_apply(run_id, RunEvent::Wait).is_ok();
+                }
+                let text = match &resource {
+                    Resource::Model(_) => format!("esperando turno de {} (lugar {place} en la fila)", resource.label()),
+                    _ => {
+                        let by = holder
+                            .filter(|o| o.run_id != run_id)
+                            .and_then(|o| self.task_title(&o.run_id))
+                            .map(|t| format!("lo usa «{}»", clip(&t, 40)))
+                            .unwrap_or_else(|| "lo usa otra tarea".into());
+                        format!("esperando {} ({by})", resource.label())
+                    }
+                };
+                if run.activity.as_deref() != Some(text.as_str()) {
+                    patch.activity = Some(Some(text));
+                }
+            }
+            _ if run.state == RunState::Waiting => {
+                changed |= self.db.run_apply(run_id, RunEvent::Resumed).is_ok();
+                patch.activity = Some(Some(activity.unwrap_or_else(|| "pensando".into())));
+            }
+            _ => {}
+        }
+        let run = if patch.activity.is_some() { self.db.run_update(run_id, &patch).ok() } else if changed { self.db.run_get(run_id).ok().flatten() } else { None };
+        if let Some(run) = run {
+            self.emit(AppEvent::RunChanged { run });
+        }
+    }
+
+    fn task_title(&self, run_id: &str) -> Option<String> {
+        let run = self.db.run_get(run_id).ok().flatten()?;
+        self.db.task_get(&run.task_id).ok().flatten().map(|t| t.title)
     }
 
     fn dialog_opened(&self, run_id: &str, generation: u64, d: Dialog) {
@@ -769,6 +920,9 @@ impl Pool {
                 _ => return, // proceso viejo
             }
         };
+        // Todo lo que ese proceso tenía o esperaba del repartidor se libera.
+        let grants = self.lock().broker.drop_owner(&Owner { run_id: run_id.to_string(), generation });
+        self.send_grants(grants);
         self.emit(AppEvent::RunProcess { run_id: run_id.to_string(), pid, alive: false, code });
         self.emit_pool();
         if was_stopping {
@@ -830,6 +984,14 @@ impl Pool {
     }
 
     fn reap(&self) {
+        let (expired, grants) = self.lock().broker.expire(Instant::now(), TURN_TTL_MODEL, TURN_TTL_DESKTOP);
+        for a in &expired {
+            eprintln!("[turnos] venció el turno de {} de {} ({}): nadie lo soltó", a.resource.label(), a.owner.run_id, a.who);
+        }
+        self.send_grants(grants);
+        if !expired.is_empty() {
+            self.emit_pool();
+        }
         let candidates: Vec<String> = {
             let i = self.lock();
             i.live
@@ -877,14 +1039,7 @@ impl Pool {
     // ─────────────────────── Ayudas ───────────────────────
 
     fn add_inbox(&self, kind: &str, run_id: &str, body: &str) {
-        let title = self
-            .db
-            .run_get(run_id)
-            .ok()
-            .flatten()
-            .and_then(|r| self.db.task_get(&r.task_id).ok().flatten())
-            .map(|t| t.title)
-            .unwrap_or_else(|| "Ejecución".into());
+        let title = self.task_title(run_id).unwrap_or_else(|| "Ejecución".into());
         match self.db.inbox_add(&NewInbox { kind: kind.into(), run_id: Some(run_id.into()), title, body: body.into(), payload: None }) {
             Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
             Err(e) => eprintln!("[pool] aviso: {e}"),
@@ -928,11 +1083,11 @@ impl Pool {
     }
 
     fn emit_pool(&self) {
-        let (active, queued, live) = {
+        let (active, queued, live, turns) = {
             let i = self.lock();
-            (i.admitted.len(), i.queue.len(), i.live.len())
+            (i.admitted.len(), i.queue.len(), i.live.len(), i.broker.snapshot())
         };
-        self.emit(AppEvent::PoolChanged { active, queued, live });
+        self.emit(AppEvent::PoolChanged { active, queued, live, turns });
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

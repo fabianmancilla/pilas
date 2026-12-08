@@ -20,7 +20,7 @@ import {
   type Task,
 } from "../work/api";
 import { dialogAnswered, ACTIVE_STATES } from "../pi/runViews";
-import { ensureTasks, moveTaskNoted, noteRun, openRunOfTask, useWork, type RunEntry } from "../work/store";
+import { ensureTasks, moveTaskNoted, noteRun, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
 import { fmtAgo, fmtDue, fmtElapsed, Glyph, Section, toastError, useTick } from "../components/ui";
 
 const KIND: Record<string, string> = {
@@ -235,7 +235,17 @@ export function HomeView() {
         </Section>
 
         <div className="home-side">
-          <Section title="En curso" count={working.length} extra={pool.queued > 0 ? <span className="muted">{pool.queued} en cola</span> : undefined}>
+          <Section
+            title="En curso"
+            count={working.length}
+            extra={
+              pool.queued > 0 || waitingTurns(pool.turns) > 0 ? (
+                <span className="muted" title={turnsTitle(pool.turns) || undefined}>
+                  {[pool.queued > 0 && `${pool.queued} en cola`, waitingTurns(pool.turns) > 0 && `${waitingTurns(pool.turns)} esperando turno`].filter(Boolean).join(" · ")}
+                </span>
+              ) : undefined
+            }
+          >
             {working.length === 0 && <p className="empty-note">Nada trabajando. Ctrl+K para empezar algo.</p>}
             {working.map((e) => (
               <RunRow key={e.run.id} e={e} project={projectOf[e.task.projectId]} />

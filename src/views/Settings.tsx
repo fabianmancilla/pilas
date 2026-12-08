@@ -16,20 +16,34 @@ import {
   setDefaultModel,
   setGlobalPermissions,
   setSetting,
+  setTurnCaps,
   CHEAP_MODEL_KEY,
+  TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
 
 const DEFAULT_CHEAP = "zai/glm-5-turbo";
+/** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
+const DEFAULT_ZAI_CAP = 5;
 
 export function SettingsView() {
   const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
   const catalog = useModels();
   const [cheap, setCheap] = useState("");
   const [perm, setPerm] = useState<PermMode>("seguro");
+  const [caps, setCaps] = useState<Record<string, number>>({});
 
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
+    void getSetting(TURN_CAPS_KEY)
+      .then((v) => {
+        try {
+          setCaps(v ? JSON.parse(v) : {});
+        } catch {
+          setCaps({});
+        }
+      })
+      .catch(() => undefined);
     void permissionsGlobal()
       .then((m) => m && setPerm(m))
       .catch(() => undefined);
@@ -50,6 +64,17 @@ export function SettingsView() {
       await setSetting(CHEAP_MODEL_KEY, v);
       setCheap(v);
       toast(`Modelo barato: ${v || DEFAULT_CHEAP}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function pickZaiCap(n: number) {
+    if (!Number.isInteger(n) || n < 1 || n > 20) return;
+    const next = { ...caps, "zai/*": n };
+    try {
+      await setTurnCaps(next);
+      setCaps(next);
+      toast(`z.ai: ${n} a la vez por modelo`);
     } catch (e) {
       toastError(e);
     }
@@ -84,7 +109,21 @@ export function SettingsView() {
               <span>Barato: títulos y retrospectivas</span>
               <ModelSelect value={cheap} fallback={DEFAULT_CHEAP} clearable onChange={(v) => void pickCheap(v)} title="Pone títulos a las capturas largas y revisa las conversaciones al terminar" />
             </label>
-            <p className="muted small">Los cambios valen para las conversaciones que empiecen desde ahora.</p>
+            <label className="setting-row">
+              <span>Peticiones a la vez a z.ai (por modelo)</span>
+              <input
+                className="cap-input"
+                type="number"
+                min={1}
+                max={20}
+                value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
+                onChange={(e) => void pickZaiCap(Number(e.target.value))}
+                title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
+              />
+            </label>
+            <p className="muted small">
+              Los modelos valen para las conversaciones que empiecen desde ahora. El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
+            </p>
           </Section>
 
           <Section title="Permisos">

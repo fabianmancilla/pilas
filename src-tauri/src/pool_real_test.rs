@@ -11,7 +11,8 @@ use std::{
 };
 
 use crate::{
-    db::{Db, NewRun, NewTask, Paths, Run},
+    broker::Limits,
+    db::{Db, NewRun, NewTask, Paths, Run, GENERAL},
     ids::new_id,
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PoolConfig, PromptMode, Sink},
@@ -182,6 +183,85 @@ fn pool_con_pi_real() {
         assert_eq!(db.task_get(&c.id).unwrap().unwrap().status, TaskStatus::Doing);
         let total: f64 = [&ra.id, &rb.id, &rc.id].iter().map(|id| db.run_get(id).unwrap().unwrap().cost).sum();
         lap(&format!("costo total de la prueba: ${total:.4}"));
+        pool.shutdown();
+    });
+}
+
+/// Repartidor de turnos con procesos reales (F2.1; criterio 5 de la Fase 2).
+/// `cargo test --lib -- --ignored turnos_con_pi_real --nocapture` (~1 min, glm-5-turbo).
+#[test]
+#[ignore = "usa Pi real y el modelo zai/glm-5-turbo"]
+fn turnos_con_pi_real() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-turnos-{}", new_id("d"))));
+        std::fs::create_dir_all(&tmp.0).unwrap();
+        let db = Arc::new(
+            Db::open(&tmp.0.join("pilas.db"), Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap(),
+        );
+        let general = db.project_get(GENERAL).unwrap().unwrap();
+        std::fs::write(std::path::Path::new(&general.folder).join("nota.txt"), "La palabra secreta es mango.\n").unwrap();
+        let events: Arc<StdMutex<Vec<AppEvent>>> = Arc::default();
+        let ev = events.clone();
+        let sink: Sink = Arc::new(move |e| ev.lock().unwrap().push(e));
+        let mut cfg = PoolConfig::new(crate::pi::engine_dir(), crate::pi::agent_dir().unwrap());
+        cfg.sessions_root = tmp.0.join("sessions");
+        cfg.extra_env = vec![
+            ("PILAS_RETRO_CATCHUP".into(), "0".into()),
+            ("PILAS_RETRO_MIN_TURNS".into(), "99".into()),
+            ("PILAS_DESKTOP".into(), "0".into()),
+        ];
+        // Tres procesos a la vez, pero una sola llamada a glm-5-turbo a la vez.
+        cfg.max_active = 3;
+        cfg.limits = Limits::from_json(r#"{"zai/glm-5-turbo": 1}"#);
+        let pool = Pool::new(db.clone(), cfg, sink);
+        let model = Some("zai/glm-5-turbo".to_string());
+        let new_task = |title: &str| db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+        let start = |task_id: &str, msg: &str| {
+            pool.start(NewRun { task_id: task_id.into(), model: model.clone(), ..Default::default() }, msg, false).unwrap()
+        };
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let waited = |run_id: &str| {
+            events.lock().unwrap().iter().find_map(|e| match e {
+                AppEvent::RunChanged { run } if run.id == run_id && run.state == RunState::Waiting => run.activity.clone(),
+                _ => None,
+            })
+        };
+
+        // 1) Tres tareas a la vez con cupo 1: se turnan (cada una llama dos veces al modelo).
+        let ask = "Lee el archivo nota.txt de la carpeta de trabajo con la herramienta read y responde solo con la palabra secreta.";
+        let runs: Vec<Run> = ["Turno A", "Turno B", "Turno C"].iter().map(|t| start(&new_task(t).id, ask)).collect();
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "revisión con la palabra", |r| r.state == RunState::Review && r.summary.is_some(), 240).await;
+            assert!(done.summary.as_deref().unwrap().to_lowercase().contains("mango"), "{done:?}");
+        }
+        let esperas: Vec<String> = runs.iter().filter_map(|r| waited(&r.id)).collect();
+        lap(&format!("A, B y C terminaron; esperaron turno: {esperas:?}"));
+        assert!(!esperas.is_empty(), "con cupo 1 y tres a la vez alguna debía esperar turno");
+        assert!(esperas.iter().all(|a| a.starts_with("esperando turno de glm-5-turbo (lugar ")), "{esperas:?}");
+        assert_eq!(pool.turn_peak("model:zai/glm-5-turbo"), 1, "nunca dos llamadas a la vez con cupo 1");
+        wait_run(&db, &runs[0].id, "sin turnos tomados", |_| pool.turns_idle(), 10).await;
+
+        // 2) Matar a mano el proceso que tiene el turno: el que esperaba lo recibe y el muerto se recupera.
+        let d = start(&new_task("Turno D").id, "Escribe un poema de 16 versos sobre la lluvia en Oaxaca.");
+        wait_run(&db, &d.id, "D trabajando", |r| r.state == RunState::Working && r.activity.as_deref() == Some("escribiendo"), 90).await;
+        let e = start(&new_task("Turno E").id, "Responde solo con la palabra: listo");
+        wait_run(&db, &e.id, "E esperando turno", |r| r.state == RunState::Waiting, 90).await;
+        let pid = pool.pid_of(&d.id).expect("D con proceso");
+        let killed = Instant::now();
+        let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
+        lap(&format!("D: maté el proceso {pid} con el turno tomado; E esperaba"));
+        wait_run(&db, &e.id, "E recibe el turno", |r| r.state != RunState::Waiting, 15).await;
+        lap(&format!("E recibió el turno {:.1} s después", killed.elapsed().as_secs_f32()));
+        let e = wait_run(&db, &e.id, "E en revisión", |r| r.state == RunState::Review, 120).await;
+        assert!(e.summary.as_deref().unwrap_or("").to_lowercase().contains("listo"), "{e:?}");
+        let d = wait_run(&db, &d.id, "D recuperada en revisión", |r| r.state == RunState::Review, 240).await;
+        assert!(d.error.is_none(), "{d:?}");
+        assert_eq!(spawns(&events, &d.id), 2, "D debía relanzarse una vez");
+        wait_run(&db, &d.id, "sin turnos tomados al final", |_| pool.turns_idle(), 10).await;
+        assert_eq!(pool.turn_peak("model:zai/glm-5-turbo"), 1);
+        let total: f64 = runs.iter().map(|r| r.id.as_str()).chain([d.id.as_str(), e.id.as_str()]).map(|id| db.run_get(id).unwrap().unwrap().cost).sum();
+        lap(&format!("D recuperada; costo total ${total:.4}"));
         pool.shutdown();
     });
 }
