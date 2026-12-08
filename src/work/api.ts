@@ -98,6 +98,8 @@ export type TaskFilter = {
   today?: string;
   query?: string;
   includeArchived?: boolean;
+  /** Más recientes primero (por última modificación). */
+  recent?: boolean;
   limit?: number;
 };
 
@@ -211,6 +213,28 @@ export const runSetOptions = (runId: string, opts: { model?: string; permissionM
   invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
 export const runDiscard = (runId: string) => invoke<RunAndTask>("run_discard", { runId });
+/** Otro intento: conversación nueva con el contexto de la tarea (+ instrucciones opcionales). */
+export const runNewAttempt = (taskId: string, opts: { message?: string; model?: string; permissionMode?: string } = {}) =>
+  invoke<Run>("run_new_attempt", {
+    run: { taskId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null },
+    message: opts.message ?? null,
+  });
+/** Ejecuciones abiertas (no cerradas) con su tarea. */
+export const runsOpen = () => invoke<RunAndTask[]>("runs_open");
+export type TaskRunInput = {
+  taskId: string;
+  message?: string;
+  model?: string;
+  permissionMode?: string;
+  /** Seguir la conversación del último intento (tarea hecha o importada). */
+  continueLast?: boolean;
+  attach?: boolean;
+};
+/** ▶ Ejecutar una tarea existente (su contexto va en el primer mensaje) o continuar su conversación. */
+export const taskRun = (input: TaskRunInput) => invoke<RunAndTask>("task_run", { input });
+export const openProjectFolder = (id: string) => invoke<void>("project_open_folder", { id });
+/** Modo de permisos global que guarda el guardián. */
+export const permissionsGlobal = () => invoke<"seguro" | "estricto" | "auto" | null>("permissions_global");
 export const runsOfTask = (taskId: string) => invoke<Run[]>("runs_list", { taskId });
 export const getRun = (runId: string) => invoke<Run | null>("run_get", { runId });
 
@@ -234,18 +258,18 @@ export const setSetting = (key: string, value: string) => invoke<void>("settings
 
 // ─────────────────────── Modelos y chat ───────────────────────
 
+export type ImportReportView = {
+  scanned: number;
+  imported: number;
+  already: number;
+  skippedSubagents: number;
+  skippedEmpty: number;
+  projectsCreated: string[];
+  errors: string[];
+};
+
 export type ModelInfo = { provider: string; id: string; context: string; reasoning: boolean; images: boolean };
 export type ModelCatalog = { models: ModelInfo[]; defaultModel: string | null; enabledPatterns: string[] };
 /** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
 export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });
 
-export type ChatBoot = {
-  run: Run | null;
-  task: Task | null;
-  alive: boolean;
-  cwd: string;
-  /** Modo global que guarda el guardián (permissions.json). */
-  permissionMode: "seguro" | "estricto" | "auto" | null;
-};
-/** Punto B: el chat es una tarea; al abrir se recupera la última. */
-export const chatBoot = () => invoke<ChatBoot>("chat_boot");

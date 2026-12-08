@@ -1,0 +1,205 @@
+/**
+ * Ctrl+K (F1.10): captura rápida desde cualquier lugar. Escribes → *Hazlo ahora* (tarea nueva que
+ * corre ya) o *Al backlog*, en el proyecto sugerido por el texto o por donde estás; o *Ir a…* un
+ * proyecto o una tarea.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Command } from "cmdk";
+import { currentRoute, navigate } from "../nav";
+import { listTasks, quickStart, GENERAL, TASK_STATUS_LABEL, type Project, type Task } from "../work/api";
+import { adoptStarted } from "../pi/runViews";
+import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
+import { toast, toastError } from "./ui";
+
+const norm = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Proyecto que el texto menciona (nombre completo o una palabra de 5+ letras del nombre). */
+export function suggestProject(text: string, projects: Project[]): Project | null {
+  const t = norm(text);
+  let best: { p: Project; score: number } | null = null;
+  for (const p of projects) {
+    if (p.id === GENERAL) continue;
+    const name = norm(p.name).trim();
+    const words = [name, ...name.split(/\s+/).filter((w) => w.length >= 5)];
+    for (const w of words) {
+      if (w.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(w)}($|[^\\p{L}\\p{N}])`, "u").test(t)) {
+        const score = w === name ? 100 + w.length : w.length;
+        if (!best || score > best.score) best = { p, score };
+      }
+    }
+  }
+  return best?.p ?? null;
+}
+
+/** Proyecto de la pantalla actual (proyecto abierto o el de la tarea abierta). */
+function contextProject(): string | null {
+  const r = currentRoute();
+  if (r.kind === "project") return r.id;
+  if (r.kind === "task") return getWork().tasks[r.id]?.projectId ?? null;
+  return null;
+}
+
+export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | "backlog"; onClose: () => void }) {
+  const projects = useWork((s) => s.projects);
+  const [text, setText] = useState("");
+  const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
+  const [found, setFound] = useState<Task[]>([]);
+  const [busy, setBusy] = useState(false);
+  const ctx = useRef(contextProject());
+
+  const suggested = useMemo(() => suggestProject(text, projects), [text, projects]);
+  const projectId = chosen ?? suggested?.id ?? ctx.current ?? GENERAL;
+  const project = projects.find((p) => p.id === projectId);
+  const q = text.trim();
+
+  // "Ir a…": tareas que coinciden (o las recientes si no hay texto).
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => {
+      void listTasks(q ? { query: q, limit: 8, includeArchived: false } : { recent: true, limit: 6 })
+        .then((list) => alive && setFound(list))
+        .catch(() => undefined);
+    }, 120);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  const matchingProjects = useMemo(() => {
+    const t = norm(q);
+    return projects.filter((p) => !t || norm(p.name).includes(t) || norm(p.goal).includes(t)).slice(0, 6);
+  }, [projects, q]);
+
+  async function doNow() {
+    if (!q || busy) return;
+    setBusy(true);
+    try {
+      const r = await quickStart({ message: q, projectId });
+      adoptStarted(r.run);
+      noteRun(r.run, r.task);
+      onClose();
+      navigate({ kind: "task", id: r.task.id });
+    } catch (e) {
+      toastError(e);
+      setBusy(false);
+    }
+  }
+
+  async function toBacklog() {
+    if (!q || busy) return;
+    setBusy(true);
+    try {
+      await createTaskNoted({ projectId, title: q, status: "backlog" });
+      toast(`Al backlog de ${project?.name ?? "General"}`);
+      onClose();
+    } catch (e) {
+      toastError(e);
+      setBusy(false);
+    }
+  }
+
+  const create = q
+    ? [
+        <Command.Item key="now" value="crear-ahora" onSelect={() => void doNow()} disabled={busy}>
+          <span className="cmd-icon">▶</span>
+          <span className="cmd-main">Hazlo ahora</span>
+          <span className="cmd-hint">tarea nueva en {project?.name ?? "General"} y empieza</span>
+        </Command.Item>,
+        <Command.Item key="backlog" value="crear-backlog" onSelect={() => void toBacklog()} disabled={busy}>
+          <span className="cmd-icon">☐</span>
+          <span className="cmd-main">Al backlog</span>
+          <span className="cmd-hint">guardar en {project?.name ?? "General"} para después</span>
+        </Command.Item>,
+      ]
+    : [];
+  if (initialMode === "backlog") create.reverse();
+
+  return (
+    <div className="palette-overlay" onMouseDown={onClose}>
+      <div className="palette" role="dialog" aria-label="Captura rápida" onMouseDown={(e) => e.stopPropagation()}>
+        <Command
+          shouldFilter={false}
+          loop
+          label="Captura rápida"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              onClose();
+            }
+          }}
+        >
+          <Command.Input
+            autoFocus
+            value={text}
+            onValueChange={setText}
+            placeholder={initialMode === "backlog" ? "¿Qué tarea agregamos?" : "Escribe qué hacer, o busca un proyecto o tarea…"}
+          />
+          <div className="palette-project">
+            <span className="muted">Proyecto</span>
+            <select
+              value={projectId}
+              onChange={(e) => setChosen(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              title="Dónde se crea la tarea"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {!chosen && suggested && suggested.id === projectId && <span className="muted small">sugerido por el texto</span>}
+            {!chosen && !suggested && ctx.current && ctx.current === projectId && projectId !== GENERAL && <span className="muted small">donde estás</span>}
+          </div>
+          <Command.List>
+            {create.length > 0 && <Command.Group heading="Crear">{create}</Command.Group>}
+            {(matchingProjects.length > 0 || found.length > 0) && (
+              <Command.Group heading="Ir a…">
+                {matchingProjects.map((p) => (
+                  <Command.Item
+                    key={p.id}
+                    value={`p-${p.id}`}
+                    onSelect={() => {
+                      onClose();
+                      navigate({ kind: "project", id: p.id });
+                    }}
+                  >
+                    <span className="cmd-icon">#</span>
+                    <span className="cmd-main">{p.name}</span>
+                    <span className="cmd-hint">{p.goal || "proyecto"}</span>
+                  </Command.Item>
+                ))}
+                {found.map((t) => (
+                  <Command.Item
+                    key={t.id}
+                    value={`t-${t.id}`}
+                    onSelect={() => {
+                      onClose();
+                      navigate({ kind: "task", id: t.id });
+                    }}
+                  >
+                    <span className="cmd-icon">›</span>
+                    <span className="cmd-main">{t.title}</span>
+                    <span className="cmd-hint">
+                      {projects.find((p) => p.id === t.projectId)?.name ?? ""} · {TASK_STATUS_LABEL[t.status].toLowerCase()}
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+            {!q && matchingProjects.length === 0 && found.length === 0 && <Command.Empty>Escribe para crear una tarea.</Command.Empty>}
+          </Command.List>
+          <div className="palette-foot muted small">
+            Enter: {q ? (initialMode === "backlog" ? "al backlog" : "hazlo ahora") : "abrir"} · ↑↓ elegir · Esc cerrar
+          </div>
+        </Command>
+      </div>
+    </div>
+  );
+}

@@ -155,6 +155,14 @@ fn pool_con_pi_real() {
         lap(&format!("B despertada por RPC: {n} mensajes"));
         assert!(pool.rpc(&ra.id, serde_json::json!({"type": "get_state"}), Duration::from_secs(5)).await.is_ok());
         assert_eq!(pool.live_count(), 2);
+
+        // 7) Otro intento: el anterior se cierra Y la UI se entera (evento), el nuevo es el intento 2.
+        let rb_new = pool.new_attempt(NewRun { task_id: b.id.clone(), model: model.clone(), ..Default::default() }, "Responde solo: dos").unwrap();
+        assert_eq!(rb_new.attempt, 2);
+        let closed_event = events.lock().unwrap().iter().any(|e| matches!(e, AppEvent::RunChanged { run } if run.id == rb.id && run.state == RunState::Closed));
+        assert!(closed_event, "otro intento debía emitir el cierre del intento anterior");
+        wait_run(&db, &rb_new.id, "intento 2 en revisión", |r| r.state == RunState::Review, 120).await;
+        lap("B: otro intento cerró el 1 (con evento) y el 2 terminó");
         assert_eq!(db.task_get(&a.id).unwrap().unwrap().status, TaskStatus::Review);
         assert_eq!(db.task_get(&c.id).unwrap().unwrap().status, TaskStatus::Doing);
         let total: f64 = [&ra.id, &rb.id, &rc.id].iter().map(|id| db.run_get(id).unwrap().unwrap().cost).sum();

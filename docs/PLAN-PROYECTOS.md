@@ -246,11 +246,11 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 | F1.3 ✅ | `pool.rs` (sale de `pi.rs`): proceso por ejecución con `--session-dir`/`--session-id`/`--name`, variables `PILAS_*`, Job Object por proceso, cola (límite 1), apagado por inactividad, recuperación tras caída | L | F1.1 |
 | F1.4 ✅ | `runs.rs`: eventos → estado, actividad ("editando policy.ts", "corriendo npm test"), costo (`get_session_stats` al terminar el turno), diálogos → avisos | M | F1.3 |
 | F1.5 ✅ | `sessions.rs`: leer sin proceso + importar las sesiones existentes (proyecto por carpeta, como tareas *Hechas*; las de subagentes no) | M | F1.1 |
-| F1.6 | Estructura de la UI: barra lateral con puntos vivos, navegación, un store por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token) | M | F1.4 |
-| F1.7 | Proyecto › Tareas: lista agrupada y tablero; crear y editar en línea, mover, "hecho cuando", fecha y "para hoy" | M | F1.6 |
-| F1.8 | Tarea: el chat actual + encabezado (estado, hecho cuando, modelo, permisos) + panel Trabajos + *Aceptar / Pedir cambios / Descartar* | M | F1.6 |
-| F1.9 | Inicio: Necesita tu atención · En curso · Hoy · Recientes | M | F1.4 |
-| F1.10 | Ctrl+K: *Hazlo ahora* / *Al backlog* con proyecto sugerido; ir a… | S | F1.7 |
+| F1.6 ✅ | Estructura de la UI: barra lateral con puntos vivos, navegación, un store por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token) | M | F1.4 |
+| F1.7 ✅ | Proyecto › Tareas: lista agrupada y tablero; crear y editar en línea, mover, "hecho cuando", fecha y "para hoy" | M | F1.6 |
+| F1.8 ✅ | Tarea: el chat actual + encabezado (estado, hecho cuando, modelo, permisos) + panel Trabajos + *Aceptar / Pedir cambios / Descartar* | M | F1.6 |
+| F1.9 ✅ | Inicio: Necesita tu atención · En curso · Hoy · Recientes | M | F1.4 |
+| F1.10 ✅ | Ctrl+K: *Hazlo ahora* / *Al backlog* con proyecto sugerido; ir a… | S | F1.7 |
 | F1.11 | Bandeja de Windows (cerrar = ocultar; *Abrir* / *Salir*) + una sola instancia | S | F1.3 |
 | F1.12 | Título automático de tareas rápidas con el modelo barato (0 tokens en el prompt) | S | F1.4 |
 | F1.13 | Paneles a su lugar: memoria, skills y retro → Proyecto › Notas y skills (globales en Ajustes); permisos y modelo → encabezado de la tarea, con valor por proyecto | S | F1.8 |
@@ -264,7 +264,13 @@ Puntos de control:
   - La app abre sin lanzar Pi (antes arrancaba un proceso al abrir); el catálogo de modelos sale de `pi --list-models` (~3 s, en memoria).
   - Smoke: 5863 tokens de entrada sin skills (igual que antes); 6151 con los 2 skills que escribió Pilas (`SMOKE_ARGS=--no-skills` para medir sin ellos).
   - Comandos agregados además de §5: `task_quick_start` (tarea + ejecución en un paso; proyecto por carpeta), `run_set_options` (modelo/permisos; ya o al reanudar), `run_accept` · `run_discard` · `run_new_attempt`, `models_list`, `sessions_import`, `settings_get/set` y `chat_boot` (temporal: el chat reabre su última tarea; se va en el punto C).
-- **C** (F1.6–F1.10): navegación completa en la app.
+- **C** (F1.6–F1.10): navegación completa en la app. ✅ 8 dic, probado en una instancia aislada (copia de pilas.db, proyectos y sesiones aparte) manejada por CDP (`scripts/ui/`), con glm-5-turbo:
+  - Inicio: avisos agrupados por proyecto; un permiso (modo estricto, `echo hola-pilas`) se respondió desde Inicio con «Permitir una vez» y la tarea terminó; «Aceptar» desde Inicio; En curso con actividad en vivo y punto vivo en la barra.
+  - Proyecto: crear (sin carpeta → `~/Pilas/<Nombre>`), alta rápida (Enter backlog, Ctrl+Enter siguiente), mover con menú, ☀ → aparece en Hoy, tablero: arrastrar entre columnas y reordenar; soltar en En curso no hace nada.
+  - Tarea: ▶ Ejecutar con «hecho cuando» (el primer mensaje lleva proyecto + objetivo, tarea y «hecho cuando»), Pedir cambios (misma conversación), Otro intento (conversación nueva; los intentos se ven en solo lectura), Descartar (→ Siguiente), continuar una conversación cerrada (intento 3 sobre la sesión del 2: recuerda), Aceptar.
+  - Ctrl+K: proyecto sugerido por el texto («…en Oaxaca…» → Viaje Oaxaca), Hazlo ahora abre la tarea trabajando, Al backlog.
+  - 900×560 (mínimo): Inicio en una columna, tablero con desplazamiento horizontal, Tarea sin panel lateral.
+  - Rust: `runs_open`, `task_run` (contexto en el primer mensaje; continuar la última conversación), `run_new_attempt` con contexto, `task_move` cierra las ejecuciones terminadas al cambiar de columna (a Hecha = aceptar; a Siguiente = descartar), `TaskFilter.recent`, `project_open_folder`, `PILAS_SESSIONS_DIR`; `chat_boot` (temporal de B) se fue. 35 pruebas + `pool_con_pi_real` (ahora también «otro intento» emite el cierre del anterior).
 - **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación.
 
 Hecho cuando:

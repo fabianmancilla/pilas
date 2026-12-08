@@ -88,10 +88,16 @@ pub async fn task_update(db: DbState<'_>, id: String, patch: TaskPatch) -> Resul
     db.task_update(&id, &patch)
 }
 
-/// Mover a mano entre columnas (con las reglas de `model.rs`) o reordenar en la misma.
+/// Mover a mano entre columnas (con las reglas de `model.rs`) o reordenar en la misma. Si cambia
+/// de columna, sus ejecuciones terminadas se cierran (a Hecha = aceptar; a Siguiente = descartar).
 #[tauri::command]
-pub async fn task_move(db: DbState<'_>, id: String, to: TaskStatus, position: Option<f64>) -> Result<Task, String> {
-    db.task_move(&id, to, position)
+pub async fn task_move(db: DbState<'_>, pool: PoolState<'_>, id: String, to: TaskStatus, position: Option<f64>) -> Result<Task, String> {
+    let before = db.task_get(&id)?.ok_or("la tarea no existe")?;
+    let task = db.task_move(&id, to, position)?;
+    if task.status != before.status {
+        pool.close_finished_of_task(&id, "tarea movida")?;
+    }
+    Ok(task)
 }
 
 // ─────────────────────── Ejecuciones ───────────────────────
@@ -161,9 +167,15 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, input: Quick
         },
     };
     let title = input.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_from(message));
+    let project = db.project_get(&project_id)?.ok_or("el proyecto no existe")?;
     let task = db.task_create(&NewTask { project_id: Some(project_id), title, source: Some("quick".into()), ..Default::default() })?;
+    // El título sale del mensaje: solo se antepone el objetivo del proyecto (si tiene).
+    let message = match project_line(&project) {
+        Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
+        _ => message.to_string(),
+    };
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, permission_mode: input.permission_mode, ..Default::default() };
-    let run = pool.start(new_run, message, input.attach.unwrap_or(true))?;
+    let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task })
 }
@@ -174,36 +186,112 @@ pub async fn run_set_options(pool: PoolState<'_>, run_id: String, model: Option<
     pool.set_options(&run_id, model, permission_mode).await
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatBoot {
-    run: Option<Run>,
-    task: Option<Task>,
-    alive: bool,
-    cwd: String,
-    /// Modo de permisos global (`~/.pilas/agent/permissions.json`, el que guarda el guardián).
-    permission_mode: Option<String>,
+/// "Proyecto: Nombre — objetivo" (nada para General).
+fn project_line(project: &Project) -> Option<String> {
+    if project.id == GENERAL {
+        return None;
+    }
+    let goal = project.goal.trim();
+    Some(if goal.is_empty() { format!("Proyecto: {}", project.name) } else { format!("Proyecto: {} — {goal}", project.name) })
 }
 
-/// Estado del chat al abrir la app (punto B: el chat es «una tarea»; se reemplaza en el punto C).
+/// Primer mensaje de una tarea planeada: su contexto viaja aquí, no en el prompt del sistema
+/// (PLAN §2, regla 5), más lo que el usuario agregue.
+pub fn compose_first_message(project: &Project, task: &Task, user: Option<&str>) -> String {
+    let mut lines: Vec<String> = project_line(project).into_iter().collect();
+    lines.push(format!("Tarea: {}", task.title.trim()));
+    if !task.done_when.trim().is_empty() {
+        lines.push(format!("Hecho cuando: {}", task.done_when.trim()));
+    }
+    if !task.notes.trim().is_empty() {
+        lines.push(format!("Notas:\n{}", task.notes.trim()));
+    }
+    let ask = match user.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => u.to_string(),
+        None if !task.done_when.trim().is_empty() => "Trabaja en esta tarea hasta que se cumpla «Hecho cuando».".into(),
+        None => "Trabaja en esta tarea.".into(),
+    };
+    format!("{}\n\n{ask}", lines.join("\n"))
+}
+
+/// Modo de permisos global (`~/.pilas/agent/permissions.json`, el que guarda el guardián).
 #[tauri::command]
-pub async fn chat_boot(db: DbState<'_>, pool: PoolState<'_>) -> Result<ChatBoot, String> {
-    let cwd = db.setting_get("chat:cwd")?.filter(|c| Path::new(c).is_dir()).unwrap_or_else(crate::pi::default_cwd);
-    let run = match db.setting_get("chat:run")? {
-        Some(id) if !id.is_empty() => db.run_get(&id)?.filter(|r| r.state != RunState::Closed),
-        _ => None,
-    };
-    let task = match &run {
-        Some(r) => db.task_get(&r.task_id)?,
-        None => None,
-    };
-    let alive = run.as_ref().is_some_and(|r| pool.is_alive(&r.id));
-    let permission_mode = crate::pi::agent_dir()
+pub async fn permissions_global() -> Result<Option<String>, String> {
+    Ok(crate::pi::agent_dir()
         .ok()
         .and_then(|d| std::fs::read_to_string(d.join("permissions.json")).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("mode").and_then(Value::as_str).map(String::from));
-    Ok(ChatBoot { run, task, alive, cwd, permission_mode })
+        .and_then(|v| v.get("mode").and_then(Value::as_str).map(String::from)))
+}
+
+/// Ejecuciones abiertas (todo menos cerradas) con su tarea: Inicio › En curso y los puntos de la barra.
+#[tauri::command]
+pub async fn runs_open(db: DbState<'_>) -> Result<Vec<RunAndTask>, String> {
+    use RunState::*;
+    let runs = db.runs_in_states(&[Queued, Starting, Working, Waiting, NeedsYou, Review, Failed, Stopped])?;
+    let mut out = Vec::with_capacity(runs.len());
+    for run in runs {
+        if let Some(task) = db.task_get(&run.task_id)? {
+            out.push(RunAndTask { run, task });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskRun {
+    pub task_id: String,
+    /// Instrucciones extra (opcional; al continuar, obligatorio).
+    pub message: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    /// Seguir la conversación del último intento (tarea hecha o importada) en vez de empezar otra.
+    pub continue_last: bool,
+    pub attach: Option<bool>,
+}
+
+/// Ejecutar una tarea que ya existe (▶ Ejecutar) o continuar su última conversación.
+#[tauri::command]
+pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> Result<RunAndTask, String> {
+    let task = db.task_get(&input.task_id)?.ok_or("la tarea no existe")?;
+    let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
+    let runs = db.runs_for_task(&task.id)?;
+    if let Some(open) = runs.iter().rev().find(|r| r.state != RunState::Closed) {
+        return Err(format!(
+            "la tarea ya tiene una ejecución {}: escríbele a esa o empieza otro intento",
+            if open.state.is_active() { "en curso" } else { "abierta" }
+        ));
+    }
+    let (session_file, cwd, message) = if input.continue_last {
+        let last = runs.iter().rev().find(|r| r.session_file.as_deref().is_some_and(|f| Path::new(f).is_file()));
+        let last = last.ok_or("esta tarea no tiene una conversación que continuar")?;
+        let message = input.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("escribe cómo seguimos")?;
+        // Si la carpeta de entonces ya no existe, la del proyecto.
+        let cwd = Some(last.cwd.clone()).filter(|c| Path::new(c).is_dir());
+        (last.session_file.clone(), cwd, message.to_string())
+    } else {
+        (None, None, compose_first_message(&project, &task, input.message.as_deref()))
+    };
+    let new_run = NewRun {
+        task_id: task.id.clone(),
+        cwd,
+        model: input.model,
+        permission_mode: input.permission_mode,
+        session_file,
+        ..Default::default()
+    };
+    let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
+    let task = db.task_get(&task.id)?.unwrap_or(task);
+    Ok(RunAndTask { run, task })
+}
+
+/// Abre la carpeta del proyecto en el Explorador.
+#[tauri::command]
+pub async fn project_open_folder(app: tauri::AppHandle, db: DbState<'_>, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let p = db.project_get(&id)?.ok_or("el proyecto no existe")?;
+    app.opener().open_path(&p.folder, None::<&str>).map_err(|e| format!("no pude abrir {}: {e}", p.folder))
 }
 
 #[tauri::command]
@@ -240,8 +328,8 @@ pub async fn run_detach(pool: PoolState<'_>, run_id: String) -> Result<(), Strin
 
 #[derive(Serialize)]
 pub struct RunAndTask {
-    run: Run,
-    task: Task,
+    pub run: Run,
+    pub task: Task,
 }
 
 /// Revisión → aceptar (tarea hecha).
@@ -256,9 +344,12 @@ pub async fn run_discard(pool: PoolState<'_>, run_id: String) -> Result<RunAndTa
     pool.close(&run_id, false).map(|(run, task)| RunAndTask { run, task })
 }
 
-/// Otro intento desde cero (otro modelo o Claude Code).
+/// Otro intento desde cero (otro modelo, por ejemplo): conversación nueva con el contexto de la tarea.
 #[tauri::command]
-pub async fn run_new_attempt(pool: PoolState<'_>, run: NewRun, message: String) -> Result<Run, String> {
+pub async fn run_new_attempt(db: DbState<'_>, pool: PoolState<'_>, run: NewRun, message: Option<String>) -> Result<Run, String> {
+    let task = db.task_get(&run.task_id)?.ok_or("la tarea no existe")?;
+    let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
+    let message = compose_first_message(&project, &task, message.as_deref());
     pool.new_attempt(run, &message)
 }
 
@@ -303,4 +394,35 @@ pub async fn session_read(path: String) -> Result<SessionView, String> {
 #[tauri::command]
 pub async fn sessions_import(db: DbState<'_>, root: State<'_, SessionsRoot>) -> Result<ImportReport, String> {
     sessions::import_sessions(&db, &root.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Paths;
+
+    #[test]
+    fn primer_mensaje_con_contexto() {
+        let dir = std::env::temp_dir().join(format!("pilas-work-{}", crate::ids::new_id("d")));
+        let db = Db::open_in_memory(Paths { projects_dir: dir.clone(), backups_dir: None }).unwrap();
+        let general = db.project_get(GENERAL).unwrap().unwrap();
+        let t = db.task_create(&NewTask { title: "Comparar hoteles".into(), ..Default::default() }).unwrap();
+        assert_eq!(compose_first_message(&general, &t, None), "Tarea: Comparar hoteles\n\nTrabaja en esta tarea.");
+        let p = db.project_create("Viaje Oaxaca", "Vacaciones de diciembre", None).unwrap();
+        let t = db
+            .task_create(&NewTask {
+                project_id: Some(p.id.clone()),
+                title: "Comparar hoteles".into(),
+                done_when: "tabla con 3 opciones".into(),
+                notes: "Centro histórico".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            compose_first_message(&p, &t, Some("  solo con alberca ")),
+            "Proyecto: Viaje Oaxaca — Vacaciones de diciembre\nTarea: Comparar hoteles\nHecho cuando: tabla con 3 opciones\nNotas:\nCentro histórico\n\nsolo con alberca"
+        );
+        assert!(compose_first_message(&p, &t, None).ends_with("hasta que se cumpla «Hecho cuando»."));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

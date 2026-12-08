@@ -97,17 +97,6 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
     std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }
 
-pub(crate) fn default_cwd() -> String {
-    dirs::home_dir()
-        .map(|h| {
-            let dev = h.join("dev");
-            if dev.is_dir() { dev } else { h }
-        })
-        .unwrap_or_else(|| PathBuf::from("."))
-        .to_string_lossy()
-        .into_owned()
-}
-
 /// `~/.pilas/agent/settings.json` (vacío si no existe).
 fn read_settings(agent_dir: &Path) -> Result<Value, String> {
     let path = agent_dir.join("settings.json");

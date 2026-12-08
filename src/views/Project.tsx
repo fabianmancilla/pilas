@@ -1,0 +1,398 @@
+/**
+ * Proyecto › Tareas (F1.7): encabezado con objetivo y carpeta; lista agrupada por estado o tablero.
+ * Crear en línea, editar, mover (menú o arrastrando en el tablero), fecha y "para hoy".
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { navigate } from "../nav";
+import {
+  archiveProject,
+  listTasks,
+  localDate,
+  openProjectFolder,
+  taskRun,
+  updateProject,
+  GENERAL,
+  RUN_STATE_LABEL,
+  type Project,
+  type Run,
+  type Task,
+  type TaskStatus,
+} from "../work/api";
+import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
+import { createTaskNoted, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { EditableText, fmtAgo, fmtDue, Glyph, Section, toast, toastError } from "../components/ui";
+
+type Mode = "list" | "board";
+
+const MOVE_TARGETS: Array<[TaskStatus, string]> = [
+  ["backlog", "Backlog"],
+  ["next", "Siguiente"],
+  ["done", "Hecha"],
+  ["archived", "Archivar"],
+];
+
+/** Menú "Mover a…" (select nativo: accesible y con teclado). */
+function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
+  const busy = !!run && ACTIVE_STATES.has(run.state);
+  return (
+    <select
+      className="move-menu"
+      value=""
+      disabled={busy}
+      title={busy ? "Detén la ejecución para moverla" : "Mover a…"}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => {
+        const to = e.target.value as TaskStatus;
+        if (to) void moveTaskNoted(task.id, to).catch(toastError);
+      }}
+    >
+      <option value="">⋯</option>
+      {MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => (
+        <option key={s} value={s}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+async function runTask(task: Task) {
+  try {
+    const r = await taskRun({ taskId: task.id });
+    adoptStarted(r.run);
+    noteRun(r.run, r.task);
+    navigate({ kind: "task", id: task.id });
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+function TaskRow({ task, run, today }: { task: Task; run: Run | null; today: string }) {
+  const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
+  const canRun = (task.status === "backlog" || task.status === "next") && !run;
+  const sub = run ? (run.activity && ACTIVE_STATES.has(run.state) ? run.activity : RUN_STATE_LABEL[run.state]) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
+  return (
+    <div className="task-row" role="button" tabIndex={0} onClick={() => navigate({ kind: "task", id: task.id })} onKeyDown={(e) => e.key === "Enter" && navigate({ kind: "task", id: task.id })}>
+      <Glyph task={task} run={run} />
+      <span className="row-main">
+        <span className="row-title">{task.title}</span>
+        {sub && <span className="row-sub">{sub}</span>}
+      </span>
+      {due && <span className={`chip ${due.late && task.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
+      <button
+        className={`icon-btn sun ${task.today ? "on" : ""}`}
+        title={task.today ? "Quitar de Hoy" : "Para hoy"}
+        aria-pressed={task.today}
+        onClick={(e) => {
+          e.stopPropagation();
+          void updateTaskNoted(task.id, { today: !task.today }).catch(toastError);
+        }}
+      >
+        ☀
+      </button>
+      {canRun && (
+        <button
+          className="icon-btn run"
+          title="Ejecutar ahora (su contexto va en el primer mensaje)"
+          onClick={(e) => {
+            e.stopPropagation();
+            void runTask(task);
+          }}
+        >
+          ▶
+        </button>
+      )}
+      <MoveMenu task={task} run={run} />
+    </div>
+  );
+}
+
+function QuickAdd({ projectId }: { projectId: string }) {
+  const [text, setText] = useState("");
+  async function add(status: "backlog" | "next") {
+    const title = text.trim();
+    if (!title) return;
+    try {
+      await createTaskNoted({ projectId, title, status });
+      setText("");
+      toast(status === "next" ? "Tarea agregada a Siguiente" : "Tarea agregada al Backlog");
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  return (
+    <input
+      className="quick-add"
+      placeholder="+ Nueva tarea…   (Enter: al backlog · Ctrl+Enter: a Siguiente)"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void add(e.ctrlKey ? "next" : "backlog");
+        }
+      }}
+    />
+  );
+}
+
+const LIST_GROUPS: Array<[TaskStatus, string]> = [
+  ["doing", "En curso"],
+  ["review", "Revisión"],
+  ["next", "Siguiente"],
+  ["backlog", "Backlog"],
+];
+
+function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string }) {
+  const [showDone, setShowDone] = useState(false);
+  return (
+    <div className="task-list">
+      {LIST_GROUPS.map(([status, label]) => {
+        const items = tasks.filter((t) => t.status === status);
+        if (!items.length && (status === "doing" || status === "review")) return null;
+        return (
+          <Section key={status} title={label} count={items.length}>
+            {items.length === 0 && <p className="empty-note">{status === "next" ? "Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente." : "Sin tareas."}</p>}
+            {items.map((t) => (
+              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} />
+            ))}
+          </Section>
+        );
+      })}
+      <Section
+        title="Hechas"
+        count={done.length}
+        extra={
+          done.length > 0 && (
+            <button className="link" onClick={() => setShowDone((v) => !v)}>
+              {showDone ? "ocultar" : "ver"}
+            </button>
+          )
+        }
+      >
+        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} />)}
+      </Section>
+    </div>
+  );
+}
+
+const BOARD: Array<[TaskStatus, string, boolean]> = [
+  ["backlog", "Backlog", true],
+  ["next", "Siguiente", true],
+  ["doing", "En curso", false],
+  ["review", "Revisión", false],
+  ["done", "Hechas", true],
+];
+
+/** Tablero: arrastrar entre Backlog, Siguiente y Hechas (En curso y Revisión los pone el sistema). */
+function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string }) {
+  const [drag, setDrag] = useState<Task | null>(null);
+  const [over, setOver] = useState<{ status: TaskStatus; before: string | null } | null>(null);
+  const cols = useMemo(() => {
+    const m: Record<string, Task[]> = {};
+    for (const [s] of BOARD) m[s] = s === "done" ? done : tasks.filter((t) => t.status === s);
+    return m;
+  }, [tasks, done]);
+
+  function drop(status: TaskStatus, beforeId: string | null) {
+    const t = drag;
+    setDrag(null);
+    setOver(null);
+    if (!t) return;
+    const list = cols[status].filter((x) => x.id !== t.id);
+    let position: number | undefined;
+    if (beforeId) {
+      const i = list.findIndex((x) => x.id === beforeId);
+      if (i >= 0) position = i === 0 ? list[0].position - 1 : (list[i - 1].position + list[i].position) / 2;
+    }
+    if (status === t.status && position === undefined && beforeId === null) {
+      const last = list[list.length - 1];
+      position = last ? last.position + 1 : undefined;
+      if (position === undefined) return;
+    }
+    if (status === "done") position = undefined; // las hechas se ordenan por fecha
+    void moveTaskNoted(t.id, status, position).catch(toastError);
+  }
+
+  return (
+    <div className="board">
+      {BOARD.map(([status, label, droppable]) => {
+        const items = cols[status];
+        const canDrop = droppable && !!drag;
+        return (
+          <div
+            key={status}
+            className={`board-col ${canDrop ? "can-drop" : ""} ${over?.status === status ? "over" : ""}`}
+            onDragOver={(e) => {
+              if (!canDrop) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (over?.status !== status || over.before !== null) setOver({ status, before: null });
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (canDrop) drop(status, null);
+            }}
+          >
+            <div className="board-head">
+              {label} <span className="count">{items.length}</span>
+            </div>
+            {items.map((t) => {
+              const run = runFor(t);
+              const locked = !!run && ACTIVE_STATES.has(run.state);
+              const due = t.dueDate ? fmtDue(t.dueDate, today) : null;
+              return (
+                <div
+                  key={t.id}
+                  className={`card ${drag?.id === t.id ? "dragging" : ""} ${over?.before === t.id ? "drop-before" : ""}`}
+                  draggable={!locked}
+                  title={locked ? "Trabajando: no se puede mover" : undefined}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", t.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDrag(t);
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null);
+                    setOver(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!canDrop) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (over?.before !== t.id) setOver({ status, before: t.id });
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (canDrop) drop(status, t.id);
+                  }}
+                  onClick={() => navigate({ kind: "task", id: t.id })}
+                >
+                  <div className="card-top">
+                    <Glyph task={t} run={run} />
+                    <span className="card-title">{t.title}</span>
+                  </div>
+                  {(run || due || t.today) && (
+                    <div className="card-meta">
+                      {run && <span>{run.activity && ACTIVE_STATES.has(run.state) ? run.activity : RUN_STATE_LABEL[run.state]}</span>}
+                      {due && <span className={`chip ${due.late && t.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
+                      {t.today && <span className="chip">☀ hoy</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {items.length === 0 && <div className="board-empty">{droppable ? "Suelta aquí" : "—"}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProjectHeader({ project, mode, setMode }: { project: Project; mode: Mode; setMode: (m: Mode) => void }) {
+  const isGeneral = project.id === GENERAL;
+  const save = (patch: { name?: string; goal?: string }) =>
+    void updateProject(project.id, patch)
+      .then(refreshProjects)
+      .catch(toastError);
+  return (
+    <header className="view-head">
+      <div className="view-title">
+        <h1>{isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}</h1>
+        <div className="view-sub">
+          {isGeneral ? (
+            <span className="muted">Tareas sueltas y conversaciones rápidas.</span>
+          ) : (
+            <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />
+          )}
+        </div>
+        <button className="link mono folder" title="Abrir la carpeta en el Explorador" onClick={() => void openProjectFolder(project.id).catch(toastError)}>
+          {project.folder}
+        </button>
+      </div>
+      <div className="view-tools">
+        <div className="seg" role="tablist" aria-label="Vista">
+          <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
+            Lista
+          </button>
+          <button role="tab" aria-selected={mode === "board"} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
+            Tablero
+          </button>
+        </div>
+        {!isGeneral && (
+          <button
+            className="ghost"
+            title="Archivar el proyecto (sus tareas y conversaciones se conservan)"
+            onClick={() => {
+              if (!window.confirm(`¿Archivar «${project.name}»? Sus tareas se conservan.`)) return;
+              void archiveProject(project.id)
+                .then(refreshProjects)
+                .then(() => navigate({ kind: "home" }))
+                .catch(toastError);
+            }}
+          >
+            Archivar
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+export function ProjectView({ id }: { id: string }) {
+  const project = useWork((s) => s.projects.find((p) => p.id === id));
+  const version = useWork((s) => s.tasksVersion);
+  const runs = useWork((s) => s.runs);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [done, setDone] = useState<Task[]>([]);
+  const [mode, setModeState] = useState<Mode>(() => (localStorage.getItem(`pilas:vista:${id}`) as Mode) || "list");
+  const today = localDate();
+  const loadedFor = useRef(id);
+
+  useEffect(() => {
+    setModeState((localStorage.getItem(`pilas:vista:${id}`) as Mode) || "list");
+    if (loadedFor.current !== id) {
+      loadedFor.current = id;
+      setTasks(null);
+    }
+  }, [id]);
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      listTasks({ projectId: id, statuses: ["doing", "review", "next", "backlog"] }),
+      listTasks({ projectId: id, statuses: ["done"], recent: true, limit: 40 }),
+    ])
+      .then(([open, d]) => {
+        if (!alive) return;
+        setTasks(open);
+        setDone(d);
+      })
+      .catch(toastError);
+    return () => {
+      alive = false;
+    };
+  }, [id, version]);
+
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    localStorage.setItem(`pilas:vista:${id}`, m);
+  };
+  const runFor = (t: Task) => openRunOfTask(runs, t.id);
+
+  if (!project) return <div className="view-empty">Este proyecto no existe o está archivado.</div>;
+  return (
+    <div className="project">
+      <ProjectHeader project={project} mode={mode} setMode={setMode} />
+      <QuickAdd projectId={id} />
+      {tasks === null ? (
+        <p className="empty-note">Cargando…</p>
+      ) : mode === "list" ? (
+        <ListView tasks={tasks} done={done} runFor={runFor} today={today} />
+      ) : (
+        <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} />
+      )}
+    </div>
+  );
+}

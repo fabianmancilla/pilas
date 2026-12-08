@@ -241,6 +241,28 @@ impl Pool {
         Ok((run, task))
     }
 
+    /// La tarea se movió a mano: sus ejecuciones terminadas pero abiertas se cierran (sus avisos
+    /// se resuelven y su proceso se apaga). La conversación queda para verla o continuarla.
+    pub fn close_finished_of_task(&self, task_id: &str, why: &str) -> R<usize> {
+        let open: Vec<Run> = self
+            .db
+            .runs_for_task(task_id)?
+            .into_iter()
+            .filter(|r| matches!(r.state, RunState::Review | RunState::Failed | RunState::Stopped))
+            .collect();
+        let mut n = 0;
+        for r in &open {
+            let run = self.db.run_close_only(&r.id)?;
+            n += self.db.inbox_resolve_for_run(&r.id, &["review", "question", "failure", "info"], None, why)?;
+            self.emit(AppEvent::RunChanged { run });
+            self.retire(&r.id);
+        }
+        if n > 0 {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        Ok(open.len())
+    }
+
     /// Otro intento desde cero (otro modelo, Claude Code…): cierra lo anterior y arranca otra ejecución.
     pub fn new_attempt(&self, input: NewRun, message: &str) -> R<Run> {
         if message.trim().is_empty() {
@@ -256,6 +278,10 @@ impl Pool {
         let task = self.db.task_new_attempt(&input.task_id)?;
         for id in &previous {
             let _ = self.db.inbox_resolve_for_run(id, &["review", "question", "failure", "info"], None, "otro intento");
+            // La UI también debe saber que se cerraron (si no, las sigue viendo "en revisión").
+            if let Ok(Some(run)) = self.db.run_get(id) {
+                self.emit(AppEvent::RunChanged { run });
+            }
             self.retire(id);
         }
         self.emit(AppEvent::TaskChanged { task });
@@ -347,10 +373,6 @@ impl Pool {
         Ok(run)
     }
 
-    /// ¿Tiene proceso vivo? (la UI lo muestra y decide si recargar la conversación del disco).
-    pub fn is_alive(&self, run_id: &str) -> bool {
-        self.proc_of(run_id).is_some()
-    }
 
     /// Los eventos crudos de esta ejecución van a la UI (la tarea abierta).
     pub fn attach(&self, run_id: &str) {

@@ -263,6 +263,8 @@ pub struct TaskFilter {
     /// Busca en título y notas.
     pub query: Option<String>,
     pub include_archived: bool,
+    /// Más recientes primero (por `updated_at`) en vez del orden del tablero.
+    pub recent: bool,
     pub limit: Option<i64>,
 }
 
@@ -417,14 +419,19 @@ pub struct Db {
 
 impl Db {
     /// `~/.pilas/pilas.db`, proyectos en `~/Pilas`, respaldos en `~/.pilas/backups`.
-    /// Overrides: `PILAS_DB`, `PILAS_PROJECTS_DIR`.
+    /// Overrides: `PILAS_DB` (sus respaldos van junto a ella, nunca a los reales), `PILAS_PROJECTS_DIR`.
     pub fn open_default() -> R<Db> {
         let home = dirs::home_dir().ok_or("no encontré la carpeta de usuario")?;
         let pilas = home.join(".pilas");
-        let db_file = std::env::var_os("PILAS_DB").map(PathBuf::from).unwrap_or_else(|| pilas.join("pilas.db"));
+        let custom = std::env::var_os("PILAS_DB").map(PathBuf::from);
+        let backups_dir = match &custom {
+            Some(f) => f.parent().map(|d| d.join("backups")).unwrap_or_else(|| PathBuf::from("backups")),
+            None => pilas.join("backups"),
+        };
+        let db_file = custom.unwrap_or_else(|| pilas.join("pilas.db"));
         let projects_dir =
             std::env::var_os("PILAS_PROJECTS_DIR").map(PathBuf::from).unwrap_or_else(|| home.join("Pilas"));
-        Db::open(&db_file, Paths { projects_dir, backups_dir: Some(pilas.join("backups")) })
+        Db::open(&db_file, Paths { projects_dir, backups_dir: Some(backups_dir) })
     }
 
     pub fn open(file: &Path, paths: Paths) -> R<Db> {
@@ -665,10 +672,12 @@ impl Db {
             args.push(pattern.clone().into());
             args.push(pattern.into());
         }
-        sql.push_str(
+        sql.push_str(if f.recent {
+            " ORDER BY updated_at DESC, created_at DESC"
+        } else {
             " ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'review' THEN 1 WHEN 'next' THEN 2 \
-             WHEN 'backlog' THEN 3 WHEN 'done' THEN 4 ELSE 5 END, position, created_at",
-        );
+             WHEN 'backlog' THEN 3 WHEN 'done' THEN 4 ELSE 5 END, position, created_at"
+        });
         if let Some(n) = f.limit {
             sql.push_str(" LIMIT ?");
             args.push(n.into());
@@ -941,6 +950,20 @@ impl Db {
         let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
         tx.commit().map_err(err)?;
         Ok((run, task))
+    }
+
+    /// Cierra una ejecución terminada (revisión, falló, detenida) sin tocar su tarea: cuando el
+    /// usuario mueve la tarea a mano, su plan manda.
+    pub fn run_close_only(&self, run_id: &str) -> R<Run> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        let to = run_transition(run.state, RunEvent::Close).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE runs SET state = ?2, ended_at = ?3 WHERE id = ?1", params![run_id, to, run.ended_at.unwrap_or_else(now_ms)])
+            .map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        tx.commit().map_err(err)?;
+        Ok(run)
     }
 
     /// Otro intento: cierra las ejecuciones terminadas de la tarea (revisión, falló, detenida) y
