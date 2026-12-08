@@ -31,7 +31,6 @@ class RunView {
     const next = reducer(this.state, a);
     if (next === this.state) return;
     this.state = next;
-    rememberWidgets(next);
     this.listeners.forEach((l) => l());
   }
 
@@ -62,41 +61,6 @@ function view(id: string): RunView {
     views.set(id, v);
   }
   return v;
-}
-
-/**
- * Últimos paneles publicados por cualquier proceso (memoria, skills, retro). Se muestran en
- * tareas cuyo proceso no corre ahora; en el punto D pasan a Proyecto › Notas y skills.
- */
-type Widgets = Pick<State, "memory" | "memoryList" | "retro" | "skills">;
-let widgets: Widgets = { memory: null, memoryList: null, retro: null, skills: null };
-const widgetListeners = new Set<() => void>();
-function rememberWidgets(s: State) {
-  if (
-    (s.memory && s.memory !== widgets.memory) ||
-    (s.memoryList && s.memoryList !== widgets.memoryList) ||
-    (s.retro && s.retro !== widgets.retro) ||
-    (s.skills && s.skills !== widgets.skills)
-  ) {
-    widgets = {
-      memory: s.memory ?? widgets.memory,
-      memoryList: s.memoryList ?? widgets.memoryList,
-      retro: s.retro ?? widgets.retro,
-      skills: s.skills ?? widgets.skills,
-    };
-    widgetListeners.forEach((l) => l());
-  }
-}
-export function useLastWidgets(): Widgets {
-  return useSyncExternalStore(
-    (l) => {
-      widgetListeners.add(l);
-      return () => {
-        widgetListeners.delete(l);
-      };
-    },
-    () => widgets,
-  );
 }
 
 /**

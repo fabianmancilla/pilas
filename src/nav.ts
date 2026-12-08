@@ -1,17 +1,23 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto · Tarea, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Notas y skills) · Tarea · Ajustes, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
 
-export type Route = { kind: "home" } | { kind: "project"; id: string } | { kind: "task"; id: string };
+export type ProjectTab = "tasks" | "notes";
+export type Route =
+  | { kind: "home" }
+  | { kind: "settings" }
+  | { kind: "project"; id: string; tab?: ProjectTab }
+  | { kind: "task"; id: string };
 
 let current: Route = { kind: "home" };
 const back: Route[] = [];
 const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
-const same = (a: Route, b: Route) => a.kind === b.kind && ("id" in a ? a.id : "") === ("id" in b ? b.id : "");
+const key = (r: Route) => `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}`;
+const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 
 export function navigate(to: Route) {

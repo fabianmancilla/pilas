@@ -125,17 +125,9 @@ export type SkillCandidate = { action?: "create" | "patch"; name: string; why: s
 export type SkillView = { name: string; description: string; scope: "global" | "project"; author: string; uses: number; lastUsed?: number; updated: number; file: string };
 export type SkillsSnapshot = { v: 1; promptTokens: number; warn: boolean; skills: SkillView[] };
 
-/** base64 de texto UTF-8 (para pasar el borrador como argumento de un comando). */
-const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
-export const applySkill = (c: SkillCandidate, source?: string) =>
-  rpc({ type: "prompt", message: `/pilas-skill-apply ${b64(JSON.stringify({ ...c, source }))}` });
-export const deleteSkill = (name: string) => rpc({ type: "prompt", message: `/pilas-skill-delete ${name}` });
-
 export type RetroSnapshot = { v: 1; running: string | null; last: RetroOutcome | null; model: string };
+/** Retrospectiva de la conversación abierta (despierta su proceso si estaba apagado). */
 export const runRetro = () => rpc({ type: "prompt", message: "/pilas-retro" });
-
-export const forgetMemory = (id: string) => rpc({ type: "prompt", message: `/pilas-memory-forget ${id}` });
-export const requestMemoryList = () => rpc({ type: "prompt", message: "/pilas-memory-list" });
 
 /** Controla subagentes vía comandos de pilas-bridge (se ejecutan al instante, incluso en un turno). */
 export const steerSubagent = (id: string, message: string) =>

@@ -178,6 +178,13 @@ try {
 } finally {
   if (process.exitCode) console.log("eventos:", JSON.stringify(counts));
   // Matar el árbol completo (Pi + servidores MCP como cua-driver); child.kill() deja huérfanos en Windows.
-  if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  else child.kill();
+  // Después salir: algo (lectores de la tubería, temporizadores) mantenía vivo al script.
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    killer.on("exit", () => process.exit());
+    setTimeout(() => process.exit(), 5000);
+  } else {
+    child.kill();
+    process.exit();
+  }
 }

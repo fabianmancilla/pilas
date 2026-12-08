@@ -1,23 +1,28 @@
 /**
- * Proyecto › Tareas (F1.7): encabezado con objetivo y carpeta; lista agrupada por estado o tablero.
- * Crear en línea, editar, mover (menú o arrastrando en el tablero), fecha y "para hoy".
+ * Proyecto (F1.7, F1.13): encabezado con objetivo, carpeta y lo que usan sus tareas (modelo y permisos);
+ * pestañas Tareas (lista agrupada por estado o tablero: crear en línea, editar, mover, fecha, "para
+ * hoy") y Notas y skills (memoria, skills y retrospectivas del proyecto).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { navigate } from "../nav";
+import { navigate, type ProjectTab } from "../nav";
 import {
   archiveProject,
   listTasks,
   localDate,
   openProjectFolder,
+  permissionsGlobal,
   taskRun,
   updateProject,
   GENERAL,
   RUN_STATE_LABEL,
   type Project,
+  type ProjectPatch,
   type Run,
   type Task,
   type TaskStatus,
 } from "../work/api";
+import { ModelSelect } from "../work/models";
+import { ProjectKnowledge } from "./Knowledge";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { createTaskNoted, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, Section, toast, toastError } from "../components/ui";
@@ -291,9 +296,36 @@ function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]
   );
 }
 
-function ProjectHeader({ project, mode, setMode }: { project: Project; mode: Mode; setMode: (m: Mode) => void }) {
+/** Modelo y permisos con que arrancan las tareas de este proyecto ("" = los de Ajustes). */
+function ProjectDefaults({ project, save }: { project: Project; save: (p: ProjectPatch) => void }) {
+  const [globalPerm, setGlobalPerm] = useState<string | null>(null);
+  useEffect(() => {
+    void permissionsGlobal()
+      .then(setGlobalPerm)
+      .catch(() => undefined);
+  }, []);
+  return (
+    <div className="project-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
+      <span className="muted small">Sus tareas usan</span>
+      <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Modelo para las tareas de este proyecto" />
+      <select
+        className="perm-mode"
+        value={project.permissionMode ?? ""}
+        title="Permisos para las tareas de este proyecto"
+        onChange={(e) => save({ permissionMode: e.target.value as ProjectPatch["permissionMode"] })}
+      >
+        <option value="">permisos de Ajustes ({globalPerm ?? "seguro"})</option>
+        <option value="seguro">🔐 seguro</option>
+        <option value="estricto">🔒 estricto</option>
+        <option value="auto">⚠ auto</option>
+      </select>
+    </div>
+  );
+}
+
+function ProjectHeader({ project }: { project: Project }) {
   const isGeneral = project.id === GENERAL;
-  const save = (patch: { name?: string; goal?: string }) =>
+  const save = (patch: ProjectPatch) =>
     void updateProject(project.id, patch)
       .then(refreshProjects)
       .catch(toastError);
@@ -311,16 +343,9 @@ function ProjectHeader({ project, mode, setMode }: { project: Project; mode: Mod
         <button className="link mono folder" title="Abrir la carpeta en el Explorador" onClick={() => void openProjectFolder(project.id).catch(toastError)}>
           {project.folder}
         </button>
+        <ProjectDefaults project={project} save={save} />
       </div>
       <div className="view-tools">
-        <div className="seg" role="tablist" aria-label="Vista">
-          <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
-            Lista
-          </button>
-          <button role="tab" aria-selected={mode === "board"} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
-            Tablero
-          </button>
-        </div>
         {!isGeneral && (
           <button
             className="ghost"
@@ -341,7 +366,34 @@ function ProjectHeader({ project, mode, setMode }: { project: Project; mode: Mod
   );
 }
 
-export function ProjectView({ id }: { id: string }) {
+/** Pestañas del proyecto (y, en Tareas, lista o tablero). Cambiar de pestaña es navegar: Alt+← vuelve. */
+function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; mode: Mode; setMode: (m: Mode) => void }) {
+  const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
+  return (
+    <div className="tabs-row">
+      <div className="tabs" role="tablist" aria-label="Secciones del proyecto">
+        <button role="tab" aria-selected={tab === "tasks"} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
+          Tareas
+        </button>
+        <button role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
+          Notas y skills
+        </button>
+      </div>
+      {tab === "tasks" && (
+        <div className="seg" role="tablist" aria-label="Vista">
+          <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
+            Lista
+          </button>
+          <button role="tab" aria-selected={mode === "board"} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
+            Tablero
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const project = useWork((s) => s.projects.find((p) => p.id === id));
   const version = useWork((s) => s.tasksVersion);
   const runs = useWork((s) => s.runs);
@@ -384,14 +436,21 @@ export function ProjectView({ id }: { id: string }) {
   if (!project) return <div className="view-empty">Este proyecto no existe o está archivado.</div>;
   return (
     <div className="project">
-      <ProjectHeader project={project} mode={mode} setMode={setMode} />
-      <QuickAdd projectId={id} />
-      {tasks === null ? (
-        <p className="empty-note">Cargando…</p>
-      ) : mode === "list" ? (
-        <ListView tasks={tasks} done={done} runFor={runFor} today={today} />
+      <ProjectHeader project={project} />
+      <ProjectTabs id={id} tab={tab} mode={mode} setMode={setMode} />
+      {tab === "notes" ? (
+        <ProjectKnowledge project={project} />
       ) : (
-        <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} />
+        <>
+          <QuickAdd projectId={id} />
+          {tasks === null ? (
+            <p className="empty-note">Cargando…</p>
+          ) : mode === "list" ? (
+            <ListView tasks={tasks} done={done} runFor={runFor} today={today} />
+          ) : (
+            <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} />
+          )}
+        </>
       )}
     </div>
   );

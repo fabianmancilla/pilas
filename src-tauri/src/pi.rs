@@ -39,9 +39,13 @@ pub(crate) fn pi_cli(engine: &Path) -> PathBuf {
 
 /// Config propia de Pilas (models.json, auth.json, settings.json, sesiones),
 /// separada de cualquier `~/.pi` global.
+/// Override para pruebas aisladas: `PILAS_AGENT_DIR` (memoria, skills, permisos y ajustes propios;
+/// `scripts/ui/lanzar-prueba.mjs` la arma con enlaces a auth.json y models.json, sin copiar llaves).
 pub(crate) fn agent_dir() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("no encontré la carpeta de usuario")?;
-    let dir = home.join(".pilas").join("agent");
+    let dir = match std::env::var_os("PILAS_AGENT_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => dirs::home_dir().ok_or("no encontré la carpeta de usuario")?.join(".pilas").join("agent"),
+    };
     std::fs::create_dir_all(&dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -93,6 +97,25 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
         return Ok(());
     }
     obj.insert("extensions".into(), Value::Array(list));
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
+}
+
+/// Modelo con el que arrancan las tareas sin modelo propio ni del proyecto (`defaultProvider` +
+/// `defaultModel` de Pi). Vale para los procesos que arranquen desde ahora.
+#[tauri::command]
+pub async fn models_set_default(model: String) -> Result<(), String> {
+    let (provider, id) = model
+        .trim()
+        .split_once('/')
+        .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+        .ok_or("modelo inválido: usa proveedor/id")?;
+    let agent = agent_dir()?;
+    let mut json = read_settings(&agent)?;
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    obj.insert("defaultProvider".into(), Value::String(provider.to_string()));
+    obj.insert("defaultModel".into(), Value::String(id.to_string()));
+    let path = agent.join("settings.json");
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }

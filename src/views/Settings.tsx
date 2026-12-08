@@ -1,0 +1,146 @@
+/**
+ * Ajustes (F1.13): lo que vale para todos los proyectos. Modelos (para tareas nuevas y el barato de
+ * títulos y retrospectivas), permisos, memoria global con su núcleo, skills globales, las últimas
+ * retrospectivas y salir de Pilas. Cada proyecto puede cambiar modelo y permisos en su encabezado.
+ */
+import { useEffect, useState } from "react";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { PERM_HELP, type PermMode } from "../components/chat";
+import { Section, toast, toastError } from "../components/ui";
+import { ModelSelect, reloadModels, useModels } from "../work/models";
+import {
+  getSetting,
+  knowledgeGlobal,
+  permissionsGlobal,
+  quitApp,
+  setDefaultModel,
+  setGlobalPermissions,
+  setSetting,
+  CHEAP_MODEL_KEY,
+} from "../work/api";
+import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
+
+const DEFAULT_CHEAP = "zai/glm-5-turbo";
+
+export function SettingsView() {
+  const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
+  const catalog = useModels();
+  const [cheap, setCheap] = useState("");
+  const [perm, setPerm] = useState<PermMode>("seguro");
+
+  useEffect(() => {
+    void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
+    void permissionsGlobal()
+      .then((m) => m && setPerm(m))
+      .catch(() => undefined);
+  }, []);
+
+  async function pickDefault(v: string) {
+    if (!v) return;
+    try {
+      await setDefaultModel(v);
+      await reloadModels();
+      toast(`Tareas nuevas: ${v}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function pickCheap(v: string) {
+    try {
+      await setSetting(CHEAP_MODEL_KEY, v);
+      setCheap(v);
+      toast(`Modelo barato: ${v || DEFAULT_CHEAP}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function pickPerm(m: PermMode) {
+    try {
+      await setGlobalPermissions(m);
+      setPerm(m);
+      toast(`Permisos para conversaciones nuevas: ${m}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  const core = k?.coreText?.trim();
+  return (
+    <div className="settings">
+      <header className="view-head">
+        <div className="view-title">
+          <h1>Ajustes</h1>
+          <div className="view-sub muted">Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su encabezado).</div>
+        </div>
+      </header>
+      <div className="knowledge-cols">
+        <div>
+          <Section title="Modelos">
+            <label className="setting-row">
+              <span>Para tareas nuevas</span>
+              <ModelSelect value={catalog?.defaultModel ?? ""} onChange={(v) => void pickDefault(v)} title="Modelo con el que arrancan las tareas sin modelo propio ni del proyecto" />
+            </label>
+            <label className="setting-row">
+              <span>Barato: títulos y retrospectivas</span>
+              <ModelSelect value={cheap} fallback={DEFAULT_CHEAP} clearable onChange={(v) => void pickCheap(v)} title="Pone títulos a las capturas largas y revisa las conversaciones al terminar" />
+            </label>
+            <p className="muted small">Los cambios valen para las conversaciones que empiecen desde ahora.</p>
+          </Section>
+
+          <Section title="Permisos">
+            <label className="setting-row">
+              <span>Para conversaciones nuevas</span>
+              <select className="perm-mode" value={perm} onChange={(e) => void pickPerm(e.target.value as PermMode)}>
+                <option value="seguro">🔐 seguro</option>
+                <option value="estricto">🔒 estricto</option>
+                <option value="auto">⚠ auto</option>
+              </select>
+            </label>
+            <p className="muted small">{PERM_HELP[perm]}</p>
+          </Section>
+
+          <NotesSection
+            title="Memoria global"
+            notes={k?.notes ?? []}
+            error={error ?? k?.memoryError}
+            empty="Sin notas globales todavía. Aquí van las lecciones y datos que sirven en cualquier proyecto."
+            onChanged={() => void reload()}
+          />
+
+          <Section
+            title="Núcleo de la memoria"
+            extra={
+              k?.corePath && (
+                <button className="link" onClick={() => void openPath(k.corePath!).catch(toastError)} title={k.corePath}>
+                  editar
+                </button>
+              )
+            }
+          >
+            <p className="muted small">Va en todas las conversaciones (máx. ~150 tokens): quién eres y cómo te gusta trabajar.</p>
+            {core ? <pre className="core-text">{core}</pre> : <p className="empty-note">Vacío. Edítalo para que Pilas siempre lo tenga presente.</p>}
+          </Section>
+
+          <Section title="Pilas">
+            <p className="muted small">Cerrar la ventana no sale: Pilas sigue en la bandeja de Windows (junto al reloj) para terminar lo que esté haciendo.</p>
+            <div>
+              <button className="danger" onClick={() => void quitApp(false).catch(toastError)}>
+                Salir de Pilas
+              </button>
+            </div>
+          </Section>
+        </div>
+        <div>
+          <SkillsSection
+            title="Skills globales"
+            skills={k?.skills ?? []}
+            tokens={k?.skillTokens ?? 0}
+            empty="Ninguno todavía. Pilas los escribe cuando aprende un procedimiento (o pídele «guarda esto como skill»)."
+            onChanged={() => void reload()}
+          />
+          <RetrosSection retros={k?.retros ?? []} onChanged={() => void reload()} />
+        </div>
+      </div>
+    </div>
+  );
+}

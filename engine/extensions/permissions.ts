@@ -4,7 +4,9 @@
  *
  * - Pregunta con un diálogo `select` (la UI lo muestra sin bloquear la ventana; expira en 5 min = rechazar).
  * - "Permitir en esta sesión" vale para la misma clase de acción hasta la próxima sesión.
- * - /pilas-permissions <seguro|estricto|auto>, /pilas-permissions-reset
+ * - /pilas-permissions <seguro|estricto|auto> [--sesion], /pilas-permissions-reset
+ *   Con --sesion cambia solo esta conversación (lo que pide Pilas desde el encabezado de una tarea);
+ *   sin él también queda como modo global en permissions.json.
  * - Widget "pilas:permissions": { mode, allows, asking, local: { model, waiting } }.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -57,14 +59,14 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("pilas-permissions", {
-    description: "Pilas: modo de permisos (seguro | estricto | auto)",
+    description: "Pilas: modo de permisos (seguro | estricto | auto); --sesion = solo esta conversación",
     handler: async (args, ctx: any) => {
-      const mode = (args ?? "").trim() as Mode;
+      const [mode, flag] = (args ?? "").trim().split(/\s+/) as [Mode, string | undefined];
       if (!MODES.includes(mode)) {
         ctx.ui.notify(`Modo desconocido «${mode}». Usa: ${MODES.join(", ")}.`, "warning");
         return;
       }
-      rt.setMode(mode);
+      rt.setMode(mode, flag !== "--sesion");
       publish();
     },
   });

@@ -27,11 +27,11 @@ import {
   type Task,
 } from "../work/api";
 import { rpc, setCurrentRun } from "../pi/bridge";
-import { ACTIVE_STATES, adoptStarted, dispatchTo, useLastWidgets, useRunView } from "../pi/runViews";
+import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { ModelSelect } from "../work/models";
-import { ChatItem, DialogCard, fmtTokens, MemoryPanel, PermissionsControl, SkillsPanel, SubagentCard, ToolCard, type PermMode } from "../components/chat";
+import { ChatItem, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
 
@@ -55,7 +55,6 @@ export function TaskView({ id }: { id: string }) {
   const cached = useWork((s) => s.tasks[id]);
   const projects = useWork((s) => s.projects);
   const openRuns = useWork((s) => s.runs);
-  const lastWidgets = useLastWidgets();
   const [task, setTask] = useState<Task | null>(cached ?? null);
   const [missing, setMissing] = useState(false);
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -246,7 +245,6 @@ export function TaskView({ id }: { id: string }) {
   async function pickPerm(m: PermMode) {
     if (!openRunForOptions) return setDraftPerm(m);
     await runSetOptions(openRunForOptions.id, { permissionMode: m })
-      .then(() => setGlobalPerm(m))
       .catch(toastError);
   }
 
@@ -327,12 +325,6 @@ export function TaskView({ id }: { id: string }) {
                 : "Escribe para empezar de nuevo…"
               : "Escribe para continuar…";
   const today = localDate();
-  const sidePanels = {
-    memory: view?.memory ?? lastWidgets.memory,
-    memoryList: view?.memoryList ?? lastWidgets.memoryList,
-    retro: view?.retro ?? lastWidgets.retro,
-    skills: view?.skills ?? lastWidgets.skills,
-  };
   const subagents = view?.subagents?.agents ?? [];
   const activeSubagents = subagents.filter((a) => a.status === "running" || a.status === "queued").length;
   const activeJobs = jobs.filter((j) => j.status === "running").length + activeSubagents;
@@ -523,16 +515,16 @@ export function TaskView({ id }: { id: string }) {
         </section>
 
         <aside className="side">
-          {sidePanels.memory && (
-            <ErrorBoundary name="Memoria">
-              <MemoryPanel mem={sidePanels.memory} list={sidePanels.memoryList} retro={sidePanels.retro} onError={toastError} />
-            </ErrorBoundary>
-          )}
-          {sidePanels.skills && (
-            <ErrorBoundary name="Skills">
-              <SkillsPanel snap={sidePanels.skills} onError={toastError} />
-            </ErrorBoundary>
-          )}
+          <ErrorBoundary name="Memoria">
+            <RecallBlock
+              mem={view?.memory ?? null}
+              retro={view?.retro ?? null}
+              projectId={task.projectId}
+              sessionFile={shown?.sessionFile ?? null}
+              canRetro={isLast && !!last && last.state !== "closed" && !!last.sessionFile}
+              onError={toastError}
+            />
+          </ErrorBoundary>
           {subagents.length > 0 && (
             <>
               <div className="side-head">

@@ -10,6 +10,7 @@ import {
   listInbox,
   listProjects,
   moveTask,
+  quitApp,
   runsOpen,
   subscribe,
   updateTask,
@@ -39,6 +40,8 @@ export type WorkState = {
   tasks: Record<string, Task>;
   /** Sube con cada cambio de tarea: las listas se vuelven a pedir. */
   tasksVersion: number;
+  /** Pidieron salir con tareas trabajando: la ventana confirma. */
+  quitAsk: { active: number } | null;
   error: string | null;
 };
 
@@ -50,6 +53,7 @@ let state: WorkState = {
   pool: { active: 0, queued: 0, live: 0 },
   tasks: {},
   tasksVersion: 0,
+  quitAsk: null,
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -208,7 +212,16 @@ function onEvent(ev: AppEvent) {
     case "poolChanged":
       set({ pool: { active: ev.active, queued: ev.queued, live: ev.live } });
       return;
+    case "quitRequested":
+      set({ quitAsk: { active: ev.active } });
+      return;
   }
+}
+
+/** Respuesta al «¿Salir de Pilas?»: salir de todos modos o seguir. */
+export function answerQuit(quit: boolean) {
+  set({ quitAsk: null });
+  if (quit) void quitApp(true);
 }
 
 /** ¿La ejecución está trabajando (o por hacerlo)? */

@@ -113,6 +113,8 @@ export function Sidebar() {
         </button>
       )}
 
+      <div className="nav-spacer" />
+      <NavItem label="Ajustes" active={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} title="Modelos, permisos, memoria y skills globales; salir de Pilas" />
       <div className="nav-foot" title="Ejecuciones trabajando ahora / esperando lugar">
         {pool.active > 0 ? `${pool.active} trabajando` : "nada trabajando"}
         {pool.queued > 0 && ` · ${pool.queued} en cola`}

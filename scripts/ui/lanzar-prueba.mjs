@@ -1,12 +1,16 @@
 // Lanza una instancia de Pilas AISLADA para probar la UI por CDP (scripts/ui/cdp.mjs).
-//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223]
-// - Base, proyectos, sesiones y perfil de WebView2 en <carpeta>: no toca ~/.pilas/pilas.db,
-//   ~/.pilas/agent/sessions ni la ventana real (puede seguir abierta en la bandeja).
-// - --copiar: empieza con una copia consistente (VACUUM INTO) de tu pilas.db real o de la que indiques.
-// - Retro y escritorio apagados (no escriben en la memoria real ni lanzan cua-driver).
+//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223] [--escritorio]
+//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] --salir      (sale de esa instancia, como Bandeja › Salir)
+// - Todo vive en <carpeta>: base, proyectos, sesiones, perfil de WebView2 y la carpeta del agente
+//   (memoria, skills, ajustes, permisos). No toca ~/.pilas ni la ventana real (pueden convivir: la
+//   instancia de prueba tiene su propio «una sola instancia»).
+// - La carpeta del agente se arma la primera vez (o con --copiar): copias de la memoria (VACUUM INTO),
+//   los skills y los ajustes; auth.json y models.json van como enlaces duros (las llaves no se copian).
+// - --copiar: empieza de nuevo con una copia de tu pilas.db real (o la que indiques) y de tu agente.
+// - Retrospectiva automática y escritorio apagados; --escritorio lo enciende (lanza cua-driver).
 // - Requiere Vite en :1420 (build de desarrollo). Luego: node scripts/ui/cdp.mjs 9223 eval "document.title"
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,21 +32,37 @@ if (!existsSync(exe)) {
   console.error(`No existe ${exe}: corre «cargo build» en src-tauri.`);
   process.exit(1);
 }
-
-for (const sub of ["Pilas", "sessions", "webview"]) mkdirSync(join(dir, sub), { recursive: true });
+const realAgent = join(homedir(), ".pilas", "agent");
+const agent = join(dir, "agent");
 const db = join(dir, "pilas.db");
-if (copy) {
-  const src = copy === true ? join(homedir(), ".pilas", "pilas.db") : resolve(copy);
-  if (resolve(src) === resolve(db)) {
-    console.error("El origen y el destino son la misma base.");
-    process.exit(1);
-  }
+
+async function vacuumInto(src, dst) {
   const { DatabaseSync } = await import("node:sqlite");
-  for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true });
+  for (const f of [dst, `${dst}-wal`, `${dst}-shm`]) rmSync(f, { force: true });
   const source = new DatabaseSync(src, { readOnly: true });
-  source.exec(`VACUUM INTO '${db.replaceAll("'", "''")}'`);
+  source.exec(`VACUUM INTO '${dst.replaceAll("'", "''")}'`);
   source.close();
-  console.log(`copia de ${src}`);
+}
+
+/** Carpeta del agente de prueba: copias de lo que se puede cambiar, enlaces a las credenciales. */
+async function buildAgent() {
+  const bin = join(agent, "bin");
+  try {
+    if (lstatSync(bin).isSymbolicLink()) rmdirSync(bin); // la unión, no lo que apunta
+  } catch {
+    /* no existía */
+  }
+  rmSync(agent, { recursive: true, force: true });
+  mkdirSync(join(agent, "memory"), { recursive: true });
+  for (const f of ["auth.json", "models.json"]) if (existsSync(join(realAgent, f))) linkSync(join(realAgent, f), join(agent, f));
+  for (const f of ["settings.json", "subagents.json", "permissions.json", "models-store.json"]) {
+    if (existsSync(join(realAgent, f))) copyFileSync(join(realAgent, f), join(agent, f));
+  }
+  if (existsSync(join(realAgent, "bin"))) symlinkSync(join(realAgent, "bin"), bin, "junction");
+  if (existsSync(join(realAgent, "skills"))) cpSync(join(realAgent, "skills"), join(agent, "skills"), { recursive: true });
+  if (existsSync(join(realAgent, "memory", "core.md"))) copyFileSync(join(realAgent, "memory", "core.md"), join(agent, "memory", "core.md"));
+  if (existsSync(join(realAgent, "memory", "memory.db"))) await vacuumInto(join(realAgent, "memory", "memory.db"), join(agent, "memory", "memory.db"));
+  console.log(`agente de prueba en ${agent}`);
 }
 
 const env = {
@@ -52,10 +72,31 @@ const env = {
   PILAS_DB: db,
   PILAS_PROJECTS_DIR: join(dir, "Pilas"),
   PILAS_SESSIONS_DIR: join(dir, "sessions"),
+  PILAS_AGENT_DIR: agent,
   PILAS_RETRO_CATCHUP: "0",
   PILAS_RETRO_MIN_TURNS: "99",
-  PILAS_DESKTOP: "0",
+  ...(opt("--escritorio") ? {} : { PILAS_DESKTOP: "0" }),
 };
+
+if (opt("--salir")) {
+  // Otra Pilas con la misma base le pasa «--salir» a la que corre y termina (tray.rs).
+  const r = spawnSync(exe, ["--salir"], { env, windowsHide: true, timeout: 15_000 });
+  console.log(r.status === 0 ? "pedí salir a la instancia de prueba" : `no pude pedir salir (código ${r.status})`);
+  process.exit(r.status ?? 1);
+}
+
+for (const sub of ["Pilas", "sessions", "webview"]) mkdirSync(join(dir, sub), { recursive: true });
+if (copy) {
+  const src = copy === true ? join(homedir(), ".pilas", "pilas.db") : resolve(copy);
+  if (resolve(src) === resolve(db)) {
+    console.error("El origen y el destino son la misma base.");
+    process.exit(1);
+  }
+  await vacuumInto(src, db);
+  console.log(`copia de ${src}`);
+}
+if (copy || !existsSync(agent)) await buildAgent();
+
 // Start-Process deja la ventana independiente de esta terminal (como hija directa, WebView2 falla en algunas).
 const quote = (s) => `'${s.replaceAll("'", "''")}'`;
 const ps = `(Start-Process -FilePath ${quote(exe)} -WorkingDirectory ${quote(root)} -PassThru).Id`;

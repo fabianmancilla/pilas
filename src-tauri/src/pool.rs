@@ -72,6 +72,8 @@ pub enum AppEvent {
     TaskChanged { task: Task },
     InboxChanged { item: Option<InboxItem> },
     PoolChanged { active: usize, queued: usize, live: usize },
+    /// *Salir* con tareas trabajando: la ventana pregunta antes (tray.rs).
+    QuitRequested { active: usize },
 }
 
 pub type Sink = Arc<dyn Fn(AppEvent) + Send + Sync>;
@@ -363,7 +365,8 @@ impl Pool {
                 ok_or_error(&resp)?;
             }
             if let Some(m) = &permission_mode {
-                let resp = proc.request(json!({"type": "prompt", "message": format!("/pilas-permissions {m}")}), Duration::from_secs(30)).await?;
+                // Solo esta conversación: el modo global es el de Ajustes (permissions.json).
+                let resp = proc.request(json!({"type": "prompt", "message": format!("/pilas-permissions {m} --sesion")}), Duration::from_secs(30)).await?;
                 ok_or_error(&resp)?;
             }
             self.touch(run_id);
@@ -522,6 +525,8 @@ impl Pool {
         if let Some(mode) = &run.permission_mode {
             env.push(("PILAS_PERMISSIONS".to_string(), mode.clone()));
         }
+        // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
+        env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
         env.extend(self.cfg.extra_env.iter().cloned());
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
