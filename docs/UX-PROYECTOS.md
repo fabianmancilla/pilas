@@ -229,7 +229,7 @@ Reglas:
 | 3 | Rutinas: programador, permisos sin supervisión, recuperación, *Probar ahora* | Trabajo que ocurre solo |
 | 4 | Ruta y avance: Ahora/Siguiente/Después + hitos, resumen vivo del proyecto, revisión semanal, "planifica conmigo" | Visión y seguimiento |
 
-## 9. Decisiones abiertas
+## 9. Decisiones (aprobadas el 8 dic 2026 tal como se recomendaron; plan de construcción en `docs/PLAN-PROYECTOS.md`)
 
 1. **¿Pilas sigue viva en la bandeja de Windows al cerrar la ventana?** Cambia Rutinas y tareas largas. *Recomendado: sí, con opción de arrancar con Windows.*
 2. **¿Qué abre Pilas al iniciar?** Inicio (resumen + lo que te necesita) o la última tarea. Cambia la barra y la captura rápida. *Recomendado: Inicio.*

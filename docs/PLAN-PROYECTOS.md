@@ -1,0 +1,374 @@
+# Plan de construcción: proyectos, tareas en paralelo, avance y rutinas
+
+Estado: **aprobado para construir** (8 dic 2026). Qué se construye y por qué está en `docs/UX-PROYECTOS.md` (pantallas, flujos, reglas). Este documento dice **cómo** y **en qué orden**.
+
+Decisiones del usuario (las tres recomendadas):
+1. Pilas sigue viva en la **bandeja de Windows** al cerrar la ventana, con opción de arrancar con Windows.
+2. Al abrir muestra **Inicio**.
+3. **Un proceso de Pi por tarea en curso**: máximo 4 trabajando, 1 modelo local pesado, embeddings compartidos.
+
+## 1. Mediciones (8 dic 2026)
+
+Se pueden repetir con `bench/pool/`.
+
+| Qué | Resultado | Consecuencia para el diseño |
+|---|---|---|
+| Arranque de un proceso Pi con las extensiones de Pilas | 1.3–2.1 s hasta responder; 4 a la vez, ~1.6 s cada uno | No hacen falta procesos precalentados: se arranca uno al ejecutar la tarea y se apaga cuando queda inactivo. |
+| RAM por proceso | ~330 MB al arrancar → ~710 MB al cargar embeddings (Pi 350 + embeddings 320 + cua-driver 23) | 4 trabajando ≈ 2.8 GB; con embeddings compartidos ≈ 1.9 GB. |
+| 4 procesos arrancando juntos | sin errores (memory.db con WAL + `busy_timeout`) | La memoria puede seguir compartida entre procesos. |
+| Peticiones simultáneas a z.ai con tu plan | 4 a la vez: 0 reintentos (GLM-5.4 y GLM-5-turbo). 8 a la vez en GLM-5.4: 6 bien y **2 fallan con 429 código 1302 aun después de los reintentos de Pi** | Hace falta un **repartidor de turnos por modelo** entre todos los procesos (los subagentes cuentan). El límite es por modelo: repartir trabajo entre GLM-5.4, 5-turbo y 5.3-flash suma capacidad. |
+| Sesión con ID fijo | `--session-dir` + `--session-id <id>` + `--name` funcionan en modo RPC; reabrir con el mismo ID recupera la conversación | Ejecución ↔ sesión de Pi, 1 a 1, sin buscar archivos. |
+| Leer una conversación sin Pi | recorrer `parentId` desde la última entrada da la rama activa | Abrir tareas viejas es instantáneo y no ocupa RAM. |
+| Copia aislada (`git worktree`) del repo de Pilas | crear 0.65 s, borrar 0.13 s, 1.1 MB | Barata. Lo caro es preparar dependencias: `node_modules` no viene en la copia. |
+| Protecciones actuales | el candado de un modelo local (`LocalModels`) y el escritorio viven **dentro de un proceso** | Con varios procesos dejan de proteger: pasan a Rust **antes** de permitir más de 1. |
+
+## 2. Arquitectura objetivo
+
+```
+React (src/)   Inicio · Proyecto · Tarea · Rutinas · Ajustes · Ctrl+K        (solo pinta)
+  ▲ resúmenes de todo + eventos crudos solo de la tarea abierta
+  │ invoke: proyectos, tareas, ejecuciones, bandeja, rutinas
+Rust (src-tauri/src/)                                                        (dueño del estado)
+  db.rs         ~/.pilas/pilas.db: proyectos, tareas, ejecuciones, avisos, rutinas, hitos
+  model.rs      estados y transiciones (una función por máquina, con pruebas)
+  pool.rs       procesos Pi: cola, límites, apagado por inactividad, recuperación
+  runs.rs       eventos de Pi → estado de la ejecución, actividad, costo, diálogos
+  broker.rs     turnos: modelo remoto (por modelo), modelo local (1), escritorio (1)   [F2]
+  inbox.rs      "Necesita tu atención" + notificaciones de Windows
+  sessions.rs   leer sesiones sin proceso; importar las existentes
+  scheduler.rs  rutinas [F3]   ·   tray.rs  bandeja de Windows
+  ▲ JSONL por stdin/stdout, un Job Object por proceso
+N × node …/pi --mode rpc --session-dir … --session-id <ejecución> --name <tarea>
+  cwd = carpeta del proyecto o su copia aislada; variables PILAS_*
+  └─ extensiones actuales (memoria, retro, skills, guardián, escritorio, Claude Code)
+1 × servicio de embeddings (Node, 127.0.0.1) ← memoria de todos los procesos         [F2]
+```
+
+Reglas:
+1. **Rust es el dueño de la verdad.** Con la ventana cerrada no hay React: el estado de las ejecuciones, los avisos y las rutinas viven en Rust + SQLite. React solo pinta y pide cambios.
+2. **Ejecución = sesión de Pi = como máximo un proceso.** El proceso es desechable (se apaga y se reanuda en ~2 s); la sesión no.
+3. **Lo escaso se pide, no se asume.** Los turnos de modelo, el modelo local y el escritorio los reparte Rust.
+4. **Las extensiones no se reescriben.** Reciben su contexto por variables de entorno (sección 5).
+5. **Tokens.** El contexto de la tarea (título, "hecho cuando", objetivo del proyecto) viaja en su primer mensaje, no en el prompt del sistema. Meta: prompt base ≤ 6.1K (hoy 5863).
+6. **Nunca una versión rota.** El chat actual pasa a ser "una tarea en General" y sigue funcionando mientras se construye el resto.
+
+## 3. Modelo de datos (`~/.pilas/pilas.db`)
+
+SQLite con WAL, migraciones numeradas (`PRAGMA user_version`) y respaldo diario con `VACUUM INTO` (7 copias en `~/.pilas/backups/`). Un solo escritor: Rust.
+
+```sql
+-- F1
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,                    -- 'general' existe siempre
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',          -- objetivo en una o dos frases
+  folder TEXT NOT NULL,                   -- la del usuario o ~/Pilas/<Nombre>
+  default_model TEXT,
+  permission_mode TEXT,                   -- seguro | estricto | auto (NULL = global)
+  position REAL NOT NULL,
+  created_at INTEGER NOT NULL,
+  archived_at INTEGER
+);
+CREATE TABLE tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  done_when TEXT NOT NULL DEFAULT '',     -- "hecho cuando…"
+  status TEXT NOT NULL,                   -- backlog | next | doing | review | done | archived
+  position REAL NOT NULL,
+  due_date TEXT,
+  today INTEGER NOT NULL DEFAULT 0,       -- "para hoy"
+  source TEXT NOT NULL DEFAULT 'manual',  -- manual | quick | routine | plan | import
+  milestone_id TEXT,                      -- F4
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  done_at INTEGER
+);
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY,                    -- también es el --session-id de Pi
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  attempt INTEGER NOT NULL,
+  state TEXT NOT NULL,                    -- sección 4
+  model TEXT,
+  permission_mode TEXT,
+  session_file TEXT,
+  cwd TEXT NOT NULL,
+  worktree TEXT, base_branch TEXT,        -- F2
+  activity TEXT,                          -- "editando policy.ts"
+  plan_json TEXT,                         -- F2
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  cost REAL NOT NULL DEFAULT 0,
+  summary TEXT, error TEXT,
+  origin TEXT NOT NULL DEFAULT 'user',    -- user | routine
+  routine_id TEXT,
+  unattended INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, started_at INTEGER, ended_at INTEGER
+);
+CREATE TABLE inbox (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,                     -- permission | question | review | failure | routine | info
+  project_id TEXT, task_id TEXT, run_id TEXT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  payload TEXT,                           -- JSON: opciones del diálogo, archivos, etc.
+  created_at INTEGER NOT NULL, resolved_at INTEGER, resolution TEXT
+);
+CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- F3
+CREATE TABLE routines (
+  id TEXT PRIMARY KEY,
+  project_id TEXT,                        -- NULL = global
+  title TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  schedule TEXT NOT NULL,                 -- cron de 5 campos, hora local
+  enabled INTEGER NOT NULL DEFAULT 1,
+  permission TEXT NOT NULL DEFAULT 'look',-- look (solo mirar) | safe
+  output TEXT NOT NULL DEFAULT 'inbox',   -- inbox | inbox+file
+  missed TEXT NOT NULL DEFAULT 'once',    -- once (una vez al abrir) | skip
+  model TEXT,
+  last_run_at INTEGER, next_run_at INTEGER
+);
+
+-- F4
+CREATE TABLE milestones (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  title TEXT NOT NULL,
+  horizon TEXT NOT NULL,                  -- now | next | later
+  confidence TEXT, target_date TEXT,
+  position REAL NOT NULL,
+  done_at INTEGER
+);
+```
+
+| Qué | Dónde |
+|---|---|
+| Proyecto sin carpeta propia | `~/Pilas/<Nombre>/` (visible en el Explorador, fuera de OneDrive) |
+| General | `~/Pilas/General/` |
+| Sesiones nuevas | `~/.pilas/agent/sessions/<id-proyecto>/` (`--session-dir`); las viejas se quedan donde están |
+| Copias aisladas [F2] | `~/.pilas/worktrees/<id-proyecto>/<id-tarea>/` |
+
+## 4. Máquinas de estado (explícitas, en `model.rs`)
+
+### Tarea: la decides tú
+
+| De → a | Quién | Cuándo |
+|---|---|---|
+| backlog ⇄ next; cualquiera → archived | tú | mover o archivar |
+| backlog/next → doing | sistema | al ejecutarla |
+| doing → review | sistema | la ejecución terminó su turno sin error |
+| review → done | tú | *Aceptar* (en F2 además integra la copia) |
+| review → doing | tú | *Pedir cambios* (misma conversación) u *Otro intento* (ejecución nueva) |
+| review → next | tú | *Descartar* (en F2 además borra la copia) |
+| backlog/next → done | tú | tareas sin agente ("Llamar al hotel"): palomita |
+
+### Ejecución: la informa el sistema
+
+| Estado | Significa | Puede pasar a |
+|---|---|---|
+| `queued` | sin lugar en el pool | `starting` |
+| `starting` | arranca o reanuda el proceso | `working`, `failed` |
+| `working` | turno en curso | `waiting`, `needs_you`, `review`, `failed`, `stopped` |
+| `waiting` | turno en pausa esperando un turno de modelo, el modelo local o el escritorio [F2] | `working`, `stopped` |
+| `needs_you` | hay un diálogo pendiente (permiso o pregunta) | `working`, `stopped` |
+| `review` | terminó el turno y espera tu revisión (el proceso puede estar apagado) | `starting`/`working` (pedir cambios), `closed` |
+| `failed` | error del proveedor tras reintentos, o 3 caídas en 2 min | `starting` (reintentar), `closed` |
+| `stopped` | la detuviste | `starting` (continuar), `closed` |
+| `closed` | la tarea se aceptó o se descartó | — |
+
+La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`, `failed` o `stopped`, sin diálogos pendientes y tras 10 min sin uso. Una caída se recupera con el mismo `--session-id`; es lo que hoy hace `App.tsx`, ahora en Rust.
+
+### Aviso de "Necesita tu atención"
+
+`abierto → resuelto` (respondido, aceptado o archivado), o `caducado` si era un diálogo y su proceso murió; al reanudar, Pi vuelve a preguntar. Generan aviso: permiso, pregunta (el turno terminó con "?"), revisión, falla y resultado de rutina.
+
+## 5. Contratos
+
+### Comandos Tauri (F1)
+
+| Comando | Qué hace |
+|---|---|
+| `projects_list` · `project_create` · `project_update` · `project_archive` | proyectos |
+| `tasks_list(filtro)` · `task_create` · `task_update` · `task_move(estado, posición)` | tareas |
+| `run_start(tarea, {mensaje, modelo?, permisos?})` | crea la ejecución y la pone en cola |
+| `run_prompt(ejecución, mensaje, modo)` | `prompt` / `steer` / `follow_up`; reanuda el proceso si estaba apagado |
+| `run_rpc(ejecución, comando)` | paso directo a Pi (`get_messages`, `set_model`, …) |
+| `run_dialog_reply` · `run_stop` | diálogos y detener |
+| `run_attach` · `run_detach` | eventos crudos solo de la tarea abierta |
+| `session_read(ruta)` | conversación sin proceso |
+| `inbox_list` · `inbox_resolve` · `search(texto)` | bandeja y Ctrl+K |
+
+### Eventos (un solo canal, `app_subscribe`)
+
+| Evento | Cuándo |
+|---|---|
+| `run_event {runId, data}` | evento crudo de Pi, solo de ejecuciones adjuntas |
+| `run_changed {resumen}` | estado, actividad o costo; máximo 2 por segundo por ejecución |
+| `task_changed` · `project_changed` · `inbox_changed` | cambios en la base |
+| `pool_changed` | trabajando / en cola / apagadas / esperando turno |
+
+### Variables de entorno por proceso
+
+| Variable | La lee | Para qué |
+|---|---|---|
+| `PILAS_RUN_ID` · `PILAS_TASK_ID` · `PILAS_PROJECT_ID` | extensiones | etiquetar widgets y diálogos |
+| `PILAS_PROJECT_ROOT` | `lib/project.ts` | la misma memoria y skills del proyecto aunque se trabaje en una copia |
+| `PILAS_PERMISSIONS` (ya existe) | `guard-runtime.ts` | modo de permisos por ejecución |
+| `PILAS_ASK_TIMEOUT_MS` [F2] | `permissions.ts` | más espera cuando la tarea corre en segundo plano |
+| `PILAS_RETRO_CATCHUP=0` [F2] | `retro.ts` | la retro la dispara Rust al terminar cada ejecución |
+| `PILAS_EMBED_URL` · `PILAS_EMBED_TOKEN` [F2] | `embedder.ts` | servicio de embeddings compartido |
+| `PILAS_UNATTENDED=1` [F3] | `permissions.ts` | rutinas: negar y dejar el permiso pendiente |
+| `PILAS_DESKTOP=0` (ya existe) | `desktop.ts` | rutinas sin escritorio |
+
+### Canal de turnos [F2]
+
+Las extensiones ya hablan con la UI por `extension_ui_request`. Para pedir un turno, el guardián abre un diálogo especial (`pilas:turno {recurso, lease}`) que **Rust responde cuando hay lugar**; nunca llega a la pantalla. El turno se suelta con un widget `pilas:turno`, y si el proceso muere, Rust libera todos sus turnos.
+
+- Se pide en el hook `context`, antes de cada llamada al modelo, y se suelta en `message_end`. Es el patrón que hoy usa el candado del modelo local.
+- Los subagentes lo piden a través de la sesión principal, como ya hacen con los permisos.
+- Plan B si la prueba F2.0 falla: tubería con nombre (named pipe) entre Rust y cada proceso.
+
+## 6. Fases
+
+Tamaño relativo: S chica, M mediana, L grande.
+
+### Fase 1: proyectos y tareas (una ejecución a la vez)
+
+Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado en Rust), con límite 1. Si una tarea corre y ejecutas otra, la segunda queda *En cola* a la vista.
+
+| ID | Tarea | Tamaño | Depende |
+|---|---|---|---|
+| F1.1 | `db.rs`: pilas.db, migraciones, respaldo diario, proyecto General | M | — |
+| F1.2 | `model.rs`: transiciones de Tarea y Ejecución (una función cada una) + pruebas de tabla | S | F1.1 |
+| F1.3 | `pool.rs` (sale de `pi.rs`): proceso por ejecución con `--session-dir`/`--session-id`/`--name`, variables `PILAS_*`, Job Object por proceso, cola (límite 1), apagado por inactividad, recuperación tras caída | L | F1.1 |
+| F1.4 | `runs.rs`: eventos → estado, actividad ("editando policy.ts", "corriendo npm test"), costo (`get_session_stats` al terminar el turno), diálogos → avisos | M | F1.3 |
+| F1.5 | `sessions.rs`: leer sin proceso + importar las sesiones existentes (proyecto por carpeta, como tareas *Hechas*; las de subagentes no) | M | F1.1 |
+| F1.6 | Estructura de la UI: barra lateral con puntos vivos, navegación, un store por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token) | M | F1.4 |
+| F1.7 | Proyecto › Tareas: lista agrupada y tablero; crear y editar en línea, mover, "hecho cuando", fecha y "para hoy" | M | F1.6 |
+| F1.8 | Tarea: el chat actual + encabezado (estado, hecho cuando, modelo, permisos) + panel Trabajos + *Aceptar / Pedir cambios / Descartar* | M | F1.6 |
+| F1.9 | Inicio: Necesita tu atención · En curso · Hoy · Recientes | M | F1.4 |
+| F1.10 | Ctrl+K: *Hazlo ahora* / *Al backlog* con proyecto sugerido; ir a… | S | F1.7 |
+| F1.11 | Bandeja de Windows (cerrar = ocultar; *Abrir* / *Salir*) + una sola instancia | S | F1.3 |
+| F1.12 | Título automático de tareas rápidas con el modelo barato (0 tokens en el prompt) | S | F1.4 |
+| F1.13 | Paneles a su lugar: memoria, skills y retro → Proyecto › Notas y skills (globales en Ajustes); permisos y modelo → encabezado de la tarea, con valor por proyecto | S | F1.8 |
+| F1.14 | Verificación + README + skill + commit | S | todo |
+
+Puntos de control:
+- **A** (F1.1–F1.2): `cargo test` en verde.
+- **B** (F1.3–F1.5): el chat de hoy funciona encima del pool como "una tarea en General"; smoke y recuperación tras caída.
+- **C** (F1.6–F1.10): navegación completa en la app.
+- **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación.
+
+Hecho cuando:
+1. Pilas abre en Inicio en menos de 1 s sin arrancar ningún proceso de Pi.
+2. Un proyecto sin carpeta ("Viaje Oaxaca") crea `~/Pilas/Viaje Oaxaca/`, y lo que produce la tarea queda ahí.
+3. Ejecutar → *En curso* (en Inicio y en la barra) → al terminar, *Revisión* con resumen → *Aceptar* → *Hecha*.
+4. *Pedir cambios* sigue la misma conversación aunque el proceso se haya apagado.
+5. Cerrar la ventana no detiene la tarea; *Salir* desde la bandeja no deja `node` ni `cua-driver` vivos.
+6. Las sesiones de antes aparecen como tareas hechas en su proyecto; las de subagentes no.
+7. Prompt base sin cambio (±50 tokens).
+
+### Fase 2: varias a la vez
+
+| ID | Tarea | Tamaño |
+|---|---|---|
+| F2.0 | Prueba técnica del canal de turnos (sesión principal y subagente) y su latencia | S |
+| F2.1 | `broker.rs` + guardián: turnos por modelo (GLM-5.4: 5 de inicio, ajustable), 1 modelo local para todos los procesos, 1 dueño del escritorio; liberación si el proceso muere; "esperando turno de GLM-5.4 (2 en fila)"; reintentos de Pi más largos para el 1302 | L |
+| F2.2 | Pool a 4 trabajando, cola con prioridad (tú antes que las rutinas), límite opcional por proyecto | S |
+| F2.3 | Servicio de embeddings compartido (Node en 127.0.0.1 con token; lo arranca y lo mata Rust); `embedder.ts` como cliente, con respaldo local | M |
+| F2.4 | Retro al terminar cada ejecución, una a la vez y disparada por Rust (sin duplicados); el episodio entra al Historial del proyecto | S |
+| F2.5 | Bandeja unificada: permisos y preguntas de todos los procesos, con su tarea y respuesta ahí mismo; notificación de Windows solo para pregunta, permiso y falla | M |
+| F2.6 | Copias aisladas (`git worktree`): automática si ya hay otra ejecución activa en ese repo, o a mano; "Preparar copia" por proyecto (nada / enlazar `node_modules` y `.venv` / comando); integrar al *Aceptar*; un conflicto vuelve a revisión con la opción "pide a Pilas que lo resuelva" | L |
+| F2.7 | Revisión completa: Resultados (cambios, archivos nuevos, capturas) y *Otro intento* con otro modelo o con Claude Code, para comparar | M |
+| F2.8 | Herramienta `task_plan` → panel Plan y "paso actual" en Inicio (meta ≤ +150 tokens, medido) | S |
+| F2.9 | Selección múltiple → *Ejecutar en paralelo*; "Mientras no estabas"; costo por tarea y por proyecto; chat virtualizado | M |
+| F2.10 | Escrituras concurrentes que faltan: `.usage.json` de skills atómico; reclamo de retro en la tabla `retros` | S |
+
+Hecho cuando:
+1. 8 ejecuciones a la vez contra GLM-5.4 (`bench/pool/concurrencia.mjs`, ahora con el repartidor) terminan sin un solo 1302 visible.
+2. 4 tareas reales a la vez, 2 de ellas en el mismo repo y cada una en su copia, terminan y se integran.
+3. Con 4 trabajando, Pilas ocupa ≤ 2.3 GB (`bench/pool/mem.ps1`).
+4. Un permiso de una tarea en segundo plano llega a Inicio con notificación y se responde sin abrir la tarea.
+5. Matar un proceso a mano libera sus turnos y la tarea se recupera.
+6. Nunca hay dos ejecuciones usando el escritorio a la vez, ni dos modelos locales pesados. Se prueba con una prueba multiproceso, **no** cargando modelos reales.
+7. Prompt base ≤ 6.1K.
+
+### Fase 3: rutinas
+
+| ID | Tarea | Tamaño |
+|---|---|---|
+| F3.1 | `routines` + `scheduler.rs` (croner, hora local); corren en la misma cola con prioridad baja | M |
+| F3.2 | Editor: frase en español → horario ("cada lunes a las 9", "de lunes a viernes 8:30", "cada 2 horas", "el día 1 de cada mes") con intérprete local y pruebas; selector como respaldo y las próximas 3 fechas | M |
+| F3.3 | Sin supervisión: "solo mirar" (por defecto) o "seguro"; lo que se niega queda como *Permiso pendiente* con "Permitir y repetir" | M |
+| F3.4 | Resultado: aviso con resumen y *Crear tarea*, archivo opcional en la carpeta del proyecto, historial de corridas | S |
+| F3.5 | Corridas perdidas ("una vez al abrir" o "saltar"); arrancar con Windows minimizada en la bandeja; pausar todas desde la bandeja | S |
+| F3.6 | Atajo global para la captura rápida aunque Pilas esté oculta (configurable) | S |
+| F3.7 | *Probar ahora*; pestaña Rutinas en cada proyecto | S |
+
+Hecho cuando:
+1. Una rutina corre con la ventana cerrada.
+2. Si la PC estaba apagada, corre una sola vez al abrir.
+3. Una rutina que intenta escribir sin permiso no escribe y deja el pendiente.
+4. El intérprete de frases pasa sus pruebas.
+
+### Fase 4: ruta y avance
+
+| ID | Tarea | Tamaño |
+|---|---|---|
+| F4.1 | `milestones` + avance (hechas/total) + encabezado del proyecto | M |
+| F4.2 | Vista Ruta (Ahora / Siguiente / Después, confianza, fecha opcional) y tablero con arrastrar | M |
+| F4.3 | "Planifica conmigo": sesión de planeación con la herramienta `plan_propose` (solo ahí: 0 tokens en las demás) → propuesta de hitos y tareas que se aplica con un clic | M |
+| F4.4 | Revisión semanal (rutina sugerida, viernes 17:00) con los episodios de la semana → propuesta de qué subir a Ahora y qué archivar | S |
+| F4.5 | Exportar la ruta a Markdown y búsqueda de texto completo (FTS5) en tareas | S |
+
+Hecho cuando:
+1. De una conversación de lluvia de ideas salen hitos y tareas, y se aplican con un clic.
+2. El avance cambia al cerrar tareas.
+3. La revisión semanal llega el viernes.
+
+**Primer uso real:** al terminar F1, este plan se carga como tareas del proyecto *Pilas*; desde F4, como su Ruta.
+
+## 7. Dependencias nuevas (versión fijada al agregarlas)
+
+| Fase | Rust | npm |
+|---|---|---|
+| F1 | `rusqlite` 0.43 (`bundled`), `tauri` con `tray-icon`, `tauri-plugin-single-instance` 2.5 | `cmdk` 1.1 |
+| F2 | `tauri-plugin-notification` 2.8 | `@tauri-apps/plugin-notification` 2.8, `@tanstack/react-virtual` 3.14 |
+| F3 | `croner` 5.0, `tauri-plugin-autostart` 2.7, `tauri-plugin-global-shortcut` 2.4 | `cronstrue` 3.66 (horarios en español) |
+| F4 | — | `@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0 |
+
+Todas son dependencias del proyecto: nada se instala en el sistema.
+
+## 8. Riesgos
+
+| Riesgo | Mitigación | Fase |
+|---|---|---|
+| z.ai rechaza por concurrencia (medido: ~6 a la vez en GLM-5.4; los reintentos de Pi no alcanzan) | repartidor por modelo, reintentos más largos, repartir entre modelos | F2 (bloquea subir el límite) |
+| Con varios procesos, el escritorio y el modelo local quedan sin protección | pasan al repartidor de Rust antes de permitir más de 1 | F2 (bloquea) |
+| Ventana cerrada = nadie procesa eventos | el estado de las ejecuciones vive en Rust | F1 |
+| RAM: ~710 MB por proceso, más el modelo local | embeddings compartidos, apagar inactivos, 1 modelo local | F2 |
+| Copias sin dependencias | "Preparar copia" por proyecto | F2 |
+| Conflictos al integrar | revisión con conflicto + "pide a Pilas que lo resuelva" | F2 |
+| Retro duplicada entre procesos | la dispara Rust, una a la vez, con reclamo | F2 |
+| Notificaciones de Windows sin clic confiable | probar en F2.5; si falla, la notificación solo avisa y Pilas abre en Inicio | F2 |
+| Perder la planeación | respaldo diario (7 copias) | F1 |
+| 4 chats transmitiendo a la vez vuelven lenta la UI | eventos crudos solo de la tarea abierta, resúmenes limitados, store por ejecución, virtualización | F1–F2 |
+| El prompt crece | contexto en el primer mensaje; herramientas solo donde se usan; medir en cada fase | todas |
+
+## 9. Fuera de alcance (por ahora)
+
+Sincronizar entre PCs, calendarios externos (Google/Outlook), dependencias entre tareas o diagramas de Gantt, varios usuarios y app móvil. El modelo de datos no impide agregarlos después.
+
+## 10. Decisiones menores tomadas (se cambian en Ajustes o aquí)
+
+| Decisión | Por qué |
+|---|---|
+| Proyectos sin carpeta en `~/Pilas/<Nombre>` | visibles en el Explorador y fuera de OneDrive |
+| Apagar procesos inactivos a los 10 min | reanudar cuesta ~2 s y libera ~700 MB |
+| Turnos de GLM-5.4: 5 | medido ~6; deja uno libre para retro y títulos |
+| "Pregunta" vs. "Revisión": si el último mensaje termina con "?" | sin modelo ni tokens; se corrige con un clic |
+| Título de tareas rápidas con GLM-5-turbo | barato y fuera del prompt principal |
+| Sesiones viejas → tareas *Hechas* importadas | no se pierde historial y no ensucia el backlog |
