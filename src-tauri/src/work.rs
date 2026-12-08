@@ -14,6 +14,7 @@ use serde_json::Value;
 use tauri::{ipc::Channel, State};
 
 use crate::{
+    changes,
     db::{Db, InboxItem, NewRun, NewTask, Project, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PromptMode},
@@ -210,7 +211,7 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, permission_mode: input.permission_mode, ..Default::default() };
     let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
-    Ok(RunAndTask { run, task })
+    Ok(RunAndTask { run, task, reverted: None })
 }
 
 /// Modelo y permisos de una ejecución (se aplican ya si su proceso vive; si no, al reanudar).
@@ -247,6 +248,20 @@ pub fn compose_first_message(project: &Project, task: &Task, user: Option<&str>)
     format!("{}\n\n{ask}", lines.join("\n"))
 }
 
+/// Lo que se agrega al primer mensaje de un intento que hace Claude Code (`via = claude_code`):
+/// el modelo de la ejecución solo le pasa el trabajo y revisa su reporte, para que el intento sea de
+/// Claude Code y se pueda comparar con los demás.
+pub const CLAUDE_CODE_NOTE: &str = "Este intento lo hace Claude Code: pásale la tarea completa con la herramienta claude_code \
+(mode edit), con todo el contexto de arriba y cómo verificarla. Tú no edites archivos. Cuando termine, revisa su reporte \
+y resume qué hizo, cómo lo verificó y qué falta.";
+
+fn with_via(message: String, via: Option<&str>) -> String {
+    match via {
+        Some("claude_code") => format!("{message}\n\n{CLAUDE_CODE_NOTE}"),
+        _ => message,
+    }
+}
+
 /// Modo de permisos global (`~/.pilas/agent/permissions.json`, el que guarda el guardián).
 #[tauri::command]
 pub async fn permissions_global() -> Result<Option<String>, String> {
@@ -277,7 +292,7 @@ pub async fn runs_open(db: DbState<'_>) -> Result<Vec<RunAndTask>, String> {
     let mut out = Vec::with_capacity(runs.len());
     for run in runs {
         if let Some(task) = db.task_get(&run.task_id)? {
-            out.push(RunAndTask { run, task });
+            out.push(RunAndTask { run, task, reverted: None });
         }
     }
     Ok(out)
@@ -324,11 +339,12 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
         model: input.model,
         permission_mode: input.permission_mode,
         session_file,
+        from_scratch: pool.task_is_clean(&task.id),
         ..Default::default()
     };
     let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
-    Ok(RunAndTask { run, task })
+    Ok(RunAndTask { run, task, reverted: None })
 }
 
 /// Abre la carpeta del proyecto en el Explorador.
@@ -375,27 +391,72 @@ pub async fn run_detach(pool: PoolState<'_>, run_id: String) -> Result<(), Strin
 pub struct RunAndTask {
     pub run: Run,
     pub task: Task,
+    /// Si se deshicieron cambios en archivos (Descartar deshaciendo).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverted: Option<changes::RevertReport>,
 }
 
 /// Revisión → aceptar (tarea hecha).
 #[tauri::command]
 pub async fn run_accept(pool: PoolState<'_>, run_id: String) -> Result<RunAndTask, String> {
-    pool.close(&run_id, true).map(|(run, task)| RunAndTask { run, task })
+    pool.close(&run_id, true).map(|(run, task)| RunAndTask { run, task, reverted: None })
 }
 
-/// Revisión → descartar (tarea a siguiente).
+/// Revisión → descartar (tarea a siguiente). Con `undo`, antes deshace los cambios en archivos de
+/// todos los intentos de la tarea (F2.7); lo que no se pudo deshacer se informa.
 #[tauri::command]
-pub async fn run_discard(pool: PoolState<'_>, run_id: String) -> Result<RunAndTask, String> {
-    pool.close(&run_id, false).map(|(run, task)| RunAndTask { run, task })
+pub async fn run_discard(db: DbState<'_>, pool: PoolState<'_>, run_id: String, undo: Option<bool>) -> Result<RunAndTask, String> {
+    let reverted = if undo.unwrap_or(false) {
+        let run = db.run_get(&run_id)?.ok_or("la ejecución no existe")?;
+        Some(pool.revert_task(&run.task_id).await?)
+    } else {
+        None
+    };
+    pool.close(&run_id, false).map(|(run, task)| RunAndTask { run, task, reverted })
 }
 
-/// Otro intento desde cero (otro modelo, por ejemplo): conversación nueva con el contexto de la tarea.
+#[derive(Serialize)]
+pub struct NewAttempt {
+    pub run: Run,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverted: Option<changes::RevertReport>,
+}
+
+/// Otro intento (otro modelo, o Claude Code con `run.via`): conversación nueva con el contexto de la
+/// tarea. Con `undo_previous` empieza desde cero: antes deshace los cambios de los intentos anteriores.
 #[tauri::command]
-pub async fn run_new_attempt(db: DbState<'_>, pool: PoolState<'_>, run: NewRun, message: Option<String>) -> Result<Run, String> {
+pub async fn run_new_attempt(
+    db: DbState<'_>,
+    pool: PoolState<'_>,
+    mut run: NewRun,
+    message: Option<String>,
+    undo_previous: Option<bool>,
+) -> Result<NewAttempt, String> {
     let task = db.task_get(&run.task_id)?.ok_or("la tarea no existe")?;
     let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
-    let message = compose_first_message(&project, &task, message.as_deref());
-    pool.new_attempt(run, &message)
+    let message = with_via(compose_first_message(&project, &task, message.as_deref()), run.via.as_deref());
+    let reverted = if undo_previous.unwrap_or(false) { Some(pool.revert_task(&task.id).await?) } else { None };
+    run.from_scratch = pool.task_is_clean(&task.id);
+    let run = pool.new_attempt(run, &message)?;
+    Ok(NewAttempt { run, reverted })
+}
+
+/// Lo que cambió una ejecución en un archivo, por tramos, y si sus cambios siguen ahí (Resultados).
+#[tauri::command]
+pub async fn run_file_review(db: DbState<'_>, pool: PoolState<'_>, run_id: String, key: String) -> Result<changes::FileReview, String> {
+    db.file_review(pool.changes_dir(), &run_id, &key)
+}
+
+/// Deshace (o vuelve a aplicar, con `redo`) los cambios de un intento en sus archivos (o en `keys`).
+#[tauri::command]
+pub async fn run_revert(pool: PoolState<'_>, run_id: String, keys: Option<Vec<String>>, redo: Option<bool>) -> Result<changes::RevertReport, String> {
+    pool.revert_changes(&run_id, keys.as_deref(), redo.unwrap_or(false)).await
+}
+
+/// Quedarme con este intento: la carpeta queda con sus cambios (deshace los de los demás).
+#[tauri::command]
+pub async fn run_keep_attempt(pool: PoolState<'_>, run_id: String) -> Result<changes::RevertReport, String> {
+    pool.keep_attempt(&run_id).await
 }
 
 #[tauri::command]
@@ -430,10 +491,12 @@ pub async fn settings_set(db: DbState<'_>, key: String, value: String) -> Result
     db.setting_set(&key, &value)
 }
 
-/// Archivos que cambió una ejecución y quién más los tocó (Tarea › Cambios; changes.rs).
+/// Archivos que cambió una ejecución, quién más los tocó y si sus cambios siguen ahí (changes.rs).
 #[tauri::command]
-pub async fn run_changes(db: DbState<'_>, run_id: String) -> Result<Vec<crate::changes::FileChanges>, String> {
-    db.changes_for_run(&run_id)
+pub async fn run_changes(db: DbState<'_>, pool: PoolState<'_>, run_id: String) -> Result<Vec<changes::FileChanges>, String> {
+    let mut files = db.changes_for_run(&run_id)?;
+    db.review_states(pool.changes_dir(), &run_id, &mut files);
+    Ok(files)
 }
 
 /// Ajuste (pilas.db): cuántas ejecuciones trabajan a la vez (admission.rs).

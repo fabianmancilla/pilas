@@ -160,9 +160,9 @@ CREATE TABLE milestones (
 | backlog ⇄ next; cualquiera → archived | tú | mover o archivar |
 | backlog/next → doing | sistema | al ejecutarla |
 | doing → review | sistema | la ejecución terminó su turno sin error |
-| review → done | tú | *Aceptar* (en F2 además integra la copia) |
+| review → done | tú | *Aceptar* (los cambios ya están en la carpeta: no hay nada que integrar) |
 | review → doing | tú | *Pedir cambios* (misma conversación) u *Otro intento* (ejecución nueva) |
-| review → next | tú | *Descartar* (en F2 además borra la copia) |
+| review → next | tú | *Descartar* (F2.7: pregunta si deshacer los cambios en archivos de los intentos o conservarlos) |
 | backlog/next → done | tú | tareas sin agente ("Llamar al hotel"): palomita |
 
 ### Ejecución: la informa el sistema
@@ -309,7 +309,7 @@ Hecho cuando (verificado el 8 dic):
 | F2.4 | Retro al terminar cada ejecución, una a la vez y disparada por Rust (sin duplicados); el episodio entra al Historial del proyecto | S |
 | F2.5 | Bandeja unificada: permisos y preguntas de todos los procesos, con su tarea y respuesta ahí mismo; notificación de Windows solo para pregunta, permiso y falla | M |
 | F2.6 ✅ | Cola de cambios por archivo, **sin copias aisladas** (decisión del 8 dic: casi nunca se cambian los mismos archivos a la vez, pero por si acaso): varias tareas del mismo repositorio trabajan a la vez; `edit`/`write` toman el turno de su archivo solo mientras escriben; nadie pisa una versión que no vio (si la cambió otra tarea, primero la lee y conserva sus cambios); git no descarta cambios sin aceptar de otra tarea; diario + copias de cada cambio; la tarea muestra sus archivos y quién más los tocó | M |
-| F2.7 | Revisión completa: Resultados (diff por archivo desde el diario de cambios y sus copias, archivos nuevos, capturas) y *Otro intento* con otro modelo o con Claude Code (sin copias aisladas: deshacer antes los cambios del intento anterior con el diario, o seguir encima) | M |
+| F2.7 ✅ | Revisión completa: Resultados (diff por archivo desde el diario de cambios y sus copias, archivos nuevos, capturas) y *Otro intento* con otro modelo o con Claude Code (sin copias aisladas: deshacer antes los cambios del intento anterior con el diario, o seguir encima) | M |
 | F2.8 | Herramienta `task_plan` → panel Plan y "paso actual" en Inicio (meta ≤ +150 tokens, medido) | S |
 | F2.9 | Selección múltiple → *Ejecutar en paralelo*; "Mientras no estabas"; costo por tarea y por proyecto; chat virtualizado | M |
 | F2.10 | Escrituras concurrentes que faltan: `.usage.json` de skills atómico; reclamo de retro en la tabla `retros` | S |
@@ -323,6 +323,7 @@ Puntos de control (cada uno deja la app funcionando y con commit):
 - **F** (F2.3–F2.5, F2.10): embeddings compartidos, retro disparada por Rust, bandeja unificada con notificaciones, escrituras concurrentes. Criterios 3 y 4.
 - **G** (F2.6–F2.7): cola de cambios por archivo; revisión completa. Criterio 2.
   - F2.6 ✅ 8 dic: `broker.rs` (`Resource::File`), `changes.rs` (diario, migración 3), `engine/guard/files.ts` (edit/write con `operations` propias), `policy.ts` (`discardTargets`, `git stash`), Tarea › archivos cambiados. La regla «una por repositorio» de F2.2 se quitó. Arreglos que salieron al probar varios procesos de verdad: la memoria (`memory.db`) respondía «database is locked» al arrancar varios Pi a la vez y Pi moría (código 1); un Pi que moría al arrancar dejaba la tarea fallida sin reintento (y la recuperación mandaba el mensaje de «te interrumpieron» en vez del original); el error no decía el código ni el stderr; `settings.json` se reescribía sin candado ni de forma atómica.
+  - F2.7 ✅ 8 dic: `review.rs` (diferencias con `similar`; aplicar/deshacer como `patch` con fuzz ≤ 2 que nunca deja un bloque sin una línea propia del cambio, o sin un vecino de cada lado si solo agrega o quita, y sin contexto solo justo donde estaba), `changes.rs` (tramos por intento: si otro cambió el archivo entre dos cambios suyos, son dos tramos; estado de hoy: aplicado / deshecho / en parte / cambió después / sin copia; `revert_file` escribe, guarda copias y anota `undo`/`redo` en el diario sin contarlo como trabajo del intento), `pool.rs` (`revert_changes` espera el turno del archivo; `revert_task`, `keep_attempt`, `task_is_clean`), migración 4 (`runs.via`, `runs.from_scratch`), comandos `run_file_review`, `run_revert`, `run_keep_attempt`, `run_discard {undo}`, `run_new_attempt {undoPrevious, run.via}`. UI: pestañas Conversación · Resultados (abre en Resultados si la tarea está en revisión y cambió archivos), diálogos de Otro intento y Descartar. Claude Code: hooks PreToolUse/PostToolUse por `--settings` → `engine/guard/claude-hook.mjs` → servidor local de `claude-code.ts` (127.0.0.1 con token) que toma el turno del archivo y anota el cambio; probado con el Claude Code de verdad (2.1.333: llegan `tool_input.file_path` absoluto y `tool_use_id`).
 - **H** (F2.8–F2.9): plan y paso actual, ejecutar en paralelo, costos, chat virtualizado. Criterio 7.
 
 Hecho cuando:
@@ -374,7 +375,7 @@ Hecho cuando:
 | Fase | Rust | npm |
 |---|---|---|
 | F1 | `rusqlite` 0.43 (`bundled`), `tauri` con `tray-icon`, `tauri-plugin-single-instance` 2.5 | `cmdk` 1.1 |
-| F2 | `tauri-plugin-notification` 2.8 | `@tauri-apps/plugin-notification` 2.8, `@tanstack/react-virtual` 3.14 |
+| F2 | `tauri-plugin-notification` 2.8; `similar` 2.7, `flate2` 1.1, `sha2` 0.11 (F2.7: diferencias y copias `.gz` del diario; flate2 y sha2 ya venían con Tauri) | `@tauri-apps/plugin-notification` 2.8, `@tanstack/react-virtual` 3.14 |
 | F3 | `croner` 5.0, `tauri-plugin-autostart` 2.7, `tauri-plugin-global-shortcut` 2.4 | `cronstrue` 3.66 (horarios en español) |
 | F4 | — | `@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0 |
 

@@ -102,7 +102,7 @@ const shown = (abs: string, cwd: string) => {
 };
 
 /** Copia comprimida por hash; si ya estaba, solo se marca como usada (la limpieza borra lo de 30 días). */
-async function saveCopy(dir: string | undefined, hash: string, data: Buffer) {
+export async function saveCopy(dir: string | undefined, hash: string, data: Buffer) {
   if (!dir || data.length > MAX_COPY) return;
   const file = join(dir, hash.slice(0, 2), `${hash}.gz`);
   try {

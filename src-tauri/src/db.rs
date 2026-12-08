@@ -132,6 +132,13 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX changes_by_run ON changes(run_id, path_key);
     CREATE INDEX changes_by_path ON changes(path_key, at);
     "#,
+    // 4 — F2.7: quién hizo el intento (`via`: NULL = el modelo; `claude_code`) y si empezó desde cero
+    //     (sin cambios de intentos anteriores en la carpeta): «quedarme con este intento» sabe así
+    //     sobre qué intentos se construyó.
+    r#"
+    ALTER TABLE runs ADD COLUMN via TEXT;
+    ALTER TABLE runs ADD COLUMN from_scratch INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -319,11 +326,15 @@ pub struct Run {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
+    /// Quién hace el trabajo: `None` = el modelo; `claude_code` = el modelo se lo pasa a Claude Code.
+    pub via: Option<String>,
+    /// Empezó sin cambios de intentos anteriores en la carpeta (el primero, o «Otro intento» desde cero).
+    pub from_scratch: bool,
 }
 
 const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
                         activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
-                        created_at, started_at, ended_at";
+                        created_at, started_at, ended_at, via, from_scratch";
 
 fn run_row(r: &Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -350,6 +361,8 @@ fn run_row(r: &Row) -> rusqlite::Result<Run> {
         created_at: r.get(20)?,
         started_at: r.get(21)?,
         ended_at: r.get(22)?,
+        via: r.get(23)?,
+        from_scratch: r.get::<_, i64>(24)? != 0,
     })
 }
 
@@ -367,7 +380,15 @@ pub struct NewRun {
     pub session_file: Option<String>,
     /// `user` (por defecto) | `routine`.
     pub origin: Option<String>,
+    /// `claude_code`: el modelo le pasa el trabajo a Claude Code (F2.7).
+    pub via: Option<String>,
+    /// Lo decide Rust al crearla (no la ventana): no hay cambios de intentos anteriores aplicados.
+    #[serde(skip)]
+    pub from_scratch: bool,
 }
+
+/// Quién puede hacer el trabajo de una ejecución además del modelo.
+pub const VIAS: [&str; 1] = ["claude_code"];
 
 /// Campos que el pool actualiza mientras la ejecución avanza (`None` = no tocar).
 #[derive(Clone, Debug, Default)]
@@ -870,6 +891,10 @@ impl Db {
         if !["user", "routine"].contains(&origin.as_str()) {
             return Err(format!("origen desconocido: {origin}"));
         }
+        let via = input.via.clone().filter(|v| !v.is_empty());
+        if let Some(v) = via.as_deref().filter(|v| !VIAS.contains(v)) {
+            return Err(format!("no sé hacer un intento con «{v}»"));
+        }
         let attempt: i64 = tx
             .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM runs WHERE task_id = ?1", [&task.id], |r| r.get(0))
             .map_err(err)?;
@@ -897,6 +922,8 @@ impl Db {
             created_at: now_ms(),
             started_at: None,
             ended_at: None,
+            via,
+            from_scratch: input.from_scratch || attempt == 1,
         };
         insert_run(&tx, &run)?;
         let task = apply_task_event(&tx, &task.id, TaskEvent::RunStarted, None)?;
@@ -1247,12 +1274,12 @@ fn insert_run(conn: &Connection, r: &Run) -> R<()> {
     conn.execute(
         &format!(
             "INSERT INTO runs ({RUN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-             ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
         ),
         params![
             r.id, r.task_id, r.attempt, r.state, r.model, r.permission_mode, r.session_file, r.cwd, r.worktree,
             r.base_branch, r.activity, r.plan_json, r.tokens_in, r.tokens_out, r.cost, r.summary, r.error, r.origin,
-            r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at
+            r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at, r.via, r.from_scratch as i64
         ],
     )
     .map_err(err)?;

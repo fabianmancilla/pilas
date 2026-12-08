@@ -15,12 +15,15 @@ Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecu
    admission.rs            quién sale de la cola: 4 a la vez, límite del proyecto, una con modelo local
    broker.rs               turnos entre procesos: cupo por modelo, un modelo local, un escritorio,
                            una escritura a la vez por archivo
-   changes.rs              cola de cambios por archivo: diario, quién más tocó un archivo, copias
+   changes.rs              cola de cambios por archivo: diario, quién más tocó un archivo, copias;
+                           revisión: tramos por intento, estado hoy, deshacer y volver a aplicar
+   review.rs               diferencias por líneas y aplicar/deshacer un cambio sobre la versión de hoy
    tray.rs                 bandeja de Windows: cerrar = ocultar, Abrir / Salir, una sola instancia
    titles.rs · helpers.rs  títulos con el modelo barato vía engine/helpers/*.ts (fuera del agente)
    ▲ JSONL (proc.rs: Job Object por proceso, sin huérfanos)
 node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e engine/extensions/*.ts
    ├─ extensions/claude-code.ts → herramienta `claude_code` → claude -p --output-format stream-json
+   │                          (con hooks de Claude Code → guard/claude-hook.mjs: turno por archivo y diario)
    └─ modelos: ~/.pilas/agent/models.json (LM Studio, Ollama) + proveedores remotos de Pi
 ```
 
@@ -31,6 +34,7 @@ node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e eng
 | `engine/scripts/smoke-rpc.mjs` | Prueba del protocolo RPC sin la interfaz. |
 | `src-tauri/src/admission.rs` | Quién pasa de la cola a trabajar (decisión pura con pruebas de tabla): hasta 4 a la vez (Ajustes, 1 a 8; cada proceso pesa ~0.7 GB), el límite *a la vez* del proyecto (automático = sin límite propio), una sola con modelo local, tus tareas antes que las rutinas; lo bloqueado no tapa a lo demás. La que espera dice por qué («en cola: este proyecto trabaja de una en una»). |
 | `src-tauri/src/changes.rs`, `engine/guard/files.ts` | Cola de cambios por archivo (sin copias aisladas): varias tareas trabajan en el mismo repositorio. `edit` y `write` son las mismas herramientas de Pi (0 tokens) con `operations` propias: toman el turno `file:<ruta>` solo mientras leen y escriben (nada se empalma); si el último cambio del archivo es de otra tarea y esta no vio esa versión, la hacen leerla primero y conservar esos cambios; `write` no sobrescribe lo que cambió fuera desde que se leyó. Cada cambio va al diario (`changes`: hashes de antes y después, líneas) con copias en `~/.pilas/cambios/` (30 días). git no descarta cambios sin aceptar de otra tarea (`policy.ts › discardTargets`). Tarea › «N archivos cambiados» dice quién más tocó cada uno. |
+| `src-tauri/src/review.rs`, `src/views/Results.tsx` | Revisión (F2.7). Tarea › **Resultados**: el resumen del intento, cada archivo con sus diferencias (del diario y sus copias: se ven aunque ya no estén en la carpeta), documentos nuevos y capturas. Cada intento se deshace o se vuelve a aplicar (todo o por archivo) **sobre la versión de hoy** del archivo: como `patch` (contexto exacto, «fuzz» hasta 2 sin quedarse nunca sin una línea propia del cambio), así no se lleva lo que otra tarea o tú cambiaron después en otra parte; si cambiaron esa misma parte, no toca nada y dice por qué. *Otro intento* (un modelo o Claude Code; desde cero deshaciendo lo anterior, o encima), *Quedarme con este intento* (la carpeta queda con sus cambios; sabe sobre qué intentos se construyó por `runs.from_scratch`) y *Descartar* (deshaciendo o conservando). Claude Code entra a la misma cola con sus hooks PreToolUse/PostToolUse (`engine/guard/claude-hook.mjs`). |
 | `src-tauri/src/broker.rs`, `engine/lib/turns.ts` | Repartidor de turnos entre procesos y subagentes: el guardián pide turno antes de cada llamada al modelo y antes de la primera acción de escritorio del turno (diálogo RPC `pilas:turno` que Rust contesta «ok»; se suelta con un widget). Cupo por modelo remoto (z.ai: 5, ajustable en Ajustes), un modelo local y un dueño del escritorio para todos; si un proceso muere, suelta todo. Solo actúa con `PILAS_TURNS=1` (lo pone el pool): smoke y Pi a mano no esperan. |
 | `src-tauri/src/pool.rs` | Procesos Pi por ejecución: cola con admisión (`admission.rs`) y turnos (`broker.rs`), arranque bajo demanda, apagado a los 10 min sin uso, reanudación (`--session`), recuperación tras caída (máx. 3 en 2 min), diálogos → avisos. Eventos a la UI por un solo canal (`AppEvent`). |
 | `src-tauri/src/proc.rs`, `runs.rs` | Un proceso `pi --mode rpc` (JSONL solo por LF, respuestas por `id`, Job Object); intérprete puro de eventos de Pi → estado, actividad ("editando policy.ts"), costo y diálogos. |
@@ -114,7 +118,7 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
 
-Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ignored <nombre> --nocapture`): `turnos_con_pi_real` (~45 s, ~$0.025: fila de turnos, matar un proceso con el turno tomado, dos tareas en el mismo repositorio), `ocho_a_la_vez_sin_1302` (~15 s, ~$0.05: 8 a la vez con glm-5.4), `un_modelo_local_a_la_vez`, `un_escritorio_a_la_vez`, `un_archivo_varias_tareas` (3 tareas cambian el mismo archivo), `subagente_en_la_cola_de_cambios` (también dentro de un subagente) y `arranque_que_falla` (Pi que muere al arrancar se reintenta con el mismo mensaje) — gratis: modelo falso con guion en 127.0.0.1 y extensiones de prueba en `engine/scripts/fixtures/`; no cargan modelos ni tocan el escritorio.
+Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ignored <nombre> --nocapture`): `turnos_con_pi_real` (~45 s, ~$0.025: fila de turnos, matar un proceso con el turno tomado, dos tareas en el mismo repositorio), `ocho_a_la_vez_sin_1302` (~15 s, ~$0.05: 8 a la vez con glm-5.4), `un_modelo_local_a_la_vez`, `un_escritorio_a_la_vez`, `un_archivo_varias_tareas` (3 tareas cambian el mismo archivo), `subagente_en_la_cola_de_cambios` (también dentro de un subagente), `arranque_que_falla` (Pi que muere al arrancar se reintenta con el mismo mensaje), `intentos_deshacer_y_quedarse` (otro intento desde cero, quedarse con uno y con otro, descartar deshaciendo) y `claude_code_en_el_diario` (Claude Code falso, `engine/scripts/fixtures/fake-claude.mjs`, que corre los hooks como el de verdad) — gratis: modelo falso con guion en 127.0.0.1 y extensiones de prueba en `engine/scripts/fixtures/`; no cargan modelos ni tocan el escritorio.
 
 ## Skills propios (Pilas aprende procedimientos)
 
@@ -169,7 +173,7 @@ Pendiente:
     - [ ] Punto F: embeddings compartidos, retro disparada por Rust, bandeja de avisos con notificaciones, escrituras concurrentes.
     - [ ] Punto G: cola de cambios por archivo (sin copias aisladas) y revisión completa.
       - [x] F2.6: varias tareas en el mismo repositorio; una escritura a la vez por archivo, nadie pisa versiones que no vio, git no descarta cambios de otra tarea, diario y copias de cada cambio, Tarea › archivos cambiados. Al probarlo con procesos reales se arreglaron: «database is locked» en la memoria al arrancar varios Pi a la vez, reintento del arranque con el mensaje original, error con código y stderr, `settings.json` escrito con candado y de forma atómica.
-      - [ ] F2.7: Resultados (diff por archivo desde el diario) y Otro intento.
+      - [x] F2.7: Tarea › Resultados (resumen, diferencias por archivo, documentos nuevos, capturas); deshacer o volver a aplicar cada intento (todo o por archivo) sin llevarse lo que otros cambiaron después; *Otro intento* con un modelo o con Claude Code, desde cero o encima; *Quedarme con este intento*; *Descartar* deshaciendo o conservando. Claude Code entra a la cola de cambios con sus hooks.
     - [ ] Punto H: plan y paso actual, ejecutar en paralelo, costos, chat virtualizado.
   - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).
   - [ ] F4: ruta y avance (hitos Ahora/Siguiente/Después, "planifica conmigo", revisión semanal).
