@@ -42,6 +42,12 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 7. El chat re-renderiza todo en cada token: sesiones largas se volverán lentas (memo + virtualización).
 8. Sin vigilante: si el proveedor se cuelga, "trabajando" no termina solo (existe *Detener*).
 
+### Antes de permitir más de una ejecución a la vez (plan F2, `docs/PLAN-PROYECTOS.md`)
+- `LocalModels` (un modelo local) y el dueño del escritorio son candados **por proceso** (globalThis): con varios procesos Pi no protegen nada. → repartidor de turnos en Rust (F2.1).
+- z.ai acepta ~6 peticiones simultáneas en GLM-5.4; la 7.ª y la 8.ª fallaron con 429/1302 aun tras los reintentos de Pi (medido con `bench/pool/concurrencia.mjs`). → turnos por modelo (F2.1).
+- La puesta al día de la retro corre en cada proceso al iniciar sesión: dos procesos del mismo proyecto revisarían las mismas sesiones. → la dispara Rust, una a la vez (F2.4).
+- `.usage.json` de skills se escribe sin bloqueo entre procesos. → escritura atómica (F2.10).
+
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
 

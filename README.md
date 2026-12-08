@@ -24,6 +24,8 @@ node engine/…/pi --mode rpc --agent-dir ~/.pilas/agent -e engine/extensions/*.
 | `src-tauri/src/pi.rs` | Puente Rust ↔ Pi. |
 | `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS del puente + reducer de eventos de Pi. |
 | `~/.pilas/agent/` | Config de Pi **solo para Pilas**: `models.json`, `auth.json`, `settings.json` y sesiones. |
+| `docs/` | `AUDITORIA.md` (huecos y riesgos), `UX-PROYECTOS.md` (propuesta de UX), `PLAN-PROYECTOS.md` (plan por fases). |
+| `bench/pool/` | Mediciones del pool de procesos Pi: arranque, RAM, concurrencia del proveedor y sesiones con ID fijo. |
 
 Documentación de Pi (protocolo RPC, eventos, extensiones): `engine/node_modules/@earendil-works/pi-coding-agent/docs/`.
 
@@ -127,7 +129,12 @@ Pendiente:
 - [x] Episodios automáticos: la retrospectiva guarda uno por sesión.
 - [x] `claude_code` recibe hasta 3 lecciones relevantes dentro de la tarea delegada (puntaje ≥ 0.35).
 - [x] Ciclo de auto-mejora (`engine/extensions/retro.ts`). Detalles abajo.
-- [ ] Uso de computadora vía cua-driver (MCP).
+- [x] Uso de computadora vía cua-driver (MCP). Ver "Control del escritorio".
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.
+- [ ] Proyectos, tareas en paralelo, rutinas y ruta. Plan por fases con IDs de tarea y criterios de "hecho" en `docs/PLAN-PROYECTOS.md`; pantallas y flujos en `docs/UX-PROYECTOS.md`.
+  - [ ] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows).
+  - [ ] F2: varias a la vez (repartidor de turnos por modelo, embeddings compartidos, bandeja de avisos, copias aisladas).
+  - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).
+  - [ ] F4: ruta y avance (hitos Ahora/Siguiente/Después, "planifica conmigo", revisión semanal).
