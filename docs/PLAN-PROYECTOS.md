@@ -241,8 +241,8 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 
 | ID | Tarea | Tamaño | Depende |
 |---|---|---|---|
-| F1.1 | `db.rs`: pilas.db, migraciones, respaldo diario, proyecto General | M | — |
-| F1.2 | `model.rs`: transiciones de Tarea y Ejecución (una función cada una) + pruebas de tabla | S | F1.1 |
+| F1.1 ✅ | `db.rs`: pilas.db, migraciones, respaldo diario, proyecto General | M | — |
+| F1.2 ✅ | `model.rs`: transiciones de Tarea y Ejecución (una función cada una) + pruebas de tabla | S | F1.1 |
 | F1.3 | `pool.rs` (sale de `pi.rs`): proceso por ejecución con `--session-dir`/`--session-id`/`--name`, variables `PILAS_*`, Job Object por proceso, cola (límite 1), apagado por inactividad, recuperación tras caída | L | F1.1 |
 | F1.4 | `runs.rs`: eventos → estado, actividad ("editando policy.ts", "corriendo npm test"), costo (`get_session_stats` al terminar el turno), diálogos → avisos | M | F1.3 |
 | F1.5 | `sessions.rs`: leer sin proceso + importar las sesiones existentes (proyecto por carpeta, como tareas *Hechas*; las de subagentes no) | M | F1.1 |
@@ -257,7 +257,7 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 | F1.14 | Verificación + README + skill + commit | S | todo |
 
 Puntos de control:
-- **A** (F1.1–F1.2): `cargo test` en verde.
+- **A** (F1.1–F1.2): `cargo test` en verde. ✅ 8 dic: 21 pruebas (`cargo test --lib` en `src-tauri`); comandos `projects_*`/`tasks_*`/`task_move` registrados; cliente TS en `src/work/api.ts`.
 - **B** (F1.3–F1.5): el chat de hoy funciona encima del pool como "una tarea en General"; smoke y recuperación tras caída.
 - **C** (F1.6–F1.10): navegación completa en la app.
 - **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación.
