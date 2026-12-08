@@ -94,6 +94,25 @@ child.stdout.on("data", (chunk) => {
     if (msg.type === "extension_ui_request" && msg.method === "notify") {
       console.error(`[notify:${msg.notifyType ?? "info"}] ${msg.message}`);
     }
+    if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:permissions" && msg.widgetLines?.[0]) {
+      const line = msg.widgetLines[0];
+      if (line !== globalThis.__lastPerm) console.error(`[permisos] ${line}`);
+      globalThis.__lastPerm = line;
+    }
+    // Diálogos: SMOKE_APPROVE = once | session | deny (por defecto deny). Siempre se responden.
+    if (msg.type === "extension_ui_request" && ["select", "confirm", "input", "editor"].includes(msg.method)) {
+      const mode = process.env.SMOKE_APPROVE ?? "deny";
+      console.error(`[diálogo:${msg.method}] ${String(msg.title ?? "").replace(/\n/g, " ⏎ ")} ${msg.options ? JSON.stringify(msg.options) : ""} → ${mode}`);
+      const reply =
+        msg.method === "confirm"
+          ? { confirmed: mode !== "deny" }
+          : msg.method === "select"
+            ? mode === "deny"
+              ? { value: msg.options?.at(-1) }
+              : { value: msg.options?.[mode === "session" ? 1 : 0] }
+            : { cancelled: true };
+      child.stdin.write(JSON.stringify({ type: "extension_ui_response", id: msg.id, ...reply }) + "\n");
+    }
   }
 });
 
