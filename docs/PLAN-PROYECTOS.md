@@ -225,11 +225,13 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 
 ### Canal de turnos [F2]
 
-Las extensiones ya hablan con la UI por `extension_ui_request`. Para pedir un turno, el guardián abre un diálogo especial (`pilas:turno {recurso, lease}`) que **Rust responde cuando hay lugar**; nunca llega a la pantalla. El turno se suelta con un widget `pilas:turno`, y si el proceso muere, Rust libera todos sus turnos.
+Las extensiones ya hablan con la UI por `extension_ui_request`. Para pedir un turno, el guardián abre un diálogo especial (`input` titulado `pilas:turno` con `{lease, resource, who}`) que **Rust responde con `ok` cuando hay lugar**; nunca llega a la pantalla. El turno se suelta con el widget `pilas:turno` (`{release, why}`), y si el proceso muere, Rust libera todos sus turnos.
 
-- Se pide en el hook `context`, antes de cada llamada al modelo, y se suelta en `message_end`. Es el patrón que hoy usa el candado del modelo local.
+- Se pide en el hook `context`, antes de cada llamada al modelo, y se suelta en `message_end` del asistente (también cubre error y abortado), `agent_end` o `session_shutdown`.
 - Los subagentes lo piden a través de la sesión principal, como ya hacen con los permisos.
-- Plan B si la prueba F2.0 falla: tubería con nombre (named pipe) entre Rust y cada proceso.
+- Al diálogo se le pasa `ctx.signal`: abortar corta la espera. Pi no avisa al cliente de un diálogo cancelado, así que el guardián manda «abandonado» para que Rust lo saque de la fila. Con el signal ya abortado no se pide nada.
+- Solo se pide si el pool lo indica (`PILAS_TURNS=1`). Sin él (smoke, bench), el guardián no espera a nadie.
+- ✅ Validado en F2.0 (`bench/turnos/`): 0.3–1.3 ms por llamada; subagentes en paralelo sin bloqueos mutuos; abortar, error 429 con reintentos y concesión tardía sin turnos colgados. El plan B (tubería con nombre) no hace falta.
 
 ## 6. Fases
 
@@ -300,7 +302,7 @@ Hecho cuando (verificado el 8 dic):
 
 | ID | Tarea | Tamaño |
 |---|---|---|
-| F2.0 | Prueba técnica del canal de turnos (sesión principal y subagente) y su latencia | S |
+| F2.0 ✅ | Prueba técnica del canal de turnos (sesión principal y subagente) y su latencia | S |
 | F2.1 | `broker.rs` + guardián: turnos por modelo (GLM-5.4: 5 de inicio, ajustable), 1 modelo local para todos los procesos, 1 dueño del escritorio; liberación si el proceso muere; "esperando turno de GLM-5.4 (2 en fila)"; reintentos de Pi más largos para el 1302 | L |
 | F2.2 | Pool a 4 trabajando, cola con prioridad (tú antes que las rutinas), límite opcional por proyecto | S |
 | F2.3 | Servicio de embeddings compartido (Node en 127.0.0.1 con token; lo arranca y lo mata Rust); `embedder.ts` como cliente, con respaldo local | M |
@@ -311,6 +313,13 @@ Hecho cuando (verificado el 8 dic):
 | F2.8 | Herramienta `task_plan` → panel Plan y "paso actual" en Inicio (meta ≤ +150 tokens, medido) | S |
 | F2.9 | Selección múltiple → *Ejecutar en paralelo*; "Mientras no estabas"; costo por tarea y por proyecto; chat virtualizado | M |
 | F2.10 | Escrituras concurrentes que faltan: `.usage.json` de skills atómico; reclamo de retro en la tabla `retros` | S |
+
+Puntos de control (cada uno deja la app funcionando y con commit):
+- **E** (F2.0–F2.2): turnos y pool a 4. Criterios 1, 5 y 6.
+  - F2.0 ✅ 8 dic: el canal de turnos funciona sobre los diálogos RPC (ver `bench/turnos/README.md`).
+- **F** (F2.3–F2.5, F2.10): embeddings compartidos, retro disparada por Rust, bandeja unificada con notificaciones, escrituras concurrentes. Criterios 3 y 4.
+- **G** (F2.6–F2.7): copias aisladas e integración; revisión completa. Criterio 2.
+- **H** (F2.8–F2.9): plan y paso actual, ejecutar en paralelo, costos, chat virtualizado. Criterio 7.
 
 Hecho cuando:
 1. 8 ejecuciones a la vez contra GLM-5.4 (`bench/pool/concurrencia.mjs`, ahora con el repartidor) terminan sin un solo 1302 visible.
