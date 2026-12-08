@@ -17,7 +17,9 @@ const exts = readdirSync(join(engine, "extensions"))
 const [modelArg, promptArg] = process.argv.slice(2);
 // SMOKE_PERSIST=1 guarda la sesión en disco (para probar la retrospectiva de sesiones anteriores).
 const sessionArgs = process.env.SMOKE_PERSIST ? [] : ["--no-session"];
-const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, "--agent-dir", agentDir, ...exts], {
+// SMOKE_ARGS="--no-skills" (u otros): argumentos extra para Pi, p. ej. medir el prompt sin la lista de skills.
+const extraArgs = (process.env.SMOKE_ARGS ?? "").split(" ").filter(Boolean);
+const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...extraArgs, "--agent-dir", agentDir, ...exts], {
   stdio: ["pipe", "pipe", "pipe"],
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });

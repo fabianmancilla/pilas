@@ -1,21 +1,24 @@
 import type { SkillsSnapshot } from "./bridge";
 import { imageOf, textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
+import type { RunState } from "../work/api";
 
 /**
- * Ciclo de vida del proceso Pi (máquina de estados explícita).
+ * Estado de la vista de chat de la tarea abierta.
  *
- *   stopped ──start──▶ starting ──started──▶ idle ⇄ working
- *      ▲                  │                    │
- *      │ (fallo/parar)    ▼                    ▼ exited inesperado
- *      └────────────── recovering ◀────────────┘  (reinicia y reabre la sesión; máx. 3 en 2 min)
+ * Desde el punto B el proceso Pi lo administra Rust (pool.rs): arranca con el primer mensaje, se
+ * apaga por inactividad, se reanuda al escribir y se recupera solo tras una caída. La vista sigue
+ * a la ejecución (`runState`) y a los eventos de Pi (agent_start → working, agent_settled → idle):
  *
+ *   idle (tarea nueva o terminada) ⇄ starting (en cola / arrancando) ⇄ working
+ *
+ * `stopped` y `recovering` quedan para compatibilidad con registros viejos.
  * Las transiciones no previstas se anotan en el registro en vez de aplicarse en silencio.
  */
 export type Status = "stopped" | "starting" | "idle" | "working" | "recovering";
 
 const TRANSITIONS: Record<Status, Status[]> = {
   stopped: ["starting", "recovering"],
-  starting: ["idle", "stopped", "recovering"],
+  starting: ["idle", "working", "stopped", "recovering"],
   idle: ["working", "stopped", "recovering", "starting"],
   working: ["idle", "stopped", "recovering", "starting"],
   recovering: ["starting", "stopped"],
@@ -96,7 +99,6 @@ export type State = {
   log: string[];
   pid?: number;
   cwd?: string;
-  agentDir?: string;
 };
 
 export type Action =
@@ -107,10 +109,12 @@ export type Action =
   | { type: "dialogDone"; id: string }
   | { type: "recovering"; attempt: number }
   | { type: "stopped" }
-  | { type: "hydrate"; messages: any[] };
+  | { type: "hydrate"; messages: any[] }
+  /** Estado de la ejecución abierta según Rust (null = tarea nueva, aún sin ejecución). */
+  | { type: "runState"; state: RunState | null };
 
 export const initialState: State = {
-  status: "stopped",
+  status: "idle",
   items: [],
   usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
   subagents: null,
@@ -432,6 +436,13 @@ export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "starting":
       return { ...go(state, "starting", "start"), dialogs: [], items: interruptOpen(state.items) };
+    case "runState": {
+      // La ejecución manda: en cola/arrancando → arrancando; trabajando/esperando/te necesita →
+      // trabajando; terminada (revisión, falló, detenida) o sin ejecución → lista para escribir.
+      const s = action.state;
+      const to: Status = s === "queued" || s === "starting" ? "starting" : s === "working" || s === "waiting" || s === "needs_you" ? "working" : "idle";
+      return to === state.status ? state : { ...state, status: to };
+    }
     case "recovering":
       return notice(
         { ...go(state, "recovering", "caída"), dialogs: [], items: interruptOpen(state.items) },
@@ -452,20 +463,19 @@ export function reducer(state: State, action: Action): State {
       const ev = action.ev;
       switch (ev.kind) {
         case "started":
-          return {
-            ...go(notice(state, `Pi listo (pid ${ev.pid}) en ${ev.cwd}`, "info"), "idle", "started"),
-            pid: ev.pid,
-            cwd: ev.cwd,
-            agentDir: ev.agentDir,
-          };
+          // El estado lo decide la ejecución (runState); aquí solo se anota el proceso.
+          return { ...state, pid: ev.pid, cwd: ev.cwd, log: pushLog(state.log, `proceso  Pi arrancó (pid ${ev.pid}) en ${ev.cwd}`) };
         case "exited":
-          // Si fue una caída, App decide reiniciar (pasa a "recovering" justo después).
-          return {
-            ...go(notice(state, `Pi terminó (código ${ev.code ?? "?"}).`, ev.code === 0 ? "info" : "warn"), "stopped", "exited"),
-            pid: undefined,
-            dialogs: [],
-            items: interruptOpen(state.items),
-          };
+          if (ev.crashed) {
+            // Pilas (pool.rs) lo reanuda solo con la misma conversación y repite el turno.
+            return notice(
+              { ...state, pid: undefined, dialogs: [], items: interruptOpen(state.items) },
+              `Pi se detuvo inesperadamente (código ${ev.code ?? "?"}). Pilas lo reanuda con la misma conversación…`,
+              "warn",
+            );
+          }
+          // Apagado normal (inactividad, tarea cerrada): al escribir se reanuda solo.
+          return { ...state, pid: undefined, dialogs: [], log: pushLog(state.log, `proceso  Pi se apagó (código ${ev.code ?? "?"}); se reanuda al escribir`) };
         case "stderr":
           return { ...state, log: pushLog(state.log, `stderr  ${ev.line}`) };
         case "event": {

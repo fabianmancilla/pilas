@@ -2,7 +2,7 @@
  * Cliente de proyectos y tareas (src-tauri/src/work.rs). Contratos: docs/PLAN-PROYECTOS.md §5.
  * Los estados y sus reglas viven en Rust (model.rs); la UI solo pide cambios y pinta el resultado.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
@@ -121,3 +121,131 @@ export const updateTask = (id: string, patch: TaskPatch) => invoke<Task>("task_u
 /** Mover a otra columna (reglas en Rust) o reordenar dentro de la misma con `position`. */
 export const moveTask = (id: string, to: TaskStatus, position?: number) =>
   invoke<Task>("task_move", { id, to, position: position ?? null });
+
+// ─────────────────────── Ejecuciones (pool.rs) ───────────────────────
+
+export type Run = {
+  id: string;
+  taskId: string;
+  attempt: number;
+  state: RunState;
+  model: string | null;
+  permissionMode: "seguro" | "estricto" | "auto" | null;
+  sessionFile: string | null;
+  cwd: string;
+  worktree: string | null;
+  baseBranch: string | null;
+  /** "editando policy.ts", "corriendo npm test"… */
+  activity: string | null;
+  planJson: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  cost: number;
+  summary: string | null;
+  error: string | null;
+  origin: string;
+  routineId: string | null;
+  unattended: boolean;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+};
+
+export type InboxItem = {
+  id: string;
+  kind: "permission" | "question" | "review" | "failure" | "info" | string;
+  projectId: string | null;
+  taskId: string | null;
+  runId: string | null;
+  title: string;
+  body: string;
+  payload: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+  resolution: string | null;
+};
+
+/** Evento crudo de Pi (docs/json.md de Pi). */
+export type PiRecord = { type: string; [key: string]: any };
+
+/** Un solo canal para todo (pool.rs → AppEvent). Los crudos solo llegan de ejecuciones adjuntas. */
+export type AppEvent =
+  | { kind: "runEvent"; runId: string; data: PiRecord }
+  | { kind: "runStderr"; runId: string; line: string }
+  | { kind: "runProcess"; runId: string; pid: number; alive: boolean; code: number | null }
+  | { kind: "runChanged"; run: Run }
+  | { kind: "taskChanged"; task: Task }
+  | { kind: "inboxChanged"; item: InboxItem | null }
+  | { kind: "poolChanged"; active: number; queued: number; live: number };
+
+export type PromptMode = "prompt" | "steer" | "follow_up";
+export type RunAndTask = { run: Run; task: Task };
+export type QuickStart = {
+  message: string;
+  projectId?: string;
+  cwd?: string;
+  title?: string;
+  model?: string;
+  permissionMode?: string;
+  attach?: boolean;
+};
+
+/** La ventana se suscribe una vez; la suscripción más reciente reemplaza a la anterior. */
+export function subscribe(onEvent: (e: AppEvent) => void): Promise<void> {
+  const channel = new Channel<AppEvent>();
+  channel.onmessage = onEvent;
+  return invoke("app_subscribe", { onEvent: channel });
+}
+
+export const quickStart = (input: QuickStart) => invoke<RunAndTask>("task_quick_start", { input });
+export const runPrompt = (runId: string, message: string, mode: PromptMode = "prompt") =>
+  invoke<Run>("run_prompt", { runId, message, mode });
+export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
+export const runRpc = <T = any>(runId: string, command: Record<string, unknown>, timeoutMs?: number) =>
+  invoke<{ success: boolean; data?: T; error?: string; command: string }>("run_rpc", { runId, command, timeoutMs: timeoutMs ?? null });
+export const runDialogReply = (runId: string, dialogId: string, reply: Record<string, unknown>) =>
+  invoke<void>("run_dialog_reply", { runId, dialogId, reply });
+export const runAttach = (runId: string) => invoke<void>("run_attach", { runId });
+export const runDetach = (runId: string) => invoke<void>("run_detach", { runId });
+export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string }) =>
+  invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null });
+export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
+export const runDiscard = (runId: string) => invoke<RunAndTask>("run_discard", { runId });
+export const runsOfTask = (taskId: string) => invoke<Run[]>("runs_list", { taskId });
+export const getRun = (runId: string) => invoke<Run | null>("run_get", { runId });
+
+export const listInbox = (openOnly = true, limit?: number) => invoke<InboxItem[]>("inbox_list", { openOnly, limit: limit ?? null });
+export const resolveInbox = (id: string, resolution?: string) => invoke<boolean>("inbox_resolve", { id, resolution: resolution ?? null });
+
+export type SessionView = {
+  path: string;
+  id: string | null;
+  cwd: string | null;
+  name: string | null;
+  parentSession: string | null;
+  model: string | null;
+  messages: any[];
+};
+/** Conversación guardada, sin arrancar Pi. */
+export const readSession = (path: string) => invoke<SessionView>("session_read", { path });
+
+export const getSetting = (key: string) => invoke<string | null>("settings_get", { key });
+export const setSetting = (key: string, value: string) => invoke<void>("settings_set", { key, value });
+
+// ─────────────────────── Modelos y chat ───────────────────────
+
+export type ModelInfo = { provider: string; id: string; context: string; reasoning: boolean; images: boolean };
+export type ModelCatalog = { models: ModelInfo[]; defaultModel: string | null; enabledPatterns: string[] };
+/** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
+export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });
+
+export type ChatBoot = {
+  run: Run | null;
+  task: Task | null;
+  alive: boolean;
+  cwd: string;
+  /** Modo global que guarda el guardián (permissions.json). */
+  permissionMode: "seguro" | "estricto" | "auto" | null;
+};
+/** Punto B: el chat es una tarea; al abrir se recupera la última. */
+export const chatBoot = () => invoke<ChatBoot>("chat_boot");

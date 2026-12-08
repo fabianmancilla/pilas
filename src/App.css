@@ -60,6 +60,8 @@ select, input, textarea {
 .brand span { margin-left: 2px; font-size: 14px; opacity: 0.7; }
 .topbar select { max-width: 260px; }
 .cwd { width: 260px; font-family: var(--mono); font-size: 12px; }
+.cwd:disabled { opacity: 0.75; }
+.task-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .spacer { flex: 1; }
 .usage { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 

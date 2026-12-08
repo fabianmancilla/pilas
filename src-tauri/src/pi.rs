@@ -1,82 +1,22 @@
-//! Puente Rust <-> Pi (`pi --mode rpc`).
-//!
-//! Pi corre como proceso hijo de larga vida y habla JSONL por stdin/stdout:
-//! - stdin: comandos (`prompt`, `steer`, `abort`, `get_state`, ...)
-//! - stdout: respuestas (`type: "response"`, correlacionadas por `id`) y eventos de sesión
-//! - stderr: diagnósticos (nunca protocolo)
-//!
-//! Reglas del protocolo que este módulo respeta (docs/rpc.md de Pi):
-//! - cortar registros SOLO en LF (quitando un CR previo); nunca un lector de líneas genérico
-//! - leer stdout sin parar para no bloquear a Pi
-//! - correlacionar respuestas por `id`, no por orden
-//!
-//! En Windows el proceso va dentro de un Job Object con KILL_ON_JOB_CLOSE: al cerrar Pilas
-//! (o al detener Pi) muere todo el árbol (Pi, Claude Code, subagentes), sin huérfanos.
+//! Pi (`@earendil-works/pi-coding-agent`): dónde está, con qué configuración arranca y qué
+//! modelos ofrece. Los procesos `pi --mode rpc` los lanza `proc.rs` y los administra `pool.rs`.
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex as StdMutex,
-    },
-    time::Duration,
+    process::Command,
+    sync::Mutex as StdMutex,
 };
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{ipc::Channel, AppHandle, Manager, State};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, Command},
-    sync::{oneshot, Mutex},
-};
-
-/// Lo que el frontend recibe por el `Channel` de Tauri.
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum BridgeEvent {
-    /// Pi arrancó.
-    Started { pid: u32, cwd: String, agent_dir: String },
-    /// Evento de sesión de Pi tal cual (agent_start, message_update, tool_execution_*, ...).
-    Event { data: Value },
-    /// Línea de stderr de Pi (diagnóstico).
-    Stderr { line: String },
-    /// Pi terminó (por stop, crash o cierre).
-    Exited { code: Option<i32> },
-}
-
-type Pending = Arc<StdMutex<HashMap<String, oneshot::Sender<Value>>>>;
-
-struct PiSession {
-    generation: u64,
-    stdin: ChildStdin,
-    pending: Pending,
-    kill_tx: Option<oneshot::Sender<()>>,
-    #[cfg(windows)]
-    _job: win32job::Job,
-}
-
-#[derive(Default)]
-pub struct PiState {
-    session: Mutex<Option<PiSession>>,
-    next_id: AtomicU64,
-    next_generation: AtomicU64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StartInfo {
-    pid: u32,
-    cwd: String,
-    agent_dir: String,
-    extensions: Vec<String>,
-}
+use tauri::State;
 
 /// Carpeta `engine/` (Pi fijado + extensiones de Pilas).
 /// Override: PILAS_ENGINE_DIR. En desarrollo: `<repo>/engine`.
-fn engine_dir() -> PathBuf {
+pub(crate) fn engine_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("PILAS_ENGINE_DIR") {
         return PathBuf::from(dir);
     }
@@ -87,7 +27,7 @@ fn engine_dir() -> PathBuf {
         .join("engine")
 }
 
-fn pi_cli(engine: &Path) -> PathBuf {
+pub(crate) fn pi_cli(engine: &Path) -> PathBuf {
     engine
         .join("node_modules")
         .join("@earendil-works")
@@ -99,7 +39,7 @@ fn pi_cli(engine: &Path) -> PathBuf {
 
 /// Config propia de Pilas (models.json, auth.json, settings.json, sesiones),
 /// separada de cualquier `~/.pi` global.
-fn agent_dir() -> Result<PathBuf, String> {
+pub(crate) fn agent_dir() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or("no encontré la carpeta de usuario")?;
     let dir = home.join(".pilas").join("agent");
     std::fs::create_dir_all(&dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
@@ -107,7 +47,7 @@ fn agent_dir() -> Result<PathBuf, String> {
 }
 
 /// Todas las extensiones `engine/extensions/*.ts` se cargan con `-e`.
-fn extension_files(engine: &Path) -> Vec<PathBuf> {
+pub(crate) fn extension_files(engine: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(engine.join("extensions"))
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
@@ -122,7 +62,7 @@ fn extension_files(engine: &Path) -> Vec<PathBuf> {
 /// El guardián (`engine/guard/`) se registra en `settings.json → extensions` y no con `-e`:
 /// así Pi también lo carga dentro de cada subagente (las `-e` solo llegan a la sesión principal).
 /// Se reescribe en cada arranque para que la ruta siga al motor (desarrollo o instalado).
-fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<(), String> {
+pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<(), String> {
     let guard = engine.join("guard").join("index.ts");
     if !guard.is_file() {
         return Err(format!("falta el guardián de permisos: {}", guard.display()));
@@ -157,7 +97,7 @@ fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<(), String>
     std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }
 
-fn default_cwd() -> String {
+pub(crate) fn default_cwd() -> String {
     dirs::home_dir()
         .map(|h| {
             let dev = h.join("dev");
@@ -168,291 +108,127 @@ fn default_cwd() -> String {
         .into_owned()
 }
 
-#[tauri::command]
-pub async fn pi_start(
-    app: AppHandle,
-    state: State<'_, PiState>,
-    on_event: Channel<BridgeEvent>,
-    cwd: Option<String>,
-    session: Option<String>,
-) -> Result<StartInfo, String> {
-    // Un solo Pi a la vez: si ya hay uno, se detiene antes.
-    stop_session(&state).await;
+/// `~/.pilas/agent/settings.json` (vacío si no existe).
+fn read_settings(agent_dir: &Path) -> Result<Value, String> {
+    let path = agent_dir.join("settings.json");
+    match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("settings.json inválido ({}): {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Default::default())),
+        Err(e) => Err(format!("no pude leer {}: {e}", path.display())),
+    }
+}
 
-    let engine = engine_dir();
-    let cli = pi_cli(&engine);
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub provider: String,
+    pub id: String,
+    pub context: String,
+    pub reasoning: bool,
+    pub images: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalog {
+    /// Modelos con credenciales (`pi --list-models`), sin filtrar.
+    pub models: Vec<ModelInfo>,
+    /// `proveedor/id` con el que Pi arranca (`defaultProvider` + `defaultModel`).
+    pub default_model: Option<String>,
+    /// Patrones `enabledModels` (vacío = todos); la UI filtra con ellos.
+    pub enabled_patterns: Vec<String>,
+}
+
+/// La tabla de `pi --list-models`: `provider  model  context  max-out  thinking  images`.
+fn parse_model_table(text: &str) -> Vec<ModelInfo> {
+    let mut lines = text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty());
+    let Some(head) = lines.next() else { return vec![] };
+    let cols: Vec<&str> = head.split_whitespace().collect();
+    if cols.first() != Some(&"provider") || cols.get(1) != Some(&"model") {
+        return vec![];
+    }
+    lines
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 6).then(|| ModelInfo {
+                provider: f[0].to_string(),
+                id: f[1].to_string(),
+                context: f[2].to_string(),
+                reasoning: f[4] == "yes",
+                images: f[5] == "yes",
+            })
+        })
+        .collect()
+}
+
+/// Modelos disponibles sin abrir una sesión (~3 s: arranca Node). Sin extensiones: los
+/// proveedores salen de `models.json` y de las credenciales.
+pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, String> {
+    let cli = pi_cli(engine);
     if !cli.is_file() {
-        return Err(format!(
-            "no encontré Pi en {}. Ejecuta `npm install` dentro de engine/.",
-            cli.display()
-        ));
+        return Err(format!("no encontré Pi en {}. Ejecuta `npm install` dentro de engine/.", cli.display()));
     }
-    let agent_dir = agent_dir()?;
-    let cwd = cwd.filter(|c| !c.trim().is_empty()).unwrap_or_else(default_cwd);
-    if !Path::new(&cwd).is_dir() {
-        return Err(format!("la carpeta de trabajo no existe: {cwd}"));
-    }
-    let extensions = extension_files(&engine);
-    ensure_guard_extension(&agent_dir, &engine)?;
-    // Reanudar una sesión guardada (recuperación tras una caída).
-    let session = session.filter(|s| Path::new(s).is_file());
-
     let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
     let mut cmd = Command::new(node);
-    cmd.arg(&cli)
-        .args(["--mode", "rpc"])
-        .arg("--agent-dir")
-        .arg(&agent_dir);
-    for ext in &extensions {
-        cmd.arg("-e").arg(ext);
-    }
-    if let Some(s) = &session {
-        cmd.arg("--session").arg(s);
-    }
-    cmd.current_dir(&cwd)
-        .env("PI_SKIP_VERSION_CHECK", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.arg(&cli).arg("--agent-dir").arg(agent_dir).arg("--list-models").env("PI_SKIP_VERSION_CHECK", "1");
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd.output().map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let models = parse_model_table(&text);
+    if models.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Pi no listó modelos: {}", err.trim().lines().last().unwrap_or("sin salida")));
+    }
+    Ok(models)
+}
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
+/// Catálogo en memoria (se pide una vez por sesión de Pilas o al pulsar «actualizar»).
+#[derive(Default)]
+pub struct ModelsCache(StdMutex<Option<Vec<ModelInfo>>>);
 
-    #[cfg(windows)]
-    let job = {
-        let job = win32job::Job::create().map_err(|e| format!("Job Object: {e}"))?;
-        let mut info = job
-            .query_extended_limit_info()
-            .map_err(|e| format!("Job Object: {e}"))?;
-        info.limit_kill_on_job_close();
-        job.set_extended_limit_info(&info)
-            .map_err(|e| format!("Job Object: {e}"))?;
-        if let Some(handle) = child.raw_handle() {
-            job.assign_process(handle as isize)
-                .map_err(|e| format!("Job Object: {e}"))?;
+#[tauri::command]
+pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -> Result<ModelCatalog, String> {
+    let agent = agent_dir()?;
+    let cached = cache.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let models = match cached.filter(|_| !refresh.unwrap_or(false)) {
+        Some(m) => m,
+        None => {
+            let (engine, agent2) = (engine_dir(), agent.clone());
+            let m = tauri::async_runtime::spawn_blocking(move || list_models(&engine, &agent2))
+                .await
+                .map_err(|e| e.to_string())??;
+            *cache.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(m.clone());
+            m
         }
-        job
     };
-
-    let pid = child.id().unwrap_or_default();
-    let stdin = child.stdin.take().ok_or("Pi sin stdin")?;
-    let stdout = child.stdout.take().ok_or("Pi sin stdout")?;
-    let stderr = child.stderr.take().ok_or("Pi sin stderr")?;
-    let pending: Pending = Arc::default();
-    let generation = state.next_generation.fetch_add(1, Ordering::Relaxed);
-    let (kill_tx, kill_rx) = oneshot::channel::<()>();
-
-    // stdout: respuestas -> pending; eventos -> frontend.
-    {
-        let pending = pending.clone();
-        let channel = on_event.clone();
-        tauri::async_runtime::spawn(async move {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::with_capacity(64 * 1024);
-            loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                if buf.last() == Some(&b'\n') {
-                    buf.pop();
-                }
-                if buf.last() == Some(&b'\r') {
-                    buf.pop();
-                }
-                if buf.is_empty() {
-                    continue;
-                }
-                match serde_json::from_slice::<Value>(&buf) {
-                    Ok(v) => {
-                        if v.get("type").and_then(Value::as_str) == Some("response") {
-                            if let Some(id) = v.get("id").and_then(Value::as_str) {
-                                let tx = pending.lock().unwrap().remove(id);
-                                if let Some(tx) = tx {
-                                    let _ = tx.send(v);
-                                    continue;
-                                }
-                            }
-                        }
-                        let _ = channel.send(BridgeEvent::Event { data: v });
-                    }
-                    Err(_) => {
-                        let line = String::from_utf8_lossy(&buf).into_owned();
-                        let _ = channel.send(BridgeEvent::Stderr {
-                            line: format!("[stdout no JSON] {line}"),
-                        });
-                    }
-                }
-            }
-        });
-    }
-
-    // stderr: diagnóstico, línea por línea.
-    {
-        let channel = on_event.clone();
-        tauri::async_runtime::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let _ = channel.send(BridgeEvent::Stderr { line });
-            }
-        });
-    }
-
-    // Vigilante: espera la salida (o la orden de matar) y limpia el estado.
-    {
-        let channel = on_event.clone();
-        let pending = pending.clone();
-        tauri::async_runtime::spawn(async move {
-            let status = tokio::select! {
-                status = child.wait() => status.ok(),
-                _ = kill_rx => {
-                    let _ = child.kill().await;
-                    child.wait().await.ok()
-                }
-            };
-            pending.lock().unwrap().clear(); // despierta a quien espere una respuesta
-            let state = app.state::<PiState>();
-            let mut guard = state.session.lock().await;
-            if guard.as_ref().is_some_and(|s| s.generation == generation) {
-                *guard = None; // suelta el Job -> mata cualquier nieto que quede
-            }
-            drop(guard);
-            let _ = channel.send(BridgeEvent::Exited {
-                code: status.and_then(|s| s.code()),
-            });
-        });
-    }
-
-    let agent_dir_s = agent_dir.to_string_lossy().into_owned();
-    *state.session.lock().await = Some(PiSession {
-        generation,
-        stdin,
-        pending,
-        kill_tx: Some(kill_tx),
-        #[cfg(windows)]
-        _job: job,
-    });
-
-    let _ = on_event.send(BridgeEvent::Started {
-        pid,
-        cwd: cwd.clone(),
-        agent_dir: agent_dir_s.clone(),
-    });
-
-    Ok(StartInfo {
-        pid,
-        cwd,
-        agent_dir: agent_dir_s,
-        extensions: extensions
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
+    let settings = read_settings(&agent)?;
+    let s = |k: &str| settings.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+    Ok(ModelCatalog {
+        models,
+        default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")),
+        enabled_patterns: settings
+            .get("enabledModels")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default(),
     })
 }
 
-/// Envía un comando RPC a Pi y espera su `response` (correlacionada por `id`).
-/// `command` es el objeto del protocolo sin `id`, p. ej. `{"type":"prompt","message":"hola"}`.
-#[tauri::command]
-pub async fn pi_request(
-    state: State<'_, PiState>,
-    mut command: Value,
-    timeout_ms: Option<u64>,
-) -> Result<Value, String> {
-    let obj = command
-        .as_object_mut()
-        .ok_or("el comando debe ser un objeto JSON")?;
-    let id = format!("pilas-{}", state.next_id.fetch_add(1, Ordering::Relaxed));
-    obj.insert("id".into(), Value::String(id.clone()));
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut line = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-
-    let rx = {
-        let mut guard = state.session.lock().await;
-        let session = guard.as_mut().ok_or("Pi no está corriendo")?;
-        let (tx, rx) = oneshot::channel();
-        session.pending.lock().unwrap().insert(id.clone(), tx);
-        if let Err(e) = async {
-            session.stdin.write_all(&line).await?;
-            session.stdin.flush().await
-        }
-        .await
-        {
-            session.pending.lock().unwrap().remove(&id);
-            return Err(format!("no pude escribir a Pi: {e}"));
-        }
-        rx
-    };
-
-    let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000));
-    match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(resp)) => Ok(resp),
-        Ok(Err(_)) => Err("Pi terminó antes de responder".into()),
-        Err(_) => {
-            if let Some(s) = state.session.lock().await.as_ref() {
-                s.pending.lock().unwrap().remove(&id);
-            }
-            Err(format!("Pi no respondió en {} ms", timeout.as_millis()))
-        }
+    #[test]
+    fn tabla_de_modelos() {
+        let t = "provider  model                  context  max-out  thinking  images
+                 lmstudio  qwen/qwen4-35b-a3b     128K     16.4K    no        no    
+                 zai       glm-5.4                1M       131.1K   yes       yes   
+";
+        let m = parse_model_table(t);
+        assert_eq!(m.len(), 2);
+        assert_eq!((m[0].provider.as_str(), m[0].id.as_str(), m[0].reasoning), ("lmstudio", "qwen/qwen4-35b-a3b", false));
+        assert_eq!((m[1].id.as_str(), m[1].context.as_str(), m[1].reasoning, m[1].images), ("glm-5.4", "1M", true, true));
+        assert!(parse_model_table("Error: no models").is_empty());
     }
-}
-
-#[tauri::command]
-pub async fn pi_stop(state: State<'_, PiState>) -> Result<(), String> {
-    stop_session(&state).await;
-    Ok(())
-}
-
-/// Envía un registro a Pi sin esperar respuesta (p. ej. `extension_ui_response`).
-#[tauri::command]
-pub async fn pi_send(state: State<'_, PiState>, message: Value) -> Result<(), String> {
-    if !message.is_object() {
-        return Err("el mensaje debe ser un objeto JSON".into());
-    }
-    let mut line = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    let mut guard = state.session.lock().await;
-    let session = guard.as_mut().ok_or("Pi no está corriendo")?;
-    session
-        .stdin
-        .write_all(&line)
-        .await
-        .map_err(|e| format!("no pude escribir a Pi: {e}"))?;
-    session.stdin.flush().await.map_err(|e| e.to_string())
-}
-
-/// Patrones `enabledModels` de `~/.pilas/agent/settings.json` (vacío = mostrar todos).
-/// Pi los usa para el arranque y el ciclo de modelos, pero `get_available_models` no los
-/// aplica; la UI filtra con ellos para no ofrecer modelos fuera del plan.
-#[tauri::command]
-pub fn pi_enabled_models() -> Result<Vec<String>, String> {
-    let path = agent_dir()?.join("settings.json");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(format!("no pude leer {}: {e}", path.display())),
-    };
-    let json: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("settings.json inválido ({}): {e}", path.display()))?;
-    Ok(json
-        .get("enabledModels")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default())
-}
-
-async fn stop_session(state: &PiState) {
-    let mut guard = state.session.lock().await;
-    if let Some(session) = guard.as_mut() {
-        if let Some(tx) = session.kill_tx.take() {
-            let _ = tx.send(());
-        }
-    }
-    // Soltar la sesión cierra stdin y el Job Object (mata el árbol completo).
-    *guard = None;
 }

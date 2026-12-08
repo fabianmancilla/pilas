@@ -14,13 +14,13 @@ use std::{
 use rusqlite::{
     params, params_from_iter,
     types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, Value, ValueRef},
-    Connection, OptionalExtension, Row, ToSql, Transaction,
+    Connection, OptionalExtension, Row, ToSql,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::new_id,
-    model::{task_transition, Outcome, RunState, TaskCtx, TaskEvent, TaskStatus},
+    model::{run_transition, task_transition, Outcome, RunEvent, RunState, TaskCtx, TaskEvent, TaskStatus},
 };
 
 pub type R<T> = Result<T, String>;
@@ -264,6 +264,140 @@ pub struct TaskFilter {
     pub query: Option<String>,
     pub include_archived: bool,
     pub limit: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub task_id: String,
+    pub attempt: i64,
+    pub state: RunState,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub session_file: Option<String>,
+    pub cwd: String,
+    pub worktree: Option<String>,
+    pub base_branch: Option<String>,
+    pub activity: Option<String>,
+    pub plan_json: Option<String>,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cost: f64,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+    pub origin: String,
+    pub routine_id: Option<String>,
+    pub unattended: bool,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+}
+
+const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
+                        activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
+                        created_at, started_at, ended_at";
+
+fn run_row(r: &Row) -> rusqlite::Result<Run> {
+    Ok(Run {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        attempt: r.get(2)?,
+        state: r.get(3)?,
+        model: r.get(4)?,
+        permission_mode: r.get(5)?,
+        session_file: r.get(6)?,
+        cwd: r.get(7)?,
+        worktree: r.get(8)?,
+        base_branch: r.get(9)?,
+        activity: r.get(10)?,
+        plan_json: r.get(11)?,
+        tokens_in: r.get(12)?,
+        tokens_out: r.get(13)?,
+        cost: r.get(14)?,
+        summary: r.get(15)?,
+        error: r.get(16)?,
+        origin: r.get(17)?,
+        routine_id: r.get(18)?,
+        unattended: r.get::<_, i64>(19)? != 0,
+        created_at: r.get(20)?,
+        started_at: r.get(21)?,
+        ended_at: r.get(22)?,
+    })
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewRun {
+    pub task_id: String,
+    /// Por defecto, la carpeta del proyecto.
+    pub cwd: Option<String>,
+    /// `proveedor/id`; por defecto, el del proyecto (o el de Pi).
+    pub model: Option<String>,
+    /// `seguro` | `estricto` | `auto`; por defecto, el del proyecto (o el global).
+    pub permission_mode: Option<String>,
+    /// Continuar esta conversación (p. ej. una tarea ya hecha o importada) en vez de empezar una.
+    pub session_file: Option<String>,
+    /// `user` (por defecto) | `routine`.
+    pub origin: Option<String>,
+}
+
+/// Campos que el pool actualiza mientras la ejecución avanza (`None` = no tocar).
+#[derive(Clone, Debug, Default)]
+pub struct RunPatch {
+    pub activity: Option<Option<String>>,
+    pub session_file: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub tokens: Option<(i64, i64)>,
+    pub cost: Option<f64>,
+    pub summary: Option<String>,
+    pub error: Option<Option<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub id: String,
+    pub kind: String,
+    pub project_id: Option<String>,
+    pub task_id: Option<String>,
+    pub run_id: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub payload: Option<String>,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+    pub resolution: Option<String>,
+}
+
+const INBOX_COLS: &str = "id, kind, project_id, task_id, run_id, title, body, payload, created_at, resolved_at, resolution";
+
+fn inbox_row(r: &Row) -> rusqlite::Result<InboxItem> {
+    Ok(InboxItem {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        project_id: r.get(2)?,
+        task_id: r.get(3)?,
+        run_id: r.get(4)?,
+        title: r.get(5)?,
+        body: r.get(6)?,
+        payload: r.get(7)?,
+        created_at: r.get(8)?,
+        resolved_at: r.get(9)?,
+        resolution: r.get(10)?,
+    })
+}
+
+/// Aviso nuevo para "Necesita tu atención". Lo crea el pool desde una ejecución.
+#[derive(Clone, Debug, Default)]
+pub struct NewInbox {
+    /// `permission` | `question` | `review` | `failure` | `routine` | `info`
+    pub kind: String,
+    pub run_id: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub payload: Option<serde_json::Value>,
 }
 
 // ─────────────────────────── Base ───────────────────────────
@@ -659,15 +793,330 @@ impl Db {
     pub fn task_apply(&self, id: &str, ev: TaskEvent, position: Option<f64>) -> R<Task> {
         let mut conn = self.lock();
         let tx = conn.transaction().map_err(err)?;
-        let t = get_task(&tx, id)?.ok_or("la tarea no existe")?;
-        let ctx = TaskCtx { active_run: has_active_run(&tx, id)? };
-        match task_transition(t.status, ev, ctx).map_err(|e| e.to_string())? {
-            Outcome::Ignore => {}
-            Outcome::To(status) => set_status(&tx, &t, status, position)?,
-        }
-        let t = get_task(&tx, id)?.ok_or("la tarea no existe")?;
+        let t = apply_task_event(&tx, id, ev, position)?;
         tx.commit().map_err(err)?;
         Ok(t)
+    }
+
+    // ─────────────────────── Ejecuciones ───────────────────────
+
+    /// Crea la ejecución en cola y pone la tarea "en curso" (reglas de model.rs), todo junto.
+    pub fn run_create(&self, input: &NewRun) -> R<(Run, Task)> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let task = get_task(&tx, &input.task_id)?.ok_or("la tarea no existe")?;
+        let project = get_project(&tx, &task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
+        if project.archived_at.is_some() {
+            return Err(format!("el proyecto «{}» está archivado", project.name));
+        }
+        if has_active_run(&tx, &task.id)? {
+            return Err("la tarea ya tiene una ejecución en curso".into());
+        }
+        let cwd = match input.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => c.to_string(),
+            None => project.folder.clone(),
+        };
+        if !Path::new(&cwd).is_dir() {
+            return Err(format!("la carpeta de trabajo no existe: {cwd}"));
+        }
+        let permission_mode = input.permission_mode.clone().or(project.permission_mode.clone()).filter(|m| !m.is_empty());
+        if let Some(m) = &permission_mode {
+            if !["seguro", "estricto", "auto"].contains(&m.as_str()) {
+                return Err(format!("modo de permisos desconocido: {m}"));
+            }
+        }
+        let origin = input.origin.clone().unwrap_or_else(|| "user".into());
+        if !["user", "routine"].contains(&origin.as_str()) {
+            return Err(format!("origen desconocido: {origin}"));
+        }
+        let attempt: i64 = tx
+            .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM runs WHERE task_id = ?1", [&task.id], |r| r.get(0))
+            .map_err(err)?;
+        let run = Run {
+            id: new_id("r"),
+            task_id: task.id.clone(),
+            attempt,
+            state: RunState::Queued,
+            model: input.model.clone().or(project.default_model.clone()).filter(|m| !m.is_empty()),
+            permission_mode,
+            session_file: input.session_file.clone().filter(|s| !s.trim().is_empty()),
+            cwd,
+            worktree: None,
+            base_branch: None,
+            activity: None,
+            plan_json: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
+            summary: None,
+            error: None,
+            origin,
+            routine_id: None,
+            unattended: false,
+            created_at: now_ms(),
+            started_at: None,
+            ended_at: None,
+        };
+        insert_run(&tx, &run)?;
+        let task = apply_task_event(&tx, &task.id, TaskEvent::RunStarted, None)?;
+        tx.commit().map_err(err)?;
+        Ok((run, task))
+    }
+
+    pub fn run_get(&self, id: &str) -> R<Option<Run>> {
+        get_run(&self.lock(), id)
+    }
+
+    pub fn runs_for_task(&self, task_id: &str) -> R<Vec<Run>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE task_id = ?1 ORDER BY attempt")).map_err(err)?;
+        let rows = stmt.query_map([task_id], run_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    pub fn runs_in_states(&self, states: &[RunState]) -> R<Vec<Run>> {
+        if states.is_empty() {
+            return Ok(vec![]);
+        }
+        let conn = self.lock();
+        let sql = format!(
+            "SELECT {RUN_COLS} FROM runs WHERE state IN ({}) ORDER BY created_at",
+            vec!["?"; states.len()].join(", ")
+        );
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
+        let rows = stmt.query_map(params_from_iter(states.iter()), run_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    /// Aplica un evento a la ejecución (reglas de model.rs) y sus efectos en la tarea:
+    /// terminar el turno → tarea en revisión; continuar → tarea en curso.
+    /// Devuelve la ejecución y, si cambió, la tarea.
+    pub fn run_apply(&self, id: &str, ev: RunEvent) -> R<(Run, Option<Task>)> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let run = get_run(&tx, id)?.ok_or("la ejecución no existe")?;
+        let to = run_transition(run.state, ev).map_err(|e| e.to_string())?;
+        let now = now_ms();
+        let started_at = if to == RunState::Working { run.started_at.or(Some(now)) } else { run.started_at };
+        let ended_at = match to {
+            RunState::Review | RunState::Failed | RunState::Stopped | RunState::Closed => Some(now),
+            s if s.is_active() => None,
+            _ => run.ended_at,
+        };
+        tx.execute(
+            "UPDATE runs SET state = ?2, started_at = ?3, ended_at = ?4 WHERE id = ?1",
+            params![id, to, started_at, ended_at],
+        )
+        .map_err(err)?;
+        let task_event = match ev {
+            RunEvent::TurnEnded => Some(TaskEvent::RunReachedReview),
+            // Escribirle a una ejecución en revisión = pedir cambios (misma conversación).
+            RunEvent::Continue => match get_task(&tx, &run.task_id)?.map(|t| t.status) {
+                Some(TaskStatus::Review) => Some(TaskEvent::RequestChanges),
+                _ => Some(TaskEvent::RunStarted),
+            },
+            _ => None,
+        };
+        let task = match task_event {
+            Some(te) => Some(apply_task_event(&tx, &run.task_id, te, None)?),
+            None => None,
+        };
+        let run = get_run(&tx, id)?.ok_or("la ejecución no existe")?;
+        tx.commit().map_err(err)?;
+        Ok((run, task))
+    }
+
+    /// Cierra la ejecución y aplica a la tarea `Accept` (→ hecha) o `Discard` (→ siguiente), juntas.
+    pub fn run_close(&self, run_id: &str, task_event: TaskEvent) -> R<(Run, Task)> {
+        if !matches!(task_event, TaskEvent::Accept | TaskEvent::Discard) {
+            return Err("cerrar una ejecución solo acepta o descarta".into());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        let to = run_transition(run.state, RunEvent::Close).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE runs SET state = ?2, ended_at = ?3 WHERE id = ?1", params![run_id, to, run.ended_at.unwrap_or_else(now_ms)])
+            .map_err(err)?;
+        let task = apply_task_event(&tx, &run.task_id, task_event, None)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        tx.commit().map_err(err)?;
+        Ok((run, task))
+    }
+
+    /// Otro intento: cierra las ejecuciones terminadas de la tarea (revisión, falló, detenida) y
+    /// marca la tarea con `NewAttempt`. Después se crea la ejecución nueva con `run_create`.
+    pub fn task_new_attempt(&self, task_id: &str) -> R<Task> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let task = apply_task_event(&tx, task_id, TaskEvent::NewAttempt, None)?;
+        tx.execute(
+            "UPDATE runs SET state = 'closed', ended_at = COALESCE(ended_at, ?2) WHERE task_id = ?1 AND state IN ('review', 'failed', 'stopped')",
+            params![task_id, now_ms()],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(task)
+    }
+
+    pub fn run_update(&self, id: &str, p: &RunPatch) -> R<Run> {
+        let conn = self.lock();
+        let mut run = get_run(&conn, id)?.ok_or("la ejecución no existe")?;
+        if let Some(a) = &p.activity {
+            run.activity = a.clone();
+        }
+        if let Some(s) = &p.session_file {
+            run.session_file = Some(s.clone());
+        }
+        if let Some(m) = &p.model {
+            run.model = Some(m.clone());
+        }
+        if let Some(m) = &p.permission_mode {
+            run.permission_mode = Some(m.clone());
+        }
+        if let Some((i, o)) = p.tokens {
+            run.tokens_in = i;
+            run.tokens_out = o;
+        }
+        if let Some(c) = p.cost {
+            run.cost = c;
+        }
+        if let Some(s) = &p.summary {
+            run.summary = Some(s.clone());
+        }
+        if let Some(e) = &p.error {
+            run.error = e.clone();
+        }
+        conn.execute(
+            "UPDATE runs SET activity = ?2, session_file = ?3, model = ?4, tokens_in = ?5, tokens_out = ?6, \
+             cost = ?7, summary = ?8, error = ?9, permission_mode = ?10 WHERE id = ?1",
+            params![id, run.activity, run.session_file, run.model, run.tokens_in, run.tokens_out, run.cost, run.summary, run.error, run.permission_mode],
+        )
+        .map_err(err)?;
+        Ok(run)
+    }
+
+    /// Archivos de sesión que ya tienen ejecución (clave sin mayúsculas ni `/` vs `\\`), para importar sin duplicar.
+    pub fn session_file_keys(&self) -> R<std::collections::HashSet<String>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT session_file FROM runs WHERE session_file IS NOT NULL").map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        rows.map(|r| r.map(|s| folder_key(&s)).map_err(err)).collect()
+    }
+
+    /// Importar historial: tarea y ejecución entran tal cual (hechas y cerradas), sin reglas;
+    /// la tarea va al final de su columna.
+    pub fn import_task_with_run(&self, task: &Task, run: &Run) -> R<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let mut task = task.clone();
+        task.position = next_position(&tx, &task.project_id, task.status)?;
+        insert_task(&tx, &task)?;
+        insert_run(&tx, run)?;
+        tx.commit().map_err(err)
+    }
+
+    // ─────────────────────── Avisos ───────────────────────
+
+    pub fn inbox_add(&self, n: &NewInbox) -> R<InboxItem> {
+        if !["permission", "question", "review", "failure", "routine", "info"].contains(&n.kind.as_str()) {
+            return Err(format!("tipo de aviso desconocido: {}", n.kind));
+        }
+        let conn = self.lock();
+        let (project_id, task_id) = match &n.run_id {
+            Some(rid) => conn
+                .query_row(
+                    "SELECT tasks.project_id, tasks.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE runs.id = ?1",
+                    [rid],
+                    |r| Ok((Some(r.get::<_, String>(0)?), Some(r.get::<_, String>(1)?))),
+                )
+                .optional()
+                .map_err(err)?
+                .unwrap_or((None, None)),
+            None => (None, None),
+        };
+        let item = InboxItem {
+            id: new_id("i"),
+            kind: n.kind.clone(),
+            project_id,
+            task_id,
+            run_id: n.run_id.clone(),
+            title: n.title.clone(),
+            body: n.body.clone(),
+            payload: n.payload.as_ref().map(|p| p.to_string()),
+            created_at: now_ms(),
+            resolved_at: None,
+            resolution: None,
+        };
+        conn.execute(
+            &format!("INSERT INTO inbox ({INBOX_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+            params![item.id, item.kind, item.project_id, item.task_id, item.run_id, item.title, item.body, item.payload, item.created_at, item.resolved_at, item.resolution],
+        )
+        .map_err(err)?;
+        Ok(item)
+    }
+
+    pub fn inbox_list(&self, open_only: bool, limit: Option<i64>) -> R<Vec<InboxItem>> {
+        let conn = self.lock();
+        let sql = format!(
+            "SELECT {INBOX_COLS} FROM inbox {} ORDER BY created_at DESC LIMIT ?1",
+            if open_only { "WHERE resolved_at IS NULL" } else { "" }
+        );
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
+        let rows = stmt.query_map([limit.unwrap_or(200)], inbox_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    pub fn inbox_resolve(&self, id: &str, resolution: &str) -> R<bool> {
+        let n = self
+            .lock()
+            .execute(
+                "UPDATE inbox SET resolved_at = ?2, resolution = ?3 WHERE id = ?1 AND resolved_at IS NULL",
+                params![id, now_ms(), resolution],
+            )
+            .map_err(err)?;
+        Ok(n > 0)
+    }
+
+    /// Resuelve los avisos abiertos de una ejecución de ciertos tipos (y, si se da, de un diálogo).
+    pub fn inbox_resolve_for_run(&self, run_id: &str, kinds: &[&str], dialog_id: Option<&str>, resolution: &str) -> R<usize> {
+        if kinds.is_empty() {
+            return Ok(0);
+        }
+        let mut sql = format!(
+            "UPDATE inbox SET resolved_at = ?, resolution = ? WHERE resolved_at IS NULL AND run_id = ? AND kind IN ({})",
+            vec!["?"; kinds.len()].join(", ")
+        );
+        let mut args: Vec<Value> = vec![now_ms().into(), resolution.to_string().into(), run_id.to_string().into()];
+        args.extend(kinds.iter().map(|k| Value::from(k.to_string())));
+        if let Some(d) = dialog_id {
+            sql.push_str(" AND json_extract(payload, '$.dialogId') = ?");
+            args.push(d.to_string().into());
+        }
+        self.lock().execute(&sql, params_from_iter(args.iter())).map_err(err)
+    }
+
+    // ─────────────────────── Ajustes ───────────────────────
+
+    pub fn setting_get(&self, key: &str) -> R<Option<String>> {
+        self.lock()
+            .query_row("SELECT value FROM app_settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .map_err(err)
+    }
+
+    pub fn setting_set(&self, key: &str, value: &str) -> R<()> {
+        self.lock()
+            .execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Proyecto (activo o archivado) dueño de esa carpeta.
+    pub fn project_by_folder(&self, folder: &Path) -> R<Option<Project>> {
+        folder_owner(&self.lock(), folder)
     }
 
     #[cfg(test)]
@@ -719,6 +1168,39 @@ fn insert_task(conn: &Connection, t: &Task) -> R<()> {
     Ok(())
 }
 
+fn get_run(conn: &Connection, id: &str) -> R<Option<Run>> {
+    conn.query_row(&format!("SELECT {RUN_COLS} FROM runs WHERE id = ?1"), [id], run_row)
+        .optional()
+        .map_err(err)
+}
+
+fn insert_run(conn: &Connection, r: &Run) -> R<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO runs ({RUN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+             ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+        ),
+        params![
+            r.id, r.task_id, r.attempt, r.state, r.model, r.permission_mode, r.session_file, r.cwd, r.worktree,
+            r.base_branch, r.activity, r.plan_json, r.tokens_in, r.tokens_out, r.cost, r.summary, r.error, r.origin,
+            r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+/// Evento de tarea con las reglas de model.rs, dentro de una transacción ya abierta.
+fn apply_task_event(tx: &Connection, id: &str, ev: TaskEvent, position: Option<f64>) -> R<Task> {
+    let t = get_task(tx, id)?.ok_or("la tarea no existe")?;
+    let ctx = TaskCtx { active_run: has_active_run(tx, id)? };
+    match task_transition(t.status, ev, ctx).map_err(|e| e.to_string())? {
+        Outcome::Ignore => {}
+        Outcome::To(status) => set_status(tx, &t, status, position)?,
+    }
+    get_task(tx, id)?.ok_or_else(|| "la tarea no existe".into())
+}
+
 fn has_active_run(conn: &Connection, task_id: &str) -> R<bool> {
     conn.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ({}))", RunState::active_sql_list()),
@@ -737,7 +1219,7 @@ fn next_position(conn: &Connection, project_id: &str, status: TaskStatus) -> R<f
     .map_err(err)
 }
 
-fn set_status(tx: &Transaction, t: &Task, status: TaskStatus, position: Option<f64>) -> R<()> {
+fn set_status(tx: &Connection, t: &Task, status: TaskStatus, position: Option<f64>) -> R<()> {
     let position = match position {
         Some(p) => p,
         None => next_position(tx, &t.project_id, status)?,
@@ -766,7 +1248,7 @@ fn folder_owner(conn: &Connection, folder: &Path) -> R<Option<Project>> {
     Ok(None)
 }
 
-fn folder_key(path: &str) -> String {
+pub(crate) fn folder_key(path: &str) -> String {
     path.replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
@@ -1110,6 +1592,121 @@ mod tests {
         let copy = Connection::open(&made).unwrap();
         let n: i64 = copy.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn ejecucion_con_efectos_en_la_tarea() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let t = new_task(&db, None, "Resumir notas");
+        let (run, task) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!(run.state, RunState::Queued);
+        assert_eq!(run.attempt, 1);
+        assert_eq!(task.status, TaskStatus::Doing);
+        assert!(run.cwd.ends_with("General"), "{}", run.cwd);
+        // Una sola ejecución activa por tarea.
+        assert!(db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap_err().contains("ya tiene"));
+        for ev in [RunEvent::Admitted, RunEvent::Ready, RunEvent::DialogOpened, RunEvent::DialogsResolved] {
+            db.run_apply(&run.id, ev).unwrap();
+        }
+        let (r, task) = db.run_apply(&run.id, RunEvent::TurnEnded).unwrap();
+        assert_eq!(r.state, RunState::Review);
+        assert!(r.started_at.is_some() && r.ended_at.is_some());
+        assert_eq!(task.unwrap().status, TaskStatus::Review);
+        // Pedir cambios: la misma ejecución vuelve a la cola y la tarea a "en curso".
+        let (r, task) = db.run_apply(&run.id, RunEvent::Continue).unwrap();
+        assert_eq!(r.state, RunState::Queued);
+        assert_eq!(r.ended_at, None);
+        assert_eq!(task.unwrap().status, TaskStatus::Doing);
+        assert!(db.run_apply(&run.id, RunEvent::TurnEnded).unwrap_err().contains("no se puede"));
+        db.run_apply(&run.id, RunEvent::Stop).unwrap();
+        let (r, _) = db.run_apply(&run.id, RunEvent::Close).unwrap();
+        assert_eq!(r.state, RunState::Closed);
+        // Otro intento = otra ejecución con número siguiente.
+        let (r2, _) = db.run_create(&NewRun { task_id: t.id.clone(), model: Some("zai/glm-5-turbo".into()), ..Default::default() }).unwrap();
+        assert_eq!(r2.attempt, 2);
+        assert_eq!(db.runs_for_task(&t.id).unwrap().len(), 2);
+        assert_eq!(db.runs_in_states(&[RunState::Queued]).unwrap().len(), 1);
+        let r2 = db
+            .run_update(&r2.id, &RunPatch { activity: Some(Some("leyendo a.rs".into())), tokens: Some((100, 20)), cost: Some(0.01), session_file: Some("C:/x/s.jsonl".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!((r2.tokens_in, r2.tokens_out, r2.activity.as_deref()), (100, 20, Some("leyendo a.rs")));
+        assert!(db.session_file_keys().unwrap().contains(&folder_key("c:\\X\\S.jsonl")));
+        // Tarea archivada no arranca.
+        let t2 = new_task(&db, None, "Otra");
+        db.task_move(&t2.id, TaskStatus::Archived, None).unwrap();
+        assert!(db.run_create(&NewRun { task_id: t2.id.clone(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn revisar_aceptar_descartar_y_otro_intento() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let to_review = |task: &Task| {
+            let (run, _) = db.run_create(&NewRun { task_id: task.id.clone(), ..Default::default() }).unwrap();
+            for ev in [RunEvent::Admitted, RunEvent::Ready, RunEvent::TurnEnded] {
+                db.run_apply(&run.id, ev).unwrap();
+            }
+            run
+        };
+        // Aceptar: ejecución cerrada, tarea hecha.
+        let t = new_task(&db, None, "Aceptable");
+        let run = to_review(&t);
+        let (r, task) = db.run_close(&run.id, TaskEvent::Accept).unwrap();
+        assert_eq!((r.state, task.status), (RunState::Closed, TaskStatus::Done));
+        assert!(task.done_at.is_some());
+        // Pedir cambios desde revisión (escribirle): tarea en curso, misma ejecución.
+        let t = new_task(&db, None, "Con cambios");
+        let run = to_review(&t);
+        let (r, task) = db.run_apply(&run.id, RunEvent::Continue).unwrap();
+        assert_eq!((r.state, task.unwrap().status), (RunState::Queued, TaskStatus::Doing));
+        // Con la ejecución activa no se acepta ni se descarta.
+        assert!(db.run_close(&run.id, TaskEvent::Accept).is_err());
+        // Descartar tras detener: tarea a siguiente.
+        db.run_apply(&run.id, RunEvent::Stop).unwrap();
+        let (r, task) = db.run_close(&run.id, TaskEvent::Discard).unwrap();
+        assert_eq!((r.state, task.status), (RunState::Closed, TaskStatus::Next));
+        // Otro intento: la anterior se cierra y la nueva es el intento 2.
+        let t = new_task(&db, None, "Dos intentos");
+        let first = to_review(&t);
+        let task = db.task_new_attempt(&t.id).unwrap();
+        assert_eq!(task.status, TaskStatus::Doing);
+        assert_eq!(db.run_get(&first.id).unwrap().unwrap().state, RunState::Closed);
+        let (second, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!(second.attempt, 2);
+        // Con una ejecución activa no hay otro intento.
+        assert!(db.task_new_attempt(&t.id).unwrap_err().contains("detenla"));
+        assert!(db.run_close(&second.id, TaskEvent::RunStarted).is_err());
+    }
+
+    #[test]
+    fn avisos() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let t = new_task(&db, None, "Con permiso");
+        let (run, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        let a = db
+            .inbox_add(&NewInbox { kind: "permission".into(), run_id: Some(run.id.clone()), title: "borrar".into(), body: "rm -r x".into(), payload: Some(serde_json::json!({"dialogId": "d1"})) })
+            .unwrap();
+        assert_eq!(a.task_id.as_deref(), Some(t.id.as_str()));
+        assert_eq!(a.project_id.as_deref(), Some(GENERAL));
+        db.inbox_add(&NewInbox { kind: "review".into(), run_id: Some(run.id.clone()), title: "listo".into(), ..Default::default() }).unwrap();
+        assert!(db.inbox_add(&NewInbox { kind: "raro".into(), ..Default::default() }).is_err());
+        assert_eq!(db.inbox_list(true, None).unwrap().len(), 2);
+        // Resolver por diálogo: solo el de ese id.
+        assert_eq!(db.inbox_resolve_for_run(&run.id, &["permission"], Some("otro"), "x").unwrap(), 0);
+        assert_eq!(db.inbox_resolve_for_run(&run.id, &["permission"], Some("d1"), "permitido").unwrap(), 1);
+        assert_eq!(db.inbox_list(true, None).unwrap().len(), 1);
+        let rest = db.inbox_list(true, None).unwrap();
+        assert!(db.inbox_resolve(&rest[0].id, "visto").unwrap());
+        assert!(!db.inbox_resolve(&rest[0].id, "otra vez").unwrap());
+        assert!(db.inbox_list(true, None).unwrap().is_empty());
+        assert_eq!(db.inbox_list(false, None).unwrap().len(), 2);
+        // Ajustes.
+        assert_eq!(db.setting_get("x").unwrap(), None);
+        db.setting_set("x", "1").unwrap();
+        db.setting_set("x", "2").unwrap();
+        assert_eq!(db.setting_get("x").unwrap().as_deref(), Some("2"));
     }
 
     #[test]

@@ -218,7 +218,7 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 | `PILAS_PROJECT_ROOT` | `lib/project.ts` | la misma memoria y skills del proyecto aunque se trabaje en una copia |
 | `PILAS_PERMISSIONS` (ya existe) | `guard-runtime.ts` | modo de permisos por ejecución |
 | `PILAS_ASK_TIMEOUT_MS` [F2] | `permissions.ts` | más espera cuando la tarea corre en segundo plano |
-| `PILAS_RETRO_CATCHUP=0` [F2] | `retro.ts` | la retro la dispara Rust al terminar cada ejecución |
+| `PILAS_RETRO_CATCHUP=0` (ya existe; el pool lo pondrá en F2) | `retro.ts` | la retro la dispara Rust al terminar cada ejecución; las pruebas con Pi real lo usan para no tocar la memoria |
 | `PILAS_EMBED_URL` · `PILAS_EMBED_TOKEN` [F2] | `embedder.ts` | servicio de embeddings compartido |
 | `PILAS_UNATTENDED=1` [F3] | `permissions.ts` | rutinas: negar y dejar el permiso pendiente |
 | `PILAS_DESKTOP=0` (ya existe) | `desktop.ts` | rutinas sin escritorio |
@@ -243,9 +243,9 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 |---|---|---|---|
 | F1.1 ✅ | `db.rs`: pilas.db, migraciones, respaldo diario, proyecto General | M | — |
 | F1.2 ✅ | `model.rs`: transiciones de Tarea y Ejecución (una función cada una) + pruebas de tabla | S | F1.1 |
-| F1.3 | `pool.rs` (sale de `pi.rs`): proceso por ejecución con `--session-dir`/`--session-id`/`--name`, variables `PILAS_*`, Job Object por proceso, cola (límite 1), apagado por inactividad, recuperación tras caída | L | F1.1 |
-| F1.4 | `runs.rs`: eventos → estado, actividad ("editando policy.ts", "corriendo npm test"), costo (`get_session_stats` al terminar el turno), diálogos → avisos | M | F1.3 |
-| F1.5 | `sessions.rs`: leer sin proceso + importar las sesiones existentes (proyecto por carpeta, como tareas *Hechas*; las de subagentes no) | M | F1.1 |
+| F1.3 ✅ | `pool.rs` (sale de `pi.rs`): proceso por ejecución con `--session-dir`/`--session-id`/`--name`, variables `PILAS_*`, Job Object por proceso, cola (límite 1), apagado por inactividad, recuperación tras caída | L | F1.1 |
+| F1.4 ✅ | `runs.rs`: eventos → estado, actividad ("editando policy.ts", "corriendo npm test"), costo (`get_session_stats` al terminar el turno), diálogos → avisos | M | F1.3 |
+| F1.5 ✅ | `sessions.rs`: leer sin proceso + importar las sesiones existentes (proyecto por carpeta, como tareas *Hechas*; las de subagentes no) | M | F1.1 |
 | F1.6 | Estructura de la UI: barra lateral con puntos vivos, navegación, un store por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token) | M | F1.4 |
 | F1.7 | Proyecto › Tareas: lista agrupada y tablero; crear y editar en línea, mover, "hecho cuando", fecha y "para hoy" | M | F1.6 |
 | F1.8 | Tarea: el chat actual + encabezado (estado, hecho cuando, modelo, permisos) + panel Trabajos + *Aceptar / Pedir cambios / Descartar* | M | F1.6 |
@@ -258,7 +258,12 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 
 Puntos de control:
 - **A** (F1.1–F1.2): `cargo test` en verde. ✅ 8 dic: 21 pruebas (`cargo test --lib` en `src-tauri`); comandos `projects_*`/`tasks_*`/`task_move` registrados; cliente TS en `src/work/api.ts`.
-- **B** (F1.3–F1.5): el chat de hoy funciona encima del pool como "una tarea en General"; smoke y recuperación tras caída.
+- **B** (F1.3–F1.5): el chat de hoy funciona encima del pool como "una tarea en General"; smoke y recuperación tras caída. ✅ 8 dic (falta solo la conversación de prueba en la ventana):
+  - `cargo test --lib`: 34 pruebas. Con Pi real, `cargo test --lib -- --ignored pool_con_pi_real --nocapture` (~40 s, ~$0.015, glm-5-turbo, carpetas temporales): revisión con resumen y costo; cola con límite 1 (C espera a B); apagado por inactividad y reanudación con la misma sesión (recuerda el turno anterior); permisos cambiados con el proceso apagado que valen al reanudar; proceso matado a mitad de turno → relanzado una vez y terminado; detener a mitad de turno; un `rpc` despierta un proceso apagado sin cambiar el estado.
+  - Importación real (ensayo antes en una copia, `ensayo_importacion_real`): 23 sesiones → 13 tareas hechas (8 General, 5 en el proyecto nuevo *Pilas* = `~/dev/pilas`), 10 de subagentes omitidas; idempotente.
+  - La app abre sin lanzar Pi (antes arrancaba un proceso al abrir); el catálogo de modelos sale de `pi --list-models` (~3 s, en memoria).
+  - Smoke: 5863 tokens de entrada sin skills (igual que antes); 6151 con los 2 skills que escribió Pilas (`SMOKE_ARGS=--no-skills` para medir sin ellos).
+  - Comandos agregados además de §5: `task_quick_start` (tarea + ejecución en un paso; proyecto por carpeta), `run_set_options` (modelo/permisos; ya o al reanudar), `run_accept` · `run_discard` · `run_new_attempt`, `models_list`, `sessions_import`, `settings_get/set` y `chat_boot` (temporal: el chat reabre su última tarea; se va en el punto C).
 - **C** (F1.6–F1.10): navegación completa en la app.
 - **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación.
 

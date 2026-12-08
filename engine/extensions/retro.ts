@@ -321,6 +321,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx: any) => {
     ui = ctx.ui as UI;
     publish();
+    // PILAS_RETRO_CATCHUP=0: quien lanzó el proceso se encarga (el pool de Pilas, o pruebas que no deben tocar la memoria).
+    if (process.env.PILAS_RETRO_CATCHUP === "0") return;
     // Ponerse al día: sesiones anteriores de esta carpeta sin retrospectiva.
     const dir = ctx.sessionManager.getSessionDir?.();
     const current = ctx.sessionManager.getSessionFile?.();
