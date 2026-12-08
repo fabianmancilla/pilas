@@ -43,6 +43,8 @@ export type Project = {
   position: number;
   createdAt: number;
   archivedAt: number | null;
+  /** Ejecuciones a la vez; null = automático (una por repositorio git hasta las copias aisladas). */
+  maxParallel: number | null;
 };
 
 export type ProjectPatch = Partial<{
@@ -53,6 +55,8 @@ export type ProjectPatch = Partial<{
   /** "" = el modo global */
   permissionMode: "" | "seguro" | "estricto" | "auto";
   position: number;
+  /** 1 a 8; 0 = automático */
+  maxParallel: number;
 }>;
 
 export type Task = {
@@ -180,7 +184,7 @@ export type AppEvent =
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
   | { kind: "inboxChanged"; item: InboxItem | null }
-  | { kind: "poolChanged"; active: number; queued: number; live: number; turns: TurnUse[] }
+  | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number };
 
@@ -266,6 +270,9 @@ export const setSetting = (key: string, value: string) => invoke<void>("settings
 /** Cupos del repartidor de turnos: `{"zai/*": 5}` (peticiones a la vez por modelo). Valen ya. */
 export const TURN_CAPS_KEY = "turns.caps";
 export const setTurnCaps = (caps: Record<string, number>) => invoke<void>("turns_set_caps", { caps: JSON.stringify(caps) });
+/** Tareas trabajando a la vez (1 a 8; 4 por defecto). Vale ya. */
+export const MAX_ACTIVE_KEY = "pool.max_active";
+export const setMaxActive = (n: number) => invoke<void>("pool_set_max_active", { n });
 
 // ─────────────────────── Modelos y chat ───────────────────────
 

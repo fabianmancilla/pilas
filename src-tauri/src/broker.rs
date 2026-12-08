@@ -257,10 +257,13 @@ impl Broker {
             .map(|h| &h.ask.owner)
     }
 
+    /// Máximo de turnos simultáneos que tuvo un recurso (para las pruebas).
+    #[cfg(test)]
     pub fn peak(&self, r: &Resource) -> usize {
         self.peaks.get(r).copied().unwrap_or(0)
     }
 
+    #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.held.is_empty() && self.queue.is_empty()
     }

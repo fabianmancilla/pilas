@@ -319,6 +319,20 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
         <option value="estricto">🔒 estricto</option>
         <option value="auto">⚠ auto</option>
       </select>
+      <select
+        className="parallel-select"
+        value={String(project.maxParallel ?? 0)}
+        title="Cuántas tareas de este proyecto trabajan a la vez. Automático: sin límite propio, pero una a la vez si la carpeta es un repositorio git (dos agentes editando el mismo repo se pisarían)."
+        onChange={(e) => save({ maxParallel: Number(e.target.value) })}
+      >
+        <option value="0">a la vez: automático</option>
+        <option value="1">de una en una</option>
+        {[2, 3, 4].map((n) => (
+          <option key={n} value={n}>
+            {n} a la vez
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

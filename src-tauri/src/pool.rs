@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
+    admission::{self, Slot},
     broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
     db::{Db, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     model::{RunEvent, RunState, TaskEvent},
@@ -58,7 +59,8 @@ impl PoolConfig {
             sessions_root: agent_dir.join("sessions"),
             engine,
             agent_dir,
-            max_active: 1,
+            // UX-PROYECTOS: límite global 4 (cada proceso pesa ~0.7 GB). Ajustable en Ajustes.
+            max_active: 4,
             idle_timeout: Duration::from_secs(10 * 60),
             reap_every: Duration::from_secs(30),
             recover_max: 3,
@@ -81,8 +83,9 @@ pub enum AppEvent {
     RunChanged { run: Run },
     TaskChanged { task: Task },
     InboxChanged { item: Option<InboxItem> },
-    /// `turns`: modelos, modelo local y escritorio en uso o con fila (broker.rs).
-    PoolChanged { active: usize, queued: usize, live: usize, turns: Vec<TurnUse> },
+    /// `max_active`: límite global (Ajustes). `turns`: modelos, modelo local y escritorio en uso o
+    /// con fila (broker.rs).
+    PoolChanged { active: usize, queued: usize, live: usize, max_active: usize, turns: Vec<TurnUse> },
     /// *Salir* con tareas trabajando: la ventana pregunta antes (tray.rs).
     QuitRequested { active: usize },
 }
@@ -123,6 +126,10 @@ struct Inner {
     crashes: HashMap<String, Vec<Instant>>,
     generation: u64,
     broker: Broker,
+    /// Lo que admission.rs necesita de cada ejecución en cola o trabajando.
+    slots: HashMap<String, Slot>,
+    /// Límite global de ejecuciones trabajando (Ajustes; empieza en `PoolConfig::max_active`).
+    max_active: usize,
 }
 
 pub struct Pool {
@@ -135,7 +142,7 @@ pub struct Pool {
 
 impl Pool {
     pub fn new(db: Arc<Db>, cfg: PoolConfig, sink: Sink) -> Arc<Pool> {
-        let inner = Inner { broker: Broker::new(cfg.limits.clone()), ..Default::default() };
+        let inner = Inner { broker: Broker::new(cfg.limits.clone()), max_active: cfg.max_active.max(1), ..Default::default() };
         let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone() });
         pool.recover_after_restart();
         let weak = Arc::downgrade(&pool);
@@ -220,6 +227,7 @@ impl Pool {
                 Some(pos) => {
                     i.queue.remove(pos);
                     i.messages.remove(run_id);
+                    i.slots.remove(run_id);
                     true
                 }
                 None => false,
@@ -392,6 +400,28 @@ impl Pool {
     }
 
 
+    /// Cambió algo que decide quién entra (el límite de un proyecto): recalcula la cola y deja pasar lo
+    /// que ya quepa.
+    pub fn reconsider(&self) {
+        let queued: Vec<String> = self.lock().queue.iter().cloned().collect();
+        let fresh: Vec<(String, Slot)> = queued.into_iter().map(|id| { let s = self.slot_for(&id); (id, s) }).collect();
+        {
+            let mut i = self.lock();
+            for (id, slot) in fresh {
+                if i.queue.contains(&id) {
+                    i.slots.insert(id, slot);
+                }
+            }
+        }
+        self.pump();
+    }
+
+    /// Límite global de ejecuciones trabajando (Ajustes): vale ya; subirlo deja pasar a la cola.
+    pub fn set_max_active(&self, n: usize) {
+        self.lock().max_active = n.clamp(1, 8);
+        self.pump();
+    }
+
     /// Cupos del repartidor (Ajustes): valen ya; subirlos concede lo que esperaba.
     pub fn set_limits(&self, limits: Limits) {
         let grants = self.lock().broker.set_limits(limits);
@@ -447,31 +477,58 @@ impl Pool {
     // ─────────────────────── Cola ───────────────────────
 
     fn enqueue(&self, run_id: &str, message: &str) {
+        let slot = self.slot_for(run_id);
         let mut i = self.lock();
         if !i.queue.iter().any(|id| id == run_id) {
             i.queue.push_back(run_id.to_string());
         }
         i.messages.insert(run_id.to_string(), message.to_string());
+        i.slots.insert(run_id.to_string(), slot);
+    }
+
+    /// Prioridad, proyecto, repositorio y modelo local de una ejecución (para admission.rs).
+    fn slot_for(&self, run_id: &str) -> Slot {
+        let run = self.db.run_get(run_id).ok().flatten();
+        let project = run
+            .as_ref()
+            .and_then(|r| self.db.task_get(&r.task_id).ok().flatten())
+            .and_then(|t| self.db.project_get(&t.project_id).ok().flatten());
+        let model = run.as_ref().and_then(|r| r.model.clone()).or_else(|| crate::pi::default_model(&self.cfg.agent_dir));
+        Slot {
+            priority: if run.as_ref().is_some_and(|r| r.origin == "routine") { 1 } else { 0 },
+            project_id: project.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
+            project_limit: project.as_ref().and_then(|p| p.max_parallel).filter(|n| *n > 0).map(|n| n as usize),
+            repo: run
+                .as_ref()
+                .and_then(|r| crate::sessions::git_root(Path::new(&r.cwd)))
+                .map(|p| p.to_string_lossy().replace('/', "\\").to_lowercase()),
+            local: model.is_some_and(|m| crate::pi::is_local_model(&self.cfg.agent_dir, &m)),
+        }
     }
 
     fn pump(&self) {
         loop {
             let next = {
                 let mut i = self.lock();
-                if i.admitted.len() >= self.cfg.max_active {
-                    None
-                } else {
-                    i.queue.pop_front().map(|id| {
-                        i.admitted.insert(id.clone());
-                        let msg = i.messages.remove(&id).unwrap_or_default();
-                        (id, msg)
-                    })
-                }
+                let pick = {
+                    let none = Slot::default();
+                    let active: Vec<&Slot> = i.admitted.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
+                    let queued: Vec<&Slot> = i.queue.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
+                    admission::next(&queued, &active, i.max_active)
+                };
+                pick.and_then(|k| i.queue.remove(k)).map(|id| {
+                    i.admitted.insert(id.clone());
+                    let msg = i.messages.remove(&id).unwrap_or_default();
+                    (id, msg)
+                })
             };
             let Some((run_id, message)) = next else { break };
             match self.db.run_apply(&run_id, RunEvent::Admitted) {
-                Ok((run, _)) => {
-                    self.emit(AppEvent::RunChanged { run });
+                Ok(_) => {
+                    // Lo que decía mientras esperaba («en cola: …») ya no vale.
+                    if let Ok(run) = self.db.run_update(&run_id, &RunPatch { activity: Some(None), ..Default::default() }) {
+                        self.emit(AppEvent::RunChanged { run });
+                    }
                     let me = self.arc();
                     tauri::async_runtime::spawn(async move { me.launch(run_id, message).await });
                 }
@@ -481,13 +538,45 @@ impl Pool {
                 }
             }
         }
+        self.explain_queue();
         self.emit_pool();
+    }
+
+    /// Lo que no cabe queda en cola y se ve: cada una dice por qué espera.
+    fn explain_queue(&self) {
+        let reasons: Vec<(String, String)> = {
+            let i = self.lock();
+            let none = Slot::default();
+            let active: Vec<&Slot> = i.admitted.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
+            i.queue
+                .iter()
+                .map(|id| {
+                    let why = admission::blocker(i.slots.get(id).unwrap_or(&none), &active, i.max_active);
+                    (id.clone(), why.map(|w| w.text()).unwrap_or_else(|| "en cola".into()))
+                })
+                .collect()
+        };
+        for (id, text) in reasons {
+            let Ok(Some(run)) = self.db.run_get(&id) else { continue };
+            if run.state == RunState::Queued && run.activity.as_deref() != Some(text.as_str()) {
+                if let Ok(run) = self.db.run_update(&id, &RunPatch { activity: Some(Some(text)), ..Default::default() }) {
+                    self.emit(AppEvent::RunChanged { run });
+                }
+            }
+        }
     }
 
     /// Si la ejecución dejó de estar activa, libera su lugar y deja pasar a la siguiente.
     fn after_state(&self, run: &Run) {
         if !run.state.is_active() {
-            let freed = self.lock().admitted.remove(&run.id);
+            let freed = {
+                let mut i = self.lock();
+                let freed = i.admitted.remove(&run.id);
+                if !i.queue.iter().any(|q| q == &run.id) {
+                    i.slots.remove(&run.id);
+                }
+                freed
+            };
             if freed {
                 self.pump();
             }
@@ -1083,11 +1172,11 @@ impl Pool {
     }
 
     fn emit_pool(&self) {
-        let (active, queued, live, turns) = {
+        let (active, queued, live, max_active, turns) = {
             let i = self.lock();
-            (i.admitted.len(), i.queue.len(), i.live.len(), i.broker.snapshot())
+            (i.admitted.len(), i.queue.len(), i.live.len(), i.max_active, i.broker.snapshot())
         };
-        self.emit(AppEvent::PoolChanged { active, queued, live, turns });
+        self.emit(AppEvent::PoolChanged { active, queued, live, max_active, turns });
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

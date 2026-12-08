@@ -14,6 +14,9 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 | (F1 D) Los permisos elegidos en el encabezado de una **tarea** cambiaban el modo **global** (`permissions.json`) | en la instancia de prueba el global pasó a «auto» sin tocar Ajustes | `/pilas-permissions <modo> --sesion` cambia solo esa conversación; el global solo se cambia en Ajustes. Probado en la UI y en `pool_con_pi_real` (el archivo global no cambia) |
 | (F1 D) Los paneles de memoria, skills y retro mostraban la última foto que publicó algún proceso | sin proceso vivo, no estaban al día | Proyecto › Notas y skills y Ajustes leen y cambian el disco desde Rust (`knowledge.rs`), sin Pi; la tarea solo muestra lo recordado en el último turno |
 | (F1 D) `npm run smoke` no terminaba después de responder | exit 124 con `timeout`, después de `agent_settled` | `process.exit()` tras matar el árbol de Pi: sale en ~5 s |
+| (F2 E) El candado de un modelo local y el del escritorio eran por proceso | con varios procesos Pi no protegían nada | repartidor de turnos en Rust (`broker.rs`) para todos los procesos y subagentes; pruebas multiproceso sin cargar modelos (`un_modelo_local_a_la_vez`, `un_escritorio_a_la_vez`) |
+| (F2 E) z.ai rechazaba la 7.ª y la 8.ª petición simultánea a GLM-5.4 (429/1302) | `bench/pool/concurrencia.mjs` | turnos por modelo (z.ai: 5, ajustable) y 5 reintentos de Pi si el usuario no fijó otros: 8 a la vez sin un 1302 (`ocho_a_la_vez_sin_1302`) |
+| (F2 E) Una tarea en cola decía «Arrancando…» aunque esperara minutos | con límite 1 | la cola dice por qué espera (`admission.rs`) en Tarea, Inicio y Proyecto; el límite sube a 4 |
 | (F1 D) La instancia de prueba era idéntica a la ventana real | dos ventanas «Pilas» a la vez | título «Pilas · PRUEBA (datos aparte)», etiqueta PRUEBA en la barra, tooltip «Pilas (prueba)» y carpeta del agente propia (`PILAS_AGENT_DIR`) |
 
 ## Máquinas de estado implícitas
@@ -47,12 +50,16 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 8. Sin vigilante: si el proveedor se cuelga, "trabajando" no termina solo (existe *Detener*).
 
 ### Antes de permitir más de una ejecución a la vez (plan F2, `docs/PLAN-PROYECTOS.md`)
-- `LocalModels` (un modelo local) y el dueño del escritorio son candados **por proceso** (globalThis): con varios procesos Pi no protegen nada. → repartidor de turnos en Rust (F2.1).
-- z.ai acepta ~6 peticiones simultáneas en GLM-5.4; la 7.ª y la 8.ª fallaron con 429/1302 aun tras los reintentos de Pi (medido con `bench/pool/concurrencia.mjs`). → turnos por modelo (F2.1).
+- ✅ (F2 E) `LocalModels` (un modelo local) y el dueño del escritorio son candados **por proceso** (globalThis): con varios procesos Pi no protegen nada. → repartidor de turnos en Rust (F2.1).
+- ✅ (F2 E) z.ai acepta ~6 peticiones simultáneas en GLM-5.4; la 7.ª y la 8.ª fallaron con 429/1302 aun tras los reintentos de Pi (medido con `bench/pool/concurrencia.mjs`). → turnos por modelo (F2.1).
 - La puesta al día de la retro corre en cada proceso al iniciar sesión: dos procesos del mismo proyecto revisarían las mismas sesiones. → la dispara Rust, una a la vez (F2.4).
 - `.usage.json` de skills se escribe sin bloqueo entre procesos. → escritura atómica (F2.10).
 - Desde el punto B la puesta al día de la retro corre en **cada arranque de proceso**, también al reanudar una tarea tras 10 min sin uso, y puede revisar la propia sesión en pausa (lecciones con dedupe por embeddings; solo sesiones con ≥2 turnos). Aceptable con una ejecución a la vez; → la dispara Rust al terminar cada ejecución (F2.4, `PILAS_RETRO_CATCHUP=0`).
-- Con límite 1, si el usuario empieza otra tarea mientras una trabaja, la nueva queda *en cola* hasta que la anterior termine (se ve en el estado). → F2 sube el límite.
+- ✅ (F2 E) Con límite 1, si el usuario empieza otra tarea mientras una trabaja, la nueva queda *en cola* hasta que la anterior termine (se ve en el estado). → F2 sube el límite (4) y la cola dice por qué espera.
+- (F2 E) En automático, dos tareas del mismo repositorio git van una tras otra hasta las copias aisladas (F2.6). Con *a la vez* ≥ 2 en el proyecto entran juntas y pueden pisarse los archivos: es decisión del usuario.
+- (F2 E) Con 4 trabajando, cada proceso carga su propio embedder (~320 MB de ~710 MB): ~2.8 GB hasta los embeddings compartidos (F2.3; criterio 3 pide ≤ 2.3 GB).
+- (F2 E) «Tus tareas antes que las rutinas» solo está probado en la tabla de `admission.rs`: las rutinas llegan en F3.
+- (F2 E) Si otra app usa la misma clave de z.ai al mismo tiempo, el cupo de 5 puede no bastar; quedan los 5 reintentos de Pi y el aviso «reintentando n/5» en la tarea.
 - Desde F1 D, memoria y skills se leen y cambian desde Rust sin despertar procesos. Solo «Revisar ahora» (`/pilas-retro`) en una tarea con el proceso apagado lo despierta (~2 s, ~710 MB) hasta el siguiente apagado por inactividad.
 - Al **continuar** una conversación (tarea hecha o importada), Pi reporta tokens y costo de toda la sesión: el intento nuevo incluye los anteriores de esa sesión (la etiqueta lo dice). Sumar costos por tarea los contaría dos veces. → guardar la línea base al reanudar (F4, avance y costos).
 - Con la ventana a menos de ~1020 px de ancho, la Tarea oculta el panel lateral (Trabajos, subagentes, lo recordado); las herramientas siguen visibles dentro del chat.

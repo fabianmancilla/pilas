@@ -10,8 +10,10 @@ Claude Code se usa como trabajador por CLI (`claude -p`), y se pueden combinar m
 React/TS (src/)            Inicio · Proyecto (Tareas | Notas y skills) · Tarea (chat) · Ajustes · Ctrl+K — solo pinta
    ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · knowledge_* · …
 Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecuciones, avisos)
-   pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; cola (F1: 1 a la vez),
-                           apagado por inactividad, reanudación con --session, recuperación tras caída
+   pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; apagado por inactividad,
+                           reanudación con --session, recuperación tras caída
+   admission.rs            quién sale de la cola: 4 a la vez, una por repo git, una con modelo local
+   broker.rs               turnos entre procesos: cupo por modelo, un modelo local, un escritorio
    tray.rs                 bandeja de Windows: cerrar = ocultar, Abrir / Salir, una sola instancia
    titles.rs · helpers.rs  títulos con el modelo barato vía engine/helpers/*.ts (fuera del agente)
    ▲ JSONL (proc.rs: Job Object por proceso, sin huérfanos)
@@ -25,7 +27,9 @@ node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e eng
 | `engine/package.json` | Versión **fijada** de Pi (`@earendil-works/pi-coding-agent` 1.8.0). Actualizar = cambiar la versión y correr `npm run smoke`. |
 | `engine/extensions/` | Extensiones TS de Pilas. Todo `*.ts` aquí se carga automáticamente: `claude-code.ts` (trabajador Claude Code), `subagents.ts` (carga `@tintinweb/pi-subagents` 0.26.3, versión fijada) y `pilas-bridge.ts` (lleva el estado de los subagentes a la UI y registra `/pilas-steer` y `/pilas-stop`). |
 | `engine/scripts/smoke-rpc.mjs` | Prueba del protocolo RPC sin la interfaz. |
-| `src-tauri/src/pool.rs` | Procesos Pi por ejecución: cola, arranque bajo demanda, apagado a los 10 min sin uso, reanudación (`--session`), recuperación tras caída (máx. 3 en 2 min), diálogos → avisos. Eventos a la UI por un solo canal (`AppEvent`). |
+| `src-tauri/src/admission.rs` | Quién pasa de la cola a trabajar (decisión pura con pruebas de tabla): hasta 4 a la vez (Ajustes, 1 a 8; cada proceso pesa ~0.7 GB), el límite *a la vez* del proyecto o, en automático, una por repositorio git hasta las copias aisladas (F2.6), una sola con modelo local, tus tareas antes que las rutinas; lo bloqueado no tapa a lo demás. La que espera dice por qué («en cola: otra tarea trabaja en este repositorio»). |
+| `src-tauri/src/broker.rs`, `engine/lib/turns.ts` | Repartidor de turnos entre procesos y subagentes: el guardián pide turno antes de cada llamada al modelo y antes de la primera acción de escritorio del turno (diálogo RPC `pilas:turno` que Rust contesta «ok»; se suelta con un widget). Cupo por modelo remoto (z.ai: 5, ajustable en Ajustes), un modelo local y un dueño del escritorio para todos; si un proceso muere, suelta todo. Solo actúa con `PILAS_TURNS=1` (lo pone el pool): smoke y Pi a mano no esperan. |
+| `src-tauri/src/pool.rs` | Procesos Pi por ejecución: cola con admisión (`admission.rs`) y turnos (`broker.rs`), arranque bajo demanda, apagado a los 10 min sin uso, reanudación (`--session`), recuperación tras caída (máx. 3 en 2 min), diálogos → avisos. Eventos a la UI por un solo canal (`AppEvent`). |
 | `src-tauri/src/proc.rs`, `runs.rs` | Un proceso `pi --mode rpc` (JSONL solo por LF, respuestas por `id`, Job Object); intérprete puro de eventos de Pi → estado, actividad ("editando policy.ts"), costo y diálogos. |
 | `src-tauri/src/db.rs`, `model.rs`, `work.rs` | `~/.pilas/pilas.db` (WAL, migraciones, respaldo diario); reglas de estado de Tarea y Ejecución como funciones puras; comandos Tauri. |
 | `src-tauri/src/sessions.rs` | Leer una conversación sin arrancar Pi (rama activa) e importar las sesiones viejas como tareas *hechas* (proyecto por repositorio git; sin subagentes). |
@@ -100,10 +104,13 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 | Política | `engine/lib/policy.ts` | Decide qué pregunta. **seguro** (por defecto): borrar en masa, git push/destructivo, instalar en el sistema, scripts descargados, secretos, escribir fuera del proyecto y toda herramienta MCP (escritorio). **estricto**: toda escritura/comando. **auto**: nada. Prueba: `node engine/scripts/policy-test.ts`. |
 | Guardián | `engine/guard/index.ts` | Hook `tool_call`. Se registra en `~/.pilas/agent/settings.json → extensions` (lo escribe `pi.rs` en cada arranque) para que corra **también dentro de los subagentes**, que no reciben las `-e`. 0 tokens. |
 | Permisos | `engine/extensions/permissions.ts` | Pregunta en la UI de la sesión principal (tarjeta no bloqueante, 5 min = rechazar); "permitir en esta sesión" por clase de acción; widget `pilas:permissions`; `/pilas-permissions <modo>`. |
-| Un modelo local | `engine/lib/guard-runtime.ts` | Rechaza lanzar un subagente con *otro* modelo local; como red de seguridad, las peticiones a un segundo modelo local esperan a que termine el primero. Prueba: `node engine/scripts/guard-test.ts`. |
+| Un modelo local | `engine/lib/guard-runtime.ts` | Rechaza lanzar un subagente con *otro* modelo local; como red de seguridad, las peticiones a un segundo modelo local esperan a que termine el primero. Prueba: `node engine/scripts/guard-test.ts`. Entre procesos lo aseguran `admission.rs` (una ejecución con modelo local) y `broker.rs` (un turno de modelo local a la vez). |
+| Turnos | `engine/lib/turns.ts` + `src-tauri/src/broker.rs` | Antes de cada llamada al modelo y de la primera acción de escritorio del turno pide turno a Rust; la tarea se ve «esperando turno de glm-5.4 (lugar 2 en la fila)» o «esperando el escritorio (lo usa «…»)». Pi reintenta 5 veces los 429/1302 (si `settings.json` no fija otra cosa). |
 | Recuperación | `src-tauri/src/pool.rs` (+ `model.rs`) | La hace Rust, aunque la ventana esté cerrada: si el proceso de una ejecución activa muere, se relanza con la misma sesión y se repite el turno (máx. 3 veces en 2 min; luego la ejecución queda *falló* con el final del stderr). Probado matando el proceso a mitad de turno (`pool_con_pi_real`). |
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
+
+Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ignored <nombre> --nocapture`): `turnos_con_pi_real` (~45 s, ~$0.025: fila de turnos, matar un proceso con el turno tomado, dos tareas en el mismo repositorio), `ocho_a_la_vez_sin_1302` (~15 s, ~$0.05: 8 a la vez con glm-5.4), `un_modelo_local_a_la_vez` y `un_escritorio_a_la_vez` (gratis: modelo y escritorio falsos en 127.0.0.1 y `engine/scripts/fixtures/fake-desktop.ts`; no cargan modelos ni tocan el escritorio).
 
 ## Skills propios (Pilas aprende procedimientos)
 
@@ -153,6 +160,10 @@ Pendiente:
     - [x] Punto B: el chat corre sobre el pool como "una tarea": Pi arranca con el primer mensaje (no al abrir), se apaga sin uso y se reanuda al escribir; al abrir se reabre la última tarea leyendo su sesión del disco; las sesiones viejas se importaron como tareas hechas. Prueba con Pi real: `cargo test --lib -- --ignored pool_con_pi_real --nocapture` (~40 s, ~$0.015 con glm-5-turbo). Falta la prueba visual de una conversación en la ventana.
     - [x] Punto C: navegación. Barra lateral con puntos vivos (● trabajando, número = te necesita); Inicio (Necesita tu atención con permisos y preguntas que se responden ahí, En curso, Hoy, Recientes); Proyecto › Tareas en lista agrupada o tablero (arrastrar entre Backlog, Siguiente y Hechas), alta rápida, ☀ para hoy, mover; Tarea con encabezado (estado, «hecho cuando», fecha, notas, proyecto, intento, modelo, permisos), ▶ Ejecutar (el contexto de la tarea va en el primer mensaje), Aceptar / Pedir cambios / Otro intento / Descartar, continuar conversaciones hechas o importadas; Ctrl+K con *Hazlo ahora* / *Al backlog* y proyecto sugerido por el texto. Probado en una instancia aislada por CDP (`scripts/ui/`).
     - [x] Punto D: bandeja de Windows (cerrar = ocultar, Abrir/Salir, una sola instancia, `--salir`); títulos automáticos con el modelo barato; Proyecto › Notas y skills y Ajustes leídos del disco (memoria, skills, retrospectivas, modelos y permisos globales) y modelo y permisos por proyecto; los permisos de una tarea ya no cambian los globales; instancias de prueba marcadas y con agente aislado.
-  - [ ] F2: varias a la vez (repartidor de turnos por modelo, embeddings compartidos, bandeja de avisos, copias aisladas).
+  - [ ] F2: varias a la vez. Puntos de control E–H en `docs/PLAN-PROYECTOS.md`.
+    - [x] Punto E: turnos y pool a 4. Repartidor de turnos entre procesos (cupo por modelo, un modelo local, un escritorio; un proceso que muere suelta todo) y admisión (4 a la vez en Ajustes, *a la vez* por proyecto, una por repositorio git, tus tareas antes que las rutinas); la tarea en cola dice por qué espera. Criterios 1, 5 y 6 verificados con Pi real: 8 a la vez con glm-5.4 sin un 1302; matar un proceso con el turno tomado lo libera en 0.5 s; nunca dos usando el escritorio ni dos con modelo local.
+    - [ ] Punto F: embeddings compartidos, retro disparada por Rust, bandeja de avisos con notificaciones, escrituras concurrentes.
+    - [ ] Punto G: copias aisladas (`git worktree`) e integración; revisión completa.
+    - [ ] Punto H: plan y paso actual, ejecutar en paralelo, costos, chat virtualizado.
   - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).
   - [ ] F4: ruta y avance (hitos Ahora/Siguiente/Después, "planifica conmigo", revisión semanal).

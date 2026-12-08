@@ -47,7 +47,7 @@ export type WorkState = {
   /** Avisos abiertos ("Necesita tu atención"). */
   inbox: InboxItem[];
   /** `turns`: modelos, modelo local y escritorio en uso o con fila (repartidor de turnos). */
-  pool: { active: number; queued: number; live: number; turns: TurnUse[] };
+  pool: { active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] };
   /** Tareas vistas o cambiadas (las vistas las leen de aquí). */
   tasks: Record<string, Task>;
   /** Sube con cada cambio de tarea: las listas se vuelven a pedir. */
@@ -62,7 +62,7 @@ let state: WorkState = {
   projects: [],
   runs: {},
   inbox: [],
-  pool: { active: 0, queued: 0, live: 0, turns: [] },
+  pool: { active: 0, queued: 0, live: 0, maxActive: 4, turns: [] },
   tasks: {},
   tasksVersion: 0,
   quitAsk: null,
@@ -222,7 +222,7 @@ function onEvent(ev: AppEvent) {
       refreshInbox();
       return;
     case "poolChanged":
-      set({ pool: { active: ev.active, queued: ev.queued, live: ev.live, turns: ev.turns ?? [] } });
+      set({ pool: { active: ev.active, queued: ev.queued, live: ev.live, maxActive: ev.maxActive ?? 4, turns: ev.turns ?? [] } });
       return;
     case "quitRequested":
       set({ quitAsk: { active: ev.active } });

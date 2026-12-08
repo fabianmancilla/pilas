@@ -16,8 +16,10 @@ import {
   setDefaultModel,
   setGlobalPermissions,
   setSetting,
+  setMaxActive,
   setTurnCaps,
   CHEAP_MODEL_KEY,
+  MAX_ACTIVE_KEY,
   TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
@@ -32,9 +34,13 @@ export function SettingsView() {
   const [cheap, setCheap] = useState("");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
+  const [maxActive, setMaxActiveState] = useState(4);
 
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
+    void getSetting(MAX_ACTIVE_KEY)
+      .then((v) => v && setMaxActiveState(Number(v) || 4))
+      .catch(() => undefined);
     void getSetting(TURN_CAPS_KEY)
       .then((v) => {
         try {
@@ -64,6 +70,16 @@ export function SettingsView() {
       await setSetting(CHEAP_MODEL_KEY, v);
       setCheap(v);
       toast(`Modelo barato: ${v || DEFAULT_CHEAP}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function pickMaxActive(n: number) {
+    if (!Number.isInteger(n) || n < 1 || n > 8) return;
+    try {
+      await setMaxActive(n);
+      setMaxActiveState(n);
+      toast(`Hasta ${n} ${n === 1 ? "tarea" : "tareas"} trabajando a la vez`);
     } catch (e) {
       toastError(e);
     }
@@ -161,6 +177,19 @@ export function SettingsView() {
           </Section>
 
           <Section title="Pilas">
+            <label className="setting-row">
+              <span>Tareas trabajando a la vez</span>
+              <input
+                className="cap-input"
+                type="number"
+                min={1}
+                max={8}
+                value={maxActive}
+                onChange={(e) => void pickMaxActive(Number(e.target.value))}
+                title="Las demás esperan en cola (y dicen por qué)"
+              />
+            </label>
+            <p className="muted small">Cada una usa ~0.7 GB de RAM mientras trabaja. Las demás esperan en cola y dicen por qué.</p>
             <p className="muted small">Cerrar la ventana no sale: Pilas sigue en la bandeja de Windows (junto al reloj) para terminar lo que esté haciendo.</p>
             <div>
               <button className="danger" onClick={() => void quitApp(false).catch(toastError)}>
