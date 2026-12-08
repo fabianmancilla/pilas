@@ -297,7 +297,8 @@ export class MemoryStore {
   }
 
   lastRetro(): RetroRecord | undefined {
-    const r = this.db.prepare("SELECT * FROM retros ORDER BY at DESC LIMIT 1").get() as any;
+    // La más reciente que sí corrió (las omitidas se guardan con model "-").
+    const r = this.db.prepare("SELECT * FROM retros WHERE model IS NOT '-' ORDER BY at DESC LIMIT 1").get() as any;
     return r ? { sessionFile: r.session_file, at: r.at, model: r.model, result: JSON.parse(r.result ?? "null") } : undefined;
   }
 
