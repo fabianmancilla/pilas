@@ -1,4 +1,4 @@
-import { textOf, type BridgeEvent, type PiEvent, type SubagentSnapshot } from "./bridge";
+import { textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type SubagentSnapshot } from "./bridge";
 
 export type Status = "stopped" | "starting" | "idle" | "working";
 
@@ -44,6 +44,8 @@ export type State = {
   items: Item[];
   usage: Usage;
   subagents: SubagentSnapshot | null;
+  memory: MemorySnapshot | null;
+  memoryList: MemoryNoteView[] | null;
   dialogs: Dialog[];
   queue: { steering: string[]; followUp: string[] };
   log: string[];
@@ -64,6 +66,8 @@ export const initialState: State = {
   items: [],
   usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
   subagents: null,
+  memory: null,
+  memoryList: null,
   dialogs: [],
   queue: { steering: [], followUp: [] },
   log: [],
@@ -242,6 +246,14 @@ function onPiEvent(state: State, e: PiEvent): State {
 function onExtensionUi(state: State, e: PiEvent): State {
   switch (e.method) {
     case "setWidget":
+      if (e.widgetKey === "pilas:memory" || e.widgetKey === "pilas:memory-list") {
+        try {
+          const data = e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null;
+          return e.widgetKey === "pilas:memory" ? { ...state, memory: data } : { ...state, memoryList: data?.notes ?? null };
+        } catch {
+          return state;
+        }
+      }
       if (e.widgetKey === "pilas:subagents") {
         try {
           return { ...state, subagents: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };

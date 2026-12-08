@@ -4,6 +4,8 @@
   "description": "Pinned Pi harness used by Pilas (spawned by the Rust backend in RPC mode).",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.8.0",
+    "@huggingface/transformers": "4.3.2",
     "@tintinweb/pi-subagents": "0.26.3"
-  }
+  },
+  "type": "module"
 }

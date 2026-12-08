@@ -102,6 +102,24 @@ export type SubagentSnapshot = {
   workflows: Array<Record<string, any>>;
 };
 
+/** Estado de memoria que publica engine/extensions/memory.ts. */
+export type MemoryNoteView = { id: string; kind: string; scope: string; text: string; score?: number; via?: string; uses?: number };
+export type MemorySnapshot = {
+  v: 1;
+  engine: string;
+  error?: string;
+  counts: { lesson: number; fact: number; episode: number };
+  budget: number;
+  corePath: string;
+  coreTokens: number;
+  coreTruncated: boolean;
+  project: string;
+  lastRecall: { query: string; tokens: number; ms: number; notes: MemoryNoteView[] } | null;
+};
+
+export const forgetMemory = (id: string) => rpc({ type: "prompt", message: `/pilas-memory-forget ${id}` });
+export const requestMemoryList = () => rpc({ type: "prompt", message: "/pilas-memory-list" });
+
 /** Controla subagentes vía comandos de pilas-bridge (se ejecutan al instante, incluso en un turno). */
 export const steerSubagent = (id: string, message: string) =>
   rpc({ type: "prompt", message: `/pilas-steer ${id} ${message}` });
