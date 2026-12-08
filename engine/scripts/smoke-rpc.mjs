@@ -46,6 +46,14 @@ child.stdout.on("data", (chunk) => {
     if (msg.type === "message_update" && msg.assistantMessageEvent?.type === "text_delta")
       process.stdout.write(msg.assistantMessageEvent.delta);
     if (msg.type === "agent_settled") settled(msg);
+    if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:memory" && msg.widgetLines?.[0]) {
+      const m = JSON.parse(msg.widgetLines[0]);
+      const r = m.lastRecall;
+      const line = `motor=${m.engine} notas=${JSON.stringify(m.counts)} núcleo=${m.coreTokens}tok` +
+        (r ? ` | recuerdo ${r.tokens}tok ${r.ms}ms: ${r.notes.map((n) => `${n.id}(${n.score})`).join(", ")}` : " | sin recuerdo");
+      if (line !== globalThis.__lastMem) console.error(`[memoria] ${line}`);
+      globalThis.__lastMem = line;
+    }
     if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:subagents" && msg.widgetLines?.[0]) {
       const snap = JSON.parse(msg.widgetLines[0]);
       const line = snap.agents
@@ -105,6 +113,13 @@ try {
     if (process.env.SMOKE_LINGER) await new Promise((r) => setTimeout(r, Number(process.env.SMOKE_LINGER)));
     const stats = await req({ type: "get_session_stats" });
     console.log("tokens:", JSON.stringify(stats.data.tokens), "contexto:", JSON.stringify(stats.data.contextUsage));
+    if (process.env.SMOKE_CHECK_EPHEMERAL) {
+      const msgs = await req({ type: "get_messages" });
+      const leaked = (msgs.data.messages ?? msgs.data).filter((m) => m.role === "user" && JSON.stringify(m.content).includes("memoria_relevante"));
+      console.log(`memoria guardada en mensajes del usuario: ${leaked.length ? "SÍ (mal)" : "no (efímera, bien)"}`);
+      const anywhere = (msgs.data.messages ?? msgs.data).filter((m) => JSON.stringify(m).includes("memoria_relevante")).map((m) => m.role);
+      if (anywhere.length) console.log(`  (la etiqueta aparece en mensajes con rol: ${anywhere.join(", ")})`);
+    }
   }
   console.log("eventos:", JSON.stringify(counts));
 } catch (e) {

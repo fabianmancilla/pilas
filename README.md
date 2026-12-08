@@ -43,6 +43,21 @@ npm run tauri dev           # app en modo desarrollo
 
 Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
 
+## Memoria
+
+| Capa | Dónde vive | Cómo entra al prompt |
+|---|---|---|
+| Núcleo | `~/.pilas/agent/memory/core.md` (editable desde la UI) | Siempre, como sección estable del system prompt; tope 150 tokens (`PILAS_MEMORY_CORE_CAP`) |
+| Proyecto | `AGENTS.md` del repo (lo carga Pi) | Siempre; mantenerlo corto |
+| Lecciones y datos | `~/.pilas/agent/memory/memory.db` (SQLite, `node:sqlite`) | Solo las relevantes al mensaje: puntaje ≥ 0.32 y a menos de 0.12 de la mejor, máximo 6, tope 800 tokens por turno (`PILAS_MEMORY_BUDGET`). Inyección **efímera**: no se guarda en la sesión |
+| Episodios | misma base, `kind=episode` | Solo con la herramienta `memory_search` |
+| Procedimientos | skills de Pi | Descripción de una línea; el cuerpo se carga al usarse |
+
+- Embeddings: EmbeddingGemma-300m q4 en CPU dentro de Pi (ver `bench/embeddings`). El modelo carga en segundo plano (~1.6 s) y, si no está disponible, la búsqueda cae a palabras (FTS5).
+- Herramientas: `memory_search`, `memory_save` (detecta duplicados a partir de 0.90 de similitud y pide `replaces` o `force`) y `memory_forget`. Su costo fijo es de ~360 tokens (prompt base: 4.9K → 5.3K).
+- La UI muestra qué notas se usaron en cada turno y deja ver o borrar todas las notas y editar el núcleo.
+- Pruebas: `node engine/scripts/memory-test.ts` (calidad y respaldo, sin Pi) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
+
 ## Estado (esqueleto)
 
 Verificado el 7 dic 2026:
@@ -53,7 +68,9 @@ Verificado el 7 dic 2026:
 Pendiente:
 - [x] Subagentes en paralelo (`pi-subagents` + `pilas-bridge.ts`). Verificado con el motor: 2 en paralelo, corregir a mitad de la tarea y detener. Ajustes en `~/.pilas/agent/subagents.json` (descripción `compact` y workflows como skill): el prompt base pasa de ~10.4K a ~4.9K tokens. Pruebas: `SMOKE_STEER="..."`, `SMOKE_STOP=1` y `SMOKE_LINGER=ms` en `smoke-rpc.mjs`.
 - [ ] Revisar el panel de subagentes en la UI (hecho, pero sin prueba visual).
-- [ ] Memoria con presupuesto fijo de tokens y recuperación bajo demanda.
+- [x] Memoria con presupuesto fijo de tokens (`engine/extensions/memory.ts`, `engine/lib/`). Detalles abajo.
+- [ ] Episodios automáticos al cerrar sesión. Llegan con la auto-mejora; hoy solo se guardan con `memory_save kind=episode`.
+- [ ] Pasarle a `claude_code` las 2-3 lecciones relevantes dentro de la tarea delegada.
 - [ ] Ciclo de auto-mejora: fricción → retrospectiva → lecciones.
 - [ ] Uso de computadora vía cua-driver (MCP).
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.

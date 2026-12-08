@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import {
   enabledModelPatterns,
   filterModels,
+  forgetMemory,
+  requestMemoryList,
   rpc,
   send as sendToPi,
   startPi,
@@ -9,8 +11,11 @@ import {
   stopPi,
   stopSubagent,
   type PiModel,
+  type MemorySnapshot,
+  type MemoryNoteView,
   type SubagentView,
 } from "./pi/bridge";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { initialState, reducer, type Item } from "./pi/store";
 import "./App.css";
 
@@ -141,6 +146,88 @@ function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) 
             ■ Detener
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
+
+function MemoryPanel({
+  mem,
+  list,
+  onError,
+}: {
+  mem: MemorySnapshot;
+  list: MemoryNoteView[] | null;
+  onError: (msg: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const total = mem.counts.lesson + mem.counts.fact + mem.counts.episode;
+  const recall = mem.lastRecall;
+
+  async function forget(id: string) {
+    if (!window.confirm(`¿Borrar la nota ${id} de la memoria?`)) return;
+    const r = await forgetMemory(id).catch((e) => ({ success: false, error: String(e) }));
+    if (!r.success) return onError(`No pude borrar ${id}: ${r.error}`);
+    if (showAll) void requestMemoryList();
+  }
+  async function toggleAll() {
+    if (!showAll) await requestMemoryList().catch((e) => onError(String(e)));
+    setShowAll((v) => !v);
+  }
+
+  const Note = ({ n }: { n: MemoryNoteView }) => (
+    <div className="mem-note">
+      <div className="mem-note-head">
+        <span className="mem-id">{n.id}</span>
+        <span>{KIND_LABEL[n.kind] ?? n.kind}</span>
+        {n.scope === "project" && <span>proyecto</span>}
+        {n.score !== undefined && <span>{n.score.toFixed(2)}</span>}
+        {n.uses !== undefined && <span>usada {n.uses}×</span>}
+        <button className="mem-x" title="Borrar" onClick={() => void forget(n.id)}>
+          ×
+        </button>
+      </div>
+      <div>{n.text}</div>
+    </div>
+  );
+
+  return (
+    <div className="memory">
+      <div className="side-head">
+        <h3>Memoria</h3>
+        <span className="muted" title={mem.error}>
+          {mem.engine} · {total} notas
+        </span>
+      </div>
+      <div className="sub-meta">
+        <span title={mem.corePath}>
+          núcleo {mem.coreTokens} tok{mem.coreTruncated ? " (recortado)" : ""}
+        </span>
+        <span>tope {mem.budget} tok/turno</span>
+        <button className="link" onClick={() => void openPath(mem.corePath).catch((e) => onError(String(e)))}>
+          editar núcleo
+        </button>
+        <button className="link" onClick={() => void toggleAll()}>
+          {showAll ? "ocultar todas" : "ver todas"}
+        </button>
+      </div>
+      {showAll ? (
+        <div className="mem-list">{(list ?? []).length ? list!.map((n) => <Note key={n.id} n={n} />) : <p className="muted small">Sin notas.</p>}</div>
+      ) : recall ? (
+        <>
+          <div className="muted small">
+            Último turno: {recall.notes.length} notas · {recall.tokens} tok · {recall.ms} ms
+          </div>
+          <div className="mem-list">
+            {recall.notes.map((n) => (
+              <Note key={n.id} n={n} />
+            ))}
+          </div>
+        </>
+      ) : (
+        <p className="muted small">El último turno no necesitó memoria.</p>
       )}
     </div>
   );
@@ -369,6 +456,7 @@ export default function App() {
         </section>
 
         <aside className="side">
+          {state.memory && <MemoryPanel mem={state.memory} list={state.memoryList} onError={notifyError} />}
           {subagents.length > 0 && (
             <>
               <div className="side-head">
