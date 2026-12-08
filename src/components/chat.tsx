@@ -1,25 +1,12 @@
 /**
- * Piezas del chat de una tarea: mensajes, herramientas, diálogos, permisos y paneles
- * (subagentes, skills, memoria y retrospectiva). Antes vivían en App.tsx.
+ * Piezas del chat de una tarea: mensajes, herramientas, diálogos, permisos, subagentes y lo que
+ * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
+ * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
 import { useDeferredValue, useEffect, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "./Markdown";
-import {
-  forgetMemory,
-  requestMemoryList,
-  runRetro,
-  steerSubagent,
-  stopSubagent,
-  applySkill,
-  deleteSkill,
-  type MemorySnapshot,
-  type MemoryNoteView,
-  type RetroSnapshot,
-  type SubagentView,
-  type SkillCandidate,
-  type SkillsSnapshot,
-} from "../pi/bridge";
+import { navigate } from "../nav";
+import { runRetro, steerSubagent, stopSubagent, type MemorySnapshot, type RetroSnapshot, type SubagentView } from "../pi/bridge";
 import type { Dialog, Item, PermissionsSnapshot } from "../pi/store";
 import type { RunState } from "../work/api";
 
@@ -254,229 +241,86 @@ export function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: s
   );
 }
 
-/** Borrador de skill propuesto por la retrospectiva: se revisa y se aplica con un clic. */
-export function SkillCandidateCard({ c, source, onError }: { c: SkillCandidate; source: string; onError: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [done, setDone] = useState(false);
-  const patching = c.action === "patch";
-  return (
-    <div className="retro-item skill-cand">
-      <div>
-        <span className="retro-tag">{patching ? "mejorar skill" : "skill nuevo"}</span> <strong>{c.name}</strong>: {c.why}
-      </div>
-      {c.body && (
-        <div className="skill-cand-actions">
-          <button className="link" onClick={() => setOpen((v) => !v)}>
-            {open ? "ocultar borrador" : "ver borrador"}
-          </button>
-          <button
-            className="link"
-            disabled={done}
-            onClick={() =>
-              void applySkill(c, source)
-                .then(() => setDone(true))
-                .catch((e) => onError(String(e)))
-            }
-          >
-            {done ? "aplicado ✓" : patching ? "aplicar mejora" : "crear skill"}
-          </button>
-        </div>
-      )}
-      {open && c.body && (
-        <div className="sub-result">
-          {c.description && <p className="muted small">{c.description}</p>}
-          <Markdown text={c.body} />
-        </div>
-      )}
-    </div>
-  );
-}
+export const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
 
-export function SkillsPanel({ snap, onError }: { snap: SkillsSnapshot; onError: (m: string) => void }) {
+/**
+ * Memoria dentro de la tarea: qué recordó Pilas en el último turno de esta conversación y su
+ * retrospectiva. Ver y administrar todo (notas, skills, retrospectivas): Proyecto › Notas y skills.
+ */
+export function RecallBlock({
+  mem,
+  retro,
+  projectId,
+  sessionFile,
+  canRetro,
+  onError,
+}: {
+  mem: MemorySnapshot | null;
+  retro: RetroSnapshot | null;
+  projectId: string;
+  /** Sesión de esta conversación: la retrospectiva que publica el proceso puede ser de otra. */
+  sessionFile: string | null;
+  canRetro: boolean;
+  onError: (msg: string) => void;
+}) {
   const [open, setOpen] = useState(false);
-  const own = snap.skills.filter((s) => s.author === "pilas").length;
+  const recall = mem?.lastRecall;
+  const notes = recall?.notes ?? [];
+  const same = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
+  const raw = retro?.last;
+  const last = raw && !(raw as { skipped?: string }).skipped && sessionFile && raw.sessionFile && same(raw.sessionFile, sessionFile) ? raw : null;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   return (
-    <div className="skills">
+    <div className="memory">
       <div className="side-head">
-        <h3>Skills</h3>
-        <span className="muted" title="Lo que cuestan sus descripciones en cada prompt">
-          {snap.skills.length} ({own} de Pilas) · ~{snap.promptTokens} tok{snap.warn ? " ⚠" : ""}
-        </span>
+        <h3>Memoria</h3>
+        <button className="link" onClick={() => navigate({ kind: "project", id: projectId, tab: "notes" })} title="Memoria, skills y retrospectivas del proyecto">
+          Notas y skills →
+        </button>
       </div>
-      {snap.skills.length === 0 ? (
-        <p className="muted small">Pilas guardará aquí los procedimientos que aprenda (o pídele «guarda esto como skill»).</p>
-      ) : (
+      {notes.length > 0 ? (
         <>
-          <button className="link" onClick={() => setOpen((v) => !v)}>
-            {open ? "ocultar" : "ver skills"}
+          <button className="link small recall-toggle" onClick={() => setOpen((v) => !v)}>
+            Último turno: recordó {notes.length} nota{notes.length === 1 ? "" : "s"} · {recall!.tokens} tok {open ? "▴" : "▾"}
           </button>
           {open && (
             <div className="mem-list">
-              {snap.skills.map((s) => (
-                <div key={`${s.scope}:${s.name}`} className="mem-note">
+              {notes.map((n) => (
+                <div key={n.id} className="mem-note">
                   <div className="mem-note-head">
-                    <span className="mem-id">{s.name}</span>
-                    <span>{s.author === "pilas" ? "de Pilas" : "tuyo"}</span>
-                    {s.scope === "project" && <span>proyecto</span>}
-                    <span>usado {s.uses}×</span>
-                    <button className="link" onClick={() => void openPath(s.file).catch((e) => onError(String(e)))}>
-                      abrir
-                    </button>
-                    <button
-                      className="mem-x"
-                      title="Borrar (queda respaldo en .trash)"
-                      onClick={() => {
-                        if (window.confirm(`¿Borrar el skill «${s.name}»? Queda un respaldo en .trash.`)) void deleteSkill(s.name).catch((e) => onError(String(e)));
-                      }}
-                    >
-                      ×
-                    </button>
+                    <span className="mem-id">{n.id}</span>
+                    <span>{KIND_LABEL[n.kind] ?? n.kind}</span>
+                    {n.scope === "project" && <span>proyecto</span>}
+                    {n.score !== undefined && <span>{n.score.toFixed(2)}</span>}
                   </div>
-                  <div>{s.description}</div>
+                  <div>{n.text}</div>
                 </div>
               ))}
             </div>
           )}
         </>
+      ) : (
+        <p className="muted small">{mem ? "El último turno no necesitó memoria." : "Aquí verás qué recordó Pilas en cada turno."}</p>
       )}
-    </div>
-  );
-}
-
-export const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
-
-export const VERDICT: Record<string, string> = { useful: "útil", irrelevant: "irrelevante", wrong: "incorrecta" };
-
-export function RetroBlock({ retro, onError }: { retro: RetroSnapshot | null; onError: (msg: string) => void }) {
-  const raw = retro?.last as (RetroSnapshot["last"] & { skipped?: string }) | null | undefined;
-  const last = raw && !raw.skipped
-    ? { ...raw, lessons: raw.lessons ?? [], feedback: raw.feedback ?? [], skills: raw.skills ?? [] }
-    : null;
-  const when = last ? new Date(last.at).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" }) : "";
-  return (
-    <div className="retro">
-      <div className="retro-head">
-        <strong>Auto-mejora</strong>
-        <span className="muted small">{retro?.running ? "revisando sesión…" : last ? `última: ${when}` : "sin retrospectivas"}</span>
-        <button
-          className="link"
-          disabled={!!retro?.running}
-          title="Revisa esta sesión: guarda el episodio, aprende lecciones y califica las notas usadas"
-          onClick={() => void runRetro().catch((e) => onError(String(e)))}
-        >
-          retrospectiva
-        </button>
-      </div>
-      {last && !retro?.running && (
-        <div className="retro-body">
-          {last.error ? (
-            <div className="notice-error small">⚠ {last.error}</div>
-          ) : (
-            <>
-              <div className="muted small">
-                {last.userTurns} turnos · {last.frictions} fricciones · {last.model}
-              </div>
-              {last.lessons.map((l, i) => (
-                <div key={i} className="retro-item">
-                  <span className="retro-tag">{l.status === "saved" ? "nueva" : l.status === "updated" ? "corregida" : l.status}</span> {l.text}
-                </div>
-              ))}
-              {last.feedback.length > 0 && (
-                <div className="muted small">
-                  Notas usadas: {last.feedback.map((f) => `${f.id} ${VERDICT[f.verdict] ?? f.verdict}${f.result === "deleted" || f.result === "borrada" ? " (borrada)" : ""}`).join(" · ")}
-                </div>
-              )}
-              {last.skills.map((s, i) => (
-                <SkillCandidateCard key={`${last.at}-${i}`} c={s} source={last.sessionFile} onError={onError} />
-              ))}
-              {!last.lessons.length && !last.skills.length && <div className="muted small">Sin lecciones nuevas.</div>}
-            </>
-          )}
+      {canRetro && (
+        <div className="retro-head">
+          <span className="muted small">
+            {retro?.running
+              ? "revisando la conversación…"
+              : last
+                ? `retrospectiva: ${plural((last.lessons ?? []).length, "lección", "lecciones")}, ${plural((last.skills ?? []).length, "skill propuesto", "skills propuestos")}`
+                : ""}
+          </span>
+          <button
+            className="link"
+            disabled={!!retro?.running}
+            title="Revisa esta conversación: guarda un resumen, aprende lecciones y propone skills (el resultado queda en Notas y skills)"
+            onClick={() => void runRetro().catch((e) => onError(String(e)))}
+          >
+            retrospectiva
+          </button>
         </div>
       )}
-    </div>
-  );
-}
-
-export function MemoryPanel({
-  mem,
-  list,
-  retro,
-  onError,
-}: {
-  mem: MemorySnapshot;
-  list: MemoryNoteView[] | null;
-  retro: RetroSnapshot | null;
-  onError: (msg: string) => void;
-}) {
-  const [showAll, setShowAll] = useState(false);
-  const total = mem.counts.lesson + mem.counts.fact + mem.counts.episode;
-  const recall = mem.lastRecall;
-
-  async function forget(id: string) {
-    if (!window.confirm(`¿Borrar la nota ${id} de la memoria?`)) return;
-    const r = await forgetMemory(id).catch((e) => ({ success: false, error: String(e) }));
-    if (!r.success) return onError(`No pude borrar ${id}: ${r.error}`);
-    if (showAll) void requestMemoryList();
-  }
-  async function toggleAll() {
-    if (!showAll) await requestMemoryList().catch((e) => onError(String(e)));
-    setShowAll((v) => !v);
-  }
-
-  const Note = ({ n }: { n: MemoryNoteView }) => (
-    <div className="mem-note">
-      <div className="mem-note-head">
-        <span className="mem-id">{n.id}</span>
-        <span>{KIND_LABEL[n.kind] ?? n.kind}</span>
-        {n.scope === "project" && <span>proyecto</span>}
-        {n.score !== undefined && <span>{n.score.toFixed(2)}</span>}
-        {n.uses !== undefined && <span>usada {n.uses}×</span>}
-        <button className="mem-x" title="Borrar" onClick={() => void forget(n.id)}>
-          ×
-        </button>
-      </div>
-      <div>{n.text}</div>
-    </div>
-  );
-
-  return (
-    <div className="memory">
-      <div className="side-head">
-        <h3>Memoria</h3>
-        <span className="muted" title={mem.error}>
-          {mem.engine} · {total} notas
-        </span>
-      </div>
-      <div className="sub-meta">
-        <span title={mem.corePath}>
-          núcleo {mem.coreTokens} tok{mem.coreTruncated ? " (recortado)" : ""}
-        </span>
-        <span>tope {mem.budget} tok/turno</span>
-        <button className="link" onClick={() => void openPath(mem.corePath).catch((e) => onError(String(e)))}>
-          editar núcleo
-        </button>
-        <button className="link" onClick={() => void toggleAll()}>
-          {showAll ? "ocultar todas" : "ver todas"}
-        </button>
-      </div>
-      {showAll ? (
-        <div className="mem-list">{(list ?? []).length ? list!.map((n) => <Note key={n.id} n={n} />) : <p className="muted small">Sin notas.</p>}</div>
-      ) : recall ? (
-        <>
-          <div className="muted small">
-            Último turno: {recall.notes.length} notas · {recall.tokens} tok · {recall.ms} ms
-          </div>
-          <div className="mem-list">
-            {recall.notes.map((n) => (
-              <Note key={n.id} n={n} />
-            ))}
-          </div>
-        </>
-      ) : (
-        <p className="muted small">El último turno no necesitó memoria.</p>
-      )}
-      <RetroBlock retro={retro} onError={onError} />
     </div>
   );
 }

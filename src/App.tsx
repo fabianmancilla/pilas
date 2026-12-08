@@ -1,8 +1,9 @@
 /**
  * Estructura de la ventana (F1.6): barra superior (Ctrl+K, + Tarea), barra lateral con puntos
- * vivos y la vista de la ruta: Inicio · Proyecto › Tareas · Tarea. Pilas abre en Inicio.
+ * vivos y la vista de la ruta: Inicio · Proyecto (Tareas | Notas y skills) · Tarea · Ajustes.
+ * Pilas abre en Inicio; cerrar la ventana la oculta en la bandeja (F1.11).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -10,20 +11,58 @@ import { Toasts } from "./components/ui";
 import { HomeView } from "./views/Home";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
+import { SettingsView } from "./views/Settings";
 import { goBack, goForward, useRoute } from "./nav";
-import { startWork, useWork } from "./work/store";
+import { answerQuit, startWork, useWork } from "./work/store";
+import { appInfo } from "./work/api";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog" } | null;
+
+/** «¿Salir de Pilas?» cuando algo trabaja (lo pide Rust: bandeja › Salir o `pilas --salir`). */
+function QuitDialog({ active }: { active: number }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && answerQuit(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const tareas = active === 1 ? "1 tarea está trabajando" : `${active} tareas están trabajando`;
+  return (
+    <div className="palette-overlay" onMouseDown={() => answerQuit(false)}>
+      <div className="dialog" role="alertdialog" aria-labelledby="quit-title" onMouseDown={(e) => e.stopPropagation()}>
+        <h2 id="quit-title">¿Salir de Pilas?</h2>
+        <p>
+          {tareas}. Si sales se detiene{active === 1 ? "" : "n"}; podrás continuar después escribiéndole{active === 1 ? "" : "s"}.
+        </p>
+        <p className="muted small">Para que terminen, solo cierra la ventana: Pilas sigue en la bandeja, junto al reloj.</p>
+        <div className="dialog-actions">
+          <button ref={cancel} onClick={() => answerQuit(false)}>
+            Seguir trabajando
+          </button>
+          <button className="danger" onClick={() => answerQuit(true)}>
+            Salir y detener
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const route = useRoute();
   const error = useWork((s) => s.error);
   const ready = useWork((s) => s.ready);
+  const quitAsk = useWork((s) => s.quitAsk);
   const [palette, setPalette] = useState<Palette>(null);
+  const [testInstance, setTestInstance] = useState(false);
 
   useEffect(() => {
     void startWork();
+    void appInfo()
+      .then((i) => setTestInstance(i.test))
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -60,13 +99,18 @@ export default function App() {
     };
   }, []);
 
-  const routeKey = route.kind === "home" ? "home" : `${route.kind}:${route.id}`;
+  const routeKey = "id" in route ? `${route.kind}:${route.id}` : route.kind;
 
   return (
     <div className="shell">
       <header className="topbar">
         <div className="brand">
           Pilas<span>π</span>
+          {testInstance && (
+            <em className="test-chip" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
+              PRUEBA
+            </em>
+          )}
         </div>
         <button className="omnibox" onClick={() => setPalette({ mode: "now" })} title="Captura rápida e ir a… (Ctrl+K)">
           <span>Buscar o crear…</span>
@@ -85,13 +129,15 @@ export default function App() {
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
             {route.kind === "home" && <HomeView />}
-            {route.kind === "project" && <ProjectView id={route.id} />}
+            {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "task" && <TaskView id={route.id} />}
+            {route.kind === "settings" && <SettingsView />}
           </ErrorBoundary>
         )}
       </main>
 
       {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
+      {quitAsk && <QuitDialog active={quitAsk.active} />}
       <Toasts />
     </div>
   );

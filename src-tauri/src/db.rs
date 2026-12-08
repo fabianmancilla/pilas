@@ -897,6 +897,20 @@ impl Db {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
+    /// (archivo de sesión, tarea, título) de las ejecuciones con sesión: de un proyecto o de todos.
+    /// Sirve para ubicar las retrospectivas (que se guardan por archivo de sesión).
+    pub fn session_tasks(&self, project_id: Option<&str>) -> R<Vec<(String, String, String)>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT r.session_file, t.id, t.title FROM runs r JOIN tasks t ON t.id = r.task_id \
+                 WHERE r.session_file IS NOT NULL AND (?1 IS NULL OR t.project_id = ?1)",
+            )
+            .map_err(err)?;
+        let rows = stmt.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
     /// Aplica un evento a la ejecución (reglas de model.rs) y sus efectos en la tarea:
     /// terminar el turno → tarea en revisión; continuar → tarea en curso.
     /// Devuelve la ejecución y, si cambió, la tarea.
@@ -1410,6 +1424,29 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    #[test]
+    fn la_ejecucion_hereda_modelo_y_permisos_del_proyecto() {
+        // Lo que el encabezado del proyecto promete («sus tareas usan…») vale al ejecutar, sin que la
+        // tarea elija nada; lo que la tarea elige gana; y el proyecto sin valor deja el global (None).
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let p = db.project_create("Novela", "", None).unwrap();
+        db.project_update(&p.id, &ProjectPatch { default_model: Some("zai/glm-5-turbo".into()), permission_mode: Some("estricto".into()), ..Default::default() })
+            .unwrap();
+        let t = new_task(&db, Some(&p.id), "Capítulo 3");
+        let (r, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!((r.model.as_deref(), r.permission_mode.as_deref()), (Some("zai/glm-5-turbo"), Some("estricto")));
+        db.run_apply(&r.id, RunEvent::Stop).unwrap();
+        db.run_apply(&r.id, RunEvent::Close).unwrap();
+        let (r, _) = db
+            .run_create(&NewRun { task_id: t.id.clone(), model: Some("zai/glm-5.4".into()), permission_mode: Some("auto".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!((r.model.as_deref(), r.permission_mode.as_deref()), (Some("zai/glm-5.4"), Some("auto")));
+        let g = new_task(&db, None, "En General");
+        let (r, _) = db.run_create(&NewRun { task_id: g.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!((r.model, r.permission_mode), (None, None));
     }
 
     #[test]

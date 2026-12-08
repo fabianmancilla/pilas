@@ -7,11 +7,13 @@ Claude Code se usa como trabajador por CLI (`claude -p`), y se pueden combinar m
 ## Arquitectura
 
 ```
-React/TS (src/)            Inicio · Proyecto (lista / tablero) · Tarea (chat) · Ctrl+K — solo pinta
-   ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · …
+React/TS (src/)            Inicio · Proyecto (Tareas | Notas y skills) · Tarea (chat) · Ajustes · Ctrl+K — solo pinta
+   ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · knowledge_* · …
 Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecuciones, avisos)
    pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; cola (F1: 1 a la vez),
                            apagado por inactividad, reanudación con --session, recuperación tras caída
+   tray.rs                 bandeja de Windows: cerrar = ocultar, Abrir / Salir, una sola instancia
+   titles.rs · helpers.rs  títulos con el modelo barato vía engine/helpers/*.ts (fuera del agente)
    ▲ JSONL (proc.rs: Job Object por proceso, sin huérfanos)
 node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e engine/extensions/*.ts
    ├─ extensions/claude-code.ts → herramienta `claude_code` → claude -p --output-format stream-json
@@ -27,11 +29,14 @@ node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e eng
 | `src-tauri/src/proc.rs`, `runs.rs` | Un proceso `pi --mode rpc` (JSONL solo por LF, respuestas por `id`, Job Object); intérprete puro de eventos de Pi → estado, actividad ("editando policy.ts"), costo y diálogos. |
 | `src-tauri/src/db.rs`, `model.rs`, `work.rs` | `~/.pilas/pilas.db` (WAL, migraciones, respaldo diario); reglas de estado de Tarea y Ejecución como funciones puras; comandos Tauri. |
 | `src-tauri/src/sessions.rs` | Leer una conversación sin arrancar Pi (rama activa) e importar las sesiones viejas como tareas *hechas* (proyecto por repositorio git; sin subagentes). |
-| `src-tauri/src/pi.rs` | Rutas de Pi y del motor, registro del guardián, catálogo de modelos (`--list-models`, en memoria). |
+| `src-tauri/src/pi.rs` | Rutas de Pi y del motor, registro del guardián, catálogo de modelos (`--list-models`, en memoria), modelo predeterminado (`settings.json`). Override de pruebas: `PILAS_AGENT_DIR`. |
+| `src-tauri/src/tray.rs` | Bandeja de Windows: cerrar la ventana la oculta y las tareas siguen; *Abrir Pilas* / *Salir* (si algo trabaja, la ventana pregunta antes); tooltip «Pilas · N trabajando · N te necesitan». Una sola instancia (`tauri-plugin-single-instance`): abrir Pilas otra vez muestra la que está; `pilas --salir` pide salir a la que corre. Las instancias de prueba (`PILAS_DB`) tienen identificador propio y dicen PRUEBA en el título y la barra. |
+| `src-tauri/src/titles.rs`, `helpers.rs`, `engine/helpers/` | Título automático de capturas largas (más de 60 caracteres o varias líneas) con el modelo barato, en segundo plano (la tarea se crea al instante con un título provisional); el texto completo queda como primer mensaje o en las notas; no pisa un título que cambiaste. `helpers.rs` corre ayudantes de Node de una sola llamada (`title.ts`, `skills.ts`): JSON por stdin, una línea JSON por stdout. |
+| `src-tauri/src/knowledge.rs` | Proyecto › Notas y skills y Ajustes, leídos del disco sin proceso de Pi: memoria (`memory.db`: notas del proyecto por raíz git o carpeta, globales, olvidar), skills (globales y `.pi/skills` del proyecto; borrar con respaldo en `.trash`; aplicar un borrador de la retrospectiva con las reglas de `skills-store.ts`) y retrospectivas ubicadas por tarea. |
 | `src/work/api.ts`, `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS (proyectos, tareas, ejecuciones, eventos) + `rpc()` a la tarea abierta + reducer de eventos de Pi. |
 | `src/work/store.ts`, `src/pi/runViews.ts`, `src/nav.ts` | Estado de la ventana: proyectos, ejecuciones abiertas, avisos y pool (copia de lo que manda Rust); una vista por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token); navegación con atrás/adelante. |
-| `src/views/` · `src/components/` | Inicio, Proyecto › Tareas (lista y tablero), Tarea; barra lateral con puntos vivos, Ctrl+K (`cmdk`), piezas del chat y paneles. |
-| `scripts/ui/` | Prueba de la UI sin tocar tus datos: `node scripts/ui/lanzar-prueba.mjs [--copiar]` abre una instancia aislada (base, proyectos, sesiones y perfil de WebView2 aparte; puerto CDP 9223; puede convivir con la ventana real) y `cdp.mjs` la maneja (eval, teclas, texto, capturas; junta errores en `window.__errs`). |
+| `src/views/` · `src/components/` | Inicio, Proyecto (Tareas en lista o tablero · Notas y skills, con modelo y permisos del proyecto), Tarea, Ajustes (modelos, permisos, memoria global y su núcleo, skills, retrospectivas, salir); barra lateral con puntos vivos, Ctrl+K (`cmdk`), piezas del chat. |
+| `scripts/ui/` | Prueba de la UI sin tocar tus datos: `node scripts/ui/lanzar-prueba.mjs [--copiar] [--escritorio]` abre una instancia aislada y marcada PRUEBA (base, proyectos, sesiones, perfil de WebView2 y carpeta del agente aparte: copias de memoria, skills y ajustes, enlaces a las credenciales; puerto CDP 9223; convive con la Pilas real) y `--salir` la cierra; `cdp.mjs` la maneja (eval, teclas, texto, capturas; junta errores en `window.__errs`). |
 | `~/.pilas/agent/` | Config de Pi **solo para Pilas**: `models.json`, `auth.json`, `settings.json` y sesiones. |
 | `docs/` | `AUDITORIA.md` (huecos y riesgos), `UX-PROYECTOS.md` (propuesta de UX), `PLAN-PROYECTOS.md` (plan por fases). |
 | `bench/pool/` | Mediciones del pool de procesos Pi: arranque, RAM, concurrencia del proveedor y sesiones con ID fijo. |
@@ -143,11 +148,11 @@ Pendiente:
 - [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.
 - [ ] Proyectos, tareas en paralelo, rutinas y ruta. Plan por fases con IDs de tarea y criterios de "hecho" en `docs/PLAN-PROYECTOS.md`; pantallas y flujos en `docs/UX-PROYECTOS.md`.
-  - [ ] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows).
+  - [x] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows). Los 7 criterios de «hecho» verificados (ver `docs/PLAN-PROYECTOS.md`).
     - [x] Punto A: base de datos y reglas de estado (`cargo test --lib`).
     - [x] Punto B: el chat corre sobre el pool como "una tarea": Pi arranca con el primer mensaje (no al abrir), se apaga sin uso y se reanuda al escribir; al abrir se reabre la última tarea leyendo su sesión del disco; las sesiones viejas se importaron como tareas hechas. Prueba con Pi real: `cargo test --lib -- --ignored pool_con_pi_real --nocapture` (~40 s, ~$0.015 con glm-5-turbo). Falta la prueba visual de una conversación en la ventana.
     - [x] Punto C: navegación. Barra lateral con puntos vivos (● trabajando, número = te necesita); Inicio (Necesita tu atención con permisos y preguntas que se responden ahí, En curso, Hoy, Recientes); Proyecto › Tareas en lista agrupada o tablero (arrastrar entre Backlog, Siguiente y Hechas), alta rápida, ☀ para hoy, mover; Tarea con encabezado (estado, «hecho cuando», fecha, notas, proyecto, intento, modelo, permisos), ▶ Ejecutar (el contexto de la tarea va en el primer mensaje), Aceptar / Pedir cambios / Otro intento / Descartar, continuar conversaciones hechas o importadas; Ctrl+K con *Hazlo ahora* / *Al backlog* y proyecto sugerido por el texto. Probado en una instancia aislada por CDP (`scripts/ui/`).
-    - [ ] Punto D: bandeja de Windows, títulos automáticos, paneles a su lugar, verificación.
+    - [x] Punto D: bandeja de Windows (cerrar = ocultar, Abrir/Salir, una sola instancia, `--salir`); títulos automáticos con el modelo barato; Proyecto › Notas y skills y Ajustes leídos del disco (memoria, skills, retrospectivas, modelos y permisos globales) y modelo y permisos por proyecto; los permisos de una tarea ya no cambian los globales; instancias de prueba marcadas y con agente aislado.
   - [ ] F2: varias a la vez (repartidor de turnos por modelo, embeddings compartidos, bandeja de avisos, copias aisladas).
   - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).
   - [ ] F4: ruta y avance (hitos Ahora/Siguiente/Después, "planifica conmigo", revisión semanal).

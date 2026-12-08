@@ -251,10 +251,10 @@ Nace con la forma final (un proceso por ejecución, eventos con `runId`, estado 
 | F1.8 ✅ | Tarea: el chat actual + encabezado (estado, hecho cuando, modelo, permisos) + panel Trabajos + *Aceptar / Pedir cambios / Descartar* | M | F1.6 |
 | F1.9 ✅ | Inicio: Necesita tu atención · En curso · Hoy · Recientes | M | F1.4 |
 | F1.10 ✅ | Ctrl+K: *Hazlo ahora* / *Al backlog* con proyecto sugerido; ir a… | S | F1.7 |
-| F1.11 | Bandeja de Windows (cerrar = ocultar; *Abrir* / *Salir*) + una sola instancia | S | F1.3 |
-| F1.12 | Título automático de tareas rápidas con el modelo barato (0 tokens en el prompt) | S | F1.4 |
-| F1.13 | Paneles a su lugar: memoria, skills y retro → Proyecto › Notas y skills (globales en Ajustes); permisos y modelo → encabezado de la tarea, con valor por proyecto | S | F1.8 |
-| F1.14 | Verificación + README + skill + commit | S | todo |
+| F1.11 ✅ | Bandeja de Windows (cerrar = ocultar; *Abrir* / *Salir*) + una sola instancia | S | F1.3 |
+| F1.12 ✅ | Título automático de tareas rápidas con el modelo barato (0 tokens en el prompt) | S | F1.4 |
+| F1.13 ✅ | Paneles a su lugar: memoria, skills y retro → Proyecto › Notas y skills (globales en Ajustes); permisos y modelo → encabezado de la tarea, con valor por proyecto | S | F1.8 |
+| F1.14 ✅ | Verificación + README + skill + commit | S | todo |
 
 Puntos de control:
 - **A** (F1.1–F1.2): `cargo test` en verde. ✅ 8 dic: 21 pruebas (`cargo test --lib` en `src-tauri`); comandos `projects_*`/`tasks_*`/`task_move` registrados; cliente TS en `src/work/api.ts`.
@@ -271,16 +271,30 @@ Puntos de control:
   - Ctrl+K: proyecto sugerido por el texto («…en Oaxaca…» → Viaje Oaxaca), Hazlo ahora abre la tarea trabajando, Al backlog.
   - 900×560 (mínimo): Inicio en una columna, tablero con desplazamiento horizontal, Tarea sin panel lateral.
   - Rust: `runs_open`, `task_run` (contexto en el primer mensaje; continuar la última conversación), `run_new_attempt` con contexto, `task_move` cierra las ejecuciones terminadas al cambiar de columna (a Hecha = aceptar; a Siguiente = descartar), `TaskFilter.recent`, `project_open_folder`, `PILAS_SESSIONS_DIR`; `chat_boot` (temporal de B) se fue. 35 pruebas + `pool_con_pi_real` (ahora también «otro intento» emite el cierre del anterior).
-- **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación.
+- **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación. ✅ 8 dic, en una instancia aislada (`scripts/ui/lanzar-prueba.mjs`, ahora con carpeta del agente propia y marcada PRUEBA):
+  - Bandeja: cerrar con la X oculta la ventana y la tarea sigue (node 1, cua-driver 1). Abrir Pilas otra vez muestra la misma ventana (una sola instancia; las de prueba tienen identificador propio). *Salir* con trabajo activo pregunta antes. «Salir y detener» no deja `node`, `cua-driver` ni WebView2. Al volver a abrir, la ejecución queda *detenida* con el aviso «Se interrumpió porque Pilas se cerró».
+  - Títulos: Ctrl+K con un texto largo dio «Crear archivo hoteles.md con tres hoteles». Lo pone el modelo barato fuera del agente (0 tokens en el prompt); la tarea arranca al instante con un título provisional.
+  - Notas y skills / Ajustes: se leen del disco sin proceso de Pi (`knowledge.rs`):
+    - memoria del proyecto y global, y el núcleo;
+    - skills: borrar con respaldo y aplicar borradores de la retro con las reglas de `skills-store.ts` (vía `engine/helpers/skills.ts`);
+    - retrospectivas por tarea;
+    - modelo y permisos por proyecto en su encabezado; la ejecución los hereda (prueba `la_ejecucion_hereda_modelo_y_permisos_del_proyecto`).
+    
+    La tarea solo muestra lo recordado en el último turno.
+  - Corregido al verificar:
+    - los permisos del encabezado de una tarea cambiaban el modo global; ahora usan `--sesion`, probado en `pool_con_pi_real`;
+    - `npm run smoke` no terminaba;
+    - «Salir de Pilas» quedaba al fondo de Ajustes.
+  - Pruebas: 44 + `pool_con_pi_real` (52 s, $0.015); policy (47 casos), guard y skills OK; build OK.
 
-Hecho cuando:
-1. Pilas abre en Inicio en menos de 1 s sin arrancar ningún proceso de Pi.
-2. Un proyecto sin carpeta ("Viaje Oaxaca") crea `~/Pilas/Viaje Oaxaca/`, y lo que produce la tarea queda ahí.
-3. Ejecutar → *En curso* (en Inicio y en la barra) → al terminar, *Revisión* con resumen → *Aceptar* → *Hecha*.
-4. *Pedir cambios* sigue la misma conversación aunque el proceso se haya apagado.
-5. Cerrar la ventana no detiene la tarea; *Salir* desde la bandeja no deja `node` ni `cua-driver` vivos.
-6. Las sesiones de antes aparecen como tareas hechas en su proyecto; las de subagentes no.
-7. Prompt base sin cambio (±50 tokens).
+Hecho cuando (verificado el 8 dic):
+1. Pilas abre en Inicio en menos de 1 s sin arrancar ningún proceso de Pi. ✅ 684 ms hasta el contenido de Inicio (build de desarrollo: 464 ms del proceso a la WebView y 220 ms al mayor pintado); sus únicos hijos son WebView2 y conhost.
+2. Un proyecto sin carpeta ("Viaje Oaxaca") crea `~/Pilas/Viaje Oaxaca/`, y lo que produce la tarea queda ahí. ✅ La tarea escribió `hoteles.md` en esa carpeta.
+3. Ejecutar → *En curso* (en Inicio y en la barra) → al terminar, *Revisión* con resumen → *Aceptar* → *Hecha*. ✅ (punto C)
+4. *Pedir cambios* sigue la misma conversación aunque el proceso se haya apagado. ✅ (`pool_con_pi_real` paso 3 y UI en el punto C)
+5. Cerrar la ventana no detiene la tarea; *Salir* desde la bandeja no deja `node` ni `cua-driver` vivos. ✅ (punto D). El menú de la bandeja no se probó con un clic real, pero usa las mismas funciones que `pilas --salir`.
+6. Las sesiones de antes aparecen como tareas hechas en su proyecto; las de subagentes no. ✅ (punto B: 13 tareas hechas, 10 sesiones de subagentes omitidas)
+7. Prompt base sin cambio (±50 tokens). ✅ 5863 → 5863 (`--no-skills`, input + cacheRead).
 
 ### Fase 2: varias a la vez
 

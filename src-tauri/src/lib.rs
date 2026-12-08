@@ -1,5 +1,7 @@
 mod db;
+mod helpers;
 mod ids;
+mod knowledge;
 mod model;
 mod pi;
 mod pool;
@@ -8,6 +10,8 @@ mod pool_real_test;
 mod proc;
 mod runs;
 mod sessions;
+mod titles;
+mod tray;
 mod work;
 
 use std::sync::Arc;
@@ -16,10 +20,24 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    tray::mark_test_instance(&mut context);
     tauri::Builder::default()
+        // Primero: si ya hay una Pilas abierta, esta le pasa sus argumentos y termina (F1.11).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == tray::QUIT_ARG) {
+                tray::request_quit(app);
+            } else {
+                tray::show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .manage(pi::ModelsCache::default())
         .setup(|app| {
+            // `pilas --salir` sin otra Pilas abierta: no hay nada que cerrar.
+            if std::env::args().any(|a| a == tray::QUIT_ARG) {
+                std::process::exit(0);
+            }
             // Base de trabajo (~/.pilas/pilas.db). Sin ella no hay proyectos ni tareas: error claro.
             let db = Arc::new(db::Db::open_default().map_err(|e| format!("pilas.db: {e}"))?);
             app.manage(db.clone());
@@ -27,7 +45,14 @@ pub fn run() {
             // Pool de procesos Pi: sus eventos van al canal de la ventana (si hay una suscrita).
             let subs = work::Subscribers::default();
             let sink_subs = subs.clone();
-            let sink: pool::Sink = Arc::new(move |e| sink_subs.send(e));
+            let handle = app.handle().clone();
+            let sink: pool::Sink = Arc::new(move |e| {
+                // El tooltip de la bandeja dice cuántas trabajan y cuántas te necesitan.
+                if matches!(e, pool::AppEvent::PoolChanged { .. } | pool::AppEvent::InboxChanged { .. } | pool::AppEvent::RunChanged { .. }) {
+                    tray::schedule_tooltip(&handle);
+                }
+                sink_subs.send(e)
+            });
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
             // Pruebas aisladas: sesiones en otra carpeta (junto con PILAS_DB y PILAS_PROJECTS_DIR).
             if let Some(dir) = std::env::var_os("PILAS_SESSIONS_DIR") {
@@ -54,7 +79,17 @@ pub fn run() {
                     Err(e) => eprintln!("[pilas] importar sesiones: {e}"),
                 }
             });
+            tray::create(app.handle())?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !tray::quitting() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             pi::models_list,
@@ -93,8 +128,17 @@ pub fn run() {
             work::sessions_import,
             work::settings_get,
             work::settings_set,
+            work::app_quit,
+            tray::app_info,
+            work::permissions_set_global,
+            pi::models_set_default,
+            knowledge::knowledge_project,
+            knowledge::knowledge_global,
+            knowledge::memory_forget,
+            knowledge::skill_delete,
+            knowledge::skill_apply,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error al iniciar Pilas")
         .run(|app, event| {
             // Al salir: apagar los procesos Pi (el Job Object de cada uno mata su árbol).

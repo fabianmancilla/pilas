@@ -95,7 +95,8 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
     if (!q || busy) return;
     setBusy(true);
     try {
-      await createTaskNoted({ projectId, title: q, status: "backlog" });
+      // source "quick": si el texto es largo, va a las notas y el título lo pone el modelo barato.
+      await createTaskNoted({ projectId, title: q, status: "backlog", source: "quick" });
       toast(`Al backlog de ${project?.name ?? "General"}`);
       onClose();
     } catch (e) {

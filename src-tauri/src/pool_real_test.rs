@@ -121,6 +121,21 @@ fn pool_con_pi_real() {
                 && data.to_string().contains("pilas:permissions") && data.to_string().contains("estricto"))
         });
         assert!(estricto, "el guardián del proceso reanudado debía arrancar en modo estricto");
+        // Con el proceso vivo, los permisos de una tarea valen solo para su conversación: el modo
+        // global (permissions.json, Ajustes) no cambia. Es el archivo real: si cambiara, se restaura.
+        let global = crate::pi::agent_dir().unwrap().join("permissions.json");
+        let before = std::fs::read_to_string(&global).ok();
+        assert!(pool.rpc(&ra.id, serde_json::json!({"type": "get_state"}), Duration::from_secs(60)).await.is_ok());
+        pool.set_options(&ra.id, None, Some("auto".into())).await.unwrap();
+        let after = std::fs::read_to_string(&global).ok();
+        if after != before {
+            match &before {
+                Some(t) => drop(std::fs::write(&global, t)),
+                None => drop(std::fs::remove_file(&global)),
+            }
+            panic!("cambiar los permisos de una tarea cambió los globales: {after:?}");
+        }
+        lap("A: permisos cambiados en vivo sin tocar los globales");
         pool.detach(&ra.id);
 
         // 4) Caída a mitad de turno: se recupera con la misma sesión y termina.

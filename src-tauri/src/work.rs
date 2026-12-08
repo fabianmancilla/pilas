@@ -17,8 +17,8 @@ use crate::{
     db::{Db, InboxItem, NewRun, NewTask, Project, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PromptMode},
-    runs::clip,
     sessions::{self, ImportReport, SessionView},
+    titles,
 };
 
 /// Canal de la ventana para `AppEvent` (uno a la vez: el de la última suscripción).
@@ -26,6 +26,11 @@ use crate::{
 pub struct Subscribers(pub Arc<StdMutex<Option<Channel<AppEvent>>>>);
 
 impl Subscribers {
+    /// Hay una ventana suscrita (React cargó) que puede preguntar cosas.
+    pub fn has_window(&self) -> bool {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+    }
+
     pub fn send(&self, e: AppEvent) {
         if let Some(ch) = self.0.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             let _ = ch.send(e);
@@ -38,6 +43,16 @@ pub struct SessionsRoot(pub PathBuf);
 
 type DbState<'a> = State<'a, Arc<Db>>;
 type PoolState<'a> = State<'a, Arc<Pool>>;
+
+/// Salir de Pilas (diálogo de la ventana o Ajustes). `force`: sin preguntar aunque algo trabaje.
+#[tauri::command]
+pub fn app_quit(app: tauri::AppHandle, force: Option<bool>) {
+    if force.unwrap_or(false) {
+        crate::tray::quit_now(&app);
+    } else {
+        crate::tray::request_quit(&app);
+    }
+}
 
 // ─────────────────────── Proyectos ───────────────────────
 
@@ -79,8 +94,22 @@ pub async fn task_get(db: DbState<'_>, id: String) -> Result<Option<Task>, Strin
 }
 
 #[tauri::command]
-pub async fn task_create(db: DbState<'_>, task: NewTask) -> Result<Task, String> {
-    db.task_create(&task)
+pub async fn task_create(db: DbState<'_>, subs: State<'_, Subscribers>, task: NewTask) -> Result<Task, String> {
+    let mut task = task;
+    // Captura rápida con texto largo (Ctrl+K «Al backlog»): el texto completo va a las notas (y de ahí
+    // al primer mensaje cuando se ejecute) y el título lo pone el modelo barato (F1.12).
+    let long_text = (task.source.as_deref() == Some("quick") && titles::needs_title(&task.title)).then(|| task.title.trim().to_string());
+    if let Some(text) = &long_text {
+        task.title = titles::provisional(text);
+        if task.notes.trim().is_empty() {
+            task.notes = text.clone();
+        }
+    }
+    let created = db.task_create(&task)?;
+    if let Some(text) = long_text {
+        titles::spawn(db.inner().clone(), subs.inner().clone(), created.id.clone(), created.title.clone(), text);
+    }
+    Ok(created)
 }
 
 #[tauri::command]
@@ -125,12 +154,6 @@ pub fn project_for_dir(db: &Db, dir: &Path) -> Result<Option<Project>, String> {
     Ok(None)
 }
 
-/// Título provisional: la primera línea del mensaje (F1.12 lo mejora con el modelo barato).
-fn title_from(message: &str) -> String {
-    let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Tarea");
-    clip(line, 80)
-}
-
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QuickStart {
@@ -148,7 +171,7 @@ pub struct QuickStart {
 
 /// Tarea nueva y su primera ejecución en un paso (el chat; Ctrl+K «Hazlo ahora» en el punto C).
 #[tauri::command]
-pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, input: QuickStart) -> Result<RunAndTask, String> {
+pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, Subscribers>, input: QuickStart) -> Result<RunAndTask, String> {
     let message = input.message.trim();
     if message.is_empty() {
         return Err("escribe qué hay que hacer".into());
@@ -166,9 +189,15 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, input: Quick
             None => GENERAL.to_string(),
         },
     };
-    let title = input.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_from(message));
+    let given = input.title.filter(|t| !t.trim().is_empty());
+    let auto_title = given.is_none() && titles::needs_title(message);
+    let title = given.unwrap_or_else(|| titles::provisional(message));
     let project = db.project_get(&project_id)?.ok_or("el proyecto no existe")?;
     let task = db.task_create(&NewTask { project_id: Some(project_id), title, source: Some("quick".into()), ..Default::default() })?;
+    if auto_title {
+        // El mensaje completo es el primero de la conversación; el título llega en ~3 s.
+        titles::spawn(db.inner().clone(), subs.inner().clone(), task.id.clone(), task.title.clone(), message.to_string());
+    }
     // El título sale del mensaje: solo se antepone el objetivo del proyecto (si tiene).
     let message = match project_line(&project) {
         Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
@@ -222,6 +251,18 @@ pub async fn permissions_global() -> Result<Option<String>, String> {
         .and_then(|d| std::fs::read_to_string(d.join("permissions.json")).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("mode").and_then(Value::as_str).map(String::from)))
+}
+
+/// Modo de permisos global (`permissions.json` que lee el guardián al arrancar cada proceso).
+/// Vale para las conversaciones que arranquen desde ahora; las que ya corren conservan el suyo.
+#[tauri::command]
+pub async fn permissions_set_global(mode: String) -> Result<(), String> {
+    if !["seguro", "estricto", "auto"].contains(&mode.as_str()) {
+        return Err(format!("modo de permisos desconocido: {mode}"));
+    }
+    let path = crate::pi::agent_dir()?.join("permissions.json");
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "mode": mode })).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }
 
 /// Ejecuciones abiertas (todo menos cerradas) con su tarea: Inicio › En curso y los puntos de la barra.

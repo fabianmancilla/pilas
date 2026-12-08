@@ -99,12 +99,16 @@ export class GuardRuntime {
     this.local.onChange = () => this.changed();
   }
 
-  setMode(mode: Mode) {
+  /** `persist = false`: solo esta conversación (p. ej. el encabezado de una tarea); el modo global
+   *  (permissions.json, Ajustes) no cambia. */
+  setMode(mode: Mode, persist = true) {
     this.mode = mode;
-    try {
-      writeFileSync(this.file, JSON.stringify({ mode }, null, 2), "utf8");
-    } catch {
-      /* sin disco: queda solo en memoria */
+    if (persist) {
+      try {
+        writeFileSync(this.file, JSON.stringify({ mode }, null, 2), "utf8");
+      } catch {
+        /* sin disco: queda solo en memoria */
+      }
     }
     this.changed();
   }

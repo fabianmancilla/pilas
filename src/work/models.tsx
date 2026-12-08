@@ -7,6 +7,12 @@ let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
+/** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado en Ajustes). */
+export function reloadModels() {
+  loading = null;
+  return load();
+}
+
 function load() {
   loading ??= listModels()
     .then((c) => {
@@ -51,19 +57,24 @@ export function ModelSelect({
   onChange,
   fallback,
   disabled,
+  clearable,
+  title = "Modelo",
 }: {
   value: string;
   onChange: (v: string) => void;
   /** Lo que significa "predeterminado" aquí (p. ej. el modelo del proyecto). */
   fallback?: string | null;
   disabled?: boolean;
+  /** Ofrece volver a "predeterminado" aunque ya haya un modelo elegido (proyecto, Ajustes). */
+  clearable?: boolean;
+  title?: string;
 }) {
   const c = useModels();
   const list = visibleModels(c, value || null);
   const def = fallback || c?.defaultModel;
   return (
-    <select className="model-select" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} title="Modelo">
-      {!value && <option value="">{def ? `predeterminado (${def})` : c ? "predeterminado" : "cargando modelos…"}</option>}
+    <select className="model-select" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} title={title}>
+      {(!value || clearable) && <option value="">{def ? `predeterminado (${def})` : c ? "predeterminado" : "cargando modelos…"}</option>}
       {list.map((m) => (
         <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
           {m.provider} / {m.id}

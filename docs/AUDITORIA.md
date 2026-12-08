@@ -11,6 +11,10 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 | "Sesión nueva" dejaba el panel de subagentes y la cola de la sesión anterior | `clear` solo limpiaba items | también limpia `subagents` y `queue` |
 | SQLite sin `busy_timeout`: dos procesos (app + pruebas) fallaban con `SQLITE_BUSY` | | `PRAGMA busy_timeout = 5000` |
 | `projectRoot` copiado en 3 archivos (riesgo de claves de proyecto distintas) | memory.ts, retro.ts | todos importan `lib/project.ts` |
+| (F1 D) Los permisos elegidos en el encabezado de una **tarea** cambiaban el modo **global** (`permissions.json`) | en la instancia de prueba el global pasó a «auto» sin tocar Ajustes | `/pilas-permissions <modo> --sesion` cambia solo esa conversación; el global solo se cambia en Ajustes. Probado en la UI y en `pool_con_pi_real` (el archivo global no cambia) |
+| (F1 D) Los paneles de memoria, skills y retro mostraban la última foto que publicó algún proceso | sin proceso vivo, no estaban al día | Proyecto › Notas y skills y Ajustes leen y cambian el disco desde Rust (`knowledge.rs`), sin Pi; la tarea solo muestra lo recordado en el último turno |
+| (F1 D) `npm run smoke` no terminaba después de responder | exit 124 con `timeout`, después de `agent_settled` | `process.exit()` tras matar el árbol de Pi: sale en ~5 s |
+| (F1 D) La instancia de prueba era idéntica a la ventana real | dos ventanas «Pilas» a la vez | título «Pilas · PRUEBA (datos aparte)», etiqueta PRUEBA en la barra, tooltip «Pilas (prueba)» y carpeta del agente propia (`PILAS_AGENT_DIR`) |
 
 ## Máquinas de estado implícitas
 
@@ -49,15 +53,18 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - `.usage.json` de skills se escribe sin bloqueo entre procesos. → escritura atómica (F2.10).
 - Desde el punto B la puesta al día de la retro corre en **cada arranque de proceso**, también al reanudar una tarea tras 10 min sin uso, y puede revisar la propia sesión en pausa (lecciones con dedupe por embeddings; solo sesiones con ≥2 turnos). Aceptable con una ejecución a la vez; → la dispara Rust al terminar cada ejecución (F2.4, `PILAS_RETRO_CATCHUP=0`).
 - Con límite 1, si el usuario empieza otra tarea mientras una trabaja, la nueva queda *en cola* hasta que la anterior termine (se ve en el estado). → F2 sube el límite.
-- Un comando de los paneles (`/pilas-memory-list`, aplicar un skill…) sobre una tarea con el proceso apagado lo despierta (~2 s, ~710 MB) hasta el siguiente apagado por inactividad.
+- Desde F1 D, memoria y skills se leen y cambian desde Rust sin despertar procesos. Solo «Revisar ahora» (`/pilas-retro`) en una tarea con el proceso apagado lo despierta (~2 s, ~710 MB) hasta el siguiente apagado por inactividad.
 - Al **continuar** una conversación (tarea hecha o importada), Pi reporta tokens y costo de toda la sesión: el intento nuevo incluye los anteriores de esa sesión (la etiqueta lo dice). Sumar costos por tarea los contaría dos veces. → guardar la línea base al reanudar (F4, avance y costos).
-- Los paneles de memoria, skills y retro muestran la última foto que publicó algún proceso; en una tarea sin proceso vivo pueden no estar al día hasta que algo corra. → Proyecto › Notas y skills leerá del disco (F1.13).
-- Con la ventana a menos de ~1020 px de ancho, la Tarea oculta el panel lateral (Trabajos, subagentes, memoria); las herramientas siguen visibles dentro del chat.
+- Con la ventana a menos de ~1020 px de ancho, la Tarea oculta el panel lateral (Trabajos, subagentes, lo recordado); las herramientas siguen visibles dentro del chat.
+- (F1 D) Borrar una nota en Notas y skills vale al instante, también para un proceso vivo (cada búsqueda lee la base). Un skill nuevo, mejorado o borrado se nota desde la siguiente conversación, porque Pi descubre los skills al arrancar.
+- (F1 D) Si el modelo barato falla (sin saldo 1113, sobrecarga…), la tarea se queda con el título provisional (su primera línea, recortada) y el error solo va al log.
+- (F1 D) El menú de la bandeja (*Abrir Pilas*, *Salir*) no se probó con un clic real, porque CDP no llega al área de notificación. Llama a las mismas funciones que sí se probaron: `show_main` al abrir Pilas otra vez y `request_quit` con `pilas --salir`.
 - Diálogos de texto libre (`input`/`editor`) no se responden desde Inicio: «Responder» abre la tarea. Permisos y preguntas con opciones sí.
 - El arrastre del tablero se probó con eventos sintéticos por CDP, no con el ratón real (falta la prueba manual).
 
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
+10. (F1 D) La Pilas de uso diario es el build de desarrollo: carga la interfaz de Vite (:1420) y recibe en caliente cada cambio de React, aunque su Rust sea de antes. Si se agregan o cambian comandos de Tauri, falla hasta reiniciarla (Salir y volver a abrir). Empaquetar (punto 9) lo elimina.
 
 ## ¿Lista la arquitectura para lo que sigue?
 

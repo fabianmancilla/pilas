@@ -178,7 +178,9 @@ export type AppEvent =
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
   | { kind: "inboxChanged"; item: InboxItem | null }
-  | { kind: "poolChanged"; active: number; queued: number; live: number };
+  | { kind: "poolChanged"; active: number; queued: number; live: number }
+  /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
+  | { kind: "quitRequested"; active: number };
 
 export type PromptMode = "prompt" | "steer" | "follow_up";
 export type RunAndTask = { run: Run; task: Task };
@@ -254,6 +256,10 @@ export type SessionView = {
 export const readSession = (path: string) => invoke<SessionView>("session_read", { path });
 
 export const getSetting = (key: string) => invoke<string | null>("settings_get", { key });
+/** Instancia de prueba (scripts/ui/lanzar-prueba.mjs): la barra superior lo dice. */
+export const appInfo = () => invoke<{ test: boolean }>("app_info");
+/** Salir de Pilas: sin `force`, si algo trabaja Rust pregunta primero (evento quitRequested). */
+export const quitApp = (force = false) => invoke<void>("app_quit", { force });
 export const setSetting = (key: string, value: string) => invoke<void>("settings_set", { key, value });
 
 // ─────────────────────── Modelos y chat ───────────────────────
@@ -272,4 +278,69 @@ export type ModelInfo = { provider: string; id: string; context: string; reasoni
 export type ModelCatalog = { models: ModelInfo[]; defaultModel: string | null; enabledPatterns: string[] };
 /** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
 export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });
+/** Modelo de Pi para tareas sin modelo propio ni del proyecto (settings.json). */
+export const setDefaultModel = (model: string) => invoke<void>("models_set_default", { model });
+/** Modo de permisos global (permissions.json): vale para las conversaciones que arranquen. */
+export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto") => invoke<void>("permissions_set_global", { mode });
+/** Ajuste con el modelo barato (títulos y retrospectivas). */
+export const CHEAP_MODEL_KEY = "model:cheap";
+
+// ─────────────────────── Notas y skills (F1.13) ───────────────────────
+
+export type NoteView = {
+  id: string;
+  kind: "lesson" | "fact" | "episode" | string;
+  scope: "global" | "project" | string;
+  project: string | null;
+  text: string;
+  source: string | null;
+  createdAt: number;
+  updatedAt: number;
+  uses: number;
+  lastUsed: number | null;
+  /** Calificación de las retrospectivas (+ útil, − estorba). */
+  helpful: number;
+};
+export type SkillInfo = {
+  name: string;
+  description: string;
+  scope: "global" | "project";
+  author: string;
+  uses: number;
+  lastUsed: number | null;
+  updated: number;
+  file: string;
+};
+export type SkillCandidate = { action?: "create" | "patch"; name: string; why: string; description?: string; body?: string; scope?: "global" | "project" };
+/** Lo que guarda retro.ts por sesión. */
+export type RetroResult = {
+  episode?: { id: string; text: string };
+  lessons?: Array<{ status: string; id?: string; text: string }>;
+  feedback?: Array<{ id: string; verdict: string; result: string }>;
+  skills?: SkillCandidate[];
+  frictions?: number;
+  userTurns?: number;
+  error?: string;
+};
+export type RetroView = { sessionFile: string; at: number; model: string | null; result: RetroResult; taskId: string | null; taskTitle: string | null };
+export type Knowledge = {
+  /** Clave de memoria del proyecto (raíz git o carpeta); null en Ajustes. */
+  key: string | null;
+  notes: NoteView[];
+  skills: SkillInfo[];
+  /** Lo que cuestan las descripciones de skills en cada prompt (estimado). */
+  skillTokens: number;
+  retros: RetroView[];
+  corePath: string | null;
+  coreText: string | null;
+  memoryError: string | null;
+};
+export const knowledgeProject = (projectId: string) => invoke<Knowledge>("knowledge_project", { projectId });
+export const knowledgeGlobal = () => invoke<Knowledge>("knowledge_global");
+export const memoryForget = (id: string) => invoke<void>("memory_forget", { id });
+/** Borra un skill (queda respaldo en .trash). Con proyecto = un skill de ese proyecto. */
+export const skillDelete = (name: string, projectId?: string | null) => invoke<string>("skill_delete", { projectId: projectId ?? null, name });
+/** Crea o mejora un skill con un borrador de la retrospectiva. */
+export const skillApply = (candidate: SkillCandidate, projectId?: string | null, source?: string | null) =>
+  invoke<{ ok: boolean; action: "created" | "patched"; name: string; file: string }>("skill_apply", { projectId: projectId ?? null, candidate, source: source ?? null });
 
