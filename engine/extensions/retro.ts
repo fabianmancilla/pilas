@@ -20,6 +20,8 @@ import { projectRoot } from "../lib/project.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 import type { Note } from "../lib/memory-store.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { SkillStore } from "../lib/skills-store.ts";
 
 const RETRO_MODEL = process.env.PILAS_RETRO_MODEL || "zai/glm-5-turbo";
 const MIN_USER_TURNS = Number(process.env.PILAS_RETRO_MIN_TURNS) || 2;
@@ -35,7 +37,17 @@ type RetroJson = {
   episode?: string | null;
   lessons?: Array<{ text: string; scope?: "global" | "project"; replaces?: string | null; evidence?: string }>;
   feedback?: Array<{ id: string; verdict: "useful" | "irrelevant" | "wrong"; fix?: string | null }>;
-  skill_candidates?: Array<{ name: string; why: string }>;
+  skill_candidates?: Array<SkillCandidate>;
+};
+
+export type SkillCandidate = {
+  action?: "create" | "patch";
+  name: string;
+  why: string;
+  description?: string;
+  /** borrador completo de SKILL.md (sin frontmatter); en patch, la versión nueva completa */
+  body?: string;
+  scope?: "global" | "project";
 };
 
 export type RetroOutcome = {
@@ -45,14 +57,14 @@ export type RetroOutcome = {
   episode?: { id: string; text: string };
   lessons: Array<{ status: string; id?: string; text: string }>;
   feedback: Array<{ id: string; verdict: string; result: string }>;
-  skills: Array<{ name: string; why: string }>;
+  skills: Array<SkillCandidate>;
   frictions: number;
   userTurns: number;
   error?: string;
 };
 
 const SYSTEM = `Eres el módulo de retrospectiva de Pilas, un asistente de código. Analizas UNA sesión terminada y extraes aprendizaje durable. Responde SOLO con JSON válido, sin texto extra, con esta forma:
-{"episode": string|null, "lessons": [{"text": string, "scope": "global"|"project", "replaces": string|null, "evidence": string}], "feedback": [{"id": string, "verdict": "useful"|"irrelevant"|"wrong", "fix": string|null}], "skill_candidates": [{"name": string, "why": string}]}
+{"episode": string|null, "lessons": [{"text": string, "scope": "global"|"project", "replaces": string|null, "evidence": string}], "feedback": [{"id": string, "verdict": "useful"|"irrelevant"|"wrong", "fix": string|null}], "skill_candidates": [{"action": "create"|"patch", "name": string, "why": string, "description": string, "body": string, "scope": "global"|"project"}]}
 
 Reglas:
 - episode: 2-4 frases en español: qué se pidió, qué se logró y qué quedó pendiente. null si la sesión no tuvo trabajo real.
@@ -60,7 +72,10 @@ Reglas:
 - scope "project" si solo aplica al repo de la sesión; "global" si aplica en general.
 - Si una lección corrige o mejora una de las LECCIONES EXISTENTES, usa replaces con su id y escribe la versión completa nueva. No dupliques lecciones existentes.
 - feedback: para cada nota de NOTAS USADAS, juzga si ayudó ("useful"), no aportó ("irrelevant") o era incorrecta o engañosa ("wrong"; en fix pon la versión corregida o null para borrarla). Examina, no defiendas: si una nota contribuyó a un error, márcala wrong.
-- skill_candidates: solo si en la sesión se repitió un procedimiento de varios pasos que convendría convertir en skill. Normalmente [].`;
+- skill_candidates (normalmente []): máximo 1.
+  - "create": solo si la sesión resolvió con éxito un procedimiento de VARIOS pasos que se repetirá (despliegue, depuración de un tipo de error, configuración de una herramienta) y no está cubierto por SKILLS EXISTENTES. name en minúsculas-con-guiones. description: UNA línea ≤200 caracteres, "Úsalo cuando … . Hace …". body: markdown en español, ≤1500 caracteres: cuándo usarlo, pasos numerados con comandos y rutas reales de la sesión, trampas encontradas y cómo verificar. Solo lo que la sesión respalda.
+  - "patch": si se usó un skill de SKILLS USADOS y estaba mal o le faltaban pasos (hubo fricción). name = el skill; body = la versión completa corregida; description = la actual o una mejor.
+  - No propongas skills para datos sueltos (eso es una lección) ni para trabajo de una sola vez.`;
 
 function clip(s: unknown, n: number): string {
   const t = typeof s === "string" ? s : s == null ? "" : JSON.stringify(s);
@@ -79,11 +94,16 @@ function digest(entries: Entry[]) {
   const lines: string[] = [];
   const frictions: any[] = [];
   const usedIds = new Set<string>();
+  const usedSkills = new Set<string>();
   let userTurns = 0;
   for (const e of entries) {
     if (e.type === "custom" && e.customType === "pilas-friction") {
       frictions.push(e.data);
       lines.push(`!! FRICCIÓN ${e.data?.kind}: ${clip(e.data?.detail, 300)}`);
+      continue;
+    }
+    if (e.type === "custom" && e.customType === "pilas-skill-use") {
+      if (e.data?.name) usedSkills.add(e.data.name);
       continue;
     }
     if (e.type === "custom" && e.customType === "pilas-recall") {
@@ -114,7 +134,7 @@ function digest(entries: Entry[]) {
     const tail = transcript.slice(-MAX_TRANSCRIPT_CHARS * 0.6);
     transcript = `${head}\n[… se omitió la parte media de la sesión …]\n${tail}`;
   }
-  return { transcript, frictions, usedIds: [...usedIds], userTurns };
+  return { transcript, frictions, usedIds: [...usedIds], usedSkills: [...usedSkills], userTurns };
 }
 
 /**
@@ -151,6 +171,7 @@ function parseJson(text: string): RetroJson {
 
 export default function (pi: ExtensionAPI) {
   const { store, embedder } = memoryRuntime();
+  const skills = new SkillStore(join(getAgentDir(), "skills"));
   let ui: UI | undefined;
   let running: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
@@ -185,7 +206,7 @@ export default function (pi: ExtensionAPI) {
     src: { sessionFile: string; entries: Entry[]; cwd: string },
     opts: { force: boolean },
   ): Promise<RetroOutcome | undefined> {
-    const { transcript, frictions, usedIds, userTurns } = digest(src.entries);
+    const { transcript, frictions, usedIds, usedSkills, userTurns } = digest(src.entries);
     if (!opts.force && userTurns < MIN_USER_TURNS) return undefined;
     const outcome: RetroOutcome = { sessionFile: src.sessionFile, at: Date.now(), model: RETRO_MODEL, lessons: [], feedback: [], skills: [], frictions: frictions.length, userTurns };
 
@@ -200,8 +221,16 @@ export default function (pi: ExtensionAPI) {
     const queryText = transcript.split("\n").filter((l) => l.startsWith("USUARIO") || l.startsWith("!!")).join(" ").slice(0, 1500);
     const related = await store.search(queryText || transcript.slice(0, 1500), { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 10_000 });
 
+    const allSkills = skills.list(project);
+    const usedSkillText = usedSkills
+      .map((n) => allSkills.find((s) => s.name === n))
+      .filter(Boolean)
+      .map((s) => `### ${s!.name}\n${readFileSync(s!.file, "utf8").slice(0, 3000)}`)
+      .join("\n\n");
     const prompt = [
       `PROYECTO: ${project}`,
+      `SKILLS EXISTENTES:\n${allSkills.map((s) => `- ${s.name}: ${s.description}`).join("\n") || "(ninguno)"}`,
+      `SKILLS USADOS en la sesión (contenido):\n${usedSkillText || "(ninguno)"}`,
       `LECCIONES EXISTENTES (parecidas):\n${related.map((n) => `- [${n.id}] ${n.text}`).join("\n") || "(ninguna)"}`,
       `NOTAS USADAS en la sesión:\n${used.map((n) => `- [${n.id}] ${n.text}`).join("\n") || "(ninguna)"}`,
       `SESIÓN:\n${transcript}`,
@@ -249,7 +278,10 @@ export default function (pi: ExtensionAPI) {
       } else result = store.forget(f.id) ? "borrada" : "missing";
       outcome.feedback.push({ id: f.id, verdict: f.verdict, result });
     }
-    outcome.skills = (json.skill_candidates ?? []).slice(0, 3);
+    outcome.skills = (json.skill_candidates ?? [])
+      .filter((c) => c?.name && c?.why)
+      .slice(0, 1)
+      .map((c) => ({ ...c, action: c.action === "patch" && allSkills.some((s) => s.name === c.name) ? "patch" : "create", scope: c.scope === "project" ? "project" : "global" }));
     store.saveRetro({ sessionFile: src.sessionFile, at: outcome.at, model: outcome.model, result: outcome });
     pi.events.emit(MEMORY_CHANGED, {});
     return outcome;

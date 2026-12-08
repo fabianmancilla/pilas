@@ -89,6 +89,18 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
 
+## Skills propios (Pilas aprende procedimientos)
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Almacén | `engine/lib/skills-store.ts` | `SKILL.md` (Agent Skills) en `~/.pilas/agent/skills/` (global) o `<repo>/.pi/skills/` (proyecto); Pi los descubre al arrancar y en el prompt solo van nombre + descripción. Frontmatter generado por Pilas, descripción ≤220 car., contenido ≤16 KB, sin secretos, solo `references/ scripts/ templates/ assets/`, respaldo en `.trash/` antes de cambiar o borrar. Prueba: `node engine/scripts/skills-test.ts`. |
+| Herramienta | `engine/extensions/skills.ts` | `skill_manage` (create, patch, write_file, delete; +347 tokens). Antes de crear compara con los existentes por embeddings (≥0.86 → mejora el existente). Uso: cada vez que el modelo lee un `SKILL.md` suma al contador y deja `pilas-skill-use` en la sesión. Widget `pilas:skills`. |
+| Permisos | `engine/lib/policy.ts` | Crear y mejorar: libre en *seguro*. **Scripts** (`scripts/`) y **borrar**: piden permiso (el diálogo muestra el contenido del script: es el momento de revisarlo, porque luego `bash script.sh` no deja ver lo que hace). *Estricto*: todo pregunta. |
+| Retrospectiva | `engine/extensions/retro.ts` | Ve los skills existentes y el contenido de los usados en la sesión; propone como máximo 1: **crear** (procedimiento de varios pasos que se repetirá) o **mejorar** (un skill usado falló o le faltaban pasos), con el borrador completo. En la UI: «ver borrador» → «crear skill» / «aplicar mejora» (`/pilas-skill-apply`). |
+| UI | `src/App.tsx` | Panel *Skills*: cuántos, cuántos de Pilas, cuánto cuestan en el prompt (⚠ > 1500 tok), usos, abrir y borrar. |
+
+Un skill nuevo entra a la lista del prompt en la **próxima sesión** (botón *Nueva*); en la sesión actual el modelo ya conoce su contenido.
+
 ## Control del escritorio
 
 | Pieza | Dónde | Qué hace |
