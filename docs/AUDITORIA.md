@@ -27,7 +27,7 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 
 ## Pendiente, por prioridad
 
-### Alta (antes de control de escritorio)
+### Alta (antes de control de escritorio) — ✅ hecho (ver "Guardián" en el README)
 1. **Permisos:** `bash`, `write`, `edit` y `claude_code` (acceptEdits) corren sin aprobación. Pi permite bloquear con el hook `tool_call` → extensión `permissions.ts` + diálogo de aprobación no bloqueante en la UI.
 2. **El escritorio es un recurso único:** hasta 4 subagentes en paralelo podrían pelear por mouse y teclado. Dar las herramientas de computer use solo al agente principal (o un "turno" exclusivo).
 3. **Modelos locales en paralelo:** `maxConcurrent` es global, no por proveedor. Dos subagentes con modelos locales pesados pueden congelar Windows (ya pasó). Limitar a 1 local a la vez.

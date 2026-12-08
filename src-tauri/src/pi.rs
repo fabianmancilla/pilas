@@ -119,6 +119,44 @@ fn extension_files(engine: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// El guardián (`engine/guard/`) se registra en `settings.json → extensions` y no con `-e`:
+/// así Pi también lo carga dentro de cada subagente (las `-e` solo llegan a la sesión principal).
+/// Se reescribe en cada arranque para que la ruta siga al motor (desarrollo o instalado).
+fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<(), String> {
+    let guard = engine.join("guard").join("index.ts");
+    if !guard.is_file() {
+        return Err(format!("falta el guardián de permisos: {}", guard.display()));
+    }
+    let path = agent_dir.join("settings.json");
+    let mut json: Value = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t)
+            .map_err(|e| format!("settings.json inválido ({}): {e}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Object(Default::default()),
+        Err(e) => return Err(format!("no pude leer {}: {e}", path.display())),
+    };
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    let guard_s = guard.to_string_lossy().into_owned();
+    let is_pilas_guard = |s: &str| {
+        let n = s.replace('/', "\\").to_lowercase();
+        n.ends_with("\\guard\\index.ts") && n.contains("engine")
+    };
+    let mut list: Vec<Value> = obj
+        .get("extensions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|v| !v.as_str().is_some_and(is_pilas_guard))
+        .collect();
+    list.insert(0, Value::String(guard_s));
+    if obj.get("extensions") == Some(&Value::Array(list.clone())) {
+        return Ok(());
+    }
+    obj.insert("extensions".into(), Value::Array(list));
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
+}
+
 fn default_cwd() -> String {
     dirs::home_dir()
         .map(|h| {
@@ -136,6 +174,7 @@ pub async fn pi_start(
     state: State<'_, PiState>,
     on_event: Channel<BridgeEvent>,
     cwd: Option<String>,
+    session: Option<String>,
 ) -> Result<StartInfo, String> {
     // Un solo Pi a la vez: si ya hay uno, se detiene antes.
     stop_session(&state).await;
@@ -154,6 +193,9 @@ pub async fn pi_start(
         return Err(format!("la carpeta de trabajo no existe: {cwd}"));
     }
     let extensions = extension_files(&engine);
+    ensure_guard_extension(&agent_dir, &engine)?;
+    // Reanudar una sesión guardada (recuperación tras una caída).
+    let session = session.filter(|s| Path::new(s).is_file());
 
     let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
     let mut cmd = Command::new(node);
@@ -163,6 +205,9 @@ pub async fn pi_start(
         .arg(&agent_dir);
     for ext in &extensions {
         cmd.arg("-e").arg(ext);
+    }
+    if let Some(s) = &session {
+        cmd.arg("--session").arg(s);
     }
     cmd.current_dir(&cwd)
         .env("PI_SKIP_VERSION_CHECK", "1")

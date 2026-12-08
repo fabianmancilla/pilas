@@ -1,6 +1,32 @@
 import { textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 
-export type Status = "stopped" | "starting" | "idle" | "working";
+/**
+ * Ciclo de vida del proceso Pi (máquina de estados explícita).
+ *
+ *   stopped ──start──▶ starting ──started──▶ idle ⇄ working
+ *      ▲                  │                    │
+ *      │ (fallo/parar)    ▼                    ▼ exited inesperado
+ *      └────────────── recovering ◀────────────┘  (reinicia y reabre la sesión; máx. 3 en 2 min)
+ *
+ * Las transiciones no previstas se anotan en el registro en vez de aplicarse en silencio.
+ */
+export type Status = "stopped" | "starting" | "idle" | "working" | "recovering";
+
+const TRANSITIONS: Record<Status, Status[]> = {
+  stopped: ["starting", "recovering"],
+  starting: ["idle", "stopped", "recovering"],
+  idle: ["working", "stopped", "recovering", "starting"],
+  working: ["idle", "stopped", "recovering", "starting"],
+  recovering: ["starting", "stopped"],
+};
+
+function go(state: State, to: Status, why: string): State {
+  if (state.status === to) return state;
+  if (!TRANSITIONS[state.status].includes(to)) {
+    return { ...state, log: pushLog(state.log, `estado   transición inesperada ${state.status} → ${to} (${why}); se aplica igual`), status: to };
+  }
+  return { ...state, status: to };
+}
 
 export type Item =
   | { kind: "user"; id: string; text: string }
@@ -37,6 +63,19 @@ export type Dialog = {
   options?: string[];
   placeholder?: string;
   prefill?: string;
+  /** ms antes de que Pi lo dé por cancelado (si lo indica). */
+  timeout?: number;
+  /** cuándo llegó (para la cuenta regresiva). */
+  at: number;
+};
+
+/** Estado del guardián (engine/extensions/permissions.ts). */
+export type PermissionsSnapshot = {
+  v: 1;
+  mode: "seguro" | "estricto" | "auto";
+  allows: string[];
+  asking: number;
+  local: { model: string | null; waiting: number };
 };
 
 export type State = {
@@ -47,6 +86,7 @@ export type State = {
   memory: MemorySnapshot | null;
   memoryList: MemoryNoteView[] | null;
   retro: RetroSnapshot | null;
+  permissions: PermissionsSnapshot | null;
   dialogs: Dialog[];
   queue: { steering: string[]; followUp: string[] };
   log: string[];
@@ -60,7 +100,10 @@ export type Action =
   | { type: "bridge"; ev: BridgeEvent }
   | { type: "notice"; text: string; tone?: "info" | "warn" | "error" }
   | { type: "clear" }
-  | { type: "dialogDone"; id: string };
+  | { type: "dialogDone"; id: string }
+  | { type: "recovering"; attempt: number }
+  | { type: "stopped" }
+  | { type: "hydrate"; messages: any[] };
 
 export const initialState: State = {
   status: "stopped",
@@ -70,6 +113,7 @@ export const initialState: State = {
   memory: null,
   memoryList: null,
   retro: null,
+  permissions: null,
   dialogs: [],
   queue: { steering: [], followUp: [] },
   log: [],
@@ -109,12 +153,11 @@ function updateTool(items: Item[], toolCallId: string, patch: (it: Extract<Item,
 function onPiEvent(state: State, e: PiEvent): State {
   switch (e.type) {
     case "agent_start":
-      return { ...state, status: "working" };
+      return go(state, "working", "agent_start");
 
     case "agent_settled":
       return {
-        ...state,
-        status: "idle",
+        ...go(state, "idle", "agent_settled"),
         items: e.aborted
           ? [...state.items, { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn" }]
           : state.items,
@@ -263,6 +306,13 @@ function onExtensionUi(state: State, e: PiEvent): State {
           return state;
         }
       }
+      if (e.widgetKey === "pilas:permissions") {
+        try {
+          return { ...state, permissions: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
+        } catch {
+          return state;
+        }
+      }
       if (e.widgetKey === "pilas:subagents") {
         try {
           return { ...state, subagents: e.widgetLines?.[0] ? JSON.parse(e.widgetLines[0]) : null };
@@ -293,6 +343,8 @@ function onExtensionUi(state: State, e: PiEvent): State {
             options: e.options,
             placeholder: e.placeholder,
             prefill: e.prefill,
+            timeout: typeof e.timeout === "number" ? e.timeout : undefined,
+            at: Date.now(),
           },
         ],
       };
@@ -303,6 +355,35 @@ function onExtensionUi(state: State, e: PiEvent): State {
 
 function notice(state: State, text: string, tone: "info" | "warn" | "error" = "info"): State {
   return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone }] };
+}
+
+/** Reconstruye el chat desde `get_messages` (al reabrir una sesión tras una caída). */
+export function itemsFromMessages(messages: any[]): Item[] {
+  const items: Item[] = [];
+  const tools = new Map<string, number>();
+  for (const m of messages ?? []) {
+    if (m.role === "user") {
+      const text = textOf(m.content);
+      if (text.trim() && !text.startsWith("/pilas-")) items.push({ kind: "user", id: uid("u"), text });
+    } else if (m.role === "assistant") {
+      const blocks: any[] = Array.isArray(m.content) ? m.content : [];
+      const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+      const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking).join("\n");
+      if (text || thinking || m.errorMessage) {
+        items.push({ kind: "assistant", id: uid("a"), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : undefined });
+      }
+      for (const b of blocks.filter((b) => b.type === "toolCall")) {
+        tools.set(b.id, items.length);
+        items.push({ kind: "tool", id: b.id, name: b.name, args: b.arguments ?? {}, status: "done", output: "", startedAt: m.timestamp ?? Date.now(), durationMs: 0 });
+      }
+    } else if (m.role === "toolResult") {
+      const i = tools.get(m.toolCallId);
+      const it = i !== undefined ? items[i] : undefined;
+      if (it && it.kind === "tool") items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content) };
+    }
+  }
+  if (items.length) items.push({ kind: "notice", id: uid("n"), text: "Conversación reabierta tras reiniciar Pi.", tone: "info" });
+  return items;
 }
 
 /** Cierra mensajes y herramientas que seguían abiertos cuando Pi terminó o se reinició. */
@@ -319,7 +400,17 @@ function interruptOpen(items: Item[]): Item[] {
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "starting":
-      return { ...state, status: "starting", dialogs: [], items: interruptOpen(state.items) };
+      return { ...go(state, "starting", "start"), dialogs: [], items: interruptOpen(state.items) };
+    case "recovering":
+      return notice(
+        { ...go(state, "recovering", "caída"), dialogs: [], items: interruptOpen(state.items) },
+        `Pi se detuvo inesperadamente. Reiniciando y reabriendo la conversación (intento ${action.attempt}/3)…`,
+        "warn",
+      );
+    case "stopped":
+      return go(state, "stopped", "manual");
+    case "hydrate":
+      return { ...state, items: itemsFromMessages(action.messages) };
     case "notice":
       return notice(state, action.text, action.tone);
     case "clear":
@@ -331,16 +422,15 @@ export function reducer(state: State, action: Action): State {
       switch (ev.kind) {
         case "started":
           return {
-            ...notice(state, `Pi listo (pid ${ev.pid}) en ${ev.cwd}`, "info"),
-            status: "idle",
+            ...go(notice(state, `Pi listo (pid ${ev.pid}) en ${ev.cwd}`, "info"), "idle", "started"),
             pid: ev.pid,
             cwd: ev.cwd,
             agentDir: ev.agentDir,
           };
         case "exited":
+          // Si fue una caída, App decide reiniciar (pasa a "recovering" justo después).
           return {
-            ...notice(state, `Pi terminó (código ${ev.code ?? "?"}).`, ev.code === 0 ? "info" : "warn"),
-            status: "stopped",
+            ...go(notice(state, `Pi terminó (código ${ev.code ?? "?"}).`, ev.code === 0 ? "info" : "warn"), "stopped", "exited"),
             pid: undefined,
             dialogs: [],
             items: interruptOpen(state.items),

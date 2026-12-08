@@ -238,6 +238,18 @@ select, input, textarea {
 .sub-result { margin-top: 6px; max-height: 220px; overflow: auto; font-size: 12px; background: #f7f9fc; border-radius: 6px; padding: 6px 8px; }
 .sub-result .md h1, .sub-result .md h2, .sub-result .md h3 { font-size: 13px; }
 
+/* ---------- Diálogos (permisos y preguntas) ---------- */
+.dialogs { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 8px; }
+.dialog { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; background: #fff; padding: 10px 12px; box-shadow: 0 4px 14px rgba(15, 30, 60, 0.08); }
+.dialog-perm { border-left-color: #c98a00; background: #fffdf6; }
+.dialog-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.dialog-body { margin: 6px 0 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; background: #f7f9fc; border-radius: 6px; padding: 6px 8px; }
+.dialog textarea { width: 100%; margin-top: 8px; box-sizing: border-box; }
+.dialog-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.perm-mode { max-width: 130px; }
+.local-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2f8; border: 1px solid var(--border); white-space: nowrap; }
+.status-recovering .dot { background: #c98a00; animation: pulse 1s infinite; }
+
 .panel-error { font-size: 12px; color: var(--err); border: 1px solid #f1c4c4; border-radius: 8px; padding: 6px 8px; background: #fff; }
 button.link { border: none; background: none; padding: 0; color: var(--accent); font-family: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
 .log-toggle { font-size: 12px; }

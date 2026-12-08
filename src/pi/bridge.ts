@@ -35,13 +35,13 @@ let currentStart = 0;
  * Cada arranque usa su propio canal. Solo el canal del arranque más reciente entrega eventos:
  * al reiniciar, el `exited` tardío del proceso anterior no debe marcar como detenido al nuevo.
  */
-export function startPi(onEvent: (ev: BridgeEvent) => void, cwd?: string): Promise<StartInfo> {
+export function startPi(onEvent: (ev: BridgeEvent) => void, cwd?: string, session?: string): Promise<StartInfo> {
   const token = ++currentStart;
   const channel = new Channel<BridgeEvent>();
   channel.onmessage = (ev) => {
     if (token === currentStart) onEvent(ev);
   };
-  return invoke<StartInfo>("pi_start", { onEvent: channel, cwd: cwd || null });
+  return invoke<StartInfo>("pi_start", { onEvent: channel, cwd: cwd || null, session: session || null });
 }
 
 export function stopPi(): Promise<void> {

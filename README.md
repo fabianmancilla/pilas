@@ -77,6 +77,18 @@ fricción (automática, 0 tokens) → retrospectiva (modelo barato, fuera del co
 
 Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <modelo> "<prompt>"`.
 
+## Guardián: permisos, un modelo local, recuperación
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Política | `engine/lib/policy.ts` | Decide qué pregunta. **seguro** (por defecto): borrar en masa, git push/destructivo, instalar en el sistema, scripts descargados, secretos, escribir fuera del proyecto y toda herramienta MCP (escritorio). **estricto**: toda escritura/comando. **auto**: nada. Prueba: `node engine/scripts/policy-test.ts`. |
+| Guardián | `engine/guard/index.ts` | Hook `tool_call`. Se registra en `~/.pilas/agent/settings.json → extensions` (lo escribe `pi.rs` en cada arranque) para que corra **también dentro de los subagentes**, que no reciben las `-e`. 0 tokens. |
+| Permisos | `engine/extensions/permissions.ts` | Pregunta en la UI de la sesión principal (tarjeta no bloqueante, 5 min = rechazar); "permitir en esta sesión" por clase de acción; widget `pilas:permissions`; `/pilas-permissions <modo>`. |
+| Un modelo local | `engine/lib/guard-runtime.ts` | Rechaza lanzar un subagente con *otro* modelo local; como red de seguridad, las peticiones a un segundo modelo local esperan a que termine el primero. Prueba: `node engine/scripts/guard-test.ts`. |
+| Recuperación | `src/App.tsx`, `src/pi/store.ts`, `pi.rs --session` | Máquina de estados explícita (`stopped/starting/idle/working/recovering`). Si Pi se cae, se reinicia con la misma sesión y el chat se reconstruye con `get_messages` (máx. 3 veces en 2 min). |
+
+Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
+
 ## Estado (esqueleto)
 
 Verificado el 7 dic 2026:

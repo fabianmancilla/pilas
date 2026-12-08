@@ -1,0 +1,99 @@
+/**
+ * Política de permisos de Pilas: decide si una llamada a herramienta necesita aprobación.
+ * Función pura (sin Pi), probada con `node engine/scripts/policy-test.ts`.
+ *
+ * Modos:
+ *   seguro   (por defecto) pregunta solo lo riesgoso: borrar en masa, git destructivo/push,
+ *            instalar en el sistema, ejecutar scripts descargados, tocar secretos,
+ *            escribir fuera del proyecto y cualquier herramienta MCP (escritorio, etc.).
+ *   estricto pregunta toda escritura, comando y herramienta MCP.
+ *   auto     no pregunta nada (como Pi sin Pilas).
+ */
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, relative, resolve } from "node:path";
+
+export type Mode = "seguro" | "estricto" | "auto";
+export const MODES: Mode[] = ["seguro", "estricto", "auto"];
+
+export type Risk = {
+  /** Clave para "permitir en esta sesión" (misma clave = misma clase de acción). */
+  key: string;
+  /** Por qué pregunta, en español. */
+  reason: string;
+  /** Qué se va a hacer (comando, ruta, herramienta). */
+  detail: string;
+};
+
+type Rule = { id: string; re: RegExp; reason: string };
+
+const SHELL_RULES: Rule[] = [
+  { id: "borrado-recursivo", re: /\brm\s+(-[a-z]*\s+)*-[a-z]*r|\brm\s+--recursive|\b(rmdir|rd)\s+\/s|\bdel\s+(\/[a-z]\s+)*\/[sq]|Remove-Item\b[^|;&\n]*-Recurse/i, reason: "borrar carpetas o archivos en masa" },
+  { id: "git-push", re: /\bgit\s+push\b/i, reason: "publicar cambios en un remoto (git push)" },
+  { id: "git-destructivo", re: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|rebase\b|stash\s+(drop|clear)|checkout\s+--\s|checkout\s+\.\s*$|restore\s+(?!--staged)\S)/i, reason: "descartar cambios o reescribir la historia de git" },
+  { id: "publicar-paquete", re: /\b(npm|pnpm|yarn)\s+(publish|unpublish)\b|\bcargo\s+publish\b|\btwine\s+upload\b/i, reason: "publicar un paquete" },
+  { id: "instalar-sistema", re: /\b(npm|pnpm|yarn)\s+(i|install|add)\b[^|;&\n]*\s(-g|--global)\b|\b(winget|choco|scoop)\s+(install|uninstall|upgrade)\b|\bpip3?\s+install\b|\buv\s+tool\s+install\b|\bcargo\s+install\b|\bmsiexec\b|\bAdd-AppxPackage\b/i, reason: "instalar o desinstalar software" },
+  { id: "script-remoto", re: /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sh|bash|zsh|iex|Invoke-Expression|powershell|pwsh|python)\b/i, reason: "descargar y ejecutar un script" },
+  { id: "sistema", re: /\b(shutdown|restart-computer|stop-computer|format|diskpart|bcdedit|mkfs|sudo)\b|\breg(\.exe)?\s+(add|delete|import)\b|\bsetx\b|\bsc(\.exe)?\s+(delete|stop|config|create)\b|\bSet-ExecutionPolicy\b|\bdd\s+if=/i, reason: "cambiar la configuración del sistema" },
+  { id: "matar-procesos", re: /\btaskkill\b|\bStop-Process\b|\bkill\s+-9\b|\bpkill\b|\bkillall\b/i, reason: "terminar procesos" },
+  { id: "secretos", re: /auth\.json|\.ssh[\\/]|id_(rsa|ed25519)|\.env(\.[a-z]+)?\b|credentials|\.npmrc|\.git-credentials/i, reason: "tocar credenciales o secretos" },
+];
+
+const SENSITIVE_PATH = /([\\/]\.git[\\/])|([\\/]\.ssh[\\/])|auth\.json$|\.env(\.[a-z]+)?$|\.npmrc$|\.git-credentials$/i;
+
+function inside(child: string, parent: string): boolean {
+  const rel = relative(parent, child);
+  return rel === "" || (!!rel && !rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function abs(p: string, cwd: string): string {
+  const expanded = p.startsWith("~") ? homedir() + p.slice(1) : p;
+  return resolve(cwd, expanded);
+}
+
+const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Herramientas que solo leen: nunca preguntan. */
+const READ_ONLY = new Set(["read", "grep", "find", "ls", "memory_search", "get_subagent_result", "tool_search"]);
+
+/**
+ * `null` = se permite sin preguntar. `project` = raíz del proyecto (escrituras dentro: libres en modo seguro).
+ */
+export function classify(mode: Mode, toolName: string, input: Record<string, any>, cwd: string, project: string): Risk | null {
+  if (mode === "auto" || READ_ONLY.has(toolName)) return null;
+
+  if (toolName.startsWith("mcp__")) {
+    const server = toolName.split("__")[1] ?? "mcp";
+    return { key: `mcp:${server}`, reason: `usar la herramienta externa «${server}»`, detail: `${toolName} ${clip(JSON.stringify(input ?? {}), 200)}` };
+  }
+
+  if (toolName === "bash" || toolName === "powershell") {
+    const command = String(input?.command ?? "");
+    for (const r of SHELL_RULES) {
+      if (r.re.test(command)) return { key: `shell:${r.id}`, reason: r.reason, detail: clip(command) };
+    }
+    if (mode === "estricto") return { key: "shell:cualquiera", reason: "ejecutar un comando", detail: clip(command) };
+    return null;
+  }
+
+  if (toolName === "write" || toolName === "edit") {
+    const target = abs(String(input?.path ?? ""), cwd);
+    if (SENSITIVE_PATH.test(target)) return { key: `archivo:${target}`, reason: "modificar un archivo sensible", detail: target };
+    const allowed = inside(target, project) || inside(target, tmpdir());
+    if (!allowed) return { key: `fuera:${project}`, reason: "escribir fuera del proyecto", detail: target };
+    if (mode === "estricto") return { key: "escritura:proyecto", reason: "modificar archivos del proyecto", detail: target };
+    return null;
+  }
+
+  if (toolName === "claude_code") {
+    const where = abs(String(input?.cwd || cwd), cwd);
+    const edits = input?.mode !== "plan";
+    if (edits && !inside(where, project)) return { key: `claude:fuera:${where}`, reason: "que Claude Code edite fuera del proyecto", detail: where };
+    if (edits && mode === "estricto") return { key: "claude:editar", reason: "que Claude Code edite archivos", detail: clip(String(input?.task ?? ""), 200) };
+    return null;
+  }
+
+  if (mode === "estricto" && (toolName === "memory_forget" || toolName === "memory_save")) {
+    return { key: `memoria:${toolName}`, reason: "cambiar la memoria", detail: clip(JSON.stringify(input ?? {}), 200) };
+  }
+  return null;
+}

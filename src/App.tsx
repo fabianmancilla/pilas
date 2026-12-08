@@ -20,7 +20,7 @@ import {
   type SubagentView,
 } from "./pi/bridge";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { initialState, reducer, type Item } from "./pi/store";
+import { initialState, reducer, type Dialog, type Item, type PermissionsSnapshot } from "./pi/store";
 import "./App.css";
 
 const STATUS_LABEL = {
@@ -28,7 +28,88 @@ const STATUS_LABEL = {
   starting: "arrancando…",
   idle: "listo",
   working: "trabajando",
+  recovering: "recuperando…",
 } as const;
+
+const MAX_RECOVERIES = 3;
+const RECOVERY_WINDOW_MS = 2 * 60_000;
+
+const PERM_HELP = {
+  seguro: "Pregunta solo lo riesgoso: borrar en masa, git push/destructivo, instalar, secretos, escribir fuera del proyecto, herramientas externas (escritorio).",
+  estricto: "Pregunta toda escritura, comando y herramienta externa.",
+  auto: "No pregunta nada (como Pi sin Pilas).",
+} as const;
+
+/** Diálogo pedido por Pi (permisos, preguntas de extensiones). No bloquea la ventana. */
+function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<string, unknown> | null) => void }) {
+  const [text, setText] = useState(d.prefill ?? "");
+  useElapsed(d.timeout !== undefined);
+  const left = d.timeout !== undefined ? Math.max(0, Math.ceil((d.at + d.timeout - Date.now()) / 1000)) : undefined;
+  useEffect(() => {
+    if (left === 0) onReply(null); // Pi ya lo dio por cancelado: solo se quita
+  }, [left, onReply]);
+  const [head, ...rest] = (d.title ?? "").split("\n");
+  const body = [rest.join("\n"), d.message].filter(Boolean).join("\n");
+  const permission = head.startsWith("🔐");
+  return (
+    <div className={`dialog ${permission ? "dialog-perm" : ""}`}>
+      <div className="dialog-head">
+        <strong>{head || "Pi pregunta"}</strong>
+        {left !== undefined && <span className="muted small">{left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}</span>}
+      </div>
+      {body && <pre className="dialog-body">{body}</pre>}
+      {d.method === "select" && (
+        <div className="dialog-actions">
+          {(d.options ?? []).map((o, i) => (
+            <button key={o} className={i === 0 ? "primary" : /rechaz|cancel|no\b/i.test(o) ? "danger" : ""} onClick={() => onReply({ value: o })}>
+              {o}
+            </button>
+          ))}
+        </div>
+      )}
+      {d.method === "confirm" && (
+        <div className="dialog-actions">
+          <button className="primary" onClick={() => onReply({ confirmed: true })}>Sí</button>
+          <button className="danger" onClick={() => onReply({ confirmed: false })}>No</button>
+        </div>
+      )}
+      {(d.method === "input" || d.method === "editor") && (
+        <>
+          <textarea rows={d.method === "editor" ? 6 : 2} value={text} placeholder={d.placeholder} onChange={(e) => setText(e.target.value)} />
+          <div className="dialog-actions">
+            <button className="primary" onClick={() => onReply({ value: text })}>Enviar</button>
+            <button onClick={() => onReply({ cancelled: true })}>Cancelar</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PermissionsControl({ perm, disabled, onError }: { perm: PermissionsSnapshot | null; disabled: boolean; onError: (e: string) => void }) {
+  if (!perm) return null;
+  return (
+    <>
+      <select
+        className="perm-mode"
+        value={perm.mode}
+        disabled={disabled}
+        title={`Permisos · ${PERM_HELP[perm.mode]}${perm.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
+        onChange={(e) => void rpc({ type: "prompt", message: `/pilas-permissions ${e.target.value}` }).catch((err) => onError(String(err)))}
+      >
+        <option value="seguro">🔐 seguro</option>
+        <option value="estricto">🔒 estricto</option>
+        <option value="auto">⚠ auto</option>
+      </select>
+      {perm.local.model && (
+        <span className="local-badge" title="Modelo local en uso. Pilas permite uno a la vez para no saturar la memoria.">
+          🖥 {perm.local.model.split("/").slice(1).join("/")}
+          {perm.local.waiting > 0 && ` · ${perm.local.waiting} en espera`}
+        </span>
+      )}
+    </>
+  );
+}
 
 function fmtTokens(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
@@ -63,7 +144,7 @@ function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
         <span className="dot" />
         <strong>{item.name}</strong>
         <span className="muted">{argSummary(item.args)}</span>
-        <span className="tool-time">{fmtMs(elapsed)}</span>
+        <span className="tool-time">{elapsed > 0 ? fmtMs(elapsed) : ""}</span>
       </div>
       {item.output && <pre className="tool-output">{item.output.slice(-2000)}</pre>}
     </div>
@@ -139,7 +220,7 @@ function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) 
         <span className="dot" />
         <strong>{label}</strong>
         <span className="muted">{a.description}</span>
-        <span className="tool-time">{fmtMs(elapsed)}</span>
+        <span className="tool-time">{elapsed ? fmtMs(elapsed) : ""}</span>
       </div>
       <div className="sub-meta">
         <span>{SUB_STATUS[a.status ?? ""] ?? a.status}</span>
@@ -328,26 +409,15 @@ export default function App() {
   const totalCost = state.usage.cost + state.usage.toolCost + (state.subagents?.totalCostUsd ?? 0);
   const notifyError = useCallback((text: string) => dispatch({ type: "notice", text, tone: "error" }), []);
 
-  // Diálogos pedidos por extensiones: se responden siempre, para no dejar a Pi esperando.
-  const dialog = state.dialogs[0];
-  useEffect(() => {
-    if (!dialog) return;
-    const text = [dialog.title, dialog.message].filter(Boolean).join("\n\n");
-    let reply: Record<string, unknown>;
-    if (dialog.method === "confirm") {
-      reply = { confirmed: window.confirm(text) };
-    } else if (dialog.method === "select") {
-      const opts = dialog.options ?? [];
-      const answer = window.prompt(`${text}\n\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\nNúmero:`);
-      const n = Number(answer);
-      reply = answer && opts[n - 1] !== undefined ? { value: opts[n - 1] } : { cancelled: true };
-    } else {
-      const answer = window.prompt(text || dialog.placeholder || "", dialog.prefill ?? "");
-      reply = answer === null ? { cancelled: true } : { value: answer };
-    }
-    void sendToPi({ type: "extension_ui_response", id: dialog.id, ...reply }).catch(notifyError);
-    dispatch({ type: "dialogDone", id: dialog.id });
-  }, [dialog, notifyError]);
+  // Diálogos pedidos por extensiones: tarjetas en el chat (no bloquean la ventana).
+  // Siempre se responden o expiran del lado de Pi, para no dejarlo esperando.
+  const replyDialog = useCallback(
+    (id: string, reply: Record<string, unknown> | null) => {
+      if (reply) void sendToPi({ type: "extension_ui_response", id, ...reply }).catch(notifyError);
+      dispatch({ type: "dialogDone", id });
+    },
+    [notifyError],
+  );
 
   const refreshModels = useCallback(async () => {
     const [list, st, patterns] = await Promise.all([
@@ -366,20 +436,69 @@ export default function App() {
     setModel(current ? `${current.provider}::${current.id}` : "");
   }, []);
 
-  const start = useCallback(async () => {
-    dispatch({ type: "starting" });
-    try {
-      const info = await startPi((ev) => dispatch({ type: "bridge", ev }), cwd);
-      setCwd(info.cwd);
-      if (info.extensions.length) {
-        dispatch({ type: "notice", text: `Extensiones: ${info.extensions.map((p) => p.split(/[\\/]/).pop()).join(", ")}` });
-      }
-      await refreshModels();
-    } catch (e) {
-      dispatch({ type: "notice", text: String(e), tone: "error" });
-      dispatch({ type: "bridge", ev: { kind: "exited", code: null } });
+  // --- ciclo de vida: arranque, parada manual y recuperación tras caídas ---
+  const stoppingRef = useRef(false); // true = el usuario pidió detener (no es una caída)
+  const sessionFileRef = useRef<string | undefined>(undefined);
+  const crashesRef = useRef<number[]>([]);
+  const startRef = useRef<(resume?: string) => Promise<void>>(async () => undefined);
+
+  const rememberSession = useCallback(async () => {
+    const st = await rpc({ type: "get_state" }).catch(() => null);
+    const file = st?.data?.sessionFile as string | undefined;
+    if (file) sessionFileRef.current = file;
+  }, []);
+
+  const recover = useCallback(() => {
+    const now = Date.now();
+    crashesRef.current = crashesRef.current.filter((t) => now - t < RECOVERY_WINDOW_MS).concat(now);
+    const attempt = crashesRef.current.length;
+    if (attempt > MAX_RECOVERIES) {
+      dispatch({ type: "notice", text: `Pi se cayó ${MAX_RECOVERIES} veces en 2 minutos; no lo reinicio solo. Revisa el registro del motor y pulsa «Iniciar Pi».`, tone: "error" });
+      return;
     }
-  }, [cwd, refreshModels]);
+    dispatch({ type: "recovering", attempt });
+    setTimeout(() => void startRef.current(sessionFileRef.current), 1500 * attempt);
+  }, []);
+
+  const onBridge = useCallback(
+    (ev: Parameters<Parameters<typeof startPi>[0]>[0]) => {
+      dispatch({ type: "bridge", ev });
+      if (ev.kind === "exited" && !stoppingRef.current) recover();
+      if (ev.kind === "event" && ev.data.type === "agent_settled") void rememberSession();
+    },
+    [recover, rememberSession],
+  );
+
+  const start = useCallback(
+    async (resume?: string) => {
+      stoppingRef.current = false;
+      dispatch({ type: "starting" });
+      try {
+        const info = await startPi(onBridge, cwd, resume);
+        setCwd(info.cwd);
+        if (info.extensions.length && !resume) {
+          dispatch({ type: "notice", text: `Extensiones: ${info.extensions.map((p) => p.split(/[\\/]/).pop()).join(", ")}` });
+        }
+        await refreshModels();
+        await rememberSession();
+        if (resume) {
+          const r = await rpc<{ messages: unknown[] }>({ type: "get_messages" });
+          if (r.success) dispatch({ type: "hydrate", messages: (r.data?.messages ?? []) as any[] });
+        }
+      } catch (e) {
+        dispatch({ type: "notice", text: String(e), tone: "error" });
+        stoppingRef.current = true; // un fallo al arrancar no se reintenta en bucle
+        dispatch({ type: "stopped" });
+      }
+    },
+    [cwd, refreshModels, rememberSession, onBridge],
+  );
+  startRef.current = start;
+
+  async function stop() {
+    stoppingRef.current = true;
+    await stopPi();
+  }
 
   // Arranca Pi al abrir la app.
   const booted = useRef(false);
@@ -426,6 +545,8 @@ export default function App() {
   async function newSession() {
     await rpc({ type: "new_session" });
     dispatch({ type: "clear" });
+    sessionFileRef.current = undefined;
+    await rememberSession();
   }
 
   return (
@@ -453,6 +574,7 @@ export default function App() {
           placeholder="carpeta de trabajo"
           title="Carpeta de trabajo (se aplica al reiniciar Pi)"
         />
+        <PermissionsControl perm={state.permissions} disabled={!running} onError={notifyError} />
         <div className="spacer" />
         <span className="usage" title="tokens de entrada / salida / leídos de caché · costo">
           ↑{fmtTokens(state.usage.input)} ↓{fmtTokens(state.usage.output)} ⟳{fmtTokens(state.usage.cacheRead)} · $
@@ -462,7 +584,7 @@ export default function App() {
           Nueva
         </button>
         {running ? (
-          <button onClick={() => void stopPi()}>Detener Pi</button>
+          <button onClick={() => void stop()}>Detener Pi</button>
         ) : (
           <button className="primary" onClick={() => void start()} disabled={state.status === "starting"}>
             Iniciar Pi
@@ -485,6 +607,14 @@ export default function App() {
               </ErrorBoundary>
             ))}
           </div>
+
+          {state.dialogs.length > 0 && (
+            <div className="dialogs">
+              {state.dialogs.map((d) => (
+                <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />
+              ))}
+            </div>
+          )}
 
           {(state.queue.steering.length > 0 || state.queue.followUp.length > 0) && (
             <div className="queue">
