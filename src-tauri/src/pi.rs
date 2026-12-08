@@ -131,6 +131,32 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("no pude escribir {}: {e}", path.display()))
 }
 
+/// `proveedor/id` con el que Pi arranca (`defaultProvider` + `defaultModel` de settings.json).
+pub(crate) fn default_model(agent_dir: &Path) -> Option<String> {
+    let s = read_settings(agent_dir).ok()?;
+    let get = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(String::from);
+    Some(format!("{}/{}", get("defaultProvider")?, get("defaultModel")?))
+}
+
+/// Modelo que corre en esta PC: LM Studio, Ollama o un proveedor de `models.json` con `baseUrl`
+/// local (el mismo criterio que `isLocalModel` del guardián).
+pub(crate) fn is_local_model(agent_dir: &Path, model: &str) -> bool {
+    let provider = model.split('/').next().unwrap_or("");
+    if matches!(provider, "lmstudio" | "ollama") {
+        return true;
+    }
+    let Ok(text) = std::fs::read_to_string(agent_dir.join("models.json")) else { return false };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return false };
+    v.get("providers")
+        .and_then(|p| p.get(provider))
+        .and_then(|p| p.get("baseUrl"))
+        .and_then(Value::as_str)
+        .is_some_and(|u| {
+            let u = u.to_lowercase();
+            ["//localhost", "//127.0.0.1", "//[::1]"].iter().any(|h| u.contains(h))
+        })
+}
+
 /// `~/.pilas/agent/settings.json` (vacío si no existe).
 fn read_settings(agent_dir: &Path) -> Result<Value, String> {
     let path = agent_dir.join("settings.json");
@@ -253,6 +279,23 @@ mod tests {
         assert_eq!((m[0].provider.as_str(), m[0].id.as_str(), m[0].reasoning), ("lmstudio", "qwen/qwen4-35b-a3b", false));
         assert_eq!((m[1].id.as_str(), m[1].context.as_str(), m[1].reasoning, m[1].images), ("glm-5.4", "1M", true, true));
         assert!(parse_model_table("Error: no models").is_empty());
+    }
+
+    #[test]
+    fn modelos_locales_y_predeterminado() {
+        let tmp = std::env::temp_dir().join(format!("pilas-local-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(
+            tmp.join("models.json"),
+            r#"{"providers": {"mi-llama": {"baseUrl": "http://127.0.0.1:8080/v1"}, "nube": {"baseUrl": "https://api.x.ai/v1"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(tmp.join("settings.json"), r#"{"defaultProvider": "zai", "defaultModel": "glm-5.4"}"#).unwrap();
+        assert!(is_local_model(&tmp, "lmstudio/qwen3") && is_local_model(&tmp, "ollama/gemma"));
+        assert!(is_local_model(&tmp, "mi-llama/x"));
+        assert!(!is_local_model(&tmp, "nube/x") && !is_local_model(&tmp, "zai/glm-5.4"));
+        assert_eq!(default_model(&tmp).as_deref(), Some("zai/glm-5.4"));
+        std::fs::remove_dir_all(&tmp).ok();
     }
 
     #[test]

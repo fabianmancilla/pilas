@@ -153,6 +153,8 @@ export function TaskView({ id }: { id: string }) {
 
   const active = !!last && ACTIVE_STATES.has(last.state);
   const starting = last?.state === "queued" || last?.state === "starting";
+  /** En cola: por qué espera (admission.rs), p. ej. «en cola: otra tarea trabaja en este repositorio». */
+  const queuedWhy = last?.state === "queued" ? (last.activity ?? "en cola") : null;
   const working = active && !starting;
   const canContinue = !!last && last.state === "closed" && runs.some((r) => r.sessionFile);
   const permMode: PermMode =
@@ -315,8 +317,10 @@ export function TaskView({ id }: { id: string }) {
       ? "Instrucciones para empezar (opcional). Enter ejecuta."
       : working
         ? "Corrige el rumbo (Enter) o encola para después (⏭)…"
-        : starting
-          ? "Arrancando…"
+        : queuedWhy
+          ? "En cola: empieza sola en cuanto haya lugar."
+          : starting
+            ? "Arrancando…"
           : last.state === "review"
             ? "Pide cambios o sigue la conversación…"
             : last.state === "closed"
@@ -344,7 +348,7 @@ export function TaskView({ id }: { id: string }) {
           </h1>
           {last && last.state !== "closed" ? (
             <span className={`pill run-${last.state}`} title={last.error ?? `Tarea: ${TASK_STATUS_LABEL[task.status]}`}>
-              {RUN_STATE_LABEL[last.state]}
+              {queuedWhy ?? RUN_STATE_LABEL[last.state]}
               {last.activity && working ? ` · ${last.activity}` : ""}
             </span>
           ) : (
@@ -442,7 +446,7 @@ export function TaskView({ id }: { id: string }) {
                 </p>
               </div>
             )}
-            {last && view && view.items.length === 0 && <div className="empty muted">{starting ? "Arrancando…" : "Sin mensajes todavía."}</div>}
+            {last && view && view.items.length === 0 && <div className="empty muted">{queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : starting ? "Arrancando…" : "Sin mensajes todavía."}</div>}
             {view?.items.map((it) => (
               <ErrorBoundary key={it.id} name="mensaje">
                 <ChatItem item={it} />

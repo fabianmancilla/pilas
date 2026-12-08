@@ -6,7 +6,10 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex as StdMutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -37,6 +40,136 @@ async fn wait_run(db: &Db, id: &str, what: &str, f: impl Fn(&Run) -> bool, secs:
     }
 }
 
+/// Cuántas peticiones hubo y cuántas a la vez como máximo.
+#[derive(Clone, Default)]
+struct Gauge {
+    now: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    total: Arc<AtomicUsize>,
+}
+
+impl Gauge {
+    fn enter(&self) {
+        let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(n, Ordering::SeqCst);
+        self.total.fetch_add(1, Ordering::SeqCst);
+    }
+    fn leave(&self) {
+        self.now.fetch_sub(1, Ordering::SeqCst);
+    }
+    fn peak(&self) -> usize {
+        self.peak.load(Ordering::SeqCst)
+    }
+    fn total(&self) -> usize {
+        self.total.load(Ordering::SeqCst)
+    }
+}
+
+/// Modelo falso: servidor compatible con OpenAI (`/v1/chat/completions` en streaming) en 127.0.0.1
+/// que tarda `delay` en contestar y cuenta las peticiones simultáneas (`model`). Con `tool`, la
+/// primera respuesta de cada conversación pide esa herramienta y, ya con su resultado, contesta «ok».
+/// `POST /desktop` (lo llama `engine/scripts/fixtures/fake-desktop.ts`) dura 1 s y cuenta en `desktop`.
+/// Sirve para probar las reglas de varios procesos sin cargar modelos ni tocar el escritorio.
+struct FakeServer {
+    port: u16,
+    model: Gauge,
+    desktop: Gauge,
+}
+
+fn fake_server(delay: Duration, tool: Option<&'static str>) -> FakeServer {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (model, desktop) = (Gauge::default(), Gauge::default());
+    let (m, d) = (model.clone(), desktop.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let (model, desktop) = (m.clone(), d.clone());
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 16384];
+                let (head, body) = loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_lowercase();
+                        let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if buf.len() >= end + 4 + len {
+                            break (head, String::from_utf8_lossy(&buf[end + 4..]).into_owned());
+                        }
+                    }
+                };
+                let first = head.lines().next().unwrap_or("").to_string();
+                if first.contains("/desktop") {
+                    desktop.enter();
+                    std::thread::sleep(Duration::from_secs(1));
+                    desktop.leave();
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                    return;
+                }
+                if !first.contains("chat/completions") {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"data\":[]}");
+                    return;
+                }
+                model.enter();
+                std::thread::sleep(delay);
+                let chunk = |delta: &str, finish: &str| {
+                    format!("data: {{\"id\":\"f\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m1\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n")
+                };
+                let answer = match tool.filter(|_| !body.contains("\"role\":\"tool\"")) {
+                    Some(name) => {
+                        let call = format!(r#"{{"tool_calls":[{{"index":0,"id":"call_1","type":"function","function":{{"name":"{name}","arguments":"{{}}"}}}}]}}"#);
+                        format!("{}{}", chunk(&call, "null"), chunk("{}", "\"tool_calls\""))
+                    }
+                    None => format!("{}{}", chunk(r#"{"role":"assistant","content":"ok"}"#, "null"), chunk("{}", "\"stop\"")),
+                };
+                model.leave();
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{answer}data: [DONE]\n\n").as_bytes());
+                let _ = s.flush();
+            });
+        }
+    });
+    FakeServer { port, model, desktop }
+}
+
+/// Agente aislado con un modelo falso como único y predeterminado (sin credenciales reales).
+fn fake_agent(tmp: &TempDir, provider: &str, base_url: &str, extensions: &[PathBuf]) -> PathBuf {
+    let agent = tmp.0.join("agent");
+    std::fs::create_dir_all(&agent).unwrap();
+    let models = serde_json::json!({"providers": {provider: {"baseUrl": base_url, "api": "openai-completions", "apiKey": "falso", "models": [{"id": "m1", "name": "Falso"}]}}});
+    std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
+    let settings = serde_json::json!({"defaultProvider": provider, "defaultModel": "m1", "extensions": extensions});
+    std::fs::write(agent.join("settings.json"), settings.to_string()).unwrap();
+    agent
+}
+
+/// Base temporal, eventos y pool con lo de las pruebas con Pi real (sin retro ni escritorio).
+fn test_pool(tmp: &TempDir, agent_dir: PathBuf, max_active: usize) -> (Arc<Db>, Arc<StdMutex<Vec<AppEvent>>>, Arc<Pool>) {
+    test_pool_env(tmp, agent_dir, max_active, &[])
+}
+
+fn test_pool_env(tmp: &TempDir, agent_dir: PathBuf, max_active: usize, env: &[(&str, String)]) -> (Arc<Db>, Arc<StdMutex<Vec<AppEvent>>>, Arc<Pool>) {
+    let db = Arc::new(Db::open(&tmp.0.join("pilas.db"), Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap());
+    let events: Arc<StdMutex<Vec<AppEvent>>> = Arc::default();
+    let ev = events.clone();
+    let sink: Sink = Arc::new(move |e| ev.lock().unwrap().push(e));
+    let mut cfg = PoolConfig::new(crate::pi::engine_dir(), agent_dir);
+    cfg.sessions_root = tmp.0.join("sessions");
+    cfg.extra_env = vec![
+        ("PILAS_RETRO_CATCHUP".into(), "0".into()),
+        ("PILAS_RETRO_MIN_TURNS".into(), "99".into()),
+        ("PILAS_DESKTOP".into(), "0".into()),
+    ];
+    cfg.extra_env.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
+    cfg.max_active = max_active;
+    let pool = Pool::new(db.clone(), cfg, sink);
+    (db, events, pool)
+}
+
 fn spawns(events: &StdMutex<Vec<AppEvent>>, run_id: &str) -> usize {
     events
         .lock()
@@ -63,6 +196,8 @@ fn pool_con_pi_real() {
         cfg.sessions_root = tmp.0.join("sessions");
         cfg.idle_timeout = Duration::from_secs(3);
         cfg.reap_every = Duration::from_secs(1);
+        // Esta prueba es de la cola con límite 1 (F1); la de varios a la vez es turnos_con_pi_real.
+        cfg.max_active = 1;
         // Sin retrospectivas (no tocar la memoria real) ni escritorio (más rápido).
         cfg.extra_env = vec![
             ("PILAS_RETRO_CATCHUP".into(), "0".into()),
@@ -187,7 +322,8 @@ fn pool_con_pi_real() {
     });
 }
 
-/// Repartidor de turnos con procesos reales (F2.1; criterio 5 de la Fase 2).
+/// Varias a la vez con procesos reales: repartidor de turnos (F2.1; criterio 5 de la Fase 2) y quién
+/// entra a trabajar (F2.2: uno por repositorio git hasta las copias aisladas).
 /// `cargo test --lib -- --ignored turnos_con_pi_real --nocapture` (~1 min, glm-5-turbo).
 #[test]
 #[ignore = "usa Pi real y el modelo zai/glm-5-turbo"]
@@ -260,8 +396,163 @@ fn turnos_con_pi_real() {
         assert_eq!(spawns(&events, &d.id), 2, "D debía relanzarse una vez");
         wait_run(&db, &d.id, "sin turnos tomados al final", |_| pool.turns_idle(), 10).await;
         assert_eq!(pool.turn_peak("model:zai/glm-5-turbo"), 1);
-        let total: f64 = runs.iter().map(|r| r.id.as_str()).chain([d.id.as_str(), e.id.as_str()]).map(|id| db.run_get(id).unwrap().unwrap().cost).sum();
-        lap(&format!("D recuperada; costo total ${total:.4}"));
+        lap("D recuperada");
+
+        // 3) Dos tareas en el mismo repositorio: la segunda espera en cola, dice por qué, y entra al
+        //    terminar la primera (cada una en su copia llega con F2.6).
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let in_repo = |title: &str, msg: &str| {
+            let cwd = Some(repo.to_string_lossy().into_owned());
+            pool.start(NewRun { task_id: new_task(title).id, model: model.clone(), cwd, ..Default::default() }, msg, false).unwrap()
+        };
+        let f = in_repo("Repo F", "Responde solo: f");
+        let g = in_repo("Repo G", "Responde solo: g");
+        assert_eq!(g.state, RunState::Queued, "{g:?}");
+        assert_eq!(g.activity.as_deref(), Some("en cola: otra tarea trabaja en este repositorio"));
+        let f = wait_run(&db, &f.id, "F en revisión", |r| r.state == RunState::Review, 120).await;
+        let g = wait_run(&db, &g.id, "G en revisión", |r| r.state == RunState::Review, 120).await;
+        assert!(g.started_at.unwrap() >= f.ended_at.unwrap(), "G empezó antes de que F terminara");
+        lap("mismo repositorio: G esperó en cola a que F terminara");
+
+        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).chain([d.id.as_str(), e.id.as_str(), f.id.as_str(), g.id.as_str()]).collect();
+        let total: f64 = ids.iter().map(|id| db.run_get(id).unwrap().unwrap().cost).sum();
+        lap(&format!("costo total ${total:.4}"));
+        pool.shutdown();
+    });
+}
+
+/// Criterio 6 de la Fase 2 (parte local): nunca dos modelos locales a la vez, con varios procesos y
+/// sin cargar modelos: un «modelo local» falso en 127.0.0.1 cuenta las peticiones simultáneas.
+/// `cargo test --lib -- --ignored un_modelo_local_a_la_vez --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo local falso"]
+fn un_modelo_local_a_la_vez() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-local-{}", new_id("d"))));
+        let fake = fake_server(Duration::from_millis(1500), None);
+        let agent = fake_agent(&tmp, "falso-local", &format!("http://127.0.0.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool(&tmp, agent, 4);
+        let model = Some("falso-local/m1".to_string());
+        let runs: Vec<Run> = ["Local A", "Local B", "Local C"]
+            .iter()
+            .map(|t| {
+                let task = db.task_create(&NewTask { title: (*t).into(), ..Default::default() }).unwrap();
+                pool.start(NewRun { task_id: task.id, model: model.clone(), ..Default::default() }, "Responde solo: ok", false).unwrap()
+            })
+            .collect();
+        for r in &runs[1..] {
+            assert_eq!(r.state, RunState::Queued, "{r:?}");
+            assert_eq!(r.activity.as_deref(), Some("en cola: ya hay una tarea con modelo local"));
+        }
+        let mut last_end = 0;
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "revisión", |r| r.state == RunState::Review, 120).await;
+            assert!(done.started_at.unwrap() >= last_end, "entraron dos tareas con modelo local a la vez");
+            last_end = done.ended_at.unwrap();
+        }
+        lap(&format!("3 tareas con modelo local, de una en una: {} peticiones, máximo {} a la vez", fake.model.total(), fake.model.peak()));
+        assert_eq!(fake.model.peak(), 1, "el modelo local recibió dos peticiones a la vez");
+        assert!(fake.model.total() >= 3);
+        pool.shutdown();
+    });
+}
+
+/// Criterio 6 de la Fase 2 (escritorio): nunca dos tareas usan el escritorio a la vez, con varios
+/// procesos y sin tocarlo: una herramienta falsa `mcp__escritorio__click` (fixtures/fake-desktop.ts)
+/// que el modelo falso pide en cada tarea; el servidor cuenta cuántas la ejecutan a la vez.
+/// `cargo test --lib -- --ignored un_escritorio_a_la_vez --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo y un escritorio falsos"]
+fn un_escritorio_a_la_vez() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-escritorio-{}", new_id("d"))));
+        let fake = fake_server(Duration::from_millis(300), Some("mcp__escritorio__click"));
+        // «127.1» es 127.0.0.1 para la red pero no parece local: así las tres tareas entran juntas (con
+        // un modelo local irían de una en una) y compiten por el escritorio.
+        let fixture = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-desktop.ts");
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[fixture]);
+        let env = [("PILAS_PERMISSIONS", "auto".to_string()), ("PILAS_TEST_DESKTOP_URL", format!("http://127.0.0.1:{}/desktop", fake.port))];
+        let (db, events, pool) = test_pool_env(&tmp, agent, 4, &env);
+        let runs: Vec<Run> = ["Clic A", "Clic B", "Clic C"]
+            .iter()
+            .map(|t| {
+                let task = db.task_create(&NewTask { title: (*t).into(), ..Default::default() }).unwrap();
+                pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), ..Default::default() }, "Haz clic y responde ok", false).unwrap()
+            })
+            .collect();
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "revisión", |r| r.state == RunState::Review, 120).await;
+            assert!(done.error.is_none(), "{done:?}");
+        }
+        let waits: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunChanged { run } if run.state == RunState::Waiting => run.activity.clone(),
+                _ => None,
+            })
+            .collect();
+        lap(&format!("3 tareas con el escritorio: {} usos, máximo {} a la vez; esperas: {waits:?}", fake.desktop.total(), fake.desktop.peak()));
+        assert_eq!(fake.desktop.total(), 3, "cada tarea debía usar el escritorio una vez");
+        assert_eq!(fake.desktop.peak(), 1, "dos tareas usaron el escritorio a la vez");
+        assert!(waits.iter().any(|w| w.starts_with("esperando el escritorio (lo usa «Clic ")), "{waits:?}");
+        assert_eq!(pool.turn_peak("desktop"), 1);
+        pool.shutdown();
+    });
+}
+
+/// Criterio 1 de la Fase 2: 8 ejecuciones a la vez contra GLM-5.4 terminan sin un solo 1302 visible
+/// (sin el repartidor, la 7.ª y la 8.ª fallaban: bench/pool/concurrencia.mjs).
+/// `cargo test --lib -- --ignored ocho_a_la_vez_sin_1302 --nocapture` (~1 min, 8 prompts con glm-5.4).
+#[test]
+#[ignore = "usa Pi real: 8 ejecuciones a la vez con zai/glm-5.4"]
+fn ocho_a_la_vez_sin_1302() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ocho-{}", new_id("d"))));
+        let (db, events, pool) = test_pool(&tmp, crate::pi::agent_dir().unwrap(), 8);
+        let model = Some("zai/glm-5.4".to_string());
+        let runs: Vec<Run> = (1..=8)
+            .map(|i| {
+                let task = db.task_create(&NewTask { title: format!("Ocho {i}"), ..Default::default() }).unwrap();
+                let msg = format!("Escribe los números del {i} al {} separados por comas, nada más.", i + 40);
+                pool.start(NewRun { task_id: task.id, model: model.clone(), ..Default::default() }, &msg, false).unwrap()
+            })
+            .collect();
+        let mut failed = Vec::new();
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "terminar", |r| matches!(r.state, RunState::Review | RunState::Failed), 300).await;
+            if done.state == RunState::Failed {
+                failed.push(done.error.unwrap_or_default());
+            }
+        }
+        let retries: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunChanged { run } => run.activity.clone().filter(|a| a.starts_with("reintentando")),
+                _ => None,
+            })
+            .collect();
+        let waited = events.lock().unwrap().iter().filter(|e| matches!(e, AppEvent::RunChanged { run } if run.state == RunState::Waiting)).count();
+        let total: f64 = runs.iter().map(|r| db.run_get(&r.id).unwrap().unwrap().cost).sum();
+        lap(&format!(
+            "8 a la vez con glm-5.4: {} fallidas, {} reintentos, {waited} esperas de turno, máximo {} peticiones a la vez · ${total:.4}",
+            failed.len(),
+            retries.len(),
+            pool.turn_peak("model:zai/glm-5.4")
+        ));
+        assert!(failed.is_empty(), "fallaron: {failed:?}");
+        assert!(retries.iter().all(|r| !r.contains("1302")), "hubo 1302: {retries:?}");
+        assert!(pool.turn_peak("model:zai/glm-5.4") <= 5);
         pool.shutdown();
     });
 }

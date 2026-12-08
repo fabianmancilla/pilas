@@ -112,6 +112,8 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX inbox_open ON inbox(resolved_at, created_at);
     CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     "#,
+    // 2 — Fase 2: cuántas ejecuciones del proyecto a la vez (NULL = automático; admission.rs).
+    "ALTER TABLE projects ADD COLUMN max_parallel INTEGER;",
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -151,10 +153,12 @@ pub struct Project {
     pub position: f64,
     pub created_at: i64,
     pub archived_at: Option<i64>,
+    /// Ejecuciones a la vez; `None` = automático (una por repositorio git hasta las copias aisladas).
+    pub max_parallel: Option<i64>,
 }
 
 const PROJECT_COLS: &str =
-    "id, name, goal, folder, default_model, permission_mode, position, created_at, archived_at";
+    "id, name, goal, folder, default_model, permission_mode, position, created_at, archived_at, max_parallel";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -167,6 +171,7 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         position: r.get(6)?,
         created_at: r.get(7)?,
         archived_at: r.get(8)?,
+        max_parallel: r.get(9)?,
     })
 }
 
@@ -180,6 +185,8 @@ pub struct ProjectPatch {
     /// `seguro` | `estricto` | `auto`; `""` = el global.
     pub permission_mode: Option<String>,
     pub position: Option<f64>,
+    /// 1 a 8; `0` = automático.
+    pub max_parallel: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -574,10 +581,11 @@ impl Db {
             position,
             created_at: now_ms(),
             archived_at: None,
+            max_parallel: None,
         };
         conn.execute(
-            &format!("INSERT INTO projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
-            params![p.id, p.name, p.goal, p.folder, p.default_model, p.permission_mode, p.position, p.created_at, p.archived_at],
+            &format!("INSERT INTO projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
+            params![p.id, p.name, p.goal, p.folder, p.default_model, p.permission_mode, p.position, p.created_at, p.archived_at, p.max_parallel],
         )
         .map_err(err)?;
         Ok(p)
@@ -609,9 +617,15 @@ impl Db {
         if let Some(pos) = patch.position {
             p.position = pos;
         }
+        if let Some(n) = patch.max_parallel {
+            if !(0..=8).contains(&n) {
+                return Err("a la vez: de 1 a 8 (0 = automático)".into());
+            }
+            p.max_parallel = Some(n).filter(|n| *n > 0);
+        }
         conn.execute(
-            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6 WHERE id = ?1",
-            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position],
+            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6, max_parallel = ?7 WHERE id = ?1",
+            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position, p.max_parallel],
         )
         .map_err(err)?;
         Ok(p)
@@ -1424,6 +1438,19 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    #[test]
+    fn limite_de_ejecuciones_del_proyecto() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let p = db.project_create("Pilas", "", None).unwrap();
+        assert_eq!(p.max_parallel, None, "automático por defecto");
+        let p = db.project_update(&p.id, &ProjectPatch { max_parallel: Some(2), ..Default::default() }).unwrap();
+        assert_eq!(db.project_get(&p.id).unwrap().unwrap().max_parallel, Some(2));
+        assert!(db.project_update(&p.id, &ProjectPatch { max_parallel: Some(9), ..Default::default() }).is_err());
+        let p = db.project_update(&p.id, &ProjectPatch { max_parallel: Some(0), ..Default::default() }).unwrap();
+        assert_eq!(p.max_parallel, None, "0 vuelve a automático");
     }
 
     #[test]

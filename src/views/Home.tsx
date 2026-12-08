@@ -240,7 +240,7 @@ export function HomeView() {
             count={working.length}
             extra={
               pool.queued > 0 || waitingTurns(pool.turns) > 0 ? (
-                <span className="muted" title={turnsTitle(pool.turns) || undefined}>
+                <span className="muted" title={[`Hasta ${pool.maxActive} trabajando a la vez (Ajustes)`, turnsTitle(pool.turns)].filter(Boolean).join(" · ")}>
                   {[pool.queued > 0 && `${pool.queued} en cola`, waitingTurns(pool.turns) > 0 && `${waitingTurns(pool.turns)} esperando turno`].filter(Boolean).join(" · ")}
                 </span>
               ) : undefined

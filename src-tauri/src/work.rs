@@ -72,8 +72,12 @@ pub async fn project_get(db: DbState<'_>, id: String) -> Result<Option<Project>,
 }
 
 #[tauri::command]
-pub async fn project_update(db: DbState<'_>, id: String, patch: ProjectPatch) -> Result<Project, String> {
-    db.project_update(&id, &patch)
+pub async fn project_update(db: DbState<'_>, pool: PoolState<'_>, id: String, patch: ProjectPatch) -> Result<Project, String> {
+    let project = db.project_update(&id, &patch)?;
+    if patch.max_parallel.is_some() {
+        pool.reconsider(); // «a la vez» cambió: lo que esperaba por este proyecto puede entrar ya
+    }
+    Ok(project)
 }
 
 #[tauri::command]
@@ -424,6 +428,20 @@ pub async fn settings_get(db: DbState<'_>, key: String) -> Result<Option<String>
 #[tauri::command]
 pub async fn settings_set(db: DbState<'_>, key: String, value: String) -> Result<(), String> {
     db.setting_set(&key, &value)
+}
+
+/// Ajuste (pilas.db): cuántas ejecuciones trabajan a la vez (admission.rs).
+pub const MAX_ACTIVE_KEY: &str = "pool.max_active";
+
+/// Cuántas tareas trabajan a la vez (1 a 8): se guarda y vale ya.
+#[tauri::command]
+pub async fn pool_set_max_active(db: DbState<'_>, pool: PoolState<'_>, n: usize) -> Result<(), String> {
+    if !(1..=8).contains(&n) {
+        return Err("de 1 a 8 tareas a la vez".into());
+    }
+    db.setting_set(MAX_ACTIVE_KEY, &n.to_string())?;
+    pool.set_max_active(n);
+    Ok(())
 }
 
 /// Cupos del repartidor de turnos (`{"zai/*": 5, "zai/glm-5.4": 4, "*": 8}`): se guardan y valen ya.

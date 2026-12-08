@@ -303,8 +303,8 @@ Hecho cuando (verificado el 8 dic):
 | ID | Tarea | Tamaño |
 |---|---|---|
 | F2.0 ✅ | Prueba técnica del canal de turnos (sesión principal y subagente) y su latencia | S |
-| F2.1 | `broker.rs` + guardián: turnos por modelo (GLM-5.4: 5 de inicio, ajustable), 1 modelo local para todos los procesos, 1 dueño del escritorio; liberación si el proceso muere; "esperando turno de GLM-5.4 (2 en fila)"; reintentos de Pi más largos para el 1302 | L |
-| F2.2 | Pool a 4 trabajando, cola con prioridad (tú antes que las rutinas), límite opcional por proyecto | S |
+| F2.1 ✅ | `broker.rs` + guardián: turnos por modelo (GLM-5.4: 5 de inicio, ajustable), 1 modelo local para todos los procesos, 1 dueño del escritorio; liberación si el proceso muere; "esperando turno de GLM-5.4 (2 en fila)"; reintentos de Pi más largos para el 1302 | L |
+| F2.2 ✅ | Pool a 4 trabajando, cola con prioridad (tú antes que las rutinas), límite opcional por proyecto | S |
 | F2.3 | Servicio de embeddings compartido (Node en 127.0.0.1 con token; lo arranca y lo mata Rust); `embedder.ts` como cliente, con respaldo local | M |
 | F2.4 | Retro al terminar cada ejecución, una a la vez y disparada por Rust (sin duplicados); el episodio entra al Historial del proyecto | S |
 | F2.5 | Bandeja unificada: permisos y preguntas de todos los procesos, con su tarea y respuesta ahí mismo; notificación de Windows solo para pregunta, permiso y falla | M |
@@ -315,19 +315,22 @@ Hecho cuando (verificado el 8 dic):
 | F2.10 | Escrituras concurrentes que faltan: `.usage.json` de skills atómico; reclamo de retro en la tabla `retros` | S |
 
 Puntos de control (cada uno deja la app funcionando y con commit):
-- **E** (F2.0–F2.2): turnos y pool a 4. Criterios 1, 5 y 6.
+- **E** ✅ (F2.0–F2.2): turnos y pool a 4. Criterios 1, 5 y 6.
   - F2.0 ✅ 8 dic: el canal de turnos funciona sobre los diálogos RPC (ver `bench/turnos/README.md`).
+  - F2.1 ✅ 8 dic (`6be75f3`): `broker.rs` + `engine/lib/turns.ts`; Pi con 5 reintentos si `settings.json` no trae `retry`.
+  - F2.2 ✅ 8 dic: `admission.rs` (decisión pura): 4 a la vez (Ajustes, `pool.max_active`, 1 a 8), *a la vez* por proyecto (`projects.max_parallel`, migración 2; vacío = automático: una por repositorio git hasta F2.6), una con modelo local, tus tareas antes que las rutinas, lo bloqueado no tapa a lo demás. La que espera dice por qué (`run.activity`) en Tarea, Inicio y Proyecto; cambiar el límite de un proyecto recalcula la cola. Probado en la UI (instancia aislada): Ajustes guarda el límite y el proyecto «de una en una» dejó la segunda tarea en cola con su razón hasta que terminó la primera.
+  - Punto E ✅ 8 dic: criterios 1, 5 y 6 verificados (abajo).
 - **F** (F2.3–F2.5, F2.10): embeddings compartidos, retro disparada por Rust, bandeja unificada con notificaciones, escrituras concurrentes. Criterios 3 y 4.
 - **G** (F2.6–F2.7): copias aisladas e integración; revisión completa. Criterio 2.
 - **H** (F2.8–F2.9): plan y paso actual, ejecutar en paralelo, costos, chat virtualizado. Criterio 7.
 
 Hecho cuando:
-1. 8 ejecuciones a la vez contra GLM-5.4 (`bench/pool/concurrencia.mjs`, ahora con el repartidor) terminan sin un solo 1302 visible.
+1. 8 ejecuciones a la vez contra GLM-5.4 (`bench/pool/concurrencia.mjs`, ahora con el repartidor) terminan sin un solo 1302 visible. ✅ (punto E) Con `ocho_a_la_vez_sin_1302`, el pool real con el repartidor (`concurrencia.mjs` lanza Pi sin pool): 8 de 8 terminaron, 0 reintentos, máximo 5 peticiones a la vez, 3 esperas de turno; 14.8 s, $0.048.
 2. 4 tareas reales a la vez, 2 de ellas en el mismo repo y cada una en su copia, terminan y se integran.
 3. Con 4 trabajando, Pilas ocupa ≤ 2.3 GB (`bench/pool/mem.ps1`).
 4. Un permiso de una tarea en segundo plano llega a Inicio con notificación y se responde sin abrir la tarea.
-5. Matar un proceso a mano libera sus turnos y la tarea se recupera.
-6. Nunca hay dos ejecuciones usando el escritorio a la vez, ni dos modelos locales pesados. Se prueba con una prueba multiproceso, **no** cargando modelos reales.
+5. Matar un proceso a mano libera sus turnos y la tarea se recupera. ✅ (punto E) `turnos_con_pi_real`: se mató el proceso (`taskkill /T /F`) con el turno tomado; la tarea que esperaba lo recibió 0.5 s después y la otra se recuperó.
+6. Nunca hay dos ejecuciones usando el escritorio a la vez, ni dos modelos locales pesados. Se prueba con una prueba multiproceso, **no** cargando modelos reales. ✅ (punto E) `un_escritorio_a_la_vez`: 3 tareas, 3 usos, nunca 2 a la vez; la que espera dice «esperando el escritorio (lo usa «Clic C»)». `un_modelo_local_a_la_vez`: 3 tareas en fila, nunca 2 peticiones a la vez. Ambas con un servidor falso en 127.0.0.1 y `engine/scripts/fixtures/fake-desktop.ts`.
 7. Prompt base ≤ 6.1K.
 
 ### Fase 3: rutinas

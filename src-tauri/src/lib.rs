@@ -1,3 +1,4 @@
+mod admission;
 mod broker;
 mod db;
 mod helpers;
@@ -58,6 +59,10 @@ pub fn run() {
             // Cupos del repartidor de turnos (Ajustes › Modelos); sin ajuste, los de broker.rs.
             if let Ok(Some(caps)) = db.setting_get(broker::CAPS_KEY) {
                 cfg.limits = broker::Limits::from_json(&caps);
+            }
+            // Tareas trabajando a la vez (Ajustes; 4 por defecto).
+            if let Some(n) = db.setting_get(work::MAX_ACTIVE_KEY).ok().flatten().and_then(|v| v.parse::<usize>().ok()) {
+                cfg.max_active = n.clamp(1, 8);
             }
             // Pruebas aisladas: sesiones en otra carpeta (junto con PILAS_DB y PILAS_PROJECTS_DIR).
             if let Some(dir) = std::env::var_os("PILAS_SESSIONS_DIR") {
@@ -135,6 +140,7 @@ pub fn run() {
             work::settings_set,
             work::app_quit,
             work::turns_set_caps,
+            work::pool_set_max_active,
             tray::app_info,
             work::permissions_set_global,
             pi::models_set_default,

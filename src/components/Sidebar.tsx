@@ -115,7 +115,7 @@ export function Sidebar() {
 
       <div className="nav-spacer" />
       <NavItem label="Ajustes" active={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} title="Modelos, permisos, memoria y skills globales; salir de Pilas" />
-      <div className="nav-foot" title={turnsTitle(pool.turns) || "Ejecuciones trabajando ahora / esperando lugar"}>
+      <div className="nav-foot" title={[`Hasta ${pool.maxActive} trabajando a la vez (Ajustes)`, turnsTitle(pool.turns)].filter(Boolean).join(" · ")}>
         {pool.active > 0 ? `${pool.active} trabajando` : "nada trabajando"}
         {pool.queued > 0 && ` · ${pool.queued} en cola`}
         {waitingTurns(pool.turns) > 0 && ` · ${waitingTurns(pool.turns)} esperando turno`}
