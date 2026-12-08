@@ -2,18 +2,14 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, 
 import { Markdown } from "./components/Markdown";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import {
-  enabledModelPatterns,
   filterModels,
   forgetMemory,
   requestMemoryList,
   runRetro,
   rpc,
-  send as sendToPi,
-  startPi,
+  setCurrentRun,
   steerSubagent,
-  stopPi,
   stopSubagent,
-  type PiModel,
   type MemorySnapshot,
   type MemoryNoteView,
   type RetroSnapshot,
@@ -23,20 +19,36 @@ import {
   applySkill,
   deleteSkill,
 } from "./pi/bridge";
+import {
+  chatBoot,
+  getRun,
+  listModels,
+  quickStart,
+  readSession,
+  runAccept,
+  runAttach,
+  runDetach,
+  runDialogReply,
+  runPrompt,
+  runSetOptions,
+  runStop,
+  setSetting,
+  subscribe,
+  RUN_STATE_LABEL,
+  type AppEvent,
+  type ModelCatalog,
+  type ModelInfo,
+  type PromptMode,
+  type Run,
+  type RunState,
+  type Task,
+} from "./work/api";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { initialState, reducer, type Dialog, type Item, type PermissionsSnapshot } from "./pi/store";
 import "./App.css";
 
-const STATUS_LABEL = {
-  stopped: "detenido",
-  starting: "arrancando…",
-  idle: "listo",
-  working: "trabajando",
-  recovering: "recuperando…",
-} as const;
-
-const MAX_RECOVERIES = 3;
-const RECOVERY_WINDOW_MS = 2 * 60_000;
+type PermMode = "seguro" | "estricto" | "auto";
+const ACTIVE: RunState[] = ["queued", "starting", "working", "waiting", "needs_you"];
 
 const PERM_HELP = {
   seguro: "Pregunta solo lo riesgoso: borrar en masa, git push/destructivo, instalar, secretos, escribir fuera del proyecto, herramientas externas (escritorio).",
@@ -90,22 +102,32 @@ function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<string,
   );
 }
 
-function PermissionsControl({ perm, disabled, onError }: { perm: PermissionsSnapshot | null; disabled: boolean; onError: (e: string) => void }) {
-  if (!perm) return null;
+/** Modo de permisos de la tarea abierta (o de la tarea nueva) y el candado del modelo local. */
+function PermissionsControl({
+  mode,
+  perm,
+  disabled,
+  onChange,
+}: {
+  mode: PermMode;
+  perm: PermissionsSnapshot | null;
+  disabled: boolean;
+  onChange: (m: PermMode) => void;
+}) {
   return (
     <>
       <select
         className="perm-mode"
-        value={perm.mode}
+        value={mode}
         disabled={disabled}
-        title={`Permisos · ${PERM_HELP[perm.mode]}${perm.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
-        onChange={(e) => void rpc({ type: "prompt", message: `/pilas-permissions ${e.target.value}` }).catch((err) => onError(String(err)))}
+        title={`Permisos · ${PERM_HELP[mode]}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
+        onChange={(e) => onChange(e.target.value as PermMode)}
       >
         <option value="seguro">🔐 seguro</option>
         <option value="estricto">🔒 estricto</option>
         <option value="auto">⚠ auto</option>
       </select>
-      {perm.local.model && (
+      {perm?.local.model && (
         <span className="local-badge" title="Modelo local en uso. Pilas permite uno a la vez para no saturar la memoria.">
           🖥 {perm.local.model.split("/").slice(1).join("/")}
           {perm.local.waiting > 0 && ` · ${perm.local.waiting} en espera`}
@@ -485,14 +507,23 @@ function MemoryPanel({
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [models, setModels] = useState<PiModel[]>([]);
-  const [model, setModel] = useState("");
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  // Tarea nueva (aún sin ejecución): modelo y permisos elegidos antes del primer mensaje.
+  const [draftModel, setDraftModel] = useState("");
+  const [draftPerm, setDraftPerm] = useState<PermMode | null>(null);
+  const [globalPerm, setGlobalPerm] = useState<PermMode | null>(null);
   const [cwd, setCwd] = useState("");
+  // Tarea abierta (punto B: el chat es una tarea; el pool de Rust maneja su proceso).
+  const [run, setRun] = useState<Run | null>(null);
+  const [task, setTask] = useState<Task | null>(null);
+  const [alive, setAlive] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
   const [showLog, setShowLog] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
+  const runRef = useRef<Run | null>(null);
 
-  const running = state.status === "idle" || state.status === "working";
+  const starting = state.status === "starting";
   const jobs = useMemo(
     () => state.items.filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool").reverse(),
     [state.items],
@@ -503,104 +534,110 @@ export default function App() {
   const totalCost = state.usage.cost + state.usage.toolCost + (state.subagents?.totalCostUsd ?? 0);
   const notifyError = useCallback((text: string) => dispatch({ type: "notice", text, tone: "error" }), []);
 
+  /** Rust manda: estado, actividad, costo y errores de la ejecución abierta. */
+  const applyRun = useCallback((r: Run) => {
+    const prev = runRef.current;
+    if (prev && prev.id !== r.id) return;
+    runRef.current = r;
+    setRun(r);
+    dispatch({ type: "runState", state: r.state });
+    if (r.state === "failed" && prev?.state !== "failed") {
+      dispatch({ type: "notice", text: `La ejecución falló: ${r.error ?? "sin detalle"}. Escribe para reintentar.`, tone: "error" });
+    }
+  }, []);
+
+  /** Abre una ejecución en el chat: recibe sus eventos y, si se pide, recarga su conversación. */
+  const openRun = useCallback(
+    async (r: Run, t: Task | null, isAlive: boolean, hydrate: boolean) => {
+      const prev = runRef.current;
+      if (prev && prev.id !== r.id) void runDetach(prev.id).catch(() => undefined);
+      runRef.current = null;
+      applyRun(r);
+      setCurrentRun(r.id);
+      setTask(t);
+      setAlive(isAlive);
+      await runAttach(r.id);
+      if (!hydrate) return;
+      try {
+        if (isAlive) {
+          const resp = await rpc<{ messages: unknown[] }>({ type: "get_messages" });
+          if (resp.success) dispatch({ type: "hydrate", messages: (resp.data?.messages ?? []) as any[] });
+        } else if (r.sessionFile) {
+          // Sin arrancar Pi: se lee el archivo de la sesión.
+          const view = await readSession(r.sessionFile);
+          dispatch({ type: "hydrate", messages: view.messages });
+        }
+      } catch (e) {
+        notifyError(`No pude abrir la conversación: ${e}`);
+      }
+    },
+    [applyRun, notifyError],
+  );
+
+  /** Eventos del pool: solo los de la tarea abierta tocan el chat. */
+  const onAppEvent = useCallback(
+    (ev: AppEvent) => {
+      const current = runRef.current;
+      switch (ev.kind) {
+        case "runEvent":
+          if (ev.runId !== current?.id) return;
+          setAlive(true);
+          dispatch({ type: "bridge", ev: { kind: "event", data: ev.data } });
+          return;
+        case "runStderr":
+          if (ev.runId === current?.id) dispatch({ type: "bridge", ev: { kind: "stderr", line: ev.line } });
+          return;
+        case "runProcess":
+          if (ev.runId !== current?.id) return;
+          setAlive(ev.alive);
+          if (ev.alive) dispatch({ type: "bridge", ev: { kind: "started", pid: ev.pid, cwd: current.cwd } });
+          // pool.rs avisa la salida ANTES de marcar la caída: si la ejecución seguía activa, fue una caída.
+          else dispatch({ type: "bridge", ev: { kind: "exited", code: ev.code, crashed: ACTIVE.includes(current.state) } });
+          return;
+        case "runChanged":
+          if (ev.run.id === current?.id) applyRun(ev.run);
+          return;
+        case "taskChanged":
+          setTask((t) => (t && t.id === ev.task.id ? ev.task : t));
+          return;
+      }
+    },
+    [applyRun],
+  );
+
   // Diálogos pedidos por extensiones: tarjetas en el chat (no bloquean la ventana).
   // Siempre se responden o expiran del lado de Pi, para no dejarlo esperando.
   const replyDialog = useCallback(
     (id: string, reply: Record<string, unknown> | null) => {
-      if (reply) void sendToPi({ type: "extension_ui_response", id, ...reply }).catch(notifyError);
+      const runId = runRef.current?.id;
+      if (reply && runId) void runDialogReply(runId, id, reply).catch((e) => notifyError(String(e)));
       dispatch({ type: "dialogDone", id });
     },
     [notifyError],
   );
 
-  const refreshModels = useCallback(async () => {
-    const [list, st, patterns] = await Promise.all([
-      rpc<{ models: PiModel[] }>({ type: "get_available_models" }),
-      rpc({ type: "get_state" }),
-      enabledModelPatterns().catch(() => [] as string[]),
-    ]);
-    const all = list.data?.models ?? [];
-    const current = st.data?.model as PiModel | undefined;
-    const visible = filterModels(all, patterns);
-    // El modelo activo siempre se muestra, aunque quede fuera del filtro.
-    if (current && !visible.some((m) => m.provider === current.provider && m.id === current.id)) {
-      visible.unshift(current);
-    }
-    setModels(visible);
-    setModel(current ? `${current.provider}::${current.id}` : "");
-  }, []);
-
-  // --- ciclo de vida: arranque, parada manual y recuperación tras caídas ---
-  const stoppingRef = useRef(false); // true = el usuario pidió detener (no es una caída)
-  const sessionFileRef = useRef<string | undefined>(undefined);
-  const crashesRef = useRef<number[]>([]);
-  const startRef = useRef<(resume?: string) => Promise<void>>(async () => undefined);
-
-  const rememberSession = useCallback(async () => {
-    const st = await rpc({ type: "get_state" }).catch(() => null);
-    const file = st?.data?.sessionFile as string | undefined;
-    if (file) sessionFileRef.current = file;
-  }, []);
-
-  const recover = useCallback(() => {
-    const now = Date.now();
-    crashesRef.current = crashesRef.current.filter((t) => now - t < RECOVERY_WINDOW_MS).concat(now);
-    const attempt = crashesRef.current.length;
-    if (attempt > MAX_RECOVERIES) {
-      dispatch({ type: "notice", text: `Pi se cayó ${MAX_RECOVERIES} veces en 2 minutos; no lo reinicio solo. Revisa el registro del motor y pulsa «Iniciar Pi».`, tone: "error" });
-      return;
-    }
-    dispatch({ type: "recovering", attempt });
-    setTimeout(() => void startRef.current(sessionFileRef.current), 1500 * attempt);
-  }, []);
-
-  const onBridge = useCallback(
-    (ev: Parameters<Parameters<typeof startPi>[0]>[0]) => {
-      dispatch({ type: "bridge", ev });
-      if (ev.kind === "exited" && !stoppingRef.current) recover();
-      if (ev.kind === "event" && ev.data.type === "agent_settled") void rememberSession();
-    },
-    [recover, rememberSession],
-  );
-
-  const start = useCallback(
-    async (resume?: string) => {
-      stoppingRef.current = false;
-      dispatch({ type: "starting" });
-      try {
-        const info = await startPi(onBridge, cwd, resume);
-        setCwd(info.cwd);
-        if (info.extensions.length && !resume) {
-          dispatch({ type: "notice", text: `Extensiones: ${info.extensions.map((p) => p.split(/[\\/]/).pop()).join(", ")}` });
-        }
-        await refreshModels();
-        await rememberSession();
-        if (resume) {
-          const r = await rpc<{ messages: unknown[] }>({ type: "get_messages" });
-          if (r.success) dispatch({ type: "hydrate", messages: (r.data?.messages ?? []) as any[] });
-        }
-      } catch (e) {
-        dispatch({ type: "notice", text: String(e), tone: "error" });
-        stoppingRef.current = true; // un fallo al arrancar no se reintenta en bucle
-        dispatch({ type: "stopped" });
-      }
-    },
-    [cwd, refreshModels, rememberSession, onBridge],
-  );
-  startRef.current = start;
-
-  async function stop() {
-    stoppingRef.current = true;
-    await stopPi();
-  }
-
-  // Arranca Pi al abrir la app.
+  // Al abrir la app: suscribirse, reabrir la última tarea del chat y traer el catálogo de modelos.
   const booted = useRef(false);
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
-    void start();
-  }, [start]);
+    void (async () => {
+      try {
+        await subscribe(onAppEvent);
+        const b = await chatBoot();
+        setCwd(b.cwd);
+        setGlobalPerm((b.permissionMode as PermMode | null) ?? null);
+        if (b.run) await openRun(b.run, b.task, b.alive, true);
+      } catch (e) {
+        notifyError(String(e));
+      }
+      try {
+        setCatalog(await listModels());
+      } catch (e) {
+        notifyError(`No pude listar los modelos: ${e}`);
+      }
+    })();
+  }, [onAppEvent, openRun, notifyError]);
 
   // Autoscroll mientras llegan eventos.
   useEffect(() => {
@@ -608,40 +645,119 @@ export default function App() {
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
   }, [state.items]);
 
+  const visibleModels = useMemo(() => {
+    if (!catalog) return [] as ModelInfo[];
+    const list = filterModels(catalog.models, catalog.enabledPatterns);
+    const cur = run?.model;
+    // El modelo de la tarea siempre se muestra, aunque quede fuera del filtro.
+    if (cur && !list.some((m) => `${m.provider}/${m.id}` === cur)) {
+      const [provider, ...rest] = cur.split("/");
+      list.unshift({ provider, id: rest.join("/"), context: "", reasoning: false, images: false });
+    }
+    return list;
+  }, [catalog, run?.model]);
+  const selectedModel = run ? (run.model ?? "") : draftModel;
+  const permMode: PermMode = run
+    ? ((state.permissions?.mode as PermMode | undefined) ?? run.permissionMode ?? globalPerm ?? "seguro")
+    : (draftPerm ?? globalPerm ?? "seguro");
+
   async function pickModel(value: string) {
-    setModel(value);
-    const [provider, modelId] = value.split("::");
-    const r = await rpc({ type: "set_model", provider, modelId });
-    if (!r.success) dispatch({ type: "notice", text: `No pude cambiar el modelo: ${r.error}`, tone: "error" });
+    if (!run) return setDraftModel(value);
+    if (!value) return;
+    try {
+      await runSetOptions(run.id, { model: value }); // el estado llega por eventos
+    } catch (e) {
+      notifyError(`No pude cambiar el modelo: ${e}`);
+    }
   }
 
-  async function send(mode: "prompt" | "steer" | "follow_up") {
-    const message = input.trim();
-    if (!message || !running) return;
-    setInput("");
-    const command =
-      mode === "prompt" && state.status === "working"
-        ? { type: "prompt", message, streamingBehavior: "steer" }
-        : { type: mode, message };
+  async function pickPerm(mode: PermMode) {
+    if (!run) return setDraftPerm(mode);
     try {
-      const r = await rpc(command);
-      if (!r.success) dispatch({ type: "notice", text: r.error ?? "Pi rechazó el mensaje", tone: "error" });
+      await runSetOptions(run.id, { permissionMode: mode }); // el estado llega por eventos
+      setGlobalPerm(mode); // el guardián también lo guarda como modo global
     } catch (e) {
-      dispatch({ type: "notice", text: String(e), tone: "error" });
+      notifyError(`No pude cambiar los permisos: ${e}`);
+    }
+  }
+
+  async function send(mode: PromptMode) {
+    const message = input.trim();
+    if (!message || busy || starting) return;
+    setInput("");
+    setBusy(true);
+    try {
+      if (!run) {
+        // Primer mensaje: tarea nueva (en el proyecto de la carpeta, o en General) y su ejecución.
+        dispatch({ type: "clear" });
+        const r = await quickStart({
+          message,
+          cwd: cwd.trim() || undefined,
+          model: draftModel || undefined,
+          permissionMode: draftPerm ?? undefined,
+        });
+        await openRun(r.run, r.task, false, false);
+        // Los eventos de antes de adoptarla se perdieron: estado fresco de la base.
+        const fresh = await getRun(r.run.id).catch(() => null);
+        if (fresh) applyRun(fresh);
+        void setSetting("chat:run", r.run.id).catch(() => undefined);
+        void setSetting("chat:cwd", r.run.cwd).catch(() => undefined);
+      } else {
+        // El estado llega por eventos (runChanged); la respuesta del comando podría ser más vieja.
+        const m: PromptMode = mode === "prompt" && state.status === "working" ? "steer" : mode;
+        await runPrompt(run.id, message, m);
+      }
+    } catch (e) {
+      setInput(message); // que no se pierda lo escrito
+      notifyError(String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function abort() {
+    if (!run) return;
     await rpc({ type: "clear_queue" }).catch(() => undefined);
-    await rpc({ type: "abort" }, 60_000).catch((e) => dispatch({ type: "notice", text: String(e), tone: "error" }));
+    try {
+      await runStop(run.id); // el estado llega por eventos
+    } catch (e) {
+      notifyError(String(e));
+    }
   }
 
-  async function newSession() {
-    await rpc({ type: "new_session" });
+  /** Deja la tarea abierta como está (en revisión, detenida…) y empieza otra. */
+  function newTask() {
+    const prev = runRef.current;
+    if (prev) void runDetach(prev.id).catch(() => undefined);
+    runRef.current = null;
+    setCurrentRun(null);
+    setRun(null);
+    setTask(null);
+    setAlive(false);
+    setDraftModel(prev?.model ?? draftModel);
     dispatch({ type: "clear" });
-    sessionFileRef.current = undefined;
-    await rememberSession();
+    dispatch({ type: "runState", state: null });
+    void setSetting("chat:run", "").catch(() => undefined);
   }
+
+  async function accept() {
+    if (!run) return;
+    try {
+      await runAccept(run.id);
+      newTask();
+      dispatch({ type: "notice", text: "Tarea marcada como hecha.", tone: "info" });
+    } catch (e) {
+      notifyError(String(e));
+    }
+  }
+
+  const placeholder = !run
+    ? "¿Qué hacemos? Se crea una tarea nueva (Enter envía, Shift+Enter salto de línea)"
+    : state.status === "working"
+      ? "Corrige el rumbo (Enter) o encola para después (⏭)…"
+      : run.state === "review"
+        ? "Pide cambios o sigue la conversación…"
+        : "Escribe para continuar…";
 
   return (
     <div className="app">
@@ -649,41 +765,47 @@ export default function App() {
         <div className="brand">
           Pilas<span>π</span>
         </div>
-        <span className={`status status-${state.status}`}>
+        <span className={`status status-${state.status}`} title={run?.activity ?? (alive ? "proceso activo" : "sin proceso: arranca al escribir")}>
           <span className="dot" />
-          {STATUS_LABEL[state.status]}
+          {run ? RUN_STATE_LABEL[run.state] : "tarea nueva"}
+          {run?.activity && state.status === "working" ? ` · ${run.activity}` : ""}
         </span>
-        <select value={model} onChange={(e) => void pickModel(e.target.value)} disabled={!running}>
-          {!model && <option value="">(sin modelo)</option>}
-          {models.map((m) => (
-            <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
-              {m.provider} / {m.name ?? m.id}
+        {task && (
+          <span className="task-title" title={`${task.title}\n${run ? `intento ${run.attempt} · ${alive ? "proceso activo" : "proceso apagado"}` : ""}`}>
+            {task.title}
+          </span>
+        )}
+        <select value={selectedModel} onChange={(e) => void pickModel(e.target.value)} disabled={starting || busy}>
+          {!selectedModel && (
+            <option value="">{catalog?.defaultModel ? `predeterminado (${catalog.defaultModel})` : catalog ? "predeterminado" : "cargando modelos…"}</option>
+          )}
+          {visibleModels.map((m) => (
+            <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+              {m.provider} / {m.id}
             </option>
           ))}
         </select>
         <input
           className="cwd"
-          value={cwd}
+          value={run ? run.cwd : cwd}
           onChange={(e) => setCwd(e.target.value)}
-          placeholder="carpeta de trabajo"
-          title="Carpeta de trabajo (se aplica al reiniciar Pi)"
+          disabled={!!run}
+          placeholder="carpeta (vacío = General)"
+          title={
+            run
+              ? "Carpeta de esta tarea"
+              : "Carpeta de trabajo de la tarea nueva: si pertenece a un proyecto, la tarea va a ese proyecto; si no, a General"
+          }
         />
-        <PermissionsControl perm={state.permissions} disabled={!running} onError={notifyError} />
+        <PermissionsControl mode={permMode} perm={run ? state.permissions : null} disabled={starting || busy} onChange={(m) => void pickPerm(m)} />
         <div className="spacer" />
         <span className="usage" title="tokens de entrada / salida / leídos de caché · costo">
           ↑{fmtTokens(state.usage.input)} ↓{fmtTokens(state.usage.output)} ⟳{fmtTokens(state.usage.cacheRead)} · $
           {totalCost.toFixed(3)}
         </span>
-        <button onClick={() => void newSession()} disabled={!running}>
+        <button onClick={newTask} disabled={!run} title="Deja esta tarea como está y empieza otra">
           Nueva
         </button>
-        {running ? (
-          <button onClick={() => void stop()}>Detener Pi</button>
-        ) : (
-          <button className="primary" onClick={() => void start()} disabled={state.status === "starting"}>
-            Iniciar Pi
-          </button>
-        )}
       </header>
 
       <main className="layout">
@@ -726,12 +848,8 @@ export default function App() {
                   void send("prompt");
                 }
               }}
-              placeholder={
-                state.status === "working"
-                  ? "Corrige el rumbo (Enter) o encola para después (⏭)…"
-                  : "¿Qué hacemos? (Enter envía, Shift+Enter salto de línea)"
-              }
-              disabled={!running}
+              placeholder={placeholder}
+              disabled={starting || busy}
               rows={3}
             />
             <div className="composer-actions">
@@ -748,9 +866,16 @@ export default function App() {
                   </button>
                 </>
               ) : (
-                <button className="primary" onClick={() => void send("prompt")} disabled={!running || !input.trim()}>
-                  Enviar
-                </button>
+                <>
+                  {run?.state === "review" && (
+                    <button onClick={() => void accept()} title="Marca la tarea como hecha y empieza otra">
+                      ✓ Hecha
+                    </button>
+                  )}
+                  <button className="primary" onClick={() => void send("prompt")} disabled={starting || busy || !input.trim()}>
+                    Enviar
+                  </button>
+                </>
               )}
             </div>
           </div>

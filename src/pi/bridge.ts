@@ -1,20 +1,19 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { runRpc } from "../work/api";
 
 /** Evento de sesión de Pi tal cual llega por stdout (ver docs/json.md de Pi). */
 export type PiEvent = { type: string; [key: string]: any };
 
-/** Lo que manda el backend Rust por el Channel (src-tauri/src/pi.rs → BridgeEvent). */
+/**
+ * Lo que el store recibe de la ejecución abierta (App traduce los `AppEvent` del pool a esto):
+ * proceso arrancado, evento de Pi, línea de stderr o proceso terminado.
+ */
 export type BridgeEvent =
-  | { kind: "started"; pid: number; cwd: string; agentDir: string }
+  | { kind: "started"; pid: number; cwd: string }
   | { kind: "event"; data: PiEvent }
   | { kind: "stderr"; line: string }
-  | { kind: "exited"; code: number | null };
-
-export type StartInfo = { pid: number; cwd: string; agentDir: string; extensions: string[] };
+  | { kind: "exited"; code: number | null; crashed: boolean };
 
 export type RpcResponse<T = any> = {
-  id: string;
-  type: "response";
   command: string;
   success: boolean;
   data?: T;
@@ -29,35 +28,11 @@ export type PiModel = {
   reasoning?: boolean;
 };
 
-let currentStart = 0;
-
-/**
- * Cada arranque usa su propio canal. Solo el canal del arranque más reciente entrega eventos:
- * al reiniciar, el `exited` tardío del proceso anterior no debe marcar como detenido al nuevo.
- */
-export function startPi(onEvent: (ev: BridgeEvent) => void, cwd?: string, session?: string): Promise<StartInfo> {
-  const token = ++currentStart;
-  const channel = new Channel<BridgeEvent>();
-  channel.onmessage = (ev) => {
-    if (token === currentStart) onEvent(ev);
-  };
-  return invoke<StartInfo>("pi_start", { onEvent: channel, cwd: cwd || null, session: session || null });
-}
-
-export function stopPi(): Promise<void> {
-  return invoke("pi_stop");
-}
-
-/** Patrones `enabledModels` de ~/.pilas/agent/settings.json (vacío = todos). */
-export function enabledModelPatterns(): Promise<string[]> {
-  return invoke<string[]>("pi_enabled_models");
-}
-
 /**
  * Filtra modelos con los patrones de `enabledModels` (formato de `--models` de Pi):
  * `proveedor/id` o solo `id`, `*` como comodín, sufijo `:nivel` ignorado, sin distinguir mayúsculas.
  */
-export function filterModels(models: PiModel[], patterns: string[]): PiModel[] {
+export function filterModels<M extends { provider: string; id: string }>(models: M[], patterns: string[]): M[] {
   const regexes = patterns
     .map((p) => p.trim().replace(/:[a-z]+$/i, ""))
     .filter(Boolean)
@@ -71,14 +46,19 @@ export function filterModels(models: PiModel[], patterns: string[]): PiModel[] {
   );
 }
 
-/** Comando RPC de Pi (sin `id`; Rust lo asigna y correlaciona la respuesta). */
-export function rpc<T = any>(command: Record<string, unknown>, timeoutMs?: number): Promise<RpcResponse<T>> {
-  return invoke<RpcResponse<T>>("pi_request", { command, timeoutMs: timeoutMs ?? null });
+/** Ejecución abierta en la ventana: a ella van `rpc()` y los comandos de los paneles. */
+let currentRun: string | null = null;
+export function setCurrentRun(runId: string | null) {
+  currentRun = runId;
 }
 
-/** Envía un registro a Pi sin esperar respuesta (respuestas a diálogos de extensiones). */
-export function send(message: Record<string, unknown>): Promise<void> {
-  return invoke("pi_send", { message });
+/**
+ * Comando RPC de Pi a la ejecución abierta (Rust asigna el `id`). Si su proceso se apagó por
+ * inactividad, Rust lo reanuda antes (~2 s).
+ */
+export async function rpc<T = any>(command: Record<string, unknown>, timeoutMs?: number): Promise<RpcResponse<T>> {
+  if (!currentRun) throw new Error("No hay una tarea abierta: escribe un mensaje para empezar una.");
+  return runRpc<T>(currentRun, command, timeoutMs);
 }
 
 /** Foto de subagentes que publica engine/extensions/pilas-bridge.ts. */

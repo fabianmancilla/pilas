@@ -47,6 +47,9 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - z.ai acepta ~6 peticiones simultáneas en GLM-5.4; la 7.ª y la 8.ª fallaron con 429/1302 aun tras los reintentos de Pi (medido con `bench/pool/concurrencia.mjs`). → turnos por modelo (F2.1).
 - La puesta al día de la retro corre en cada proceso al iniciar sesión: dos procesos del mismo proyecto revisarían las mismas sesiones. → la dispara Rust, una a la vez (F2.4).
 - `.usage.json` de skills se escribe sin bloqueo entre procesos. → escritura atómica (F2.10).
+- Desde el punto B la puesta al día de la retro corre en **cada arranque de proceso**, también al reanudar una tarea tras 10 min sin uso, y puede revisar la propia sesión en pausa (lecciones con dedupe por embeddings; solo sesiones con ≥2 turnos). Aceptable con una ejecución a la vez; → la dispara Rust al terminar cada ejecución (F2.4, `PILAS_RETRO_CATCHUP=0`).
+- Con límite 1, si el usuario empieza otra tarea mientras una trabaja, la nueva queda *en cola* hasta que la anterior termine (se ve en el estado). → F2 sube el límite.
+- Un comando de los paneles (`/pilas-memory-list`, aplicar un skill…) sobre una tarea con el proceso apagado lo despierta (~2 s, ~710 MB) hasta el siguiente apagado por inactividad.
 
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.

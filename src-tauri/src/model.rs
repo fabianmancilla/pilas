@@ -8,10 +8,6 @@
 //! transiciones: db.rs y el pool solo las aplican. Las pruebas de tabla de abajo son la
 //! especificación ejecutable.
 
-// Las ejecuciones (RunEvent, run_transition y los eventos de sistema de la tarea) las usa el
-// pool del punto de control B (F1.3/F1.4). Quitar este permiso cuando ya estén conectadas.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -273,9 +269,11 @@ pub enum RunEvent {
     Admitted,
     /// El proceso está listo y recibió el mensaje.
     Ready,
-    /// Espera un turno de modelo, el modelo local o el escritorio.
+    /// Espera un turno de modelo, el modelo local o el escritorio (repartidor de F2).
+    #[allow(dead_code)]
     Wait,
-    /// Obtuvo el turno.
+    /// Obtuvo el turno (repartidor de F2).
+    #[allow(dead_code)]
     Resumed,
     /// Un diálogo (permiso o pregunta) quedó pendiente.
     DialogOpened,

@@ -1,0 +1,275 @@
+//! Interpreta los registros que Pi emite por stdout (docs de Pi: json.md, rpc-extension-ui.md) y
+//! los convierte en efectos para la ejecución: actividad ("editando policy.ts"), diálogos
+//! pendientes y fin de turno (bien, con error o abortado).
+//!
+//! Es puro y sin procesos: el pool le pasa cada registro y aplica los efectos (base + avisos).
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+/// Diálogo pedido por una extensión (permiso del guardián o pregunta) que espera respuesta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dialog {
+    pub id: String,
+    pub method: String,
+    pub title: String,
+    /// `permission` (guardián) | `question`
+    pub kind: &'static str,
+    /// Pi lo resuelve solo al vencer (`undefined` = rechazar en los permisos).
+    pub timeout_ms: Option<u64>,
+    /// El registro completo, para que la UI pueda responderlo después.
+    pub request: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Activity(Option<String>),
+    DialogOpened(Dialog),
+    /// Pi no tiene más trabajo automático para este turno (`agent_settled`).
+    TurnSettled { aborted: bool, error: Option<String> },
+}
+
+#[derive(Debug, Default)]
+pub struct Tracker {
+    pub open_dialogs: HashMap<String, Dialog>,
+    last_error: Option<String>,
+    activity: Option<String>,
+}
+
+impl Tracker {
+    pub fn on_record(&mut self, v: &Value) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let str_of = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+        match str_of("type") {
+            "extension_ui_request" => {
+                let method = str_of("method");
+                if matches!(method, "select" | "confirm" | "input" | "editor") {
+                    let id = str_of("id").to_string();
+                    let title = str_of("title").to_string();
+                    let d = Dialog {
+                        kind: if title.starts_with('🔐') { "permission" } else { "question" },
+                        id: id.clone(),
+                        method: method.to_string(),
+                        timeout_ms: v.get("timeout").and_then(Value::as_u64),
+                        title,
+                        request: v.clone(),
+                    };
+                    self.open_dialogs.insert(id, d.clone());
+                    out.push(Effect::DialogOpened(d));
+                }
+            }
+            "agent_start" => {
+                self.last_error = None;
+                self.set_activity(Some("pensando".into()), &mut out);
+            }
+            "tool_execution_start" => {
+                let a = describe_tool(str_of("toolName"), v.get("args").unwrap_or(&Value::Null));
+                self.set_activity(Some(a), &mut out);
+            }
+            "tool_execution_end" => self.set_activity(Some("pensando".into()), &mut out),
+            "message_start" if v.pointer("/message/role").and_then(Value::as_str) == Some("assistant") => {
+                if self.activity.as_deref() == Some("pensando") || self.activity.is_none() {
+                    self.set_activity(Some("escribiendo".into()), &mut out);
+                }
+            }
+            "message_end" if v.pointer("/message/role").and_then(Value::as_str) == Some("assistant") => {
+                let stop = v.pointer("/message/stopReason").and_then(Value::as_str).unwrap_or("");
+                if stop == "error" {
+                    let msg = v.pointer("/message/errorMessage").and_then(Value::as_str).unwrap_or("error del modelo");
+                    self.last_error = Some(clip(msg, 300));
+                } else if matches!(stop, "stop" | "toolUse" | "length") {
+                    self.last_error = None;
+                }
+            }
+            "auto_retry_start" => {
+                let attempt = v.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let max = v.get("maxAttempts").and_then(Value::as_i64).unwrap_or(0);
+                let why = clip(str_of("errorMessage"), 60);
+                self.set_activity(Some(format!("reintentando {attempt}/{max}: {why}")), &mut out);
+            }
+            "auto_retry_end" if v.get("success") == Some(&Value::Bool(false)) => {
+                let e = v.get("finalError").and_then(Value::as_str).unwrap_or("los reintentos fallaron");
+                self.last_error = Some(clip(e, 300));
+            }
+            "agent_settled" => {
+                let aborted = v.get("aborted").and_then(Value::as_bool).unwrap_or(false);
+                let error = self.last_error.take();
+                self.set_activity(None, &mut out);
+                out.push(Effect::TurnSettled { aborted, error });
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Quita un diálogo (respondido o vencido). Devuelve si ya no queda ninguno.
+    pub fn close_dialog(&mut self, id: &str) -> bool {
+        self.open_dialogs.remove(id);
+        self.open_dialogs.is_empty()
+    }
+
+    fn set_activity(&mut self, a: Option<String>, out: &mut Vec<Effect>) {
+        if self.activity != a {
+            self.activity = a.clone();
+            out.push(Effect::Activity(a));
+        }
+    }
+}
+
+/// Frase corta de lo que hace una herramienta, para Inicio y la barra.
+pub fn describe_tool(name: &str, args: &Value) -> String {
+    let arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let file = |k: &str| {
+        let p = arg(k);
+        p.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or(p).to_string()
+    };
+    match name {
+        "read" => format!("leyendo {}", file("path")),
+        "edit" => format!("editando {}", file("path")),
+        "write" => format!("escribiendo {}", file("path")),
+        "bash" | "powershell" => format!("corriendo `{}`", clip(arg("command").lines().next().unwrap_or(""), 48)),
+        "grep" | "find" | "ls" => "buscando en archivos".into(),
+        "claude_code" => format!("Claude Code: {}", clip(arg("task"), 48)),
+        "memory_search" => "buscando en la memoria".into(),
+        "memory_save" => "guardando una nota".into(),
+        "memory_forget" => "borrando una nota".into(),
+        "skill_manage" => format!("editando el skill {}", arg("name")),
+        "tool_search" => "buscando herramientas".into(),
+        n if n.starts_with("mcp__escritorio__") => "usando el escritorio".into(),
+        n if n.starts_with("mcp__") => format!("usando {}", n.split("__").nth(1).unwrap_or("una herramienta externa")),
+        n if n.to_lowercase().contains("agent") => {
+            let what = [arg("description"), arg("prompt"), arg("task")].into_iter().find(|s| !s.is_empty()).unwrap_or("");
+            if what.is_empty() { "lanzando un subagente".into() } else { format!("subagente: {}", clip(what, 48)) }
+        }
+        n => format!("usando {n}"),
+    }
+}
+
+/// Recorta a `max` caracteres (sin cortar un carácter a la mitad) y agrega "…".
+pub fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn feed(t: &mut Tracker, records: &[Value]) -> Vec<Effect> {
+        records.iter().flat_map(|r| t.on_record(r)).collect()
+    }
+
+    #[test]
+    fn turno_normal_con_herramientas() {
+        let mut t = Tracker::default();
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "agent_start"}),
+                json!({"type": "message_start", "message": {"role": "assistant"}}),
+                json!({"type": "tool_execution_start", "toolName": "edit", "args": {"path": "C:\\repo\\engine\\lib\\policy.ts"}}),
+                json!({"type": "tool_execution_end", "toolName": "edit"}),
+                json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop"}}),
+                json!({"type": "agent_end", "messages": [], "willRetry": false}),
+                json!({"type": "agent_settled", "aborted": false}),
+            ],
+        );
+        assert_eq!(
+            fx,
+            vec![
+                Effect::Activity(Some("pensando".into())),
+                Effect::Activity(Some("escribiendo".into())),
+                Effect::Activity(Some("editando policy.ts".into())),
+                Effect::Activity(Some("pensando".into())),
+                Effect::Activity(None),
+                Effect::TurnSettled { aborted: false, error: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn error_del_proveedor_tras_reintentos() {
+        let mut t = Tracker::default();
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "agent_start"}),
+                json!({"type": "auto_retry_start", "attempt": 1, "maxAttempts": 2, "errorMessage": "429: {\"code\":\"1302\"}"}),
+                json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "429 Rate limit"}}),
+                json!({"type": "auto_retry_end", "success": false, "attempt": 2, "finalError": "429: Rate limit reached"}),
+                json!({"type": "agent_settled", "aborted": false}),
+            ],
+        );
+        assert!(fx.contains(&Effect::Activity(Some("reintentando 1/2: 429: {\"code\":\"1302\"}".into()))));
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: Some("429: Rate limit reached".into()) }));
+        // El siguiente turno empieza limpio.
+        let fx = feed(&mut t, &[json!({"type": "agent_start"}), json!({"type": "agent_settled", "aborted": false})]);
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: None }));
+    }
+
+    #[test]
+    fn error_recuperado_no_cuenta() {
+        let mut t = Tracker::default();
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "overloaded"}}),
+                json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop"}}),
+                json!({"type": "agent_settled", "aborted": false}),
+            ],
+        );
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: None }));
+    }
+
+    #[test]
+    fn abortado() {
+        let mut t = Tracker::default();
+        let fx = feed(&mut t, &[json!({"type": "agent_start"}), json!({"type": "agent_settled", "aborted": true})]);
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: true, error: None }));
+    }
+
+    #[test]
+    fn dialogos_de_permiso_y_pregunta() {
+        let mut t = Tracker::default();
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "extension_ui_request", "id": "d1", "method": "select", "title": "🔐 Pilas quiere borrar en masa:\nrm -r x", "options": ["Permitir una vez", "Rechazar"], "timeout": 300000}),
+                json!({"type": "extension_ui_request", "id": "d2", "method": "input", "title": "¿Qué nombre le pongo?"}),
+                json!({"type": "extension_ui_request", "id": "w", "method": "setWidget", "widgetKey": "pilas:memory"}),
+                json!({"type": "extension_ui_request", "id": "n", "method": "notify", "message": "hola"}),
+            ],
+        );
+        assert_eq!(fx.len(), 2, "solo los diálogos cuentan: {fx:?}");
+        match &fx[0] {
+            Effect::DialogOpened(d) => {
+                assert_eq!((d.kind, d.timeout_ms, d.method.as_str()), ("permission", Some(300000), "select"));
+            }
+            other => panic!("{other:?}"),
+        }
+        match &fx[1] {
+            Effect::DialogOpened(d) => assert_eq!((d.kind, d.timeout_ms), ("question", None)),
+            other => panic!("{other:?}"),
+        }
+        assert!(!t.close_dialog("d1"));
+        assert!(t.close_dialog("d2"));
+    }
+
+    #[test]
+    fn descripciones() {
+        assert_eq!(describe_tool("read", &json!({"path": "src/App.tsx"})), "leyendo App.tsx");
+        assert_eq!(describe_tool("bash", &json!({"command": "npm test\nnpm run build"})), "corriendo `npm test`");
+        assert_eq!(describe_tool("mcp__escritorio__click", &json!({})), "usando el escritorio");
+        assert_eq!(describe_tool("mcp__github__list", &json!({})), "usando github");
+        assert_eq!(describe_tool("Agent", &json!({"description": "Explora el repo"})), "subagente: Explora el repo");
+        assert_eq!(describe_tool("claude_code", &json!({"task": "x".repeat(80)})).chars().count(), "Claude Code: ".len() + 48);
+        assert_eq!(clip("ñandú", 3), "ña…");
+    }
+}

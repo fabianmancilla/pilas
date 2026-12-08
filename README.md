@@ -7,11 +7,13 @@ Claude Code se usa como trabajador por CLI (`claude -p`), y se pueden combinar m
 ## Arquitectura
 
 ```
-React/TS (src/)            chat, panel de trabajos en vivo, corregir / encolar / parar
-   ▲ Channel (eventos)  │ invoke: pi_start · pi_request · pi_stop
-Rust (src-tauri/src/pi.rs) lanza y vigila Pi; JSONL por stdin/stdout; Job Object (sin huérfanos)
-   ▲ JSONL
-node engine/…/pi --mode rpc --agent-dir ~/.pilas/agent -e engine/extensions/*.ts
+React/TS (src/)            chat de la tarea abierta, panel de trabajos en vivo, corregir / encolar / parar
+   ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · …
+Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecuciones, avisos)
+   pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; cola (F1: 1 a la vez),
+                           apagado por inactividad, reanudación con --session, recuperación tras caída
+   ▲ JSONL (proc.rs: Job Object por proceso, sin huérfanos)
+node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e engine/extensions/*.ts
    ├─ extensions/claude-code.ts → herramienta `claude_code` → claude -p --output-format stream-json
    └─ modelos: ~/.pilas/agent/models.json (LM Studio, Ollama) + proveedores remotos de Pi
 ```
@@ -21,8 +23,12 @@ node engine/…/pi --mode rpc --agent-dir ~/.pilas/agent -e engine/extensions/*.
 | `engine/package.json` | Versión **fijada** de Pi (`@earendil-works/pi-coding-agent` 1.8.0). Actualizar = cambiar la versión y correr `npm run smoke`. |
 | `engine/extensions/` | Extensiones TS de Pilas. Todo `*.ts` aquí se carga automáticamente: `claude-code.ts` (trabajador Claude Code), `subagents.ts` (carga `@tintinweb/pi-subagents` 0.26.3, versión fijada) y `pilas-bridge.ts` (lleva el estado de los subagentes a la UI y registra `/pilas-steer` y `/pilas-stop`). |
 | `engine/scripts/smoke-rpc.mjs` | Prueba del protocolo RPC sin la interfaz. |
-| `src-tauri/src/pi.rs` | Puente Rust ↔ Pi. |
-| `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS del puente + reducer de eventos de Pi. |
+| `src-tauri/src/pool.rs` | Procesos Pi por ejecución: cola, arranque bajo demanda, apagado a los 10 min sin uso, reanudación (`--session`), recuperación tras caída (máx. 3 en 2 min), diálogos → avisos. Eventos a la UI por un solo canal (`AppEvent`). |
+| `src-tauri/src/proc.rs`, `runs.rs` | Un proceso `pi --mode rpc` (JSONL solo por LF, respuestas por `id`, Job Object); intérprete puro de eventos de Pi → estado, actividad ("editando policy.ts"), costo y diálogos. |
+| `src-tauri/src/db.rs`, `model.rs`, `work.rs` | `~/.pilas/pilas.db` (WAL, migraciones, respaldo diario); reglas de estado de Tarea y Ejecución como funciones puras; comandos Tauri. |
+| `src-tauri/src/sessions.rs` | Leer una conversación sin arrancar Pi (rama activa) e importar las sesiones viejas como tareas *hechas* (proyecto por repositorio git; sin subagentes). |
+| `src-tauri/src/pi.rs` | Rutas de Pi y del motor, registro del guardián, catálogo de modelos (`--list-models`, en memoria). |
+| `src/work/api.ts`, `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS (proyectos, tareas, ejecuciones, eventos) + `rpc()` a la tarea abierta + reducer de eventos de Pi. |
 | `~/.pilas/agent/` | Config de Pi **solo para Pilas**: `models.json`, `auth.json`, `settings.json` y sesiones. |
 | `docs/` | `AUDITORIA.md` (huecos y riesgos), `UX-PROYECTOS.md` (propuesta de UX), `PLAN-PROYECTOS.md` (plan por fases). |
 | `bench/pool/` | Mediciones del pool de procesos Pi: arranque, RAM, concurrencia del proveedor y sesiones con ID fijo. |
@@ -87,7 +93,7 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 | Guardián | `engine/guard/index.ts` | Hook `tool_call`. Se registra en `~/.pilas/agent/settings.json → extensions` (lo escribe `pi.rs` en cada arranque) para que corra **también dentro de los subagentes**, que no reciben las `-e`. 0 tokens. |
 | Permisos | `engine/extensions/permissions.ts` | Pregunta en la UI de la sesión principal (tarjeta no bloqueante, 5 min = rechazar); "permitir en esta sesión" por clase de acción; widget `pilas:permissions`; `/pilas-permissions <modo>`. |
 | Un modelo local | `engine/lib/guard-runtime.ts` | Rechaza lanzar un subagente con *otro* modelo local; como red de seguridad, las peticiones a un segundo modelo local esperan a que termine el primero. Prueba: `node engine/scripts/guard-test.ts`. |
-| Recuperación | `src/App.tsx`, `src/pi/store.ts`, `pi.rs --session` | Máquina de estados explícita (`stopped/starting/idle/working/recovering`). Si Pi se cae, se reinicia con la misma sesión y el chat se reconstruye con `get_messages` (máx. 3 veces en 2 min). |
+| Recuperación | `src-tauri/src/pool.rs` (+ `model.rs`) | La hace Rust, aunque la ventana esté cerrada: si el proceso de una ejecución activa muere, se relanza con la misma sesión y se repite el turno (máx. 3 veces en 2 min; luego la ejecución queda *falló* con el final del stderr). Probado matando el proceso a mitad de turno (`pool_con_pi_real`). |
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
 
@@ -135,6 +141,10 @@ Pendiente:
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.
 - [ ] Proyectos, tareas en paralelo, rutinas y ruta. Plan por fases con IDs de tarea y criterios de "hecho" en `docs/PLAN-PROYECTOS.md`; pantallas y flujos en `docs/UX-PROYECTOS.md`.
   - [ ] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows).
+    - [x] Punto A: base de datos y reglas de estado (`cargo test --lib`).
+    - [x] Punto B: el chat corre sobre el pool como "una tarea": Pi arranca con el primer mensaje (no al abrir), se apaga sin uso y se reanuda al escribir; al abrir se reabre la última tarea leyendo su sesión del disco; las sesiones viejas se importaron como tareas hechas. Prueba con Pi real: `cargo test --lib -- --ignored pool_con_pi_real --nocapture` (~40 s, ~$0.015 con glm-5-turbo). Falta la prueba visual de una conversación en la ventana.
+    - [ ] Punto C: navegación (barra lateral, proyecto › tareas, tarea, Inicio, Ctrl+K).
+    - [ ] Punto D: bandeja de Windows, títulos automáticos, paneles a su lugar, verificación.
   - [ ] F2: varias a la vez (repartidor de turnos por modelo, embeddings compartidos, bandeja de avisos, copias aisladas).
   - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).
   - [ ] F4: ruta y avance (hitos Ahora/Siguiente/Después, "planifica conmigo", revisión semanal).
