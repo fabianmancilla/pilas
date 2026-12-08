@@ -50,6 +50,11 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - Desde el punto B la puesta al día de la retro corre en **cada arranque de proceso**, también al reanudar una tarea tras 10 min sin uso, y puede revisar la propia sesión en pausa (lecciones con dedupe por embeddings; solo sesiones con ≥2 turnos). Aceptable con una ejecución a la vez; → la dispara Rust al terminar cada ejecución (F2.4, `PILAS_RETRO_CATCHUP=0`).
 - Con límite 1, si el usuario empieza otra tarea mientras una trabaja, la nueva queda *en cola* hasta que la anterior termine (se ve en el estado). → F2 sube el límite.
 - Un comando de los paneles (`/pilas-memory-list`, aplicar un skill…) sobre una tarea con el proceso apagado lo despierta (~2 s, ~710 MB) hasta el siguiente apagado por inactividad.
+- Al **continuar** una conversación (tarea hecha o importada), Pi reporta tokens y costo de toda la sesión: el intento nuevo incluye los anteriores de esa sesión (la etiqueta lo dice). Sumar costos por tarea los contaría dos veces. → guardar la línea base al reanudar (F4, avance y costos).
+- Los paneles de memoria, skills y retro muestran la última foto que publicó algún proceso; en una tarea sin proceso vivo pueden no estar al día hasta que algo corra. → Proyecto › Notas y skills leerá del disco (F1.13).
+- Con la ventana a menos de ~1020 px de ancho, la Tarea oculta el panel lateral (Trabajos, subagentes, memoria); las herramientas siguen visibles dentro del chat.
+- Diálogos de texto libre (`input`/`editor`) no se responden desde Inicio: «Responder» abre la tarea. Permisos y preguntas con opciones sí.
+- El arrastre del tablero se probó con eventos sintéticos por CDP, no con el ratón real (falta la prueba manual).
 
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.

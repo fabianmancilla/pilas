@@ -417,7 +417,6 @@ export function itemsFromMessages(messages: any[]): Item[] {
       if (it && it.kind === "tool") items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content) };
     }
   }
-  if (items.length) items.push({ kind: "notice", id: uid("n"), text: "Conversación reabierta tras reiniciar Pi.", tone: "info" });
   return items;
 }
 

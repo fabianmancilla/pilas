@@ -7,7 +7,7 @@ Claude Code se usa como trabajador por CLI (`claude -p`), y se pueden combinar m
 ## Arquitectura
 
 ```
-React/TS (src/)            chat de la tarea abierta, panel de trabajos en vivo, corregir / encolar / parar
+React/TS (src/)            Inicio · Proyecto (lista / tablero) · Tarea (chat) · Ctrl+K — solo pinta
    ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · …
 Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecuciones, avisos)
    pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; cola (F1: 1 a la vez),
@@ -29,6 +29,9 @@ node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e eng
 | `src-tauri/src/sessions.rs` | Leer una conversación sin arrancar Pi (rama activa) e importar las sesiones viejas como tareas *hechas* (proyecto por repositorio git; sin subagentes). |
 | `src-tauri/src/pi.rs` | Rutas de Pi y del motor, registro del guardián, catálogo de modelos (`--list-models`, en memoria). |
 | `src/work/api.ts`, `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS (proyectos, tareas, ejecuciones, eventos) + `rpc()` a la tarea abierta + reducer de eventos de Pi. |
+| `src/work/store.ts`, `src/pi/runViews.ts`, `src/nav.ts` | Estado de la ventana: proyectos, ejecuciones abiertas, avisos y pool (copia de lo que manda Rust); una vista por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token); navegación con atrás/adelante. |
+| `src/views/` · `src/components/` | Inicio, Proyecto › Tareas (lista y tablero), Tarea; barra lateral con puntos vivos, Ctrl+K (`cmdk`), piezas del chat y paneles. |
+| `scripts/ui/` | Prueba de la UI sin tocar tus datos: `node scripts/ui/lanzar-prueba.mjs [--copiar]` abre una instancia aislada (base, proyectos, sesiones y perfil de WebView2 aparte; puerto CDP 9223; puede convivir con la ventana real) y `cdp.mjs` la maneja (eval, teclas, texto, capturas; junta errores en `window.__errs`). |
 | `~/.pilas/agent/` | Config de Pi **solo para Pilas**: `models.json`, `auth.json`, `settings.json` y sesiones. |
 | `docs/` | `AUDITORIA.md` (huecos y riesgos), `UX-PROYECTOS.md` (propuesta de UX), `PLAN-PROYECTOS.md` (plan por fases). |
 | `bench/pool/` | Mediciones del pool de procesos Pi: arranque, RAM, concurrencia del proveedor y sesiones con ID fijo. |
@@ -143,7 +146,7 @@ Pendiente:
   - [ ] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows).
     - [x] Punto A: base de datos y reglas de estado (`cargo test --lib`).
     - [x] Punto B: el chat corre sobre el pool como "una tarea": Pi arranca con el primer mensaje (no al abrir), se apaga sin uso y se reanuda al escribir; al abrir se reabre la última tarea leyendo su sesión del disco; las sesiones viejas se importaron como tareas hechas. Prueba con Pi real: `cargo test --lib -- --ignored pool_con_pi_real --nocapture` (~40 s, ~$0.015 con glm-5-turbo). Falta la prueba visual de una conversación en la ventana.
-    - [ ] Punto C: navegación (barra lateral, proyecto › tareas, tarea, Inicio, Ctrl+K).
+    - [x] Punto C: navegación. Barra lateral con puntos vivos (● trabajando, número = te necesita); Inicio (Necesita tu atención con permisos y preguntas que se responden ahí, En curso, Hoy, Recientes); Proyecto › Tareas en lista agrupada o tablero (arrastrar entre Backlog, Siguiente y Hechas), alta rápida, ☀ para hoy, mover; Tarea con encabezado (estado, «hecho cuando», fecha, notas, proyecto, intento, modelo, permisos), ▶ Ejecutar (el contexto de la tarea va en el primer mensaje), Aceptar / Pedir cambios / Otro intento / Descartar, continuar conversaciones hechas o importadas; Ctrl+K con *Hazlo ahora* / *Al backlog* y proyecto sugerido por el texto. Probado en una instancia aislada por CDP (`scripts/ui/`).
     - [ ] Punto D: bandeja de Windows, títulos automáticos, paneles a su lugar, verificación.
   - [ ] F2: varias a la vez (repartidor de turnos por modelo, embeddings compartidos, bandeja de avisos, copias aisladas).
   - [ ] F3: rutinas (programador, sin supervisión, corridas perdidas, arrancar con Windows).

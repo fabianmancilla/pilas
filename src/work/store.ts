@@ -1,0 +1,224 @@
+/**
+ * Estado del trabajo para toda la ventana: proyectos, ejecuciones abiertas, avisos y el pool.
+ * Rust es el dueño (pilas.db); esto es una copia que se actualiza con los eventos de
+ * `app_subscribe` y con las respuestas de los comandos que pide la propia UI.
+ */
+import { useSyncExternalStore } from "react";
+import {
+  createTask,
+  getTask,
+  listInbox,
+  listProjects,
+  moveTask,
+  runsOpen,
+  subscribe,
+  updateTask,
+  type AppEvent,
+  type InboxItem,
+  type NewTask,
+  type Project,
+  type Run,
+  type Task,
+  type TaskPatch,
+  type TaskStatus,
+} from "./api";
+import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
+
+export type RunEntry = { run: Run; task: Task };
+
+export type WorkState = {
+  ready: boolean;
+  /** Sin archivar; General primero. */
+  projects: Project[];
+  /** Ejecuciones no cerradas, por id. */
+  runs: Record<string, RunEntry>;
+  /** Avisos abiertos ("Necesita tu atención"). */
+  inbox: InboxItem[];
+  pool: { active: number; queued: number; live: number };
+  /** Tareas vistas o cambiadas (las vistas las leen de aquí). */
+  tasks: Record<string, Task>;
+  /** Sube con cada cambio de tarea: las listas se vuelven a pedir. */
+  tasksVersion: number;
+  error: string | null;
+};
+
+let state: WorkState = {
+  ready: false,
+  projects: [],
+  runs: {},
+  inbox: [],
+  pool: { active: 0, queued: 0, live: 0 },
+  tasks: {},
+  tasksVersion: 0,
+  error: null,
+};
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<WorkState> | ((s: WorkState) => Partial<WorkState>)) {
+  state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+  listeners.forEach((l) => l());
+}
+
+function subscribeStore(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+
+/** Lee una parte del estado. El selector debe devolver referencias estables (no arreglos nuevos). */
+export function useWork<T>(select: (s: WorkState) => T): T {
+  return useSyncExternalStore(subscribeStore, () => select(state));
+}
+
+export const getWork = () => state;
+
+let started = false;
+
+/** Una vez por ventana: suscribirse a los eventos y cargar lo inicial. */
+export async function startWork() {
+  if (started) return;
+  started = true;
+  try {
+    await subscribe(onEvent);
+    await Promise.all([refreshProjects(), refreshRuns(), loadInbox()]);
+    set({ ready: true });
+  } catch (e) {
+    set({ error: String(e), ready: true });
+  }
+}
+
+export async function refreshProjects() {
+  const projects = await listProjects();
+  set({ projects });
+}
+
+export async function refreshRuns() {
+  const list = await runsOpen();
+  const runs: Record<string, RunEntry> = {};
+  const tasks = { ...state.tasks };
+  for (const e of list) {
+    runs[e.run.id] = e;
+    tasks[e.task.id] = e.task;
+  }
+  set({ runs, tasks });
+}
+
+async function loadInbox() {
+  const inbox = await listInbox(true, 200);
+  set({ inbox });
+  void ensureTasks(inbox.map((i) => i.taskId));
+}
+
+let inboxTimer: ReturnType<typeof setTimeout> | undefined;
+/** Varios cambios seguidos (p. ej. al cerrar un turno) se juntan en una sola consulta. */
+export function refreshInbox() {
+  clearTimeout(inboxTimer);
+  inboxTimer = setTimeout(() => void loadInbox().catch(() => undefined), 120);
+}
+
+/** Trae al caché las tareas que falten (títulos para avisos y ejecuciones). */
+export async function ensureTasks(ids: Array<string | null | undefined>) {
+  const missing = [...new Set(ids.filter((id): id is string => !!id && !state.tasks[id]))];
+  if (!missing.length) return;
+  const found = await Promise.all(missing.map((id) => getTask(id).catch(() => null)));
+  const tasks = { ...state.tasks };
+  for (const t of found) if (t) tasks[t.id] = t;
+  set({ tasks });
+}
+
+/** Guarda una tarea leída en el caché sin avisar a las listas (no cambió nada). */
+export function cacheTask(t: Task) {
+  if (state.tasks[t.id] === t) return;
+  set({ tasks: { ...state.tasks, [t.id]: t } });
+}
+
+/** La UI cambió una tarea con un comando: actualizar el caché y avisar a las listas. */
+export function noteTask(t: Task) {
+  const runs = { ...state.runs };
+  for (const id in runs) if (runs[id].task.id === t.id) runs[id] = { ...runs[id], task: t };
+  set({ tasks: { ...state.tasks, [t.id]: t }, runs, tasksVersion: state.tasksVersion + 1 });
+}
+
+/** La UI creó o cambió una ejecución (▶ Ejecutar, otro intento): no esperar al evento. */
+export function noteRun(run: Run, task: Task) {
+  if (run.state === "closed") {
+    const runs = { ...state.runs };
+    delete runs[run.id];
+    set({ runs });
+  } else {
+    set({ runs: { ...state.runs, [run.id]: { run, task } } });
+  }
+  noteTask(task);
+}
+
+export async function createTaskNoted(t: NewTask) {
+  const task = await createTask(t);
+  noteTask(task);
+  return task;
+}
+
+export async function updateTaskNoted(id: string, patch: TaskPatch) {
+  const task = await updateTask(id, patch);
+  noteTask(task);
+  return task;
+}
+
+export async function moveTaskNoted(id: string, to: TaskStatus, position?: number) {
+  const task = await moveTask(id, to, position);
+  noteTask(task);
+  return task;
+}
+
+function onEvent(ev: AppEvent) {
+  switch (ev.kind) {
+    case "runEvent":
+    case "runStderr":
+    case "runProcess":
+      routeRunEvent(ev);
+      return;
+    case "runChanged": {
+      routeRunEvent(ev);
+      const run = ev.run;
+      const prev = state.runs[run.id];
+      if (run.state === "closed") {
+        if (prev) {
+          const runs = { ...state.runs };
+          delete runs[run.id];
+          set({ runs });
+        }
+        return;
+      }
+      const task = prev?.task ?? state.tasks[run.taskId];
+      if (task) {
+        set({ runs: { ...state.runs, [run.id]: { run, task } } });
+      } else {
+        void getTask(run.taskId).then((t) => {
+          if (t) set((s) => ({ runs: { ...s.runs, [run.id]: { run, task: t } }, tasks: { ...s.tasks, [t.id]: t } }));
+        });
+      }
+      return;
+    }
+    case "taskChanged":
+      noteTask(ev.task);
+      return;
+    case "inboxChanged":
+      refreshInbox();
+      return;
+    case "poolChanged":
+      set({ pool: { active: ev.active, queued: ev.queued, live: ev.live } });
+      return;
+  }
+}
+
+/** ¿La ejecución está trabajando (o por hacerlo)? */
+export const isActive = (run: Run | null | undefined) => !!run && ACTIVE_STATES.has(run.state);
+
+/** Ejecución abierta más reciente de una tarea (si tiene). */
+export function openRunOfTask(runs: Record<string, RunEntry>, taskId: string): Run | null {
+  let best: Run | null = null;
+  for (const e of Object.values(runs)) {
+    if (e.task.id === taskId && (!best || e.run.attempt > best.attempt)) best = e.run;
+  }
+  return best;
+}

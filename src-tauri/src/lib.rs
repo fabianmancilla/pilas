@@ -28,7 +28,11 @@ pub fn run() {
             let subs = work::Subscribers::default();
             let sink_subs = subs.clone();
             let sink: pool::Sink = Arc::new(move |e| sink_subs.send(e));
-            let cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
+            let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
+            // Pruebas aisladas: sesiones en otra carpeta (junto con PILAS_DB y PILAS_PROJECTS_DIR).
+            if let Some(dir) = std::env::var_os("PILAS_SESSIONS_DIR") {
+                cfg.sessions_root = dir.into();
+            }
             let sessions_root = cfg.sessions_root.clone();
             app.manage(subs);
             app.manage(pool::Pool::new(db.clone(), cfg, sink));
@@ -68,7 +72,10 @@ pub fn run() {
             work::run_start,
             work::task_quick_start,
             work::run_set_options,
-            work::chat_boot,
+            work::runs_open,
+            work::task_run,
+            work::permissions_global,
+            work::project_open_folder,
             work::run_prompt,
             work::run_stop,
             work::run_rpc,
