@@ -325,6 +325,108 @@ impl Pool {
         self.start(input, message, true)
     }
 
+    // ─────────────────────── Revisión: deshacer y volver a aplicar (F2.7) ───────────────────────
+
+    /// Copias de cada versión (`changes.rs`).
+    pub fn changes_dir(&self) -> &Path {
+        &self.cfg.changes_dir
+    }
+
+    /// Deshace (o vuelve a aplicar, si `redo`) lo que una ejecución cambió en sus archivos (o solo en
+    /// `keys`). Cada archivo se cambia cuando nadie lo está escribiendo: si una tarea tiene su turno,
+    /// espera a que lo suelte (hasta 10 s), y mientras Pilas lo cambia tiene el candado del
+    /// repartidor, así que nadie recibe ese turno a medias.
+    pub async fn revert_changes(&self, run_id: &str, keys: Option<&[String]>, redo: bool) -> R<changes::RevertReport> {
+        let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        if run.state.is_active() {
+            return Err(format!("el intento {} sigue trabajando: espera a que termine o detenlo", run.attempt));
+        }
+        let mut report = changes::RevertReport::default();
+        let mut touched: Vec<String> = Vec::new();
+        for f in self.db.changes_for_run(run_id)?.iter().filter(|f| keys.is_none_or(|k| k.contains(&f.key))) {
+            let resource = Resource::File(f.key.clone());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let outcome = loop {
+                {
+                    let i = self.lock();
+                    if i.broker.holder_of(&resource).is_none() {
+                        break changes::revert_file(&self.db, &self.cfg.changes_dir, run_id, &f.key, redo);
+                    }
+                }
+                if Instant::now() > deadline {
+                    break Err("otra tarea lo está escribiendo; inténtalo en un momento".to_string());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            match outcome {
+                Ok(r) if r.changed => {
+                    report.done.push(r.path);
+                    touched.push(f.key.clone());
+                }
+                Ok(_) => {}
+                Err(why) => report.skipped.push(changes::Skipped { path: f.path.clone(), why }),
+            }
+        }
+        self.notify_changes(&touched);
+        Ok(report)
+    }
+
+    /// Deshace lo que cambiaron todos los intentos de una tarea, del último al primero (*Descartar* y
+    /// *Otro intento* desde cero).
+    pub async fn revert_task(&self, task_id: &str) -> R<changes::RevertReport> {
+        let mut report = changes::RevertReport::default();
+        for r in self.db.runs_for_task(task_id)?.iter().rev().filter(|r| !r.state.is_active()) {
+            report.merge(self.revert_changes(&r.id, None, false).await?);
+        }
+        Ok(report)
+    }
+
+    /// *Quedarme con este intento*: la carpeta queda con sus cambios. Deshace los de los demás intentos
+    /// (del último al primero) salvo aquellos sobre los que se construyó (si no empezó desde cero, el
+    /// anterior, y así hacia atrás), y vuelve a aplicar esos y los suyos (del primero al último).
+    pub async fn keep_attempt(&self, run_id: &str) -> R<changes::RevertReport> {
+        let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        let runs = self.db.runs_for_task(&run.task_id)?;
+        if let Some(busy) = runs.iter().find(|r| r.state.is_active()) {
+            return Err(format!("el intento {} sigue trabajando: espera a que termine o detenlo", busy.attempt));
+        }
+        let mut keep = vec![run.attempt];
+        let mut cur = &run;
+        while !cur.from_scratch {
+            let Some(prev) = runs.iter().filter(|r| r.attempt < cur.attempt).max_by_key(|r| r.attempt) else { break };
+            keep.push(prev.attempt);
+            cur = prev;
+        }
+        let mut report = changes::RevertReport::default();
+        for r in runs.iter().rev().filter(|r| !keep.contains(&r.attempt)) {
+            report.merge(self.revert_changes(&r.id, None, false).await?);
+        }
+        for r in runs.iter().filter(|r| keep.contains(&r.attempt)) {
+            report.merge(self.revert_changes(&r.id, None, true).await?);
+        }
+        Ok(report)
+    }
+
+    /// ¿La carpeta está sin cambios de los intentos de esta tarea? (todos deshechos, o no cambiaron nada)
+    pub fn task_is_clean(&self, task_id: &str) -> bool {
+        let Ok(runs) = self.db.runs_for_task(task_id) else { return false };
+        runs.iter().all(|r| {
+            let Ok(mut files) = self.db.changes_for_run(&r.id) else { return false };
+            self.db.review_states(&self.cfg.changes_dir, &r.id, &mut files);
+            files.iter().all(|f| f.state == Some(changes::FileState::Undone))
+        })
+    }
+
+    /// Avisa a la ventana de cada ejecución que cambió alguno de estos archivos.
+    fn notify_changes(&self, keys: &[String]) {
+        if keys.is_empty() {
+            return;
+        }
+        for run_id in self.db.runs_touching(keys).unwrap_or_default() {
+            self.emit(AppEvent::ChangesChanged { run_id });
+        }
+    }
+
     /// Responder un diálogo (permiso o pregunta). `reply`: `{value}`, `{confirmed}` o `{cancelled: true}`.
     pub async fn reply_dialog(&self, run_id: &str, dialog_id: &str, reply: &Value) -> R<()> {
         let proc = self.proc_of(run_id).ok_or("el proceso ya no está vivo: el diálogo caducó")?;

@@ -399,8 +399,59 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 /* Tarea › archivos cambiados (cola de cambios por archivo) */
 .changed-files { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; margin-top: 6px; }
 .changed-files .delta { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); font-size: 12px; }
-.changed-files ul { list-style: none; margin: 2px 0 0; padding: 0 0 0 14px; width: 100%; display: grid; gap: 3px; max-height: 180px; overflow: auto; }
-.changed-files li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Tarea › Resultados (F2.7): lo que hizo un intento, con las diferencias de cada archivo */
+.chat > .tabs { flex: none; padding: 4px 12px 0; border-bottom: 1px solid var(--border); }
+.results-stream { gap: 14px; }
+.results { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.results-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.results-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; }
+.results-head .row-actions button { font-size: 12.5px; }
+.results-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.results-sec-head { display: flex; align-items: baseline; gap: 10px; }
+.results-sec-head h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.results-summary { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; max-height: 260px; overflow: hidden; position: relative; font-size: 13.5px; }
+.results-summary.full { max-height: none; }
+.results-sec > .link { align-self: flex-start; font-size: 12px; }
+.file-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.file-card.fs-undone .file-toggle .mono { text-decoration: line-through; text-decoration-color: #b9c2d0; }
+.file-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; font-size: 12.5px; }
+.file-head .delta { font-family: var(--mono); color: var(--muted); font-size: 12px; }
+.file-toggle { border: none; background: none; padding: 0; text-align: left; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.file-toggle .mono { font-size: 12.5px; }
+.file-err { padding: 6px 12px 10px; }
+button.mini { font-size: 11.5px; padding: 2px 9px; border-radius: 7px; }
+.fs-chip.undone { background: #eef1f6; color: var(--muted); }
+.fs-chip.partial { background: var(--accent-soft); color: var(--accent); }
+.fs-chip.conflict, .fs-chip.missing { background: #fff4e0; color: #8a5a00; cursor: help; }
+.diff-view { border-top: 1px solid var(--border); overflow-x: auto; }
+.hunk + .hunk { border-top: 1px dashed var(--border); }
+.hunk-head { padding: 3px 10px; font-size: 11px; color: var(--muted); background: #f7f9fc; }
+table.diff { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; line-height: 1.45; }
+table.diff td { padding: 0 6px; vertical-align: top; }
+table.diff td.ln { width: 1%; min-width: 34px; text-align: right; color: #a3acbb; user-select: none; white-space: nowrap; }
+table.diff td.sg { width: 1%; color: var(--muted); user-select: none; }
+table.diff td.code { white-space: pre-wrap; word-break: break-word; }
+table.diff tr.add { background: #e9f8ef; }
+table.diff tr.add td.sg { color: var(--ok); }
+table.diff tr.del { background: #fdeeee; }
+table.diff tr.del td.sg { color: var(--err); }
+.diff-between { padding: 5px 10px; font-size: 11.5px; color: #8a5a00; background: #fff8ea; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.doc-view { border-top: 1px solid var(--border); padding: 4px 14px 10px; font-size: 13.5px; max-height: 520px; overflow: auto; }
+.doc-bar { display: flex; align-items: center; gap: 10px; padding: 4px 10px; font-size: 11.5px; }
+.doc-view .doc-bar { padding: 2px 0 4px; }
+.doc-text { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.shots .tool-shot { margin: 0; width: 100%; max-height: 160px; }
+
+/* Diálogos de Otro intento y Descartar */
+.dialog .dlg-field { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.dialog .dlg-field.col { flex-direction: column; align-items: flex-start; gap: 4px; }
+.dialog .model-select { max-width: 300px; }
+.dialog label.radio { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 1.4; cursor: pointer; }
+.dialog label.radio input { margin-top: 3px; }
+.dialog .dlg-text { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.dialog .dialog-actions { flex-wrap: wrap; }
 .pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: #fff; color: var(--muted); white-space: nowrap; }
 .pill.st-doing, .pill.run-working, .pill.run-starting, .pill.run-queued { color: var(--accent); border-color: #c9d4f2; background: var(--accent-soft); }
 .pill.st-review, .pill.run-review, .pill.st-done { color: var(--ok); border-color: #bfe5cf; background: #eefaf3; }

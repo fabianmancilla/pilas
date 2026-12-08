@@ -287,6 +287,8 @@ pub fn import_sessions(db: &Db, sessions_root: &Path) -> R<ImportReport> {
             created_at: created,
             started_at: Some(created),
             ended_at: Some(modified),
+            via: None,
+            from_scratch: true,
         };
         db.import_task_with_run(&task, &run)?;
         report.imported += 1;

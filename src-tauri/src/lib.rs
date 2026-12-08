@@ -11,6 +11,7 @@ mod pool;
 #[cfg(test)]
 mod pool_real_test;
 mod proc;
+mod review;
 mod runs;
 mod sessions;
 mod titles;
@@ -149,6 +150,9 @@ pub fn run() {
             work::turns_set_caps,
             work::pool_set_max_active,
             work::run_changes,
+            work::run_file_review,
+            work::run_revert,
+            work::run_keep_attempt,
             tray::app_info,
             work::permissions_set_global,
             pi::models_set_default,

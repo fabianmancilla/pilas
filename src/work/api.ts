@@ -157,6 +157,10 @@ export type Run = {
   createdAt: number;
   startedAt: number | null;
   endedAt: number | null;
+  /** Quién hizo el trabajo: null = el modelo; "claude_code" = el modelo se lo pasó a Claude Code. */
+  via: string | null;
+  /** Empezó sin cambios de intentos anteriores en la carpeta. */
+  fromScratch: boolean;
 };
 
 export type InboxItem = {
@@ -190,7 +194,7 @@ export type AppEvent =
   | { kind: "quitRequested"; active: number };
 
 export type PromptMode = "prompt" | "steer" | "follow_up";
-export type RunAndTask = { run: Run; task: Task };
+export type RunAndTask = { run: Run; task: Task; reverted?: RevertReport };
 export type QuickStart = {
   message: string;
   projectId?: string;
@@ -214,8 +218,19 @@ export const runPrompt = (runId: string, message: string, mode: PromptMode = "pr
 export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
 
 /** Un archivo que cambió una ejecución (cola de cambios por archivo, src-tauri/src/changes.rs). */
+/** Dónde quedaron los cambios de un intento en un archivo (comparando con el archivo de hoy). */
+export type FileState = "applied" | "undone" | "partial" | "conflict" | "missing";
+export const FILE_STATE_LABEL: Record<FileState, string> = {
+  applied: "aplicado",
+  undone: "deshecho",
+  partial: "en parte",
+  conflict: "cambió después",
+  missing: "sin copia",
+};
 export type FileChange = {
   path: string;
+  /** Para pedir su revisión o deshacerlo. */
+  key: string;
   edits: number;
   added: number;
   removed: number;
@@ -224,8 +239,34 @@ export type FileChange = {
   lastAt: number;
   /** Otras tareas que también lo cambiaron mientras esta trabajaba (o con cambios sin aceptar en él). */
   also: { runId: string; taskId: string; title: string; state: RunState }[];
+  state: FileState | null;
+  /** Por qué no se puede deshacer ni volver a aplicar. */
+  why: string | null;
 };
 export const runChanges = (runId: string) => invoke<FileChange[]>("run_changes", { runId });
+export type DiffLine = { t: " " | "-" | "+"; s: string };
+export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: DiffLine[] };
+/** Cambios seguidos de un intento en un archivo; si alguien más lo cambió en medio, son varios tramos. */
+export type Segment = { edits: number; at: number; between: string[]; hunks: Hunk[]; missing: boolean };
+export type FileReview = {
+  path: string;
+  key: string;
+  created: boolean;
+  segments: Segment[];
+  /** Contenido final de un archivo que creó (documentos), hasta 256 KB. */
+  text: string | null;
+  /** Líneas del diff que no se mandaron (muy grande). */
+  omitted: number;
+  state: FileState;
+  why: string | null;
+};
+export const runFileReview = (runId: string, key: string) => invoke<FileReview>("run_file_review", { runId, key });
+export type RevertReport = { done: string[]; skipped: { path: string; why: string }[] };
+/** Deshace (o vuelve a aplicar) los cambios de un intento en sus archivos (o solo en `keys`). */
+export const runRevert = (runId: string, opts: { keys?: string[]; redo?: boolean } = {}) =>
+  invoke<RevertReport>("run_revert", { runId, keys: opts.keys ?? null, redo: opts.redo ?? false });
+/** Quedarme con este intento: la carpeta queda con sus cambios (deshace los de los demás). */
+export const runKeepAttempt = (runId: string) => invoke<RevertReport>("run_keep_attempt", { runId });
 export const runRpc = <T = any>(runId: string, command: Record<string, unknown>, timeoutMs?: number) =>
   invoke<{ success: boolean; data?: T; error?: string; command: string }>("run_rpc", { runId, command, timeoutMs: timeoutMs ?? null });
 export const runDialogReply = (runId: string, dialogId: string, reply: Record<string, unknown>) =>
@@ -235,13 +276,29 @@ export const runDetach = (runId: string) => invoke<void>("run_detach", { runId }
 export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string }) =>
   invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
-export const runDiscard = (runId: string) => invoke<RunAndTask>("run_discard", { runId });
-/** Otro intento: conversación nueva con el contexto de la tarea (+ instrucciones opcionales). */
-export const runNewAttempt = (taskId: string, opts: { message?: string; model?: string; permissionMode?: string } = {}) =>
-  invoke<Run>("run_new_attempt", {
-    run: { taskId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null },
+/** Descartar; con `undo`, antes deshace los cambios en archivos de todos los intentos de la tarea. */
+export const runDiscard = (runId: string, undo = false) => invoke<RunAndTask>("run_discard", { runId, undo });
+/** Otro intento: conversación nueva con el contexto de la tarea (+ instrucciones opcionales). Con
+ *  `undoPrevious` empieza desde cero (deshace antes los cambios de los intentos anteriores); `via:
+ *  "claude_code"` = el modelo le pasa el trabajo a Claude Code. */
+export const runNewAttempt = (
+  taskId: string,
+  opts: { message?: string; model?: string; permissionMode?: string; via?: string | null; undoPrevious?: boolean } = {},
+) =>
+  invoke<{ run: Run; reverted?: RevertReport } | Run>("run_new_attempt", {
+    run: { taskId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, via: opts.via ?? null },
     message: opts.message ?? null,
-  });
+    undoPrevious: opts.undoPrevious ?? false,
+  }).then((r) => ("run" in r ? r : { run: r })); // una Pilas de antes devuelve la ejecución sola
+
+/** «Deshice 3 archivos» / «…; no pude con notas.md: alguien cambió esa misma parte». */
+export function revertSummary(r: RevertReport, verb = "Deshice"): string {
+  const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const done = r.done.length === 0 ? "" : r.done.length === 1 ? `${verb} ${name(r.done[0])}` : `${verb} ${r.done.length} archivos`;
+  const skipped = r.skipped.map((s) => `${name(s.path)}: ${s.why}`).join("; ");
+  if (!skipped) return done ? `${done}.` : "No había nada que cambiar.";
+  return `${done ? `${done}; no` : "No"} pude con ${skipped}.`;
+}
 /** Ejecuciones abiertas (no cerradas) con su tarea. */
 export const runsOpen = () => invoke<RunAndTask[]>("runs_open");
 export type TaskRunInput = {

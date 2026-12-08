@@ -753,6 +753,179 @@ fn subagente_en_la_cola_de_cambios() {
     });
 }
 
+/// F2.7 con Pi de verdad (el guardián guarda las copias `.gz` con Node y Rust las lee para
+/// deshacer): *Otro intento* desde cero deshace el anterior; *Quedarme con este intento* va y vuelve
+/// entre los dos (sin volver a aplicar el 1 al elegir el 2, porque el 2 empezó desde cero); *Descartar*
+/// deshaciendo deja la carpeta como al principio, también borrando el archivo que creó un intento.
+/// `cargo test --lib -- --ignored intentos_deshacer_y_quedarse --nocapture` (modelo falso, sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn intentos_deshacer_y_quedarse() {
+    use crate::changes::FileState;
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-intentos-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let (file, new_file) = (repo.join("plan.md"), repo.join("nuevo.md"));
+        let original = "# Plan\n\n- uno\n- dos\n- tres\n";
+        std::fs::write(&file, original).unwrap();
+        let (target, created) = (file.to_string_lossy().into_owned(), new_file.to_string_lossy().into_owned());
+        // El intento 1 cambia «dos»; el 2 cambia «tres» y crea nuevo.md.
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let user = msgs.iter().filter(|m| m["role"] == "user").map(text_of).collect::<Vec<_>>().join("\n");
+            let ok = msgs.iter().filter(|m| m["role"] == "tool" && text_of(m).starts_with("Successfully")).count();
+            let edit = |old: &str, new: &str| Reply::Tool("edit".into(), json!({"path": target, "edits": [{"oldText": old, "newText": new}]}));
+            match (user.contains("INTENTO UNO"), ok) {
+                (true, 0) => edit("- dos", "- DOS (intento 1)"),
+                (false, 0) => edit("- tres", "- TRES (intento 2)"),
+                (false, 1) => Reply::Tool("write".into(), json!({"path": created, "content": "Nuevo del intento 2\n"})),
+                _ => Reply::Text("listo".into()),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 4, &[("PILAS_PERMISSIONS", "auto".to_string())]);
+        let task = db.task_create(&NewTask { title: "Plan".into(), ..Default::default() }).unwrap();
+        let new_run = || NewRun {
+            task_id: task.id.clone(),
+            model: Some("falso-remoto/m1".into()),
+            cwd: Some(repo.to_string_lossy().into_owned()),
+            from_scratch: pool.task_is_clean(&task.id),
+            ..Default::default()
+        };
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let states = |run: &str| -> Vec<(String, FileState)> {
+            let mut files = db.changes_for_run(run).unwrap();
+            db.review_states(pool.changes_dir(), run, &mut files);
+            let mut v: Vec<_> = files.into_iter().map(|f| (f.path.rsplit(['\\', '/']).next().unwrap().to_string(), f.state.unwrap())).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        async fn in_review(db: &Db, r: Run) -> Run {
+            let r = wait_run(db, &r.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+            assert_eq!(r.state, RunState::Review, "{r:?}");
+            r
+        }
+
+        let r1 = in_review(&db, pool.start(new_run(), "INTENTO UNO", false).unwrap()).await;
+        assert!(r1.from_scratch, "el primer intento siempre empieza desde cero");
+        assert_eq!(read(), "# Plan\n\n- uno\n- DOS (intento 1)\n- tres\n");
+        assert_eq!(states(&r1.id), [("plan.md".to_string(), FileState::Applied)]);
+
+        // Otro intento desde cero: primero se deshace el 1.
+        let rep = pool.revert_task(&task.id).await.unwrap();
+        assert_eq!((rep.done.len(), rep.skipped.len()), (1, 0), "{rep:?}");
+        assert_eq!(read(), original);
+        let r2 = pool.new_attempt(new_run(), "INTENTO DOS").unwrap();
+        assert!(r2.from_scratch);
+        let r2 = in_review(&db, r2).await;
+        assert_eq!(read(), "# Plan\n\n- uno\n- dos\n- TRES (intento 2)\n");
+        assert!(new_file.exists());
+        assert_eq!(states(&r1.id), [("plan.md".to_string(), FileState::Undone)]);
+        assert_eq!(states(&r2.id), [("nuevo.md".to_string(), FileState::Applied), ("plan.md".to_string(), FileState::Applied)]);
+        lap("otro intento desde cero: el 1 se deshizo y el 2 trabajó sobre el original");
+
+        // Quedarme con el 1: se deshace el 2 (y se borra lo que creó) y vuelve el 1.
+        let rep = pool.keep_attempt(&r1.id).await.unwrap();
+        assert!(rep.skipped.is_empty(), "{rep:?}");
+        assert_eq!(read(), "# Plan\n\n- uno\n- DOS (intento 1)\n- tres\n");
+        assert!(!new_file.exists());
+        // Y de vuelta al 2: el 1 no se vuelve a aplicar (el 2 empezó desde cero).
+        pool.keep_attempt(&r2.id).await.unwrap();
+        assert_eq!(read(), "# Plan\n\n- uno\n- dos\n- TRES (intento 2)\n");
+        assert_eq!(std::fs::read_to_string(&new_file).unwrap(), "Nuevo del intento 2\n");
+        lap("quedarme con el intento 1, y luego con el 2");
+
+        // Descartar deshaciendo: como al principio. Deshacer no cuenta como trabajo del intento.
+        let rep = pool.revert_task(&task.id).await.unwrap();
+        assert_eq!(rep.done.len(), 2, "{rep:?}");
+        pool.close(&r2.id, false).unwrap();
+        assert_eq!(read(), original);
+        assert!(!new_file.exists());
+        assert_eq!(db.changes_for_run(&r2.id).unwrap().iter().map(|f| f.edits).sum::<i64>(), 2);
+        lap("descartar deshaciendo: la carpeta quedó como al principio");
+        pool.shutdown();
+    });
+}
+
+/// F2.7: los cambios de Claude Code (herramienta claude_code) entran a la cola de cambios como los de
+/// edit/write: sus hooks PreToolUse/PostToolUse (engine/guard/claude-hook.mjs) toman el turno del
+/// archivo en Pilas y anotan el cambio en el diario con sus copias, así que se ven en Resultados y se
+/// deshacen. Claude Code falso (engine/scripts/fixtures/fake-claude.mjs, corre los hooks como el de
+/// verdad) y modelo falso: sin costo.
+/// `cargo test --lib -- --ignored claude_code_en_el_diario --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn claude_code_en_el_diario() {
+    use crate::changes::{self, FileState};
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-claude-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let (file, new_file) = (repo.join("plan.md"), repo.join("informe.md"));
+        std::fs::write(&file, "- uno\n- dos\n").unwrap();
+        // El modelo le pasa el trabajo a claude_code y luego resume.
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let tools: Vec<String> = msgs.iter().filter(|m| m["role"] == "tool").map(text_of).collect();
+            match tools.first() {
+                None => Reply::Tool("claude_code".into(), json!({"task": "Cambia «uno» por «UNO» en plan.md y escribe informe.md", "mode": "edit"})),
+                Some(report) => Reply::Text(format!("Listo. Claude Code dijo: {}", report.chars().take(120).collect::<String>())),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let plan = json!([
+            {"tool": "Edit", "file_path": file.to_string_lossy(), "old_string": "uno", "new_string": "UNO"},
+            {"tool": "Write", "file_path": new_file.to_string_lossy(), "content": "# Informe\n\nHecho por Claude Code (falso).\n"}
+        ]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude.mjs");
+        let (db, _events, pool) = test_pool_env(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "auto".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", plan.to_string()),
+            ],
+        );
+        let task = db.task_create(&NewTask { title: "Con Claude Code".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let new_run = NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), cwd, via: Some("claude_code".into()), ..Default::default() };
+        let run = pool.start(new_run, "Hazlo con Claude Code", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        assert_eq!(run.via.as_deref(), Some("claude_code"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "- UNO\n- dos\n");
+        let rows: Vec<(String, String)> = {
+            let conn = db.conn_for_tests();
+            let mut st = conn.prepare("SELECT path, tool FROM changes WHERE run_id = ?1 ORDER BY id").unwrap();
+            st.query_map([&run.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|(_, tool)| tool == "claude_code"), "{rows:?}");
+        let key = changes::path_key(&file.to_string_lossy());
+        assert_eq!(pool.turn_peak(&format!("file:{key}")), 1, "tomó el turno del archivo");
+        let mut files = db.changes_for_run(&run.id).unwrap();
+        db.review_states(pool.changes_dir(), &run.id, &mut files);
+        assert!(files.iter().all(|f| f.state == Some(FileState::Applied)), "{files:?}");
+        assert!(files.iter().any(|f| f.created), "informe.md es nuevo");
+        lap("Claude Code cambió 2 archivos con su turno; quedaron en el diario con copias");
+        let rep = pool.revert_changes(&run.id, None, false).await.unwrap();
+        assert_eq!((rep.done.len(), rep.skipped.len()), (2, 0), "{rep:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "- uno\n- dos\n");
+        assert!(!new_file.exists());
+        lap("y se deshicieron desde Pilas");
+        pool.shutdown();
+    });
+}
+
 /// Criterio 1 de la Fase 2: 8 ejecuciones a la vez contra GLM-5.4 terminan sin un solo 1302 visible
 /// (sin el repartidor, la 7.ª y la 8.ª fallaban: bench/pool/concurrencia.mjs).
 /// `cargo test --lib -- --ignored ocho_a_la_vez_sin_1302 --nocapture` (~1 min, 8 prompts con glm-5.4).

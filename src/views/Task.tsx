@@ -2,29 +2,26 @@
  * Tarea (F1.8): el chat de su ejecución + encabezado (estado, "hecho cuando", fecha, notas,
  * proyecto, intento, modelo y permisos) + panel Trabajos + Aceptar / Pedir cambios / Otro intento /
  * Descartar. Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada:
- * escribir continúa su conversación.
+ * escribir continúa su conversación. Pestañas Conversación · Resultados (F2.7, `Results.tsx`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
   getTask,
   localDate,
   permissionsGlobal,
+  revertSummary,
   runAccept,
   runDialogReply,
   runDiscard,
-  runNewAttempt,
   runPrompt,
   runSetOptions,
   runStop,
-  runChanges,
   runsOfTask,
   taskRun,
   GENERAL,
   RUN_STATE_LABEL,
   TASK_STATUS_LABEL,
-  type FileChange,
   type PromptMode,
   type Run,
   type Task,
@@ -37,6 +34,7 @@ import { ModelSelect } from "../work/models";
 import { ChatItem, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
+import { AttemptDialog, ChangesSummary, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -50,68 +48,6 @@ function useDraft(taskId: string): [string, (v: string) => void] {
       setText(v);
     },
   ];
-}
-
-const shortPath = (p: string) => p.replace(/^C:\\Users\\[^\\]+/i, "~");
-
-/** Ruta relativa a la carpeta de la tarea si está dentro (sin distinguir mayúsculas, como Windows). */
-const relPath = (p: string, cwd: string) => {
-  const base = cwd.replace(/[\\/]+$/, "").toLowerCase();
-  const low = p.toLowerCase();
-  return low.startsWith(`${base}\\`) || low.startsWith(`${base}/`) ? p.slice(base.length + 1) : shortPath(p);
-};
-
-/** Archivos que cambió esta ejecución (cola de cambios por archivo) y si otra tarea tocó los mismos. */
-function ChangedFiles({ runId, cwd }: { runId: string; cwd: string }) {
-  const rev = useWork((s) => s.changesRev[runId] ?? 0);
-  const [files, setFiles] = useState<FileChange[]>([]);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    // Mientras edita llegan varios avisos seguidos: se pide una vez cuando se calman.
-    const t = setTimeout(() => void runChanges(runId).then((f) => alive && setFiles(f)).catch(() => undefined), rev ? 300 : 0);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [runId, rev]);
-  if (files.length === 0) return null;
-  const added = files.reduce((n, f) => n + f.added, 0);
-  const removed = files.reduce((n, f) => n + f.removed, 0);
-  const shared = files.filter((f) => f.also.length > 0).length;
-  return (
-    <div className="changed-files">
-      <button className="link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {open ? "▾" : "▸"} {files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}
-      </button>
-      <span className="delta">
-        +{added} −{removed}
-      </span>
-      {shared > 0 && (
-        <span className="chip shared" title="Pilas ordenó los cambios para que no se pisaran (cada tarea leyó lo de la otra antes de cambiarlo). Revisa que juntos tengan sentido.">
-          ⚠ {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
-        </span>
-      )}
-      {open && (
-        <ul>
-          {files.map((f) => (
-            <li key={f.path}>
-              <button className="link mono" title={`${f.path}\nMostrar en la carpeta`} onClick={() => void revealItemInDir(f.path).catch(toastError)}>
-                {relPath(f.path, cwd)}
-              </button>
-              <span className="delta">{f.created ? "nuevo" : `+${f.added} −${f.removed}`}</span>
-              {f.edits > 1 && <span className="muted">{f.edits} cambios</span>}
-              {f.also.map((o) => (
-                <button key={o.runId} className="chip shared" title={`Ir a «${o.title}» (${RUN_STATE_LABEL[o.state] ?? o.state})`} onClick={() => navigate({ kind: "task", id: o.taskId })}>
-                  también «{o.title.length > 32 ? `${o.title.slice(0, 31)}…` : o.title}»
-                </button>
-              ))}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
 }
 
 export function TaskView({ id }: { id: string }) {
@@ -129,7 +65,15 @@ export function TaskView({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [showLog, setShowLog] = useState(false);
+  /** Conversación o Resultados (F2.7). */
+  const [tab, setTab] = useState<"chat" | "results">("chat");
+  const [attemptOpen, setAttemptOpen] = useState(false);
+  /** Descartar con cambios en la carpeta: cuántos archivos (abre el diálogo). */
+  const [discardApplied, setDiscardApplied] = useState<number | null>(null);
+  /** Ejecución para la que ya se eligió la pestaña al abrir (en revisión con cambios → Resultados). */
+  const autoTab = useRef<string | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const reloadRuns = useCallback(async () => {
     try {
@@ -144,6 +88,10 @@ export function TaskView({ id }: { id: string }) {
     setMissing(false);
     setRuns(null);
     setPicked(null);
+    setTab("chat");
+    setAttemptOpen(false);
+    setDiscardApplied(null);
+    autoTab.current = null;
     setDraftModel("");
     setDraftPerm(null);
     void getTask(id)
@@ -193,6 +141,19 @@ export function TaskView({ id }: { id: string }) {
   const isLast = !shown || shown.id === last?.id; // sin intentos también se escribe (▶ Ejecutar)
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
+  const files = useRunChanges(shown?.id ?? null);
+
+  // Resultados empieza arriba (el encabezado del intento) al cambiar de pestaña o de intento.
+  useEffect(() => {
+    resultsRef.current?.scrollTo(0, 0);
+  }, [tab, shown?.id]);
+
+  // Al abrir una tarea en revisión que cambió archivos, se ve primero lo que hizo (Resultados).
+  useEffect(() => {
+    if (!shown || files === null || autoTab.current === shown.id) return;
+    autoTab.current = shown.id;
+    if (shown.state === "review" && files.length > 0) setTab("results");
+  }, [shown, files]);
 
   // Los paneles (memoria, skills, …) y `rpc()` hablan con la ejecución abierta.
   useEffect(() => {
@@ -285,23 +246,33 @@ export function TaskView({ id }: { id: string }) {
       await reloadRuns();
       toast("Tarea hecha.");
     });
+  async function doDiscard(undo: boolean) {
+    const r = await runDiscard(last!.id, undo);
+    noteRun(r.run, r.task);
+    setDiscardApplied(null);
+    await reloadRuns();
+    const undone = r.reverted ? ` ${revertSummary(r.reverted)}` : "";
+    toast(`Descartada: la tarea volvió a Siguiente.${undone}`, r.reverted?.skipped.length ? "error" : "info");
+  }
+  // Si los intentos dejaron cambios en la carpeta, se pregunta qué hacer con ellos.
   const discard = () =>
     act(async () => {
-      const r = await runDiscard(last!.id);
-      noteRun(r.run, r.task);
-      await reloadRuns();
-      toast("Descartada: la tarea volvió a Siguiente.");
+      const n = await appliedCount(runs ?? []);
+      if (n > 0) setDiscardApplied(n);
+      else await doDiscard(false);
     });
-  const newAttempt = () =>
-    act(async () => {
-      const run = await runNewAttempt(id, { message: draft.trim() || undefined, model: last?.model ?? undefined, permissionMode: last?.permissionMode ?? undefined });
-      adoptStarted(run);
-      const t = await getTask(id);
-      if (t) noteRun(run, t);
-      setDraft("");
-      setPicked(null);
-      await reloadRuns();
-    });
+  const newAttempt = () => setAttemptOpen(true);
+  async function attemptStarted(run: Run) {
+    adoptStarted(run);
+    const t = await getTask(id);
+    if (t) noteRun(run, t);
+    setDraft("");
+    setPicked(null);
+    setAttemptOpen(false);
+    setTab("chat");
+    autoTab.current = run.id;
+    await reloadRuns();
+  }
 
   async function pickModel(v: string) {
     if (!openRunForOptions) return setDraftModel(v);
@@ -339,7 +310,7 @@ export function TaskView({ id }: { id: string }) {
         <button className="primary" onClick={() => void accept()} disabled={busy} title="Marcar la tarea como hecha">
           ✓ Aceptar
         </button>
-        <button onClick={() => void newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea y el modelo elegido abajo">
+        <button onClick={() => newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea: otro modelo o Claude Code, desde cero o encima de lo que hay">
           ↻ Otro intento
         </button>
         <button className="ghost" onClick={() => void discard()} disabled={busy} title="Cerrar este intento; la tarea vuelve a Siguiente">
@@ -350,7 +321,7 @@ export function TaskView({ id }: { id: string }) {
   } else if (last.state === "failed" || last.state === "stopped") {
     actions = (
       <>
-        <button onClick={() => void newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea y el modelo elegido abajo">
+        <button onClick={() => newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea: otro modelo o Claude Code, desde cero o encima de lo que hay">
           ↻ Otro intento
         </button>
         <button className="ghost" onClick={() => void discard()} disabled={busy} title="Cerrar este intento; la tarea vuelve a Siguiente">
@@ -471,7 +442,7 @@ export function TaskView({ id }: { id: string }) {
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
                   Intento {r.attempt} de {runs.length}
-                  {r.model ? ` · ${r.model}` : ""}
+                  {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${r.model}` : ""}
                 </option>
               ))}
             </select>
@@ -494,11 +465,28 @@ export function TaskView({ id }: { id: string }) {
             </span>
           )}
         </div>
-        {shown && <ChangedFiles runId={shown.id} cwd={shown.cwd} />}
+        <ChangesSummary files={files} onOpen={() => setTab("results")} />
       </header>
 
       <div className="task-body">
         <section className="chat">
+          {shown && (
+            <div className="tabs" role="tablist">
+              <button role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}>
+                Conversación
+              </button>
+              <button role="tab" aria-selected={tab === "results"} className={tab === "results" ? "on" : ""} onClick={() => setTab("results")}>
+                Resultados{files?.length ? ` · ${files.length === 1 ? "1 archivo" : `${files.length} archivos`}` : ""}
+              </button>
+            </div>
+          )}
+          {tab === "results" && shown ? (
+            <div className="stream results-stream" ref={resultsRef}>
+              <ErrorBoundary name="Resultados">
+                <Results run={shown} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} />
+              </ErrorBoundary>
+            </div>
+          ) : (
           <div className="stream" ref={streamRef}>
             {!last && (
               <div className="empty">
@@ -517,6 +505,7 @@ export function TaskView({ id }: { id: string }) {
               </ErrorBoundary>
             ))}
           </div>
+          )}
 
           {!!view?.dialogs.length && isLast && (
             <div className="dialogs">
@@ -628,6 +617,12 @@ export function TaskView({ id }: { id: string }) {
           )}
         </aside>
       </div>
+      {attemptOpen && (
+        <AttemptDialog task={task} project={project} runs={runs} draft={draft} onClose={() => setAttemptOpen(false)} onStarted={(run) => void attemptStarted(run).catch(toastError)} />
+      )}
+      {discardApplied !== null && (
+        <DiscardDialog applied={discardApplied} busy={busy} onClose={() => setDiscardApplied(null)} onDiscard={(undo) => void act(() => doDiscard(undo))} />
+      )}
     </div>
   );
 }
