@@ -33,10 +33,43 @@ pub fn needs_title(text: &str) -> bool {
     t.lines().filter(|l| !l.trim().is_empty()).count() > 1 || t.chars().count() > 60
 }
 
-/// Título provisional mientras llega el bueno: la primera línea con texto, recortada.
+/// Título provisional mientras llega el bueno (y el que se queda si el modelo barato nunca contesta): la
+/// primera línea con texto; si es larga, su primera frase cuando mide de 12 a 80 letras, o cortada en una
+/// palabra (≤ 60) con «…».
 pub fn provisional(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Tarea");
-    clip(line, 80)
+    if line.chars().count() <= 60 {
+        return line.to_string();
+    }
+    // Primera frase: hasta «. », «; » o «: » (sin el signo) o hasta «? » / «! » (con él).
+    let end = line.char_indices().find_map(|(i, c)| {
+        let next_is_space = line[i + c.len_utf8()..].starts_with(' ');
+        match c {
+            '.' | ';' | ':' if next_is_space => Some(i),
+            '?' | '!' if next_is_space => Some(i + c.len_utf8()),
+            _ => None,
+        }
+    });
+    if let Some(end) = end {
+        let first = line[..end].trim();
+        if (12..=80).contains(&first.chars().count()) {
+            return first.to_string();
+        }
+    }
+    let mut out = String::new();
+    for w in line.split_whitespace() {
+        if out.chars().count() + w.chars().count() + 1 > 58 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    if out.is_empty() {
+        return clip(line, 60);
+    }
+    format!("{}…", out.trim_end_matches([',', ';', ':', '.']))
 }
 
 /// Lo que devuelve el modelo, en una línea limpia (el ayudante ya limpia; esto es la red de Rust).
@@ -62,7 +95,11 @@ pub fn apply(db: &Db, task_id: &str, provisional: &str, title: &str) -> Result<O
     db.task_update(task_id, &TaskPatch { title: Some(title.to_string()), ..Default::default() }).map(Some)
 }
 
-/// En segundo plano: pide el título y, si llega a tiempo y nadie lo tocó, lo cambia y avisa a la UI.
+/// Cuándo se vuelve a pedir un título que no llegó (el modelo barato falló o tardó): al momento, a los
+/// 30 s y a los 3 min. Si tampoco, se queda el provisional.
+const TITLE_TRIES: [u64; 3] = [0, 30, 180];
+
+/// En segundo plano: pide el título y, si llega y nadie lo tocó, lo cambia y avisa a la UI.
 pub fn spawn(db: Arc<Db>, subs: Subscribers, task_id: String, provisional: String, text: String) {
     tauri::async_runtime::spawn(async move {
         let engine = pi::engine_dir();
@@ -70,14 +107,24 @@ pub fn spawn(db: Arc<Db>, subs: Subscribers, task_id: String, provisional: Strin
             Ok(a) => a,
             Err(e) => return eprintln!("[títulos] {e}"),
         };
-        let input = json!({ "text": clip(text.trim(), 4000), "model": cheap_model(&db) });
-        let title = match helpers::run(&engine, &agent, "title", &input, Duration::from_secs(45)).await {
-            Ok(v) => v.get("title").and_then(Value::as_str).and_then(clean),
-            Err(e) => {
-                eprintln!("[títulos] {task_id}: {e}");
-                None
+        let mut title = None;
+        for (attempt, wait) in TITLE_TRIES.into_iter().enumerate() {
+            if wait > 0 {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                // ¿Todavía hace falta? (el usuario pudo cambiarlo o borrar la tarea)
+                if !db.task_get(&task_id).ok().flatten().is_some_and(|t| t.title == provisional) {
+                    return;
+                }
             }
-        };
+            let input = json!({ "text": clip(text.trim(), 4000), "model": cheap_model(&db) });
+            match helpers::run(&engine, &agent, "title", &input, Duration::from_secs(45)).await {
+                Ok(v) => title = v.get("title").and_then(Value::as_str).and_then(clean),
+                Err(e) => eprintln!("[títulos] {task_id} (intento {}): {e}", attempt + 1),
+            }
+            if title.is_some() {
+                break;
+            }
+        }
         if let Some(title) = title {
             match apply(&db, &task_id, &provisional, &title) {
                 Ok(Some(task)) => subs.send(AppEvent::TaskChanged { task }),
@@ -100,6 +147,15 @@ mod tests {
         assert!(needs_title("Revisa el README y propón una sección nueva sobre cómo probar la interfaz con CDP"));
         assert!(needs_title("Hoteles\ncon alberca y desayuno"));
         assert_eq!(provisional("\n  Primera línea  \nsegunda"), "Primera línea");
+        // Larga: su primera frase si mide de 12 a 80, o cortada en una palabra.
+        assert_eq!(provisional("Usa el escritorio: abre el Bloc de notas, escribe 'Hola desde Pilas' y toma una captura"), "Usa el escritorio");
+        assert_eq!(provisional("¿Qué conviene más para Oaxaca en diciembre? Compara hoteles del centro con alberca"), "¿Qué conviene más para Oaxaca en diciembre?");
+        assert_eq!(
+            provisional("Compara precios de vuelos CDMX a Madrid para marzo con equipaje documentado y escalas cortas"),
+            "Compara precios de vuelos CDMX a Madrid para marzo con…"
+        );
+        assert_eq!(provisional("Ok. Revisa el README y propón una sección nueva sobre cómo probar la interfaz"), "Ok. Revisa el README y propón una sección nueva sobre cómo…");
+        assert!(provisional(&"a".repeat(200)).chars().count() <= 60);
         assert_eq!(clean("«Comparar hoteles en Oaxaca».\nextra"), Some("Comparar hoteles en Oaxaca".into()));
         assert_eq!(clean("  \n"), None);
     }
