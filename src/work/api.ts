@@ -74,6 +74,8 @@ export type Task = {
   createdAt: number;
   updatedAt: number;
   doneAt: number | null;
+  /** `planning`: conversación de «Planifica conmigo» (F4.3). */
+  kind: "work" | "planning";
 };
 
 export type NewTask = {
@@ -85,6 +87,9 @@ export type NewTask = {
   dueDate?: string;
   today?: boolean;
   source?: Task["source"];
+  /** Hito del mismo proyecto (F4). */
+  milestoneId?: string;
+  kind?: Task["kind"];
 };
 
 export type TaskPatch = Partial<{
@@ -94,7 +99,10 @@ export type TaskPatch = Partial<{
   /** AAAA-MM-DD; "" = sin fecha */
   dueDate: string;
   today: boolean;
+  /** Mover a otro proyecto (pierde su hito). */
   projectId: string;
+  /** Hito del proyecto; "" = sin hito. */
+  milestoneId: string;
 }>;
 
 export type TaskFilter = {
@@ -107,6 +115,8 @@ export type TaskFilter = {
   /** Más recientes primero (por última modificación). */
   recent?: boolean;
   limit?: number;
+  /** Solo las que tienen hito. */
+  inMilestones?: boolean;
 };
 
 /** Fecha local AAAA-MM-DD (para el filtro "Hoy"). */
@@ -129,6 +139,57 @@ export const updateTask = (id: string, patch: TaskPatch) => invoke<Task>("task_u
 /** Mover a otra columna (reglas en Rust) o reordenar dentro de la misma con `position`. */
 export const moveTask = (id: string, to: TaskStatus, position?: number) =>
   invoke<Task>("task_move", { id, to, position: position ?? null });
+
+// ─────────────── Ruta (F4): hitos en Ahora · Siguiente · Después ───────────────
+
+export type Horizon = "now" | "next" | "later";
+export const HORIZONS: Array<[Horizon, string, string]> = [
+  ["now", "Ahora", "este mes"],
+  ["next", "Siguiente", "lo que sigue"],
+  ["later", "Después", "ideas y más adelante"],
+];
+export type Confidence = "alta" | "media" | "baja";
+
+export type Milestone = {
+  id: string;
+  projectId: string;
+  title: string;
+  horizon: Horizon;
+  confidence: Confidence | null;
+  /** AAAA-MM-DD, solo si tú la pones. */
+  targetDate: string | null;
+  notes: string;
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Lo cerraste (pasa a «Hechos»); llegar al 100 % no lo cierra solo. */
+  doneAt: number | null;
+  /** Tareas del hito sin las archivadas. */
+  total: number;
+  done: number;
+};
+
+export type NewMilestone = { projectId: string; title: string; horizon?: Horizon; confidence?: Confidence; targetDate?: string; notes?: string; position?: number };
+export type MilestonePatch = Partial<{
+  title: string;
+  horizon: Horizon;
+  /** "" = sin confianza */
+  confidence: Confidence | "";
+  /** AAAA-MM-DD; "" = sin fecha */
+  targetDate: string;
+  notes: string;
+  position: number;
+  /** Cerrar o reabrir. */
+  done: boolean;
+}>;
+
+export const milestonesList = (projectId: string) => invoke<Milestone[]>("milestones_list", { projectId });
+export const milestoneCreate = (input: NewMilestone) => invoke<Milestone>("milestone_create", { input });
+export const milestoneUpdate = (id: string, patch: MilestonePatch) => invoke<Milestone>("milestone_update", { id, patch });
+/** Devuelve las tareas que quedaron sin hito. */
+export const milestoneDelete = (id: string) => invoke<string[]>("milestone_delete", { id });
+export const roadmapExport = (projectId: string, save = false) =>
+  invoke<{ markdown: string; path: string | null }>("roadmap_export", { projectId, save });
 
 // ─────────────────────── Ejecuciones (pool.rs) ───────────────────────
 

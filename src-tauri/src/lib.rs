@@ -16,6 +16,7 @@ mod presence;
 mod proc;
 mod retro;
 mod review;
+mod roadmap;
 mod runs;
 mod schedule;
 mod scheduler;
@@ -223,6 +224,11 @@ pub fn run() {
             system::system_settings,
             system::autostart_set,
             system::shortcut_set,
+            roadmap::milestones_list,
+            roadmap::milestone_create,
+            roadmap::milestone_update,
+            roadmap::milestone_delete,
+            roadmap::roadmap_export,
         ])
         .build(context)
         .expect("error al iniciar Pilas")

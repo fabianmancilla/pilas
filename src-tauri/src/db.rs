@@ -182,6 +182,61 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE runs ADD COLUMN denied TEXT;
     CREATE INDEX runs_by_routine ON runs(routine_id, created_at);
     "#,
+    // 7 — F4: ruta y avance (roadmap.rs). Hitos en tres horizontes; `tasks.milestone_id` ya existía.
+    //     `tasks.kind`: `work` | `planning` (conversación de «Planifica conmigo»: sus procesos tienen la
+    //     herramienta `plan_propose`). `proposals`: lo que propuso el modelo (JSON normalizado por
+    //     Rust) hasta que lo aplicas o descartas. `routines.kind`: `prompt` | `weekly_review`.
+    //     `tasks_fts`: búsqueda de texto completo en tareas (sin acentos ni mayúsculas), al día con
+    //     disparadores.
+    r#"
+    CREATE TABLE milestones (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      title TEXT NOT NULL,
+      horizon TEXT NOT NULL CHECK (horizon IN ('now','next','later')),
+      confidence TEXT CHECK (confidence IN ('alta','media','baja')),
+      target_date TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      position REAL NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      done_at INTEGER
+    );
+    CREATE INDEX milestones_by_project ON milestones(project_id, horizon, position);
+    CREATE INDEX tasks_by_milestone ON tasks(milestone_id);
+    ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'work';
+    ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'prompt';
+    CREATE TABLE proposals (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      task_id TEXT NOT NULL REFERENCES tasks(id),
+      run_id TEXT NOT NULL,
+      call_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','applied','dismissed','replaced')),
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      result TEXT,
+      UNIQUE (run_id, call_id)
+    );
+    CREATE INDEX proposals_by_project ON proposals(project_id, state, created_at);
+    CREATE INDEX proposals_by_task ON proposals(task_id, created_at);
+    CREATE VIRTUAL TABLE tasks_fts USING fts5(
+      title, notes, done_when,
+      content = 'tasks', content_rowid = 'rowid', tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER tasks_fts_ins AFTER INSERT ON tasks BEGIN
+      INSERT INTO tasks_fts (rowid, title, notes, done_when) VALUES (new.rowid, new.title, new.notes, new.done_when);
+    END;
+    CREATE TRIGGER tasks_fts_del AFTER DELETE ON tasks BEGIN
+      INSERT INTO tasks_fts (tasks_fts, rowid, title, notes, done_when) VALUES ('delete', old.rowid, old.title, old.notes, old.done_when);
+    END;
+    CREATE TRIGGER tasks_fts_upd AFTER UPDATE OF title, notes, done_when ON tasks BEGIN
+      INSERT INTO tasks_fts (tasks_fts, rowid, title, notes, done_when) VALUES ('delete', old.rowid, old.title, old.notes, old.done_when);
+      INSERT INTO tasks_fts (rowid, title, notes, done_when) VALUES (new.rowid, new.title, new.notes, new.done_when);
+    END;
+    INSERT INTO tasks_fts (tasks_fts) VALUES ('rebuild');
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -274,10 +329,12 @@ pub struct Task {
     pub created_at: i64,
     pub updated_at: i64,
     pub done_at: Option<i64>,
+    /// `work` | `planning` (F4.3: conversación de «Planifica conmigo»).
+    pub kind: String,
 }
 
 const TASK_COLS: &str = "id, project_id, title, notes, done_when, status, position, due_date, today, source, \
-                         milestone_id, created_at, updated_at, done_at";
+                         milestone_id, created_at, updated_at, done_at, kind";
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -295,6 +352,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
         done_at: r.get(13)?,
+        kind: r.get(14)?,
     })
 }
 
@@ -312,6 +370,10 @@ pub struct NewTask {
     pub today: bool,
     /// `manual` (por defecto) | `quick` | `routine` | `plan` | `import`.
     pub source: Option<String>,
+    /// Hito del mismo proyecto (F4).
+    pub milestone_id: Option<String>,
+    /// `work` (por defecto) | `planning`.
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -323,8 +385,10 @@ pub struct TaskPatch {
     /// `AAAA-MM-DD`; `""` = sin fecha.
     pub due_date: Option<String>,
     pub today: Option<bool>,
-    /// Mover a otro proyecto.
+    /// Mover a otro proyecto (pierde su hito, salvo que el cambio traiga uno del proyecto nuevo).
     pub project_id: Option<String>,
+    /// Hito del proyecto (F4); `""` = sin hito.
+    pub milestone_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -344,6 +408,8 @@ pub struct TaskFilter {
     /// Más recientes primero (por `updated_at`) en vez del orden del tablero.
     pub recent: bool,
     pub limit: Option<i64>,
+    /// Solo las que tienen hito (la Ruta pide así las hechas, F4).
+    pub in_milestones: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -926,6 +992,9 @@ impl Db {
         if !f.include_routine {
             sql.push_str(" AND source <> 'routine'");
         }
+        if f.in_milestones {
+            sql.push_str(" AND milestone_id IS NOT NULL");
+        }
         if let Some(day) = &f.today {
             sql.push_str(" AND status NOT IN ('done', 'archived') AND (today = 1 OR (due_date IS NOT NULL AND due_date <= ?))");
             args.push(day.clone().into());
@@ -973,12 +1042,20 @@ impl Db {
         if !["manual", "quick", "routine", "plan", "import"].contains(&source.as_str()) {
             return Err(format!("origen desconocido: {source}"));
         }
+        let kind = input.kind.clone().unwrap_or_else(|| "work".into());
+        if !["work", "planning"].contains(&kind.as_str()) {
+            return Err(format!("tipo de tarea desconocido: {kind}"));
+        }
         let project_id = input.project_id.clone().unwrap_or_else(|| GENERAL.into());
         let conn = self.lock();
         let project = get_project(&conn, &project_id)?.ok_or("el proyecto no existe")?;
         if project.archived_at.is_some() {
             return Err(format!("el proyecto «{}» está archivado", project.name));
         }
+        let milestone_id = match input.milestone_id.as_deref().filter(|m| !m.is_empty()) {
+            Some(m) => Some(crate::roadmap::check_milestone(&conn, m, &project.id)?),
+            None => None,
+        };
         let now = now_ms();
         let t = Task {
             id: new_id("t"),
@@ -991,10 +1068,11 @@ impl Db {
             due_date,
             today: input.today,
             source,
-            milestone_id: None,
+            milestone_id,
             created_at: now,
             updated_at: now,
             done_at: None,
+            kind,
         };
         insert_task(&conn, &t)?;
         Ok(t)
@@ -1032,12 +1110,23 @@ impl Db {
             }
             t.position = next_position(&conn, pid, t.status)?;
             t.project_id = pid.to_string();
+            // Los hitos son de su proyecto.
+            t.milestone_id = None;
+        }
+        if let Some(m) = &patch.milestone_id {
+            t.milestone_id = match m.trim() {
+                "" => None,
+                m => Some(crate::roadmap::check_milestone(&conn, m, &t.project_id)?),
+            };
         }
         t.updated_at = now_ms();
         conn.execute(
             "UPDATE tasks SET title = ?2, notes = ?3, done_when = ?4, due_date = ?5, today = ?6, \
-             project_id = ?7, position = ?8, updated_at = ?9 WHERE id = ?1",
-            params![t.id, t.title, t.notes, t.done_when, t.due_date, t.today as i64, t.project_id, t.position, t.updated_at],
+             project_id = ?7, position = ?8, updated_at = ?9, milestone_id = ?10 WHERE id = ?1",
+            params![
+                t.id, t.title, t.notes, t.done_when, t.due_date, t.today as i64, t.project_id, t.position, t.updated_at,
+                t.milestone_id
+            ],
         )
         .map_err(err)?;
         Ok(t)
@@ -1797,24 +1886,24 @@ fn migrate(conn: &mut Connection) -> R<()> {
     Ok(())
 }
 
-fn get_project(conn: &Connection, id: &str) -> R<Option<Project>> {
+pub(crate) fn get_project(conn: &Connection, id: &str) -> R<Option<Project>> {
     conn.query_row(&format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"), [id], project_row)
         .optional()
         .map_err(err)
 }
 
-fn get_task(conn: &Connection, id: &str) -> R<Option<Task>> {
+pub(crate) fn get_task(conn: &Connection, id: &str) -> R<Option<Task>> {
     conn.query_row(&format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"), [id], task_row)
         .optional()
         .map_err(err)
 }
 
-fn insert_task(conn: &Connection, t: &Task) -> R<()> {
+pub(crate) fn insert_task(conn: &Connection, t: &Task) -> R<()> {
     conn.execute(
-        &format!("INSERT INTO tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
+        &format!("INSERT INTO tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
         params![
             t.id, t.project_id, t.title, t.notes, t.done_when, t.status, t.position, t.due_date,
-            t.today as i64, t.source, t.milestone_id, t.created_at, t.updated_at, t.done_at
+            t.today as i64, t.source, t.milestone_id, t.created_at, t.updated_at, t.done_at, t.kind
         ],
     )
     .map_err(err)?;
@@ -1845,7 +1934,7 @@ fn insert_run(conn: &Connection, r: &Run) -> R<()> {
 }
 
 /// Evento de tarea con las reglas de model.rs, dentro de una transacción ya abierta.
-fn apply_task_event(tx: &Connection, id: &str, ev: TaskEvent, position: Option<f64>) -> R<Task> {
+pub(crate) fn apply_task_event(tx: &Connection, id: &str, ev: TaskEvent, position: Option<f64>) -> R<Task> {
     let t = get_task(tx, id)?.ok_or("la tarea no existe")?;
     let ctx = TaskCtx { active_run: has_active_run(tx, id)? };
     match task_transition(t.status, ev, ctx).map_err(|e| e.to_string())? {
@@ -1855,7 +1944,7 @@ fn apply_task_event(tx: &Connection, id: &str, ev: TaskEvent, position: Option<f
     get_task(tx, id)?.ok_or_else(|| "la tarea no existe".into())
 }
 
-fn has_active_run(conn: &Connection, task_id: &str) -> R<bool> {
+pub(crate) fn has_active_run(conn: &Connection, task_id: &str) -> R<bool> {
     conn.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ({}))", RunState::active_sql_list()),
         [task_id],
@@ -1864,7 +1953,7 @@ fn has_active_run(conn: &Connection, task_id: &str) -> R<bool> {
     .map_err(err)
 }
 
-fn next_position(conn: &Connection, project_id: &str, status: TaskStatus) -> R<f64> {
+pub(crate) fn next_position(conn: &Connection, project_id: &str, status: TaskStatus) -> R<f64> {
     conn.query_row(
         "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE project_id = ?1 AND status = ?2",
         params![project_id, status],
@@ -1943,11 +2032,11 @@ pub fn folder_name(name: &str) -> String {
 }
 
 /// Una línea: sin saltos ni espacios repetidos.
-fn clean_line(s: &str) -> String {
+pub(crate) fn clean_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn check_date(s: Option<&str>) -> R<Option<String>> {
+pub(crate) fn check_date(s: Option<&str>) -> R<Option<String>> {
     let Some(s) = s.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
     let b = s.as_bytes();
     let shape = b.len() == 10
@@ -2036,6 +2125,48 @@ mod tests {
                 params![new_id("r"), task_id, state],
             )
             .unwrap();
+    }
+
+    /// Una base de la Fase 3 (esquema 6) con tareas sube a la 7: hitos, `kind` y la búsqueda con lo que
+    /// ya había (así migra tu `pilas.db` al abrir la Pilas nueva).
+    #[test]
+    fn migracion_7_sobre_una_base_de_la_fase_3() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("v6.db");
+        {
+            let mut conn = Connection::open(&file).unwrap();
+            for (i, sql) in MIGRATIONS[..6].iter().enumerate() {
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+                tx.commit().unwrap();
+            }
+            conn.execute(
+                "INSERT INTO projects (id, name, goal, folder, position, created_at) VALUES ('general', 'General', '', ?1, 0, 0)",
+                [tmp.0.to_string_lossy()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO tasks (id, project_id, title, notes, done_when, status, position, today, source, created_at, updated_at) \
+                 VALUES ('t-vieja', 'general', 'Revisión del guardián', 'política de comandos', '', 'backlog', 1, 0, 'manual', 0, 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&file, Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        let t = db.task_get("t-vieja").unwrap().unwrap();
+        assert_eq!((t.kind.as_str(), t.milestone_id.as_deref()), ("work", None));
+        // Lo que ya estaba se encuentra sin acentos ni mayúsculas; lo nuevo y lo cambiado, también.
+        let hits = |q: &str| -> i64 {
+            db.conn_for_tests().query_row("SELECT COUNT(*) FROM tasks_fts WHERE tasks_fts MATCH ?1", [q], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(hits("revision"), 1);
+        assert_eq!(hits("POLITICA"), 1);
+        let nueva = new_task(&db, None, "Exportar la ruta");
+        assert_eq!(hits("ruta"), 1);
+        db.task_update(&nueva.id, &TaskPatch { title: Some("Exportar el mapa".into()), ..Default::default() }).unwrap();
+        assert_eq!((hits("ruta"), hits("mapa")), (0, 1));
     }
 
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {

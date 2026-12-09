@@ -262,6 +262,7 @@ pub fn import_sessions(db: &Db, sessions_root: &Path) -> R<ImportReport> {
             created_at: created,
             updated_at: modified,
             done_at: Some(modified),
+            kind: "work".into(),
         };
         let run = Run {
             id: new_id("r"),
