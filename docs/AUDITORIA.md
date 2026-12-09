@@ -97,7 +97,7 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - Cada corrida deja una tarea oculta (`source = routine`) y su conversación en disco: una rutina cada hora deja 24 al día. Todavía no hay limpieza (idea: borrar las corridas no promovidas de más de 30 días, con su sesión). La retrospectiva no las revisa (necesita 2 mensajes tuyos y una corrida tiene 1), así que no gastan modelo.
 - Al modelo no se le dice el modo de permisos (con «solo mirar» ni intentaba escribir y no quedaba nada que permitir): a una rutina que le falta un permiso le cuesta una corrida descubrirlo; lo negado queda en el aviso para *Permitir y repetir*.
 - El archivo del resultado va a `Rutinas/` en la carpeta del proyecto: en un repositorio git aparece como archivo nuevo (agrégalo a `.gitignore` si no quieres versionarlo).
-- *Arrancar con Windows* registra la ruta del exe con que se activó (hoy el de desarrollo: su ventana necesita Vite; las rutinas corren igual). Al mover la carpeta o instalar Pilas aparte, desactivarlo y volver a activarlo.
+- *Arrancar con Windows* registra la ruta del exe con que se activó (hoy el de desarrollo, que arranca su Vite al abrir). Al mover la carpeta o instalar Pilas aparte, desactivarlo y volver a activarlo.
 - El atajo Ctrl+Alt+Espacio es AltGr+Espacio en un teclado en español: en otras apps, AltGr+Espacio abre la captura de Pilas. Si otra app ya lo tiene, Windows no deja registrarlo y Ajustes lo dice.
 - Con la PC apagada varios días, «una vez al abrir» corre una sola vez, no una por cada hora perdida. La hora es la local de Windows (croner): cambiar la zona horaria mueve las próximas corridas.
 
@@ -110,7 +110,7 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
-10. (F1 D) La Pilas de uso diario es el build de desarrollo: carga la interfaz de Vite (:1420) y recibe en caliente cada cambio de React, aunque su Rust sea de antes. Si se agregan o cambian comandos de Tauri, falla hasta reiniciarla (Salir y volver a abrir). Empaquetar (punto 9) lo elimina.
+10. (F1 D) La Pilas de uso diario es el build de desarrollo: carga la interfaz de Vite (:1420) y recibe en caliente cada cambio de React, aunque su Rust sea de antes. Si se agregan o cambian comandos de Tauri, falla hasta reiniciarla (Salir y volver a abrir). Empaquetar (punto 9) lo elimina. Desde el 9 dic, si Vite no corre (p. ej. tras reiniciar la PC: la ventana se quedaba en «localhost rechazó la conexión»), Pilas lo arranca oculto antes de mostrar la ventana y lo cierra al salir (Job Object, `devserver.rs`); si ya corría, lo usa sin tocarlo. Si la Pilas que lo arrancó sale mientras otra lo usa, esa otra se queda sin recarga en vivo hasta reabrirla: por eso `lanzar-prueba.mjs` arranca Vite aparte (salvo con `--sin-vite`) y la instancia de prueba nunca es su dueña.
 
 ## ¿Lista la arquitectura para lo que sigue?
 
