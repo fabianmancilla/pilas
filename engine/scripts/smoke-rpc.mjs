@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const engine = join(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(engine, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-const agentDir = join(homedir(), ".pilas", "agent");
+// SMOKE_AGENT_DIR: otra carpeta del agente (p. ej. la de una instancia de prueba, con copia de la
+// memoria), para probar lo que escribe en la memoria sin tocar la real.
+const agentDir = process.env.SMOKE_AGENT_DIR || join(homedir(), ".pilas", "agent");
 const exts = readdirSync(join(engine, "extensions"))
   .filter((f) => /\.(ts|js)$/.test(f))
   .flatMap((f) => ["-e", join(engine, "extensions", f)]);

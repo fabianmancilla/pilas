@@ -68,6 +68,28 @@ pub struct RetroView {
     pub task_title: Option<String>,
 }
 
+/// Proyecto › Historial (F2.4): un episodio por conversación terminada, con su tarea y lo que dejó.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub note_id: String,
+    pub text: String,
+    /// Cuándo se escribió (o se actualizó, si la conversación siguió después).
+    pub at: i64,
+    pub session_file: Option<String>,
+    pub task_id: Option<String>,
+    pub task_title: Option<String>,
+    /// Lo demás que dejó esa retrospectiva (lecciones, notas calificadas, skills propuestos).
+    pub retro: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    pub entries: Vec<HistoryEntry>,
+    pub memory_error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Knowledge {
@@ -204,6 +226,71 @@ pub fn retros(conn: &Connection, sessions: &HashMap<String, (String, String)>, o
         }
     }
     out
+}
+
+/// Los episodios de un proyecto (clave de memoria `key`), los más recientes primero, con su tarea
+/// (`sessions`) y el resultado de su retrospectiva.
+pub fn history(conn: &Connection, key: &str, sessions: &HashMap<String, (String, String)>, limit: usize) -> Result<Vec<HistoryEntry>, String> {
+    let k = norm(key);
+    let mut stmt = conn
+        .prepare("SELECT id, text, source, project, updated_at FROM notes WHERE kind = 'episode' AND scope = 'project' ORDER BY updated_at DESC")
+        .map_err(|e| format!("memoria: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?))
+        })
+        .and_then(|r| r.collect::<rusqlite::Result<Vec<_>>>())
+        .map_err(|e| format!("memoria: {e}"))?;
+    // Resultado de la retrospectiva por sesión (puede no existir: memoria de antes de F1.13).
+    let retro_of = |file: &str| -> Option<Value> {
+        conn.query_row("SELECT result FROM retros WHERE session_file = ?1", [file], |r| r.get::<_, Option<String>>(0))
+            .ok()
+            .flatten()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(|v| v.get("skipped").is_none())
+    };
+    let mut out = vec![];
+    for (id, text, source, project, at) in rows {
+        if project.as_deref().map(norm).as_deref() != Some(k.as_str()) {
+            continue;
+        }
+        let task = source.as_deref().and_then(|s| sessions.get(&norm(s)));
+        out.push(HistoryEntry {
+            retro: source.as_deref().and_then(retro_of),
+            note_id: id,
+            text,
+            at,
+            task_id: task.map(|t| t.0.clone()),
+            task_title: task.map(|t| t.1.clone()),
+            session_file: source,
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// La retrospectiva guardada de una sesión (también las omitidas: `{"skipped": …}`), comparando la
+/// ruta sin distinguir mayúsculas ni el tipo de barra.
+pub fn retro_of_session(conn: &Connection, file: &str) -> Option<RetroView> {
+    conn.query_row(
+        "SELECT session_file, at, model, result FROM retros \
+         WHERE lower(replace(session_file, '/', '\\')) = lower(replace(?1, '/', '\\')) ORDER BY at DESC LIMIT 1",
+        [file],
+        |r| {
+            let result: Option<String> = r.get(3)?;
+            Ok(RetroView {
+                session_file: r.get(0)?,
+                at: r.get(1)?,
+                model: r.get(2)?,
+                result: result.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null),
+                task_id: None,
+                task_title: None,
+            })
+        },
+    )
+    .ok()
 }
 
 fn session_map(db: &Db, project_id: Option<&str>) -> Result<HashMap<String, (String, String)>, String> {
@@ -348,6 +435,35 @@ pub async fn knowledge_project(db: DbState<'_>, project_id: String) -> Result<Kn
         Ok(())
     });
     Ok(k)
+}
+
+/// Tarea › Memoria: la última retrospectiva de la conversación de una ejecución (aunque haya sido
+/// antes de abrir la ventana).
+#[tauri::command]
+pub async fn retro_of_run(db: DbState<'_>, run_id: String) -> Result<Option<RetroView>, String> {
+    let run = db.run_get(&run_id)?.ok_or("la ejecución no existe")?;
+    let Some(file) = run.session_file else { return Ok(None) };
+    let Some(conn) = open_memory(&pi::agent_dir()?)? else { return Ok(None) };
+    Ok(retro_of_session(&conn, &file).map(|v| RetroView { task_id: Some(run.task_id), ..v }))
+}
+
+/// Proyecto › Historial: los episodios de la retrospectiva (qué se pidió, qué se logró, qué quedó).
+#[tauri::command]
+pub async fn project_history(db: DbState<'_>, project_id: String) -> Result<History, String> {
+    let project = db.project_get(&project_id)?.ok_or("el proyecto no existe")?;
+    let agent = pi::agent_dir()?;
+    let key = project_key(Path::new(&project.folder)).to_string_lossy().into_owned();
+    let sessions = session_map(&db, Some(&project_id))?;
+    let mut h = History::default();
+    match open_memory(&agent) {
+        Ok(Some(conn)) => match history(&conn, &key, &sessions, 200) {
+            Ok(entries) => h.entries = entries,
+            Err(e) => h.memory_error = Some(e),
+        },
+        Ok(None) => {}
+        Err(e) => h.memory_error = Some(e),
+    }
+    Ok(h)
 }
 
 /// Ajustes: memoria global, núcleo, skills globales y las últimas retrospectivas de todo.

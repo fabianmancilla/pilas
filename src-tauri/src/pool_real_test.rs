@@ -203,6 +203,8 @@ fn test_pool_env(tmp: &TempDir, agent_dir: PathBuf, max_active: usize, env: &[(&
     ];
     cfg.extra_env.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
     cfg.max_active = max_active;
+    // Sin retrospectivas de Pilas (retro.rs): no tocan la memoria. `retro_al_terminar` la prende.
+    cfg.retro = env.iter().any(|(k, v)| *k == "PILAS_RETRO" && v == "1");
     let pool = Pool::new(db.clone(), cfg, sink);
     (db, events, pool)
 }
@@ -922,6 +924,243 @@ fn claude_code_en_el_diario() {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "- uno\n- dos\n");
         assert!(!new_file.exists());
         lap("y se deshicieron desde Pilas");
+        pool.shutdown();
+    });
+}
+
+/// GET /health del servicio de embeddings (sin dependencias: HTTP a mano sobre TcpStream).
+fn embed_health(url: &str, token: &str) -> Option<Value> {
+    use std::io::{Read, Write};
+    let addr = url.trim_start_matches("http://");
+    let mut s = std::net::TcpStream::connect(addr).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    write!(s, "GET /health HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut text = String::new();
+    s.read_to_string(&mut text).ok()?;
+    let body = text.split_once("\r\n\r\n")?.1;
+    serde_json::from_str(&body[body.find('{')?..=body.rfind('}')?]).ok()
+}
+
+/// Memoria (working set, MB) de cada pid, con PowerShell.
+fn working_set_mb(pids: &[u32]) -> Vec<(u32, u64)> {
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let script = format!("Get-Process -Id {list} -ErrorAction SilentlyContinue | ForEach-Object {{ '' + $_.Id + '=' + [math]::Round($_.WorkingSet64/1MB) }}");
+    let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &script]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().split_once('=').and_then(|(p, m)| Some((p.parse().ok()?, m.parse().ok()?))))
+        .collect()
+}
+
+fn alive(pid: u32) -> bool {
+    !working_set_mb(&[pid]).is_empty()
+}
+
+/// F2.3: un solo modelo de embeddings para todos los procesos. Tres tareas: la primera guarda una nota
+/// (embedding de documento), las otras dos buscan en la memoria al empezar (embedding de consulta);
+/// todo lo atiende el servicio y ningún proceso de Pi carga el modelo. Si el servicio se cae, vuelve
+/// solo en el mismo puerto; al apagar el pool, se va. Modelo falso: sin costo.
+/// `cargo test --lib -- --ignored embeddings_compartidos --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso y carga el modelo de embeddings"]
+fn embeddings_compartidos() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-embed-{}", new_id("d"))));
+        let script: Script = Arc::new(|body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let user = msgs.iter().filter(|m| m["role"] == "user").map(text_of).collect::<Vec<_>>().join("\n");
+            let tools = msgs.iter().filter(|m| m["role"] == "tool").count();
+            if user.contains("GUARDA") && tools == 0 {
+                return Reply::Tool(
+                    "memory_save".into(),
+                    json!({"text": "El servicio de embeddings de Pilas es uno solo para todas las tareas.", "kind": "fact", "scope": "global"}),
+                );
+            }
+            Reply::Text("ok".into())
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool_env(&tmp, agent, 4, &[("PILAS_PERMISSIONS", "auto".to_string())]);
+        let start = |title: &str, msg: &str| {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), ..Default::default() }, msg, false).unwrap()
+        };
+        let a = start("Guarda una nota", "GUARDA una nota sobre los embeddings");
+        wait_run(&db, &a.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        let (b, c) = (start("Tarea B", "¿Cómo se comparten los embeddings? (B)"), start("Tarea C", "¿Cómo se comparten los embeddings? (C)"));
+        for r in [&a, &b, &c] {
+            let done = wait_run(&db, &r.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+            assert_eq!(done.state, RunState::Review, "{done:?}");
+        }
+        let service = pool.embed_pid().expect("el servicio de embeddings está corriendo");
+        let (url, token) = pool.embed_access();
+        let health = embed_health(&url, &token).expect("el servicio responde");
+        lap(&format!("3 tareas listas; servicio pid {service}: {health}"));
+        assert_eq!(health["status"], "ready");
+        assert!(health["served"].as_u64().unwrap_or(0) >= 3, "guardar (1) + buscar en B y C (2): {health}");
+        assert!(embed_health(&url, "otro-token").is_some_and(|v| v["status"].is_null() && v["error"].is_string()), "sin el token no atiende");
+
+        // Ningún proceso de Pi cargó el modelo: pesan lo de Pi sin embeddings (~350 MB, no ~700).
+        let pi_pids: Vec<u32> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunProcess { pid, alive: true, .. } => Some(*pid),
+                _ => None,
+            })
+            .collect();
+        let mem = working_set_mb(&pi_pids);
+        let svc = working_set_mb(&[service]);
+        lap(&format!("memoria: procesos de Pi {mem:?} MB · servicio {svc:?} MB"));
+        assert_eq!(mem.len(), 3, "{mem:?}");
+        assert!(mem.iter().all(|(_, mb)| *mb < 520), "un proceso de Pi cargó el modelo: {mem:?}");
+
+        // Se cae: vuelve solo en el mismo puerto.
+        std::process::Command::new("taskkill").args(["/F", "/PID", &service.to_string()]).output().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let again = loop {
+            if let Some(h) = embed_health(&url, &token) {
+                if h["pid"].as_u64() != Some(service as u64) {
+                    break h;
+                }
+            }
+            assert!(Instant::now() < deadline, "el servicio no volvió");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        lap(&format!("se cayó y volvió en el mismo puerto: {again}"));
+        let restarted = pool.embed_pid().unwrap();
+        assert_ne!(restarted, service);
+
+        pool.shutdown();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!alive(restarted), "al apagar el pool el servicio se va");
+        lap("al apagar el pool, el servicio se fue");
+    });
+}
+
+/// F2.4: al aceptar una tarea, Pilas hace la retrospectiva de su conversación (una a la vez, con el
+/// ayudante y el modelo falso) y el episodio aparece en Proyecto › Historial con su tarea. La puesta al
+/// día no la repite. Memoria en una carpeta temporal.
+/// `cargo test --lib -- --ignored retro_al_terminar --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso y el servicio de embeddings"]
+fn retro_al_terminar() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-retro-{}", new_id("d"))));
+        let retros = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = retros.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            if msgs.iter().any(|m| m["role"] == "system" && text_of(m).contains("módulo de retrospectiva")) {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let prompt = msgs.iter().filter(|m| m["role"] == "user").map(text_of).collect::<String>();
+                assert!(prompt.contains("README de prueba"), "la retrospectiva recibe la conversación: {prompt}");
+                return Reply::Text(
+                    json!({
+                        "episode": "Se pidió revisar el README de prueba y proponer un título; se propuso «Pilas» y quedó aceptado.",
+                        "lessons": [{"text": "En el repo de prueba el README se llama README.md y está en la raíz.", "scope": "project", "replaces": null, "evidence": "turno 1"}],
+                        "feedback": [],
+                        "skill_candidates": []
+                    })
+                    .to_string(),
+                );
+            }
+            Reply::Text("Listo, revisé el README de prueba.".into())
+        });
+        let fake = fake_server_with(Duration::from_millis(20), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool_env(
+            &tmp,
+            agent.clone(),
+            2,
+            &[("PILAS_RETRO", "1".to_string()), ("PILAS_RETRO_MIN_TURNS", "2".to_string()), ("PILAS_PERMISSIONS", "auto".to_string())],
+        );
+        let folder = tmp.0.join("repo");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let project = db.project_create("Repo", "", Some(&folder.to_string_lossy())).unwrap();
+        let task = db.task_create(&NewTask { title: "Revisar el README".into(), project_id: Some(project.id.clone()), ..Default::default() }).unwrap();
+        let run = pool.start(NewRun { task_id: task.id.clone(), model: Some("falso-remoto/m1".into()), ..Default::default() }, "Revisa el README de prueba", false).unwrap();
+        let in_review = |r: &Run| matches!(r.state, RunState::Review | RunState::Failed);
+        assert_eq!(wait_run(&db, &run.id, "revisión 1", in_review, 90).await.state, RunState::Review);
+        pool.prompt(&run.id, "Ahora propón un título para el README de prueba", PromptMode::Prompt).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(wait_run(&db, &run.id, "revisión 2", in_review, 90).await.state, RunState::Review);
+        lap("dos turnos; acepto la tarea");
+        pool.close(&run.id, true).unwrap();
+
+        // Retrospectiva: en cola → corriendo → hecha.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let done = loop {
+            let found = events.lock().unwrap().iter().find_map(|e| match e {
+                AppEvent::RetroChanged { run_id, state, result, error, .. } if run_id == &run.id && (state == "done" || state == "error") => {
+                    Some((state.clone(), result.clone(), error.clone()))
+                }
+                _ => None,
+            });
+            if let Some(f) = found {
+                break f;
+            }
+            assert!(Instant::now() < deadline, "la retrospectiva no terminó");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        lap(&format!("retrospectiva: {done:?}"));
+        assert_eq!(done.0, "done", "{done:?}");
+        let result = done.1.unwrap();
+        assert_eq!(result["status"], "hecha", "{result}");
+        assert_eq!(result["lessons"].as_array().map(Vec::len), Some(1), "{result}");
+        let states: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RetroChanged { run_id, state, task_id, project_id, .. } if run_id == &run.id => {
+                    assert_eq!(task_id.as_deref(), Some(task.id.as_str()));
+                    assert_eq!(project_id.as_deref(), Some(project.id.as_str()));
+                    Some(state.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, vec!["queued", "running", "done"]);
+
+        // Proyecto › Historial: el episodio con su tarea y la lección de esa retrospectiva.
+        let conn = crate::knowledge::open_memory(&agent).unwrap().expect("la memoria existe");
+        let sessions: std::collections::HashMap<String, (String, String)> = db
+            .session_tasks(Some(&project.id))
+            .unwrap()
+            .into_iter()
+            .map(|(f, id, title)| (f.replace('/', "\\").trim_end_matches('\\').to_lowercase(), (id, title)))
+            .collect();
+        let h = crate::knowledge::history(&conn, &folder.to_string_lossy(), &sessions, 10).unwrap();
+        lap(&format!("historial: {:?}", h.iter().map(|e| (&e.task_title, &e.text)).collect::<Vec<_>>()));
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].task_title.as_deref(), Some("Revisar el README"));
+        assert!(h[0].text.contains("se propuso «Pilas»"));
+        assert_eq!(h[0].retro.as_ref().and_then(|r| r["lessons"].as_array()).map(Vec::len), Some(1));
+
+        // La puesta al día no la repite (ya está al día) y no vuelve a llamar al modelo.
+        assert_eq!(pool.retro_catch_up(), 1);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let n = events.lock().unwrap().iter().filter(|e| matches!(e, AppEvent::RetroChanged { run_id, state, .. } if run_id == &run.id && state == "done")).count();
+            if n == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "la puesta al día no terminó");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let last = events.lock().unwrap().iter().rev().find_map(|e| match e {
+            AppEvent::RetroChanged { result: Some(r), .. } => Some(r.clone()),
+            _ => None,
+        });
+        assert_eq!(last.as_ref().map(|r| r["status"].clone()), Some(json!("al día")), "{last:?}");
+        assert_eq!(retros.load(std::sync::atomic::Ordering::SeqCst), 1, "una sola llamada de retrospectiva al modelo");
+        lap("la puesta al día la encontró al día");
         pool.shutdown();
     });
 }

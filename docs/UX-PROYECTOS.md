@@ -47,7 +47,7 @@ Regla de oro: **el estado de la tarea lo decides tú; el estado de la ejecución
 ## 4. Navegación recomendada: 3 niveles + paleta
 
 - **Nivel 0 — Inicio**: *Necesita tu atención* (preguntas, permisos, revisiones, resultados de rutinas) · *En curso* (todas las ejecuciones, de todos los proyectos) · *Hoy* (tareas y rutinas de hoy) · resumen "mientras no estabas".
-- **Nivel 1 — Proyecto**: encabezado con objetivo y avance del bloque *Ahora*; pestañas **Tareas** (lista agrupada por estado, o tablero) · **Ruta** (Ahora/Siguiente/Después + hitos) · **Rutinas** · **Notas y skills** (memoria del proyecto) · **Historial** (episodios de la retrospectiva).
+- **Nivel 1 — Proyecto**: encabezado con objetivo y avance del bloque *Ahora*; pestañas **Tareas** (lista agrupada por estado, o tablero) · **Ruta** (Ahora/Siguiente/Después + hitos) · **Rutinas** · **Notas y skills** (memoria del proyecto) · **Historial** (episodios de la retrospectiva; ✅ F2.4: por día, con su tarea y lo que aprendió).
 - **Nivel 2 — Tarea**: la pantalla de chat actual + encabezado (estado, "hecho cuando", intento y modelo) + panel derecho **Plan · Resultados · Trabajos**.
 - **Siempre**: `Ctrl+K` captura rápida / ir a… · barra lateral con puntos vivos (● trabajando, número = te necesita).
 

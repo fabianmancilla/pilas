@@ -191,9 +191,55 @@ export type AppEvent =
   | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
-  | { kind: "quitRequested"; active: number };
+  | { kind: "quitRequested"; active: number }
+  /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */
+  | {
+      kind: "retroChanged";
+      runId: string;
+      taskId: string | null;
+      projectId: string | null;
+      sessionFile: string;
+      state: "queued" | "running" | "done" | "error";
+      result: RetroJobResult | null;
+      error: string | null;
+    };
+
+/** Lo que devuelve el ayudante de la retrospectiva (engine/helpers/retro.ts). */
+export type RetroJobResult = {
+  /** hecha · omitida (subagente o pocos turnos) · al día (sin cambios desde la última) · ocupada */
+  status: "hecha" | "omitida" | "al día" | "ocupada";
+  reason?: string;
+  episode?: string | null;
+  lessons?: Array<{ status: string; text: string }>;
+  feedback?: number;
+  skills?: Array<{ action?: string; name: string }>;
+  userTurns?: number;
+  model?: string;
+  ms?: number;
+};
+
+export type RetroJobView = { runId: string; sessionFile: string; state: "queued" | "running" };
+
+/** Proyecto › Historial: un episodio por conversación terminada. */
+export type HistoryEntry = {
+  noteId: string;
+  text: string;
+  at: number;
+  sessionFile: string | null;
+  taskId: string | null;
+  taskTitle: string | null;
+  retro: RetroResult | null;
+};
+export type History = { entries: HistoryEntry[]; memoryError: string | null };
 
 export type PromptMode = "prompt" | "steer" | "follow_up";
+
+/** Retrospectiva de una ejecución ahora (la hace Pilas, una a la vez). */
+export const retroNow = (runId: string) => invoke<void>("retro_now", { runId });
+export const retroJobs = () => invoke<RetroJobView[]>("retro_jobs");
+export const projectHistory = (projectId: string) => invoke<History>("project_history", { projectId });
+/** La última retrospectiva guardada de la conversación de una ejecución (`result.skipped` si se omitió). */
+export const retroOfRun = (runId: string) => invoke<RetroView | null>("retro_of_run", { runId });
 export type RunAndTask = { run: Run; task: Task; reverted?: RevertReport };
 export type QuickStart = {
   message: string;
@@ -396,8 +442,10 @@ export type SkillInfo = {
   file: string;
 };
 export type SkillCandidate = { action?: "create" | "patch"; name: string; why: string; description?: string; body?: string; scope?: "global" | "project" };
-/** Lo que guarda retro.ts por sesión. */
+/** Lo que guarda la retrospectiva por sesión (engine/lib/retro-core.ts). */
 export type RetroResult = {
+  /** Omitida (subagente o pocos turnos): no trae lo demás. */
+  skipped?: string;
   episode?: { id: string; text: string };
   lessons?: Array<{ status: string; id?: string; text: string }>;
   feedback?: Array<{ id: string; verdict: string; result: string }>;

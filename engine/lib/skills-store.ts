@@ -11,6 +11,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, isAbsolute } from "node:path";
+import { readJsonFile, updateJsonFile } from "./json-file.ts";
 
 export type Scope = "global" | "project";
 export type SkillInfo = {
@@ -102,9 +103,10 @@ export class SkillStore {
   }
 
   private usageFile = () => join(this.globalDir, ".usage.json");
+  /** Lo escriben varios procesos a la vez (una tarea por proceso): ver lib/json-file.ts. */
   private readUsage(): Usage {
     try {
-      return JSON.parse(readFileSync(this.usageFile(), "utf8"));
+      return readJsonFile<Usage>(this.usageFile(), {});
     } catch {
       return {};
     }
@@ -229,12 +231,18 @@ export class SkillStore {
   }
 
   markUsed(name: string) {
-    const usage = this.readUsage();
-    const u = (usage[name] ??= { uses: 0, lastUsed: 0 });
-    u.uses++;
-    u.lastUsed = Date.now();
-    mkdirSync(this.globalDir, { recursive: true });
-    writeFileSync(this.usageFile(), JSON.stringify(usage, null, 1), "utf8");
+    // De a uno entre procesos y atómico (F2.10): antes dos tareas a la vez podían perder usos, y un
+    // lector que veía el archivo a medias lo tomaba por vacío y al escribir borraba todo lo demás.
+    try {
+      updateJsonFile<Usage>(this.usageFile(), {}, (usage) => {
+        const u = (usage[name] ??= { uses: 0, lastUsed: 0 });
+        u.uses++;
+        u.lastUsed = Date.now();
+      });
+    } catch (err) {
+      // Solo es un contador: nunca debe hacer fallar la herramienta que leyó el skill.
+      console.error(`[pilas] no pude anotar el uso del skill ${name}: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   /** Si `file` es el SKILL.md de un skill conocido, devuelve su nombre. */

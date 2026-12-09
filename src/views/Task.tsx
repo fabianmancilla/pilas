@@ -577,8 +577,9 @@ export function TaskView({ id }: { id: string }) {
               mem={view?.memory ?? null}
               retro={view?.retro ?? null}
               projectId={task.projectId}
+              runId={shown?.id ?? null}
               sessionFile={shown?.sessionFile ?? null}
-              canRetro={isLast && !!last && last.state !== "closed" && !!last.sessionFile}
+              canRetro={!!shown?.sessionFile}
               onError={toastError}
             />
           </ErrorBoundary>

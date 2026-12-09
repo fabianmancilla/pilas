@@ -2,6 +2,7 @@ mod admission;
 mod broker;
 mod changes;
 mod db;
+mod embed;
 mod helpers;
 mod ids;
 mod knowledge;
@@ -11,6 +12,7 @@ mod pool;
 #[cfg(test)]
 mod pool_real_test;
 mod proc;
+mod retro;
 mod review;
 mod runs;
 mod sessions;
@@ -150,6 +152,8 @@ pub fn run() {
             work::turns_set_caps,
             work::pool_set_max_active,
             work::run_changes,
+            work::retro_now,
+            work::retro_jobs,
             work::run_file_review,
             work::run_revert,
             work::run_keep_attempt,
@@ -157,6 +161,8 @@ pub fn run() {
             work::permissions_set_global,
             pi::models_set_default,
             knowledge::knowledge_project,
+            knowledge::project_history,
+            knowledge::retro_of_run,
             knowledge::knowledge_global,
             knowledge::memory_forget,
             knowledge::skill_delete,

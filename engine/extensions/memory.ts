@@ -79,7 +79,16 @@ export default function (pi: ExtensionAPI) {
     if (!ui) return;
     const snapshot = {
       v: 1,
-      engine: embedder.status === "ready" ? "embeddings" : embedder.status === "error" ? "palabras (modelo con error)" : embedder.status === "loading" ? "cargando modelo…" : "en espera",
+      engine:
+        embedder.status === "ready"
+          ? embedder.mode === "compartido"
+            ? "embeddings (compartido)"
+            : "embeddings"
+          : embedder.status === "error"
+            ? "palabras (modelo con error)"
+            : embedder.status === "loading"
+              ? "cargando modelo…"
+              : "en espera",
       error: embedder.error,
       counts: store.count(),
       budget: BUDGET,

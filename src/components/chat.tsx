@@ -8,7 +8,51 @@ import { Markdown } from "./Markdown";
 import { navigate } from "../nav";
 import { runRetro, steerSubagent, stopSubagent, type MemorySnapshot, type RetroSnapshot, type SubagentView } from "../pi/bridge";
 import type { Dialog, Item, PermissionsSnapshot } from "../pi/store";
-import type { RunState } from "../work/api";
+import { retroNow, retroOfRun, type RetroJobResult, type RetroView, type RunState } from "../work/api";
+import { useWork } from "../work/store";
+import { fmtAgo } from "./ui";
+
+/** Una línea con la última retrospectiva guardada de una conversación (memory.db). */
+export function storedRetroSummary(v: RetroView): string {
+  const res = v.result ?? {};
+  if (res.skipped) return res.skipped === "pocos turnos" ? "Muy corta para repasarla." : `No se repasa (${res.skipped}).`;
+  if (res.error) return `La última retrospectiva falló: ${res.error}`;
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const lessons = res.lessons ?? [];
+  const fresh = lessons.filter((l) => l.status === "saved" || l.status === "updated").length;
+  const parts = [
+    res.episode ? "resumen en el Historial" : null,
+    fresh ? n(fresh, "lección nueva", "lecciones nuevas") : lessons.length ? "confirmó lo que ya sabía" : "sin lecciones nuevas",
+    res.skills?.length ? `propuso ${n(res.skills.length, "skill", "skills")}` : null,
+  ];
+  return `Repasada ${agoPhrase(v.at)}: ${parts.filter(Boolean).join(", ")}.`;
+}
+
+/** «hace un momento», «hace 5 min», «ayer», «el 8 dic». */
+function agoPhrase(ms: number): string {
+  const a = fmtAgo(ms);
+  return a === "ahora" ? "hace un momento" : /^\d/.test(a) ? `hace ${a}` : a === "ayer" ? "ayer" : `el ${a}`;
+}
+
+/** Una línea con lo que hizo la última retrospectiva de Pilas (retro.rs). */
+export function retroSummary(result: RetroJobResult | null, error: string | null): string {
+  if (error) return `La retrospectiva falló: ${error}`;
+  if (!result) return "";
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  switch (result.status) {
+    case "hecha": {
+      const learned = result.lessons?.length ? n(result.lessons.length, "lección nueva", "lecciones nuevas") : "sin lecciones nuevas";
+      const parts = [result.episode ? "resumen en el Historial" : null, learned, result.skills?.length ? `propuso ${n(result.skills.length, "skill", "skills")}` : null];
+      return `Repasada: ${parts.filter(Boolean).join(", ")}.`;
+    }
+    case "al día":
+      return "Ya estaba repasada (sin cambios desde entonces).";
+    case "omitida":
+      return result.reason === "pocos turnos" ? "Muy corta para repasarla." : `No se repasa: ${result.reason ?? "omitida"}.`;
+    case "ocupada":
+      return "Otro proceso la está repasando.";
+  }
+}
 
 export type PermMode = "seguro" | "estricto" | "auto";
 export const ACTIVE: RunState[] = ["queued", "starting", "working", "waiting", "needs_you"];
@@ -251,6 +295,7 @@ export function RecallBlock({
   mem,
   retro,
   projectId,
+  runId,
   sessionFile,
   canRetro,
   onError,
@@ -258,11 +303,30 @@ export function RecallBlock({
   mem: MemorySnapshot | null;
   retro: RetroSnapshot | null;
   projectId: string;
+  /** Ejecución de esta conversación: su retrospectiva la hace Pilas (retro.rs). */
+  runId: string | null;
   /** Sesión de esta conversación: la retrospectiva que publica el proceso puede ser de otra. */
   sessionFile: string | null;
   canRetro: boolean;
   onError: (msg: string) => void;
 }) {
+  const job = useWork((s) => (runId ? s.retro.jobs[runId] : undefined));
+  const done = useWork((s) => (runId ? s.retro.last[runId] : undefined));
+  const rev = useWork((s) => s.retro.rev);
+  // La retrospectiva guardada de esta conversación (también de antes de abrir la ventana); se vuelve
+  // a pedir cada vez que termina una.
+  const [stored, setStored] = useState<RetroView | null>(null);
+  useEffect(() => {
+    if (!runId) return setStored(null);
+    let alive = true;
+    retroOfRun(runId).then(
+      (v) => alive && setStored(v),
+      () => alive && setStored(null), // Pilas de antes: sin el comando
+    );
+    return () => {
+      alive = false;
+    };
+  }, [runId, rev]);
   const [open, setOpen] = useState(false);
   const recall = mem?.lastRecall;
   const notes = recall?.notes ?? [];
@@ -302,23 +366,43 @@ export function RecallBlock({
       ) : (
         <p className="muted small">{mem ? "El último turno no necesitó memoria." : "Aquí verás qué recordó Pilas en cada turno."}</p>
       )}
-      {canRetro && (
-        <div className="retro-head">
-          <span className="muted small">
-            {retro?.running
-              ? "revisando la conversación…"
-              : last
-                ? `retrospectiva: ${plural((last.lessons ?? []).length, "lección", "lecciones")}, ${plural((last.skills ?? []).length, "skill propuesto", "skills propuestos")}`
-                : ""}
-          </span>
+      {canRetro && runId && (
+        <div className="retro-status">
+          {(job || done?.error || stored || done || last) && (
+            <span className="muted small">
+              {job
+                ? job.state === "running"
+                  ? "Repasando la conversación…"
+                  : "En cola para repasarla…"
+                : done?.error
+                  ? retroSummary(null, done.error)
+                  : stored
+                    ? storedRetroSummary(stored)
+                    : done
+                      ? retroSummary(done.result, null)
+                      : `Retrospectiva: ${plural((last!.lessons ?? []).length, "lección", "lecciones")}, ${plural((last!.skills ?? []).length, "skill propuesto", "skills propuestos")}.`}
+            </span>
+          )}
+          <div className="retro-actions">
+          {!job && stored?.result?.episode && (
+            <button className="link" title="El resumen quedó en el Historial del proyecto" onClick={() => navigate({ kind: "project", id: projectId, tab: "history" })}>
+              ver en Historial
+            </button>
+          )}
           <button
             className="link"
-            disabled={!!retro?.running}
-            title="Revisa esta conversación: guarda un resumen, aprende lecciones y propone skills (el resultado queda en Notas y skills)"
-            onClick={() => void runRetro().catch((e) => onError(String(e)))}
+            disabled={!!job}
+            title="Pilas repasa esta conversación: guarda un resumen en el Historial, aprende lecciones y propone skills (también lo hace sola al terminar)"
+            onClick={() =>
+              void retroNow(runId)
+                // Pilas de antes (sin retro.rs, hasta reiniciarla): la retrospectiva dentro del proceso de Pi.
+                .catch((e) => (/not found/i.test(String(e)) ? runRetro() : Promise.reject(e)))
+                .catch((e) => onError(String(e)))
+            }
           >
             retrospectiva
           </button>
+          </div>
         </div>
       )}
     </div>

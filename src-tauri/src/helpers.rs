@@ -10,6 +10,11 @@ use tokio::{io::AsyncWriteExt, process::Command};
 use crate::runs::clip;
 
 pub async fn run(engine: &Path, agent_dir: &Path, name: &str, input: &Value, timeout: Duration) -> Result<Value, String> {
+    run_env(engine, agent_dir, name, input, timeout, &[]).await
+}
+
+/// Como `run`, con variables de entorno de más (p. ej. el servicio de embeddings compartido).
+pub async fn run_env(engine: &Path, agent_dir: &Path, name: &str, input: &Value, timeout: Duration, env: &[(String, String)]) -> Result<Value, String> {
     let script = engine.join("helpers").join(format!("{name}.ts"));
     if !script.is_file() {
         return Err(format!("falta el ayudante {}", script.display()));
@@ -20,6 +25,7 @@ pub async fn run(engine: &Path, agent_dir: &Path, name: &str, input: &Value, tim
         .current_dir(engine)
         .env("PI_CODING_AGENT_DIR", agent_dir)
         .env("PI_SKIP_VERSION_CHECK", "1")
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

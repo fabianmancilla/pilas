@@ -491,6 +491,18 @@ pub async fn settings_set(db: DbState<'_>, key: String, value: String) -> Result
     db.setting_set(&key, &value)
 }
 
+/// Retrospectiva de una ejecución ahora (Tarea › Memoria › *retrospectiva*): la hace Pilas, una a la vez.
+#[tauri::command]
+pub async fn retro_now(pool: PoolState<'_>, run_id: String) -> Result<(), String> {
+    pool.retro_now(&run_id)
+}
+
+/// Retrospectivas en curso y en cola (Proyecto › Historial, Tarea).
+#[tauri::command]
+pub async fn retro_jobs(pool: PoolState<'_>) -> Result<Vec<crate::retro::RetroJobView>, String> {
+    Ok(pool.retro_jobs())
+}
+
 /// Archivos que cambió una ejecución, quién más los tocó y si sus cambios siguen ahí (changes.rs).
 #[tauri::command]
 pub async fn run_changes(db: DbState<'_>, pool: PoolState<'_>, run_id: String) -> Result<Vec<changes::FileChanges>, String> {
