@@ -522,6 +522,56 @@ pub struct ApplyReport {
     pub archived: Vec<String>,
     /// Lo que no se pudo (un id que ya no existe, una tarea trabajando…).
     pub skipped: Vec<String>,
+    /// Lo que no aceptaste (lo no marcado; al descartarla, todo), en líneas para la próxima revisión
+    /// semanal: así no lo vuelve a proponer.
+    pub declined: Vec<String>,
+}
+
+fn horizon_es(h: &str) -> &'static str {
+    match h {
+        "now" => "Ahora",
+        "later" => "Después",
+        _ => "Siguiente",
+    }
+}
+
+/// Lo no marcado de una propuesta (con `Some(&[])`, todo), como lo leerá el modelo: título e id.
+fn declined_lines(p: &Proposal, keys: Option<&[String]>) -> Vec<String> {
+    let task_line = |t: &ProposedTask, milestone: Option<&str>| match (t.id.as_deref(), milestone) {
+        (Some(id), _) if t.next => format!("subir «{}» [{id}] a Siguiente", t.title),
+        (Some(id), Some(m)) => format!("«{}» [{id}] al hito «{m}»", t.title),
+        (Some(id), None) => format!("«{}» [{id}]", t.title),
+        (None, Some(m)) => format!("tarea nueva «{}» en «{m}»", t.title),
+        (None, None) => format!("tarea nueva «{}»", t.title),
+    };
+    let mut out = Vec::new();
+    for (i, m) in p.body.milestones.iter().enumerate() {
+        if !picked(keys, &format!("m{i}")) {
+            out.push(match m.id.as_deref() {
+                Some(id) => format!("hito «{}» [{id}] a {}", m.title, horizon_es(&m.horizon)),
+                None => format!("hito nuevo «{}» en {}", m.title, horizon_es(&m.horizon)),
+            });
+        }
+        for (j, t) in m.tasks.iter().enumerate() {
+            if !picked(keys, &format!("m{i}.t{j}")) {
+                out.push(task_line(t, Some(&m.title)));
+            }
+        }
+    }
+    for (j, t) in p.body.tasks.iter().enumerate() {
+        if !picked(keys, &format!("t{j}")) {
+            out.push(task_line(t, None));
+        }
+    }
+    for (k, a) in p.body.archive.iter().enumerate() {
+        if !picked(keys, &format!("a{k}")) {
+            match p.refs.tasks.get(&a.id) {
+                Some(t) => out.push(format!("archivar «{}» [{}]", t.title, a.id)),
+                None => out.push(format!("archivar [{}]", a.id)),
+            }
+        }
+    }
+    out
 }
 
 const PROPOSAL_COLS: &str = "id, project_id, task_id, run_id, body, state, created_at, resolved_at, result";
@@ -699,8 +749,16 @@ impl Db {
 
     pub fn proposal_dismiss(&self, id: &str) -> R<Proposal> {
         let conn = self.lock();
+        let open = get_proposal(&conn, id)?.filter(|p| p.state == "open");
+        let result = open
+            .map(|p| serde_json::to_string(&ApplyReport { declined: declined_lines(&p, Some(&[])), ..Default::default() }))
+            .transpose()
+            .map_err(err)?;
         let n = conn
-            .execute("UPDATE proposals SET state = 'dismissed', resolved_at = ?2 WHERE id = ?1 AND state = 'open'", params![id, now_ms()])
+            .execute(
+                "UPDATE proposals SET state = 'dismissed', resolved_at = ?2, result = ?3 WHERE id = ?1 AND state = 'open'",
+                params![id, now_ms(), result],
+            )
             .map_err(err)?;
         let p = get_proposal(&conn, id)?.ok_or("la propuesta no existe")?;
         if n == 0 && p.state != "dismissed" {
@@ -793,6 +851,7 @@ impl Db {
                 None => report.skipped.push(format!("no encontré la tarea {}", a.id)),
             }
         }
+        report.declined = declined_lines(&p, keys);
         let result = serde_json::to_string(&report).map_err(err)?;
         tx.execute("UPDATE proposals SET state = 'applied', resolved_at = ?2, result = ?3 WHERE id = ?1", params![id, now_ms(), result])
             .map_err(err)?;
@@ -913,7 +972,34 @@ struct Week {
     closed: Vec<String>,
     episodes: Vec<String>,
     stale: Vec<String>,
+    /// Lo que no aceptaste en revisiones de las últimas 5 semanas (sin repetir).
+    declined: Vec<String>,
     has_route: bool,
+}
+
+/// Cuánto se recuerda lo que no aceptaste de una revisión semanal.
+const DECLINED_MS: i64 = 35 * DAY_MS;
+
+/// Lo que no aceptaste de las revisiones semanales resueltas desde `since` (las de planeación no
+/// cuentan: ahí lo no marcado suele ser «después», no «no»).
+fn declined_since(db: &Db, project_id: &str, since: i64) -> R<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for p in db.proposals_list(Some(project_id), None, false)? {
+        if !matches!(p.state.as_str(), "applied" | "dismissed") || p.resolved_at.is_none_or(|at| at < since) {
+            continue;
+        }
+        if !db.task_get(&p.task_id)?.is_some_and(|t| t.kind == "review") {
+            continue;
+        }
+        let lines = p.result.as_ref().and_then(|r| r.get("declined")).and_then(Value::as_array).cloned().unwrap_or_default();
+        for l in lines.iter().filter_map(Value::as_str) {
+            if !out.iter().any(|x| x == l) {
+                out.push(l.to_string());
+            }
+        }
+    }
+    out.truncate(12);
+    Ok(out)
 }
 
 impl Week {
@@ -966,7 +1052,8 @@ fn week_of(db: &Db, memory: Option<&Connection>, project: Project, since: i64, n
         }
         None => vec![],
     };
-    Ok(Week { has_route: milestones.iter().any(|m| m.done_at.is_none()), project, closed, episodes, stale })
+    let declined = declined_since(db, &project.id, now - DECLINED_MS)?;
+    Ok(Week { has_route: milestones.iter().any(|m| m.done_at.is_none()), project, closed, episodes, stale, declined })
 }
 
 fn push_list(out: &mut String, title: &str, items: &[String]) {
@@ -1015,6 +1102,7 @@ pub fn review_message(db: &Db, agent: Option<&Path>, r: &crate::db::Routine, why
                 out.push_str("Sin movimiento esta semana.\n");
             }
             push_list(&mut out, "Pendientes sin moverse en 2 semanas o más", &w.stale);
+            push_list(&mut out, "No lo aceptaste en revisiones anteriores (no lo vuelvas a proponer, salvo que algo haya cambiado)", &w.declined);
             out.push_str(&format!("Ruta de hoy:\n{}\n", route_digest(db, &w.project.id)?));
         }
         if left_out > 0 {
@@ -1317,6 +1405,31 @@ mod tests {
         }
         drop(mem);
 
+        // Revisiones anteriores: de Oaxaca aplicaste solo el hito (la tarea nueva y archivar «Idea
+        // vieja» no); la de Mudanza la descartaste. Lo no marcado en una planeación no cuenta.
+        let revision = db
+            .task_create(&NewTask { title: "Revisión semanal · vie 4 dic".into(), source: Some("routine".into()), kind: Some("review".into()), ..Default::default() })
+            .unwrap();
+        let rr = run_of(&db, &revision);
+        let p1 = db
+            .proposal_add(
+                &rr,
+                "c1",
+                &json!({"summary": "Oaxaca", "project": oax.id, "milestones": [{"id": reservas.id, "title": "Reservas", "horizon": "now"}],
+                        "tasks": [{"title": "Comprar maletas"}], "archive": [{"id": vieja.id}]}),
+            )
+            .unwrap()
+            .unwrap();
+        let (_, rep) = db.proposal_apply(&p1.id, Some(&["m0".to_string()])).unwrap();
+        assert_eq!(rep.declined, vec!["tarea nueva «Comprar maletas»".to_string(), format!("archivar «Idea vieja» [{}]", vieja.id)]);
+        let p2 = db.proposal_add(&rr, "c2", &json!({"summary": "Mudanza", "project": mudanza.id, "tasks": [{"title": "Cotizar seguro"}]})).unwrap().unwrap();
+        let dismissed = db.proposal_dismiss(&p2.id).unwrap();
+        assert_eq!(dismissed.result.as_ref().and_then(|r| r.get("declined")).cloned(), Some(json!(["tarea nueva «Cotizar seguro»"])));
+        let plan = db.task_create(&NewTask { project_id: Some(oax.id.clone()), title: "Planear la ruta".into(), kind: Some("planning".into()), ..Default::default() }).unwrap();
+        let pr = run_of(&db, &plan);
+        let p3 = db.proposal_add(&pr, "c1", &json!({"summary": "x", "tasks": [{"title": "Tarea de planeación"}, {"title": "Otra"}]})).unwrap().unwrap();
+        db.proposal_apply(&p3.id, Some(&["t1".to_string()])).unwrap();
+
         let r = db
             .routine_save(
                 &crate::db::RoutineInput {
@@ -1346,6 +1459,10 @@ mod tests {
         assert!(m.contains("Cotizó tres mudanzas"));
         assert!(m.contains("llama a plan_propose con su id en `project`"));
         assert!(m.trim_end().ends_with("si algo no se pudo, dilo.)") && m.contains("(Rutina «Revisión semanal», prueba que pediste ahora."), "{m}");
+        let no = "No lo aceptaste en revisiones anteriores (no lo vuelvas a proponer, salvo que algo haya cambiado):\n";
+        assert!(m.contains(&format!("{no}- tarea nueva «Comprar maletas»\n- archivar «Idea vieja» [{}]\n", vieja.id)), "{m}");
+        assert!(m[mud_at..].contains(&format!("{no}- tarea nueva «Cotizar seguro»\n")), "{m}");
+        assert!(!m.contains("Tarea de planeación"), "lo de una planeación no cuenta: {m}");
 
         // Sin nada que revisar, lo dice (y no lista proyectos).
         let m = review_message(&empty, None, &r, crate::scheduler::Why::Manual, now).unwrap();
