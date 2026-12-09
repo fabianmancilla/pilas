@@ -34,7 +34,7 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import type { Item } from "../pi/store";
 import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { ModelSelect } from "../work/models";
-import { ChatItem, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
+import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, PlanBlock, toast, toastError } from "../components/ui";
 import { AttemptDialog, ChangesSummary, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
@@ -52,6 +52,9 @@ function useDraft(taskId: string): [string, (v: string) => void] {
     },
   ];
 }
+
+/** Trabajos del panel: los más recientes (los demás siguen en la conversación). */
+const JOBS_SHOWN = 40;
 
 /** Tokens y costo de este intento (sin lo que ya llevaba la conversación que continúa) y, con varios intentos, de toda la tarea. */
 function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
@@ -516,11 +519,7 @@ export function TaskView({ id }: { id: string }) {
               </div>
             )}
             {last && view && view.items.length === 0 && <div className="empty muted">{queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : starting ? "Arrancando…" : "Sin mensajes todavía."}</div>}
-            {view?.items.map((it) => (
-              <ErrorBoundary key={it.id} name="mensaje">
-                <ChatItem item={it} />
-              </ErrorBoundary>
-            ))}
+            {view && <ChatWindow items={view.items} resetKey={shown?.id ?? task.id} scrollRef={streamRef} />}
           </div>
           )}
 
@@ -624,9 +623,10 @@ export function TaskView({ id }: { id: string }) {
           </div>
           <div className="jobs">
             {jobs.length === 0 && <p className="muted small">Aquí aparecen herramientas y subagentes (Claude Code, etc.) con su avance en vivo.</p>}
-            {jobs.map((j) => (
+            {jobs.slice(0, JOBS_SHOWN).map((j) => (
               <ToolCard key={j.id} item={j} />
             ))}
+            {jobs.length > JOBS_SHOWN && <p className="muted small">y {jobs.length - JOBS_SHOWN} anteriores (en la conversación).</p>}
           </div>
           {view && (
             <>
