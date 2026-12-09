@@ -19,6 +19,24 @@ const norm = (s: string) =>
     .toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Si la tarea salió por sus notas o su «hecho cuando» y no por el título (la búsqueda mira los tres,
+ *  F4.5): el pedazo donde aparece, para que se vea por qué salió. */
+function whereFound(t: Task, q: string): string | null {
+  const words = norm(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const title = norm(t.title);
+  if (!words.length || words.some((w) => title.includes(w))) return null;
+  for (const text of [t.notes, t.doneWhen]) {
+    // `norm` no cambia el largo de un texto normal (NFC): sus posiciones sirven en el original.
+    const hits = words.map((w) => norm(text).indexOf(w)).filter((i) => i >= 0);
+    if (!hits.length) continue;
+    const at = Math.min(...hits);
+    const start = Math.max(0, at - 24);
+    const end = Math.min(text.length, at + 56);
+    return `${start > 0 ? "…" : ""}${text.slice(start, end).replace(/\s+/g, " ").trim()}${end < text.length ? "…" : ""}`;
+  }
+  return null;
+}
+
 /** Proyecto que el texto menciona (nombre completo o una palabra de 5+ letras del nombre). */
 export function suggestProject(text: string, projects: Project[]): Project | null {
   const t = norm(text);
@@ -194,22 +212,26 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                     <span className="cmd-hint">{p.goal || "proyecto"}</span>
                   </Command.Item>
                 ))}
-                {found.map((t) => (
-                  <Command.Item
-                    key={t.id}
-                    value={`t-${t.id}`}
-                    onSelect={() => {
-                      onClose();
-                      navigate({ kind: "task", id: t.id });
-                    }}
-                  >
-                    <span className="cmd-icon">›</span>
-                    <span className="cmd-main">{t.title}</span>
-                    <span className="cmd-hint">
-                      {projects.find((p) => p.id === t.projectId)?.name ?? ""} · {TASK_STATUS_LABEL[t.status].toLowerCase()}
-                    </span>
-                  </Command.Item>
-                ))}
+                {found.map((t) => {
+                  const where = q ? whereFound(t, q) : null;
+                  const projectName = projects.find((p) => p.id === t.projectId)?.name ?? "";
+                  return (
+                    <Command.Item
+                      key={t.id}
+                      value={`t-${t.id}`}
+                      onSelect={() => {
+                        onClose();
+                        navigate({ kind: "task", id: t.id });
+                      }}
+                    >
+                      <span className="cmd-icon">›</span>
+                      <span className="cmd-main">{t.title}</span>
+                      <span className="cmd-hint" title={where ?? undefined}>
+                        {where ? `«${where}» · ${projectName}` : `${projectName} · ${TASK_STATUS_LABEL[t.status].toLowerCase()}`}
+                      </span>
+                    </Command.Item>
+                  );
+                })}
               </Command.Group>
             )}
             {!q && matchingProjects.length === 0 && found.length === 0 && <Command.Empty>Escribe para crear una tarea.</Command.Empty>}

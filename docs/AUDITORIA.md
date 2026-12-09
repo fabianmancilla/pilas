@@ -101,6 +101,13 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - El atajo Ctrl+Alt+Espacio es AltGr+Espacio en un teclado en español: en otras apps, AltGr+Espacio abre la captura de Pilas. Si otra app ya lo tiene, Windows no deja registrarlo y Ajustes lo dice.
 - Con la PC apagada varios días, «una vez al abrir» corre una sola vez, no una por cada hora perdida. La hora es la local de Windows (croner): cambiar la zona horaria mueve las próximas corridas.
 
+### Ruta y propuestas (F4)
+- El modelo nunca cambia la ruta: `plan_propose` solo deja una propuesta, Rust la vuelve a acotar (15 hitos, 30 tareas por grupo, 50 para archivar) y nada cambia hasta que la aplicas. Al aplicar, lo que menciona por id se busca de nuevo (si ya no existe o es de otro proyecto, se salta y lo dice); archivar cierra las conversaciones terminadas de esas tareas.
+- La herramienta solo existe donde se usa (planeación y revisión semanal, `PILAS_PROPOSE`): una conversación normal no la ve ni paga sus tokens (+531 en la planeación).
+- La revisión semanal corre en *solo mirar* y no necesita abrir archivos: su mensaje ya trae la semana y la ruta. Cuesta una corrida por semana (con GLM-5.4: ~2 min, $0.06–0.08 con 6 proyectos de prueba) y toma hasta 8 proyectos (los de más movimiento). No sabe qué partes de la propuesta anterior dejaste sin marcar: puede volver a proponerlas (pasó con una tarea que no quisiste archivar).
+- Las propuestas viejas quedan en la base (aplicadas, descartadas o reemplazadas): sin limpieza todavía, igual que las corridas de rutinas.
+- Buscar (Ctrl+K) usa el índice FTS5 de las tareas (disparadores de la migración 7) más «contiene el texto», así que una búsqueda que no esté en el índice igual encuentra por título o notas. El índice no incluye conversaciones: buscar dentro de lo que se habló sigue pendiente.
+
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
 10. (F1 D) La Pilas de uso diario es el build de desarrollo: carga la interfaz de Vite (:1420) y recibe en caliente cada cambio de React, aunque su Rust sea de antes. Si se agregan o cambian comandos de Tauri, falla hasta reiniciarla (Salir y volver a abrir). Empaquetar (punto 9) lo elimina.
