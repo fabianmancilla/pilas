@@ -191,6 +191,47 @@ export const milestoneDelete = (id: string) => invoke<string[]>("milestone_delet
 export const roadmapExport = (projectId: string, save = false) =>
   invoke<{ markdown: string; path: string | null }>("roadmap_export", { projectId, save });
 
+// ─────────────── Propuestas de ruta (F4.3 «Planifica conmigo», F4.4 revisión semanal) ───────────────
+
+/** Sin `id`: nueva. Con `id`: una que ya existe (se le pone el hito o pasa a Siguiente). */
+export type ProposedTask = { id?: string | null; title: string; doneWhen?: string | null; next?: boolean };
+export type ProposedMilestone = { id?: string | null; title: string; horizon: Horizon; targetDate?: string | null; tasks: ProposedTask[] };
+export type ProposalBody = {
+  summary: string;
+  milestones: ProposedMilestone[];
+  tasks: ProposedTask[];
+  archive: Array<{ id: string; why?: string | null }>;
+  project?: string | null;
+};
+export type ApplyReport = { milestonesCreated: number; milestonesUpdated: number; tasksCreated: number; tasksUpdated: number; archived: string[]; skipped: string[] };
+export type Proposal = {
+  id: string;
+  projectId: string;
+  /** La conversación que la propuso. */
+  taskId: string;
+  runId: string;
+  body: ProposalBody;
+  /** `replaced`: llegó una más nueva. */
+  state: "open" | "applied" | "dismissed" | "replaced";
+  createdAt: number;
+  resolvedAt: number | null;
+  result: ApplyReport | null;
+  /** Cómo están hoy los hitos y tareas que menciona por id. */
+  refs: {
+    milestones: Record<string, { title: string; horizon: Horizon; done: boolean }>;
+    tasks: Record<string, { title: string; status: TaskStatus; milestoneId: string | null }>;
+  };
+};
+
+/** «Planifica conmigo»: conversación de planeación nueva (con lo que quieres lograr; puede ir vacío). */
+export const planStart = (projectId: string, text: string, model?: string) =>
+  invoke<RunAndTask>("plan_start", { projectId, text, model: model ?? null });
+export const proposalsList = (q: { projectId?: string; taskId?: string; openOnly?: boolean }) =>
+  invoke<Proposal[]>("proposals_list", { projectId: q.projectId ?? null, taskId: q.taskId ?? null, openOnly: q.openOnly ?? false });
+/** `keys`: lo marcado (`m0` hito, `m0.t1` su tarea, `t2` sin hito, `a0` archivar); sin `keys`, todo. */
+export const proposalApply = (id: string, keys?: string[]) => invoke<{ proposal: Proposal; report: ApplyReport }>("proposal_apply", { id, keys: keys ?? null });
+export const proposalDismiss = (id: string) => invoke<Proposal>("proposal_dismiss", { id });
+
 // ─────────────────────── Ejecuciones (pool.rs) ───────────────────────
 
 export type Run = {
@@ -296,6 +337,8 @@ export type AppEvent =
   | { kind: "routinesChanged"; paused: boolean }
   /** El atajo global (system.rs) trajo la ventana al frente: abrir la captura rápida. */
   | { kind: "quickCapture" }
+  /** Una conversación propuso una ruta (F4.3) o la revisión semanal (F4.4). */
+  | { kind: "proposalChanged"; projectId: string; taskId: string }
   /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */
   | {
       kind: "retroChanged";

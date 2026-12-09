@@ -157,7 +157,7 @@ export function fmtMs(ms?: number) {
 }
 
 export function argSummary(args: Record<string, unknown>) {
-  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? args.text ?? args.name ?? args.query ?? (args.pid ? `pid ${args.pid}` : "");
+  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? args.text ?? args.name ?? args.query ?? args.summary ?? (args.pid ? `pid ${args.pid}` : "");
   const s = String(v).replace(/\s+/g, " ").trim();
   return s.length > 110 ? `${s.slice(0, 109)}…` : s;
 }

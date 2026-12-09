@@ -349,7 +349,7 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
         let model = input.model.or_else(|| last.model.clone());
         (last.session_file.clone(), cwd, message.to_string(), model)
     } else {
-        (None, None, compose_first_message(&project, &task, input.message.as_deref()), input.model)
+        (None, None, crate::roadmap::first_message(&db, &pool, &project, &task, input.message.as_deref())?, input.model)
     };
     let new_run = NewRun {
         task_id: task.id.clone(),
@@ -452,7 +452,7 @@ pub async fn run_new_attempt(
 ) -> Result<NewAttempt, String> {
     let task = db.task_get(&run.task_id)?.ok_or("la tarea no existe")?;
     let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
-    let message = with_via(compose_first_message(&project, &task, message.as_deref()), run.via.as_deref());
+    let message = with_via(crate::roadmap::first_message(&db, &pool, &project, &task, message.as_deref())?, run.via.as_deref());
     let reverted = if undo_previous.unwrap_or(false) { Some(pool.revert_task(&task.id).await?) } else { None };
     run.from_scratch = pool.task_is_clean(&task.id);
     let run = pool.new_attempt(run, &message)?;

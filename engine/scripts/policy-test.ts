@@ -64,6 +64,9 @@ const cases: Case[] = [
   ["mirar", "memory_save", { text: "x" }, null],
   ["mirar", "memory_forget", { id: "x" }, "memoria:memory_forget"],
   ["mirar", "task_plan", { steps: [] }, null],
+  // F4: proponer una ruta no cambia nada (el usuario la aplica): libre también sin supervisión y en estricto.
+  ["mirar", "plan_propose", { summary: "x", milestones: [] }, null],
+  ["estricto", "plan_propose", { summary: "x", tasks: [{ title: "y" }] }, null],
   ["mirar", "write", { path: "notas.md" }, "escritura:proyecto"],
   ["mirar", "edit", { path: "src/a.ts" }, "escritura:proyecto"],
   ["mirar", "write", { path: "C:\\Users\\fabia\\Documents\\x.txt" }, `fuera:${P}`],

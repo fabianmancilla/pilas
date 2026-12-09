@@ -229,6 +229,10 @@ pub fn run() {
             roadmap::milestone_update,
             roadmap::milestone_delete,
             roadmap::roadmap_export,
+            roadmap::plan_start,
+            roadmap::proposals_list,
+            roadmap::proposal_apply,
+            roadmap::proposal_dismiss,
         ])
         .build(context)
         .expect("error al iniciar Pilas")

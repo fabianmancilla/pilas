@@ -35,6 +35,7 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import type { Item } from "../pi/store";
 import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { MilestoneSelect } from "./Roadmap";
+import { TaskProposals } from "./Proposal";
 import { ModelSelect } from "../work/models";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -585,6 +586,9 @@ export function TaskView({ id }: { id: string }) {
         </section>
 
         <aside className="side">
+          <ErrorBoundary name="Propuesta">
+            <TaskProposals taskId={task.id} planning={task.kind === "planning"} />
+          </ErrorBoundary>
           <ErrorBoundary name="Plan">
             <PlanBlock run={shown ?? null} />
           </ErrorBoundary>

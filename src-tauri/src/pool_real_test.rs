@@ -1549,3 +1549,89 @@ fn tus_tareas_antes_que_las_rutinas() {
         pool.shutdown();
     });
 }
+
+/// F4.3: «Planifica conmigo» con Pi real y modelo falso. Solo la conversación de planeación tiene
+/// `plan_propose`; lo que propone queda guardado (y avisa a la ventana) sin tocar la ruta; al
+/// aplicarla, el siguiente mensaje de esa conversación lleva la ruta nueva (una vez).
+/// `cargo test --lib -- --ignored planifica_conmigo --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn planifica_conmigo() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ruta-{}", new_id("d"))));
+        // Por petición: ¿tenía la herramienta?, el primer mensaje del usuario y el último.
+        let seen = Arc::new(StdMutex::new(Vec::<(bool, String, String)>::new()));
+        let log = seen.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let has_tool = body["tools"].as_array().is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "plan_propose"));
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let users: Vec<String> = msgs.iter().filter(|m| m["role"] == "user").map(text_of).collect();
+            let first = users.first().cloned().unwrap_or_default();
+            let last_role = msgs.last().map(|m| m["role"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+            log.lock().unwrap().push((has_tool, first.clone(), users.last().cloned().unwrap_or_default()));
+            if has_tool && last_role == "user" && users.len() == 1 {
+                Reply::Tool(
+                    "plan_propose".into(),
+                    json!({
+                        "summary": "Primero empaquetar; la app móvil después.",
+                        "milestones": [
+                            {"title": "Empaquetado", "horizon": "now", "tasks": [{"title": "Instalador", "doneWhen": "se instala en otra PC", "next": true}]},
+                            {"title": "App móvil", "horizon": "later"}
+                        ]
+                    }),
+                )
+            } else if last_role == "tool" {
+                Reply::Text("Te propuse dos hitos. ¿Ajusto algo?".into())
+            } else {
+                Reply::Text("ok".into())
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(100), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool(&tmp, agent, 2);
+        let project = db.project_create("Pilas", "Asistente propio", None).unwrap();
+        let model = Some("falso-remoto/m1".to_string());
+
+        // Una conversación normal del mismo proyecto: sin la herramienta.
+        let other = db.task_create(&NewTask { project_id: Some(project.id.clone()), title: "Normal".into(), ..Default::default() }).unwrap();
+        let r0 = pool.start(NewRun { task_id: other.id.clone(), model: model.clone(), ..Default::default() }, "Hola normal", false).unwrap();
+        let r0 = wait_run(&db, &r0.id, "normal", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(r0.state, RunState::Review, "{r0:?}");
+
+        // La de planeación.
+        let plan = db
+            .task_create(&NewTask { project_id: Some(project.id.clone()), title: "Planear la ruta".into(), kind: Some("planning".into()), ..Default::default() })
+            .unwrap();
+        let message = crate::roadmap::first_message(&db, &pool, &project, &plan, Some("Quiero empaquetar Pilas")).unwrap();
+        let r1 = pool.start(NewRun { task_id: plan.id.clone(), model: model.clone(), ..Default::default() }, &message, false).unwrap();
+        let r1 = wait_run(&db, &r1.id, "planeación", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(r1.state, RunState::Review, "{r1:?}");
+        {
+            let s = seen.lock().unwrap();
+            assert!(s.iter().filter(|(_, first, _)| first == "Hola normal").all(|(tool, _, _)| !tool), "la normal no tiene plan_propose");
+            assert!(s.iter().filter(|(_, first, _)| first.contains("Planifiquemos")).all(|(tool, _, _)| *tool), "la de planeación sí");
+        }
+        let props = db.proposals_list(None, Some(&plan.id), false).unwrap();
+        assert_eq!(props.len(), 1, "{props:?}");
+        let p = &props[0];
+        assert_eq!((p.state.as_str(), p.project_id.as_str(), p.body.milestones.len()), ("open", project.id.as_str(), 2));
+        assert!(db.milestones_list(&project.id).unwrap().is_empty(), "proponer no cambia la ruta");
+        assert!(events.lock().unwrap().iter().any(|e| matches!(e, AppEvent::ProposalChanged { task_id, .. } if task_id == &plan.id)));
+
+        // Aplicarla cambia la ruta: el siguiente mensaje la lleva (con sus ids), el que sigue ya no.
+        let (_, report) = db.proposal_apply(&p.id, None).unwrap();
+        assert_eq!((report.milestones_created, report.tasks_created), (2, 1));
+        let m = db.milestones_list(&project.id).unwrap().into_iter().find(|m| m.title == "Empaquetado").unwrap();
+        pool.prompt(&r1.id, "Gracias, ¿qué sigue?", PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &r1.id, "segundo turno", |r| r.state == RunState::Review && seen.lock().unwrap().iter().any(|(_, _, last)| last.contains("qué sigue")), 60).await;
+        pool.prompt(&r1.id, "Nada más", PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &r1.id, "tercer turno", |r| r.state == RunState::Review && seen.lock().unwrap().iter().any(|(_, _, last)| last.contains("Nada más")), 60).await;
+        let s = seen.lock().unwrap();
+        let second = &s.iter().find(|(_, _, last)| last.contains("qué sigue")).unwrap().2;
+        assert!(second.starts_with("(Pilas: la ruta cambió") && second.contains(&m.id) && second.ends_with("Gracias, ¿qué sigue?"), "{second}");
+        let third = &s.iter().find(|(_, _, last)| last.contains("Nada más")).unwrap().2;
+        assert_eq!(third, "Nada más", "sin cambios, el mensaje va tal cual");
+        drop(s);
+        pool.shutdown();
+    });
+}
