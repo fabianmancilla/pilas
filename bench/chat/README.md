@@ -29,6 +29,20 @@ Cuidados que costaron mediciones:
 | 1100 | antes | 900 | 9624 | 584 ms | 71.3 / 91.4 / 119.8 ms | sí |
 | 1100 | después | 120 | 1309 | 85 ms | 7.8 / 10.3 / 20.0 ms | sí |
 
+### En vivo y con ids repetidos (`__benchLive = N`, `__benchSameIds = true`)
+
+| Caso | | Montados | Fragmento p50 | Sigue abajo | Claves repetidas |
+|---|---|---|---|---|---|
+| +200 en vivo | antes | 209 | 6.2 ms | no | 0 |
+| +800 en vivo | antes | 809 | 12.6 ms | no | 0 |
+| +200 en vivo | después | 120 | 4.3 ms | sí | 0 |
+| +800 en vivo | después | 120 | 3.9 ms | sí | 0 |
+| 1100 con ids repetidos | después | 120 | 7.4 ms | sí | 0 (antes, miles) |
+
+«Sigue abajo: no» era un fallo real: el chat medía la distancia al final después de crecer, y una
+herramienta con salida larga (hasta 160 px de golpe) lo sacaba de seguir. El banco además cuenta las
+advertencias de React por claves repetidas (`clavesRepetidas`).
+
 Qué hizo cada cambio (1100 mensajes):
 - Ventana de 120 + `memo` en `ChatItem`: fragmento 71 → 10 ms, pero seguía creciendo con el historial.
 - Tarea › Trabajos pintaba una tarjeta por cada herramienta de la conversación en cada fragmento → `memo`

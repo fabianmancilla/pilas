@@ -70,6 +70,8 @@ export type WorkState = {
   retro: { jobs: Record<string, RetroJob>; last: Record<string, RetroLast>; rev: number };
   /** Un clic en un aviso de Windows llevó a Inicio: el aviso que hay que marcar (`seq` lo repite). */
   attention: { itemId: string | null; seq: number } | null;
+  /** Volviste después de un buen rato (presence.rs): «Mientras no estabas» desde `since`. */
+  returned: { since: number; seq: number } | null;
   error: string | null;
 };
 
@@ -85,6 +87,7 @@ let state: WorkState = {
   quitAsk: null,
   retro: { jobs: {}, last: {}, rev: 0 },
   attention: null,
+  returned: null,
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -285,6 +288,9 @@ function onEvent(ev: AppEvent) {
     case "attentionRequested":
       navigate({ kind: "home" });
       set({ attention: { itemId: ev.itemId, seq: (state.attention?.seq ?? 0) + 1 } });
+      return;
+    case "returned":
+      set({ returned: { since: ev.since, seq: (state.returned?.seq ?? 0) + 1 } });
       return;
     case "changesChanged":
       set({ changesRev: { ...state.changesRev, [ev.runId]: (state.changesRev[ev.runId] ?? 0) + 1 } });

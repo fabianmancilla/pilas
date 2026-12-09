@@ -214,6 +214,8 @@ export type AppEvent =
   | { kind: "quitRequested"; active: number }
   /** Clic en un aviso de Windows (o abrir Pilas después de uno): Inicio, con ese aviso marcado. */
   | { kind: "attentionRequested"; itemId: string | null }
+  /** Volviste a Pilas después de un buen rato (presence.rs): «Mientras no estabas» desde `since`. */
+  | { kind: "returned"; since: number }
   /** Pregunta, permiso o falla con la ventana al frente: lo avisa la ventana (no Windows). */
   | { kind: "notice"; items: InboxItem[] }
   /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */

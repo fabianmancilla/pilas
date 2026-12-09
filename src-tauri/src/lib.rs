@@ -12,6 +12,7 @@ mod pi;
 mod pool;
 #[cfg(test)]
 mod pool_real_test;
+mod presence;
 mod proc;
 mod retro;
 mod review;
@@ -69,6 +70,7 @@ pub fn run() {
             let notifier = inbox::Notifier::new(db.clone(), app.handle().clone(), sink.clone());
             let _ = notifier_cell.set(notifier.clone());
             app.manage(notifier);
+            app.manage(Arc::new(presence::Presence::new()));
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
             // Cupos del repartidor de turnos (Ajustes › Modelos); sin ajuste, los de broker.rs.
             if let Ok(Some(caps)) = db.setting_get(broker::CAPS_KEY) {
@@ -113,17 +115,21 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Focused(true) = event {
-                if let Some(n) = window.app_handle().try_state::<Arc<inbox::Notifier>>() {
-                    n.window_focused();
+            match event {
+                tauri::WindowEvent::Focused(true) => {
+                    if let Some(n) = window.app_handle().try_state::<Arc<inbox::Notifier>>() {
+                        n.window_focused();
+                    }
+                    presence::came_back(window.app_handle());
                 }
-            }
-            // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí).
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if !tray::quitting() {
+                tauri::WindowEvent::Focused(false) => presence::went_away(window.app_handle()),
+                // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí).
+                tauri::WindowEvent::CloseRequested { api, .. } if !tray::quitting() => {
                     api.prevent_close();
                     let _ = window.hide();
+                    presence::went_away(window.app_handle());
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

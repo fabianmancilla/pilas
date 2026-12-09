@@ -84,6 +84,8 @@ pub fn open_by_user<R: Runtime>(app: &AppHandle<R>) {
     if let Some(n) = app.try_state::<std::sync::Arc<crate::inbox::Notifier>>() {
         n.window_shown();
     }
+    // Con el foco bloqueado por Windows no llega `Focused(true)`: abrirla ya es volver.
+    crate::presence::came_back(app);
 }
 
 /// Ejecuciones que se interrumpirían al salir (trabajando, en cola, esperando o que te necesitan).

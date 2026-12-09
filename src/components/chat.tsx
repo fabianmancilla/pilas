@@ -3,7 +3,7 @@
  * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Markdown } from "./Markdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { navigate } from "../nav";
@@ -232,6 +232,10 @@ export const ChatItem = memo(function ChatItem({ item }: { item: Item }) {
 /** Mensajes que se montan al abrir una conversación, y cuántos más al pedir los anteriores. */
 export const CHAT_WINDOW = 120;
 const CHAT_PAGE = 200;
+/** Siguiendo el final en vivo, la ventana avanza cuando se juntan CHAT_WINDOW + esto montados. */
+const CHAT_SLACK = 80;
+/** A menos de esto del final, «estás abajo»: lo nuevo te lleva al final. */
+const STICK_PX = 160;
 
 /**
  * La conversación con ventana (F2.9). Monta solo los últimos `CHAT_WINDOW` mensajes; «Mostrar
@@ -239,8 +243,17 @@ const CHAT_PAGE = 200;
  * (`resetKey`) o cuando se vuelve a cargar entera, vuelve a las últimas y baja hasta el final.
  * Medido con `bench/chat/largo.js`: con 1100 mensajes, cada fragmento del streaming pasó de ~96 ms a
  * lo mismo que con una conversación corta.
+ *
+ * Seguir el final: se recuerda si estabas abajo ANTES de que llegara lo nuevo (al desplazarte). Medirlo
+ * después fallaba: una herramienta con salida larga (hasta 160 px de golpe) dejaba de seguirse. Mientras
+ * lo sigues en vivo, la ventana avanza para que no se acumulen montados.
+ *
+ * Es dueño de su contenedor (`.stream`): con la ref del `div` de la vista, sus efectos la veían en
+ * null al montarse (React la asigna después de los efectos del hijo) y no seguía el final. `children`
+ * va antes de los mensajes (los estados vacíos de la Tarea).
  */
-export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; resetKey: string; scrollRef: { current: HTMLDivElement | null } }) {
+export function ChatWindow({ items, resetKey, children }: { items: Item[]; resetKey: string; children?: ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
   const start = (n: number) => Math.max(0, n - CHAT_WINDOW);
   // Otra conversación (o se volvió a cargar entera: cambia el primer id): la ventana se ajusta en el
   // mismo render. Con un efecto, el primer render usaba la de antes y montaba cientos de mensajes.
@@ -253,6 +266,11 @@ export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; rese
   }
   const keepFromBottom = useRef<number | null>(null);
   const openedKey = useRef<string | null>(null);
+  const stick = useRef(true);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+  };
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -261,6 +279,10 @@ export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; rese
       keepFromBottom.current = null;
     } else if (openedKey.current !== resetKey && items.length) {
       openedKey.current = resetKey;
+      stick.current = true;
+      el.scrollTop = el.scrollHeight;
+    } else if (stick.current) {
+      if (items.length - from > CHAT_WINDOW + CHAT_SLACK) setWin((w) => ({ ...w, from: start(items.length) }));
       el.scrollTop = el.scrollHeight;
     }
   });
@@ -271,7 +293,8 @@ export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; rese
     setWin((w) => ({ ...w, from: Math.max(0, w.from - CHAT_PAGE) }));
   };
   return (
-    <>
+    <div className="stream" ref={scrollRef} onScroll={onScroll}>
+      {children}
       {hidden > 0 && (
         <div className="chat-more">
           <button className="link" onClick={more}>
@@ -285,7 +308,7 @@ export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; rese
           <ChatItem item={it} />
         </ErrorBoundary>
       ))}
-    </>
+    </div>
   );
 }
 
