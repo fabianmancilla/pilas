@@ -162,7 +162,9 @@ fn fake_server_with(delay: Duration, script: Script) -> FakeServer {
                 let chunk = |delta: &Value, finish: Value| {
                     json!({"id": "f", "object": "chat.completion.chunk", "created": 0, "model": "m1", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
                 };
-                let answer = format!("data: {}\n\ndata: {}\n\n", chunk(&delta, Value::Null), chunk(&json!({}), json!(finish)));
+                // Uso fijo por respuesta (1000 de entrada, 100 de salida): con el precio de `fake_agent`, $0.0012.
+                let usage = json!({"id": "f", "object": "chat.completion.chunk", "created": 0, "model": "m1", "choices": [], "usage": {"prompt_tokens": FAKE_IN, "completion_tokens": FAKE_OUT, "total_tokens": FAKE_IN + FAKE_OUT}});
+                let answer = format!("data: {}\n\ndata: {}\n\ndata: {usage}\n\n", chunk(&delta, Value::Null), chunk(&json!({}), json!(finish)));
                 model.leave();
                 let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{answer}data: [DONE]\n\n").as_bytes());
                 let _ = s.flush();
@@ -172,11 +174,22 @@ fn fake_server_with(delay: Duration, script: Script) -> FakeServer {
     FakeServer { port, model, desktop }
 }
 
+/// Tokens que reporta el modelo falso en cada respuesta y su precio por millón (USD).
+const FAKE_IN: i64 = 1000;
+const FAKE_OUT: i64 = 100;
+const FAKE_PRICE_IN: f64 = 1.0;
+const FAKE_PRICE_OUT: f64 = 2.0;
+/// Lo que cuesta cada respuesta del modelo falso.
+fn fake_reply_cost() -> f64 {
+    (FAKE_IN as f64 * FAKE_PRICE_IN + FAKE_OUT as f64 * FAKE_PRICE_OUT) / 1e6
+}
+
 /// Agente aislado con un modelo falso como único y predeterminado (sin credenciales reales).
 fn fake_agent(tmp: &TempDir, provider: &str, base_url: &str, extensions: &[PathBuf]) -> PathBuf {
     let agent = tmp.0.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
-    let models = serde_json::json!({"providers": {provider: {"baseUrl": base_url, "api": "openai-completions", "apiKey": "falso", "models": [{"id": "m1", "name": "Falso"}]}}});
+    let cost = json!({"input": FAKE_PRICE_IN, "output": FAKE_PRICE_OUT, "cacheRead": 0, "cacheWrite": 0});
+    let models = serde_json::json!({"providers": {provider: {"baseUrl": base_url, "api": "openai-completions", "apiKey": "falso", "models": [{"id": "m1", "name": "Falso", "cost": cost}]}}});
     std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
     let settings = serde_json::json!({"defaultProvider": provider, "defaultModel": "m1", "extensions": extensions});
     std::fs::write(agent.join("settings.json"), settings.to_string()).unwrap();
@@ -1210,6 +1223,45 @@ fn plan_en_la_ejecucion() {
         assert!(plans.iter().any(|p| p["done"] == 2 && p["steps"] == steps));
         // Lo que recibe el modelo de vuelta es corto.
         assert_eq!(*seen.lock().unwrap(), vec!["ok: paso 1 de 3".to_string(), "ok: paso 3 de 3".to_string()]);
+        pool.shutdown();
+    });
+}
+
+/// F2.9: un intento que continúa la conversación de otro cuenta solo lo suyo (Pi reporta la
+/// conversación entera). Modelo falso con precio: cada respuesta cuesta `fake_reply_cost()`.
+/// `cargo test --lib -- --ignored costo_de_un_intento_que_continua --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn costo_de_un_intento_que_continua() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-costo-{}", new_id("d"))));
+        let fake = fake_server(Duration::from_millis(100), None);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool(&tmp, agent, 2);
+        let task = db.task_create(&NewTask { title: "Dos intentos".into(), ..Default::default() }).unwrap();
+        let model = Some("falso-remoto/m1".to_string());
+        let r1 = pool.start(NewRun { task_id: task.id.clone(), model: model.clone(), ..Default::default() }, "uno", false).unwrap();
+        let r1 = wait_run(&db, &r1.id, "revisión 1", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(r1.state, RunState::Review, "{r1:?}");
+        let c = fake_reply_cost();
+        assert!((r1.cost - c).abs() < 1e-9 && r1.cost_base == 0.0, "una respuesta: {r1:?}");
+        assert_eq!((r1.tokens_in, r1.tokens_out), (FAKE_IN, FAKE_OUT));
+        pool.close(&r1.id, true).unwrap();
+        // Segundo intento: sigue la misma conversación con dos mensajes más.
+        let file = r1.session_file.clone().expect("conversación guardada");
+        let r2 = pool.start(NewRun { task_id: task.id.clone(), model, session_file: Some(file), ..Default::default() }, "dos", false).unwrap();
+        let r2 = wait_run(&db, &r2.id, "revisión 2", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(r2.state, RunState::Review, "{r2:?}");
+        pool.prompt(&r2.id, "tres", PromptMode::Prompt).await.unwrap();
+        let r2 = wait_run(&db, &r2.id, "revisión 2b", |r| r.state == RunState::Review && r.cost > 2.5 * c, 60).await;
+        assert!((r2.cost - 3.0 * c).abs() < 1e-9, "Pi cuenta la conversación entera: {r2:?}");
+        assert!((r2.cost_base - c).abs() < 1e-9, "la base es lo del primer intento: {r2:?}");
+        assert!((r2.own_cost() - 2.0 * c).abs() < 1e-9);
+        assert_eq!((r2.tokens_in_base, r2.tokens_out_base), (FAKE_IN, FAKE_OUT));
+        // Por proyecto: 1 + 2 respuestas, sin contar dos veces la primera.
+        let costs = db.costs_by_project(0).unwrap();
+        let general = costs.iter().find(|p| p.project_id == task.project_id).unwrap();
+        assert!((general.total - 3.0 * c).abs() < 1e-9 && general.runs == 2, "{general:?}");
         pool.shutdown();
     });
 }

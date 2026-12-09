@@ -143,6 +143,8 @@ pub fn run() {
             work::task_quick_start,
             work::run_set_options,
             work::runs_open,
+            work::costs_by_project,
+            work::away_summary,
             work::task_run,
             work::permissions_global,
             work::project_open_folder,

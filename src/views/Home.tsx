@@ -22,6 +22,7 @@ import {
 import { dialogAnswered, ACTIVE_STATES } from "../pi/runViews";
 import { ensureTasks, moveTaskNoted, noteRun, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
 import { fmtAgo, fmtDue, fmtElapsed, Glyph, runLine, Section, toastError, useTick } from "../components/ui";
+import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 
 const KIND: Record<string, string> = {
   permission: "Permiso",
@@ -223,6 +224,23 @@ function RunRow({ e, project }: { e: RunEntry; project?: Project }) {
   );
 }
 
+/** «Mientras no estabas» (F2.9): lo que terminó y lo que espera desde que la ventana se quedó sola un buen rato. */
+function AwayNotice() {
+  const a = useAway();
+  if (!a) return null;
+  const list = a.tasks.map((t) => `${t.failed ? "✗" : "✓"} ${t.title}`).join("\n");
+  return (
+    <div className="notice-bar away-bar" title={list || undefined}>
+      <span>
+        <strong>Mientras no estabas</strong> <span className="muted">({fmtSpan(a.until - a.since)})</span>: {awayText(a)}
+      </span>
+      <button className="link" onClick={dismissAway}>
+        Entendido
+      </button>
+    </div>
+  );
+}
+
 function ImportNotice() {
   const [report, setReport] = useState<ImportReportView | null>(null);
   useEffect(() => {
@@ -290,6 +308,7 @@ export function HomeView() {
   return (
     <div className="home">
       <ImportNotice />
+      <AwayNotice />
       <div className="home-cols">
         <Section title="Necesita tu atención" count={inbox.length}>
           {inbox.length === 0 && <p className="empty-note">Nada pendiente. Las preguntas, permisos y resultados para revisar aparecen aquí.</p>}

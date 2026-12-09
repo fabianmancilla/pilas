@@ -53,7 +53,13 @@ pub enum Effect {
     TurnSettled { aborted: bool, error: Option<String> },
     /// El agente publicó su plan con `task_plan` (F2.8): `{steps, done}` ya normalizado.
     Plan(Value),
+    /// Dólares que no salen en las cuentas de Pi (F2.9): una corrida de Claude Code o lo que
+    /// gastaron los subagentes desde la última foto.
+    ExtraCost(f64),
 }
+
+/// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
+pub const SUBAGENTS_KEY: &str = "pilas:subagents";
 
 /// Herramienta del plan (engine/extensions/plan.ts).
 pub const PLAN_TOOL: &str = "task_plan";
@@ -84,6 +90,8 @@ pub struct Tracker {
     pub open_dialogs: HashMap<String, Dialog>,
     last_error: Option<String>,
     activity: Option<String>,
+    /// `totalCostUsd` de los subagentes ya contado (es de este proceso: empieza en 0 con él).
+    subagents_cost: f64,
 }
 
 impl Tracker {
@@ -111,6 +119,17 @@ impl Tracker {
                     if !lease.is_empty() {
                         let change = info.get("change").filter(|c| c.is_object()).cloned();
                         out.push(Effect::TurnReleased { lease, why: field(&info, "why"), change });
+                    }
+                } else if method == "setWidget" && str_of("widgetKey") == SUBAGENTS_KEY {
+                    let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
+                    let total = info.get("totalCostUsd").and_then(Value::as_f64).unwrap_or(0.0);
+                    if total + 1e-9 < self.subagents_cost {
+                        // El puente empezó otra cuenta (`session_start` la pone en 0): todo lo de ahora es nuevo.
+                        self.subagents_cost = 0.0;
+                    }
+                    if total > self.subagents_cost + 1e-9 {
+                        out.push(Effect::ExtraCost(total - self.subagents_cost));
+                        self.subagents_cost = total;
                     }
                 } else if matches!(method, "select" | "confirm" | "input" | "editor") {
                     let id = str_of("id").to_string();
@@ -141,7 +160,13 @@ impl Tracker {
                 let a = describe_tool(str_of("toolName"), args);
                 self.set_activity(Some(a), &mut out);
             }
-            "tool_execution_end" => self.set_activity(Some("pensando".into()), &mut out),
+            "tool_execution_end" => {
+                // Claude Code (y cualquier trabajador con costo propio) lo dice en `details.costUsd`.
+                if let Some(usd) = v.pointer("/result/details/costUsd").and_then(Value::as_f64).filter(|c| *c > 0.0) {
+                    out.push(Effect::ExtraCost(usd));
+                }
+                self.set_activity(Some("pensando".into()), &mut out)
+            }
             "message_start" if v.pointer("/message/role").and_then(Value::as_str) == Some("assistant") => {
                 if self.activity.as_deref() == Some("pensando") || self.activity.is_none() {
                     self.set_activity(Some("escribiendo".into()), &mut out);
@@ -244,6 +269,30 @@ mod tests {
 
     fn feed(t: &mut Tracker, records: &[Value]) -> Vec<Effect> {
         records.iter().flat_map(|r| t.on_record(r)).collect()
+    }
+
+    #[test]
+    fn costo_de_claude_code_y_subagentes() {
+        let mut t = Tracker::default();
+        let widget = |total: f64| {
+            json!({"type": "extension_ui_request", "method": "setWidget", "widgetKey": SUBAGENTS_KEY,
+                   "widgetLines": [json!({"v": 1, "totalCostUsd": total, "agents": []}).to_string()]})
+        };
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "tool_execution_end", "toolName": "claude_code", "result": {"details": {"costUsd": 0.25}}}),
+                json!({"type": "tool_execution_end", "toolName": "bash", "result": {"details": {}}}),
+                widget(0.0),
+                widget(0.01),
+                widget(0.01),
+                widget(0.035),
+                widget(0.0),
+                widget(0.02),
+            ],
+        );
+        let extra: Vec<f64> = fx.iter().filter_map(|e| if let Effect::ExtraCost(c) = e { Some((c * 1000.0).round() / 1000.0) } else { None }).collect();
+        assert_eq!(extra, vec![0.25, 0.01, 0.025, 0.02], "Claude Code una vez; subagentes solo lo que subió el total, y tras volver a 0 cuenta desde ahí");
     }
 
     #[test]

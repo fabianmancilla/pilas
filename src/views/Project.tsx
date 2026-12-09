@@ -7,7 +7,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import {
   archiveProject,
+  costsByProject,
+  fmtUsd,
   listTasks,
+  monthStart,
+  ownCost,
   localDate,
   openProjectFolder,
   permissionsGlobal,
@@ -15,6 +19,7 @@ import {
   updateProject,
   GENERAL,
   type Project,
+  type ProjectCost,
   type ProjectPatch,
   type Run,
   type Task,
@@ -337,6 +342,27 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
   );
 }
 
+/** Lo que lleva gastado el proyecto este mes (y en total, al pasar el mouse). Se recalcula cuando cambia el costo de sus ejecuciones abiertas. */
+function ProjectSpend({ projectId }: { projectId: string }) {
+  const live = useWork((s) => Object.values(s.runs).reduce((a, e) => (e.task.projectId === projectId ? a + ownCost(e.run) : a), 0));
+  const [c, setC] = useState<ProjectCost | null>(null);
+  useEffect(() => {
+    let off = false;
+    void costsByProject(monthStart())
+      .then((all) => !off && setC(all.find((x) => x.projectId === projectId) ?? null))
+      .catch(() => undefined);
+    return () => {
+      off = true;
+    };
+  }, [projectId, live]);
+  if (!c || c.total <= 0) return null;
+  return (
+    <button className="link spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Gasto.`} onClick={() => navigate({ kind: "settings" })}>
+      {fmtUsd(c.since)} este mes
+    </button>
+  );
+}
+
 function ProjectHeader({ project }: { project: Project }) {
   const isGeneral = project.id === GENERAL;
   const save = (patch: ProjectPatch) =>
@@ -360,6 +386,7 @@ function ProjectHeader({ project }: { project: Project }) {
         <ProjectDefaults project={project} save={save} />
       </div>
       <div className="view-tools">
+        <ProjectSpend projectId={project.id} />
         {!isGeneral && (
           <button
             className="ghost"

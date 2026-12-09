@@ -23,6 +23,9 @@ import {
   RUN_STATE_LABEL,
   TASK_STATUS_LABEL,
   type PromptMode,
+  fmtUsd,
+  ownCost,
+  ownTokens,
   type Run,
   type Task,
 } from "../work/api";
@@ -48,6 +51,24 @@ function useDraft(taskId: string): [string, (v: string) => void] {
       setText(v);
     },
   ];
+}
+
+/** Tokens y costo de este intento (sin lo que ya llevaba la conversación que continúa) y, con varios intentos, de toda la tarea. */
+function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
+  const t = ownTokens(run);
+  const cost = ownCost(run);
+  const task = runs.reduce((a, r) => a + ownCost(r), 0);
+  const many = runs.length > 1;
+  const why = ["Tokens de entrada / salida y costo de este intento."];
+  if (run.extraCost > 0) why.push(`Modelo ${fmtUsd(cost - run.extraCost)} + Claude Code y subagentes ${fmtUsd(run.extraCost)}.`);
+  if (run.costBase > 0) why.push(`No incluye ${fmtUsd(run.costBase)} de la conversación que continúa.`);
+  if (many) why.push(`Toda la tarea (${runs.length} intentos): ${fmtUsd(task)}.`);
+  return (
+    <span className="usage" title={why.join("\n")}>
+      ↑{fmtTokens(t.in)} ↓{fmtTokens(t.out)} · {fmtUsd(cost)}
+      {many && <span className="muted"> · tarea {fmtUsd(task)}</span>}
+    </span>
+  );
 }
 
 export function TaskView({ id }: { id: string }) {
@@ -459,11 +480,7 @@ export function TaskView({ id }: { id: string }) {
             </span>
           )}
           <div className="spacer" />
-          {shown && (
-            <span className="usage" title="tokens de entrada / salida · costo de esta conversación (si continúa una anterior, la incluye)">
-              ↑{fmtTokens(shown.tokensIn)} ↓{fmtTokens(shown.tokensOut)} · ${shown.cost.toFixed(3)}
-            </span>
-          )}
+          {shown && <RunUsage run={shown} runs={runs ?? []} />}
         </div>
         <ChangesSummary files={files} onOpen={() => setTab("results")} />
       </header>

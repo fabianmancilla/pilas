@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
+import { navigate } from "../nav";
 import { ModelSelect, reloadModels, useModels } from "../work/models";
 import {
   getSetting,
@@ -19,6 +20,10 @@ import {
   setSetting,
   setMaxActive,
   setTurnCaps,
+  costsByProject,
+  fmtUsd,
+  monthStart,
+  type ProjectCost,
   CHEAP_MODEL_KEY,
   MAX_ACTIVE_KEY,
   NOTIFY_KEY,
@@ -29,6 +34,54 @@ import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Know
 const DEFAULT_CHEAP = "zai/glm-5-turbo";
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
+
+/** Ajustes › Gasto (F2.9): cuánto lleva cada proyecto este mes y en total. */
+function SpendSection() {
+  const [rows, setRows] = useState<ProjectCost[] | null>(null);
+  useEffect(() => {
+    void costsByProject(monthStart()).then(setRows).catch(toastError);
+  }, []);
+  const month = rows?.reduce((a, r) => a + r.since, 0) ?? 0;
+  const total = rows?.reduce((a, r) => a + r.total, 0) ?? 0;
+  const monthName = new Date().toLocaleDateString("es-MX", { month: "long" });
+  return (
+    <Section title="Gasto" extra={rows && rows.length > 0 && <span className="muted small">{fmtUsd(month)} en {monthName} · {fmtUsd(total)} en total</span>}>
+      {!rows ? (
+        <p className="muted small">Cargando…</p>
+      ) : rows.length === 0 ? (
+        <p className="empty-note">Todavía no hay ejecuciones con costo.</p>
+      ) : (
+        <table className="spend-table">
+          <thead>
+            <tr>
+              <th>Proyecto</th>
+              <th className="num">{monthName}</th>
+              <th className="num">Total</th>
+              <th className="num" title="Ejecuciones (intentos) de sus tareas">Ejecuciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.projectId}>
+                <td>
+                  <button className="link" onClick={() => navigate({ kind: "project", id: r.projectId })}>
+                    {r.name}
+                  </button>
+                </td>
+                <td className="num">{fmtUsd(r.since)}</td>
+                <td className="num">{fmtUsd(r.total)}</td>
+                <td className="num">{r.runs}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="muted small">
+        Modelos, Claude Code y subagentes, con el precio de cada modelo: si pagas una suscripción, es lo que equivaldría, no lo que se te cobra.
+      </p>
+    </Section>
+  );
+}
 
 export function SettingsView() {
   const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
@@ -147,6 +200,8 @@ export function SettingsView() {
               Los modelos valen para las conversaciones que empiecen desde ahora. El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
             </p>
           </Section>
+
+          <SpendSection />
 
           <Section title="Permisos">
             <label className="setting-row">

@@ -161,7 +161,27 @@ export type Run = {
   via: string | null;
   /** Empezó sin cambios de intentos anteriores en la carpeta. */
   fromScratch: boolean;
+  /** Lo que ya llevaba la conversación al empezar (si continúa otra): `cost` y los tokens son de toda la conversación. */
+  costBase: number;
+  /** Claude Code y subagentes (no salen en las cuentas de Pi). */
+  extraCost: number;
+  tokensInBase: number;
+  tokensOutBase: number;
 };
+
+/** Lo que costó esta ejecución: su parte de la conversación + Claude Code y subagentes (F2.9). */
+export const ownCost = (r: Run) => Math.max(0, r.cost - (r.costBase ?? 0)) + (r.extraCost ?? 0);
+export const ownTokens = (r: Run) => ({ in: Math.max(0, r.tokensIn - (r.tokensInBase ?? 0)), out: Math.max(0, r.tokensOut - (r.tokensOutBase ?? 0)) });
+/** $0.42 · $0.021 · $12.30: tres decimales solo para montos chicos. */
+export const fmtUsd = (usd: number) => (usd <= 0 ? "$0" : usd < 0.001 ? "<$0.001" : `$${usd.toFixed(usd >= 0.1 ? 2 : 3)}`);
+/** Inicio del mes local en ms. */
+export const monthStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+
+export type ProjectCost = { projectId: string; name: string; total: number; since: number; runs: number };
+/** Inicio › «Mientras no estabas» (Rust: `away_summary`). */
+export type AwaySummary = { done: number; failed: number; waiting: number; cost: number; tasks: Array<{ taskId: string; title: string; failed: boolean }> };
+export const awaySummary = (since: number) => invoke<AwaySummary>("away_summary", { since });
+export const costsByProject = (since: number) => invoke<ProjectCost[]>("costs_by_project", { since });
 
 export type InboxItem = {
   id: string;

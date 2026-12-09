@@ -139,6 +139,22 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE runs ADD COLUMN via TEXT;
     ALTER TABLE runs ADD COLUMN from_scratch INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 5 — F2.9: costo propio de cada ejecución. Pi reporta lo de TODA la conversación: una ejecución
+    //     que continúa otra la incluye; `*_base` es lo que ya llevaba al empezar (lo mide el pool en su
+    //     primer arranque). `extra_cost`: Claude Code y subagentes (no salen en las cuentas de Pi).
+    //     Las de antes: base = lo que había registrado la ejecución anterior de la misma conversación.
+    r#"
+    ALTER TABLE runs ADD COLUMN cost_base REAL NOT NULL DEFAULT 0;
+    ALTER TABLE runs ADD COLUMN extra_cost REAL NOT NULL DEFAULT 0;
+    ALTER TABLE runs ADD COLUMN tokens_in_base INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE runs ADD COLUMN tokens_out_base INTEGER NOT NULL DEFAULT 0;
+    UPDATE runs SET
+      cost_base = COALESCE((SELECT p.cost FROM runs p WHERE p.session_file = runs.session_file AND p.created_at < runs.created_at ORDER BY p.created_at DESC LIMIT 1), 0),
+      tokens_in_base = COALESCE((SELECT p.tokens_in FROM runs p WHERE p.session_file = runs.session_file AND p.created_at < runs.created_at ORDER BY p.created_at DESC LIMIT 1), 0),
+      tokens_out_base = COALESCE((SELECT p.tokens_out FROM runs p WHERE p.session_file = runs.session_file AND p.created_at < runs.created_at ORDER BY p.created_at DESC LIMIT 1), 0)
+    WHERE session_file IS NOT NULL;
+    CREATE INDEX runs_by_created ON runs(created_at);
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -330,11 +346,28 @@ pub struct Run {
     pub via: Option<String>,
     /// Empezó sin cambios de intentos anteriores en la carpeta (el primero, o «Otro intento» desde cero).
     pub from_scratch: bool,
+    /// Lo que ya llevaba la conversación al empezar esta ejecución (si continúa otra): `cost` y los
+    /// tokens son de toda la conversación; lo propio es la diferencia (F2.9).
+    pub cost_base: f64,
+    /// Claude Code y subagentes: no salen en las cuentas de Pi.
+    pub extra_cost: f64,
+    pub tokens_in_base: i64,
+    pub tokens_out_base: i64,
+}
+
+impl Run {
+    /// Lo que costó esta ejecución: su parte de la conversación + Claude Code y subagentes.
+    pub fn own_cost(&self) -> f64 {
+        (self.cost - self.cost_base).max(0.0) + self.extra_cost
+    }
 }
 
 const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
                         activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
-                        created_at, started_at, ended_at, via, from_scratch";
+                        created_at, started_at, ended_at, via, from_scratch, cost_base, extra_cost, tokens_in_base, tokens_out_base";
+
+/// Costo propio de una ejecución en SQL (igual que `Run::own_cost`).
+const OWN_COST_SQL: &str = "(MAX(r.cost - r.cost_base, 0) + r.extra_cost)";
 
 fn run_row(r: &Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -363,6 +396,10 @@ fn run_row(r: &Row) -> rusqlite::Result<Run> {
         ended_at: r.get(22)?,
         via: r.get(23)?,
         from_scratch: r.get::<_, i64>(24)? != 0,
+        cost_base: r.get(25)?,
+        extra_cost: r.get(26)?,
+        tokens_in_base: r.get(27)?,
+        tokens_out_base: r.get(28)?,
     })
 }
 
@@ -389,6 +426,41 @@ pub struct NewRun {
 
 /// Quién puede hacer el trabajo de una ejecución además del modelo.
 pub const VIAS: [&str; 1] = ["claude_code"];
+
+/// Inicio › «Mientras no estabas» (F2.9).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AwaySummary {
+    /// Terminaron su turno y esperan revisión.
+    pub done: i64,
+    pub failed: i64,
+    /// Preguntas y permisos que llegaron y siguen sin respuesta.
+    pub waiting: i64,
+    /// Lo que costaron las ejecuciones que terminaron en ese lapso.
+    pub cost: f64,
+    /// Las que terminaron (hasta 6, las más recientes primero).
+    pub tasks: Vec<AwayTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AwayTask {
+    pub task_id: String,
+    pub title: String,
+    pub failed: bool,
+}
+
+/// Gasto de un proyecto (Ajustes › Gasto, Proyecto).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCost {
+    pub project_id: String,
+    pub name: String,
+    pub total: f64,
+    /// Desde la fecha pedida (p. ej. el inicio del mes).
+    pub since: f64,
+    pub runs: i64,
+}
 
 /// Campos que el pool actualiza mientras la ejecución avanza (`None` = no tocar).
 #[derive(Clone, Debug, Default)]
@@ -926,6 +998,10 @@ impl Db {
             ended_at: None,
             via,
             from_scratch: input.from_scratch || attempt == 1,
+            cost_base: 0.0,
+            extra_cost: 0.0,
+            tokens_in_base: 0,
+            tokens_out_base: 0,
         };
         insert_run(&tx, &run)?;
         let task = apply_task_event(&tx, &task.id, TaskEvent::RunStarted, None)?;
@@ -1108,6 +1184,72 @@ impl Db {
         )
         .map_err(err)?;
         Ok(run)
+    }
+
+    /// Lo que ya llevaba la conversación al empezar esta ejecución (continúa otra; lo mide el pool).
+    pub fn run_set_base(&self, id: &str, cost: f64, tokens_in: i64, tokens_out: i64) -> R<Run> {
+        let conn = self.lock();
+        conn.execute(
+            "UPDATE runs SET cost_base = ?2, tokens_in_base = ?3, tokens_out_base = ?4 WHERE id = ?1",
+            params![id, cost, tokens_in, tokens_out],
+        )
+        .map_err(err)?;
+        get_run(&conn, id)?.ok_or_else(|| "la ejecución no existe".into())
+    }
+
+    /// Suma lo que costaron Claude Code o los subagentes de esta ejecución.
+    pub fn run_add_extra_cost(&self, id: &str, usd: f64) -> R<Run> {
+        let conn = self.lock();
+        conn.execute("UPDATE runs SET extra_cost = extra_cost + ?2 WHERE id = ?1", params![id, usd]).map_err(err)?;
+        get_run(&conn, id)?.ok_or_else(|| "la ejecución no existe".into())
+    }
+
+    /// Lo que pasó desde `since` (ms): ejecuciones que terminaron (en revisión o con falla), lo que
+    /// costaron y las preguntas o permisos que llegaron y siguen abiertos.
+    pub fn away_summary(&self, since: i64) -> R<AwaySummary> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE ended_at >= ?1 AND state IN ('review', 'failed') ORDER BY ended_at DESC"))
+            .map_err(err)?;
+        let runs = stmt.query_map(params![since], run_row).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        let waiting: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM inbox WHERE resolved_at IS NULL AND kind IN ('question', 'permission') AND created_at >= ?1",
+                params![since],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        let mut tasks = Vec::new();
+        for r in runs.iter().take(6) {
+            if let Some(t) = get_task(&conn, &r.task_id)? {
+                tasks.push(AwayTask { task_id: t.id, title: t.title, failed: r.state == RunState::Failed });
+            }
+        }
+        Ok(AwaySummary {
+            done: runs.iter().filter(|r| r.state == RunState::Review).count() as i64,
+            failed: runs.iter().filter(|r| r.state == RunState::Failed).count() as i64,
+            waiting,
+            cost: runs.iter().map(Run::own_cost).sum(),
+            tasks,
+        })
+    }
+
+    /// Costo por proyecto: total y desde `since` (ms; por fecha de la ejecución), los que más gastaron primero.
+    pub fn costs_by_project(&self, since: i64) -> R<Vec<ProjectCost>> {
+        let conn = self.lock();
+        let sql = format!(
+            "SELECT p.id, p.name, COALESCE(SUM({OWN_COST_SQL}), 0), \
+                    COALESCE(SUM(CASE WHEN r.created_at >= ?1 THEN {OWN_COST_SQL} ELSE 0 END), 0), COUNT(r.id) \
+             FROM projects p JOIN tasks t ON t.project_id = p.id JOIN runs r ON r.task_id = t.id \
+             GROUP BY p.id HAVING COUNT(r.id) > 0 ORDER BY 4 DESC, 3 DESC"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
+        let rows = stmt
+            .query_map(params![since], |r| {
+                Ok(ProjectCost { project_id: r.get(0)?, name: r.get(1)?, total: r.get(2)?, since: r.get(3)?, runs: r.get(4)? })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
     /// Archivos de sesión que ya tienen ejecución (clave sin mayúsculas ni `/` vs `\\`), para importar sin duplicar.
@@ -1298,12 +1440,13 @@ fn insert_run(conn: &Connection, r: &Run) -> R<()> {
     conn.execute(
         &format!(
             "INSERT INTO runs ({RUN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)"
         ),
         params![
             r.id, r.task_id, r.attempt, r.state, r.model, r.permission_mode, r.session_file, r.cwd, r.worktree,
             r.base_branch, r.activity, r.plan_json, r.tokens_in, r.tokens_out, r.cost, r.summary, r.error, r.origin,
-            r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at, r.via, r.from_scratch as i64
+            r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at, r.via, r.from_scratch as i64,
+            r.cost_base, r.extra_cost, r.tokens_in_base, r.tokens_out_base
         ],
     )
     .map_err(err)?;
@@ -1574,6 +1717,77 @@ mod tests {
         }
         let e = Db::open(&file, Paths { projects_dir: tmp.0.clone(), backups_dir: None }).err().unwrap();
         assert!(e.contains("más nueva"), "{e}");
+    }
+
+    /// F2.9: una base de la versión 4 con una conversación continuada en otro intento: al migrar, el
+    /// segundo intento cuenta solo lo suyo; el gasto por proyecto suma Claude Code y subagentes.
+    #[test]
+    fn costo_propio_al_migrar_y_por_proyecto() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("pilas.db");
+        {
+            let mut c = Connection::open(&file).unwrap();
+            let tx = c.transaction().unwrap();
+            for sql in &MIGRATIONS[..4] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", 4).unwrap();
+            tx.execute_batch(
+                "INSERT INTO projects (id, name, folder, position, created_at) VALUES ('p1', 'Tesis', 'C:/t', 1, 0);
+                 INSERT INTO tasks (id, project_id, title, status, position, created_at, updated_at) VALUES ('t1', 'p1', 'Capítulo 3', 'done', 1, 0, 0);
+                 INSERT INTO runs (id, task_id, attempt, state, session_file, cwd, tokens_in, tokens_out, cost, created_at)
+                   VALUES ('r1', 't1', 1, 'closed', 'C:/s/a.jsonl', 'C:/t', 1000, 100, 0.50, 10),
+                          ('r2', 't1', 2, 'closed', 'C:/s/a.jsonl', 'C:/t', 1600, 150, 0.80, 20),
+                          ('r3', 't1', 3, 'closed', 'C:/s/b.jsonl', 'C:/t', 300, 30, 0.05, 30);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let db = Db::open(&file, Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
+        let r = |id: &str| db.run_get(id).unwrap().unwrap();
+        assert_eq!((r("r1").cost_base, r("r1").tokens_in_base), (0.0, 0));
+        assert_eq!((r("r2").cost_base, r("r2").tokens_in_base, r("r2").tokens_out_base), (0.50, 1000, 100), "r2 continuó la conversación de r1");
+        assert!((r("r2").own_cost() - 0.30).abs() < 1e-9);
+        assert_eq!(r("r3").cost_base, 0.0, "otra conversación");
+        // Claude Code en r3 y la base que mide el pool en un intento nuevo que continúa.
+        db.run_add_extra_cost("r3", 0.25).unwrap();
+        db.run_add_extra_cost("r3", 0.10).unwrap();
+        assert!((r("r3").own_cost() - 0.40).abs() < 1e-9);
+        let costs = db.costs_by_project(25).unwrap();
+        assert_eq!(costs.len(), 1);
+        assert_eq!((costs[0].name.as_str(), costs[0].runs), ("Tesis", 3));
+        assert!((costs[0].total - (0.50 + 0.30 + 0.40)).abs() < 1e-9, "{costs:?}");
+        assert!((costs[0].since - 0.40).abs() < 1e-9, "solo r3 es de después de `since`: {costs:?}");
+        let base = db.run_set_base("r3", 0.01, 50, 5).unwrap();
+        assert_eq!((base.cost_base, base.tokens_in_base, base.tokens_out_base), (0.01, 50, 5));
+    }
+
+    #[test]
+    fn mientras_no_estabas() {
+        let tmp = TempDir::new();
+        let db = Db::open(&tmp.0.join("pilas.db"), Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
+        let mk = |title: &str| {
+            let t = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            db.run_create(&NewRun { task_id: t.id, ..Default::default() }).unwrap().0
+        };
+        let (a, b, c) = (mk("Antes"), mk("Lista"), mk("Rota"));
+        for r in [&a, &b, &c] {
+            db.run_apply(&r.id, RunEvent::Admitted).unwrap();
+            db.run_apply(&r.id, RunEvent::Ready).unwrap();
+        }
+        db.run_apply(&a.id, RunEvent::TurnEnded).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let since = now_ms();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        db.run_update(&b.id, &RunPatch { cost: Some(0.02), ..Default::default() }).unwrap();
+        db.run_apply(&b.id, RunEvent::TurnEnded).unwrap();
+        db.run_apply(&c.id, RunEvent::Failed).unwrap();
+        db.inbox_add(&NewInbox { kind: "question".into(), run_id: Some(b.id.clone()), title: "¿cuál?".into(), ..Default::default() }).unwrap();
+        let s = db.away_summary(since).unwrap();
+        assert_eq!((s.done, s.failed, s.waiting), (1, 1, 1), "{s:?}");
+        assert!((s.cost - 0.02).abs() < 1e-9);
+        let titles: Vec<(&str, bool)> = s.tasks.iter().map(|t| (t.title.as_str(), t.failed)).collect();
+        assert_eq!(titles, vec![("Rota", true), ("Lista", false)], "sin «Antes» (terminó antes de irse), la más reciente primero");
     }
 
     #[test]
