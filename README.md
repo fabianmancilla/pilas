@@ -78,6 +78,7 @@ npm run engine:install      # instala Pi fijado en engine/
 npm run smoke               # get_state + modelos (sin UI)
 npm run smoke -- lmstudio/lfm3-1.7b "di hola"   # prueba un prompt (LM Studio con servidor activo)
 npm run tauri dev           # app en modo desarrollo
+src-tauri/target/debug/pilas.exe   # o el exe de desarrollo (el acceso directo): si Vite no corre, lo arranca él
 ```
 
 - **Modelos locales:** levanta LM Studio (`lms server start`) y carga **un solo modelo pesado a la vez**, porque la memoria es unificada. Edita `~/.pilas/agent/models.json` para agregar modelos.
@@ -180,7 +181,7 @@ Pendiente:
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
 - [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.
-- [ ] Pilas instalada aparte de la carpeta de desarrollo y un método para actualizarla con versiones probadas (decidido el 8 dic: más adelante, cuando falte menos trabajo). Hoy el acceso directo abre `src-tauri/target/debug/pilas.exe`: carga la interfaz de Vite (:1420; si no corre, la ventana sale en blanco, y cada cambio en desarrollo se recarga en vivo) y cada tarea nueva usa `engine/` del repositorio tal como esté. Propuesta: `AppData/Local/Programs/Pilas` con el exe de `tauri build --no-bundle` (interfaz adentro) + su copia de `engine/` (`engine_dir()` buscaría `<carpeta del exe>/engine`), el acceso directo apuntando ahí y `npm run instalar` con Pilas cerrada. *Arrancar con Windows* (F3.5) registra el exe con el que se activa: hoy el de desarrollo, cuya ventana necesita Vite (las rutinas corren igual); al instalarla aparte, desactivarlo y activarlo desde la copia instalada.
+- [ ] Pilas instalada aparte de la carpeta de desarrollo y un método para actualizarla con versiones probadas (decidido el 8 dic: más adelante, cuando falte menos trabajo). Hoy el acceso directo abre `src-tauri/target/debug/pilas.exe`: carga la interfaz de Vite (:1420; si no corre, p. ej. tras reiniciar la PC, Pilas lo arranca al abrir y lo cierra al salir, `devserver.rs`; cada cambio en desarrollo se recarga en vivo) y cada tarea nueva usa `engine/` del repositorio tal como esté. Propuesta: `AppData/Local/Programs/Pilas` con el exe de `tauri build --no-bundle` (interfaz adentro) + su copia de `engine/` (`engine_dir()` buscaría `<carpeta del exe>/engine`), el acceso directo apuntando ahí y `npm run instalar` con Pilas cerrada. *Arrancar con Windows* (F3.5) registra el exe con el que se activa: hoy el de desarrollo, que arranca su Vite al abrir; al instalarla aparte, desactivarlo y activarlo desde la copia instalada.
 - [ ] Proyectos, tareas en paralelo, rutinas y ruta. Plan por fases con IDs de tarea y criterios de "hecho" en `docs/PLAN-PROYECTOS.md`; pantallas y flujos en `docs/UX-PROYECTOS.md`.
   - [x] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows). Los 7 criterios de «hecho» verificados (ver `docs/PLAN-PROYECTOS.md`).
     - [x] Punto A: base de datos y reglas de estado (`cargo test --lib`).

@@ -2,6 +2,7 @@ mod admission;
 mod broker;
 mod changes;
 mod db;
+mod devserver;
 mod embed;
 mod helpers;
 mod ids;
@@ -55,6 +56,9 @@ pub fn run() {
             if std::env::args().any(|a| a == tray::QUIT_ARG) {
                 std::process::exit(0);
             }
+            // Build de desarrollo: la interfaz viene de Vite. Si no corría (p. ej. tras reiniciar la PC),
+            // arrancarlo y volver a cargar la ventana antes de mostrarla (devserver.rs).
+            devserver::ensure_for(app);
             // Base de trabajo (~/.pilas/pilas.db). Sin ella no hay proyectos ni tareas: error claro.
             let db = Arc::new(db::Db::open_default().map_err(|e| format!("pilas.db: {e}"))?);
             app.manage(db.clone());
