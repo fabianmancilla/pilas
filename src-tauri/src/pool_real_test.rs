@@ -78,10 +78,12 @@ struct FakeServer {
     desktop: Gauge,
 }
 
-/// Lo que contesta el modelo falso: llamar una herramienta (nombre, argumentos) o texto.
+/// Lo que contesta el modelo falso: llamar una herramienta (nombre, argumentos) o texto. `Hang`:
+/// manda los encabezados y luego nada, con la conexión abierta (un proveedor colgado).
 enum Reply {
     Tool(String, Value),
     Text(String),
+    Hang,
 }
 
 /// Decide la respuesta a partir del cuerpo de la petición (`messages`, en formato OpenAI).
@@ -153,7 +155,16 @@ fn fake_server_with(delay: Duration, script: Script) -> FakeServer {
                 std::thread::sleep(delay);
                 let request: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                 let n = request["messages"].as_array().map_or(0, Vec::len);
-                let (delta, finish) = match script(&request) {
+                let reply = script(&request);
+                if matches!(reply, Reply::Hang) {
+                    model.leave();
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n");
+                    let _ = s.flush();
+                    std::thread::sleep(Duration::from_secs(120));
+                    return;
+                }
+                let (delta, finish) = match reply {
+                    Reply::Hang => unreachable!(),
                     Reply::Tool(name, args) => (
                         json!({"tool_calls": [{"index": 0, "id": format!("call_{n}"), "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}),
                         "tool_calls",
@@ -203,6 +214,17 @@ fn test_pool(tmp: &TempDir, agent_dir: PathBuf, max_active: usize) -> (Arc<Db>, 
 }
 
 fn test_pool_env(tmp: &TempDir, agent_dir: PathBuf, max_active: usize, env: &[(&str, String)]) -> (Arc<Db>, Arc<StdMutex<Vec<AppEvent>>>, Arc<Pool>) {
+    test_pool_cfg(tmp, agent_dir, max_active, env, |_| {})
+}
+
+/// Como `test_pool_env`, con un ajuste más de la configuración (p. ej. los tiempos del vigilante).
+fn test_pool_cfg(
+    tmp: &TempDir,
+    agent_dir: PathBuf,
+    max_active: usize,
+    env: &[(&str, String)],
+    tweak: impl FnOnce(&mut PoolConfig),
+) -> (Arc<Db>, Arc<StdMutex<Vec<AppEvent>>>, Arc<Pool>) {
     let db = Arc::new(Db::open(&tmp.0.join("pilas.db"), Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap());
     let events: Arc<StdMutex<Vec<AppEvent>>> = Arc::default();
     let ev = events.clone();
@@ -219,6 +241,7 @@ fn test_pool_env(tmp: &TempDir, agent_dir: PathBuf, max_active: usize, env: &[(&
     cfg.max_active = max_active;
     // Sin retrospectivas de Pilas (retro.rs): no tocan la memoria. `retro_al_terminar` la prende.
     cfg.retro = env.iter().any(|(k, v)| *k == "PILAS_RETRO" && v == "1");
+    tweak(&mut cfg);
     let pool = Pool::new(db.clone(), cfg, sink);
     (db, events, pool)
 }
@@ -1224,6 +1247,51 @@ fn plan_en_la_ejecucion() {
         assert!(plans.iter().any(|p| p["done"] == 2 && p["steps"] == steps));
         // Lo que recibe el modelo de vuelta es corto.
         assert_eq!(*seen.lock().unwrap(), vec!["ok: paso 1 de 3".to_string(), "ok: paso 3 de 3".to_string()]);
+        pool.shutdown();
+    });
+}
+
+/// Vigilante: el modelo deja de mandar algo mientras Pilas lo espera (proveedor colgado). La ejecución
+/// falla sola con el motivo y aviso en Inicio, su lugar queda libre y se le puede volver a escribir.
+/// `cargo test --lib -- --ignored vigilante_proveedor_colgado --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn vigilante_proveedor_colgado() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-vigilante-{}", new_id("d"))));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let script: Script = Arc::new(move |_: &Value| {
+            if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                Reply::Hang
+            } else {
+                Reply::Text("Aquí sigo.".into())
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(50), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_cfg(&tmp, agent, 2, &[], |cfg| {
+            cfg.stall_timeout = Duration::from_secs(3);
+            cfg.reap_every = Duration::from_millis(500);
+        });
+        let task = db.task_create(&NewTask { title: "Proveedor colgado".into(), ..Default::default() }).unwrap();
+        let run = pool.start(NewRun { task_id: task.id.clone(), model: Some("falso-remoto/m1".into()), ..Default::default() }, "hola", false).unwrap();
+        let working = wait_run(&db, &run.id, "trabajando", |r| r.state == RunState::Working || !r.state.is_active(), 60).await;
+        assert_eq!(working.state, RunState::Working, "{working:?}");
+        let t0 = Instant::now();
+        let failed = wait_run(&db, &run.id, "la falla del vigilante", |r| !r.state.is_active(), 30).await;
+        assert_eq!(failed.state, RunState::Failed, "{failed:?}");
+        assert!(t0.elapsed() >= Duration::from_secs(2), "falló antes del límite: {:?}", t0.elapsed());
+        assert!(failed.error.as_deref().is_some_and(|e| e.contains("no respondió en 1 min")), "{failed:?}");
+        let inbox = db.inbox_list(true, None).unwrap();
+        assert!(inbox.iter().any(|i| i.kind == "failure" && i.run_id.as_deref() == Some(run.id.as_str())), "{inbox:?}");
+        assert_eq!(pool.live_count(), 1, "el proceso sigue (Pi abortó el turno)");
+        // Escribirle de nuevo: el mismo proceso contesta.
+        pool.prompt(&run.id, "¿Sigues ahí?", PromptMode::Prompt).await.unwrap();
+        let again = wait_run(&db, &run.id, "respuesta tras la falla", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(again.state, RunState::Review, "{again:?}");
+        assert_eq!(again.summary.as_deref(), Some("Aquí sigo."));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
         pool.shutdown();
     });
 }

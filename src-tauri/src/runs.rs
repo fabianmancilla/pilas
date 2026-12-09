@@ -95,6 +95,10 @@ pub struct Tracker {
     activity: Option<String>,
     /// `totalCostUsd` de los subagentes ya contado (es de este proceso: empieza en 0 con él).
     subagents_cost: f64,
+    /// Hay un turno en curso (`agent_start` … `agent_settled`).
+    turn_open: bool,
+    /// Herramientas trabajando en este turno (`tool_execution_start` sin su `_end`).
+    tools_running: usize,
 }
 
 impl Tracker {
@@ -151,9 +155,12 @@ impl Tracker {
             }
             "agent_start" => {
                 self.last_error = None;
+                self.turn_open = true;
+                self.tools_running = 0;
                 self.set_activity(Some("pensando".into()), &mut out);
             }
             "tool_execution_start" => {
+                self.tools_running += 1;
                 let args = v.get("args").unwrap_or(&Value::Null);
                 if str_of("toolName") == PLAN_TOOL {
                     if let Some(plan) = plan_of(args) {
@@ -164,6 +171,7 @@ impl Tracker {
                 self.set_activity(Some(a), &mut out);
             }
             "tool_execution_end" => {
+                self.tools_running = self.tools_running.saturating_sub(1);
                 let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 if str_of("toolName") == crate::roadmap::PROPOSE_TOOL && !failed {
                     if let Some(body) = v.pointer("/result/details/proposal").filter(|b| b.is_object()) {
@@ -201,6 +209,8 @@ impl Tracker {
                 self.last_error = Some(clip(e, 300));
             }
             "agent_settled" => {
+                self.turn_open = false;
+                self.tools_running = 0;
                 let aborted = v.get("aborted").and_then(Value::as_bool).unwrap_or(false);
                 let error = self.last_error.take();
                 self.set_activity(None, &mut out);
@@ -209,6 +219,12 @@ impl Tracker {
             _ => {}
         }
         out
+    }
+
+    /// Esperando al modelo: turno en curso, ninguna herramienta trabajando y nada que te pregunte. Si en
+    /// este estado el proceso no manda nada por mucho tiempo, el proveedor se colgó (vigilante, pool.rs).
+    pub fn waiting_for_model(&self) -> bool {
+        self.turn_open && self.tools_running == 0 && self.open_dialogs.is_empty()
     }
 
     /// Lo que está haciendo según los eventos (para volver a mostrarlo al dejar de esperar turno).
@@ -279,6 +295,33 @@ mod tests {
 
     fn feed(t: &mut Tracker, records: &[Value]) -> Vec<Effect> {
         records.iter().flat_map(|r| t.on_record(r)).collect()
+    }
+
+    /// Vigilante: solo cuenta como «esperando al modelo» un turno en curso sin herramientas trabajando
+    /// ni diálogos abiertos (una herramienta larga o tu respuesta pueden tardar lo que sea).
+    #[test]
+    fn esperando_al_modelo() {
+        let mut t = Tracker::default();
+        assert!(!t.waiting_for_model(), "sin turno");
+        feed(&mut t, &[json!({"type": "agent_start"})]);
+        assert!(t.waiting_for_model());
+        feed(&mut t, &[json!({"type": "tool_execution_start", "toolName": "bash", "args": {"command": "cargo build"}})]);
+        assert!(!t.waiting_for_model(), "una herramienta trabaja");
+        feed(&mut t, &[json!({"type": "tool_execution_start", "toolName": "read", "args": {"path": "a"}})]);
+        feed(&mut t, &[json!({"type": "tool_execution_end", "toolName": "read"})]);
+        assert!(!t.waiting_for_model(), "todavía trabaja una de las dos");
+        feed(&mut t, &[json!({"type": "tool_execution_end", "toolName": "bash"})]);
+        assert!(t.waiting_for_model(), "terminaron: de nuevo espera al modelo");
+        let ask = json!({"type": "extension_ui_request", "method": "confirm", "id": "d1", "title": "🔐 ¿Permitir?"});
+        feed(&mut t, &[ask]);
+        assert!(!t.waiting_for_model(), "te pregunta algo");
+        t.close_dialog("d1");
+        assert!(t.waiting_for_model());
+        feed(&mut t, &[json!({"type": "agent_settled", "aborted": false})]);
+        assert!(!t.waiting_for_model(), "terminó el turno");
+        // Un `_end` de más (registro perdido) no deja la cuenta negativa ni trabada.
+        feed(&mut t, &[json!({"type": "agent_start"}), json!({"type": "tool_execution_end", "toolName": "x"})]);
+        assert!(t.waiting_for_model());
     }
 
     #[test]
