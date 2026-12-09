@@ -15,7 +15,7 @@ use tauri::{ipc::Channel, State};
 
 use crate::{
     changes,
-    db::{Db, InboxItem, NewRun, NewTask, Project, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
+    db::{AwaySummary, Db, InboxItem, NewRun, NewTask, Project, ProjectCost, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PromptMode},
     sessions::{self, ImportReport, SessionView},
@@ -65,6 +65,18 @@ pub async fn projects_list(db: DbState<'_>, include_archived: Option<bool>) -> R
 #[tauri::command]
 pub async fn project_create(db: DbState<'_>, name: String, goal: Option<String>, folder: Option<String>) -> Result<Project, String> {
     db.project_create(&name, goal.as_deref().unwrap_or(""), folder.as_deref())
+}
+
+/// Inicio › «Mientras no estabas»: lo que terminó desde `since` (ms) y lo que espera respuesta. F2.9.
+#[tauri::command]
+pub async fn away_summary(db: DbState<'_>, since: i64) -> Result<AwaySummary, String> {
+    db.away_summary(since)
+}
+
+/// Gasto por proyecto: total y desde `since` (ms; p. ej. el inicio del mes). F2.9.
+#[tauri::command]
+pub async fn costs_by_project(db: DbState<'_>, since: i64) -> Result<Vec<ProjectCost>, String> {
+    db.costs_by_project(since)
 }
 
 #[tauri::command]

@@ -86,7 +86,7 @@ kbd {
   color: var(--muted);
 }
 .spacer { flex: 1; }
-.usage { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.usage { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
 
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
@@ -168,6 +168,16 @@ kbd {
 .side-head { display: flex; align-items: baseline; justify-content: space-between; }
 .side-head h3 { margin: 0; font-size: 14px; }
 .jobs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+/* Gasto (F2.9) */
+button.link.spend { font-size: 12px; color: var(--muted); text-decoration: none; align-self: center; }
+button.link.spend:hover { text-decoration: underline; }
+.spend-table button.link { font-size: 13px; text-decoration: none; }
+.spend-table button.link:hover { text-decoration: underline; }
+.spend-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 6px; }
+.spend-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 3px 6px; border-bottom: 1px solid var(--border); text-transform: capitalize; }
+.spend-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.spend-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spend-table tr:last-child td { border-bottom: 0; }
 /* Tarea › Plan (F2.8) */
 .plan { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 35%; min-height: 0; overflow-y: auto; }
 .plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
@@ -657,6 +667,8 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .run-meta select { font-size: 12.5px; padding: 3px 8px; }
 .model-select { max-width: 250px; }
 .cwd { font-size: 11.5px; color: var(--muted); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* La ruta es lo primero que se encoge (base chica para el corte de línea; crece hasta 300px). */
+.run-meta .cwd { flex: 1 1 60px; min-width: 0; }
 .task-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; }
 .composer-note { align-items: center; font-size: 12.5px; color: var(--muted); }
 .composer-note .link { font-size: 12.5px; }

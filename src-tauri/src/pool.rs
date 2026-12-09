@@ -842,6 +842,9 @@ impl Pool {
         if run.state != RunState::Starting {
             return Ok(()); // la detuvieron mientras esperaba
         }
+        // Primera vez que trabaja y continúa una conversación que ya existía: lo que esa conversación
+        // ya llevaba no es de esta ejecución (Pi cuenta la conversación entera).
+        let continues = run.started_at.is_none() && run.session_file.as_deref().is_some_and(|f| Path::new(f).is_file());
         let proc = match self.proc_of(run_id) {
             Some(p) => p,
             None => self.spawn_for(&run)?,
@@ -866,6 +869,14 @@ impl Pool {
                 .request(json!({"type": "set_model", "provider": provider, "modelId": model_id}), Duration::from_secs(30))
                 .await?;
             ok_or_error(&resp)?;
+        }
+        if continues {
+            if let Ok(stats) = proc.request(json!({"type": "get_session_stats"}), Duration::from_secs(15)).await {
+                if let Ok(s) = ok_or_error(&stats) {
+                    let (tin, tout, cost) = session_totals(s);
+                    let _ = self.db.run_set_base(run_id, cost.unwrap_or(0.0), tin, tout);
+                }
+            }
         }
         // Trabajando ANTES de mandar el mensaje: un turno muy rápido no debe adelantarse al estado.
         let (run, _) = self.db.run_apply(run_id, RunEvent::Ready)?;
@@ -1024,6 +1035,11 @@ impl Pool {
             }
             Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
+            Effect::ExtraCost(usd) => {
+                if let Ok(run) = self.db.run_add_extra_cost(run_id, usd) {
+                    self.emit(AppEvent::RunChanged { run });
+                }
+            }
             Effect::Plan(plan) => {
                 if let Ok(run) = self.db.run_update(run_id, &RunPatch { plan_json: Some(Some(plan.to_string())), ..Default::default() }) {
                     self.emit(AppEvent::RunChanged { run });
@@ -1300,9 +1316,9 @@ impl Pool {
             .and_then(|r| ok_or_error(&r).ok().cloned());
         let mut patch = RunPatch { summary: text.as_deref().map(|t| clip(t, 600)), ..Default::default() };
         if let Some(s) = &stats {
-            let n = |p: &str| s.pointer(p).and_then(Value::as_i64).unwrap_or(0);
-            patch.tokens = Some((n("/tokens/input") + n("/tokens/cacheRead"), n("/tokens/output")));
-            patch.cost = s.get("cost").and_then(Value::as_f64);
+            let (tin, tout, cost) = session_totals(s);
+            patch.tokens = Some((tin, tout));
+            patch.cost = cost;
         }
         if let Ok(run) = self.db.run_update(&run_id, &patch) {
             self.emit(AppEvent::RunChanged { run });
@@ -1524,4 +1540,10 @@ impl Pool {
     fn arc(&self) -> Arc<Pool> {
         self.me.upgrade().expect("el pool vive mientras se usa")
     }
+}
+
+/// Tokens (entrada + caché, salida) y costo de toda la conversación, de `get_session_stats`.
+fn session_totals(s: &Value) -> (i64, i64, Option<f64>) {
+    let n = |p: &str| s.pointer(p).and_then(Value::as_i64).unwrap_or(0);
+    (n("/tokens/input") + n("/tokens/cacheRead"), n("/tokens/output"), s.get("cost").and_then(Value::as_f64))
 }

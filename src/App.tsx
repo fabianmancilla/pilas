@@ -14,6 +14,7 @@ import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
 import { goBack, goForward, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
+import { watchAway } from "./work/away";
 import { appInfo } from "./work/api";
 import "./App.css";
 
@@ -60,6 +61,7 @@ export default function App() {
 
   useEffect(() => {
     void startWork();
+    watchAway();
     void appInfo()
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
