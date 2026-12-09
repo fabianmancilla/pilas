@@ -391,6 +391,24 @@ Hecho cuando:
 
 **Primer uso real:** al terminar F1, este plan se carga como tareas del proyecto *Pilas*; desde F4, como su Ruta.
 
+### Después de F4: mejoras conocidas (9 dic)
+
+Pedidas por el usuario al cerrar F4 («comienza con las mejoras conocidas»), una por commit; el detalle está en el README (Pendientes) y lo que queda abierto, en `docs/AUDITORIA.md`.
+
+| Mejora | Commit |
+|---|---|
+| Tareas rápidas: en General, Enter empieza la tarea ya (antes todo iba al Backlog como título) | `36c7b91` |
+| Vigilante: si el modelo deja de responder 5 min (15 si es local), la tarea falla sola con aviso | `d1be34f` |
+| Limpieza al abrir: corridas de rutina y propuestas resueltas de más de 30 días | `f6914b4` |
+| La revisión semanal recuerda lo que no aceptaste (5 semanas) | `ff7125a` |
+| Ctrl+K busca también dentro de las conversaciones (migración 8) | `3f34cdc` |
+| Subagentes: lecciones en su tarea y prompt sin herramientas ajenas (~315 tokens menos) | `c0f544e` |
+| El guardián lee los scripts que se ejecutan | `7c89c70` |
+| Títulos: reintento y provisional legible | `9986244` |
+| «esperando permiso» en la tarjeta de la herramienta | `0e870ca` |
+
+Queda: abrir Pilas al hacer clic en un aviso de Windows cuando está cerrada (requiere registrar un enlace `pilas://` en Windows; se pregunta antes).
+
 ## 7. Dependencias nuevas (versión fijada al agregarlas)
 
 | Fase | Rust | npm |
