@@ -1,0 +1,177 @@
+# UX: Inicio, barra lateral y la base del sistema de diseño
+
+Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pantalla. Es la primera de la fase de UI/UX: primero estructura e intención (un sistema de diseño real en el código), luego cada pantalla. Nada de esto está construido todavía.
+
+**Principio:** cada pantalla tiene un trabajo claro y todo lo que muestra usa el mismo vocabulario. Un estado se ve igual en toda la app (palabra, color e ícono), una acción dice lo que va a pasar y siempre se nota que pasó.
+
+## 1. Lo que no funciona hoy
+
+| Dónde | Qué se ve | Causa (en el código) |
+|---|---|---|
+| Inicio, columnas | Las columnas de la derecha suben y bajan con la del centro; al bajar por la lista larga, la corta se va y deja un hueco. | Toda la página tiene una sola barra de desplazamiento. |
+| Inicio, tarjetas | Texto amontonado, botones de tamaños y lugares distintos, hueco a la derecha, datos como texto suelto. | No hay una anatomía de tarjeta: cada tipo de aviso arma sus botones a mano (`Home.tsx › InboxCard`). |
+| «✓ Visto» y «Archivar» | No pasa nada visible. | `inbox_resolve` sí quita el aviso, pero no avisa a la ventana (`InboxChanged`); la tarjeta se queda hasta el siguiente cambio. |
+| Después de «Aceptar» | «Cambiaron todos los botones». | El siguiente refresco quita de golpe las tarjetas ya resueltas, y los grupos se reordenan por el aviso más reciente, así que todo cambia de lugar. |
+| «Revisar 2 propuestas» | Solo abre la conversación. | Las propuestas viven en la conversación de la revisión. Al aplicarlas se ve «Listo: …», pero no queda claro qué cambió. |
+| Nombres de los botones | «Aceptar» marca la tarea como hecha; «Visto» y «Archivar» solo quitan el aviso. | Las etiquetas describen el gesto, no el resultado. |
+| Columna derecha | Bien ordenada y con buenos íconos, pero se mezcla con el fondo; los «Nada…» son texto suelto; no se sabe qué pasa cuando crecen las listas. | No tiene una superficie propia ni límites por sección. |
+| Barra lateral | Lista plana: Inicio, General, proyectos y Rutinas al mismo nivel; «+ Proyecto» al final; no se nota que los proyectos están dentro de su sección. | Una sola lista de `NavItem` con un rótulo «Proyectos» de texto. |
+
+## 2. Cómo lo resuelven otros
+
+| Producto | Idea que vale la pena tomar | Fuente |
+|---|---|---|
+| Linear (bandeja) | Cada aviso se resuelve desde la lista (marcar leído, posponer, borrar) y con teclado. | [1] |
+| GitHub (notificaciones) | «Done» lo completa y lo saca de la bandeja; la bandeja se puede agrupar por repositorio. | [2] |
+| Todoist (barra lateral) | Vistas del sistema arriba y luego los proyectos en su sección; los contadores se pueden mostrar u ocultar. | [3] |
+| Things (listas) | Pocas listas del sistema fijas (Hoy, Próximas, Algún día, Registro) separadas de los proyectos y áreas. | [4] |
+| Linear (favoritos y proyectos) | Lo que usas seguido queda a la mano en la barra; el detalle del proyecto se abre y cierra a un lado. | [5] [6] |
+
+## 3. Opciones comparadas
+
+**Barra lateral**
+
+| Trabajo | A. Lista plana (hoy) | B. Secciones con encabezado | C. Riel de íconos + panel | D. Árbol con tareas |
+|---|---|---|---|---|
+| Saber qué me necesita | bien (contadores) | bien (contadores) | regular (solo en el riel) | bien |
+| Entrar a un proyecto | bien | bien | dos clics | bien, pero larga |
+| Crear un proyecto | «+» escondido al final | «+» en el encabezado | «+» en el panel | «+» en el encabezado |
+| Ver la estructura de la app | no se ve | se ve: sistema · proyectos · ajustes | se ve | se pierde entre tareas |
+| Ventana de ~1040 px | bien | bien | quita ~60 px | bien |
+| Riesgo | sigue plana | ninguno nuevo | más clics para lo diario | duplica la vista del proyecto |
+
+**Inicio**
+
+| Trabajo | A. Un solo desplazamiento (hoy) | B. Paneles con desplazamiento propio | C. Lista + detalle (tipo correo) | D. Una columna de resumen |
+|---|---|---|---|---|
+| Atender varios avisos seguidos | regular | bien | muy bien | regular |
+| Ver qué corre mientras atiendes | se pierde al bajar | siempre visible | no cabe | abajo, fuera de vista |
+| Leer un resultado largo | se amontona | 2 renglones + «más» | completo en el detalle | se amontona |
+| Ventana de ~1040 px | bien | bien | apretado (3 paneles + barra) | bien |
+
+**Recomendación:** barra **B** y Inicio **B**; de **C** solo se toma el atender en línea, sin salir de la lista (como en Linear y GitHub).
+
+## 4. Sistema de diseño v0 (la base de todo)
+
+Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeños, sin dependencias nuevas). `docs/DESIGN.md` documentará la referencia y `App.css` irá adelgazando pantalla por pantalla.
+
+1. **Superficies por niveles:** fondo con cuadrícula → paneles (barra lateral y columnas: blanco casi opaco, borde y sombra suave) → tarjetas (blanco, borde, radio 10) → controles. Nada importante flota directo sobre la cuadrícula.
+2. **Un solo vocabulario de estados**, con palabra, color e ícono, igual en Inicio, barra, proyecto y conversación:
+
+   | Estado | Color | Uso |
+   |---|---|---|
+   | En cola | gris | espera su turno |
+   | Trabajando | azul marino, punto que late | un intento corre |
+   | Te necesita | ámbar | permiso o pregunta |
+   | Para revisar | azul marino, contorno | terminó; falta tu visto bueno |
+   | Hecha | verde | aceptada |
+   | Falló | rojo | con el motivo |
+
+3. **Acciones:** dos tamaños fijos (28 y 32 px) y cuatro variantes (principal, secundaria, fantasma y peligro). Hay como máximo una principal por tarjeta, a la derecha, y su etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder», «Revisar propuestas»). Quitar siempre es la × de la esquina, con un aviso abajo que ofrece «Deshacer».
+4. **Etiquetas en vez de texto suelto:** tipo de aviso, proyecto, tiempo y datos clave (archivos, costo, modelo) son chips con forma fija.
+5. **Tipografía:** Segoe UI Variable (la del sistema, a propósito) con una sola escala de tamaños: 12, 13, 14, 16 y 20. La mono se usa solo para comandos, rutas y tiempos.
+6. **Espaciado de 4 en 4** (4, 8, 12, 16, 24) y radios de 6, 10 y 14.
+7. **Movimiento:** una tarjeta resuelta se cierra en su lugar (150–200 ms) y nada más se mueve.
+8. **Íconos:** un juego propio en SVG en línea (Inicio, General, proyecto, rutina, ajustes, estados), con trazo fino y sin emoji.
+
+## 5. Pantallas
+
+**Inicio con la barra lateral nueva**
+
+```
+┌───────────────────────┬─────────────────────────────────────────────────┬──────────────────────────┐
+│ Pilas      [+ Nueva]  │ NECESITA TU ATENCIÓN · 6                        │ AHORA                    │
+│                       │                                                 │                          │
+│ ▸ Inicio          6   │ Viaje Oaxaca                                    │ Trabajando           2   │
+│   General        21   │ ┌─────────────────────────────────────────────┐ │  ▸ Comparar vuelos 1:20  │
+│                       │ │ PERMISO  git push origin main      23 min × │ │  ▸ Ficha de Mitla  0:45  │
+│ PROYECTOS       +  ▾  │ │ Quiere publicar cambios en un remoto.       │ │                          │
+│  │ Pilas              │ │                  [No permitir] [Permitir ▾] │ │ Para hoy             0   │
+│  │ Viaje Oaxaca    3  │ └─────────────────────────────────────────────┘ │  Nada para hoy.          │
+│  │ Mudanza Puebla  1  │ ┌─────────────────────────────────────────────┐ │  [Elegir de Siguiente]   │
+│  │ Revisión F2.7   3  │ │ REVISAR  Contesta solo: listo         1 h × │ │                          │
+│  │ Paralelo F2.9   8  │ │ Listo.                                      │ │ Recientes                │
+│                       │ │                    [Abrir] [✓ Marcar hecha] │ │  ✓ Subir rama main 5 min │
+│   Rutinas             │ └─────────────────────────────────────────────┘ │  ○ Reservar taxi    1 h  │
+│   Ajustes             │ General                                         │  ○ Comparar vuelos  1 h  │
+│                       │ ┌─────────────────────────────────────────────┐ │  Ver todas (24) ›        │
+│                       │ │ RUTINA  Revisión semanal             10 h × │ │                          │
+│ · 2 trabajando, máx 4 │ │ Propone cambios en 2 proyectos.             │ │                          │
+│                       │ │                [Abrir] [Revisar propuestas] │ │                          │
+│                       │ └─────────────────────────────────────────────┘ │                          │
+├───────────────────────┴─────────────────────────────────────────────────┴──────────────────────────┤
+│ cada columna se desplaza sola · encabezados fijos                                         ~1040 px │
+└────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Anatomía de la tarjeta de atención**
+
+```
+┌────────────────────────────────────────────────────────────────┐
+│ [TIPO]  Título de la tarea                Proyecto · 23 min  × │
+│ Resumen en uno o dos renglones; «más» abre la tarea.           │
+│ 3 archivos · $0.02 · glm-5.4         (indicadores, opcionales) │
+│                               [Secundaria]  [Acción principal] │
+└────────────────────────────────────────────────────────────────┘
+```
+
+## 6. Reglas de las tarjetas
+
+| Aviso | Etiqueta | Acción principal | Otras | Qué pasa después |
+|---|---|---|---|---|
+| Permiso | Te necesita | Permitir ▾ (una vez / en esta tarea) | No permitir · Abrir | Se cierra; la herramienta sigue |
+| Pregunta | Te necesita | Responder (en la tarjeta) | Abrir · × | Se cierra; la conversación sigue |
+| Resultado | Para revisar | ✓ Marcar hecha | Abrir · × | Se cierra con «Deshacer»; la tarea pasa a Hechas |
+| Falla | Falló | Reintentar (misma conversación) | Abrir · × | Se cierra; la tarea vuelve a trabajar |
+| Revisión semanal | Rutina | Revisar propuestas (abre directo en las propuestas) | Abrir · × | Se cierra cuando no queda ninguna propuesta abierta |
+| Rutina sin permiso | Rutina · te necesita | Permitir y repetir | Abrir · × | Se cierra; corre otra vez |
+| Otra rutina | Rutina | Abrir resultado | Crear tarea · × | Se cierra |
+
+Reglas fijas:
+
+1. Toda acción tiene respuesta inmediata en la tarjeta: se cierra o cambia de estado. Nunca «no pasa nada».
+2. La × está siempre en la misma esquina y su «Deshacer» dura 5 s.
+3. Nada salta: los grupos siguen el orden de la barra (General primero y luego los proyectos), y cerrar una tarjeta no reordena las demás. Lo nuevo entra arriba de su grupo con un resaltado breve.
+4. El cuerpo no pasa de 2 renglones; el resultado completo vive en la tarea.
+5. Las columnas se desplazan cada una por su cuenta, con su encabezado fijo. «Ahora» muestra hasta 5 recientes y luego «Ver todas».
+
+## 7. Flujos
+
+1. Aprobar un resultado: Inicio → «✓ Marcar hecha» → la tarjeta se cierra con «Deshacer» (**1 paso**).
+2. Dar un permiso: Inicio o aviso de Windows → «Permitir» (**1 paso**).
+3. Revisión semanal: Inicio → «Revisar propuestas» → desmarcar → «Aplicar» (**2–3 pasos**).
+4. Nuevo proyecto: barra → «+» de Proyectos → nombre → Enter (**2 pasos**).
+5. Ver qué corre: siempre a la vista en «Ahora» y en el pie de la barra (**0 pasos**).
+
+## 8. Implicaciones (lo que hay que cambiar)
+
+- `inbox_resolve` debe emitir `InboxChanged`. Es Rust, así que hay que recompilar y reabrir Pilas.
+- Deshacer la × necesita un comando nuevo, `inbox_reopen`. Deshacer «Marcar hecha» necesita una transición nueva en `model.rs` (Hecha → Revisión, del sistema, con su fila en la tabla de pruebas).
+- «Revisar propuestas» debe abrir la tarea en sus propuestas, no al principio de la conversación (solo React).
+- «Reintentar» una falla usa la misma conversación (`task_run` con `continueLast`).
+- Orden estable de los grupos: cambio solo en React (`Home.tsx`).
+- El sistema de diseño no agrega dependencias: CSS con variables y componentes propios.
+
+## 9. Fases
+
+| Fase | Qué | Qué ganas |
+|---|---|---|
+| F5.1 | Base del sistema de diseño (tokens, botones, etiquetas, paneles, tarjeta, íconos) y la barra lateral nueva | La estructura se ve en toda la app desde el primer día |
+| F5.2 | Inicio: paneles con desplazamiento propio, tarjetas con anatomía, acciones con nombre de resultado, × con «Deshacer», orden estable, panel «Ahora» | Atender avisos sin sorpresas |
+| F5.3 | Conversación con UI generativa: una tarjeta por tipo de trabajo (comando, archivos, subagente, plan, permiso, Claude Code) y una línea de estado que diga si va bien, si espera algo de ti o si falló | Saber cuándo intervenir sin leer bloques de texto |
+| F5.4 | Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema | Todo con la misma intención |
+
+## 10. Decisiones abiertas
+
+1. **Acciones de la tarjeta:** abajo a la derecha (recomendado: ocupa el hueco y no tapa el texto) o en la fila del título (más compacto, pero apretado a 1040 px).
+2. **General:** arriba junto a Inicio, como la bandeja de lo suelto (recomendado; así lo hacen Todoist y Things con su Inbox), o como primer proyecto dentro de Proyectos.
+3. **Barra lateral:** secciones con íconos (recomendado) o riel de íconos con panel (más estructura, pero quita unos 60 px a tu ventana).
+
+## Fuentes
+
+1. Linear Docs, «Inbox»: https://linear.app/docs/inbox
+2. GitHub Docs, «Managing notifications from your inbox»: https://docs.github.com/articles/marking-notifications-as-read
+3. Todoist Help, «Customize the sidebar and navigation menu in Todoist»: https://www.todoist.com/help/todoist/features/customize-the-sidebar-and-navigation-menu-in-todoist-S9JLTYqZV
+4. Things Support, «An In-Depth Look at Today, Upcoming, Anytime, and Someday»: https://culturedcode.com/things/support/articles/4001304/
+5. Linear Docs, «Favorites»: https://linear.app/docs/favorites
+6. Linear Docs, «Projects»: https://linear.app/docs/projects
