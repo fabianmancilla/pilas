@@ -1,11 +1,13 @@
 /**
- * Proyecto (F1.7, F1.13): encabezado con objetivo, carpeta y lo que usan sus tareas (modelo y permisos);
- * pestañas Tareas (lista agrupada por estado o tablero: crear en línea, editar, mover, fecha, "para
- * hoy") y Notas y skills (memoria, skills y retrospectivas del proyecto).
+ * Proyecto (F1.7, F1.13): encabezado con objetivo, carpeta, lo que usan sus tareas (modelo y permisos)
+ * y el avance de lo que está en Ahora (F4.1); pestañas Tareas (lista agrupada por estado o tablero:
+ * crear en línea, editar, mover, fecha, "para hoy"), Ruta (F4.2: hitos), Rutinas, Notas y skills
+ * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
+import { NowProgress, RoadmapView, useMilestones } from "./Roadmap";
 import {
   archiveProject,
   costsByProject,
@@ -82,7 +84,7 @@ const canRunTask = (task: Task, run: Run | null) => (task.status === "backlog" |
 
 type Selectable = { selected: boolean; selecting: boolean; onSelect: (range: boolean) => void };
 
-function TaskRow({ task, run, today, sel }: { task: Task; run: Run | null; today: string; sel?: Selectable }) {
+function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | null; today: string; sel?: Selectable; milestone?: string }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = canRunTask(task, run);
   const sub = run ? runLine(run) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
@@ -120,6 +122,11 @@ function TaskRow({ task, run, today, sel }: { task: Task; run: Run | null; today
         <span className="row-title">{task.title}</span>
         {sub && <span className="row-sub">{sub}</span>}
       </span>
+      {milestone && (
+        <span className="chip ms" title="Hito de la ruta">
+          ◆ {milestone}
+        </span>
+      )}
       {due && <span className={`chip ${due.late && task.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
       <button
         className={`icon-btn sun ${task.today ? "on" : ""}`}
@@ -288,7 +295,9 @@ function useSelection(order: string[]) {
   return { sel, toggle, clear: () => setSel(new Set()) };
 }
 
-function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string }) {
+type MsName = (t: Task) => string | undefined;
+
+function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [showDone, setShowDone] = useState(false);
   const groups = LIST_GROUPS.map(([status, label]) => [status, label, tasks.filter((t) => t.status === status)] as const);
   const order = [...groups.flatMap(([, , items]) => items), ...(showDone ? done : [])].map((t) => t.id);
@@ -303,7 +312,7 @@ function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[];
           <Section key={status} title={label} count={items.length}>
             {items.length === 0 && <p className="empty-note">{status === "next" ? "Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente." : "Sin tareas."}</p>}
             {items.map((t) => (
-              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} />
+              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
             ))}
           </Section>
         );
@@ -319,7 +328,7 @@ function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[];
           )
         }
       >
-        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} />)}
+        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />)}
       </Section>
       {picked.length > 0 && <SelectionBar tasks={picked} runFor={runFor} clear={clear} />}
     </div>
@@ -335,7 +344,7 @@ const BOARD: Array<[TaskStatus, string, boolean]> = [
 ];
 
 /** Tablero: arrastrar entre Backlog, Siguiente y Hechas (En curso y Revisión los pone el sistema). */
-function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string }) {
+function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [drag, setDrag] = useState<Task | null>(null);
   const [over, setOver] = useState<{ status: TaskStatus; before: string | null } | null>(null);
   const cols = useMemo(() => {
@@ -391,6 +400,7 @@ function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]
               const run = runFor(t);
               const locked = !!run && ACTIVE_STATES.has(run.state);
               const due = t.dueDate ? fmtDue(t.dueDate, today) : null;
+              const ms = msName(t);
               return (
                 <div
                   key={t.id}
@@ -423,9 +433,10 @@ function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]
                     <Glyph task={t} run={run} />
                     <span className="card-title">{t.title}</span>
                   </div>
-                  {(run || due || t.today) && (
+                  {(run || due || t.today || ms) && (
                     <div className="card-meta">
                       {run && <span className="card-run">{runLine(run)}</span>}
+                      {ms && <span className="chip ms">◆ {ms}</span>}
                       {due && <span className={`chip ${due.late && t.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
                       {t.today && <span className="chip">☀ hoy</span>}
                     </div>
@@ -527,6 +538,7 @@ function ProjectHeader({ project }: { project: Project }) {
         <ProjectDefaults project={project} save={save} />
       </div>
       <div className="view-tools">
+        {!isGeneral && <NowProgress projectId={project.id} />}
         <ProjectSpend projectId={project.id} />
         {!isGeneral && (
           <button
@@ -563,6 +575,11 @@ function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; 
         <button role="tab" aria-selected={tab === "tasks"} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
           Tareas
         </button>
+        {id !== GENERAL && (
+          <button role="tab" aria-selected={tab === "route"} className={tab === "route" ? "on" : ""} onClick={() => go("route")}>
+            Ruta
+          </button>
+        )}
         <button role="tab" aria-selected={tab === "routines"} className={tab === "routines" ? "on" : ""} onClick={() => go("routines")}>
           Rutinas
         </button>
@@ -626,6 +643,9 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     localStorage.setItem(`pilas:vista:${id}`, m);
   };
   const runFor = (t: Task) => openRunOfTask(runs, t.id);
+  const milestones = useMilestones(id);
+  const msTitles = useMemo(() => new Map((milestones ?? []).map((m) => [m.id, m.title])), [milestones]);
+  const msName: MsName = (t) => (t.milestoneId ? msTitles.get(t.milestoneId) : undefined);
 
   if (!project) return <div className="view-empty">Este proyecto no existe o está archivado.</div>;
   return (
@@ -638,15 +658,17 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
         <ProjectRoutines projectId={id} />
       ) : tab === "history" ? (
         <ProjectHistory project={project} />
+      ) : tab === "route" && id !== GENERAL ? (
+        <RoadmapView project={project} />
       ) : (
         <>
           <QuickAdd projectId={id} />
           {tasks === null ? (
             <p className="empty-note">Cargando…</p>
           ) : mode === "list" ? (
-            <ListView tasks={tasks} done={done} runFor={runFor} today={today} />
+            <ListView tasks={tasks} done={done} runFor={runFor} today={today} msName={msName} />
           ) : (
-            <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} />
+            <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} msName={msName} />
           )}
         </>
       )}

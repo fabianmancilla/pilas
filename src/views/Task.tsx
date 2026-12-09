@@ -34,6 +34,7 @@ import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
+import { MilestoneSelect } from "./Roadmap";
 import { ModelSelect } from "../work/models";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -449,6 +450,7 @@ export function TaskView({ id }: { id: string }) {
               </option>
             ))}
           </select>
+          <MilestoneSelect task={task} />
         </div>
         {showNotes && (
           <div className="notes">

@@ -378,8 +378,8 @@ Hecho cuando:
 
 | ID | Tarea | Tamaño |
 |---|---|---|
-| F4.1 | `milestones` + avance (hechas/total) + encabezado del proyecto | M |
-| F4.2 | Vista Ruta (Ahora / Siguiente / Después, confianza, fecha opcional) y tablero con arrastrar | M |
+| F4.1 | `milestones` + avance (hechas/total) + encabezado del proyecto ✅ | M |
+| F4.2 | Vista Ruta (Ahora / Siguiente / Después, confianza, fecha opcional) y tablero con arrastrar ✅ | M |
 | F4.3 | "Planifica conmigo": sesión de planeación con la herramienta `plan_propose` (solo ahí: 0 tokens en las demás) → propuesta de hitos y tareas que se aplica con un clic | M |
 | F4.4 | Revisión semanal (rutina sugerida, viernes 17:00) con los episodios de la semana → propuesta de qué subir a Ahora y qué archivar | S |
 | F4.5 | Exportar la ruta a Markdown y búsqueda de texto completo (FTS5) en tareas | S |
@@ -398,7 +398,7 @@ Hecho cuando:
 | F1 | `rusqlite` 0.43 (`bundled`), `tauri` con `tray-icon`, `tauri-plugin-single-instance` 2.5 | `cmdk` 1.1 |
 | F2 | ~~`tauri-plugin-notification` 2.8~~ → `windows` 0.62 (`UI_Notifications`, `Data_Xml_Dom`) y `winreg` 0.56, que ya venían con Tauri (F2.5: el plugin no avisa del clic en escritorio); `similar` 2.7, `flate2` 1.1, `sha2` 0.11 (F2.7: diferencias y copias `.gz` del diario; flate2 y sha2 ya venían con Tauri) | ~~`@tauri-apps/plugin-notification` 2.8~~, `@tanstack/react-virtual` 3.14 |
 | F3 | `croner` 5.0.1, `tauri-plugin-autostart` 2.7.0, `tauri-plugin-global-shortcut` 2.4.1 | ~~`cronstrue` 3.66~~ (no hizo falta: `schedule.rs` ya dice en español cómo entendió el horario) |
-| F4 | — | `@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0 |
+| F4 | — | ~~`@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0~~ (no hizo falta: el arrastre nativo del tablero de F1 sirve para hitos y tareas) |
 
 Todas son dependencias del proyecto: nada se instala en el sistema.
 

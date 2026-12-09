@@ -1,0 +1,582 @@
+/**
+ * Proyecto › Ruta (F4.2): hitos en Ahora (este mes) · Siguiente · Después, con su avance (tareas
+ * hechas / tareas del hito). Se arrastran hitos entre columnas (o para ordenarlos) y tareas a un hito
+ * o a «Sin hito»; todo tiene también su control sin ratón (Mover a…, el hito en el encabezado de la
+ * tarea). Clic en un hito: sus tareas, fecha, confianza y notas. Abajo, las tareas sin hito y los
+ * hitos cerrados.
+ */
+import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { navigate } from "../nav";
+import {
+  HORIZONS,
+  listTasks,
+  localDate,
+  milestoneCreate,
+  milestoneDelete,
+  milestonesList,
+  milestoneUpdate,
+  openProjectFolder,
+  roadmapExport,
+  type Confidence,
+  type Horizon,
+  type Milestone,
+  type Project,
+  type Run,
+  type Task,
+} from "../work/api";
+import { bumpRoadmap, createTaskNoted, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
+import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
+
+/** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando. */
+export function useMilestones(projectId: string | null | undefined): Milestone[] | null {
+  const tasksVersion = useWork((s) => s.tasksVersion);
+  const rev = useWork((s) => s.roadmapRev);
+  const [state, setState] = useState<{ for: string; list: Milestone[] } | null>(null);
+  useEffect(() => {
+    if (!projectId) return;
+    let alive = true;
+    void milestonesList(projectId)
+      .then((list) => alive && setState({ for: projectId, list }))
+      .catch(() => alive && setState({ for: projectId, list: [] }));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, tasksVersion, rev]);
+  if (!projectId) return [];
+  return state?.for === projectId ? state.list : null;
+}
+
+export const pct = (done: number, total: number) => (total > 0 ? Math.round((done * 100) / total) : 0);
+
+function Bar({ done, total }: { done: number; total: number }) {
+  return (
+    <span className="ms-bar" aria-hidden>
+      <span style={{ width: `${total > 0 ? (done * 100) / total : 0}%` }} />
+    </span>
+  );
+}
+
+/** Encabezado del proyecto: el avance del bloque Ahora (F4.1). Clic: la Ruta. */
+export function NowProgress({ projectId }: { projectId: string }) {
+  const ms = useMilestones(projectId);
+  const now = (ms ?? []).filter((m) => m.horizon === "now" && !m.doneAt);
+  if (!now.length) return null;
+  const done = now.reduce((a, m) => a + m.done, 0);
+  const total = now.reduce((a, m) => a + m.total, 0);
+  const label = now.length === 1 ? now[0].title : `${now.length} hitos`;
+  return (
+    <button
+      className="link now-progress"
+      title={`${now.map((m) => `${m.title}: ${m.done} de ${m.total}`).join("\n")}\n\nVer la ruta`}
+      onClick={() => navigate({ kind: "project", id: projectId, tab: "route" })}
+    >
+      <span className="muted">Ahora:</span> <span className="now-label">{label}</span> <Bar done={done} total={total} />
+      <b>{total > 0 ? `${pct(done, total)} %` : "sin tareas"}</b>
+    </button>
+  );
+}
+
+/** El hito de una tarea (encabezado de la Tarea). Solo aparece si el proyecto tiene hitos. */
+export function MilestoneSelect({ task, disabled }: { task: Task; disabled?: boolean }) {
+  const ms = useMilestones(task.projectId);
+  const options = (ms ?? []).filter((m) => !m.doneAt || m.id === task.milestoneId);
+  if (!options.length) return null;
+  return (
+    <select
+      className="milestone-move"
+      value={task.milestoneId ?? ""}
+      disabled={disabled}
+      title="Hito de la ruta"
+      onChange={(e) => void updateTaskNoted(task.id, { milestoneId: e.target.value }).catch(toastError)}
+    >
+      <option value="">◆ sin hito</option>
+      {HORIZONS.map(([h, label]) => {
+        const group = options.filter((m) => m.horizon === h);
+        return group.length ? (
+          <optgroup key={h} label={label}>
+            {group.map((m) => (
+              <option key={m.id} value={m.id}>
+                ◆ {m.title}
+                {m.doneAt ? " (cerrado)" : ""}
+              </option>
+            ))}
+          </optgroup>
+        ) : null;
+      })}
+    </select>
+  );
+}
+
+type Drag = { kind: "milestone"; m: Milestone } | { kind: "task"; t: Task } | null;
+type TaskDrag = { draggable: boolean; onDragStart: (e: DragEvent) => void; onDragEnd: () => void };
+type Over = { kind: "col"; horizon: Horizon; before: string | null } | { kind: "ms"; id: string } | { kind: "loose" } | null;
+
+const CONF_LABEL: Record<Confidence, string> = { alta: "confianza alta", media: "confianza media", baja: "confianza baja" };
+
+/** Posición para dejar `id` antes de `beforeId` en `list` (o al final). */
+function positionIn(list: Milestone[], id: string, beforeId: string | null): number {
+  const rest = list.filter((m) => m.id !== id);
+  if (beforeId) {
+    const i = rest.findIndex((m) => m.id === beforeId);
+    if (i === 0) return rest[0].position - 1;
+    if (i > 0) return (rest[i - 1].position + rest[i].position) / 2;
+  }
+  const last = rest[rest.length - 1];
+  return last ? last.position + 1 : 1;
+}
+
+async function changeMilestone(id: string, patch: Parameters<typeof milestoneUpdate>[1]) {
+  try {
+    await milestoneUpdate(id, patch);
+    bumpRoadmap();
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+export function RoadmapView({ project }: { project: Project }) {
+  const ms = useMilestones(project.id);
+  const version = useWork((s) => s.tasksVersion);
+  const runs = useWork((s) => s.runs);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [drag, setDrag] = useState<Drag>(null);
+  const [over, setOver] = useState<Over>(null);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [showClosed, setShowClosed] = useState(false);
+  const [allLoose, setAllLoose] = useState(false);
+  const today = localDate();
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      listTasks({ projectId: project.id, statuses: ["doing", "review", "next", "backlog"] }),
+      listTasks({ projectId: project.id, statuses: ["done"], inMilestones: true }),
+    ])
+      .then(([pending, done]) => alive && setTasks([...pending, ...done]))
+      .catch(toastError);
+    return () => {
+      alive = false;
+    };
+  }, [project.id, version]);
+
+  const byMilestone = useMemo(() => {
+    const map: Record<string, Task[]> = {};
+    for (const t of tasks ?? []) if (t.milestoneId) (map[t.milestoneId] ??= []).push(t);
+    return map;
+  }, [tasks]);
+  const loose = (tasks ?? []).filter((t) => !t.milestoneId && t.kind !== "planning" && t.status !== "done");
+  const openMs = (ms ?? []).filter((m) => !m.doneAt);
+  const closed = (ms ?? []).filter((m) => m.doneAt).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
+  const runFor = (t: Task): Run | null => openRunOfTask(runs, t.id);
+
+  const endDrag = () => {
+    setDrag(null);
+    setOver(null);
+  };
+  const toggle = (id: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  function dropMilestone(horizon: Horizon, beforeId: string | null) {
+    const d = drag;
+    endDrag();
+    if (d?.kind !== "milestone" || beforeId === d.m.id) return;
+    const column = openMs.filter((m) => m.horizon === horizon);
+    const position = positionIn(column, d.m.id, beforeId);
+    if (horizon === d.m.horizon && !beforeId && column[column.length - 1]?.id === d.m.id) return;
+    void changeMilestone(d.m.id, { horizon, position });
+  }
+
+  function dropTask(milestoneId: string) {
+    const d = drag;
+    endDrag();
+    if (d?.kind !== "task" || (d.t.milestoneId ?? "") === milestoneId) return;
+    void updateTaskNoted(d.t.id, { milestoneId }).catch(toastError);
+  }
+
+  /** Lo que se puede arrastrar: hitos y tareas (dentro de un hito o sueltas). */
+  const taskDragProps = (t: Task): TaskDrag => ({
+    draggable: true,
+    onDragStart: (e: DragEvent) => {
+      e.stopPropagation();
+      e.dataTransfer.setData("text/plain", t.id);
+      e.dataTransfer.effectAllowed = "move";
+      setDrag({ kind: "task", t });
+    },
+    onDragEnd: endDrag,
+  });
+
+  async function exportRoute(save: boolean) {
+    try {
+      const r = await roadmapExport(project.id, save);
+      if (save) {
+        toast("Guardé RUTA.md en la carpeta del proyecto", "info", { label: "Abrir carpeta", run: () => void openProjectFolder(project.id).catch(toastError) });
+      } else {
+        await navigator.clipboard.writeText(r.markdown);
+        toast("Copié la ruta en Markdown");
+      }
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  if (ms === null || tasks === null) return <p className="empty-note">Cargando…</p>;
+  const empty = ms.length === 0;
+
+  return (
+    <div className="roadmap">
+      <div className="roadmap-tools">
+        <span className="muted small">
+          {empty
+            ? "La ruta junta tus tareas en hitos: lo de Ahora (este mes), lo Siguiente y lo de Después. Escribe el primero en una columna."
+            : "Arrastra hitos entre columnas y tareas a un hito · fecha solo si tú la pones"}
+        </span>
+        <div className="spacer" />
+        {!empty && (
+          <select
+            className="export-menu"
+            value=""
+            title="Exportar la ruta en Markdown"
+            onChange={(e) => {
+              const v = e.target.value;
+              e.target.value = "";
+              if (v) void exportRoute(v === "save");
+            }}
+          >
+            <option value="">Exportar…</option>
+            <option value="copy">Copiar como Markdown</option>
+            <option value="save">Guardar RUTA.md en la carpeta del proyecto</option>
+          </select>
+        )}
+      </div>
+
+      <div className="roadmap-cols">
+        {HORIZONS.map(([h, label, hint]) => {
+          const column = openMs.filter((m) => m.horizon === h);
+          const canDrop = drag?.kind === "milestone";
+          return (
+            <div
+              key={h}
+              className={`ms-col ${canDrop ? "can-drop" : ""} ${over?.kind === "col" && over.horizon === h ? "over" : ""}`}
+              onDragOver={(e) => {
+                if (!canDrop) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (over?.kind !== "col" || over.horizon !== h || over.before !== null) setOver({ kind: "col", horizon: h, before: null });
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (canDrop) dropMilestone(h, null);
+              }}
+            >
+              <div className="board-head" title={hint}>
+                {label} <span className="count">{column.length}</span>
+                <span className="ms-hint">{hint}</span>
+              </div>
+              {column.map((m) => (
+                <MilestoneCard
+                  key={m.id}
+                  m={m}
+                  tasks={byMilestone[m.id] ?? []}
+                  open={open.has(m.id)}
+                  toggle={() => toggle(m.id)}
+                  today={today}
+                  runFor={runFor}
+                  taskDragProps={taskDragProps}
+                  dragging={drag?.kind === "milestone" && drag.m.id === m.id}
+                  dropBefore={over?.kind === "col" && over.before === m.id}
+                  taskOver={over?.kind === "ms" && over.id === m.id}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", m.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDrag({ kind: "milestone", m });
+                  }}
+                  onDragEnd={endDrag}
+                  onDragOver={(e) => {
+                    if (drag?.kind === "milestone") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (over?.kind !== "col" || over.before !== m.id) setOver({ kind: "col", horizon: h, before: m.id });
+                    } else if (drag?.kind === "task") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (over?.kind !== "ms" || over.id !== m.id) setOver({ kind: "ms", id: m.id });
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (drag?.kind === "milestone") dropMilestone(h, m.id);
+                    else if (drag?.kind === "task") dropTask(m.id);
+                  }}
+                />
+              ))}
+              {column.length === 0 && <div className="board-empty">{canDrop ? "Suelta aquí" : "Sin hitos"}</div>}
+              <NewMilestone projectId={project.id} horizon={h} />
+            </div>
+          );
+        })}
+      </div>
+
+      <section
+        className={`ms-loose ${drag?.kind === "task" && drag.t.milestoneId ? "can-drop" : ""} ${over?.kind === "loose" ? "over" : ""}`}
+        onDragOver={(e) => {
+          if (drag?.kind !== "task" || !drag.t.milestoneId) return;
+          e.preventDefault();
+          if (over?.kind !== "loose") setOver({ kind: "loose" });
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          dropTask("");
+        }}
+      >
+        <div className="board-head">
+          Sin hito <span className="count">{loose.length}</span>
+          <span className="ms-hint">{loose.length ? "arrastra una tarea a un hito" : drag?.kind === "task" ? "suelta aquí para quitarle el hito" : "todas tus tareas pendientes tienen hito"}</span>
+        </div>
+        {loose.length > 0 && (
+          <div className="ms-loose-list">
+            {(allLoose ? loose : loose.slice(0, 24)).map((t) => (
+              <button
+                key={t.id}
+                className={`ms-task-chip ${drag?.kind === "task" && drag.t.id === t.id ? "dragging" : ""}`}
+                title={`${t.title}\nArrástrala a un hito · clic: abrir`}
+                onClick={() => navigate({ kind: "task", id: t.id })}
+                {...taskDragProps(t)}
+              >
+                <Glyph task={t} run={runFor(t)} />
+                <span className="ms-task-title">{t.title}</span>
+              </button>
+            ))}
+            {loose.length > 24 && (
+              <button className="link" onClick={() => setAllLoose((v) => !v)}>
+                {allLoose ? "ver menos" : `ver las ${loose.length}`}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {closed.length > 0 && (
+        <section className="ms-closed">
+          <div className="board-head">
+            Hechos <span className="count">{closed.length}</span>
+            <button className="link" onClick={() => setShowClosed((v) => !v)}>
+              {showClosed ? "ocultar" : "ver"}
+            </button>
+          </div>
+          {showClosed && (
+            <div className="ms-closed-list">
+              {closed.map((m) => (
+                <div key={m.id} className="ms-closed-row">
+                  <span className="ms-check">✓</span>
+                  <span className="ms-title">{m.title}</span>
+                  <span className="muted small">
+                    {m.done}/{m.total} · {HORIZONS.find(([h]) => h === m.horizon)?.[1]}
+                  </span>
+                  <div className="spacer" />
+                  <button className="link" onClick={() => void changeMilestone(m.id, { done: false })}>
+                    Reabrir
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function NewMilestone({ projectId, horizon }: { projectId: string; horizon: Horizon }) {
+  const [text, setText] = useState("");
+  async function add() {
+    const title = text.trim();
+    if (!title) return;
+    try {
+      await milestoneCreate({ projectId, title, horizon });
+      setText("");
+      bumpRoadmap();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  return (
+    <input
+      className="ms-add"
+      placeholder="+ Hito (Enter)"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void add();
+        } else if (e.key === "Escape") setText("");
+      }}
+    />
+  );
+}
+
+type CardProps = {
+  m: Milestone;
+  tasks: Task[];
+  open: boolean;
+  toggle: () => void;
+  today: string;
+  runFor: (t: Task) => Run | null;
+  taskDragProps: (t: Task) => TaskDrag;
+  dragging: boolean;
+  dropBefore: boolean;
+  taskOver: boolean;
+  onDragStart: (e: DragEvent) => void;
+  onDragEnd: () => void;
+  onDragOver: (e: DragEvent) => void;
+  onDrop: (e: DragEvent) => void;
+};
+
+function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, dragging, dropBefore, taskOver, ...dnd }: CardProps) {
+  const complete = m.total > 0 && m.done === m.total;
+  const due = m.targetDate ? fmtDue(m.targetDate, today) : null;
+  return (
+    <div
+      className={`ms-card ${complete ? "complete" : ""} ${dragging ? "dragging" : ""} ${dropBefore ? "drop-before" : ""} ${taskOver ? "task-over" : ""}`}
+      draggable={!open}
+      title={open ? undefined : "Arrastra para moverlo · clic: sus tareas y datos"}
+      {...dnd}
+    >
+      <div className="ms-top" onClick={toggle}>
+        <button
+          className="ms-toggle"
+          aria-expanded={open}
+          aria-label={open ? "Cerrar detalle" : "Ver tareas y datos"}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle();
+          }}
+        >
+          {open ? "▾" : "▸"}
+        </button>
+        {open ? (
+          <span className="ms-title" onClick={(e) => e.stopPropagation()}>
+            <EditableText value={m.title} placeholder="Título del hito" title="Clic para cambiar el nombre" onSave={(v) => (v.trim() ? changeMilestone(m.id, { title: v }) : undefined)} />
+          </span>
+        ) : (
+          <span className="ms-title">{m.title}</span>
+        )}
+        <span className="ms-count" title={`${m.done} hechas de ${m.total}`}>
+          {m.total > 0 ? `${m.done}/${m.total}` : "0"}
+        </span>
+      </div>
+      <div className="ms-progress">
+        <Bar done={m.done} total={m.total} />
+        <span className="ms-pct">{m.total > 0 ? `${pct(m.done, m.total)} %` : "sin tareas"}</span>
+      </div>
+      {(due || m.confidence || complete) && (
+        <div className="ms-meta">
+          {due && <span className={`chip ${due.late ? "late" : ""}`}>{due.isToday ? "para hoy" : `para el ${due.text}`}</span>}
+          {m.confidence && <span className="chip">{CONF_LABEL[m.confidence]}</span>}
+          {complete && (
+            <button className="link ms-close" onClick={() => void changeMilestone(m.id, { done: true })} title="Pasa a «Hechos»">
+              ✓ Completo · cerrar hito
+            </button>
+          )}
+        </div>
+      )}
+      {open && <MilestoneDetail m={m} tasks={tasks} runFor={runFor} taskDragProps={taskDragProps} />}
+    </div>
+  );
+}
+
+function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; tasks: Task[]; runFor: (t: Task) => Run | null; taskDragProps: (t: Task) => TaskDrag }) {
+  const [text, setText] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  async function addTask() {
+    const title = text.trim();
+    if (!title) return;
+    try {
+      await createTaskNoted({ projectId: m.projectId, title, milestoneId: m.id });
+      setText("");
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function remove() {
+    try {
+      const freed = await milestoneDelete(m.id);
+      bumpRoadmap();
+      toast(freed.length ? `Eliminé «${m.title}»; sus ${freed.length} tareas quedaron sin hito` : `Eliminé «${m.title}»`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  return (
+    <div className="ms-detail" draggable={false} onDragStart={(e) => e.stopPropagation()}>
+      {tasks.length > 0 && (
+        <ul className="ms-tasks">
+          {tasks.map((t) => (
+            <li key={t.id} className={t.status === "done" ? "is-done" : ""} title="Clic: abrir · arrastra a otro hito" onClick={() => navigate({ kind: "task", id: t.id })} {...taskDragProps(t)}>
+              <Glyph task={t} run={runFor(t)} />
+              <span className="ms-task-title">{t.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <input
+        className="ms-add"
+        placeholder="+ Tarea en este hito (Enter: al backlog)"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void addTask();
+          }
+        }}
+      />
+      <div className="ms-fields">
+        <div className="ms-field-row">
+          <select value={m.horizon} title="Mover a otra columna" onChange={(e) => void changeMilestone(m.id, { horizon: e.target.value as Horizon })}>
+            {HORIZONS.map(([h, label]) => (
+              <option key={h} value={h}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <input type="date" value={m.targetDate ?? ""} title="Para cuándo (opcional)" onChange={(e) => void changeMilestone(m.id, { targetDate: e.target.value })} />
+          <select value={m.confidence ?? ""} title="Qué tan seguro estás" onChange={(e) => void changeMilestone(m.id, { confidence: e.target.value as Confidence | "" })}>
+            <option value="">confianza…</option>
+            <option value="alta">alta</option>
+            <option value="media">media</option>
+            <option value="baja">baja</option>
+          </select>
+        </div>
+        <EditableText multiline value={m.notes} placeholder="Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)" onSave={(v) => changeMilestone(m.id, { notes: v })} />
+      </div>
+      <div className="ms-actions">
+        <button className="ghost" onClick={() => void changeMilestone(m.id, { done: true })}>
+          Cerrar hito
+        </button>
+        <div className="spacer" />
+        {confirm ? (
+          <>
+            <span className="muted small">{tasks.length ? `Sus ${tasks.length} tareas se quedan, sin hito.` : "¿Seguro?"}</span>
+            <button className="danger" onClick={() => void remove()}>
+              Sí, eliminar
+            </button>
+            <button className="ghost" onClick={() => setConfirm(false)}>
+              No
+            </button>
+          </>
+        ) : (
+          <button className="ghost" onClick={() => setConfirm(true)}>
+            Eliminar
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

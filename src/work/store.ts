@@ -78,6 +78,8 @@ export type WorkState = {
   routines: { rev: number; paused: boolean | null };
   /** Sube con cada atajo global (system.rs): App abre la captura rápida. */
   capture: number;
+  /** Ruta (F4): sube cuando cambian los hitos (la Ruta y el encabezado del proyecto recargan). */
+  roadmapRev: number;
   error: string | null;
 };
 
@@ -96,6 +98,7 @@ let state: WorkState = {
   returned: null,
   routines: { rev: 0, paused: null },
   capture: 0,
+  roadmapRev: 0,
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -257,6 +260,11 @@ export async function moveTaskNoted(id: string, to: TaskStatus, position?: numbe
   const task = await moveTask(id, to, position);
   noteTask(task);
   return task;
+}
+
+/** Cambiaron los hitos de algún proyecto: la Ruta y el avance del encabezado recargan. */
+export function bumpRoadmap() {
+  set((s) => ({ roadmapRev: s.roadmapRev + 1 }));
 }
 
 /** Algo cambió en las rutinas (guardar, borrar, una corrida que empieza o termina): la vista recarga. */
