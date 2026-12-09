@@ -374,7 +374,7 @@ Hecho cuando:
 3. Una rutina que intenta escribir sin permiso no escribe y deja el pendiente. ✅ (9 dic) Con GLM: «crea nota-rutina.md» → el guardián negó `escritura:proyecto`, el archivo no se creó y el aviso dijo qué faltó; *Permitir y repetir* desde Inicio → corrió otra vez, creó el archivo y el aviso viejo se resolvió. Prueba sin modelo: `rutina_sin_permiso_y_permitir`.
 4. El intérprete de frases pasa sus pruebas. ✅ `cargo test --lib schedule::` (8 pruebas, ~65 frases) y las 410 frases del selector contra `routine_preview`.
 
-### Fase 4: ruta y avance
+### Fase 4: ruta y avance ✅ (9 dic)
 
 | ID | Tarea | Tamaño |
 |---|---|---|
