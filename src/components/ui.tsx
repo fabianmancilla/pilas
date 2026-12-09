@@ -1,6 +1,52 @@
 /** Piezas pequeñas compartidas por las vistas: texto editable, avisos flotantes, estado, fechas. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { RUN_STATE_LABEL, type Run, type Task } from "../work/api";
+import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
+
+const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
+
+/**
+ * Lo que dice una ejecución en una línea (Inicio, Proyecto): con plan y trabajando, el paso actual
+ * («2/5 Correr las pruebas · editando policy.ts»); si no, lo que hace o su estado.
+ */
+export function runLine(run: Run): string {
+  const active = ACTIVE.has(run.state);
+  const plan = planOf(run);
+  const doing = active ? (run.activity ?? RUN_STATE_LABEL[run.state]) : RUN_STATE_LABEL[run.state];
+  if (plan && active && plan.done < plan.steps.length) {
+    const step = `${plan.done + 1}/${plan.steps.length} ${plan.steps[plan.done]}`;
+    return run.activity && run.activity !== "actualizando el plan" ? `${step} · ${run.activity}` : step;
+  }
+  return doing;
+}
+
+/** Tarea › Plan (F2.8): los pasos que publicó el agente, con el actual marcado mientras trabaja. */
+export function PlanBlock({ run }: { run: Run | null }) {
+  const plan = planOf(run);
+  if (!run || !plan) return null;
+  const active = ACTIVE.has(run.state);
+  const n = plan.steps.length;
+  return (
+    <div className="plan">
+      <div className="side-head">
+        <h3>Plan</h3>
+        <span className="muted">{plan.done >= n ? "completo" : `${plan.done} de ${n} hechos`}</span>
+      </div>
+      <ol className="plan-steps">
+        {plan.steps.map((s, i) => {
+          const state = i < plan.done ? "done" : i === plan.done && active ? "now" : "todo";
+          return (
+            <li key={i} className={`plan-step ${state}`} title={state === "now" ? "en este paso" : undefined}>
+              <span className="plan-mark" aria-hidden>
+                {state === "done" ? "✓" : state === "now" ? "◐" : "○"}
+              </span>
+              <span>{s}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
 // ─────────────────────── Texto editable en línea ───────────────────────
 

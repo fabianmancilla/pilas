@@ -238,6 +238,18 @@ export type History = { entries: HistoryEntry[]; memoryError: string | null };
 
 export type PromptMode = "prompt" | "steer" | "follow_up";
 
+/** Plan que publica el agente con `task_plan` (F2.8): pasos y cuántos van hechos. */
+export type Plan = { steps: string[]; done: number };
+export function planOf(run: Pick<Run, "planJson"> | null | undefined): Plan | null {
+  if (!run?.planJson) return null;
+  try {
+    const p = JSON.parse(run.planJson) as Plan;
+    return Array.isArray(p.steps) && p.steps.length ? { steps: p.steps.map(String), done: Math.max(0, Math.min(Number(p.done) || 0, p.steps.length)) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Retrospectiva de una ejecución ahora (la hace Pilas, una a la vez). */
 export const retroNow = (runId: string) => invoke<void>("retro_now", { runId });
 export const retroJobs = () => invoke<RetroJobView[]>("retro_jobs");
