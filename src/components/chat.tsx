@@ -173,15 +173,17 @@ export function useElapsed(running: boolean) {
 
 /** `memo`: en el chat y en Trabajos solo se vuelve a pintar la herramienta que cambió. */
 export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
-  useElapsed(item.status === "running");
-  const elapsed = item.durationMs ?? Date.now() - item.startedAt;
+  // Esperando un diálogo (el permiso del guardián): no corre, así que no cuenta tiempo.
+  const waiting = item.status === "running" ? item.waiting : undefined;
+  useElapsed(item.status === "running" && !waiting);
+  const elapsed = item.durationMs ?? Date.now() - item.startedAt - (item.waitedMs ?? 0);
   return (
-    <div className={`tool tool-${item.status}`}>
+    <div className={`tool tool-${item.status}${waiting ? " tool-waiting" : ""}`}>
       <div className="tool-head">
         <span className="dot" />
         <strong>{item.name.startsWith("mcp__escritorio__") ? `🖥 ${item.name.slice(17)}` : item.name}</strong>
         <span className="muted">{argSummary(item.args)}</span>
-        <span className="tool-time">{elapsed > 0 ? fmtMs(elapsed) : ""}</span>
+        <span className="tool-time">{waiting ? (waiting === "permiso" ? "esperando permiso" : "esperando tu respuesta") : elapsed > 0 ? fmtMs(elapsed) : ""}</span>
       </div>
       {item.image && (
         <img className="tool-shot" src={item.image} alt="captura" title="Clic para abrir en grande" onClick={() => window.open(item.image, "_blank")} />

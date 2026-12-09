@@ -57,6 +57,11 @@ export type Item =
       image?: string;
       startedAt: number;
       durationMs?: number;
+      /** Mientras hay un diálogo abierto (casi siempre el permiso que pidió el guardián antes de
+       *  ejecutarla) la herramienta no corre: la tarjeta lo dice y ese rato no cuenta en su tiempo. */
+      waiting?: "permiso" | "respuesta";
+      waitingSince?: number;
+      waitedMs?: number;
     }
   | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" };
 
@@ -287,7 +292,9 @@ function onPiEvent(state: State, e: PiEvent): State {
           status: e.isError ? "error" : "done",
           output: textOf(e.result) || it.output,
           image: imageOf(e.result) ?? it.image,
-          durationMs: e.durationMs ?? Date.now() - it.startedAt,
+          durationMs: e.durationMs ?? Date.now() - it.startedAt - waitedMs(it),
+          waiting: undefined,
+          waitingSince: undefined,
         })),
       });
 
@@ -363,6 +370,7 @@ function onExtensionUi(state: State, e: PiEvent): State {
     case "editor":
       return {
         ...state,
+        items: markWaiting(state.items, String(e.title ?? "")),
         dialogs: [
           ...state.dialogs,
           {
@@ -381,6 +389,27 @@ function onExtensionUi(state: State, e: PiEvent): State {
     default:
       return state; // setStatus, setTitle, set_editor_text: sin uso por ahora
   }
+}
+
+type ToolItem = Extract<Item, { kind: "tool" }>;
+
+/** Lo que lleva esperando una herramienta (diálogos ya cerrados + el que sigue abierto). */
+function waitedMs(it: ToolItem, now = Date.now()): number {
+  return (it.waitedMs ?? 0) + (it.waitingSince ? now - it.waitingSince : 0);
+}
+
+/** Llegó un diálogo: las herramientas en curso esperan (permiso si es del guardián, 🔐). */
+function markWaiting(items: Item[], title: string): Item[] {
+  if (title.startsWith("pilas:")) return items; // turnos y consultas internas: los contesta Pilas
+  const why = title.startsWith("🔐") ? "permiso" : "respuesta";
+  const now = Date.now();
+  return items.map((it) => (it.kind === "tool" && it.status === "running" && !it.waitingSince ? { ...it, waiting: why, waitingSince: now } : it));
+}
+
+/** Ya no queda ningún diálogo abierto: las herramientas siguen y su espera se descuenta. */
+function endWaiting(items: Item[]): Item[] {
+  const now = Date.now();
+  return items.map((it) => (it.kind === "tool" && it.waitingSince ? { ...it, waitedMs: waitedMs(it, now), waiting: undefined, waitingSince: undefined } : it));
 }
 
 function notice(state: State, text: string, tone: "info" | "warn" | "error" = "info"): State {
@@ -472,8 +501,10 @@ export function reducer(state: State, action: Action): State {
       return notice(state, action.text, action.tone);
     case "clear":
       return { ...state, items: [], usage: initialState.usage, subagents: null, queue: initialState.queue };
-    case "dialogDone":
-      return { ...state, dialogs: state.dialogs.filter((d) => d.id !== action.id) };
+    case "dialogDone": {
+      const dialogs = state.dialogs.filter((d) => d.id !== action.id);
+      return { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };
+    }
     case "bridge": {
       const ev = action.ev;
       switch (ev.kind) {

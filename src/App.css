@@ -96,6 +96,9 @@ kbd {
   animation: pulse 1s infinite;
 }
 .tool-error .dot { background: var(--err); }
+/* Esperando permiso o una respuesta: quieta (no corre) y con el aviso en lugar del tiempo. */
+.tool-waiting .dot { animation: none; }
+.tool-waiting .tool-time { color: var(--warn); font-family: inherit; font-weight: 600; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 
 .chat, .side {
