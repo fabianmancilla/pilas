@@ -649,6 +649,11 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .seg button.on { background: var(--accent); color: #fff; }
 .quick-add { width: 100%; margin-bottom: 18px; padding: 9px 12px; border-radius: 10px; }
 .quick-add:focus { outline: 2px solid #c9d4f2; border-color: var(--accent); }
+/* Alta rápida que crece (Shift+Enter: otra línea); los botones aparecen al escribir. */
+.quick-add-box { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 18px; }
+.quick-add-box .quick-add { flex: 1; width: auto; margin-bottom: 0; resize: none; line-height: 1.45; min-height: 40px; max-height: 168px; overflow-y: auto; box-sizing: border-box; }
+.quick-add-actions { display: flex; gap: 6px; }
+.quick-add-actions button { white-space: nowrap; height: 40px; }
 
 .board { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
 .board-col { background: rgba(255, 255, 255, 0.55); border: 1px solid var(--border); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 140px; }

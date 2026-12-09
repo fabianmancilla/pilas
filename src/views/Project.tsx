@@ -18,6 +18,7 @@ import {
   localDate,
   openProjectFolder,
   permissionsGlobal,
+  quickStart,
   taskRun,
   updateProject,
   GENERAL,
@@ -156,32 +157,88 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
   );
 }
 
+/** Alta rápida (Proyecto › Tareas). Lo que escribes es lo que hay que hacer: si es largo, va a las notas
+ *  y el título lo pone el modelo barato. En General (tareas sueltas y conversaciones rápidas) Enter la
+ *  empieza ya, como Ctrl+K › Hazlo ahora, y Ctrl+Enter la guarda en el Backlog. En un proyecto, Enter la
+ *  guarda en el Backlog, Ctrl+Enter en Siguiente y Alt+Enter (o ▶ Empezar) la empieza. Shift+Enter: otra
+ *  línea. */
 function QuickAdd({ projectId }: { projectId: string }) {
   const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const general = projectId === GENERAL;
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, 168)}px`;
+  }, [text]);
   async function add(status: "backlog" | "next") {
     const title = text.trim();
-    if (!title) return;
+    if (!title || busy) return;
+    setBusy(true);
     try {
-      await createTaskNoted({ projectId, title, status });
+      await createTaskNoted({ projectId, title, status, source: "quick" });
       setText("");
       toast(status === "next" ? "Tarea agregada a Siguiente" : "Tarea agregada al Backlog");
     } catch (e) {
       toastError(e);
+    } finally {
+      setBusy(false);
     }
   }
+  async function start() {
+    const message = text.trim();
+    if (!message || busy) return;
+    setBusy(true);
+    try {
+      const r = await quickStart({ message, projectId });
+      adoptStarted(r.run);
+      noteRun(r.run, r.task);
+      setText("");
+      navigate({ kind: "task", id: r.task.id });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const hasText = text.trim() !== "";
+  const startBtn = (
+    <button key="start" className={general ? "primary" : ""} disabled={busy} onClick={() => void start()} title={general ? "Empezar ya (Enter)" : "Empezar ya (Alt+Enter)"}>
+      ▶ Empezar
+    </button>
+  );
+  const saveBtn = (
+    <button key="save" className={general ? "" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente"}>
+      Al backlog
+    </button>
+  );
   return (
-    <input
-      className="quick-add"
-      placeholder="+ Nueva tarea…   (Enter: al backlog · Ctrl+Enter: a Siguiente)"
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          void add(e.ctrlKey ? "next" : "backlog");
+    <div className="quick-add-box">
+      <textarea
+        ref={box}
+        rows={1}
+        className="quick-add"
+        placeholder={
+          general
+            ? "¿Qué hacemos?   Enter: empieza ya · Ctrl+Enter: al backlog · Shift+Enter: otra línea"
+            : "+ Nueva tarea…   Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya"
         }
-      }}
-    />
+        value={text}
+        disabled={busy}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          const ctrl = e.ctrlKey || e.metaKey;
+          if (general) void (ctrl ? add("backlog") : start());
+          else if (e.altKey) void start();
+          else void add(ctrl ? "next" : "backlog");
+        }}
+      />
+      {hasText && <div className="quick-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
+    </div>
   );
 }
 
