@@ -3,8 +3,9 @@
  * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
-import { useDeferredValue, useEffect, useState } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { navigate } from "../nav";
 import { runRetro, steerSubagent, stopSubagent, type MemorySnapshot, type RetroSnapshot, type SubagentView } from "../pi/bridge";
 import type { Dialog, Item, PermissionsSnapshot } from "../pi/store";
@@ -168,7 +169,8 @@ export function useElapsed(running: boolean) {
   }, [running]);
 }
 
-export function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
+/** `memo`: en el chat y en Trabajos solo se vuelve a pintar la herramienta que cambió. */
+export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   useElapsed(item.status === "running");
   const elapsed = item.durationMs ?? Date.now() - item.startedAt;
   return (
@@ -185,7 +187,7 @@ export function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
       {item.output && <pre className="tool-output">{item.output.slice(-2000)}</pre>}
     </div>
   );
-}
+});
 
 /** Texto del asistente en Markdown; durante el streaming se re-renderiza con prioridad baja. */
 export function AssistantText({ text, streaming }: { text: string; streaming: boolean }) {
@@ -198,7 +200,11 @@ export function AssistantText({ text, streaming }: { text: string; streaming: bo
   );
 }
 
-export function ChatItem({ item }: { item: Item }) {
+/**
+ * Un mensaje del chat. `memo`: mientras el asistente escribe solo cambia el objeto del último
+ * mensaje (store.ts conserva los demás), así que solo ese se vuelve a pintar.
+ */
+export const ChatItem = memo(function ChatItem({ item }: { item: Item }) {
   switch (item.kind) {
     case "user":
       return <div className="msg msg-user">{item.text}</div>;
@@ -221,6 +227,66 @@ export function ChatItem({ item }: { item: Item }) {
     case "notice":
       return <div className={`notice notice-${item.tone}`}>{item.text}</div>;
   }
+});
+
+/** Mensajes que se montan al abrir una conversación, y cuántos más al pedir los anteriores. */
+export const CHAT_WINDOW = 120;
+const CHAT_PAGE = 200;
+
+/**
+ * La conversación con ventana (F2.9). Monta solo los últimos `CHAT_WINDOW` mensajes; «Mostrar
+ * anteriores» agrega de a `CHAT_PAGE` sin mover lo que estás leyendo. Al abrir otra conversación
+ * (`resetKey`) o cuando se vuelve a cargar entera, vuelve a las últimas y baja hasta el final.
+ * Medido con `bench/chat/largo.js`: con 1100 mensajes, cada fragmento del streaming pasó de ~96 ms a
+ * lo mismo que con una conversación corta.
+ */
+export function ChatWindow({ items, resetKey, scrollRef }: { items: Item[]; resetKey: string; scrollRef: { current: HTMLDivElement | null } }) {
+  const start = (n: number) => Math.max(0, n - CHAT_WINDOW);
+  // Otra conversación (o se volvió a cargar entera: cambia el primer id): la ventana se ajusta en el
+  // mismo render. Con un efecto, el primer render usaba la de antes y montaba cientos de mensajes.
+  const key = `${resetKey}|${items[0]?.id ?? ""}`;
+  const [win, setWin] = useState(() => ({ key, from: start(items.length) }));
+  let from = win.from;
+  if (win.key !== key) {
+    from = start(items.length);
+    setWin({ key, from });
+  }
+  const keepFromBottom = useRef<number | null>(null);
+  const openedKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (keepFromBottom.current !== null) {
+      el.scrollTop = el.scrollHeight - keepFromBottom.current; // lo que leías se queda donde estaba
+      keepFromBottom.current = null;
+    } else if (openedKey.current !== resetKey && items.length) {
+      openedKey.current = resetKey;
+      el.scrollTop = el.scrollHeight;
+    }
+  });
+  const hidden = Math.min(from, items.length);
+  const more = () => {
+    const el = scrollRef.current;
+    keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
+    setWin((w) => ({ ...w, from: Math.max(0, w.from - CHAT_PAGE) }));
+  };
+  return (
+    <>
+      {hidden > 0 && (
+        <div className="chat-more">
+          <button className="link" onClick={more}>
+            Mostrar {Math.min(CHAT_PAGE, hidden)} mensajes anteriores
+          </button>
+          <span className="muted">· {hidden} sin mostrar</span>
+        </div>
+      )}
+      {items.slice(hidden).map((it) => (
+        <ErrorBoundary key={it.id} name="mensaje">
+          <ChatItem item={it} />
+        </ErrorBoundary>
+      ))}
+    </>
+  );
 }
 
 export const SUB_STATUS: Record<string, string> = {

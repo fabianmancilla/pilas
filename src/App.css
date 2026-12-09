@@ -168,6 +168,10 @@ kbd {
 .side-head { display: flex; align-items: baseline; justify-content: space-between; }
 .side-head h3 { margin: 0; font-size: 14px; }
 .jobs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+/* Chat largo (F2.9): ChatWindow monta solo los últimos mensajes. Sin content-visibility: sus alturas
+   estimadas movían el final de la conversación y el autoscroll dejaba de seguirla. */
+.chat-more { align-self: center; display: flex; gap: 6px; align-items: baseline; font-size: 12px; padding: 2px 0 6px; }
+.chat-more .link { font-size: 12px; }
 /* Selección múltiple (F2.9) */
 .row-check { flex: none; margin: 0 -2px 0 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; opacity: 0; }
 .task-row:hover .row-check,
