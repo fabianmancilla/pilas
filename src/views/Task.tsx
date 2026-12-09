@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../nav";
+import { RoutineRunBanner } from "./Routines";
 import {
   getTask,
   localDate,
@@ -205,7 +206,8 @@ export function TaskView({ id }: { id: string }) {
     globalPerm ??
     "seguro";
   const openRunForOptions = last && last.state !== "closed" ? last : null;
-  const modelValue = openRunForOptions ? (openRunForOptions.model ?? "") : draftModel;
+  // Al continuar sin elegir otro, sigue el modelo de la conversación (task_run hace lo mismo).
+  const modelValue = openRunForOptions ? (openRunForOptions.model ?? "") : draftModel || (canContinue ? (last?.model ?? "") : "");
 
   async function act(fn: () => Promise<unknown>) {
     if (busy) return;
@@ -479,6 +481,7 @@ export function TaskView({ id }: { id: string }) {
           {shown && <RunUsage run={shown} runs={runs ?? []} />}
         </div>
         <ChangesSummary files={files} onOpen={() => setTab("results")} />
+        <RoutineRunBanner task={task} run={shown ?? null} />
       </header>
 
       <div className="task-body">

@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
+import { RoutinesPane } from "./Routines";
 import {
   archiveProject,
   costsByProject,
@@ -462,6 +463,7 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
         <option value="seguro">🔐 seguro</option>
         <option value="estricto">🔒 estricto</option>
         <option value="auto">⚠ auto</option>
+        <option value="mirar">👁 solo mirar</option>
       </select>
       <select
         className="parallel-select"
@@ -546,6 +548,12 @@ function ProjectHeader({ project }: { project: Project }) {
   );
 }
 
+/** Proyecto › Rutinas: las de este proyecto (las nuevas van aquí). */
+function ProjectRoutines({ projectId }: { projectId: string }) {
+  const [selected, setSelected] = useState<string | undefined>(undefined);
+  return <RoutinesPane projectId={projectId} selected={selected} onSelect={setSelected} />;
+}
+
 /** Pestañas del proyecto (y, en Tareas, lista o tablero). Cambiar de pestaña es navegar: Alt+← vuelve. */
 function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; mode: Mode; setMode: (m: Mode) => void }) {
   const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
@@ -554,6 +562,9 @@ function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; 
       <div className="tabs" role="tablist" aria-label="Secciones del proyecto">
         <button role="tab" aria-selected={tab === "tasks"} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
           Tareas
+        </button>
+        <button role="tab" aria-selected={tab === "routines"} className={tab === "routines" ? "on" : ""} onClick={() => go("routines")}>
+          Rutinas
         </button>
         <button role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
           Notas y skills
@@ -623,6 +634,8 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
       <ProjectTabs id={id} tab={tab} mode={mode} setMode={setMode} />
       {tab === "notes" ? (
         <ProjectKnowledge project={project} />
+      ) : tab === "routines" ? (
+        <ProjectRoutines projectId={id} />
       ) : tab === "history" ? (
         <ProjectHistory project={project} />
       ) : (

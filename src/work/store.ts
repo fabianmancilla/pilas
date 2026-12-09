@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import {
   createTask,
+  getSetting,
   getTask,
   listInbox,
   listProjects,
@@ -72,6 +73,11 @@ export type WorkState = {
   attention: { itemId: string | null; seq: number } | null;
   /** Volviste después de un buen rato (presence.rs): «Mientras no estabas» desde `since`. */
   returned: { since: number; seq: number } | null;
+  /** Rutinas (F3): `rev` sube cuando cambia una o el estado de una corrida (la vista recarga);
+   *  `paused` = pausa global desde la bandeja (null = sin saber aún). */
+  routines: { rev: number; paused: boolean | null };
+  /** Sube con cada atajo global (system.rs): App abre la captura rápida. */
+  capture: number;
   error: string | null;
 };
 
@@ -88,6 +94,8 @@ let state: WorkState = {
   retro: { jobs: {}, last: {}, rev: 0 },
   attention: null,
   returned: null,
+  routines: { rev: 0, paused: null },
+  capture: 0,
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -121,6 +129,10 @@ export async function startWork() {
     await subscribe(onEvent);
     await Promise.all([refreshProjects(), refreshRuns(), loadInbox(), loadRetroJobs()]);
     set({ ready: true });
+    // Rutinas en pausa (bandeja): la barra lateral lo muestra.
+    void getSetting("routines.paused")
+      .then((v) => set((s) => ({ routines: { ...s.routines, paused: v === "1" } })))
+      .catch(() => undefined);
   } catch (e) {
     set({ error: String(e), ready: true });
   }
@@ -247,6 +259,11 @@ export async function moveTaskNoted(id: string, to: TaskStatus, position?: numbe
   return task;
 }
 
+/** Algo cambió en las rutinas (guardar, borrar, una corrida que empieza o termina): la vista recarga. */
+export function bumpRoutines(paused?: boolean) {
+  set((s) => ({ routines: { rev: s.routines.rev + 1, paused: paused ?? s.routines.paused } }));
+}
+
 function onEvent(ev: AppEvent) {
   switch (ev.kind) {
     case "runEvent":
@@ -258,6 +275,7 @@ function onEvent(ev: AppEvent) {
       routeRunEvent(ev);
       const run = ev.run;
       const prev = state.runs[run.id];
+      if (run.routineId && prev?.run.state !== run.state) bumpRoutines();
       if (run.state === "closed") {
         if (prev) {
           const runs = { ...state.runs };
@@ -284,6 +302,12 @@ function onEvent(ev: AppEvent) {
       return;
     case "notice":
       noticeInApp(ev.items);
+      return;
+    case "routinesChanged":
+      set({ routines: { rev: state.routines.rev + 1, paused: ev.paused } });
+      return;
+    case "quickCapture":
+      set({ capture: state.capture + 1 });
       return;
     case "attentionRequested":
       navigate({ kind: "home" });

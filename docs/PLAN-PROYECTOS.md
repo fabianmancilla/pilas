@@ -348,23 +348,30 @@ Hecho cuando:
 6. Nunca hay dos ejecuciones usando el escritorio a la vez, ni dos modelos locales pesados. Se prueba con una prueba multiproceso, **no** cargando modelos reales. ✅ (punto E) `un_escritorio_a_la_vez`: 3 tareas, 3 usos, nunca 2 a la vez; la que espera dice «esperando el escritorio (lo usa «Clic C»)». `un_modelo_local_a_la_vez`: 3 tareas en fila, nunca 2 peticiones a la vez. Ambas con un servidor falso en 127.0.0.1 y `engine/scripts/fixtures/fake-desktop.ts`.
 7. Prompt base ≤ 6.1K. ✅ (F2.8) 5725 con `task_plan`.
 
-### Fase 3: rutinas
+### Fase 3: rutinas ✅ (9 dic)
 
 | ID | Tarea | Tamaño |
 |---|---|---|
-| F3.1 | `routines` + `scheduler.rs` (croner, hora local); corren en la misma cola con prioridad baja | M |
-| F3.2 | Editor: frase en español → horario ("cada lunes a las 9", "de lunes a viernes 8:30", "cada 2 horas", "el día 1 de cada mes") con intérprete local y pruebas; selector como respaldo y las próximas 3 fechas | M |
-| F3.3 | Sin supervisión: "solo mirar" (por defecto) o "seguro"; lo que se niega queda como *Permiso pendiente* con "Permitir y repetir" | M |
-| F3.4 | Resultado: aviso con resumen y *Crear tarea*, archivo opcional en la carpeta del proyecto, historial de corridas | S |
-| F3.5 | Corridas perdidas ("una vez al abrir" o "saltar"); arrancar con Windows minimizada en la bandeja; pausar todas desde la bandeja | S |
-| F3.6 | Atajo global para la captura rápida aunque Pilas esté oculta (configurable) | S |
-| F3.7 | *Probar ahora*; pestaña Rutinas en cada proyecto | S |
+| F3.1 ✅ | `routines` + `scheduler.rs` (croner, hora local); corren en la misma cola con prioridad baja | M |
+| F3.2 ✅ | Editor: frase en español → horario ("cada lunes a las 9", "de lunes a viernes 8:30", "cada 2 horas", "el día 1 de cada mes") con intérprete local y pruebas; selector como respaldo y las próximas 3 fechas | M |
+| F3.3 ✅ | Sin supervisión: "solo mirar" (por defecto) o "seguro"; lo que se niega queda como *Permiso pendiente* con "Permitir y repetir" | M |
+| F3.4 ✅ | Resultado: aviso con resumen y *Crear tarea*, archivo opcional en la carpeta del proyecto, historial de corridas | S |
+| F3.5 ✅ | Corridas perdidas ("una vez al abrir" o "saltar"); arrancar con Windows minimizada en la bandeja; pausar todas desde la bandeja | S |
+| F3.6 ✅ | Atajo global para la captura rápida aunque Pilas esté oculta (configurable) | S |
+| F3.7 ✅ | *Probar ahora*; pestaña Rutinas en cada proyecto | S |
+
+Cómo quedó:
+- **Horario** (`schedule.rs`): intérprete local, sin modelo ni red, de la frase a un cron de 5 campos en hora local; dice cómo la entendió y avisa si supuso algo. Acepta un cron. El selector de respaldo (Cada día · Ciertos días · Cada tanto · Cada mes) escribe la frase: las 410 combinaciones se entienden sin dudas y dan el horario exacto. `cronstrue` no hizo falta: la explicación en español sale del mismo intérprete.
+- **Sin supervisión** (F3.3): modo de permisos `mirar` en `policy.ts` (leer, buscar, comandos que no cambian nada, la propia memoria). El guardián niega lo que pediría permiso, se lo explica al modelo y lo guarda en `runs.denied`; *Permitir y repetir* lo pasa a `routines.allowed`. Al modelo no se le dice el modo: con «solo puede mirar» GLM ni lo intentaba, no se negaba nada y no había qué permitir.
+- **Corrida** = tarea oculta (`source = routine`) + su ejecución (`origin = routine`, `unattended`), una a la vez por rutina. *Crear tarea* o seguir su conversación la pasa a tus listas; continuar una conversación usa el modelo con el que iba (también en las tareas normales).
+- **Resultado** (F3.4): aviso `routine` en Inicio (ok · le faltó un permiso · falló) con *Permitir y repetir* / *Repetir*, *Crear tarea*, *Abrir archivo* y *✓ Visto*; aviso de Windows solo si falló o le faltó un permiso; archivo opcional `Rutinas/<nombre>/<AAAA-MM-DD HHMM>.md`; dentro de la tarea, de qué rutina viene.
+- **Windows** (F3.5, F3.6; `system.rs`): *Arrancar con Windows* (Ajustes, apagado por defecto) registra `pilas.exe --bandeja`, que arranca oculta; la instancia de prueba usa otro nombre en el registro. Atajo global Ctrl+Alt+Espacio (se cambia presionando otro; si otra app lo usa, Ajustes lo dice). Ctrl+K › *Programar…* abre una rutina nueva con ese texto.
 
 Hecho cuando:
-1. Una rutina corre con la ventana cerrada.
-2. Si la PC estaba apagada, corre una sola vez al abrir.
-3. Una rutina que intenta escribir sin permiso no escribe y deja el pendiente.
-4. El intérprete de frases pasa sus pruebas.
+1. Una rutina corre con la ventana cerrada. ✅ (9 dic) Con el exe arrancado con `--bandeja` (ventana `visible=False`), una rutina «cada minuto» guardada a las 00:30:12 corrió a las 00:31:00 con glm-5-turbo y la ventana siguió oculta. Al abrirla: «Mientras no estabas (1 min): 1 rutina corrió» (hubo que ignorar el foco que WebView2 le da a la ventana oculta al crearla: borraba la marca de «te fuiste»).
+2. Si la PC estaba apagada, corre una sola vez al abrir. ✅ (9 dic) Pilas cerrada de 00:36:23 a 00:39:19 con una rutina «cada minuto» (se perdieron 00:37, 00:38 y 00:39): al abrir corrió una vez (00:39:28) y la siguiente quedó a las 00:40. Prueba sin modelo: `rutina_perdida_corre_una_vez`.
+3. Una rutina que intenta escribir sin permiso no escribe y deja el pendiente. ✅ (9 dic) Con GLM: «crea nota-rutina.md» → el guardián negó `escritura:proyecto`, el archivo no se creó y el aviso dijo qué faltó; *Permitir y repetir* desde Inicio → corrió otra vez, creó el archivo y el aviso viejo se resolvió. Prueba sin modelo: `rutina_sin_permiso_y_permitir`.
+4. El intérprete de frases pasa sus pruebas. ✅ `cargo test --lib schedule::` (8 pruebas, ~65 frases) y las 410 frases del selector contra `routine_preview`.
 
 ### Fase 4: ruta y avance
 
@@ -389,7 +396,7 @@ Hecho cuando:
 |---|---|---|
 | F1 | `rusqlite` 0.43 (`bundled`), `tauri` con `tray-icon`, `tauri-plugin-single-instance` 2.5 | `cmdk` 1.1 |
 | F2 | ~~`tauri-plugin-notification` 2.8~~ → `windows` 0.62 (`UI_Notifications`, `Data_Xml_Dom`) y `winreg` 0.56, que ya venían con Tauri (F2.5: el plugin no avisa del clic en escritorio); `similar` 2.7, `flate2` 1.1, `sha2` 0.11 (F2.7: diferencias y copias `.gz` del diario; flate2 y sha2 ya venían con Tauri) | ~~`@tauri-apps/plugin-notification` 2.8~~, `@tanstack/react-virtual` 3.14 |
-| F3 | `croner` 5.0, `tauri-plugin-autostart` 2.7, `tauri-plugin-global-shortcut` 2.4 | `cronstrue` 3.66 (horarios en español) |
+| F3 | `croner` 5.0.1, `tauri-plugin-autostart` 2.7.0, `tauri-plugin-global-shortcut` 2.4.1 | ~~`cronstrue` 3.66~~ (no hizo falta: `schedule.rs` ya dice en español cómo entendió el horario) |
 | F4 | — | `@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0 |
 
 Todas son dependencias del proyecto: nada se instala en el sistema.

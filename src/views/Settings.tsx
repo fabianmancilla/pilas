@@ -11,6 +11,10 @@ import { navigate } from "../nav";
 import { ModelSelect, reloadModels, useModels } from "../work/models";
 import {
   getSetting,
+  setAutostart,
+  setShortcut,
+  systemSettings,
+  type SystemSettings,
   knowledgeGlobal,
   notifyTest,
   permissionsGlobal,
@@ -34,6 +38,120 @@ import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Know
 const DEFAULT_CHEAP = "zai/glm-5-turbo";
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
+
+/** «control+alt+Space» (como lo guarda Rust) → «Ctrl + Alt + Espacio». */
+export function showShortcut(s: string): string {
+  if (!s.trim()) return "";
+  const order = ["ctrl", "alt", "mayús", "win"];
+  const parts = s.split("+").map((p) => {
+    const l = p.trim().toLowerCase();
+    if (l === "control" || l === "ctrl") return "ctrl";
+    if (l === "shift") return "mayús";
+    if (l === "super" || l === "meta" || l === "win") return "win";
+    return l === "alt" ? "alt" : p.trim();
+  });
+  const mods = order.filter((m) => parts.includes(m)).map((m) => ({ ctrl: "Ctrl", alt: "Alt", "mayús": "Mayús", win: "Win" })[m]!);
+  const key = parts.filter((p) => !order.includes(p)).map((k) => (/^space$/i.test(k) ? "Espacio" : k.replace(/^(Key|Digit)/, "")));
+  return [...mods, ...key].join(" + ");
+}
+
+/** La tecla presionada → el atajo para Rust («control+alt+KeyK»). Solo modificadores = aún no. */
+function comboOf(e: React.KeyboardEvent): { text: string; done: boolean } {
+  const mods = [e.ctrlKey && "control", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "super"].filter(Boolean) as string[];
+  const isMod = ["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key);
+  return { text: [...mods, ...(isMod ? [] : [e.code])].join("+"), done: !isMod };
+}
+
+/** Ajustes › Pilas en Windows (F3.5, F3.6): arrancar con Windows y el atajo de la captura rápida. */
+function WindowsSection() {
+  const [s, setS] = useState<SystemSettings | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [recording, setRecording] = useState<string | null>(null);
+  useEffect(() => {
+    void systemSettings()
+      .then(setS)
+      .catch(() => setMissing(true)); // ventana nueva con el backend de antes: hasta reiniciar Pilas
+  }, []);
+  async function saveShortcut(text: string) {
+    try {
+      const r = await setShortcut(text);
+      setS(r);
+      if (r.shortcutError) toast(r.shortcutError, "error");
+      else toast(r.shortcut ? `Atajo: ${showShortcut(r.shortcut)}` : "Sin atajo global");
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  if (missing)
+    return (
+      <Section title="Pilas en Windows">
+        <p className="muted small">Disponible al reiniciar Pilas (bandeja › Salir y ábrela otra vez).</p>
+      </Section>
+    );
+  if (!s) return null;
+  return (
+    <Section title="Pilas en Windows">
+      <label className="setting-row">
+        <span>Arrancar con Windows</span>
+        <input
+          type="checkbox"
+          checked={s.autostart}
+          onChange={(e) =>
+            void setAutostart(e.target.checked)
+              .then((r) => {
+                setS(r);
+                toast(r.autostart ? "Pilas arrancará con Windows, oculta en la bandeja" : "Pilas ya no arranca con Windows");
+              })
+              .catch(toastError)
+          }
+        />
+      </label>
+      <p className="muted small">
+        Arranca oculta en la bandeja al iniciar sesión, para que las rutinas corran a su hora sin que la abras. Al abrirla, «Mientras no estabas» cuenta lo
+        que hicieron.
+        {s.devBuild && " Esta es la Pilas de desarrollo: su ventana necesita Vite (npm run dev); las rutinas corren aunque no esté."}
+      </p>
+      <div className="setting-row">
+        <span>Atajo de la captura rápida</span>
+        <span className="shortcut-edit">
+          <input
+            className={`shortcut-input ${recording !== null ? "rec" : ""}`}
+            readOnly
+            value={recording !== null ? showShortcut(recording) || "Presiona el atajo…" : showShortcut(s.shortcut) || "sin atajo"}
+            onFocus={() => setRecording("")}
+            onBlur={() => setRecording(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Tab") return;
+              e.preventDefault();
+              if (e.key === "Escape") return (e.target as HTMLInputElement).blur();
+              const c = comboOf(e);
+              setRecording(c.text);
+              if (c.done) {
+                (e.target as HTMLInputElement).blur();
+                void saveShortcut(c.text);
+              }
+            }}
+            title="Haz clic y presiona la combinación (Esc cancela)"
+          />
+          {s.shortcut ? (
+            <button className="link" onClick={() => void saveShortcut("")}>
+              quitar
+            </button>
+          ) : (
+            <button className="link" onClick={() => void saveShortcut(s.shortcutDefault)}>
+              usar {showShortcut(s.shortcutDefault)}
+            </button>
+          )}
+        </span>
+      </div>
+      {s.shortcutError ? (
+        <p className="small err-text">{s.shortcutError}</p>
+      ) : (
+        <p className="muted small">Abre la captura rápida desde cualquier app, aunque Pilas esté oculta en la bandeja. Dentro de Pilas sigue siendo Ctrl+K.</p>
+      )}
+    </Section>
+  );
+}
 
 /** Ajustes › Gasto (F2.9): cuánto lleva cada proyecto este mes y en total. */
 function SpendSection() {
@@ -210,6 +328,7 @@ export function SettingsView() {
                 <option value="seguro">🔐 seguro</option>
                 <option value="estricto">🔒 estricto</option>
                 <option value="auto">⚠ auto</option>
+                <option value="mirar">👁 solo mirar</option>
               </select>
             </label>
             <p className="muted small">{PERM_HELP[perm]}</p>
@@ -280,6 +399,7 @@ export function SettingsView() {
               </button>
             </div>
           </Section>
+          <WindowsSection />
         </div>
         <div>
           <SkillsSection

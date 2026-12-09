@@ -1,7 +1,8 @@
 /**
- * Ctrl+K (F1.10): captura rápida desde cualquier lugar. Escribes → *Hazlo ahora* (tarea nueva que
- * corre ya) o *Al backlog*, en el proyecto sugerido por el texto o por donde estás; o *Ir a…* un
- * proyecto o una tarea.
+ * Ctrl+K (F1.10): captura rápida desde cualquier lugar (y con el atajo global aunque Pilas esté
+ * oculta, F3.6). Escribes → *Hazlo ahora* (tarea nueva que corre ya), *Al backlog* o *Programar…*
+ * (una rutina nueva con ese texto, F3), en el proyecto sugerido por el texto o por donde estás; o
+ * *Ir a…* un proyecto o una tarea.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
@@ -120,6 +121,23 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
       ]
     : [];
   if (initialMode === "backlog") create.reverse();
+  // Siempre al final: Enter sigue siendo «Hazlo ahora» / «Al backlog».
+  if (q)
+    create.push(
+      <Command.Item
+        key="routine"
+        value="crear-rutina"
+        onSelect={() => {
+          onClose();
+          navigate({ kind: "routines", id: "new", prompt: q, projectId });
+        }}
+        disabled={busy}
+      >
+        <span className="cmd-icon">↻</span>
+        <span className="cmd-main">Programar…</span>
+        <span className="cmd-hint">una rutina en {project?.name ?? "General"}: tú eliges cuándo</span>
+      </Command.Item>,
+    );
 
   return (
     <div className="palette-overlay" onMouseDown={onClose}>

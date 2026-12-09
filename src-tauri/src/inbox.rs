@@ -29,8 +29,24 @@ use crate::{
     runs::clip,
 };
 
-/// Los únicos que llegan como aviso de Windows.
+/// Los únicos que llegan como aviso de Windows (más el resultado de una rutina que falló o se quedó
+/// sin un permiso: `notifies`).
 pub const KINDS: [&str; 3] = ["permission", "question", "failure"];
+
+/// Cómo terminó la corrida de una rutina (`payload.outcome`: ok | denied | failed).
+pub fn routine_outcome(item: &InboxItem) -> Option<String> {
+    if item.kind != "routine" {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(item.payload.as_deref()?).ok()?;
+    v.get("outcome").and_then(|o| o.as_str()).map(String::from)
+}
+
+/// ¿Llega como aviso de Windows? Pregunta, permiso y falla; de las rutinas, solo si falló o quedó
+/// un permiso pendiente (lo normal espera en Inicio).
+pub fn notifies(item: &InboxItem) -> bool {
+    KINDS.contains(&item.kind.as_str()) || matches!(routine_outcome(item).as_deref(), Some("denied" | "failed"))
+}
 /// Ajuste (Ajustes › Pilas): "0" apaga los avisos de Windows.
 pub const SETTING_KEY: &str = "notify.windows";
 const BATCH: Duration = Duration::from_millis(1500);
@@ -54,15 +70,20 @@ pub struct ToastText {
     pub attribution: Option<String>,
 }
 
-fn verb(kind: &str) -> &'static str {
-    match kind {
+fn verb(item: &InboxItem) -> &'static str {
+    match item.kind.as_str() {
         "permission" => "pide permiso",
         "question" => "te pregunta algo",
+        "routine" if routine_outcome(item).as_deref() == Some("denied") => "necesita un permiso",
         _ => "falló",
     }
 }
 
 fn who(p: &Pending) -> String {
+    if p.item.kind == "routine" {
+        // La rutina por su nombre (la tarea de la corrida lleva además la fecha).
+        return format!("↻ «{}»", clip(&p.item.title, 60));
+    }
     format!("«{}»", clip(p.task.as_deref().unwrap_or(&p.item.title), 60))
 }
 
@@ -83,7 +104,7 @@ pub fn compose(batch: &[Pending]) -> Option<ToastText> {
             _ => it.body.clone(),
         };
         return Some(ToastText {
-            title: format!("{} {}", who(first), verb(&it.kind)),
+            title: format!("{} {}", who(first), verb(it)),
             body: clip(detail.trim(), 200),
             attribution: first.project.clone(),
         });
@@ -99,7 +120,7 @@ pub fn compose(batch: &[Pending]) -> Option<ToastText> {
             format!("{tasks} tareas te necesitan")
         }
     };
-    let mut lines: Vec<String> = batch.iter().take(3).map(|p| format!("{} {}", who(p), verb(&p.item.kind))).collect();
+    let mut lines: Vec<String> = batch.iter().take(3).map(|p| format!("{} {}", who(p), verb(&p.item))).collect();
     if batch.len() > 3 {
         lines.push(format!("…y {} más", batch.len() - 3));
     }
@@ -174,7 +195,7 @@ impl Notifier {
     /// Lo llama el canal de eventos del pool: debe ser rápido (el resto va en otra tarea).
     pub fn observe(&self, e: &AppEvent) {
         match e {
-            AppEvent::InboxChanged { item: Some(item) } if KINDS.contains(&item.kind.as_str()) && item.resolved_at.is_none() => {
+            AppEvent::InboxChanged { item: Some(item) } if notifies(item) && item.resolved_at.is_none() => {
                 let first = {
                     let mut p = lock(&self.pending);
                     p.push(item.id.clone());

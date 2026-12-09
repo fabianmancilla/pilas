@@ -155,6 +155,33 @@ const MIGRATIONS: &[&str] = &[
     WHERE session_file IS NOT NULL;
     CREATE INDEX runs_by_created ON runs(created_at);
     "#,
+    // 6 — F3: rutinas (scheduler.rs). `schedule`: cron de 5 campos en hora local; `schedule_text`: lo que
+    //     escribiste («cada lunes a las 9»). `allowed`: permisos que diste con «Permitir y repetir»
+    //     (JSON). Borrar = `deleted_at` (sus corridas siguen en el historial).
+    //     `runs.denied`: lo que una rutina sin supervisión no pudo hacer (JSON [{key, reason, detail}]).
+    r#"
+    CREATE TABLE routines (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      title TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      schedule TEXT NOT NULL,
+      schedule_text TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      permission TEXT NOT NULL DEFAULT 'mirar' CHECK (permission IN ('mirar','seguro')),
+      output TEXT NOT NULL DEFAULT 'inbox' CHECK (output IN ('inbox','file')),
+      missed TEXT NOT NULL DEFAULT 'once' CHECK (missed IN ('once','skip')),
+      model TEXT,
+      allowed TEXT NOT NULL DEFAULT '[]',
+      last_run_at INTEGER,
+      next_run_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER
+    );
+    ALTER TABLE runs ADD COLUMN denied TEXT;
+    CREATE INDEX runs_by_routine ON runs(routine_id, created_at);
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -311,6 +338,9 @@ pub struct TaskFilter {
     /// Busca en título y notas.
     pub query: Option<String>,
     pub include_archived: bool,
+    /// Incluir las tareas de las corridas de rutinas (`source = routine`): por defecto no se listan,
+    /// viven en Rutinas y en su aviso hasta que se convierten en tarea.
+    pub include_routine: bool,
     /// Más recientes primero (por `updated_at`) en vez del orden del tablero.
     pub recent: bool,
     pub limit: Option<i64>,
@@ -353,6 +383,24 @@ pub struct Run {
     pub extra_cost: f64,
     pub tokens_in_base: i64,
     pub tokens_out_base: i64,
+    /// Rutinas sin supervisión: lo que necesitaba permiso y se negó (queda para «Permitir y repetir»).
+    pub denied: Vec<Denied>,
+}
+
+/// Un permiso que una rutina sin supervisión no tuvo (`key` como en engine/lib/policy.ts).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Denied {
+    pub key: String,
+    pub reason: String,
+    pub detail: String,
+}
+
+fn denied_json(d: &[Denied]) -> Option<String> {
+    if d.is_empty() {
+        None
+    } else {
+        serde_json::to_string(d).ok()
+    }
 }
 
 impl Run {
@@ -364,7 +412,8 @@ impl Run {
 
 const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
                         activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
-                        created_at, started_at, ended_at, via, from_scratch, cost_base, extra_cost, tokens_in_base, tokens_out_base";
+                        created_at, started_at, ended_at, via, from_scratch, cost_base, extra_cost, tokens_in_base, tokens_out_base, \
+                        denied";
 
 /// Costo propio de una ejecución en SQL (igual que `Run::own_cost`).
 const OWN_COST_SQL: &str = "(MAX(r.cost - r.cost_base, 0) + r.extra_cost)";
@@ -400,6 +449,7 @@ fn run_row(r: &Row) -> rusqlite::Result<Run> {
         extra_cost: r.get(26)?,
         tokens_in_base: r.get(27)?,
         tokens_out_base: r.get(28)?,
+        denied: r.get::<_, Option<String>>(29)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
     })
 }
 
@@ -422,6 +472,11 @@ pub struct NewRun {
     /// Lo decide Rust al crearla (no la ventana): no hay cambios de intentos anteriores aplicados.
     #[serde(skip)]
     pub from_scratch: bool,
+    /// Corrida de una rutina (scheduler.rs): solo Rust la crea así.
+    #[serde(skip)]
+    pub routine_id: Option<String>,
+    #[serde(skip)]
+    pub unattended: bool,
 }
 
 /// Quién puede hacer el trabajo de una ejecución además del modelo.
@@ -434,6 +489,8 @@ pub struct AwaySummary {
     /// Terminaron su turno y esperan revisión.
     pub done: i64,
     pub failed: i64,
+    /// Corridas de rutinas que terminaron (su resultado está en su aviso).
+    pub routines: i64,
     /// Preguntas y permisos que llegaron y siguen sin respuesta.
     pub waiting: i64,
     /// Lo que costaron las ejecuciones que terminaron en ese lapso.
@@ -475,6 +532,83 @@ pub struct RunPatch {
     pub error: Option<Option<String>>,
     /// Plan de la ejecución (`{steps, done}` en JSON; F2.8, herramienta `task_plan`).
     pub plan_json: Option<Option<String>>,
+}
+
+// ─────────────────────────── Rutinas (F3) ───────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub prompt: String,
+    /// Cron de 5 campos, hora local.
+    pub schedule: String,
+    /// Lo que escribiste («cada lunes a las 9»).
+    pub schedule_text: String,
+    pub enabled: bool,
+    /// Sin supervisión: `mirar` (solo mirar, por defecto) | `seguro`.
+    pub permission: String,
+    /// `inbox` (aviso en Inicio) | `file` (aviso + archivo en la carpeta del proyecto).
+    pub output: String,
+    /// Si la PC estaba apagada a la hora: `once` (corre una vez al abrir) | `skip`.
+    pub missed: String,
+    pub model: Option<String>,
+    /// Permisos que diste con «Permitir y repetir» (claves de engine/lib/policy.ts).
+    pub allowed: Vec<String>,
+    pub last_run_at: Option<i64>,
+    pub next_run_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+const ROUTINE_COLS: &str = "id, project_id, title, prompt, schedule, schedule_text, enabled, permission, output, missed, model, \
+                            allowed, last_run_at, next_run_at, created_at, updated_at, deleted_at";
+
+fn routine_row(r: &Row) -> rusqlite::Result<Routine> {
+    Ok(Routine {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        title: r.get(2)?,
+        prompt: r.get(3)?,
+        schedule: r.get(4)?,
+        schedule_text: r.get(5)?,
+        enabled: r.get::<_, i64>(6)? != 0,
+        permission: r.get(7)?,
+        output: r.get(8)?,
+        missed: r.get(9)?,
+        model: r.get(10)?,
+        allowed: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        last_run_at: r.get(12)?,
+        next_run_at: r.get(13)?,
+        created_at: r.get(14)?,
+        updated_at: r.get(15)?,
+        deleted_at: r.get(16)?,
+    })
+}
+
+fn get_routine(conn: &Connection, id: &str) -> R<Option<Routine>> {
+    conn.query_row(&format!("SELECT {ROUTINE_COLS} FROM routines WHERE id = ?1"), [id], routine_row).optional().map_err(err)
+}
+
+/// Crear (sin `id`) o cambiar una rutina. El horario (`schedule`) ya viene validado por schedule.rs.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoutineInput {
+    pub id: Option<String>,
+    /// Sin proyecto = General.
+    pub project_id: Option<String>,
+    pub title: String,
+    pub prompt: String,
+    pub schedule: String,
+    pub schedule_text: String,
+    pub enabled: Option<bool>,
+    pub permission: Option<String>,
+    pub output: Option<String>,
+    pub missed: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -722,7 +856,7 @@ impl Db {
         }
         if let Some(mode) = &patch.permission_mode {
             let mode = mode.trim();
-            if !mode.is_empty() && !["seguro", "estricto", "auto"].contains(&mode) {
+            if !mode.is_empty() && !["seguro", "estricto", "auto", "mirar"].contains(&mode) {
                 return Err(format!("modo de permisos desconocido: {mode}"));
             }
             p.permission_mode = Some(mode.to_string()).filter(|m| !m.is_empty());
@@ -788,6 +922,9 @@ impl Db {
             }
             _ if !f.include_archived => sql.push_str(" AND status <> 'archived'"),
             _ => {}
+        }
+        if !f.include_routine {
+            sql.push_str(" AND source <> 'routine'");
         }
         if let Some(day) = &f.today {
             sql.push_str(" AND status NOT IN ('done', 'archived') AND (today = 1 OR (due_date IS NOT NULL AND due_date <= ?))");
@@ -957,7 +1094,7 @@ impl Db {
         }
         let permission_mode = input.permission_mode.clone().or(project.permission_mode.clone()).filter(|m| !m.is_empty());
         if let Some(m) = &permission_mode {
-            if !["seguro", "estricto", "auto"].contains(&m.as_str()) {
+            if !["seguro", "estricto", "auto", "mirar"].contains(&m.as_str()) {
                 return Err(format!("modo de permisos desconocido: {m}"));
             }
         }
@@ -991,8 +1128,8 @@ impl Db {
             summary: None,
             error: None,
             origin,
-            routine_id: None,
-            unattended: false,
+            routine_id: input.routine_id.clone(),
+            unattended: input.unattended,
             created_at: now_ms(),
             started_at: None,
             ended_at: None,
@@ -1002,6 +1139,7 @@ impl Db {
             extra_cost: 0.0,
             tokens_in_base: 0,
             tokens_out_base: 0,
+            denied: Vec::new(),
         };
         insert_run(&tx, &run)?;
         let task = apply_task_event(&tx, &task.id, TaskEvent::RunStarted, None)?;
@@ -1225,9 +1363,13 @@ impl Db {
                 tasks.push(AwayTask { task_id: t.id, title: t.title, failed: r.state == RunState::Failed });
             }
         }
+        let routines: i64 = conn
+            .query_row("SELECT COUNT(*) FROM runs WHERE origin = 'routine' AND ended_at >= ?1", params![since], |r| r.get(0))
+            .map_err(err)?;
         Ok(AwaySummary {
             done: runs.iter().filter(|r| r.state == RunState::Review).count() as i64,
             failed: runs.iter().filter(|r| r.state == RunState::Failed).count() as i64,
+            routines,
             waiting,
             cost: runs.iter().map(Run::own_cost).sum(),
             tasks,
@@ -1270,6 +1412,255 @@ impl Db {
         insert_task(&tx, &task)?;
         insert_run(&tx, run)?;
         tx.commit().map_err(err)
+    }
+
+    // ─────────────────────── Rutinas (F3) ───────────────────────
+
+    /// Crea (sin `id`) o cambia una rutina. `next_run_at` lo calcula el programador (scheduler.rs).
+    pub fn routine_save(&self, input: &RoutineInput, next_run_at: Option<i64>) -> R<Routine> {
+        let title = input.title.trim();
+        let prompt = input.prompt.trim();
+        if prompt.is_empty() {
+            return Err("escribe qué debe hacer la rutina".into());
+        }
+        if title.is_empty() {
+            return Err("la rutina necesita un nombre".into());
+        }
+        if input.schedule.trim().is_empty() {
+            return Err("falta cuándo corre".into());
+        }
+        let pick = |v: &Option<String>, default: &str, ok: &[&str], what: &str| -> R<String> {
+            let v = v.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string());
+            if ok.contains(&v.as_str()) {
+                Ok(v)
+            } else {
+                Err(format!("{what} desconocido: {v}"))
+            }
+        };
+        let permission = pick(&input.permission, "mirar", &["mirar", "seguro"], "permiso")?;
+        let output = pick(&input.output, "inbox", &["inbox", "file"], "resultado")?;
+        let missed = pick(&input.missed, "once", &["once", "skip"], "qué hacer con las corridas perdidas")?;
+        let project_id = input.project_id.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| GENERAL.to_string());
+        let model = input.model.clone().filter(|m| !m.trim().is_empty());
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let project = get_project(&tx, &project_id)?.ok_or("el proyecto no existe")?;
+        if project.archived_at.is_some() {
+            return Err(format!("el proyecto «{}» está archivado", project.name));
+        }
+        let now = now_ms();
+        let id = match &input.id {
+            Some(id) => {
+                let old = get_routine(&tx, id)?.ok_or("la rutina no existe")?;
+                if old.deleted_at.is_some() {
+                    return Err("la rutina se borró".into());
+                }
+                let enabled = input.enabled.unwrap_or(old.enabled);
+                tx.execute(
+                    "UPDATE routines SET project_id = ?2, title = ?3, prompt = ?4, schedule = ?5, schedule_text = ?6, enabled = ?7, \
+                     permission = ?8, output = ?9, missed = ?10, model = ?11, next_run_at = ?12, updated_at = ?13 WHERE id = ?1",
+                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now],
+                )
+                .map_err(err)?;
+                id.clone()
+            }
+            None => {
+                let id = new_id("rt");
+                let enabled = input.enabled.unwrap_or(true);
+                tx.execute(
+                    &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', NULL, ?12, ?13, ?13, NULL)"),
+                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now],
+                )
+                .map_err(err)?;
+                id
+            }
+        };
+        let r = get_routine(&tx, &id)?.ok_or("la rutina no existe")?;
+        tx.commit().map_err(err)?;
+        Ok(r)
+    }
+
+    pub fn routine_get(&self, id: &str) -> R<Option<Routine>> {
+        get_routine(&self.lock(), id)
+    }
+
+    /// Las rutinas sin borrar, de un proyecto o todas, por nombre.
+    pub fn routines_list(&self, project_id: Option<&str>) -> R<Vec<Routine>> {
+        let conn = self.lock();
+        let mut sql = format!("SELECT {ROUTINE_COLS} FROM routines WHERE deleted_at IS NULL");
+        let mut args: Vec<Value> = Vec::new();
+        if let Some(p) = project_id {
+            sql.push_str(" AND project_id = ?");
+            args.push(p.to_string().into());
+        }
+        sql.push_str(" ORDER BY title COLLATE NOCASE, created_at");
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
+        let rows = stmt.query_map(params_from_iter(args.iter()), routine_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    /// Lo que anota el programador: cuándo corrió (`None` = no cambia) y cuándo le toca.
+    pub fn routine_times(&self, id: &str, last_run_at: Option<i64>, next_run_at: Option<i64>) -> R<()> {
+        self.lock()
+            .execute("UPDATE routines SET last_run_at = COALESCE(?2, last_run_at), next_run_at = ?3 WHERE id = ?1", params![id, last_run_at, next_run_at])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    pub fn routine_set_enabled(&self, id: &str, enabled: bool, next_run_at: Option<i64>) -> R<Routine> {
+        let conn = self.lock();
+        let n = conn
+            .execute(
+                "UPDATE routines SET enabled = ?2, next_run_at = ?3, updated_at = ?4 WHERE id = ?1 AND deleted_at IS NULL",
+                params![id, enabled as i64, next_run_at, now_ms()],
+            )
+            .map_err(err)?;
+        if n == 0 {
+            return Err("la rutina no existe".into());
+        }
+        get_routine(&conn, id)?.ok_or_else(|| "la rutina no existe".into())
+    }
+
+    /// Borrar: deja de correr y sale de las listas; sus corridas siguen en el historial.
+    pub fn routine_delete(&self, id: &str) -> R<()> {
+        self.lock()
+            .execute("UPDATE routines SET deleted_at = ?2, enabled = 0, next_run_at = NULL WHERE id = ?1", params![id, now_ms()])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// «Permitir y repetir»: estos permisos ya no se niegan en las corridas de la rutina.
+    pub fn routine_allow(&self, id: &str, keys: &[String]) -> R<Routine> {
+        let conn = self.lock();
+        let r = get_routine(&conn, id)?.ok_or("la rutina no existe")?;
+        let mut allowed = r.allowed;
+        for k in keys {
+            if !k.is_empty() && !allowed.contains(k) {
+                allowed.push(k.clone());
+            }
+        }
+        conn.execute(
+            "UPDATE routines SET allowed = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into()), now_ms()],
+        )
+        .map_err(err)?;
+        get_routine(&conn, id)?.ok_or_else(|| "la rutina no existe".into())
+    }
+
+    /// Quitar permisos dados con «Permitir y repetir».
+    pub fn routine_disallow(&self, id: &str, keys: &[String]) -> R<Routine> {
+        let conn = self.lock();
+        let r = get_routine(&conn, id)?.ok_or("la rutina no existe")?;
+        let allowed: Vec<String> = r.allowed.into_iter().filter(|k| !keys.contains(k)).collect();
+        conn.execute(
+            "UPDATE routines SET allowed = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into()), now_ms()],
+        )
+        .map_err(err)?;
+        get_routine(&conn, id)?.ok_or_else(|| "la rutina no existe".into())
+    }
+
+    /// Corridas de una rutina, las más recientes primero.
+    pub fn routine_runs(&self, id: &str, limit: i64) -> R<Vec<Run>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE routine_id = ?1 ORDER BY created_at DESC LIMIT ?2"))
+            .map_err(err)?;
+        let rows = stmt.query_map(params![id, limit], run_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    /// La corrida de la rutina que sigue en cola o trabajando (una a la vez por rutina).
+    pub fn routine_active_run(&self, id: &str) -> R<Option<Run>> {
+        let conn = self.lock();
+        conn.query_row(
+            &format!(
+                "SELECT {RUN_COLS} FROM runs WHERE routine_id = ?1 AND state IN ('queued','starting','working','waiting','needs_you') \
+                 ORDER BY created_at DESC LIMIT 1"
+            ),
+            [id],
+            run_row,
+        )
+        .optional()
+        .map_err(err)
+    }
+
+    /// Un permiso que una rutina sin supervisión no tuvo (una vez por clave). `None` si ya estaba.
+    pub fn run_add_denied(&self, run_id: &str, d: &Denied) -> R<Option<Run>> {
+        let conn = self.lock();
+        let run = get_run(&conn, run_id)?.ok_or("la ejecución no existe")?;
+        if run.denied.iter().any(|x| x.key == d.key) {
+            return Ok(None);
+        }
+        let mut denied = run.denied;
+        denied.push(d.clone());
+        conn.execute("UPDATE runs SET denied = ?2 WHERE id = ?1", params![run_id, denied_json(&denied)]).map_err(err)?;
+        get_run(&conn, run_id)
+    }
+
+    /// Una corrida de rutina terminó (bien, con permisos pendientes, falló o se detuvo): se cierra y su
+    /// tarea, que no se lista, queda hecha. El resultado vive en el aviso de la rutina; si sigues la
+    /// conversación o la conviertes en tarea, la tarea pasa a tus listas (`task_promote`).
+    pub fn routine_run_finish(&self, run_id: &str) -> R<(Run, Task)> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        if run.state != RunState::Closed {
+            let to = run_transition(run.state, RunEvent::Close).map_err(|e| e.to_string())?;
+            tx.execute("UPDATE runs SET state = ?2, ended_at = ?3 WHERE id = ?1", params![run_id, to, run.ended_at.unwrap_or_else(now_ms)])
+                .map_err(err)?;
+        }
+        let now = now_ms();
+        tx.execute(
+            "UPDATE tasks SET status = 'done', done_at = COALESCE(done_at, ?2), updated_at = ?2 WHERE id = ?1 AND source = 'routine'",
+            params![run.task_id, now],
+        )
+        .map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        let task = get_task(&tx, &run.task_id)?.ok_or("la tarea no existe")?;
+        tx.commit().map_err(err)?;
+        Ok((run, task))
+    }
+
+    /// La corrida de una rutina pasa a ser una tarea tuya (aparece en el proyecto). `status`: a dónde
+    /// va (por defecto se queda donde está). Si ya era tuya, no cambia nada.
+    pub fn task_promote(&self, task_id: &str, status: Option<TaskStatus>) -> R<Task> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let task = get_task(&tx, task_id)?.ok_or("la tarea no existe")?;
+        if task.source != "routine" {
+            return Ok(task);
+        }
+        let now = now_ms();
+        match status {
+            Some(st) => {
+                let pos = next_position(&tx, &task.project_id, st)?;
+                let done_at = if st == TaskStatus::Done { Some(task.done_at.unwrap_or(now)) } else { None };
+                tx.execute(
+                    "UPDATE tasks SET source = 'manual', status = ?2, position = ?3, done_at = ?4, updated_at = ?5 WHERE id = ?1",
+                    params![task_id, st, pos, done_at, now],
+                )
+                .map_err(err)?;
+            }
+            None => {
+                tx.execute("UPDATE tasks SET source = 'manual', updated_at = ?2 WHERE id = ?1", params![task_id, now]).map_err(err)?;
+            }
+        }
+        let task = get_task(&tx, task_id)?.ok_or("la tarea no existe")?;
+        tx.commit().map_err(err)?;
+        Ok(task)
+    }
+
+    /// Avisos abiertos de una rutina (el de una corrida nueva reemplaza al anterior).
+    pub fn routine_open_notices(&self, routine_id: &str) -> R<Vec<InboxItem>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {INBOX_COLS} FROM inbox WHERE resolved_at IS NULL AND kind = 'routine' AND json_extract(payload, '$.routineId') = ?1"
+            ))
+            .map_err(err)?;
+        let rows = stmt.query_map([routine_id], inbox_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
     // ─────────────────────── Avisos ───────────────────────
@@ -1440,13 +1831,13 @@ fn insert_run(conn: &Connection, r: &Run) -> R<()> {
     conn.execute(
         &format!(
             "INSERT INTO runs ({RUN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)"
+             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)"
         ),
         params![
             r.id, r.task_id, r.attempt, r.state, r.model, r.permission_mode, r.session_file, r.cwd, r.worktree,
             r.base_branch, r.activity, r.plan_json, r.tokens_in, r.tokens_out, r.cost, r.summary, r.error, r.origin,
             r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at, r.via, r.from_scratch as i64,
-            r.cost_base, r.extra_cost, r.tokens_in_base, r.tokens_out_base
+            r.cost_base, r.extra_cost, r.tokens_in_base, r.tokens_out_base, denied_json(&r.denied)
         ],
     )
     .map_err(err)?;
@@ -2077,6 +2468,91 @@ mod tests {
         db.setting_set("x", "1").unwrap();
         db.setting_set("x", "2").unwrap();
         assert_eq!(db.setting_get("x").unwrap().as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn rutinas_y_sus_corridas() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let p = db.project_create("Viaje", "", None).unwrap();
+        // Crear: por defecto solo mirar, aviso en Inicio y una vez al abrir; sin proyecto, General.
+        let input = |title: &str| RoutineInput {
+            title: title.into(),
+            prompt: "Revisa precios".into(),
+            schedule: "0 8 * * 1,4".into(),
+            schedule_text: "lunes y jueves a las 8".into(),
+            project_id: Some(p.id.clone()),
+            ..Default::default()
+        };
+        let r = db.routine_save(&input("Precios"), Some(123)).unwrap();
+        assert_eq!((r.permission.as_str(), r.output.as_str(), r.missed.as_str(), r.enabled, r.next_run_at), ("mirar", "inbox", "once", true, Some(123)));
+        let g = db.routine_save(&RoutineInput { project_id: None, ..input("Resumen") }, None).unwrap();
+        assert_eq!(g.project_id, GENERAL);
+        assert!(db.routine_save(&RoutineInput { permission: Some("auto".into()), ..input("x") }, None).is_err(), "sin supervisión: mirar o seguro");
+        assert!(db.routine_save(&RoutineInput { prompt: " ".into(), ..input("x") }, None).is_err());
+        assert_eq!(db.routines_list(Some(&p.id)).unwrap().len(), 1);
+        assert_eq!(db.routines_list(None).unwrap().len(), 2);
+        let r = db.routine_save(&RoutineInput { id: Some(r.id.clone()), ..input("Precios de vuelos") }, Some(456)).unwrap();
+        assert_eq!((r.title.as_str(), r.enabled, r.next_run_at), ("Precios de vuelos", true, Some(456)));
+
+        // Una corrida: tarea que no se lista + ejecución sin supervisión.
+        let t = db
+            .task_create(&NewTask { project_id: Some(p.id.clone()), title: "Precios · lun 14 dic 08:00".into(), source: Some("routine".into()), ..Default::default() })
+            .unwrap();
+        let (run, _) = db
+            .run_create(&NewRun {
+                task_id: t.id.clone(),
+                permission_mode: Some("mirar".into()),
+                origin: Some("routine".into()),
+                routine_id: Some(r.id.clone()),
+                unattended: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(run.unattended && run.routine_id.as_deref() == Some(r.id.as_str()));
+        assert!(db.tasks_list(&TaskFilter { project_id: Some(p.id.clone()), ..Default::default() }).unwrap().is_empty(), "no se lista");
+        assert_eq!(db.tasks_list(&TaskFilter { project_id: Some(p.id.clone()), include_routine: true, ..Default::default() }).unwrap().len(), 1);
+        assert_eq!(db.routine_active_run(&r.id).unwrap().map(|x| x.id), Some(run.id.clone()));
+        // Permisos negados: una vez por clave.
+        let d = Denied { key: "escritura:proyecto".into(), reason: "modificar archivos del proyecto".into(), detail: "notas.md".into() };
+        assert_eq!(db.run_add_denied(&run.id, &d).unwrap().unwrap().denied.len(), 1);
+        assert!(db.run_add_denied(&run.id, &d).unwrap().is_none());
+        // Termina: se cierra y su tarea queda hecha (sigue sin listarse).
+        db.run_apply(&run.id, RunEvent::Stop).unwrap();
+        let (closed, task) = db.routine_run_finish(&run.id).unwrap();
+        assert_eq!((closed.state, task.status), (RunState::Closed, TaskStatus::Done));
+        assert!(db.routine_active_run(&r.id).unwrap().is_none());
+        let hist = db.routine_runs(&r.id, 10).unwrap();
+        assert_eq!((hist.len(), hist[0].denied.clone()), (1, vec![d.clone()]));
+        // Su aviso se encuentra por la rutina.
+        let n = db
+            .inbox_add(&NewInbox {
+                kind: "routine".into(),
+                run_id: Some(run.id.clone()),
+                title: "Precios".into(),
+                body: "x".into(),
+                payload: Some(serde_json::json!({"routineId": r.id, "outcome": "denied"})),
+            })
+            .unwrap();
+        assert_eq!(db.routine_open_notices(&r.id).unwrap().into_iter().map(|i| i.id).collect::<Vec<_>>(), vec![n.id.clone()]);
+        assert!(db.routine_open_notices(&g.id).unwrap().is_empty());
+        // «Crear tarea»: pasa a Siguiente y ya se lista.
+        let promoted = db.task_promote(&t.id, Some(TaskStatus::Next)).unwrap();
+        assert_eq!((promoted.source.as_str(), promoted.status, promoted.done_at), ("manual", TaskStatus::Next, None));
+        assert_eq!(db.tasks_list(&TaskFilter { project_id: Some(p.id.clone()), ..Default::default() }).unwrap().len(), 1);
+        // «Permitir y repetir» suma permisos sin repetirlos; quitar los quita.
+        db.routine_allow(&r.id, &["escritura:proyecto".into(), "comando:npm audit".into()]).unwrap();
+        let r3 = db.routine_allow(&r.id, &["escritura:proyecto".into()]).unwrap();
+        assert_eq!(r3.allowed, vec!["escritura:proyecto", "comando:npm audit"]);
+        assert_eq!(db.routine_disallow(&r.id, &["escritura:proyecto".into()]).unwrap().allowed, vec!["comando:npm audit"]);
+        // Pausar y borrar (el historial queda).
+        let off = db.routine_set_enabled(&r.id, false, None).unwrap();
+        assert!(!off.enabled && off.next_run_at.is_none());
+        db.routine_delete(&g.id).unwrap();
+        assert_eq!(db.routines_list(None).unwrap().len(), 1);
+        assert!(db.routine_get(&g.id).unwrap().unwrap().deleted_at.is_some());
+        // «Mientras no estabas» cuenta las corridas de rutinas aparte.
+        assert_eq!(db.away_summary(0).unwrap().routines, 1);
     }
 
     #[test]

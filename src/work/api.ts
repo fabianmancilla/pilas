@@ -39,7 +39,7 @@ export type Project = {
   goal: string;
   folder: string;
   defaultModel: string | null;
-  permissionMode: "seguro" | "estricto" | "auto" | null;
+  permissionMode: "seguro" | "estricto" | "auto" | "mirar" | null;
   position: number;
   createdAt: number;
   archivedAt: number | null;
@@ -138,7 +138,7 @@ export type Run = {
   attempt: number;
   state: RunState;
   model: string | null;
-  permissionMode: "seguro" | "estricto" | "auto" | null;
+  permissionMode: "seguro" | "estricto" | "auto" | "mirar" | null;
   sessionFile: string | null;
   cwd: string;
   worktree: string | null;
@@ -167,7 +167,12 @@ export type Run = {
   extraCost: number;
   tokensInBase: number;
   tokensOutBase: number;
+  /** Rutinas sin supervisión: lo que necesitaba permiso y se negó («Permitir y repetir»). */
+  denied: Denied[];
 };
+
+/** Un permiso que una rutina sin supervisión no tuvo (`key` como en engine/lib/policy.ts). */
+export type Denied = { key: string; reason: string; detail: string };
 
 /** Lo que costó esta ejecución: su parte de la conversación + Claude Code y subagentes (F2.9). */
 export const ownCost = (r: Run) => Math.max(0, r.cost - (r.costBase ?? 0)) + (r.extraCost ?? 0);
@@ -179,7 +184,15 @@ export const monthStart = (d = new Date()) => new Date(d.getFullYear(), d.getMon
 
 export type ProjectCost = { projectId: string; name: string; total: number; since: number; runs: number };
 /** Inicio › «Mientras no estabas» (Rust: `away_summary`). */
-export type AwaySummary = { done: number; failed: number; waiting: number; cost: number; tasks: Array<{ taskId: string; title: string; failed: boolean }> };
+export type AwaySummary = {
+  done: number;
+  failed: number;
+  waiting: number;
+  /** Corridas de rutinas que terminaron (su resultado está en su aviso). */
+  routines: number;
+  cost: number;
+  tasks: Array<{ taskId: string; title: string; failed: boolean }>;
+};
 export const awaySummary = (since: number) => invoke<AwaySummary>("away_summary", { since });
 export const costsByProject = (since: number) => invoke<ProjectCost[]>("costs_by_project", { since });
 
@@ -218,6 +231,10 @@ export type AppEvent =
   | { kind: "returned"; since: number }
   /** Pregunta, permiso o falla con la ventana al frente: lo avisa la ventana (no Windows). */
   | { kind: "notice"; items: InboxItem[] }
+  /** Cambió una rutina o la pausa de todas (bandeja): la vista Rutinas recarga. */
+  | { kind: "routinesChanged"; paused: boolean }
+  /** El atajo global (system.rs) trajo la ventana al frente: abrir la captura rápida. */
+  | { kind: "quickCapture" }
   /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */
   | {
       kind: "retroChanged";
@@ -453,7 +470,7 @@ export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list
 /** Modelo de Pi para tareas sin modelo propio ni del proyecto (settings.json). */
 export const setDefaultModel = (model: string) => invoke<void>("models_set_default", { model });
 /** Modo de permisos global (permissions.json): vale para las conversaciones que arranquen. */
-export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto") => invoke<void>("permissions_set_global", { mode });
+export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto" | "mirar") => invoke<void>("permissions_set_global", { mode });
 /** Ajuste con el modelo barato (títulos y retrospectivas). */
 export const CHEAP_MODEL_KEY = "model:cheap";
 
@@ -518,3 +535,118 @@ export const skillDelete = (name: string, projectId?: string | null) => invoke<s
 export const skillApply = (candidate: SkillCandidate, projectId?: string | null, source?: string | null) =>
   invoke<{ ok: boolean; action: "created" | "patched"; name: string; file: string }>("skill_apply", { projectId: projectId ?? null, candidate, source: source ?? null });
 
+// ─────────────────────── Rutinas (F3) ───────────────────────
+
+export type Routine = {
+  id: string;
+  projectId: string;
+  title: string;
+  prompt: string;
+  /** Cron de 5 campos, hora local. */
+  schedule: string;
+  /** Lo que escribiste («cada lunes a las 9»). */
+  scheduleText: string;
+  enabled: boolean;
+  /** Sin supervisión: solo mirar o modo seguro. */
+  permission: "mirar" | "seguro";
+  /** Aviso en Inicio, o aviso + archivo en `Rutinas/` del proyecto. */
+  output: "inbox" | "file";
+  /** Si la PC estaba apagada a la hora: una vez al abrir, o saltar. */
+  missed: "once" | "skip";
+  model: string | null;
+  /** Permisos que diste con «Permitir y repetir». */
+  allowed: string[];
+  lastRunAt: number | null;
+  nextRunAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+};
+/** Con lo que la lista necesita: última corrida, si corre ahora y las próximas 3 horas. */
+export type RoutineView = Routine & { last: Run | null; running: boolean; next: number[] };
+export type RoutinesList = { routines: RoutineView[]; paused: boolean };
+/** Cómo entiende Pilas una frase de horario. */
+export type SchedulePreview = { cron: string | null; text: string | null; hint: string | null; error: string | null; next: number[] };
+export type RoutineSave = {
+  id?: string | null;
+  projectId?: string | null;
+  title: string;
+  prompt: string;
+  /** La frase («cada lunes a las 9») o un cron. */
+  when: string;
+  enabled?: boolean;
+  permission?: Routine["permission"];
+  output?: Routine["output"];
+  missed?: Routine["missed"];
+  model?: string | null;
+};
+/** Aviso de una corrida (`payload`): cómo terminó, lo negado y el archivo con el resultado. */
+export type RoutineOutcome = { routineId?: string; outcome?: "ok" | "denied" | "failed"; denied?: Denied[]; file?: string | null };
+
+export const listRoutines = (projectId?: string | null) => invoke<RoutinesList>("routines_list", { projectId: projectId ?? null });
+export const getRoutine = (id: string) => invoke<RoutineView>("routine_get", { id });
+export const routinePreview = (text: string) => invoke<SchedulePreview>("routine_preview", { text });
+export const saveRoutine = (input: RoutineSave) => invoke<RoutineView>("routine_save", { input });
+export const setRoutineEnabled = (id: string, enabled: boolean) => invoke<RoutineView>("routine_set_enabled", { id, enabled });
+export const deleteRoutine = (id: string) => invoke<void>("routine_delete", { id });
+export const runRoutineNow = (id: string) => invoke<Run>("routine_run_now", { id });
+export const allowAndRetry = (runId: string, keys?: string[]) => invoke<Run>("routine_allow_retry", { runId, keys: keys ?? null });
+export const disallowRoutine = (id: string, keys: string[]) => invoke<RoutineView>("routine_disallow", { id, keys });
+export const routineRuns = (id: string, limit = 20) => invoke<Run[]>("routine_runs", { id, limit });
+export const promoteRoutineRun = (runId: string) => invoke<Task>("routine_promote", { runId });
+export const setRoutinesPaused = (paused: boolean) => invoke<void>("routines_set_paused", { paused });
+export const openRoutineOutput = (path: string) => invoke<void>("routine_open_output", { path });
+
+// ─── Pilas en Windows (F3.5, F3.6; system.rs) ───
+
+export type SystemSettings = {
+  /** Arranca con Windows, oculta en la bandeja. */
+  autostart: boolean;
+  /** Pilas de desarrollo: su ventana necesita Vite (las rutinas corren igual). */
+  devBuild: boolean;
+  /** Atajo global de la captura rápida («Ctrl+Alt+Space»; "" = sin atajo). */
+  shortcut: string;
+  shortcutDefault: string;
+  /** Por qué no está activo (otra app lo usa…). */
+  shortcutError: string | null;
+};
+export const systemSettings = () => invoke<SystemSettings>("system_settings");
+export const setAutostart = (enabled: boolean) => invoke<SystemSettings>("autostart_set", { enabled });
+export const setShortcut = (text: string) => invoke<SystemSettings>("shortcut_set", { text });
+
+export function routineOutcome(item: InboxItem): RoutineOutcome {
+  if (item.kind !== "routine" || !item.payload) return {};
+  try {
+    return JSON.parse(item.payload) as RoutineOutcome;
+  } catch {
+    return {};
+  }
+}
+
+/** Un permiso dado o negado, en palabras («Ejecutar «npm audit»»). */
+export function permissionLabel(key: string): string {
+  const [kind, ...rest] = key.split(":");
+  const arg = rest.join(":");
+  switch (kind) {
+    case "escritura":
+      return "Cambiar archivos del proyecto";
+    case "comando":
+      return arg ? `Ejecutar «${arg}»` : "Ejecutar comandos";
+    case "fuera":
+      return "Escribir fuera del proyecto";
+    case "archivo":
+      return `Cambiar ${arg}`;
+    case "claude":
+      return "Que Claude Code edite archivos";
+    case "mcp":
+      return `Usar «${arg}»`;
+    case "skill":
+      return "Crear o cambiar skills";
+    case "memoria":
+      return "Olvidar recuerdos";
+    case "shell":
+      return `Comando delicado (${arg})`;
+    default:
+      return key;
+  }
+}

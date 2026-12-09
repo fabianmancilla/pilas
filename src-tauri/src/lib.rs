@@ -17,7 +17,10 @@ mod proc;
 mod retro;
 mod review;
 mod runs;
+mod schedule;
+mod scheduler;
 mod sessions;
+mod system;
 mod titles;
 mod tray;
 mod work;
@@ -35,11 +38,16 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == tray::QUIT_ARG) {
                 tray::request_quit(app);
+            } else if args.iter().any(|a| a == system::TRAY_ARG) {
+                // Arranque con Windows con Pilas ya abierta: nada que hacer.
             } else {
                 tray::open_by_user(app);
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        // Arrancar con Windows y el atajo global de la captura rápida (F3.5, F3.6).
+        .plugin(system::autostart_plugin(tray::is_test_instance()))
+        .plugin(system::shortcut_plugin())
         .manage(pi::ModelsCache::default())
         .setup(|app| {
             // `pilas --salir` sin otra Pilas abierta: no hay nada que cerrar.
@@ -87,7 +95,10 @@ pub fn run() {
             let sessions_root = cfg.sessions_root.clone();
             let changes_dir = cfg.changes_dir.clone();
             app.manage(subs);
-            app.manage(pool::Pool::new(db.clone(), cfg, sink));
+            let pool = pool::Pool::new(db.clone(), cfg, sink);
+            app.manage(pool.clone());
+            // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
+            app.manage(scheduler::Scheduler::start(db.clone(), pool));
             app.manage(work::SessionsRoot(sessions_root.clone()));
 
             // En segundo plano: respaldo del día e importar sesiones nuevas que no tengan tarea.
@@ -112,11 +123,16 @@ pub fn run() {
                 }
             });
             tray::create(app.handle())?;
+            // La ventana nace oculta (tauri.conf.json): se muestra salvo al arrancar con Windows.
+            let db = app.state::<Arc<db::Db>>().inner().clone();
+            system::start(app.handle(), &db);
             Ok(())
         })
         .on_window_event(|window, event| {
             match event {
-                tauri::WindowEvent::Focused(true) => {
+                // Solo cuenta si se ve: oculta (arranque con Windows) WebView2 también le da el foco al
+                // crearla, y eso borraba «te fuiste» antes de que la abrieras.
+                tauri::WindowEvent::Focused(true) if window.is_visible().unwrap_or(true) => {
                     if let Some(n) = window.app_handle().try_state::<Arc<inbox::Notifier>>() {
                         n.window_focused();
                     }
@@ -191,6 +207,22 @@ pub fn run() {
             knowledge::memory_forget,
             knowledge::skill_delete,
             knowledge::skill_apply,
+            scheduler::routines_list,
+            scheduler::routine_get,
+            scheduler::routine_preview,
+            scheduler::routine_save,
+            scheduler::routine_set_enabled,
+            scheduler::routine_delete,
+            scheduler::routine_run_now,
+            scheduler::routine_allow_retry,
+            scheduler::routine_disallow,
+            scheduler::routine_runs,
+            scheduler::routine_promote,
+            scheduler::routines_set_paused,
+            scheduler::routine_open_output,
+            system::system_settings,
+            system::autostart_set,
+            system::shortcut_set,
         ])
         .build(context)
         .expect("error al iniciar Pilas")

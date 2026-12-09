@@ -15,10 +15,11 @@ use std::{
 
 use crate::{
     broker::Limits,
-    db::{Db, NewRun, NewTask, Paths, Run, GENERAL},
+    db::{Db, NewRun, NewTask, Paths, RoutineInput, Run, GENERAL},
     ids::new_id,
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PoolConfig, PromptMode, Sink},
+    scheduler::{Scheduler, Why},
 };
 use serde_json::{json, Value};
 
@@ -1312,6 +1313,149 @@ fn ocho_a_la_vez_sin_1302() {
         assert!(failed.is_empty(), "fallaron: {failed:?}");
         assert!(retries.iter().all(|r| !r.contains("1302")), "hubo 1302: {retries:?}");
         assert!(pool.turn_peak("model:zai/glm-5.4") <= 5);
+        pool.shutdown();
+    });
+}
+
+
+/// F3.3: una rutina en «solo mirar» que intenta escribir no escribe: el permiso queda pendiente en la
+/// corrida y en su aviso (que llega a Windows). «Permitir y repetir» lo guarda en la rutina y esta vez
+/// escribe; su aviso reemplaza al anterior. Con «aviso + archivo», el resultado queda en
+/// `<proyecto>/Rutinas/<nombre>/`. `cargo test --lib -- --ignored rutina_sin_permiso_y_permitir --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn rutina_sin_permiso_y_permitir() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-rutina-{}", new_id("d"))));
+        let folder = tmp.0.join("Viaje");
+        std::fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("precios.md");
+        let t2 = target.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let results: Vec<String> = msgs.iter().filter(|m| m["role"] == "tool").map(text_of).collect();
+            match results.first() {
+                None => Reply::Tool("write".into(), json!({"path": t2.to_string_lossy(), "content": "MEX-OAX: $1,840\n"})),
+                Some(r) if r.contains("sin supervisión") => Reply::Text("No pude guardar precios.md: falta permiso.".into()),
+                Some(_) => Reply::Text("Guardé los precios en precios.md.".into()),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(100), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool(&tmp, agent, 2);
+        let p = db.project_create("Viaje", "", Some(folder.to_string_lossy().as_ref())).unwrap();
+        let r = db
+            .routine_save(
+                &RoutineInput {
+                    project_id: Some(p.id.clone()),
+                    title: "Precios".into(),
+                    prompt: "Guarda los precios en precios.md".into(),
+                    schedule: "0 8 * * 1".into(),
+                    schedule_text: "cada lunes a las 8".into(),
+                    output: Some("file".into()),
+                    model: Some("falso-remoto/m1".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let sched = Scheduler::start(db.clone(), pool.clone());
+
+        let run = sched.run_now(&r.id, Why::Manual).unwrap();
+        assert!(run.unattended && run.permission_mode.as_deref() == Some("mirar"));
+        let done = wait_run(&db, &run.id, "cerrada", |r| r.state == RunState::Closed, 90).await;
+        assert_eq!(done.denied.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), vec!["escritura:proyecto"], "{done:?}");
+        assert!(!target.exists(), "solo mirar: no escribió");
+        let notices = db.routine_open_notices(&r.id).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert!(crate::inbox::notifies(&notices[0]), "permiso pendiente: llega a Windows");
+        let payload: Value = serde_json::from_str(notices[0].payload.as_deref().unwrap()).unwrap();
+        assert_eq!((payload["outcome"].as_str(), payload["denied"][0]["key"].as_str()), (Some("denied"), Some("escritura:proyecto")));
+        assert!(notices[0].body.starts_with("Sin permiso para modificar archivos del proyecto."), "{}", notices[0].body);
+        let task = db.task_get(&done.task_id).unwrap().unwrap();
+        assert_eq!((task.source.as_str(), task.status), ("routine", TaskStatus::Done));
+        assert!(task.title.starts_with("Precios · "), "{}", task.title);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while pool.pid_of(&run.id).is_some() {
+            assert!(std::time::Instant::now() < deadline, "su proceso se apaga al terminar");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        // «Permitir y repetir».
+        db.routine_allow(&r.id, &["escritura:proyecto".into()]).unwrap();
+        pool.resolve_routine_notices(&r.id, "permitido");
+        let run2 = sched.run_now(&r.id, Why::Retry).unwrap();
+        let done2 = wait_run(&db, &run2.id, "cerrada", |r| r.state == RunState::Closed, 90).await;
+        assert!(done2.denied.is_empty(), "{:?}", done2.denied);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "MEX-OAX: $1,840\n");
+        let notices = db.routine_open_notices(&r.id).unwrap();
+        assert_eq!(notices.len(), 1, "un aviso por rutina");
+        assert!(!crate::inbox::notifies(&notices[0]), "un resultado normal espera en Inicio");
+        assert_eq!(notices[0].body, "Guardé los precios en precios.md.");
+        // Aviso + archivo: el resultado también quedó en la carpeta del proyecto.
+        let dir = folder.join("Rutinas").join("Precios");
+        let files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        assert!(!files.is_empty(), "sin archivo en {dir:?}");
+        let last = std::fs::read_to_string(files.iter().max().unwrap()).unwrap();
+        assert!(last.starts_with("# Precios\n") && last.contains("cada lunes a las 8"), "{last}");
+        // Las dos corridas en el historial; la rutina recuerda cuándo corrió.
+        assert_eq!(db.routine_runs(&r.id, 10).unwrap().len(), 2);
+        assert!(db.routine_get(&r.id).unwrap().unwrap().last_run_at.is_some());
+        let routine_events = events.lock().unwrap().iter().filter(|e| matches!(e, AppEvent::InboxChanged { item: Some(i) } if i.kind == "routine")).count();
+        assert_eq!(routine_events, 2);
+        pool.shutdown();
+    });
+}
+
+/// F3.5: si la PC estaba apagada a la hora, la rutina con «una vez al abrir» corre una sola vez al
+/// abrir (aunque se haya perdido varias veces) y la de «saltar» no corre; las dos quedan con su
+/// próxima hora en el futuro. `cargo test --lib -- --ignored rutina_perdida_corre_una_vez --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn rutina_perdida_corre_una_vez() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-perdida-{}", new_id("d"))));
+        let fake = fake_server(Duration::from_millis(100), None);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool(&tmp, agent, 2);
+        let three_days_ago = crate::db::now_ms() - 3 * 86_400_000;
+        let mk = |title: &str, missed: &str| {
+            db.routine_save(
+                &RoutineInput {
+                    title: title.into(),
+                    prompt: "Resume lo pendiente".into(),
+                    schedule: "0 9 * * *".into(),
+                    missed: Some(missed.into()),
+                    model: Some("falso-remoto/m1".into()),
+                    ..Default::default()
+                },
+                Some(three_days_ago),
+            )
+            .unwrap()
+        };
+        let once = mk("Una vez", "once");
+        let skip = mk("Saltar", "skip");
+        let _sched = Scheduler::start(db.clone(), pool.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let run = loop {
+            if let Some(r) = db.routine_runs(&once.id, 5).unwrap().into_iter().next() {
+                break r;
+            }
+            assert!(std::time::Instant::now() < deadline, "la rutina perdida no corrió");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        let done = wait_run(&db, &run.id, "cerrada", |r| r.state == RunState::Closed, 90).await;
+        assert_eq!(done.state, RunState::Closed);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(db.routine_runs(&once.id, 5).unwrap().len(), 1, "una sola vez");
+        assert!(db.routine_runs(&skip.id, 5).unwrap().is_empty(), "«saltar» no corre");
+        let now = crate::db::now_ms();
+        for id in [&once.id, &skip.id] {
+            let r = db.routine_get(id).unwrap().unwrap();
+            assert!(r.next_run_at.is_some_and(|n| n > now), "{r:?}");
+        }
+        let task = db.task_get(&done.task_id).unwrap().unwrap();
+        assert!(task.notes == "Resume lo pendiente");
         pool.shutdown();
     });
 }

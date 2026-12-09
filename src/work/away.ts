@@ -39,6 +39,7 @@ export function awayText(a: AwaySummary): string {
   if (a.done) parts.push(a.done === 1 ? "1 lista para revisar" : `${a.done} listas para revisar`);
   if (a.failed) parts.push(a.failed === 1 ? "1 falló" : `${a.failed} fallaron`);
   if (a.waiting) parts.push(a.waiting === 1 ? "1 te espera" : `${a.waiting} te esperan`);
+  if (a.routines) parts.push(a.routines === 1 ? "1 rutina corrió" : `${a.routines} rutinas corrieron`);
   if (a.cost > 0) parts.push(fmtUsd(a.cost));
   return parts.join(" · ");
 }
@@ -55,7 +56,7 @@ export function fmtSpan(ms: number): string {
 /** Volviste (evento `returned` de Rust): si pasó algo, el resumen. */
 export async function markBack(since: number): Promise<Away | null> {
   const s = await awaySummary(since).catch(() => null);
-  if (!s || s.done + s.failed + s.waiting === 0) return null;
+  if (!s || s.done + s.failed + s.waiting + (s.routines ?? 0) === 0) return null;
   away = { ...s, since, until: Date.now() };
   emit();
   if (currentRoute().kind !== "home") {

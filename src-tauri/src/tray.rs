@@ -121,17 +121,53 @@ pub fn quit_now<R: Runtime>(app: &AppHandle<R>) {
     app.exit(0);
 }
 
+/// La opción de pausar las rutinas (su texto cambia con el estado).
+struct PauseItem<R: Runtime>(MenuItem<R>);
+
+fn pause_label(paused: bool) -> &'static str {
+    if paused {
+        "Reanudar rutinas"
+    } else {
+        "Pausar rutinas"
+    }
+}
+
+/// Pausa global de rutinas (bandeja o Rutinas): el texto del menú y la vista Rutinas se enteran.
+pub fn routines_paused_changed<R: Runtime>(app: &AppHandle<R>, paused: bool) {
+    if let Some(item) = app.try_state::<PauseItem<R>>() {
+        let _ = item.0.set_text(pause_label(paused));
+    }
+    if let Some(pool) = app.try_state::<Arc<Pool>>() {
+        pool.announce(AppEvent::RoutinesChanged { paused });
+    }
+}
+
+fn toggle_routines<R: Runtime>(app: &AppHandle<R>) {
+    let Some(sched) = app.try_state::<Arc<crate::scheduler::Scheduler>>() else { return };
+    let paused = !sched.paused();
+    if let Err(e) = sched.set_paused(paused) {
+        eprintln!("[rutinas] pausa: {e}");
+        return;
+    }
+    routines_paused_changed(app, paused);
+}
+
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "abrir", "Abrir Pilas", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
+    let paused = app.try_state::<Arc<Db>>().and_then(|db| db.setting_get(crate::scheduler::PAUSED_KEY).ok().flatten()).as_deref() == Some("1");
+    let pause = MenuItem::with_id(app, "rutinas", pause_label(paused), true, None::<&str>)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "salir", "Salir", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &sep, &pause, &sep2, &quit])?;
+    app.manage(PauseItem(pause));
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(if is_test_instance() { "Pilas (prueba)" } else { "Pilas" })
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "abrir" => open_by_user(app),
+            "rutinas" => toggle_routines(app),
             "salir" => request_quit(app),
             _ => {}
         })

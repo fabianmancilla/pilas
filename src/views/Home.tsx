@@ -5,13 +5,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../nav";
 import {
+  allowAndRetry,
   getSetting,
   listTasks,
   localDate,
+  openRoutineOutput,
+  promoteRoutineRun,
   resolveInbox,
+  routineOutcome,
   runAccept,
   runDialogReply,
   runPrompt,
+  runRoutineNow,
   setSetting,
   TASK_STATUS_LABEL,
   type ImportReportView,
@@ -20,8 +25,8 @@ import {
   type Task,
 } from "../work/api";
 import { dialogAnswered, ACTIVE_STATES } from "../pi/runViews";
-import { ensureTasks, moveTaskNoted, noteRun, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
-import { fmtAgo, fmtDue, fmtElapsed, Glyph, runLine, Section, toastError, useTick } from "../components/ui";
+import { bumpRoutines, ensureTasks, moveTaskNoted, noteRun, noteTask, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
+import { fmtAgo, fmtDue, fmtElapsed, Glyph, runLine, Section, toast, toastError, useTick } from "../components/ui";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 
 const KIND: Record<string, string> = {
@@ -48,6 +53,8 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const payload = parsePayload(item.payload);
+  // Resultado de una rutina (F3.4): cómo terminó, lo que no se permitió y su archivo.
+  const routine = item.kind === "routine" ? routineOutcome(item) : null;
   const isDialog = (item.kind === "permission" || item.kind === "question") && !!payload.dialogId && !!item.runId;
   const open = () => item.taskId && navigate({ kind: "task", id: item.taskId });
   // Llegaste aquí con un clic en el aviso de Windows (F2.5): se marca y se trae a la vista.
@@ -178,6 +185,63 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
         </button>
       </>
     );
+  } else if (routine) {
+    const runId = item.runId;
+    actions = (
+      <>
+        {routine.outcome === "denied" && runId && (
+          <button
+            className="primary"
+            disabled={busy}
+            title="Se lo permito a esta rutina desde ahora y la corro otra vez"
+            onClick={() =>
+              void act(async () => {
+                const run = await allowAndRetry(runId);
+                bumpRoutines();
+                toast("Le di los permisos y la estoy repitiendo.", "info", { label: "Ver", run: () => navigate({ kind: "task", id: run.taskId }) });
+              })
+            }
+          >
+            Permitir y repetir
+          </button>
+        )}
+        {routine.outcome === "failed" && routine.routineId && (
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await runRoutineNow(routine.routineId!);
+                await resolveInbox(item.id, "repetida");
+                bumpRoutines();
+              })
+            }
+          >
+            Repetir
+          </button>
+        )}
+        {item.taskId && <button onClick={open}>Ver</button>}
+        {runId && routine.outcome !== "failed" && (
+          <button
+            disabled={busy}
+            title="La pasa a Siguiente en su proyecto, con su conversación"
+            onClick={() =>
+              void act(async () => {
+                const t = await promoteRoutineRun(runId);
+                noteTask(t);
+                toast(`«${t.title}» está en Siguiente.`);
+              })
+            }
+          >
+            Crear tarea
+          </button>
+        )}
+        {routine.file && <button onClick={() => void openRoutineOutput(routine.file!).catch(toastError)}>Abrir archivo</button>}
+        <button disabled={busy} onClick={() => void act(() => resolveInbox(item.id, "visto"))}>
+          ✓ Visto
+        </button>
+      </>
+    );
   } else {
     actions = (
       <>
@@ -193,7 +257,11 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
     <article ref={ref} key={flash ? `flash-${attention!.seq}` : "card"} className={`inbox-card k-${item.kind} ${flash ? "flash" : ""}`}>
       <div className="inbox-meta">
         <span className="kind">{KIND[item.kind] ?? item.kind}</span>
-        {task && (
+        {routine ? (
+          <button className="link" onClick={() => routine.routineId && navigate({ kind: "routines", id: routine.routineId })} title="Abrir la rutina">
+            {project && project.id !== "general" ? `${project.name} · ` : ""}↻ {item.title}
+          </button>
+        ) : task && (
           <button className="link" onClick={open} title="Abrir la tarea">
             {project && project.id !== "general" ? `${project.name} · ` : ""}
             {task.title}
@@ -201,8 +269,17 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
         )}
         <span className="muted">{fmtAgo(item.createdAt)}</span>
       </div>
-      {item.title && item.title !== task?.title && <div className="inbox-title">{item.title}</div>}
+      {!routine && item.title && item.title !== task?.title && <div className="inbox-title">{item.title}</div>}
       {item.body && <div className="inbox-body">{item.body}</div>}
+      {!!routine?.denied?.length && (
+        <ul className="denied-list">
+          {routine.denied.map((d) => (
+            <li key={d.key} className="mono">
+              {d.detail}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="row-actions">{actions}</div>
     </article>
   );
@@ -215,6 +292,7 @@ function RunRow({ e, project }: { e: RunEntry; project?: Project }) {
       <span className="row-main">
         <span className="row-title">
           {project && project.id !== "general" ? <span className="muted">{project.name} · </span> : null}
+          {e.run.origin === "routine" && <span title="Rutina">↻ </span>}
           {e.task.title}
         </span>
         <span className="row-sub">{runLine(e.run)}</span>
@@ -311,7 +389,7 @@ export function HomeView() {
       <AwayNotice />
       <div className="home-cols">
         <Section title="Necesita tu atención" count={inbox.length}>
-          {inbox.length === 0 && <p className="empty-note">Nada pendiente. Las preguntas, permisos y resultados para revisar aparecen aquí.</p>}
+          {inbox.length === 0 && <p className="empty-note">Nada pendiente. Las preguntas, permisos, resultados para revisar y de las rutinas aparecen aquí.</p>}
           {groups.map(([pid, items]) => (
             <div key={pid} className="inbox-group">
               {groups.length > 1 && <div className="group-label">{projectOf[pid]?.name ?? "General"}</div>}
