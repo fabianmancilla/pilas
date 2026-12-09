@@ -382,12 +382,12 @@ Hecho cuando:
 | F4.2 | Vista Ruta (Ahora / Siguiente / Después, confianza, fecha opcional) y tablero con arrastrar ✅ | M |
 | F4.3 | "Planifica conmigo": sesión de planeación con la herramienta `plan_propose` (solo ahí: 0 tokens en las demás) → propuesta de hitos y tareas que se aplica con un clic ✅ | M |
 | F4.4 | Revisión semanal (rutina sugerida, viernes 17:00) con los episodios de la semana → propuesta de qué subir a Ahora y qué archivar ✅ | S |
-| F4.5 | Exportar la ruta a Markdown y búsqueda de texto completo (FTS5) en tareas | S |
+| F4.5 | Exportar la ruta a Markdown y búsqueda de texto completo (FTS5) en tareas ✅ | S |
 
 Hecho cuando:
-1. De una conversación de lluvia de ideas salen hitos y tareas, y se aplican con un clic.
-2. El avance cambia al cerrar tareas.
-3. La revisión semanal llega el viernes.
+1. De una conversación de lluvia de ideas salen hitos y tareas, y se aplican con un clic. ✅ (GLM-5.4: 8 hitos y 28 tareas)
+2. El avance cambia al cerrar tareas. ✅
+3. La revisión semanal llega el viernes. ✅ (rutina de los viernes a las 17:00; si la PC estaba apagada, al abrir)
 
 **Primer uso real:** al terminar F1, este plan se carga como tareas del proyecto *Pilas*; desde F4, como su Ruta.
 

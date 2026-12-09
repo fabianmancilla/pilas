@@ -184,8 +184,9 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // 7 — F4: ruta y avance (roadmap.rs). Hitos en tres horizontes; `tasks.milestone_id` ya existía.
     //     `tasks.kind`: `work` | `planning` (conversación de «Planifica conmigo»: sus procesos tienen la
-    //     herramienta `plan_propose`). `proposals`: lo que propuso el modelo (JSON normalizado por
-    //     Rust) hasta que lo aplicas o descartas. `routines.kind`: `prompt` | `weekly_review`.
+    //     herramienta `plan_propose`) | `review` (corrida de la revisión semanal, F4.4). `proposals`: lo
+    //     que propuso el modelo (JSON normalizado por Rust) hasta que lo aplicas o descartas.
+    //     `routines.kind`: `prompt` | `review` (la revisión semanal).
     //     `tasks_fts`: búsqueda de texto completo en tareas (sin acentos ni mayúsculas), al día con
     //     disparadores.
     r#"
@@ -981,8 +982,21 @@ impl Db {
     // ─────────────────────── Tareas ───────────────────────
 
     pub fn tasks_list(&self, f: &TaskFilter) -> R<Vec<Task>> {
-        let mut sql = format!("SELECT {TASK_COLS} FROM tasks WHERE 1 = 1");
+        // Buscar (F4.5): el índice de texto completo (sin acentos ni mayúsculas, cada palabra como
+        // prefijo y en cualquier orden, también en notas y «hecho cuando»), ordenado por relevancia
+        // (el título pesa más); también lo que contenga el texto tal cual («xaca» → Oaxaca).
+        let query = f.query.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        let fts = query.and_then(fts_query);
+        let mut sql = format!("SELECT {TASK_COLS} FROM tasks");
         let mut args: Vec<Value> = Vec::new();
+        if let Some(m) = &fts {
+            sql.push_str(
+                " LEFT JOIN (SELECT rowid AS fts_row, bm25(tasks_fts, 10.0, 3.0, 2.0) AS fts_rank FROM tasks_fts WHERE tasks_fts MATCH ?) \
+                 ON fts_row = tasks.rowid",
+            );
+            args.push(m.clone().into());
+        }
+        sql.push_str(" WHERE 1 = 1");
         if let Some(p) = &f.project_id {
             sql.push_str(" AND project_id = ?");
             args.push(p.clone().into());
@@ -1005,13 +1019,19 @@ impl Db {
             sql.push_str(" AND status NOT IN ('done', 'archived') AND (today = 1 OR (due_date IS NOT NULL AND due_date <= ?))");
             args.push(day.clone().into());
         }
-        if let Some(q) = f.query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        if let Some(q) = query {
             let pattern = format!("%{}%", escape_like(q));
-            sql.push_str(" AND (title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')");
+            sql.push_str(if fts.is_some() {
+                " AND (fts_row IS NOT NULL OR title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')"
+            } else {
+                " AND (title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')"
+            });
             args.push(pattern.clone().into());
             args.push(pattern.into());
         }
-        sql.push_str(if f.recent {
+        sql.push_str(if fts.is_some() {
+            " ORDER BY fts_row IS NULL, fts_rank, updated_at DESC"
+        } else if f.recent {
             " ORDER BY updated_at DESC, created_at DESC"
         } else {
             " ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'review' THEN 1 WHEN 'next' THEN 2 \
@@ -2070,6 +2090,16 @@ fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
+/// Lo que se escribió en el buscador, como consulta FTS5: cada palabra como prefijo («oax» → Oaxaca),
+/// todas a la vez y en cualquier orden; la palabra completa cuenta doble («escrito» antes que
+/// «escritorio»). Sin operadores ni comillas del usuario (no hay consulta que falle). `None` si no
+/// queda ninguna palabra.
+fn fts_query(q: &str) -> Option<String> {
+    let words: Vec<String> =
+        q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(8).map(|w| format!("(\"{w}\" OR \"{w}\"*)")).collect();
+    (!words.is_empty()).then(|| words.join(" AND "))
+}
+
 /// `AAAA-MM-DD` (UTC) de un instante en ms. Algoritmo de días civiles de H. Hinnant.
 pub fn utc_date(ms: i64) -> String {
     let z = ms.div_euclid(86_400_000) + 719_468;
@@ -2180,6 +2210,42 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    /// F4.5: buscar sin acentos ni mayúsculas, por prefijos y en cualquier orden, también en notas y
+    /// «hecho cuando»; el título pesa más; lo que contiene el texto tal cual también sale; sin archivadas
+    /// (salvo que se pidan); lo que escriba el usuario nunca rompe la consulta.
+    #[test]
+    fn buscar_tareas() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let task = |title: &str, notes: &str, done_when: &str| {
+            db.task_create(&NewTask { title: title.into(), notes: notes.into(), done_when: done_when.into(), ..Default::default() }).unwrap()
+        };
+        let guardian = task("Revisión del guardián", "", "");
+        let vuelos = task("Comprar vuelos CDMX–Oaxaca", "", "");
+        let mudanza = task("Contratar mudanza", "", "tres cotizaciones por escrito");
+        let en_notas = task("Ordenar pendientes", "Revisar la política de comandos", "");
+        let en_titulo = task("Política de viajes", "", "");
+        let vieja = task("Política archivada", "", "");
+        let escritorio = task("Usa el escritorio", "", "");
+        let escrito = task("Dejar por escrito qué incluye el servicio de la mudanza a Puebla", "", "");
+        db.task_move(&vieja.id, TaskStatus::Archived, None).unwrap();
+        let find = |q: &str| -> Vec<String> {
+            db.tasks_list(&TaskFilter { query: Some(q.into()), ..Default::default() }).unwrap().into_iter().map(|t| t.id).collect()
+        };
+        assert_eq!(find("REVISION"), vec![guardian.id.clone()], "sin acentos ni mayúsculas (en notas dice «Revisar»)");
+        assert_eq!(find("oax vuel"), vec![vuelos.id.clone()], "prefijos, en cualquier orden");
+        assert_eq!(find("cotizaciones"), vec![mudanza.id.clone()], "en «hecho cuando»");
+        assert_eq!(find("xaca"), vec![vuelos.id.clone()], "lo que contiene el texto tal cual");
+        assert_eq!(find("politica"), vec![en_titulo.id.clone(), en_notas.id.clone()], "el título pesa más; sin archivadas");
+        assert_eq!(find("escrito"), vec![escrito.id.clone(), mudanza.id.clone(), escritorio.id.clone()], "la palabra completa antes que el prefijo");
+        let all = db.tasks_list(&TaskFilter { query: Some("politica".into()), include_archived: true, ..Default::default() }).unwrap();
+        assert_eq!(all.len(), 3);
+        for q in ["\"oax", "oax OR", "NEAR(", "*", "-vuelos", "a:b", "😀"] {
+            db.tasks_list(&TaskFilter { query: Some(q.into()), ..Default::default() }).unwrap();
+        }
+        assert_eq!(find("\"vuelos\" - ("), vec![vuelos.id.clone()], "las comillas y los signos del usuario no cuentan");
     }
 
     #[test]
