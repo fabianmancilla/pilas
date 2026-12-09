@@ -43,6 +43,11 @@ const SHELL_RULES: Rule[] = [
 ];
 
 // ───────────── Comandos que solo leen (modo «mirar») ─────────────
+//
+// Una lista de lo permitido, no de lo prohibido: un programa que no está aquí, o que está pero con
+// argumentos que no se conocen como inofensivos, necesita permiso. El comando se lee como lo leería
+// el shell (comillas, escapes, tramos), porque las comillas mal leídas esconden opciones: `di'ff'`,
+// o un `;` entre comillas que parte el comando donde el shell no lo parte.
 
 /** Subcomandos de git que solo leen. `branch`, `remote`, `tag`, `stash`, `config` y `worktree` se ven aparte. */
 const GIT_READ = new Set([
@@ -54,39 +59,91 @@ const VERSION_ONLY = /^(--version|-v|-V|version|--help|-h)$/;
 
 const positional = (args: string[]) => args.filter((w) => !w.startsWith("-"));
 
+/**
+ * Un guion de sed que solo imprime o transforma lo que lee: rangos (`1,10p`), direcciones (`/re/p`,
+ * `/re/d`) y sustituciones sin las banderas `w` (escribe un archivo) ni `e` (ejecuta). Los comandos `w`,
+ * `W` y `e`, y `-f guion`, no.
+ */
+const SED_SAFE = [
+  /^\s*(\d+|\$)(\s*,\s*(\d+|\$))?\s*[pdq=]?\s*$/,
+  /^\s*\/(?:[^\\\/\n]|\\.)*\/\s*!?\s*[pd]\s*$/,
+  /^\s*s([^\w\s\\])(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[gpiIM0-9]*\s*$/,
+];
+function sedReadOnly(args: string[]): boolean {
+  const scripts: string[] = [];
+  let explicit = false;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (/^-[a-zA-Z]*[if]/.test(w) || /^--(in-place|file)/.test(w)) return false;
+    if (w === "-e" || w === "--expression") {
+      explicit = true;
+      scripts.push(args[++i] ?? "");
+    } else if (w.startsWith("--expression=")) {
+      explicit = true;
+      scripts.push(w.slice("--expression=".length));
+    } else if (/^-e./.test(w)) {
+      explicit = true;
+      scripts.push(w.slice(2));
+    }
+  }
+  if (!explicit) {
+    const first = args.find((w) => !w.startsWith("-"));
+    if (first !== undefined) scripts.push(first);
+  }
+  return scripts.length > 0 && scripts.every((sc) => sc.split(/[\n;]/).every((c) => !c.trim() || SED_SAFE.some((re) => re.test(c))));
+}
+
 /** Programas que solo leen, con la condición de sus argumentos. */
 const READ_PROGRAMS: Record<string, (args: string[]) => boolean> = {
   ls: () => true, dir: () => true, cat: () => true, type: () => true, head: () => true, tail: () => true, wc: () => true,
-  grep: () => true, egrep: () => true, fgrep: () => true, rg: () => true, tree: () => true, pwd: () => true, echo: () => true,
-  printf: () => true, date: () => true, whoami: () => true, hostname: () => true, which: () => true, where: () => true,
-  file: () => true, stat: () => true, du: () => true, df: () => true, cut: () => true, tr: () => true, jq: () => true,
+  grep: () => true, egrep: () => true, fgrep: () => true, pwd: () => true, echo: () => true,
+  printf: () => true, whoami: () => true, which: () => true, where: () => true,
+  stat: () => true, du: () => true, df: () => true, cut: () => true, tr: () => true, jq: () => true,
   column: () => true, basename: () => true, dirname: () => true, realpath: () => true, readlink: () => true,
   printenv: () => true, uname: () => true, ps: () => true, tasklist: () => true, ver: () => true, cd: () => true,
   pushd: () => true, popd: () => true, true: () => true, false: () => true, test: () => true, "[": () => true, sleep: () => true,
-  nl: () => true, less: () => true, more: () => true, diff: () => true, cmp: () => true, md5sum: () => true, sha256sum: () => true,
+  nl: () => true, more: () => true, diff: () => true, cmp: () => true, md5sum: () => true, sha256sum: () => true,
   findstr: () => true, systeminfo: () => true, ipconfig: (a) => !a.some((w) => /^\/(release|renew|flushdns)/i.test(w)),
+  // Con estas opciones escriben un archivo, ejecutan otro programa o cambian el sistema.
+  rg: (a) => !a.some((w) => w === "--pre" || w.startsWith("--pre=")),
+  tree: (a) => !a.some((w) => /^-[a-zA-Z]*o/.test(w)),
+  less: (a) => !a.some((w) => /^-[a-zA-Z]*[oO]/.test(w) || /^--log-file/i.test(w)),
+  file: (a) => !a.some((w) => /^-[a-zA-Z]*C/.test(w) || w === "--compile"),
+  date: (a) => !a.some((w) => /^-(?!I)[a-zA-Z]*s/.test(w) || w.startsWith("--set")),
+  hostname: (a) => positional(a).length === 0,
   find: (a) => !a.some((w) => /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(w)),
-  sort: (a) => !a.some((w) => w === "-o" || w.startsWith("--output")),
+  sort: (a) => !a.some((w) => /^-[a-zA-Z]*o/.test(w) || w.startsWith("--output") || w.startsWith("--compress-program")),
   uniq: (a) => positional(a).length <= 1,
-  sed: (a) => !a.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith("--in-place")),
+  sed: sedReadOnly,
   git: (a) => {
-    // Sin las opciones globales `-C <carpeta>` y `-c <clave=valor>`.
-    const b = a.filter((w, i) => !(i > 0 && /^-[Cc]$/.test(a[i - 1])) && !/^-[Cc]$/.test(w));
-    const [sub, ...rest] = positional(b);
-    if (!sub) return b.some((w) => VERSION_ONLY.test(w));
+    // Antes del subcomando: `-C <carpeta>`, `--git-dir` y `--work-tree` solo eligen el repositorio;
+    // `-c clave=valor`, `--config-env` y `--exec-path` pueden hacer que git ejecute otra cosa
+    // (core.fsmonitor con `status`, diff.external con `diff`).
+    let i = 0;
+    while (i < a.length && a[i].startsWith("-")) {
+      const o = a[i];
+      if (/^-c/.test(o) || /^--(config-env|exec-path)/.test(o)) return false;
+      if (VERSION_ONLY.test(o)) return true;
+      i += /^(-C|--git-dir|--work-tree|--namespace)$/.test(o) ? 2 : 1;
+    }
+    const [sub, ...rest] = a.slice(i);
+    if (!sub) return false;
+    const flags = rest.filter((w) => w.startsWith("-"));
+    // Escribir la salida en un archivo (`--output`) o abrir los resultados con otro programa (`grep -O`).
+    if (flags.some((w) => w.startsWith("--output") || (sub === "grep" && (/^-O/.test(w) || w.startsWith("--open-files-in-pager"))))) return false;
     if (GIT_READ.has(sub)) return true;
-    const flags = b.filter((w) => w.startsWith("-"));
+    const pos = positional(rest);
     switch (sub) {
       case "branch":
-        return positional(rest).length === 0 && !flags.some((w) => /^-[a-zA-Z]*[dDmMcCu]|^--(delete|move|copy|set-upstream|unset-upstream|edit-description)/.test(w));
+        return pos.length === 0 && !flags.some((w) => /^-[a-zA-Z]*[dDmMcCu]|^--(delete|move|copy|set-upstream|unset-upstream|edit-description)/.test(w));
       case "remote":
-        return rest.length === 0 || ["show", "get-url"].includes(rest[0]);
+        return pos.length === 0 || ["show", "get-url"].includes(pos[0]);
       case "tag":
-        return rest.length === 0 && !flags.some((w) => /^-[a-zA-Z]*[adsfu]|^--(delete|annotate|sign|force)/.test(w));
+        return pos.length === 0 && !flags.some((w) => /^-[a-zA-Z]*[adsfu]|^--(delete|annotate|sign|force)/.test(w));
       case "stash":
-        return ["list", "show"].includes(rest[0]);
+        return ["list", "show"].includes(pos[0]);
       case "worktree":
-        return rest[0] === "list";
+        return pos[0] === "list";
       case "config":
         return flags.some((w) => /^--(get|get-all|get-regexp|list)$|^-l$/.test(w));
       default:
@@ -116,11 +173,15 @@ const READ_PROGRAMS: Record<string, (args: string[]) => boolean> = {
   curl: (a) =>
     !a.some(
       (w) =>
-        /^--(output|remote-name|remote-name-all|upload-file|data|data-raw|data-binary|data-urlencode|form|request|config|cookie-jar|dump-header|create-dirs|output-dir|json)\b/.test(w) ||
-        /^-[a-zA-Z]*[oOTdFXKcD]/.test(w),
+        /^--(output|remote-name|remote-name-all|upload-file|data|data-raw|data-binary|data-urlencode|form|request|config|cookie-jar|dump-header|create-dirs|output-dir|json|libcurl|trace|trace-ascii|stderr|etag-save|hsts|alt-svc)\b/.test(w) ||
+        /^-[a-zA-Z]*[oOTdFXKcD]/.test(w) ||
+        /%output\{/.test(w),
     ),
-  // wget escribe un archivo salvo que la salida sea `-`.
-  wget: (a) => a.some((w, i) => /^-[a-zA-Z]*O-$/.test(w) || w === "--output-document=-" || (/^-[a-zA-Z]*O$/.test(w) && a[i + 1] === "-")),
+  // wget escribe un archivo salvo que la salida sea `-`; sin registro (-o, -a), segundo plano (-b),
+  // órdenes de wgetrc (-e) ni envío de datos.
+  wget: (a) =>
+    a.some((w, i) => /^-[a-zA-Z]*O-$/.test(w) || w === "--output-document=-" || (/^-[a-zA-Z]*O$/.test(w) && a[i + 1] === "-")) &&
+    !a.some((w) => /^-[a-zA-Z]*[oabe]/.test(w) || /^--(output-file|append-output|background|execute|config|post-data|post-file|method|body-data|body-file|save-cookies|warc-file)/.test(w)),
 };
 
 /** Cmdlets de PowerShell que solo leen (por verbo). */
@@ -133,20 +194,205 @@ const PS_ALIASES: Record<string, string> = {
   measure: "measure-object", ft: "format-table", fl: "format-list", gi: "get-item", gp: "get-itemproperty", gl: "get-location",
   pwd: "get-location", iwr: "invoke-webrequest", irm: "invoke-restmethod", echo: "write-output", type: "get-content", cd: "set-location",
 };
+/** .NET desde PowerShell: clases estáticas que solo calculan (`[math]::Round`). Las demás (`[IO.File]::Delete`) no. */
+const PS_STATIC_OK = /^\[(system\.)?(math|datetime|datetimeoffset|timespan|string|char|int|int32|int64|long|double|decimal|bool|guid|convert|regex|text\.encoding)\]$/i;
+/** Métodos de objetos que solo calculan o dan formato (texto, fechas, colecciones en memoria). Los
+ *  demás pueden escribir: `$_.Delete()`, `(Get-Item a).Replace(b, c)`, `.MoveTo()`, `.Kill()`… */
+const PS_SAFE_METHODS = new Set([
+  "tostring", "toupper", "tolower", "toupperinvariant", "tolowerinvariant", "trim", "trimstart", "trimend", "split", "substring",
+  "contains", "startswith", "endswith", "indexof", "lastindexof", "padleft", "padright", "equals", "compareto", "gettype",
+  "gethashcode", "tochararray", "normalize", "where", "foreach", "getenumerator", "containskey", "containsvalue", "add",
+  "adddays", "addhours", "addminutes", "addseconds", "addmilliseconds", "addmonths", "addyears", "toshortdatestring",
+  "tolongdatestring", "toshorttimestring", "tolongtimestring", "touniversaltime", "tolocaltime", "round", "floor", "ceiling",
+  "abs", "max", "min", "pow", "sqrt", "isnullorempty", "isnullorwhitespace", "join", "format", "parse", "tryparse", "match",
+  "matches", "ismatch", "escape", "getstring", "getbytes", "tobase64string", "frombase64string", "newguid",
+]);
+
+/** Variables de entorno que no cambian lo que hace un programa que solo lee. Otras sí (GIT_EXTERNAL_DIFF,
+ *  LESSOPEN, LD_PRELOAD, core.pager…): pueden hacer que ejecute otra cosa. */
+const HARMLESS_ENV = /^(LANG|LANGUAGE|LC_[A-Z]+|TZ|NO_COLOR|FORCE_COLOR|CLICOLOR(_FORCE)?|TERM|COLUMNS|LINES)$/i;
+function harmlessAssignment(w: string): boolean {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(w);
+  if (!m) return false;
+  return HARMLESS_ENV.test(m[1]) || (/^(PAGER|GIT_PAGER|MANPAGER)$/i.test(m[1]) && /^(cat)?$/.test(m[2]));
+}
 
 /** Redirecciones que no escriben archivos. */
 const HARMLESS_REDIRECT = /\d?>&\d|[*\d]?>\s*(\/dev\/null|nul|\$null)\b/gi;
 
-function words(segment: string): string[] {
-  const out: string[] = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(segment))) out.push(m[1] ?? m[2] ?? m[3]);
+type Tok = { t: "w"; v: string; quoted: boolean; bare: string } | { t: "op"; v: string };
+
+/**
+ * Palabras y operadores como los lee el shell: respeta las comillas y las quita (`di'ff'` es `diff`),
+ * y un `;` o un `|` entre comillas no parte nada. En bash `\` escapa (entre comillas dobles, solo
+ * `$`, `` ` ``, `"` y `\`); en PowerShell, el acento grave. `bare`: lo que estaba sin comillas (para ver
+ * expansiones del shell); `quoted`: la palabra tenía comillas (en PowerShell es un texto, no un comando).
+ */
+function tokenize(text: string, ps: boolean): Tok[] {
+  const out: Tok[] = [];
+  const esc = ps ? "`" : "\\";
+  let cur = "";
+  let bare = "";
+  let has = false;
+  let quoted = false;
+  let q: string | null = null;
+  const word = () => {
+    if (has) out.push({ t: "w", v: cur, quoted, bare });
+    cur = bare = "";
+    has = quoted = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === q) q = null;
+      else if (q === '"' && c === esc && i + 1 < text.length && (ps || '$`"\\\n'.includes(text[i + 1]))) cur += text[++i];
+      else cur += c;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      q = c;
+      has = quoted = true;
+      bare += "_";
+      continue;
+    }
+    if (c === esc && i + 1 < text.length) {
+      cur += text[++i];
+      bare += "_";
+      has = true;
+      continue;
+    }
+    const two = text.slice(i, i + 2);
+    if (two === "&&" || two === "||" || (ps && (two === "$(" || two === "@(" || two === "@{"))) {
+      word();
+      out.push({ t: "op", v: two });
+      i++;
+    } else if ("|;&\n()".includes(c) || (ps && "{}=".includes(c))) {
+      word();
+      out.push({ t: "op", v: c });
+    } else if (/\s/.test(c)) {
+      word();
+    } else {
+      cur += c;
+      bare += c;
+      has = true;
+    }
+  }
+  word();
   return out;
+}
+
+/** bash: los comandos de cada tramo (`;`, `&&`, `||`, `|`, `&`, saltos de línea, `( )` de un subshell). */
+function bashCommands(toks: Tok[]): string[][] {
+  const cmds: string[][] = [];
+  let cur: string[] = [];
+  for (const k of toks) {
+    if (k.t === "op") {
+      if (cur.length) cmds.push(cur);
+      cur = [];
+    } else cur.push(k.v);
+  }
+  if (cur.length) cmds.push(cur);
+  return cmds;
+}
+
+/**
+ * PowerShell: los comandos dondequiera que puedan ir (al principio de cada tramo, dentro de `( )`,
+ * `$( )`, `@( )` y de un bloque `{ }`, y a la derecha de `$x =`), no solo el primero de cada tramo:
+ * `gci | % { rm $_ }` también ejecuta `rm`. Un texto, una variable o un número no son comandos. Devuelve
+ * el motivo si algo no se puede leer así (`& 'programa.exe'`, `$env:X = …`).
+ */
+function psCommands(toks: Tok[]): string[][] | string {
+  const cmds: string[][] = [];
+  const frames: { cur: string[] | null; hash: boolean }[] = [];
+  let cur: string[] | null = null;
+  let hash = false; // dentro de @{ }: `;` separa claves, no comandos
+  let expect = true; // la próxima palabra va donde va un comando
+  const end = () => {
+    if (cur?.length) cmds.push(cur);
+    cur = null;
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const k = toks[i];
+    if (k.t === "w") {
+      if (!expect) {
+        cur?.push(k.v);
+        continue;
+      }
+      expect = false;
+      if (!k.quoted && /^[A-Za-z_.\\/%?]/.test(k.v) && !/^\.\d/.test(k.v)) {
+        cur = [k.v];
+        continue;
+      }
+      cur = null; // una expresión: variable, texto, número, [tipo]
+      const next = toks[i + 1];
+      if (/^\$env:/i.test(k.v) && next?.t === "op" && next.v === "=") {
+        const value = toks[i + 2];
+        const name = k.v.slice("$env:".length);
+        if (!harmlessAssignment(`${name}=${value?.t === "w" ? value.v : ""}`)) return `variable de entorno ${name}`;
+      }
+      continue;
+    }
+    switch (k.v) {
+      case "&":
+        return "operador &";
+      case "=":
+        // `$x = …` o el valor en `@{ a = … }`: lo que sigue puede ser un comando.
+        if (!cur) expect = true;
+        break;
+      case "|":
+      case "&&":
+      case "||":
+        end();
+        expect = true;
+        break;
+      case ";":
+      case "\n":
+        end();
+        expect = !hash;
+        break;
+      case "(":
+      case "$(":
+      case "@(":
+      case "{":
+      case "@{":
+        frames.push({ cur, hash });
+        cur = null;
+        hash = k.v === "@{";
+        expect = !hash;
+        break;
+      case ")":
+      case "}": {
+        end();
+        const f = frames.pop();
+        cur = f?.cur ?? null;
+        hash = f?.hash ?? false;
+        expect = false;
+        cur?.push("(…)");
+        break;
+      }
+    }
+  }
+  end();
+  return cmds;
 }
 
 function programOf(word: string): string {
   return word.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat|com)$/i, "").toLowerCase();
+}
+
+/** ¿Este comando de PowerShell (ya separado en palabras) solo lee? */
+function psCommandReads(w: string[]): boolean {
+  const prog = programOf(w[0]);
+  const cmd = PS_ALIASES[prog] ?? prog;
+  if (PS_READ.test(cmd)) return true;
+  const args = w.slice(1);
+  if (cmd === "invoke-webrequest" || cmd === "invoke-restmethod") {
+    const m = args.findIndex((x) => /^-method$/i.test(x));
+    const okMethod = m < 0 || /^(get|head)$/i.test(args[m + 1] ?? "");
+    return okMethod && !args.some((x) => /^-(outfile|infile|body|form)$/i.test(x));
+  }
+  const check = READ_PROGRAMS[prog];
+  return !!check && check(args);
 }
 
 /** Primer tramo del comando que no solo lee (o `null` si todo solo lee). */
@@ -155,28 +401,35 @@ function firstWriter(command: string, shell: "bash" | "powershell"): string[] | 
   const text = command.replace(HARMLESS_REDIRECT, " ");
   // Escribir archivos con `>`, o ejecutar lo que salga de otro comando: no es solo mirar.
   if (/>/.test(text)) return ["redirigir la salida a un archivo"];
-  if (!ps && (/`/.test(text) || /\$\(/.test(text) || /<\(/.test(text))) return ["sustitución de comandos"];
-  if (ps && PS_WRITE.test(text)) return [PS_WRITE.exec(text)![0]];
-  for (const raw of text.split(/&&|\|\||[;&|\n]/)) {
-    let w = words(raw.trim().replace(/^[({]+\s*/, ""));
-    while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1); // VAR=valor comando
-    if (!w.length) continue;
-    if (/^(export|set|let|declare|local)$/i.test(w[0]) && !ps) continue;
-    const prog = programOf(w[0]);
-    const args = w.slice(1);
-    if (ps) {
-      const cmd = PS_ALIASES[prog] ?? prog;
-      if (PS_READ.test(cmd)) continue;
-      if (cmd === "invoke-webrequest" || cmd === "invoke-restmethod") {
-        const m = args.findIndex((x) => /^-method$/i.test(x));
-        const okMethod = m < 0 || /^(get|head)$/i.test(args[m + 1] ?? "");
-        if (okMethod && !args.some((x) => /^-(outfile|infile|body|form)$/i.test(x))) continue;
-        return w;
-      }
-      if (/^\$[a-z_][\w.]*$/i.test(w[0]) || /^\$/.test(w[0])) continue; // mostrar una variable
+  if (ps) {
+    if (PS_WRITE.test(text)) return [PS_WRITE.exec(text)![0]];
+    for (const m of text.matchAll(/(\[[\w.]+\])\s*::/g)) if (!PS_STATIC_OK.test(m[1])) return [`${m[1]}::`];
+    for (const m of text.matchAll(/\.([A-Za-z_]\w*)\s*\(/g)) if (!PS_SAFE_METHODS.has(m[1].toLowerCase())) return [`.${m[1]}()`];
+    const cmds = psCommands(tokenize(text, true));
+    if (typeof cmds === "string") return [cmds];
+    return cmds.find((w) => !psCommandReads(w)) ?? null;
+  }
+  if (/`/.test(text) || /\$\(/.test(text) || /<\(/.test(text)) return ["sustitución de comandos"];
+  // Expansiones que pueden armar una opción que no se ve: `${X:-…}`, `$'\x2d…'`, `{--output=f,}`.
+  if (/\$[{'"]/.test(text)) return ["expansión del shell"];
+  const toks = tokenize(text, false);
+  if (toks.some((k) => k.t === "w" && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(k.bare))) return ["expansión de llaves"];
+  for (let w of bashCommands(toks)) {
+    while (w.length && /^[{}!]$/.test(w[0])) w = w.slice(1);
+    // `VAR=valor comando`: solo variables que no cambian lo que hace el comando.
+    while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) {
+      if (!harmlessAssignment(w[0])) return [`variable de entorno ${w[0].split("=")[0]}`];
+      w = w.slice(1);
     }
-    const check = READ_PROGRAMS[prog];
-    if (check && check(args)) continue;
+    if (!w.length) continue;
+    if (/^(export|declare|typeset|local|readonly|let)$/.test(w[0])) {
+      const bad = w.slice(1).find((x) => x.includes("=") && !harmlessAssignment(x));
+      if (bad) return [`variable de entorno ${bad.split("=")[0]}`];
+      continue;
+    }
+    if (w[0] === "set") continue;
+    const check = READ_PROGRAMS[programOf(w[0])];
+    if (check && check(w.slice(1))) continue;
     return w;
   }
   return null;

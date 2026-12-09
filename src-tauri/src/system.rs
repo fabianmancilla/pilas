@@ -155,7 +155,26 @@ pub fn system_settings(app: AppHandle, db: State<'_, Arc<Db>>) -> SystemSettings
 pub fn autostart_set(app: AppHandle, db: State<'_, Arc<Db>>, enabled: bool) -> Result<SystemSettings, String> {
     let al = app.autolaunch();
     if enabled { al.enable() } else { al.disable() }.map_err(|e| format!("no pude cambiar el arranque con Windows: {e}"))?;
+    if !enabled {
+        forget_startup_approval(autostart_name(tray::is_test_instance()));
+    }
     Ok(settings(&app, &db))
+}
+
+/// Al activar, auto-launch también escribe `…\Explorer\StartupApproved\Run\<nombre>` (lo que marca el
+/// Administrador de tareas), y al desactivar solo borra la entrada de `Run`. Sin ella, la otra no hace
+/// nada, pero se quedaba en el registro.
+fn forget_startup_approval(name: &str) {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::{HKEY_CURRENT_USER, KEY_SET_VALUE}, RegKey};
+        const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(KEY, KEY_SET_VALUE) {
+            let _ = key.delete_value(name);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = name;
 }
 
 /// Guarda y aplica el atajo. Si Windows no lo deja usar, queda guardado con su error (y el anterior
