@@ -78,6 +78,14 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Abrir Pilas a mano (bandeja u otro `pilas`): si hubo avisos de Windows sin ver, a Inicio.
+pub fn open_by_user<R: Runtime>(app: &AppHandle<R>) {
+    show_main(app);
+    if let Some(n) = app.try_state::<std::sync::Arc<crate::inbox::Notifier>>() {
+        n.window_shown();
+    }
+}
+
 /// Ejecuciones que se interrumpirían al salir (trabajando, en cola, esperando o que te necesitan).
 fn active_runs<R: Runtime>(app: &AppHandle<R>) -> usize {
     let states: Vec<RunState> = RunState::ALL.into_iter().filter(|s| s.is_active()).collect();
@@ -121,13 +129,13 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
-            "abrir" => show_main(app),
+            "abrir" => open_by_user(app),
             "salir" => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                show_main(tray.app_handle());
+                open_by_user(tray.app_handle());
             }
         });
     if let Some(icon) = app.default_window_icon() {

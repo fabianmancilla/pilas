@@ -1165,6 +1165,11 @@ impl Db {
         Ok(item)
     }
 
+    pub fn inbox_get(&self, id: &str) -> R<Option<InboxItem>> {
+        let conn = self.lock();
+        conn.query_row(&format!("SELECT {INBOX_COLS} FROM inbox WHERE id = ?1"), [id], inbox_row).optional().map_err(err)
+    }
+
     pub fn inbox_list(&self, open_only: bool, limit: Option<i64>) -> R<Vec<InboxItem>> {
         let conn = self.lock();
         let sql = format!(

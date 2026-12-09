@@ -192,6 +192,10 @@ export type AppEvent =
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number }
+  /** Clic en un aviso de Windows (o abrir Pilas después de uno): Inicio, con ese aviso marcado. */
+  | { kind: "attentionRequested"; itemId: string | null }
+  /** Pregunta, permiso o falla con la ventana al frente: lo avisa la ventana (no Windows). */
+  | { kind: "notice"; items: InboxItem[] }
   /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */
   | {
       kind: "retroChanged";
@@ -366,6 +370,10 @@ export const getRun = (runId: string) => invoke<Run | null>("run_get", { runId }
 
 export const listInbox = (openOnly = true, limit?: number) => invoke<InboxItem[]>("inbox_list", { openOnly, limit: limit ?? null });
 export const resolveInbox = (id: string, resolution?: string) => invoke<boolean>("inbox_resolve", { id, resolution: resolution ?? null });
+/** Avisos de Windows para Pregunta, Permiso y Falla (Ajustes): "0" los apaga. */
+export const NOTIFY_KEY = "notify.windows";
+/** Un aviso de Windows de muestra. */
+export const notifyTest = () => invoke<void>("notify_test");
 
 export type SessionView = {
   path: string;

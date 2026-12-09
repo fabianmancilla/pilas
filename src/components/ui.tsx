@@ -76,21 +76,23 @@ export function EditableText({
 
 // ─────────────────────── Avisos flotantes ───────────────────────
 
-type Toast = { id: number; text: string; tone: "info" | "error" };
+type Toast = { id: number; text: string; tone: "info" | "error"; action?: { label: string; run: () => void } };
 let toasts: Toast[] = [];
 let seq = 0;
 const toastListeners = new Set<() => void>();
 const emitToasts = () => toastListeners.forEach((l) => l());
 
-/** Aviso breve abajo al centro (errores de acciones fuera del chat). */
-export function toast(text: string, tone: Toast["tone"] = "info") {
+/** Aviso breve arriba al centro (errores de acciones fuera del chat). Con `action`, un botón (y dura más). */
+export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
   const id = ++seq;
-  toasts = [...toasts, { id, text: text.replace(/^Error: /, ""), tone }].slice(-3);
+  toasts = [...toasts, { id, text: text.replace(/^Error: /, ""), tone, action }].slice(-3);
   emitToasts();
-  setTimeout(() => {
-    toasts = toasts.filter((t) => t.id !== id);
-    emitToasts();
-  }, tone === "error" ? 7000 : 3500);
+  setTimeout(() => dismissToast(id), action ? 9000 : tone === "error" ? 7000 : 3500);
+}
+
+function dismissToast(id: number) {
+  toasts = toasts.filter((t) => t.id !== id);
+  emitToasts();
 }
 
 export const toastError = (e: unknown) => toast(String(e), "error");
@@ -109,8 +111,19 @@ export function Toasts() {
   return (
     <div className="toasts" role="status">
       {list.map((t) => (
-        <div key={t.id} className={`toast toast-${t.tone}`}>
+        <div key={t.id} className={`toast toast-${t.tone} ${t.action ? "has-action" : ""}`}>
           {t.text}
+          {t.action && (
+            <button
+              className="toast-action"
+              onClick={() => {
+                dismissToast(t.id);
+                t.action!.run();
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

@@ -11,6 +11,7 @@ import { ModelSelect, reloadModels, useModels } from "../work/models";
 import {
   getSetting,
   knowledgeGlobal,
+  notifyTest,
   permissionsGlobal,
   quitApp,
   setDefaultModel,
@@ -20,6 +21,7 @@ import {
   setTurnCaps,
   CHEAP_MODEL_KEY,
   MAX_ACTIVE_KEY,
+  NOTIFY_KEY,
   TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
@@ -35,9 +37,13 @@ export function SettingsView() {
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
   const [maxActive, setMaxActiveState] = useState(4);
+  const [notify, setNotify] = useState(true);
 
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
+    void getSetting(NOTIFY_KEY)
+      .then((v) => setNotify(v !== "0"))
+      .catch(() => undefined);
     void getSetting(MAX_ACTIVE_KEY)
       .then((v) => v && setMaxActiveState(Number(v) || 4))
       .catch(() => undefined);
@@ -189,7 +195,29 @@ export function SettingsView() {
                 title="Las demás esperan en cola (y dicen por qué)"
               />
             </label>
-            <p className="muted small">Cada una usa ~0.7 GB de RAM mientras trabaja. Las demás esperan en cola y dicen por qué.</p>
+            <p className="muted small">
+              Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por
+              qué.
+            </p>
+            <label className="setting-row">
+              <span>Avisos de Windows</span>
+              <input
+                type="checkbox"
+                checked={notify}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setNotify(on);
+                  void setSetting(NOTIFY_KEY, on ? "1" : "0").catch(toastError);
+                }}
+              />
+            </label>
+            <p className="muted small">
+              Solo cuando una tarea te pregunta algo, pide permiso o falla (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
+              aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
+              <button className="link" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
+                Probar
+              </button>
+            </p>
             <p className="muted small">Cerrar la ventana no sale: Pilas sigue en la bandeja de Windows (junto al reloj) para terminar lo que esté haciendo.</p>
             <div>
               <button className="danger" onClick={() => void quitApp(false).catch(toastError)}>

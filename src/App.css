@@ -685,6 +685,14 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .toasts { position: fixed; left: 50%; top: 62px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
 .toast { max-width: min(640px, 80vw); padding: 8px 14px; border-radius: 10px; background: #1c2433; color: #fff; font-size: 13px; box-shadow: 0 8px 24px rgba(15, 30, 60, 0.25); }
 .toast-error { background: #9b2c2c; }
+.toast.has-action { pointer-events: auto; display: flex; align-items: baseline; gap: 12px; }
+.toast-action { background: none; border: 0; padding: 0; color: #9ec5ff; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.toast-action:hover { text-decoration: underline; }
+/* Inicio: el aviso al que llevó un clic en Windows (F2.5). */
+.inbox-card.flash { animation: inbox-flash 2.4s ease-out; }
+@keyframes inbox-flash { 0%, 35% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.inbox-reply { display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.inbox-reply textarea { width: 100%; resize: vertical; min-height: 34px; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; }
 
 /* ---------- Ventanas angostas (mínimo 900 px) ---------- */
 @media (max-width: 1180px) {

@@ -27,6 +27,8 @@ import {
   type TurnUse,
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
+import { currentRoute, navigate } from "../nav";
+import { toast } from "../components/ui";
 
 /** Peticiones esperando turno (de modelo, modelo local o escritorio) en todo Pilas. */
 export const waitingTurns = (turns: TurnUse[]) => turns.reduce((n, t) => n + t.waiting, 0);
@@ -66,6 +68,8 @@ export type WorkState = {
   /** Retrospectivas: en curso por ejecución, la última terminada y un contador que sube con cada una
    *  (Historial y Notas se vuelven a pedir). */
   retro: { jobs: Record<string, RetroJob>; last: Record<string, RetroLast>; rev: number };
+  /** Un clic en un aviso de Windows llevó a Inicio: el aviso que hay que marcar (`seq` lo repite). */
+  attention: { itemId: string | null; seq: number } | null;
   error: string | null;
 };
 
@@ -80,6 +84,7 @@ let state: WorkState = {
   tasksVersion: 0,
   quitAsk: null,
   retro: { jobs: {}, last: {}, rev: 0 },
+  attention: null,
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -123,6 +128,38 @@ async function loadRetroJobs() {
   const jobs: Record<string, RetroJob> = {};
   for (const j of list) jobs[j.runId] = { state: j.state, taskId: null, projectId: null, sessionFile: j.sessionFile };
   set((s) => ({ retro: { ...s.retro, jobs } }));
+}
+
+const NOTICE: Record<string, string> = { permission: "pide permiso", question: "te pregunta algo", failure: "falló" };
+
+/**
+ * Con la ventana al frente, Windows no avisa: Rust manda `notice` (inbox.rs) y lo dice la app, salvo
+ * lo que ya estás viendo: Inicio (ahí aparece el aviso) o la tarea misma (aparece en su conversación).
+ */
+function noticeInApp(items: InboxItem[]) {
+  const route = currentRoute();
+  if (route.kind === "home") return;
+  const fresh = items.filter((i) => NOTICE[i.kind] && !i.resolvedAt && !(route.kind === "task" && route.id === i.taskId));
+  if (!fresh.length) return;
+  const name = (i: InboxItem) => {
+    const t = (i.taskId && state.tasks[i.taskId]?.title) || i.title;
+    return `«${t.length > 50 ? `${t.slice(0, 49)}…` : t}»`;
+  };
+  const first = fresh[0];
+  const text =
+    fresh.length === 1
+      ? `${name(first)} ${NOTICE[first.kind]}`
+      : `${fresh.length} avisos te esperan: ${fresh
+          .slice(0, 2)
+          .map(name)
+          .join(", ")}${fresh.length > 2 ? "…" : ""}`;
+  toast(text, fresh.some((i) => i.kind === "failure") ? "error" : "info", {
+    label: "Ver en Inicio",
+    run: () => {
+      navigate({ kind: "home" });
+      set({ attention: { itemId: first.id, seq: (state.attention?.seq ?? 0) + 1 } });
+    },
+  });
 }
 
 export async function refreshProjects() {
@@ -241,6 +278,13 @@ function onEvent(ev: AppEvent) {
       return;
     case "inboxChanged":
       refreshInbox();
+      return;
+    case "notice":
+      noticeInApp(ev.items);
+      return;
+    case "attentionRequested":
+      navigate({ kind: "home" });
+      set({ attention: { itemId: ev.itemId, seq: (state.attention?.seq ?? 0) + 1 } });
       return;
     case "changesChanged":
       set({ changesRev: { ...state.changesRev, [ev.runId]: (state.changesRev[ev.runId] ?? 0) + 1 } });
