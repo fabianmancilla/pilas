@@ -71,8 +71,8 @@ Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeño
 4. **Etiquetas en vez de texto suelto:** tipo de aviso, proyecto, tiempo y datos que sirven para decidir (archivos, propuestas, permisos pendientes) son chips con forma fija. El modelo y el costo no van en las tarjetas (decisión del usuario, 9 dic): se ven en la tarea y en el detalle.
 5. **Tipografía:** Segoe UI Variable (la del sistema, a propósito) con una sola escala de tamaños: 12, 13, 14, 16 y 20. La mono se usa solo para comandos, rutas y tiempos.
 6. **Espaciado de 4 en 4** (4, 8, 12, 16, 24) y radios de 6, 10 y 14.
-7. **Movimiento y microinteracciones** (maqueta `Inicio v13.html`, 9 dic). Sirven para que siempre sepas qué pasó, qué está corriendo y cuándo te toca.
-   - **Tokens.** Duraciones: 80 ms al presionar, 140 ms en cambios chicos, 240 ms para abrir o cerrar y 450 ms para un énfasis. Curvas: salida suave (`0.2, 0.8, 0.2, 1`) al entrar, aceleración al salir y un rebote leve solo en los contadores.
+7. **Movimiento y microinteracciones** (maquetas `Inicio v13.html` y `Inicio v14.html`, 9 dic). Sirven para que siempre sepas qué pasó, qué está corriendo y cuándo te toca.
+   - **Tokens.** Duraciones: 80 ms al presionar, 140 ms en cambios chicos, 240 ms para abrir o cerrar y 450 ms para un énfasis. Curvas: salida suave (`0.2, 0.8, 0.2, 1`) al entrar, aceleración al salir y un rebote leve solo en los contadores. Los paneles de orilla usan 300 ms con la curva estándar (`0.2, 0, 0, 1`), que arranca y frena suave, porque la lista se acomoda al mismo tiempo.
    - **Reglas:**
      1. Toda acción responde donde se hizo, en menos de 100 ms.
      2. El movimiento explica a dónde van las cosas.
@@ -90,10 +90,15 @@ Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeño
      | Menú «Permitir ▾» | Crece desde el botón; se maneja con flechas, Enter y Esc. |
      | Teclado | ↑ ↓ (o J/K) entre avisos con anillo de foco, Enter abre, Supr quita, Ctrl+Z deshace, Esc cierra; el foco pasa al siguiente aviso al cerrar uno. |
      | Responder | La caja crece con el texto. Enter con la caja vacía la hace temblar (sin aviso), «Enviando» muestra un círculo que gira y luego aparece «Respuesta enviada». |
-     | Ayudas | Aparecen a los 450 ms, con su atajo; en la barra de íconos salen a la derecha. |
-     | Ventana angosta | El cajón «Ahora» oscurece lo de atrás, y un clic afuera o Esc lo cierran. |
+     | Ayudas | Aparecen a los 450 ms, con su atajo; las de las pestañas de la orilla salen hacia adentro. |
+     | Guardar o sacar un panel (asa, Ctrl+B para el menú, Ctrl+Alt+B para «Ahora») | El panel sale por su orilla y la lista ocupa su lugar al mismo ritmo. Su asa viaja con el canto del panel y se queda en la orilla como pestaña; su flecha gira hacia donde iría el panel. La pestaña también se jala: el panel sigue al puntero y al soltarlo se queda afuera o se guarda. Con el ratón encima, la pestaña se asoma un poco. |
+     | «Ahora» guardado | Su pestaña cuenta lo que corre (azul). Si algo se detiene a pedir permiso, se pone ámbar y se asoma una vez. |
+     | Ventana angosta | Los paneles salen de la orilla encima de la lista y lo de atrás se oscurece al mismo ritmo. Elegir algo, un clic afuera o Esc los guardan. |
      | Sin pendientes | «Todo al día», con una palomita que se dibuja. |
-   - **Al construirlo:** cada cierre lleva su propia ficha. Así, un Deshacer que llega antes de que termine la animación la cancela, en vez de que la tarjeta se borre igual.
+   - **Al construirlo:**
+     - Cada cierre lleva su propia ficha. Así, un Deshacer que llega antes de que termine la animación la cancela, en vez de que la tarjeta se borre igual.
+     - Cada panel de orilla se mueve con una sola variable registrada con `@property` (1 = afuera, 0 = guardado). Esa variable decide el ancho de su columna, la posición del panel y la del asa, y la sombra de fondo, así que nunca se desfasan. Al jalar la pestaña, el puntero fija la variable; al soltar, CSS termina el viaje desde ahí.
+     - La sombra de fondo acompaña solo a un panel que tú sacaste. Al cambiar el tamaño de la ventana, los paneles se guardan sin oscurecer nada.
 8. **Íconos:** un juego propio en SVG en línea (Inicio, General, proyecto, rutina, ajustes, estados), con trazo fino y sin emoji.
 
 ## 5. Pantallas
@@ -185,9 +190,9 @@ Reglas fijas:
 
 ## 10. Decisiones
 
-Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: solo íconos y «Ahora» como panel; laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
+Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: el menú y «Ahora» salen de la orilla encima de la lista, decidido con la v14; antes era una barra de solo íconos; laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
 
-Estilo visual, decidido con maquetas el 9 dic (v2 a v13; la base es `Inicio v13.html`):
+Estilo visual, decidido con maquetas el 9 dic (v2 a v14; la base es `Inicio v14.html`):
 
 - **Un solo fondo:** la cuadrícula cubre toda la ventana, de borde a borde; no hay marco ni otro fondo detrás.
 - **Volumen «Sutil»:** los paneles flotan como vidrio claro y las tarjetas tienen sombras en capas suaves.
@@ -197,6 +202,10 @@ Estilo visual, decidido con maquetas el 9 dic (v2 a v13; la base es `Inicio v13.
 - **Títulos de proyecto en Inicio:** texto oscuro de 13 px con el mismo ícono de la barra, un contador gris y una línea fina que separa los grupos. No llevan pastilla ni fondo, y no se quedan pegados arriba al desplazar.
 - **Contadores:** planos y teñidos, en el mismo idioma que la etiqueta «TE NECESITA»: ámbar suave si algo te necesita, azul suave para lo que corre y gris para lo demás. Nada de círculos de color sólido.
 - **«Ahora»:** los títulos de sección van sobre el panel mismo, sin franja propia.
+- **Paneles de orilla (v14):**
+  - El menú y «Ahora» nacen de los bordes de la ventana: van pegados de arriba abajo, sin esquinas ni margen.
+  - Se guardan saliendo de la pantalla hacia su lado, y lo que queda en la orilla es su pestaña. Pilas recuerda cómo los dejaste.
+  - En ventanas angostas salen encima de la lista y se guardan solos.
 - **Descartado:** tecla mecánica con paredes («anticuada»), anillo plano alrededor del botón («sombra plana»), franja gris alrededor del botón, rótulos de proyecto en pastilla esmerilada («se pierden») y contadores ámbar sólidos («no armonizan»).
 - **Al construirlo:**
   - La sombra de una tarjeta no debe recortarse. Si el envoltorio que anima el cierre recorta siempre, las esquinas se ven «encimadas». Solo debe recortar mientras la tarjeta se cierra.
