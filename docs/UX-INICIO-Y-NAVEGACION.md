@@ -68,7 +68,7 @@ Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeño
    | Falló | rojo | con el motivo |
 
 3. **Acciones:** dos tamaños fijos (28 y 32 px) y cuatro variantes (principal, secundaria, fantasma y peligro). Hay como máximo una principal por tarjeta, a la derecha, y su etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder», «Revisar propuestas»). Quitar siempre es la × de la esquina, con un aviso abajo que ofrece «Deshacer».
-4. **Etiquetas en vez de texto suelto:** tipo de aviso, proyecto, tiempo y datos clave (archivos, costo, modelo) son chips con forma fija.
+4. **Etiquetas en vez de texto suelto:** tipo de aviso, proyecto, tiempo y datos que sirven para decidir (archivos, propuestas, permisos pendientes) son chips con forma fija. El modelo y el costo no van en las tarjetas (decisión del usuario, 9 dic): se ven en la tarea y en el detalle.
 5. **Tipografía:** Segoe UI Variable (la del sistema, a propósito) con una sola escala de tamaños: 12, 13, 14, 16 y 20. La mono se usa solo para comandos, rutas y tiempos.
 6. **Espaciado de 4 en 4** (4, 8, 12, 16, 24) y radios de 6, 10 y 14.
 7. **Movimiento:** una tarjeta resuelta se cierra en su lugar (150–200 ms) y nada más se mueve.
@@ -110,7 +110,7 @@ Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeño
 ┌────────────────────────────────────────────────────────────────┐
 │ [TIPO]  Título de la tarea                Proyecto · 23 min  × │
 │ Resumen en uno o dos renglones; «más» abre la tarea.           │
-│ 3 archivos · $0.02 · glm-5.4         (indicadores, opcionales) │
+│ 1 archivo · 2 propuestas             (indicadores, opcionales) │
 │                               [Secundaria]  [Acción principal] │
 └────────────────────────────────────────────────────────────────┘
 ```
@@ -161,7 +161,11 @@ Reglas fijas:
 | F5.3 | Conversación con UI generativa: una tarjeta por tipo de trabajo (comando, archivos, subagente, plan, permiso, Claude Code) y una línea de estado que diga si va bien, si espera algo de ti o si falló | Saber cuándo intervenir sin leer bloques de texto |
 | F5.4 | Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema | Todo con la misma intención |
 
-## 10. Decisiones abiertas
+## 10. Decisiones
+
+Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: solo íconos y «Ahora» como panel; laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
+
+Las que estaban abiertas:
 
 1. **Acciones de la tarjeta:** abajo a la derecha (recomendado: ocupa el hueco y no tapa el texto) o en la fila del título (más compacto, pero apretado a 1040 px).
 2. **General:** arriba junto a Inicio, como la bandeja de lo suelto (recomendado; así lo hacen Todoist y Things con su Inbox), o como primer proyecto dentro de Proyectos.
