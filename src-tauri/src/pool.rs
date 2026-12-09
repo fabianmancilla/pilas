@@ -109,6 +109,11 @@ pub enum AppEvent {
     PoolChanged { active: usize, queued: usize, live: usize, max_active: usize, turns: Vec<TurnUse> },
     /// *Salir* con tareas trabajando: la ventana pregunta antes (tray.rs).
     QuitRequested { active: usize },
+    /// Clic en un aviso de Windows (o abrir Pilas después de uno): ir a Inicio y marcar ese aviso.
+    AttentionRequested { item_id: Option<String> },
+    /// Pregunta, permiso o falla nuevos con la ventana al frente: los avisa la ventana, no Windows
+    /// (inbox.rs).
+    Notice { items: Vec<InboxItem> },
     /// Retrospectiva de una conversación (retro.rs): `queued` · `running` · `done` (con lo que dejó en
     /// la memoria) · `error`.
     RetroChanged {

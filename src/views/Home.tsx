@@ -2,7 +2,7 @@
  * Inicio (F1.9): Necesita tu atención · En curso · Hoy · Recientes.
  * Se responde desde aquí sin abrir la tarea: permisos y preguntas con opciones, aceptar revisiones.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../nav";
 import {
   getSetting,
@@ -11,6 +11,7 @@ import {
   resolveInbox,
   runAccept,
   runDialogReply,
+  runPrompt,
   setSetting,
   RUN_STATE_LABEL,
   TASK_STATUS_LABEL,
@@ -32,7 +33,7 @@ const KIND: Record<string, string> = {
   info: "Aviso",
 };
 
-type DialogPayload = { dialogId?: string; method?: string; request?: { options?: string[]; title?: string; message?: string } };
+type DialogPayload = { dialogId?: string; method?: string; request?: { options?: string[]; title?: string; message?: string; placeholder?: string } };
 
 function parsePayload(p: string | null): DialogPayload {
   if (!p) return {};
@@ -45,9 +46,17 @@ function parsePayload(p: string | null): DialogPayload {
 
 function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; project?: Project }) {
   const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
   const payload = parsePayload(item.payload);
   const isDialog = (item.kind === "permission" || item.kind === "question") && !!payload.dialogId && !!item.runId;
   const open = () => item.taskId && navigate({ kind: "task", id: item.taskId });
+  // Llegaste aquí con un clic en el aviso de Windows (F2.5): se marca y se trae a la vista.
+  const attention = useWork((s) => s.attention);
+  const flash = !!attention && attention.itemId === item.id;
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (flash) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [flash, attention?.seq]);
 
   async function act(fn: () => Promise<unknown>) {
     if (busy) return;
@@ -84,11 +93,72 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
         </button>
       </>
     );
+  } else if (isDialog && (payload.method === "input" || payload.method === "editor")) {
+    // Pide texto: se escribe aquí, sin abrir la tarea.
+    const send = () => text.trim() && void reply({ value: text });
+    actions = (
+      <div className="inbox-reply">
+        <textarea
+          rows={payload.method === "editor" ? 5 : 2}
+          value={text}
+          placeholder={payload.request?.placeholder || "Tu respuesta"}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && payload.method === "input") {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="row-actions">
+          <button className="primary" disabled={busy || !text.trim()} onClick={send}>
+            Enviar
+          </button>
+          <button disabled={busy} onClick={() => void reply({ cancelled: true })}>
+            Cancelar
+          </button>
+          <button onClick={open}>Ver</button>
+        </div>
+      </div>
+    );
   } else if (isDialog) {
     actions = (
       <button className="primary" onClick={open}>
         Responder
       </button>
+    );
+  } else if (item.kind === "question" && item.runId) {
+    // Terminó su turno con una pregunta: la respuesta sigue la misma conversación.
+    const send = () =>
+      text.trim() &&
+      void act(async () => {
+        await runPrompt(item.runId!, text.trim());
+        setText("");
+      });
+    actions = (
+      <div className="inbox-reply">
+        <textarea
+          rows={2}
+          value={text}
+          placeholder="Respóndele aquí (Enter envía · Mayús+Enter, otra línea)"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="row-actions">
+          <button className="primary" disabled={busy || !text.trim()} onClick={send}>
+            Responder
+          </button>
+          <button onClick={open}>Ver</button>
+          <button disabled={busy} onClick={() => void act(() => resolveInbox(item.id, "archivado"))}>
+            Archivar
+          </button>
+        </div>
+      </div>
     );
   } else if (item.kind === "review" && item.runId) {
     actions = (
@@ -120,7 +190,7 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
   }
 
   return (
-    <article className={`inbox-card k-${item.kind}`}>
+    <article ref={ref} key={flash ? `flash-${attention!.seq}` : "card"} className={`inbox-card k-${item.kind} ${flash ? "flash" : ""}`}>
       <div className="inbox-meta">
         <span className="kind">{KIND[item.kind] ?? item.kind}</span>
         {task && (

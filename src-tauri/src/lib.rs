@@ -5,6 +5,7 @@ mod db;
 mod embed;
 mod helpers;
 mod ids;
+mod inbox;
 mod knowledge;
 mod model;
 mod pi;
@@ -34,7 +35,7 @@ pub fn run() {
             if args.iter().any(|a| a == tray::QUIT_ARG) {
                 tray::request_quit(app);
             } else {
-                tray::show_main(app);
+                tray::open_by_user(app);
             }
         }))
         .plugin(tauri_plugin_opener::init())
@@ -52,13 +53,22 @@ pub fn run() {
             let subs = work::Subscribers::default();
             let sink_subs = subs.clone();
             let handle = app.handle().clone();
+            // Avisos de Windows (F2.5): ven los mismos eventos que la ventana.
+            let notifier_cell: Arc<std::sync::OnceLock<Arc<inbox::Notifier>>> = Arc::default();
+            let cell = notifier_cell.clone();
             let sink: pool::Sink = Arc::new(move |e| {
                 // El tooltip de la bandeja dice cuántas trabajan y cuántas te necesitan.
                 if matches!(e, pool::AppEvent::PoolChanged { .. } | pool::AppEvent::InboxChanged { .. } | pool::AppEvent::RunChanged { .. }) {
                     tray::schedule_tooltip(&handle);
                 }
+                if let Some(n) = cell.get() {
+                    n.observe(&e);
+                }
                 sink_subs.send(e)
             });
+            let notifier = inbox::Notifier::new(db.clone(), app.handle().clone(), sink.clone());
+            let _ = notifier_cell.set(notifier.clone());
+            app.manage(notifier);
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
             // Cupos del repartidor de turnos (Ajustes › Modelos); sin ajuste, los de broker.rs.
             if let Ok(Some(caps)) = db.setting_get(broker::CAPS_KEY) {
@@ -103,6 +113,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                if let Some(n) = window.app_handle().try_state::<Arc<inbox::Notifier>>() {
+                    n.window_focused();
+                }
+            }
             // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí).
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !tray::quitting() {
@@ -135,6 +150,7 @@ pub fn run() {
             work::run_stop,
             work::run_rpc,
             work::run_dialog_reply,
+            inbox::notify_test,
             work::run_attach,
             work::run_detach,
             work::run_accept,

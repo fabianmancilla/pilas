@@ -44,3 +44,7 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 win32job = "2.1.0"
+# F2.5: avisos de Windows nativos (WinRT) con nombre «Pilas» y clic → Inicio. Las mismas versiones que
+# ya trae Tauri (Cargo.lock): no se descarga nada nuevo.
+windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
+winreg = "0.56"

@@ -199,7 +199,7 @@ Reglas:
 2. Una ejecución a la vez por tarea; varias tareas a la vez con **límite global (4)**, **1 con modelo local** y límite opcional por proyecto. Lo que no cabe queda *En cola* y se ve.
 3. Dos tareas que editan el **mismo repo** trabajan a la vez sobre la misma carpeta, sin copias aisladas (decisión del 8 dic: casi nunca se cambian los mismos archivos a la vez). Si coinciden en un archivo, Pilas ordena sus cambios: una escritura a la vez por archivo, nadie pisa una versión que no ha visto y cada cambio queda registrado con copia de antes y de después. La tarea muestra qué archivos cambió y cuáles tocó también otra.
 4. Las conversaciones sueltas viven en **General**; cualquier conversación se puede *Convertir en tarea* o *Mover a proyecto*.
-5. Notificación de Windows **solo** para Pregunta, Permiso y Falla. Lo demás espera en Inicio.
+5. Notificación de Windows **solo** para Pregunta, Permiso y Falla. Lo demás espera en Inicio. (✅ F2.5: varias juntas van en un aviso; con Pilas al frente avisa la ventana, no Windows; un clic lleva a Inicio con ese aviso marcado y se responde ahí.)
 6. Lo que una rutina hace sin supervisión usa un modo de permisos propio (por defecto **solo mirar**); si necesita algo riesgoso, deja un aviso de Permiso en vez de hacerlo.
 
 ## 6. Flujos principales
