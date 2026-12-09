@@ -81,7 +81,7 @@ export type Dialog = {
 /** Estado del guardián (engine/extensions/permissions.ts). */
 export type PermissionsSnapshot = {
   v: 1;
-  mode: "seguro" | "estricto" | "auto";
+  mode: "seguro" | "estricto" | "auto" | "mirar";
   allows: string[];
   asking: number;
   local: { model: string | null; waiting: number };

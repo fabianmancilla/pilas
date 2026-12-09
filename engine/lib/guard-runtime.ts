@@ -82,6 +82,13 @@ export class GuardRuntime {
   mode: Mode;
   asker?: Asker;
   readonly sessionAllows = new Set<string>();
+  /** Rutina sin supervisión (F3.3): nadie puede responder; lo que necesita permiso se niega y queda pendiente. */
+  readonly unattended = process.env.PILAS_UNATTENDED === "1";
+  /** Lo que el usuario ya permitió para esta rutina («Permitir y repetir»). */
+  readonly preAllowed = new Set<string>(parseList(process.env.PILAS_ALLOWED));
+  /** Avisa a Pilas de cada permiso negado sin supervisión (una vez por clave). */
+  onDenied?: (req: AskRequest) => void;
+  readonly denied = new Map<string, AskRequest>();
   readonly local = new LocalModels();
   private pending = new Map<string, Promise<Decision>>();
   private listeners = new Set<() => void>();
@@ -123,7 +130,19 @@ export class GuardRuntime {
 
   /** Pide permiso (una sola pregunta por clave aunque varios agentes pidan lo mismo a la vez). */
   async ask(req: AskRequest, fallback?: Asker): Promise<Decision> {
-    if (this.sessionAllows.has(req.key)) return "session";
+    if (this.sessionAllows.has(req.key) || this.preAllowed.has(req.key)) return "session";
+    if (this.unattended) {
+      if (!this.denied.has(req.key)) {
+        this.denied.set(req.key, req);
+        try {
+          this.onDenied?.(req);
+        } catch {
+          /* sin Pilas: igual se niega */
+        }
+        this.changed();
+      }
+      return "deny";
+    }
     const ask = this.asker ?? fallback;
     if (!ask) return "deny";
     let p = this.pending.get(req.key);
@@ -145,7 +164,24 @@ export class GuardRuntime {
   }
 
   snapshot() {
-    return { v: 1, mode: this.mode, allows: [...this.sessionAllows], asking: this.pending.size, local: this.local.snapshot() };
+    return {
+      v: 1,
+      mode: this.mode,
+      allows: [...this.sessionAllows],
+      asking: this.pending.size,
+      local: this.local.snapshot(),
+      ...(this.unattended ? { unattended: true, denied: [...this.denied.values()].map(({ key, reason, detail }) => ({ key, reason, detail })) } : {}),
+    };
+  }
+}
+
+function parseList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
   }
 }
 

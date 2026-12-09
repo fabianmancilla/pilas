@@ -12,6 +12,7 @@ import { HomeView } from "./views/Home";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
+import { RoutinesView } from "./views/Routines";
 import { goBack, goForward, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
@@ -59,6 +60,11 @@ export default function App() {
   const returned = useWork((s) => s.returned);
   const [palette, setPalette] = useState<Palette>(null);
   const [testInstance, setTestInstance] = useState(false);
+  // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
+  const capture = useWork((s) => s.capture);
+  useEffect(() => {
+    if (capture > 0) setPalette((p) => p ?? { mode: "now" });
+  }, [capture]);
 
   useEffect(() => {
     void startWork();
@@ -139,6 +145,7 @@ export default function App() {
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "task" && <TaskView id={route.id} />}
             {route.kind === "settings" && <SettingsView />}
+            {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
           </ErrorBoundary>
         )}
       </main>

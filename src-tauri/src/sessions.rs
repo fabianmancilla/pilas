@@ -293,6 +293,7 @@ pub fn import_sessions(db: &Db, sessions_root: &Path) -> R<ImportReport> {
             extra_cost: 0.0,
             tokens_in_base: 0,
             tokens_out_base: 0,
+            denied: Vec::new(),
         };
         db.import_task_with_run(&task, &run)?;
         report.imported += 1;

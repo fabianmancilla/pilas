@@ -22,9 +22,9 @@ use crate::{
     admission::{self, Slot},
     changes,
     broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
-    db::{Db, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
+    db::{Db, Denied, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     embed::EmbedService,
-    model::{RunEvent, RunState, TaskEvent},
+    model::{RunEvent, RunState, TaskEvent, TaskStatus},
     retro::{RetroDeps, RetroJobView, RetroQueue},
     proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
     runs::{clip, is_turn_record, Dialog, Effect, Tracker},
@@ -127,6 +127,10 @@ pub enum AppEvent {
         result: Option<Value>,
         error: Option<String>,
     },
+    /// Cambió una rutina o la pausa de todas (scheduler.rs, bandeja): la vista Rutinas recarga.
+    RoutinesChanged { paused: bool },
+    /// El atajo global (system.rs): la ventana ya está al frente; abre la captura rápida.
+    QuickCapture,
 }
 
 pub type Sink = Arc<dyn Fn(AppEvent) + Send + Sync>;
@@ -271,7 +275,7 @@ impl Pool {
             RunState::Review | RunState::Failed | RunState::Stopped => {
                 let (run, task) = self.db.run_apply(run_id, RunEvent::Continue)?;
                 self.db.run_update(run_id, &RunPatch { error: Some(None), ..Default::default() })?;
-                let n = self.db.inbox_resolve_for_run(run_id, &["review", "question", "failure", "info"], None, "continuó")?;
+                let n = self.db.inbox_resolve_for_run(run_id, &["review", "question", "failure", "info", "routine"], None, "continuó")?;
                 if let Some(task) = task {
                     self.emit(AppEvent::TaskChanged { task });
                 }
@@ -310,9 +314,22 @@ impl Pool {
         self.expire_dialogs(run_id, "detenida");
         self.emit(AppEvent::RunChanged { run: run.clone() });
         self.after_state(&run);
+        if run.origin == "routine" {
+            // La detuviste tú: se cierra sin aviso (su tarea no se lista).
+            if let Ok((run, task)) = self.db.routine_run_finish(run_id) {
+                self.emit(AppEvent::TaskChanged { task });
+                self.emit(AppEvent::RunChanged { run });
+            }
+            if was_queued {
+                return self.db.run_get(run_id)?.ok_or_else(|| "la ejecución no existe".into());
+            }
+        }
         if !was_queued {
             if let Some(p) = self.proc_of(run_id) {
                 let _ = p.request(json!({"type": "abort"}), Duration::from_secs(10)).await;
+            }
+            if run.origin == "routine" {
+                self.retire(run_id);
             }
         }
         self.emit_pool();
@@ -324,7 +341,7 @@ impl Pool {
         let ev = if accept { TaskEvent::Accept } else { TaskEvent::Discard };
         let (run, task) = self.db.run_close(run_id, ev)?;
         let why = if accept { "aceptada" } else { "descartada" };
-        let n = self.db.inbox_resolve_for_run(run_id, &["review", "question", "failure", "info"], None, why)?;
+        let n = self.db.inbox_resolve_for_run(run_id, &["review", "question", "failure", "info", "routine"], None, why)?;
         self.emit(AppEvent::TaskChanged { task: task.clone() });
         self.emit(AppEvent::RunChanged { run: run.clone() });
         if n > 0 {
@@ -346,7 +363,7 @@ impl Pool {
         let mut n = 0;
         for r in &open {
             let run = self.db.run_close_only(&r.id)?;
-            n += self.db.inbox_resolve_for_run(&r.id, &["review", "question", "failure", "info"], None, why)?;
+            n += self.db.inbox_resolve_for_run(&r.id, &["review", "question", "failure", "info", "routine"], None, why)?;
             self.emit(AppEvent::RunChanged { run });
             self.retire(&r.id);
         }
@@ -370,7 +387,7 @@ impl Pool {
             .collect();
         let task = self.db.task_new_attempt(&input.task_id)?;
         for id in &previous {
-            let _ = self.db.inbox_resolve_for_run(id, &["review", "question", "failure", "info"], None, "otro intento");
+            let _ = self.db.inbox_resolve_for_run(id, &["review", "question", "failure", "info", "routine"], None, "otro intento");
             // La UI también debe saber que se cerraron (si no, las sigue viendo "en revisión").
             if let Ok(Some(run)) = self.db.run_get(id) {
                 self.emit(AppEvent::RunChanged { run });
@@ -385,6 +402,59 @@ impl Pool {
     // ─────────────────────── Revisión: deshacer y volver a aplicar (F2.7) ───────────────────────
 
     /// Copias de cada versión (`changes.rs`).
+    // ─────────────────────── Rutinas (F3) ───────────────────────
+
+    /// La tarea de una corrida de rutina pasa a tus listas («Crear tarea» o seguir su conversación);
+    /// su aviso se resuelve con `why`. `status`: a dónde va (Siguiente con «Crear tarea»).
+    pub fn promote_routine_task(&self, task_id: &str, status: Option<TaskStatus>, why: &str) -> R<Task> {
+        let task = self.db.task_promote(task_id, status)?;
+        let mut n = 0;
+        for r in self.db.runs_for_task(task_id)? {
+            n += self.db.inbox_resolve_for_run(&r.id, &["routine"], None, why)?;
+        }
+        self.emit(AppEvent::TaskChanged { task: task.clone() });
+        if n > 0 {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        Ok(task)
+    }
+
+    /// Una rutina no pudo ni empezar (p. ej. su carpeta ya no existe): su aviso dice por qué.
+    pub fn routine_failed_to_start(&self, routine: &crate::db::Routine, error: &str) {
+        if let Ok(old) = self.db.routine_open_notices(&routine.id) {
+            for n in &old {
+                let _ = self.db.inbox_resolve(&n.id, "reemplazado");
+            }
+        }
+        let payload = json!({"routineId": routine.id, "outcome": "failed", "denied": [], "file": null});
+        match self.db.inbox_add(&NewInbox {
+            kind: "routine".into(),
+            run_id: None,
+            title: routine.title.clone(),
+            body: format!("No pudo empezar: {error}"),
+            payload: Some(payload),
+        }) {
+            Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
+            Err(e) => eprintln!("[rutinas] aviso: {e}"),
+        }
+    }
+
+    /// Para quien no es el pool (programador, bandeja): mandar un evento a la ventana.
+    pub fn announce(&self, e: AppEvent) {
+        self.emit(e);
+    }
+
+    /// Resolver los avisos abiertos de una rutina (p. ej. «permitido» al repetirla con permisos).
+    pub fn resolve_routine_notices(&self, routine_id: &str, why: &str) {
+        let Ok(open) = self.db.routine_open_notices(routine_id) else { return };
+        for n in &open {
+            let _ = self.db.inbox_resolve(&n.id, why);
+        }
+        if !open.is_empty() {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+    }
+
     pub fn changes_dir(&self) -> &Path {
         &self.cfg.changes_dir
     }
@@ -541,7 +611,7 @@ impl Pool {
     /// vivo, se aplican ya.
     pub async fn set_options(&self, run_id: &str, model: Option<String>, permission_mode: Option<String>) -> R<Run> {
         if let Some(m) = &permission_mode {
-            if !["seguro", "estricto", "auto"].contains(&m.as_str()) {
+            if !["seguro", "estricto", "auto", "mirar"].contains(&m.as_str()) {
                 return Err(format!("modo de permisos desconocido: {m}"));
             }
         }
@@ -906,6 +976,14 @@ impl Pool {
         if let Some(mode) = &run.permission_mode {
             env.push(("PILAS_PERMISSIONS".to_string(), mode.clone()));
         }
+        if run.unattended {
+            // Rutina sin supervisión (F3.3): nadie responde; lo que necesita permiso se niega y queda
+            // pendiente, salvo lo que ya permitiste con «Permitir y repetir». Sin escritorio.
+            let allowed = run.routine_id.as_deref().and_then(|id| self.db.routine_get(id).ok().flatten()).map(|r| r.allowed).unwrap_or_default();
+            env.push(("PILAS_UNATTENDED".to_string(), "1".to_string()));
+            env.push(("PILAS_ALLOWED".to_string(), serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into())));
+            env.push(("PILAS_DESKTOP".to_string(), "0".to_string()));
+        }
         // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
         env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
         if self.retro.enabled() {
@@ -1102,6 +1180,17 @@ impl Pool {
                 let open = self.db.changes_open_in(&key, run_id).unwrap_or_default();
                 Value::Array(open.into_iter().map(|(title, files)| json!({"title": title, "files": files})).collect())
             }
+            // Rutina sin supervisión: algo necesitaba permiso y se negó (queda para «Permitir y repetir»).
+            Some("permiso-pendiente") => {
+                let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                let d = Denied { key: s("key"), reason: s("reason"), detail: clip(&s("detail"), 300) };
+                if !d.key.is_empty() {
+                    if let Ok(Some(run)) = self.db.run_add_denied(run_id, &d) {
+                        self.emit(AppEvent::RunChanged { run });
+                    }
+                }
+                Value::Null
+            }
             _ => Value::Null,
         };
         let proc = self.lock().live.get(run_id).filter(|l| l.generation == generation).map(|l| l.proc.clone());
@@ -1197,6 +1286,24 @@ impl Pool {
     }
 
     fn dialog_opened(&self, run_id: &str, generation: u64, d: Dialog) {
+        if self.db.run_get(run_id).ok().flatten().is_some_and(|r| r.unattended) {
+            // Sin supervisión nadie puede responder: se cancela al momento (un permiso = rechazado)
+            // y queda anotado en la corrida.
+            let title = d.title.lines().next().unwrap_or("").trim_start_matches('🔐').trim().to_string();
+            let (key, reason) = if d.kind == "permission" { ("permiso", "algo que pidió permiso") } else { ("pregunta", "hacerte una pregunta") };
+            let denied = Denied { key: key.into(), reason: reason.into(), detail: clip(&title, 300) };
+            if let Ok(Some(run)) = self.db.run_add_denied(run_id, &denied) {
+                self.emit(AppEvent::RunChanged { run });
+            }
+            let proc = self.lock().live.get(run_id).filter(|l| l.generation == generation).map(|l| l.proc.clone());
+            if let Some(p) = proc {
+                let id = d.id.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = p.send(&json!({"type": "extension_ui_response", "id": id, "cancelled": true})).await;
+                });
+            }
+            return;
+        }
         let mut lines = d.title.lines();
         let title = lines.next().unwrap_or("").trim_start_matches('🔐').trim().to_string();
         let mut body = lines.collect::<Vec<_>>().join("\n");
@@ -1283,7 +1390,9 @@ impl Pool {
         } else if let Some(e) = &error {
             let r = self.db.run_apply(run_id, RunEvent::Failed);
             let _ = self.db.run_update(run_id, &RunPatch { error: Some(Some(e.clone())), ..Default::default() });
-            self.add_inbox("failure", run_id, e);
+            if run.origin != "routine" {
+                self.add_inbox("failure", run_id, e); // la de una rutina va en su aviso (routine_finished)
+            }
             r
         } else {
             self.db.run_apply(run_id, RunEvent::TurnEnded)
@@ -1305,7 +1414,13 @@ impl Pool {
     }
 
     async fn finish_turn(self: Arc<Self>, run_id: String, state: RunState) {
-        let Some(proc) = self.proc_of(&run_id) else { return };
+        let routine = self.db.run_get(&run_id).ok().flatten().is_some_and(|r| r.origin == "routine");
+        let Some(proc) = self.proc_of(&run_id) else {
+            if routine {
+                self.routine_finished(&run_id, state, None);
+            }
+            return;
+        };
         let text = proc
             .request(json!({"type": "get_last_assistant_text"}), Duration::from_secs(15))
             .await
@@ -1324,6 +1439,10 @@ impl Pool {
         }
         if let Ok(run) = self.db.run_update(&run_id, &patch) {
             self.emit(AppEvent::RunChanged { run });
+        }
+        if routine {
+            self.routine_finished(&run_id, state, text);
+            return;
         }
         if state == RunState::Review {
             let summary = text.unwrap_or_default();
@@ -1416,7 +1535,12 @@ impl Pool {
             if self.db.run_apply(&run.id, RunEvent::Stop).is_ok() {
                 let _ = self.db.run_update(&run.id, &RunPatch { activity: Some(None), ..Default::default() });
                 let _ = self.db.inbox_resolve_for_run(&run.id, &["permission", "question"], None, "caducó");
-                self.add_inbox("info", &run.id, "Se interrumpió porque Pilas se cerró. Escríbele para continuar.");
+                if run.origin == "routine" {
+                    let _ = self.db.run_update(&run.id, &RunPatch { error: Some(Some("Se interrumpió porque Pilas se cerró.".into())), ..Default::default() });
+                    self.routine_finished(&run.id, RunState::Failed, None);
+                } else {
+                    self.add_inbox("info", &run.id, "Se interrumpió porque Pilas se cerró. Escríbele para continuar.");
+                }
             }
         }
     }
@@ -1483,6 +1607,66 @@ impl Pool {
 
     // ─────────────────────── Ayudas ───────────────────────
 
+    /// Terminó una corrida de rutina: se cierra (su tarea no se lista), se apaga su proceso y deja su
+    /// aviso —uno por rutina: reemplaza al anterior— con el resumen, lo que no se permitió o la falla;
+    /// si la rutina lo pide, el resultado también queda en un archivo del proyecto. Detenida por ti:
+    /// sin aviso.
+    fn routine_finished(&self, run_id: &str, state: RunState, text: Option<String>) {
+        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
+        let Some(routine_id) = run.routine_id.clone() else { return };
+        let routine = self.db.routine_get(&routine_id).ok().flatten();
+        let outcome = match state {
+            RunState::Failed => "failed",
+            RunState::Stopped => "stopped",
+            _ if !run.denied.is_empty() => "denied",
+            _ => "ok",
+        };
+        match self.db.routine_run_finish(run_id) {
+            Ok((run, task)) => {
+                self.emit(AppEvent::TaskChanged { task });
+                self.emit(AppEvent::RunChanged { run });
+            }
+            Err(e) => eprintln!("[rutinas] no pude cerrar {run_id}: {e}"),
+        }
+        self.retire(run_id);
+        if outcome == "stopped" {
+            return;
+        }
+        if let Ok(old) = self.db.routine_open_notices(&routine_id) {
+            for n in &old {
+                let _ = self.db.inbox_resolve(&n.id, "reemplazado");
+            }
+            if !old.is_empty() {
+                self.emit(AppEvent::InboxChanged { item: None });
+            }
+        }
+        let text = text.or_else(|| run.summary.clone()).unwrap_or_default();
+        let title = routine.as_ref().map(|r| r.title.clone()).unwrap_or_else(|| self.task_title(run_id).unwrap_or_else(|| "Rutina".into()));
+        let file = match (&routine, outcome) {
+            (Some(r), "ok" | "denied") if r.output == "file" && !text.trim().is_empty() => match write_routine_file(&run, r, &text) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    eprintln!("[rutinas] no pude guardar el resultado de {run_id}: {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let body = match outcome {
+            "failed" => run.error.clone().unwrap_or_else(|| "La corrida falló.".into()),
+            "denied" => {
+                let reasons: Vec<String> = run.denied.iter().map(|d| d.reason.clone()).collect();
+                clip(&format!("Sin permiso para {}. {}", reasons.join("; "), text.trim()), 280)
+            }
+            _ => clip(text.trim(), 280),
+        };
+        let payload = json!({"routineId": routine_id, "outcome": outcome, "denied": run.denied, "file": file});
+        match self.db.inbox_add(&NewInbox { kind: "routine".into(), run_id: Some(run_id.into()), title, body, payload: Some(payload) }) {
+            Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
+            Err(e) => eprintln!("[rutinas] aviso: {e}"),
+        }
+    }
+
     fn add_inbox(&self, kind: &str, run_id: &str, body: &str) {
         let title = self.task_title(run_id).unwrap_or_else(|| "Ejecución".into());
         match self.db.inbox_add(&NewInbox { kind: kind.into(), run_id: Some(run_id.into()), title, body: body.into(), payload: None }) {
@@ -1548,4 +1732,30 @@ impl Pool {
 fn session_totals(s: &Value) -> (i64, i64, Option<f64>) {
     let n = |p: &str| s.pointer(p).and_then(Value::as_i64).unwrap_or(0);
     (n("/tokens/input") + n("/tokens/cacheRead"), n("/tokens/output"), s.get("cost").and_then(Value::as_f64))
+}
+
+/// Resultado de una rutina en la carpeta del proyecto: `Rutinas/<nombre>/<AAAA-MM-DD HHmm>.md`.
+fn write_routine_file(run: &Run, routine: &crate::db::Routine, text: &str) -> Result<String, String> {
+    use chrono::{DateTime, Local};
+    let when = DateTime::from_timestamp_millis(run.created_at).map(|t| t.with_timezone(&Local)).unwrap_or_else(Local::now);
+    let safe: String = routine
+        .title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " -_.,()".contains(c) { c } else { '-' })
+        .collect::<String>()
+        .trim()
+        .trim_end_matches('.')
+        .to_string();
+    let dir = PathBuf::from(&run.cwd).join("Rutinas").join(if safe.is_empty() { "rutina".to_string() } else { clip(&safe, 60) });
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.md", when.format("%Y-%m-%d %H%M")));
+    let body = format!(
+        "# {}\n\n_{} · {}_\n\n{}\n",
+        routine.title,
+        crate::schedule::short_date(&when),
+        if routine.schedule_text.is_empty() { routine.schedule.as_str() } else { routine.schedule_text.as_str() },
+        text.trim()
+    );
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }

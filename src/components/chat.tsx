@@ -55,13 +55,14 @@ export function retroSummary(result: RetroJobResult | null, error: string | null
   }
 }
 
-export type PermMode = "seguro" | "estricto" | "auto";
+export type PermMode = "seguro" | "estricto" | "auto" | "mirar";
 export const ACTIVE: RunState[] = ["queued", "starting", "working", "waiting", "needs_you"];
 
 export const PERM_HELP = {
   seguro: "Pregunta solo lo riesgoso: borrar en masa, git push/destructivo, instalar, secretos, escribir fuera del proyecto, herramientas externas (escritorio).",
   estricto: "Pregunta toda escritura, comando y herramienta externa.",
   auto: "No pregunta nada (como Pi sin Pilas).",
+  mirar: "Solo mira: lee, busca y corre comandos que no cambian nada; todo lo demás pregunta (las rutinas sin supervisión lo niegan y lo dejan pendiente).",
 } as const;
 
 /** Diálogo pedido por Pi (permisos, preguntas de extensiones). No bloquea la ventana. */
@@ -134,6 +135,7 @@ export function PermissionsControl({
         <option value="seguro">🔐 seguro</option>
         <option value="estricto">🔒 estricto</option>
         <option value="auto">⚠ auto</option>
+        <option value="mirar">👁 solo mirar</option>
       </select>
       {perm?.local.model && (
         <span className="local-badge" title="Modelo local en uso. Pilas permite uno a la vez para no saturar la memoria.">

@@ -32,6 +32,11 @@ tauri-plugin-single-instance = "2"
 flate2 = "1.1"
 sha2 = "0.11"
 similar = "2.7"
+# F3 (rutinas): horarios cron en hora local. chrono ya venía con Tauri; aquí solo pide `clock`.
+croner = "5.0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tauri-plugin-autostart = "2.7.0"
+tauri-plugin-global-shortcut = "2.4.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

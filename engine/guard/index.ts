@@ -25,6 +25,12 @@ import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
 
 export default function (pi: ExtensionAPI) {
   const rt = guardRuntime();
+  // Rutinas sin supervisión (F3.3): cada permiso negado le llega a Pilas, que lo guarda en la
+  // ejecución y lo muestra en el aviso con «Permitir y repetir».
+  if (rt.unattended) {
+    rt.onDenied = (req) =>
+      void queryPilas({ kind: "permiso-pendiente", key: req.key, reason: req.reason, detail: req.detail, tool: req.tool, who: req.who }).catch(() => undefined);
+  }
   const instance = randomUUID(); // una instancia por sesión (principal o subagente)
   let release: (() => void) | undefined; // candado local dentro del proceso (sin repartidor)
   let modelLease: string | undefined; // turno de modelo: de `context` a `message_end`
@@ -113,6 +119,12 @@ export default function (pi: ExtensionAPI) {
         : undefined;
       const decision = await rt.ask({ who: who(ctx), reason: risk.reason, detail: risk.detail, key: risk.key, tool: event.toolName }, fallback);
       if (decision === "deny") {
+        if (rt.unattended) {
+          return {
+            block: true,
+            reason: `Esta rutina corre sin supervisión y no tiene permiso para ${risk.reason}. Quedó pendiente para que el usuario lo apruebe. No lo intentes de otra forma: termina con lo que sí puedas y di qué faltó.`,
+          };
+        }
         return {
           block: true,
           reason: `El usuario no autorizó esta acción (${risk.reason}). No la repitas ni busques otra forma de hacerla; explica qué necesitabas y continúa sin ella o pregunta.`,

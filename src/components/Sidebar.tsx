@@ -1,4 +1,4 @@
-/** Barra lateral: Inicio, General, proyectos con puntos vivos (● trabajando · número = te necesita). */
+/** Barra lateral: Inicio, General, proyectos con puntos vivos (● trabajando · número = te necesita), Rutinas y Ajustes. */
 import { useMemo, useState } from "react";
 import { navigate, useRoute } from "../nav";
 import { createProject, GENERAL, type Project } from "../work/api";
@@ -87,6 +87,10 @@ export function Sidebar() {
     return m;
   }, [runs, inbox]);
 
+  // Rutinas: ● si alguna corre ahora; ⏸ si están en pausa desde la bandeja.
+  const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
+  const routinesPaused = useWork((s) => s.routines.paused);
+
   const isOn = (id: string) => (route.kind === "project" && route.id === id) || (route.kind === "task" && taskProject === id);
   const general = projects.find((p) => p.id === GENERAL);
   const others = projects.filter((p) => p.id !== GENERAL);
@@ -112,6 +116,15 @@ export function Sidebar() {
           + Proyecto
         </button>
       )}
+
+      <div className="nav-gap" />
+      <NavItem
+        label={routinesPaused ? "Rutinas ⏸" : "Rutinas"}
+        active={route.kind === "routines"}
+        live={{ working: routineRunning, attention: 0 }}
+        onClick={() => navigate({ kind: "routines" })}
+        title={routinesPaused ? "Rutinas (en pausa: no corren a su hora)" : "Lo que Pilas hace sola a su hora, aunque la ventana esté cerrada"}
+      />
 
       <div className="nav-spacer" />
       <NavItem label="Ajustes" active={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} title="Modelos, permisos, memoria y skills globales; salir de Pilas" />

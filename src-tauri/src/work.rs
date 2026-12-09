@@ -288,7 +288,7 @@ pub async fn permissions_global() -> Result<Option<String>, String> {
 /// Vale para las conversaciones que arranquen desde ahora; las que ya corren conservan el suyo.
 #[tauri::command]
 pub async fn permissions_set_global(mode: String) -> Result<(), String> {
-    if !["seguro", "estricto", "auto"].contains(&mode.as_str()) {
+    if !["seguro", "estricto", "auto", "mirar"].contains(&mode.as_str()) {
         return Err(format!("modo de permisos desconocido: {mode}"));
     }
     let path = crate::pi::agent_dir()?.join("permissions.json");
@@ -335,20 +335,26 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
             if open.state.is_active() { "en curso" } else { "abierta" }
         ));
     }
-    let (session_file, cwd, message) = if input.continue_last {
+    // Seguir la conversación de una corrida de rutina (o ejecutarla de nuevo) la vuelve una tarea tuya.
+    if task.source == "routine" {
+        pool.promote_routine_task(&task.id, None, "continuó")?;
+    }
+    let (session_file, cwd, message, model) = if input.continue_last {
         let last = runs.iter().rev().find(|r| r.session_file.as_deref().is_some_and(|f| Path::new(f).is_file()));
         let last = last.ok_or("esta tarea no tiene una conversación que continuar")?;
         let message = input.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("escribe cómo seguimos")?;
         // Si la carpeta de entonces ya no existe, la del proyecto.
         let cwd = Some(last.cwd.clone()).filter(|c| Path::new(c).is_dir());
-        (last.session_file.clone(), cwd, message.to_string())
+        // Sin elegir otro, la conversación sigue con su modelo (p. ej. el barato de una rutina).
+        let model = input.model.or_else(|| last.model.clone());
+        (last.session_file.clone(), cwd, message.to_string(), model)
     } else {
-        (None, None, compose_first_message(&project, &task, input.message.as_deref()))
+        (None, None, compose_first_message(&project, &task, input.message.as_deref()), input.model)
     };
     let new_run = NewRun {
         task_id: task.id.clone(),
         cwd,
-        model: input.model,
+        model,
         permission_mode: input.permission_mode,
         session_file,
         from_scratch: pool.task_is_clean(&task.id),

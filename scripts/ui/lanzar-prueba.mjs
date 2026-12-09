@@ -1,5 +1,5 @@
 // Lanza una instancia de Pilas AISLADA para probar la UI por CDP (scripts/ui/cdp.mjs).
-//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223] [--escritorio] [--exe <pilas.exe>]
+//   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] [--copiar [<pilas.db de origen>]] [--puerto 9223] [--escritorio] [--exe <pilas.exe>] [--bandeja]
 //   node scripts/ui/lanzar-prueba.mjs [--dir <carpeta>] --salir      (sale de esa instancia, como Bandeja › Salir)
 // - Todo vive en <carpeta>: base, proyectos, sesiones, perfil de WebView2 y la carpeta del agente
 //   (memoria, skills, ajustes, permisos). No toca ~/.pilas ni la ventana real (pueden convivir: la
@@ -101,7 +101,9 @@ if (copy || !existsSync(agent)) await buildAgent();
 
 // Start-Process deja la ventana independiente de esta terminal (como hija directa, WebView2 falla en algunas).
 const quote = (s) => `'${s.replaceAll("'", "''")}'`;
-const ps = `(Start-Process -FilePath ${quote(exe)} -WorkingDirectory ${quote(root)} -PassThru).Id`;
+// --bandeja: como al arrancar con Windows (oculta, solo en la bandeja; system.rs).
+const extra = argv.includes("--bandeja") ? " -ArgumentList '--bandeja'" : "";
+const ps = `(Start-Process -FilePath ${quote(exe)}${extra} -WorkingDirectory ${quote(root)} -PassThru).Id`;
 const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { env, encoding: "utf8" });
 if (r.status !== 0) {
   console.error(r.stderr || r.stdout);
