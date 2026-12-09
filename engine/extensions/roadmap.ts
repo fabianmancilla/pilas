@@ -4,8 +4,9 @@
  * guarda (runs.rs la lee de `details.proposal` en `tool_execution_end`) y el usuario aplica con un
  * clic, toda o una parte. El modelo nunca cambia la ruta por su cuenta.
  *
- * Solo existe en esas conversaciones (`PILAS_PROPOSE=1`, lo pone el pool): en las demás no cuesta ni
- * un token. Lo que ya existe va con su id: el primer mensaje trae la ruta con los ids de Pilas.
+ * Solo existe en esas conversaciones (lo pone el pool): `PILAS_PROPOSE=1` en las de planeación y
+ * `review` en la revisión semanal, que propone por proyecto (`project` obligatorio). En las demás no
+ * cuesta ni un token. Lo que ya existe va con su id: el mensaje trae la ruta con los ids de Pilas.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -57,14 +58,19 @@ const Task = Type.Object({
 });
 
 export default function (pi: ExtensionAPI) {
-  if (process.env.PILAS_PROPOSE !== "1") return;
+  const mode = process.env.PILAS_PROPOSE;
+  if (mode !== "1" && mode !== "review") return;
+  const review = mode === "review";
   pi.registerTool({
     name: "plan_propose",
     label: "Propuesta de ruta",
-    description:
-      "Propose the project route: milestones in now (this month), next or later, with their tasks. The user applies all or part with one click. Send the whole proposal each time (it replaces the previous one); existing items go with their id.",
+    description: review
+      ? "Propose changes to one project's route (one call per project, with its id in project): milestones or tasks to move between now (this month), next and later, new tasks, and tasks to archive. The user applies all or part with one click."
+      : "Propose the project route: milestones in now (this month), next or later, with their tasks. The user applies all or part with one click. Send the whole proposal each time (it replaces the previous one); existing items go with their id.",
     // Con «cuando la ruta esté clara», GLM-5.4 escribía el borrador en el chat y esperaba confirmación.
-    promptGuidelines: ["Whenever you suggest milestones or tasks (even a draft), send them with plan_propose instead of writing them in the chat."],
+    promptGuidelines: review
+      ? ["Call plan_propose once for each project that needs changes, with only the changes."]
+      : ["Whenever you suggest milestones or tasks (even a draft), send them with plan_propose instead of writing them in the chat."],
     parameters: Type.Object({
       summary: Type.String({ description: "1-3 sentences, in the user's language: what you propose and why" }),
       milestones: Type.Optional(
@@ -80,10 +86,12 @@ export default function (pi: ExtensionAPI) {
       ),
       tasks: Type.Optional(Type.Array(Task, { description: "Tasks without a milestone" })),
       archive: Type.Optional(Type.Array(Type.Object({ id: Type.String(), why: Type.Optional(Type.String()) }), { description: "Existing tasks to archive" })),
-      project: Type.Optional(Type.String({ description: "Project id (weekly review only)" })),
+      // Solo en la revisión semanal (en la planeación, el proyecto es el de la conversación).
+      ...(review ? { project: Type.String({ description: "Project id (p-…)" }) } : {}),
     }),
     async execute(_id, params) {
       const proposal = normalizeProposal(params);
+      if (review && !proposal.project) throw new Error("Falta `project`: el id del proyecto (p-…), entre corchetes en el mensaje.");
       const nTasks = proposal.tasks.length + proposal.milestones.reduce((a: number, m: any) => a + m.tasks.length, 0);
       if (!proposal.milestones.length && !nTasks && !proposal.archive.length) {
         throw new Error("La propuesta está vacía: incluye al menos un hito, una tarea o algo que archivar.");

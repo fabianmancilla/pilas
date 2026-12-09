@@ -49,6 +49,18 @@ function parsePayload(p: string | null): DialogPayload {
   }
 }
 
+/** El aviso en texto: sin marcas de Markdown (**negritas**, `código`, # títulos) ni renglones vacíos, que
+ *  en las pocas líneas de la tarjeta solo estorban. */
+function plain(md: string): string {
+  return md
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\n\s*\n/g, "\n")
+    .trim();
+}
+
 function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; project?: Project }) {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
@@ -220,8 +232,15 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
             Repetir
           </button>
         )}
-        {item.taskId && <button onClick={open}>Ver</button>}
-        {runId && routine.outcome !== "failed" && (
+        {/* Revisión semanal (F4.4): abre la corrida, con el resumen y lo que propone para cada proyecto. */}
+        {item.taskId && routine.proposals?.length ? (
+          <button className="primary" onClick={open} title="El resumen de la semana y lo que propone para cada proyecto; aplicas lo que quieras">
+            {routine.proposals.length === 1 ? "Revisar la propuesta" : `Revisar ${routine.proposals.length} propuestas`}
+          </button>
+        ) : (
+          item.taskId && <button onClick={open}>Ver</button>
+        )}
+        {runId && routine.outcome !== "failed" && !routine.proposals?.length && (
           <button
             disabled={busy}
             title="La pasa a Siguiente en su proyecto, con su conversación"
@@ -270,7 +289,7 @@ function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; proj
         <span className="muted">{fmtAgo(item.createdAt)}</span>
       </div>
       {!routine && item.title && item.title !== task?.title && <div className="inbox-title">{item.title}</div>}
-      {item.body && <div className="inbox-body">{item.body}</div>}
+      {item.body && <div className="inbox-body">{plain(item.body)}</div>}
       {!!routine?.denied?.length && (
         <ul className="denied-list">
           {routine.denied.map((d) => (

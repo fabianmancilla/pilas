@@ -8,6 +8,10 @@
 //! propone llega en `tool_execution_end` (runs.rs) y se guarda en `proposals` hasta que lo aplicas
 //! (todo o lo que marques) o lo descartas. Su primer mensaje lleva la ruta de hoy con sus ids, y si la
 //! ruta cambia (aplicaste, moviste algo) el siguiente mensaje lleva la nueva (`Pool::with_route_update`).
+//!
+//! Revisión semanal (F4.4): una rutina global (`routines.kind = review`, viernes 17:00) cuyo mensaje
+//! lleva la semana de cada proyecto (tareas cerradas, resúmenes de las conversaciones, lo que no se
+//! mueve) con su ruta e ids; propone con `plan_propose` (uno por proyecto, con su id en `project`).
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -893,6 +897,142 @@ pub fn first_message(db: &Db, pool: &Pool, project: &Project, task: &Task, user:
     Ok(planning_message(project, &digest, user))
 }
 
+// ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
+
+const DAY_MS: i64 = 24 * 3600 * 1000;
+/// Lo que cubre la revisión: los últimos 7 días.
+const WEEK_MS: i64 = 7 * DAY_MS;
+/// Pendiente sin moverse así de tiempo: candidata a archivar (o a subir).
+const STALE_MS: i64 = 14 * DAY_MS;
+/// Proyectos por revisión (los de más movimiento primero).
+const REVIEW_PROJECTS: usize = 8;
+
+/// La semana de un proyecto.
+struct Week {
+    project: Project,
+    closed: Vec<String>,
+    episodes: Vec<String>,
+    stale: Vec<String>,
+    has_route: bool,
+}
+
+impl Week {
+    fn activity(&self) -> usize {
+        self.closed.len() + self.episodes.len()
+    }
+}
+
+/// «mié 9 dic».
+fn day_of(ms: i64) -> String {
+    let s = crate::schedule::short_date_ms(ms);
+    s.rsplit_once(' ').map(|(d, _)| d.to_string()).unwrap_or(s)
+}
+
+fn week_of(db: &Db, memory: Option<&Connection>, project: Project, since: i64, now: i64) -> R<Week> {
+    let milestones = db.milestones_list(&project.id)?;
+    let in_milestone = |id: &Option<String>| {
+        id.as_deref().and_then(|id| milestones.iter().find(|m| m.id == id)).map(|m| format!(" ({})", m.title)).unwrap_or_default()
+    };
+    let tasks: Vec<Task> =
+        db.tasks_list(&TaskFilter { project_id: Some(project.id.clone()), ..Default::default() })?.into_iter().filter(|t| t.kind == "work").collect();
+    let closed = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Done && t.done_at.is_some_and(|d| d >= since))
+        .take(20)
+        .map(|t| format!("{}{}", t.title, in_milestone(&t.milestone_id)))
+        .collect();
+    let mut stale: Vec<&Task> =
+        tasks.iter().filter(|t| matches!(t.status, TaskStatus::Backlog | TaskStatus::Next) && now - t.updated_at >= STALE_MS).collect();
+    stale.sort_by_key(|t| t.updated_at);
+    let stale = stale
+        .iter()
+        .take(10)
+        .map(|t| format!("[{}] {}{} · {}, {} días sin moverse", t.id, t.title, in_milestone(&t.milestone_id), status_es(t.status), (now - t.updated_at) / DAY_MS))
+        .collect();
+    // Los episodios de la retrospectiva: qué se pidió, qué se logró, qué quedó (uno por conversación).
+    let episodes = match memory {
+        Some(conn) => {
+            let key = crate::knowledge::project_key(Path::new(&project.folder)).to_string_lossy().into_owned();
+            let sessions = crate::knowledge::session_map(db, Some(&project.id))?;
+            crate::knowledge::history(conn, &key, &sessions, 30)?
+                .into_iter()
+                .filter(|e| e.at >= since)
+                .take(6)
+                .map(|e| {
+                    let task = e.task_title.map(|t| format!(" · «{t}»")).unwrap_or_default();
+                    format!("{}{task}: {}", day_of(e.at), clip_chars(&e.text.split_whitespace().collect::<Vec<_>>().join(" "), 320))
+                })
+                .collect()
+        }
+        None => vec![],
+    };
+    Ok(Week { has_route: milestones.iter().any(|m| m.done_at.is_none()), project, closed, episodes, stale })
+}
+
+fn push_list(out: &mut String, title: &str, items: &[String]) {
+    if items.is_empty() {
+        return;
+    }
+    out.push_str(&format!("{title}:\n"));
+    for i in items {
+        out.push_str(&format!("- {i}\n"));
+    }
+}
+
+/// El mensaje de la revisión semanal: lo que escribiste + la semana de cada proyecto con ruta o con
+/// movimiento (los de más movimiento primero) y su ruta con ids + cómo proponer. `agent`: dónde está
+/// la memoria (sin ella no van los resúmenes de las conversaciones).
+pub fn review_message(db: &Db, agent: Option<&Path>, r: &crate::db::Routine, why: crate::scheduler::Why, now: i64) -> R<String> {
+    let since = now - WEEK_MS;
+    let memory = agent.and_then(|a| crate::knowledge::open_memory(a).ok().flatten());
+    let mut weeks = vec![];
+    for p in db.projects_list(false)? {
+        if p.id == GENERAL || p.archived_at.is_some() {
+            continue;
+        }
+        let w = week_of(db, memory.as_ref(), p, since, now)?;
+        if w.has_route || w.activity() > 0 {
+            weeks.push(w);
+        }
+    }
+    weeks.sort_by(|a, b| b.activity().cmp(&a.activity()).then(b.has_route.cmp(&a.has_route)));
+    let left_out = weeks.len().saturating_sub(REVIEW_PROJECTS);
+    weeks.truncate(REVIEW_PROJECTS);
+    let mut out = format!("{}\n\n", r.prompt.trim());
+    if weeks.is_empty() {
+        out.push_str("Esta semana no hubo movimiento y ningún proyecto tiene ruta: no hay nada que proponer. Dilo en una línea.\n\n");
+    } else {
+        out.push_str(&format!("La semana (del {} al {}) en cada proyecto; entre corchetes, los ids de Pilas.\n", day_of(since), day_of(now)));
+        for w in &weeks {
+            let goal = match w.project.goal.trim() {
+                "" => String::new(),
+                g => format!(" — objetivo: {g}"),
+            };
+            out.push_str(&format!("\n## [{}] {}{goal}\n", w.project.id, w.project.name));
+            push_list(&mut out, "Cerradas esta semana", &w.closed);
+            push_list(&mut out, "Conversaciones de la semana (resumen de cada una)", &w.episodes);
+            if w.activity() == 0 {
+                out.push_str("Sin movimiento esta semana.\n");
+            }
+            push_list(&mut out, "Pendientes sin moverse en 2 semanas o más", &w.stale);
+            out.push_str(&format!("Ruta de hoy:\n{}\n", route_digest(db, &w.project.id)?));
+        }
+        if left_out > 0 {
+            out.push_str(&format!("\n(Hay {left_out} proyectos más, con menos movimiento: esta vez no van.)\n"));
+        }
+        out.push_str(
+            "\nCómo responder:\n\
+             - Por cada proyecto donde convenga cambiar algo, llama a plan_propose con su id en `project` y solo los cambios: \
+             hitos o tareas que suben a Ahora (con su id), tareas nuevas que hagan falta y qué archivar (lo que ya no aplica o \
+             lleva semanas sin moverse). En `summary`, el porqué. Si un proyecto va bien, no propongas nada para él.\n\
+             - No hace falta abrir archivos: lo que necesitas está aquí.\n\
+             - Tu respuesta final: solo una línea por proyecto revisado (qué pasó y qué propones), sin títulos ni secciones.\n\n",
+        );
+    }
+    out.push_str(&crate::scheduler::routine_context(r, why));
+    Ok(out)
+}
+
 // ─────────────────────────── Comandos ───────────────────────────
 
 type DbState<'a> = State<'a, Arc<Db>>;
@@ -982,12 +1122,15 @@ pub async fn proposal_apply(db: DbState<'_>, pool: State<'_, Arc<Pool>>, id: Str
     for task_id in &report.archived {
         pool.close_finished_of_task(task_id, "archivada al aplicar la propuesta")?;
     }
+    pool.proposal_resolved(&proposal);
     Ok(Applied { proposal, report })
 }
 
 #[tauri::command]
-pub async fn proposal_dismiss(db: DbState<'_>, id: String) -> Result<Proposal, String> {
-    db.proposal_dismiss(&id)
+pub async fn proposal_dismiss(db: DbState<'_>, pool: State<'_, Arc<Pool>>, id: String) -> Result<Proposal, String> {
+    let proposal = db.proposal_dismiss(&id)?;
+    pool.proposal_resolved(&proposal);
+    Ok(proposal)
 }
 
 #[cfg(test)]
@@ -1126,6 +1269,87 @@ mod tests {
         assert!(msg.starts_with("Planifiquemos juntos la ruta del proyecto «Viaje» (objetivo: Vacaciones en familia)."), "{msg}");
         assert!(msg.contains(&d) && msg.contains("Lo que quiero lograr:\nIr en diciembre") && msg.contains("plan_propose"), "{msg}");
         assert!(planning_message(&p, &d, Some(" ")).contains("pregúntame"));
+    }
+
+    /// F4.4: la revisión lleva los proyectos con ruta o con movimiento (los de más movimiento primero):
+    /// lo cerrado en la semana, los resúmenes de la semana (no los viejos), lo que no se mueve y la ruta
+    /// con ids; los proyectos quietos y sin ruta no van.
+    #[test]
+    fn revision_semanal_mensaje() {
+        let empty = db();
+        let db = db();
+        let now = now_ms();
+        let oax = db.project_create("Viaje Oaxaca", "Ir en diciembre", None).unwrap();
+        let reservas = milestone(&db, &oax.id, "Reservas", "now");
+        let hotel = task(&db, &oax.id, "Reservar hotel", Some(&reservas.id));
+        let vieja = task(&db, &oax.id, "Idea vieja", None);
+        let antes = task(&db, &oax.id, "Cerrada hace un mes", None);
+        let conn = db.conn_for_tests();
+        conn.execute("UPDATE tasks SET status = 'done', done_at = ?2 WHERE id = ?1", params![hotel.id, now - DAY_MS]).unwrap();
+        conn.execute("UPDATE tasks SET status = 'done', done_at = ?2 WHERE id = ?1", params![antes.id, now - 30 * DAY_MS]).unwrap();
+        conn.execute("UPDATE tasks SET updated_at = ?2 WHERE id = ?1", params![vieja.id, now - 20 * DAY_MS]).unwrap();
+        drop(conn);
+        let mudanza = db.project_create("Mudanza", "", None).unwrap();
+        db.project_create("Tesis", "", None).unwrap();
+
+        // La memoria (mismo esquema que engine/lib/memory-store.ts): episodios de esta semana y uno viejo.
+        let agent = std::env::temp_dir().join(format!("pilas-test-{}", new_id("a")));
+        std::fs::create_dir_all(crate::knowledge::memory_dir(&agent)).unwrap();
+        let key = |p: &Project| crate::knowledge::project_key(Path::new(&p.folder)).to_string_lossy().into_owned();
+        let mem = Connection::open(crate::knowledge::memory_dir(&agent).join("memory.db")).unwrap();
+        mem.execute_batch(
+            "CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL, project TEXT, text TEXT NOT NULL,
+               source TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
+               last_used INTEGER, embedding BLOB, embed_model TEXT);
+             CREATE TABLE retros (session_file TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT, result TEXT);",
+        )
+        .unwrap();
+        for (id, project, text, at) in [
+            ("e1", key(&oax), "Pidió reservar hotel en el centro.\n  Se reservó el Casa Antigua.", now - 2 * DAY_MS),
+            ("e2", key(&oax), "Episodio viejo", now - 10 * DAY_MS),
+            ("e3", key(&mudanza), "Cotizó tres mudanzas", now - 3 * DAY_MS),
+        ] {
+            mem.execute(
+                "INSERT INTO notes (id, kind, scope, project, text, created_at, updated_at) VALUES (?1, 'episode', 'project', ?2, ?3, ?4, ?4)",
+                params![id, project, text, at],
+            )
+            .unwrap();
+        }
+        drop(mem);
+
+        let r = db
+            .routine_save(
+                &crate::db::RoutineInput {
+                    title: "Revisión semanal".into(),
+                    prompt: "Revisa la semana.".into(),
+                    schedule: "0 17 * * 5".into(),
+                    schedule_text: "cada viernes a las 17:00".into(),
+                    kind: Some("review".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!((r.kind.as_str(), r.project_id.as_str()), ("review", GENERAL));
+        let m = review_message(&db, Some(&agent), &r, crate::scheduler::Why::Manual, now).unwrap();
+        let _ = std::fs::remove_dir_all(&agent);
+
+        assert!(m.starts_with("Revisa la semana.\n\nLa semana (del "), "{m}");
+        let oax_at = m.find(&format!("## [{}] Viaje Oaxaca — objetivo: Ir en diciembre", oax.id)).expect(&m);
+        let mud_at = m.find(&format!("## [{}] Mudanza\n", mudanza.id)).expect(&m);
+        assert!(oax_at < mud_at, "más movimiento primero");
+        assert!(!m.contains("Tesis"), "quieto y sin ruta: no va");
+        assert!(m.contains("Cerradas esta semana:\n- Reservar hotel (Reservas)\n") && !m.contains("hace un mes"), "{m}");
+        assert!(m.contains(": Pidió reservar hotel en el centro. Se reservó el Casa Antigua.\n") && !m.contains("viejo"), "{m}");
+        assert!(m.contains(&format!("- [{}] Idea vieja · backlog, 20 días sin moverse", vieja.id)), "{m}");
+        assert!(m.contains(&format!("- [{}] Reservas · 1/1", reservas.id)), "la ruta con ids: {m}");
+        assert!(m.contains("Cotizó tres mudanzas"));
+        assert!(m.contains("llama a plan_propose con su id en `project`"));
+        assert!(m.trim_end().ends_with("si algo no se pudo, dilo.)") && m.contains("(Rutina «Revisión semanal», prueba que pediste ahora."), "{m}");
+
+        // Sin nada que revisar, lo dice (y no lista proyectos).
+        let m = review_message(&empty, None, &r, crate::scheduler::Why::Manual, now).unwrap();
+        assert!(m.contains("no hay nada que proponer") && !m.contains("##"), "{m}");
     }
 
     fn db() -> Db {

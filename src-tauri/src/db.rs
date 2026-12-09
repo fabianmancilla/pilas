@@ -628,10 +628,13 @@ pub struct Routine {
     pub created_at: i64,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
+    /// `prompt` (lo que escribiste) | `review`: la revisión semanal (F4.4), a la que Pilas le agrega la
+    /// semana de cada proyecto y su ruta; propone cambios con `plan_propose`.
+    pub kind: String,
 }
 
 const ROUTINE_COLS: &str = "id, project_id, title, prompt, schedule, schedule_text, enabled, permission, output, missed, model, \
-                            allowed, last_run_at, next_run_at, created_at, updated_at, deleted_at";
+                            allowed, last_run_at, next_run_at, created_at, updated_at, deleted_at, kind";
 
 fn routine_row(r: &Row) -> rusqlite::Result<Routine> {
     Ok(Routine {
@@ -652,6 +655,7 @@ fn routine_row(r: &Row) -> rusqlite::Result<Routine> {
         created_at: r.get(14)?,
         updated_at: r.get(15)?,
         deleted_at: r.get(16)?,
+        kind: r.get(17)?,
     })
 }
 
@@ -675,6 +679,8 @@ pub struct RoutineInput {
     pub output: Option<String>,
     pub missed: Option<String>,
     pub model: Option<String>,
+    /// Solo al crearla: `prompt` (por defecto) | `review` (revisión semanal).
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1043,7 +1049,8 @@ impl Db {
             return Err(format!("origen desconocido: {source}"));
         }
         let kind = input.kind.clone().unwrap_or_else(|| "work".into());
-        if !["work", "planning"].contains(&kind.as_str()) {
+        // `planning`: «Planifica conmigo» (F4.3); `review`: corrida de la revisión semanal (F4.4).
+        if !["work", "planning", "review"].contains(&kind.as_str()) {
             return Err(format!("tipo de tarea desconocido: {kind}"));
         }
         let project_id = input.project_id.clone().unwrap_or_else(|| GENERAL.into());
@@ -1529,6 +1536,7 @@ impl Db {
         let permission = pick(&input.permission, "mirar", &["mirar", "seguro"], "permiso")?;
         let output = pick(&input.output, "inbox", &["inbox", "file"], "resultado")?;
         let missed = pick(&input.missed, "once", &["once", "skip"], "qué hacer con las corridas perdidas")?;
+        let kind = pick(&input.kind, "prompt", &["prompt", "review"], "tipo de rutina")?;
         let project_id = input.project_id.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| GENERAL.to_string());
         let model = input.model.clone().filter(|m| !m.trim().is_empty());
         let mut conn = self.lock();
@@ -1557,8 +1565,8 @@ impl Db {
                 let id = new_id("rt");
                 let enabled = input.enabled.unwrap_or(true);
                 tx.execute(
-                    &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', NULL, ?12, ?13, ?13, NULL)"),
-                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now],
+                    &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', NULL, ?12, ?13, ?13, NULL, ?14)"),
+                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now, kind],
                 )
                 .map_err(err)?;
                 id

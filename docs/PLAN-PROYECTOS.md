@@ -381,7 +381,7 @@ Hecho cuando:
 | F4.1 | `milestones` + avance (hechas/total) + encabezado del proyecto ✅ | M |
 | F4.2 | Vista Ruta (Ahora / Siguiente / Después, confianza, fecha opcional) y tablero con arrastrar ✅ | M |
 | F4.3 | "Planifica conmigo": sesión de planeación con la herramienta `plan_propose` (solo ahí: 0 tokens en las demás) → propuesta de hitos y tareas que se aplica con un clic ✅ | M |
-| F4.4 | Revisión semanal (rutina sugerida, viernes 17:00) con los episodios de la semana → propuesta de qué subir a Ahora y qué archivar | S |
+| F4.4 | Revisión semanal (rutina sugerida, viernes 17:00) con los episodios de la semana → propuesta de qué subir a Ahora y qué archivar ✅ | S |
 | F4.5 | Exportar la ruta a Markdown y búsqueda de texto completo (FTS5) en tareas | S |
 
 Hecho cuando:

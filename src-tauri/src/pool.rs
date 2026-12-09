@@ -471,6 +471,19 @@ impl Pool {
         self.emit(e);
     }
 
+    /// Aplicaste o descartaste una propuesta: si venía de una rutina (la revisión semanal) y a su
+    /// corrida ya no le quedan abiertas, su aviso en Inicio se va.
+    pub fn proposal_resolved(&self, p: &crate::roadmap::Proposal) {
+        if !self.db.proposals_list(None, Some(&p.task_id), true).is_ok_and(|open| open.is_empty()) {
+            return;
+        }
+        if let Ok(n) = self.db.inbox_resolve_for_run(&p.run_id, &["routine"], None, "revisada") {
+            if n > 0 {
+                self.emit(AppEvent::InboxChanged { item: None });
+            }
+        }
+    }
+
     /// Resolver los avisos abiertos de una rutina (p. ej. «permitido» al repetirla con permisos).
     pub fn resolve_routine_notices(&self, routine_id: &str, why: &str) {
         let Ok(open) = self.db.routine_open_notices(routine_id) else { return };
@@ -1011,9 +1024,12 @@ impl Pool {
             env.push(("PILAS_ALLOWED".to_string(), serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into())));
             env.push(("PILAS_DESKTOP".to_string(), "0".to_string()));
         }
-        // `plan_propose` solo en las conversaciones de planeación (F4.3): en las demás no cuesta nada.
-        if task.kind == "planning" {
-            env.push(("PILAS_PROPOSE".to_string(), "1".to_string()));
+        // `plan_propose` solo en las conversaciones de planeación (F4.3) y en la revisión semanal (F4.4,
+        // que propone por proyecto): en las demás no cuesta nada.
+        match task.kind.as_str() {
+            "planning" => env.push(("PILAS_PROPOSE".to_string(), "1".to_string())),
+            "review" => env.push(("PILAS_PROPOSE".to_string(), "review".to_string())),
+            _ => {}
         }
         // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
         env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
@@ -1696,7 +1712,15 @@ impl Pool {
             }
             _ => clip(text.trim(), 280),
         };
-        let payload = json!({"routineId": routine_id, "outcome": outcome, "denied": run.denied, "file": file});
+        // La revisión semanal (F4.4) deja propuestas (una por proyecto): el aviso lleva a revisarlas.
+        let proposals: Vec<Value> = self
+            .db
+            .proposals_list(None, Some(&run.task_id), true)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| json!({"id": p.id, "projectId": p.project_id}))
+            .collect();
+        let payload = json!({"routineId": routine_id, "outcome": outcome, "denied": run.denied, "file": file, "proposals": proposals});
         match self.db.inbox_add(&NewInbox { kind: "routine".into(), run_id: Some(run_id.into()), title, body, payload: Some(payload) }) {
             Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
             Err(e) => eprintln!("[rutinas] aviso: {e}"),

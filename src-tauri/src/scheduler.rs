@@ -167,6 +167,15 @@ impl Scheduler {
             Why::Scheduled(t) | Why::Missed(t) => t,
             Why::Manual | Why::Retry => now_ms(),
         };
+        // La revisión semanal (F4.4) lleva la semana de cada proyecto y su ruta con ids; su tarea es de
+        // tipo `review` (el pool le da `plan_propose`).
+        let review = r.kind == "review";
+        let message = if review {
+            let agent = crate::pi::agent_dir().ok();
+            crate::roadmap::review_message(&self.db, agent.as_deref(), r, why, now_ms()).map_err(Failed)?
+        } else {
+            routine_message(r, why)
+        };
         let task = self
             .db
             .task_create(&NewTask {
@@ -174,6 +183,7 @@ impl Scheduler {
                 title: format!("{} · {}", r.title, short_date_ms(at)),
                 notes: r.prompt.clone(),
                 source: Some("routine".into()),
+                kind: review.then(|| "review".to_string()),
                 ..Default::default()
             })
             .map_err(Failed)?;
@@ -189,7 +199,7 @@ impl Scheduler {
                     unattended: true,
                     ..Default::default()
                 },
-                &routine_message(r, why),
+                &message,
                 false,
             )
             .map_err(Failed)?;
@@ -220,6 +230,11 @@ use FireError::{Busy, Failed};
 
 /// El mensaje de la corrida: lo que escribiste + una línea de contexto (sin supervisión, cuándo).
 pub fn routine_message(r: &Routine, why: Why) -> String {
+    format!("{}\n\n{}", r.prompt.trim(), routine_context(r, why))
+}
+
+/// La línea de contexto de una corrida (también al final de la revisión semanal).
+pub fn routine_context(r: &Routine, why: Why) -> String {
     let when = match why {
         Why::Scheduled(_) => "corrida programada".to_string(),
         Why::Missed(t) => format!("corrida que tocaba el {} y no se hizo porque la PC estaba apagada", short_date_ms(t)),
@@ -229,8 +244,7 @@ pub fn routine_message(r: &Routine, why: Why) -> String {
     // Sin mencionar el modo (p. ej. «solo mirar»): con eso el modelo ni lo intenta, no se niega nada
     // y no queda qué ofrecer en «Permitir y repetir» (visto con GLM). El guard niega y explica.
     format!(
-        "{}\n\n(Rutina «{}», {when}. Corre sin supervisión: nadie puede responderte. Haz la tarea normalmente: si algo necesita permiso, Pilas lo deja pendiente para el usuario. Termina con un resumen breve de lo que encontraste o hiciste; si algo no se pudo, dilo.)",
-        r.prompt.trim(),
+        "(Rutina «{}», {when}. Corre sin supervisión: nadie puede responderte. Haz la tarea normalmente: si algo necesita permiso, Pilas lo deja pendiente para el usuario. Termina con un resumen breve de lo que encontraste o hiciste; si algo no se pudo, dilo.)",
         r.title
     )
 }
@@ -343,6 +357,7 @@ pub async fn routine_save(db: DbState<'_>, sched: SchedState<'_>, input: Routine
             output: input.output,
             missed: input.missed,
             model: input.model,
+            kind: None,
         },
         next,
     )?;
@@ -360,6 +375,67 @@ fn default_title(prompt: &str) -> String {
     } else {
         cut
     }
+}
+
+// ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
+
+/// Una rutina global (vive en General) que Pilas sugiere en la Ruta y en Rutinas.
+pub const REVIEW_TITLE: &str = "Revisión semanal";
+pub const REVIEW_WHEN: &str = "cada viernes a las 17:00";
+pub const REVIEW_PROMPT: &str =
+    "Revisa cómo fue la semana en mis proyectos: qué se logró, qué se atoró y qué sigue. Propón qué subir a Ahora y qué archivar.";
+/// Ajuste: «1» = dijiste «Ahora no» a la sugerencia.
+const REVIEW_HINT_OFF: &str = "review.hint_off";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewState {
+    /// La de la revisión semanal, activa o en pausa (`None`: no existe o se borró).
+    pub routine: Option<RoutineView>,
+    pub dismissed: bool,
+}
+
+fn review_routine(db: &Db) -> R<Option<Routine>> {
+    Ok(db.routines_list(None)?.into_iter().find(|r| r.kind == "review"))
+}
+
+#[tauri::command]
+pub async fn review_get(db: DbState<'_>) -> Result<ReviewState, String> {
+    let routine = review_routine(&db)?.map(|r| view(&db, r)).transpose()?;
+    Ok(ReviewState { routine, dismissed: db.setting_get(REVIEW_HINT_OFF)?.as_deref() == Some("1") })
+}
+
+/// «Activar»: la crea con lo de siempre (viernes 17:00, solo mirar, aviso en Inicio, si la PC estaba
+/// apagada corre al abrir) o reanuda la que estaba en pausa.
+#[tauri::command]
+pub async fn review_enable(db: DbState<'_>, sched: SchedState<'_>) -> Result<RoutineView, String> {
+    let r = match review_routine(&db)? {
+        Some(r) if r.enabled => r,
+        Some(r) => db.routine_set_enabled(&r.id, true, next_after_ms(&r.schedule, now_ms()))?,
+        None => {
+            let s = schedule::interpret(REVIEW_WHEN)?;
+            let next = next_after_ms(&s.cron, now_ms());
+            db.routine_save(
+                &RoutineInput {
+                    title: REVIEW_TITLE.into(),
+                    prompt: REVIEW_PROMPT.into(),
+                    schedule: s.cron,
+                    schedule_text: REVIEW_WHEN.into(),
+                    kind: Some("review".into()),
+                    ..Default::default()
+                },
+                next,
+            )?
+        }
+    };
+    sched.poke();
+    view(&db, r)
+}
+
+/// «Ahora no»: la Ruta deja de sugerirla (Rutinas la sigue ofreciendo).
+#[tauri::command]
+pub async fn review_dismiss(db: DbState<'_>) -> Result<(), String> {
+    db.setting_set(REVIEW_HINT_OFF, "1")
 }
 
 #[tauri::command]
@@ -466,7 +542,20 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             deleted_at: None,
+            kind: "prompt".into(),
         }
+    }
+
+    /// F4.4: la revisión semanal que se sugiere llega los viernes a las 17:00 (hora local).
+    #[test]
+    fn revision_semanal_los_viernes() {
+        use chrono::{Datelike, Timelike};
+        let s = schedule::interpret(REVIEW_WHEN).unwrap();
+        assert_eq!(s.cron, "0 17 * * 5");
+        let next = next_after_ms(&s.cron, now_ms()).unwrap();
+        let t = chrono::DateTime::from_timestamp_millis(next).unwrap().with_timezone(&chrono::Local);
+        assert_eq!((t.weekday(), t.hour(), t.minute()), (chrono::Weekday::Fri, 17, 0));
+        assert!(next - now_ms() <= 7 * 24 * 3600 * 1000, "a lo más en una semana");
     }
 
     #[test]

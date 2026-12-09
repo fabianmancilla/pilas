@@ -74,8 +74,8 @@ export type Task = {
   createdAt: number;
   updatedAt: number;
   doneAt: number | null;
-  /** `planning`: conversación de «Planifica conmigo» (F4.3). */
-  kind: "work" | "planning";
+  /** `planning`: conversación de «Planifica conmigo» (F4.3); `review`: corrida de la revisión semanal (F4.4). */
+  kind: "work" | "planning" | "review";
 };
 
 export type NewTask = {
@@ -665,6 +665,8 @@ export type Routine = {
   createdAt: number;
   updatedAt: number;
   deletedAt: number | null;
+  /** `review`: la revisión semanal (F4.4), global: Pilas le agrega la semana de cada proyecto y su ruta. */
+  kind: "prompt" | "review";
 };
 /** Con lo que la lista necesita: última corrida, si corre ahora y las próximas 3 horas. */
 export type RoutineView = Routine & { last: Run | null; running: boolean; next: number[] };
@@ -684,8 +686,21 @@ export type RoutineSave = {
   missed?: Routine["missed"];
   model?: string | null;
 };
-/** Aviso de una corrida (`payload`): cómo terminó, lo negado y el archivo con el resultado. */
-export type RoutineOutcome = { routineId?: string; outcome?: "ok" | "denied" | "failed"; denied?: Denied[]; file?: string | null };
+/** Aviso de una corrida (`payload`): cómo terminó, lo negado, el archivo con el resultado y (revisión
+ *  semanal) las propuestas que dejó, una por proyecto. */
+export type RoutineOutcome = {
+  routineId?: string;
+  outcome?: "ok" | "denied" | "failed";
+  denied?: Denied[];
+  file?: string | null;
+  proposals?: { id: string; projectId: string }[];
+};
+/** Revisión semanal (F4.4): su rutina (si existe) y si dijiste «Ahora no» a la sugerencia. */
+export type ReviewState = { routine: RoutineView | null; dismissed: boolean };
+export const reviewGet = () => invoke<ReviewState>("review_get");
+/** La crea (viernes 17:00, solo mirar) o reanuda la que estaba en pausa. */
+export const reviewEnable = () => invoke<RoutineView>("review_enable");
+export const reviewDismiss = () => invoke<void>("review_dismiss");
 
 export const listRoutines = (projectId?: string | null) => invoke<RoutinesList>("routines_list", { projectId: projectId ?? null });
 export const getRoutine = (id: string) => invoke<RoutineView>("routine_get", { id });

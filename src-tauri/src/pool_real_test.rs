@@ -1635,3 +1635,93 @@ fn planifica_conmigo() {
         pool.shutdown();
     });
 }
+
+/// F4.4: la revisión semanal con Pi real y modelo falso. Su corrida tiene `plan_propose` con
+/// `project` obligatorio (sin él, la herramienta se lo pide), el mensaje lleva la semana y la ruta de
+/// cada proyecto, la propuesta llega a la Ruta de ese proyecto y su aviso a Inicio; al aplicarla, el
+/// aviso se va. `cargo test --lib -- --ignored revision_semanal --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn revision_semanal() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-revision-{}", new_id("d"))));
+        // (proyecto, hito, tarea vieja): se conocen después de crear el servidor falso.
+        let ids = Arc::new(StdMutex::new((String::new(), String::new(), String::new())));
+        let seen = Arc::new(StdMutex::new(Vec::<(bool, bool, String)>::new()));
+        let (ids2, log) = (ids.clone(), seen.clone());
+        let script: Script = Arc::new(move |body: &Value| {
+            let tool = body["tools"].as_array().and_then(|ts| ts.iter().find(|t| t["function"]["name"] == "plan_propose").cloned());
+            let required = tool.as_ref().is_some_and(|t| t["function"]["parameters"]["required"].as_array().is_some_and(|r| r.iter().any(|x| x == "project")));
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let first = msgs.iter().find(|m| m["role"] == "user").map(text_of).unwrap_or_default();
+            log.lock().unwrap().push((tool.is_some(), required, first));
+            let results: Vec<String> = msgs.iter().filter(|m| m["role"] == "tool").map(text_of).collect();
+            let (project, milestone, old) = ids2.lock().unwrap().clone();
+            let proposal = json!({
+                "summary": "Equipaje toca ya; la idea vieja no avanzó en semanas.",
+                "milestones": [{"id": milestone, "title": "Equipaje", "horizon": "now"}],
+                "archive": [{"id": old, "why": "sin moverse"}]
+            });
+            match results.len() {
+                // Primero sin `project`: la herramienta lo pide.
+                0 => Reply::Tool("plan_propose".into(), proposal),
+                1 => {
+                    let mut p = proposal;
+                    p["project"] = json!(project);
+                    Reply::Tool("plan_propose".into(), p)
+                }
+                _ => Reply::Text("Viaje Oaxaca: Equipaje sube a Ahora y propongo archivar una idea vieja.".into()),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(100), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool(&tmp, agent, 2);
+        let oax = db.project_create("Viaje Oaxaca", "", None).unwrap();
+        let equipaje = db
+            .milestone_create(&crate::roadmap::NewMilestone { project_id: oax.id.clone(), title: "Equipaje".into(), horizon: Some("later".into()), ..Default::default() })
+            .unwrap();
+        let old = db.task_create(&NewTask { project_id: Some(oax.id.clone()), title: "Idea vieja".into(), ..Default::default() }).unwrap();
+        *ids.lock().unwrap() = (oax.id.clone(), equipaje.id.clone(), old.id.clone());
+        let r = db
+            .routine_save(
+                &RoutineInput {
+                    title: "Revisión semanal".into(),
+                    prompt: "Revisa la semana.".into(),
+                    schedule: "0 17 * * 5".into(),
+                    schedule_text: "cada viernes a las 17:00".into(),
+                    model: Some("falso-remoto/m1".into()),
+                    kind: Some("review".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let sched = Scheduler::start(db.clone(), pool.clone());
+        let run = sched.run_now(&r.id, Why::Manual).unwrap();
+        let done = wait_run(&db, &run.id, "cerrada", |r| r.state == RunState::Closed, 90).await;
+        let task = db.task_get(&done.task_id).unwrap().unwrap();
+        assert_eq!((task.kind.as_str(), task.source.as_str(), task.project_id.as_str()), ("review", "routine", GENERAL));
+        {
+            let s = seen.lock().unwrap();
+            assert!(s.iter().all(|(tool, required, _)| *tool && *required), "plan_propose con project obligatorio");
+            assert!(s[0].2.contains(&format!("## [{}] Viaje Oaxaca", oax.id)) && s[0].2.contains(&format!("[{}] Equipaje", equipaje.id)), "{}", s[0].2);
+            assert_eq!(s.len(), 3, "sin project, la herramienta lo pidió y el modelo repitió");
+        }
+        let props = db.proposals_list(Some(&oax.id), None, true).unwrap();
+        assert_eq!(props.len(), 1, "{props:?}");
+        assert_eq!((props[0].task_id.as_str(), props[0].body.archive.len()), (task.id.as_str(), 1));
+        let notices = db.routine_open_notices(&r.id).unwrap();
+        assert_eq!(notices.len(), 1);
+        let payload: Value = serde_json::from_str(notices[0].payload.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["proposals"], json!([{"id": props[0].id, "projectId": oax.id}]));
+        assert!(notices[0].body.starts_with("Viaje Oaxaca: Equipaje sube a Ahora"), "{}", notices[0].body);
+
+        // Aplicarla: Equipaje pasa a Ahora, la vieja se archiva y el aviso se va.
+        let (applied, report) = db.proposal_apply(&props[0].id, None).unwrap();
+        assert_eq!((report.milestones_updated, report.archived.len()), (1, 1));
+        pool.proposal_resolved(&applied);
+        assert!(db.routine_open_notices(&r.id).unwrap().is_empty(), "revisada");
+        assert_eq!(db.milestone_get(&equipaje.id).unwrap().unwrap().horizon, "now");
+        pool.shutdown();
+    });
+}

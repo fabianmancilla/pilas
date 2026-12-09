@@ -17,6 +17,7 @@ import {
   milestoneUpdate,
   openProjectFolder,
   planStart,
+  reviewDismiss,
   roadmapExport,
   type Confidence,
   type Horizon,
@@ -29,6 +30,7 @@ import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, 
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
+import { enableReview, fmtWhen, useReview } from "./Routines";
 
 /** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando. */
 export function useMilestones(projectId: string | null | undefined): Milestone[] | null {
@@ -149,6 +151,7 @@ export function RoadmapView({ project }: { project: Project }) {
   const [allLoose, setAllLoose] = useState(false);
   const [planning, setPlanning] = useState(false);
   const proposals = useProposals(project.id, undefined, true);
+  const [review, reloadReview] = useReview();
   const today = localDate();
 
   useEffect(() => {
@@ -244,6 +247,15 @@ export function RoadmapView({ project }: { project: Project }) {
             : "Arrastra hitos entre columnas y tareas a un hito · fecha solo si tú la pones"}
         </span>
         <div className="spacer" />
+        {review?.routine && (
+          <button
+            className="link review-chip"
+            onClick={() => navigate({ kind: "routines", id: review.routine!.id })}
+            title="Cada semana Pilas revisa tus proyectos y te propone qué subir a Ahora y qué archivar. Clic: la rutina"
+          >
+            ↻ Revisión semanal: {!review.routine.enabled ? "en pausa" : review.routine.next[0] ? fmtWhen(review.routine.next[0]) : "activa"}
+          </button>
+        )}
         {!showPlanStart && (
           <button className={empty ? "primary" : "ghost"} onClick={() => setPlanning(true)} title="Cuéntale a Pilas qué quieres lograr: propone hitos y tareas que aplicas con un clic">
             🗺 Planifica conmigo
@@ -267,6 +279,22 @@ export function RoadmapView({ project }: { project: Project }) {
         )}
       </div>
 
+      {/* F4.4: con una ruta ya hecha, la revisión semanal se sugiere aquí (una vez: «Ahora no» la quita). */}
+      {!empty && review && !review.routine && !review.dismissed && (
+        <div className="review-hint">
+          <span className="routine-icon">↻</span>
+          <span className="review-hint-text">
+            <b>¿Revisamos la ruta cada viernes?</b> A las 17:00 Pilas junta lo que pasó en la semana en tus proyectos y te propone qué subir a Ahora y qué
+            archivar; tú decides qué aplicar.
+          </span>
+          <button className="primary" onClick={() => void enableReview().catch(toastError)}>
+            Activar
+          </button>
+          <button className="ghost" onClick={() => void reviewDismiss().then(reloadReview).catch(toastError)} title="Siempre puedes activarla en Rutinas">
+            Ahora no
+          </button>
+        </div>
+      )}
       {showPlanStart && <PlanStart project={project} existing={planningTasks} onClose={planning ? () => setPlanning(false) : undefined} />}
       {proposals?.map((p) => (
         <ProposalCard key={p.id} p={p} source={taskTitle(p.taskId)} collapsed />

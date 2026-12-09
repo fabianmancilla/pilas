@@ -120,10 +120,22 @@ export function reportText(r: ApplyReport): string {
 }
 
 /**
- * Una propuesta. `source`: muestra de qué conversación viene (en la Ruta). `collapsed`: empieza con el
- * resumen y *Revisar y aplicar*.
+ * Una propuesta. `source`: muestra de qué conversación viene (en la Ruta). `project`: de qué proyecto
+ * es (la revisión semanal propone para varios). `collapsed`: empieza con el resumen y *Revisar y aplicar*.
  */
-export function ProposalCard({ p, source, collapsed = false, onOpenRoute }: { p: Proposal; source?: string; collapsed?: boolean; onOpenRoute?: () => void }) {
+export function ProposalCard({
+  p,
+  source,
+  project,
+  collapsed = false,
+  onOpenRoute,
+}: {
+  p: Proposal;
+  source?: string;
+  project?: string;
+  collapsed?: boolean;
+  onOpenRoute?: () => void;
+}) {
   const groups = linesOf(p);
   const all = groups.flatMap((g) => g.lines);
   const enabled = all.filter((l) => l.tone !== "missing" && l.tone !== "same").map((l) => l.key);
@@ -184,7 +196,19 @@ export function ProposalCard({ p, source, collapsed = false, onOpenRoute }: { p:
   return (
     <div className={`proposal is-${p.state}`}>
       <div className="proposal-head">
-        <span className="proposal-state">{stateLine}</span>
+        {project ? (
+          <>
+            <b className="proposal-project">{project}</b>
+            <span className="muted small">{isOpen ? fmtAgo(p.createdAt) : stateLine}</span>
+          </>
+        ) : (
+          <span className="proposal-state">{stateLine}</span>
+        )}
+        {project && onOpenRoute && (
+          <button className="link" onClick={onOpenRoute} title="Abrir la ruta de este proyecto">
+            ver la ruta →
+          </button>
+        )}
         {source && (
           <button className="link" onClick={() => navigate({ kind: "task", id: p.taskId })} title="Abrir la conversación que la propuso">
             de «{source}» →
@@ -249,11 +273,42 @@ export function ProposalCard({ p, source, collapsed = false, onOpenRoute }: { p:
   );
 }
 
-/** Tarea › panel: las propuestas de esta conversación (la última primero; las anteriores, plegadas). */
-export function TaskProposals({ taskId, planning }: { taskId: string; planning: boolean }) {
+/** Tarea › panel: las propuestas de esta conversación (la última primero; las anteriores, plegadas).
+ *  En la revisión semanal (`review`), una por proyecto: todas las que siguen abiertas a la vista. */
+export function TaskProposals({ taskId, planning, review = false }: { taskId: string; planning: boolean; review?: boolean }) {
   const list = useProposals(undefined, taskId);
+  const projects = useWork((s) => s.projects);
   const [showOld, setShowOld] = useState(false);
   if (list === null) return null;
+  if (review) {
+    const name = (id: string) => projects.find((x) => x.id === id)?.name ?? "otro proyecto";
+    const route = (id: string) => () => navigate({ kind: "project", id, tab: "route" });
+    const open = list.filter((p) => p.state === "open");
+    const done = list.filter((p) => p.state !== "open");
+    return (
+      <>
+        <div className="side-head">
+          <h3>Propuestas</h3>
+          <span className="muted">{open.length ? `${open.length} sin aplicar` : list.length ? "revisadas" : ""}</span>
+        </div>
+        {!list.length ? (
+          <p className="muted small">Lo que proponga para la ruta de cada proyecto aparece aquí.</p>
+        ) : (
+          <div className="proposals">
+            {open.map((p) => (
+              <ProposalCard key={p.id} p={p} project={name(p.projectId)} collapsed={open.length > 1} onOpenRoute={route(p.projectId)} />
+            ))}
+            {done.length > 0 && (
+              <button className="link" onClick={() => setShowOld((v) => !v)}>
+                {showOld ? "ocultar las revisadas" : `${done.length} ${done.length === 1 ? "revisada" : "revisadas"}`}
+              </button>
+            )}
+            {showOld && done.map((p) => <ProposalCard key={p.id} p={p} project={name(p.projectId)} collapsed onOpenRoute={route(p.projectId)} />)}
+          </div>
+        )}
+      </>
+    );
+  }
   if (!list.length && !planning) return null;
   const [latest, ...older] = list;
   return (
