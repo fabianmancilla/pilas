@@ -168,6 +168,22 @@ kbd {
 .side-head { display: flex; align-items: baseline; justify-content: space-between; }
 .side-head h3 { margin: 0; font-size: 14px; }
 .jobs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+/* Selección múltiple (F2.9) */
+.row-check { flex: none; margin: 0 -2px 0 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; opacity: 0; }
+.task-row:hover .row-check,
+.task-row:focus-within .row-check,
+.task-row.selecting .row-check { opacity: 1; }
+.task-row.selected { background: var(--accent-soft); border-color: #c9d4f2; }
+.task-row.selected:hover { background: var(--accent-soft); }
+.selection-bar {
+  position: sticky; bottom: 12px; z-index: 5;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 14px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: 12px; background: #fff;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12); font-size: 13px;
+}
+.selection-bar .bulk-move { font-size: 13px; padding: 4px 8px; }
+.selection-bar .link { margin-left: auto; font-size: 12px; }
 /* Gasto (F2.9) */
 button.link.spend { font-size: 12px; color: var(--muted); text-decoration: none; align-self: center; }
 button.link.spend:hover { text-decoration: underline; }
