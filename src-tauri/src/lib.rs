@@ -135,6 +135,12 @@ pub fn run() {
                     }
                     Err(e) => eprintln!("[pilas] importar sesiones: {e}"),
                 }
+                // Buscar dentro de las conversaciones (Ctrl+K): lo nuevo o cambiado desde la última vez.
+                match sessions::index_conversations(&db, None) {
+                    Ok(n) if n > 0 => eprintln!("[pilas] buscar: {n} conversaciones al índice"),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("[pilas] buscar: {e}"),
+                }
             });
             tray::create(app.handle())?;
             // La ventana nace oculta (tauri.conf.json): se muestra salvo al arrancar con Windows.
@@ -170,6 +176,7 @@ pub fn run() {
             work::project_update,
             work::project_archive,
             work::tasks_list,
+            work::conversations_search,
             work::task_get,
             work::task_create,
             work::task_update,

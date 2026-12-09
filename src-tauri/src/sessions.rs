@@ -182,6 +182,39 @@ pub struct ImportReport {
 }
 
 /// Importa `<sessions_root>/*/*.jsonl` que aún no tengan ejecución.
+/// Índice para buscar dentro de las conversaciones (Ctrl+K): los mensajes tuyos y de Pilas (solo su
+/// texto: sin herramientas ni razonamiento) de la rama activa de cada sesión con tarea. Un archivo se
+/// vuelve a leer solo si cambió su tamaño o su fecha; los subagentes no entran. `task_id`: solo esa
+/// tarea (al terminar un turno). Devuelve cuántos archivos indexó.
+pub fn index_conversations(db: &Db, task_id: Option<&str>) -> R<usize> {
+    let mut n = 0;
+    for (file, task, indexed) in db.conversation_files(task_id)? {
+        let path = Path::new(&file);
+        let Ok(meta) = std::fs::metadata(path) else { continue };
+        let version = (meta.len() as i64, ms_of(meta.modified()).unwrap_or(0));
+        if indexed == Some(version) {
+            continue;
+        }
+        let Ok(view) = read_session(path) else { continue };
+        if view.parent_session.is_some() || view.name.as_deref().is_some_and(is_subagent_name) {
+            continue;
+        }
+        let messages: Vec<(String, Option<i64>, String)> = view
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let role = m.get("role").and_then(Value::as_str).filter(|r| *r == "user" || *r == "assistant")?;
+                let text = text_of(m.get("content").unwrap_or(&Value::Null));
+                let text = text.trim();
+                (!text.is_empty()).then(|| (role.to_string(), m.get("timestamp").and_then(Value::as_i64), clip(text, 20_000)))
+            })
+            .collect();
+        db.messages_replace(&file, &task, version.0, version.1, &messages)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// Limpieza al abrir Pilas: las corridas de rutina de más de `days` días que no pasaste a tarea, con
 /// sus conversaciones, y las propuestas ya resueltas de esa edad (db.rs). Primero los archivos: una
 /// sesión que quedara sin su tarea volvería como conversación importada. Solo se borran archivos dentro
@@ -457,5 +490,49 @@ mod tests {
         let r2 = import_sessions(&db, &root).unwrap();
         assert_eq!((r2.imported, r2.already), (0, 3), "{r2:?}");
         assert!(r2.projects_created.is_empty());
+    }
+
+    /// Buscar dentro de las conversaciones: lo que dijeron tú y Pilas (no herramientas ni subagentes),
+    /// una vez por tarea, sin acentos; un archivo se vuelve a leer solo si cambió.
+    #[test]
+    fn buscar_en_conversaciones() {
+        let tmp = TempDir::new();
+        let root = tmp.0.join("sessions");
+        let cwd = tmp.0.to_string_lossy().into_owned();
+        let f = root.join("--x--").join("a.jsonl");
+        let tool = json!({"type": "message", "id": "t1", "parentId": "a1", "message": {"role": "toolResult", "content": [{"type": "text", "text": "Oaxaca en la salida de bash"}]}});
+        write_session(
+            &f,
+            &[
+                json!({"type": "session", "id": "a", "cwd": cwd}),
+                msg("u1", None, "user", "Busca vuelos baratos"),
+                msg("a1", Some("u1"), "assistant", "Encontré un vuelo a Oaxaca por $1,840 con Volaris."),
+                tool,
+                msg("u2", Some("t1"), "user", "¿Y el hotel en Oaxaca?"),
+            ],
+        );
+        write_session(
+            &root.join("--x--").join("sub.jsonl"),
+            &[json!({"type": "session", "id": "s", "cwd": cwd}), json!({"type": "session_info", "id": "i", "parentId": null, "name": "Explore#6a698e1d"}), msg("u", Some("i"), "user", "Oaxaca subagente")],
+        );
+        let db = Db::open_in_memory(Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
+        import_sessions(&db, &root).unwrap();
+        assert_eq!(index_conversations(&db, None).unwrap(), 1, "solo la conversación (el subagente no se importa)");
+        assert_eq!(index_conversations(&db, None).unwrap(), 0, "sin cambios no se vuelve a leer");
+        let hits = db.search_conversations("OAXACA", 6).unwrap();
+        assert_eq!(hits.len(), 1, "una vez por tarea: {hits:?}");
+        assert_eq!(hits[0].title, "Busca vuelos baratos");
+        assert!(hits[0].snippet.contains("Oaxaca"), "{hits:?}");
+        assert!(db.search_conversations("salida de bash", 6).unwrap().is_empty(), "las herramientas no cuentan");
+        assert_eq!(db.search_conversations("tren", 6).unwrap().len(), 0);
+        assert_eq!(db.search_conversations("volari", 6).unwrap().len(), 1, "por prefijo");
+        assert_eq!(db.search_conversations("volaris oaxaca", 6).unwrap().len(), 1, "palabras en cualquier orden");
+        // Sigue la conversación: el archivo cambió y se vuelve a leer.
+        let mut text = std::fs::read_to_string(&f).unwrap();
+        text.push_str(&format!("{}\n", msg("a2", Some("u2"), "assistant", "El hotel Casa Antigua está en el centro.")));
+        std::fs::write(&f, text).unwrap();
+        assert_eq!(index_conversations(&db, None).unwrap(), 1);
+        assert_eq!(db.search_conversations("casa antigua", 6).unwrap().len(), 1);
+        assert_eq!(db.search_conversations("vuelo", 6).unwrap().len(), 1, "lo de antes sigue");
     }
 }

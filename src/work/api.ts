@@ -418,6 +418,9 @@ export function subscribe(onEvent: (e: AppEvent) => void): Promise<void> {
 }
 
 export const quickStart = (input: QuickStart) => invoke<RunAndTask>("task_quick_start", { input });
+/** Una tarea cuyo chat dice lo buscado (Ctrl+K › En conversaciones): el pedazo y quién lo dijo. */
+export type ConversationHit = { taskId: string; title: string; projectId: string; role: "user" | "assistant"; at: number | null; snippet: string };
+export const searchConversations = (query: string, limit = 6) => invoke<ConversationHit[]>("conversations_search", { query, limit });
 export const runPrompt = (runId: string, message: string, mode: PromptMode = "prompt") =>
   invoke<Run>("run_prompt", { runId, message, mode });
 export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });

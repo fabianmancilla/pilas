@@ -238,6 +238,35 @@ const MIGRATIONS: &[&str] = &[
     END;
     INSERT INTO tasks_fts (tasks_fts) VALUES ('rebuild');
     "#,
+    // 8 — Buscar dentro de las conversaciones (mejora tras F4; sessions.rs `index_conversations`): lo
+    //     que dijeron tú y Pilas en la rama activa de cada sesión con tarea (no corridas de rutina ni
+    //     subagentes). Se rehace por archivo cuando cambia su tamaño o su fecha (`messages_indexed`).
+    r#"
+    CREATE TABLE messages (
+      id INTEGER PRIMARY KEY,
+      session_file TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      at INTEGER,
+      text TEXT NOT NULL
+    );
+    CREATE INDEX messages_by_file ON messages(session_file);
+    CREATE TABLE messages_indexed (
+      session_file TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      mtime INTEGER NOT NULL
+    );
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+      text, content = 'messages', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER messages_fts_ins AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER messages_fts_del AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;
+    "#,
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -518,6 +547,20 @@ fn run_row(r: &Row) -> rusqlite::Result<Run> {
         tokens_out_base: r.get(28)?,
         denied: r.get::<_, Option<String>>(29)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
     })
+}
+
+/// Una tarea cuyo chat dice lo buscado (Ctrl+K › En conversaciones).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHit {
+    pub task_id: String,
+    pub title: String,
+    pub project_id: String,
+    /// Quién lo dijo: `user` | `assistant`.
+    pub role: String,
+    pub at: Option<i64>,
+    /// El pedazo del mensaje donde aparece.
+    pub snippet: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1790,6 +1833,81 @@ impl Db {
         Ok(n)
     }
 
+    /// Sesiones con tarea (no corridas de rutina), una por archivo, con la versión que ya está en el
+    /// índice de conversaciones (tamaño, fecha). `task_id`: solo las de esa tarea.
+    pub fn conversation_files(&self, task_id: Option<&str>) -> R<Vec<(String, String, Option<(i64, i64)>)>> {
+        let conn = self.lock();
+        let mut st = conn
+            .prepare(
+                "SELECT r.session_file, MAX(r.task_id), mi.size, mi.mtime FROM runs r
+                 JOIN tasks t ON t.id = r.task_id
+                 LEFT JOIN messages_indexed mi ON mi.session_file = r.session_file
+                 WHERE r.session_file IS NOT NULL AND t.source <> 'routine' AND (?1 IS NULL OR r.task_id = ?1)
+                 GROUP BY r.session_file",
+            )
+            .map_err(err)?;
+        let rows = st
+            .query_map(params![task_id], |r| {
+                let size: Option<i64> = r.get(2)?;
+                let mtime: Option<i64> = r.get(3)?;
+                Ok((r.get(0)?, r.get(1)?, size.zip(mtime)))
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    /// Reemplaza en el índice los mensajes de un archivo de sesión: `(rol, cuándo, texto)`.
+    pub fn messages_replace(&self, session_file: &str, task_id: &str, size: i64, mtime: i64, messages: &[(String, Option<i64>, String)]) -> R<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute("DELETE FROM messages WHERE session_file = ?1", params![session_file]).map_err(err)?;
+        {
+            let mut ins = tx.prepare("INSERT INTO messages (session_file, task_id, role, at, text) VALUES (?1, ?2, ?3, ?4, ?5)").map_err(err)?;
+            for (role, at, text) in messages {
+                ins.execute(params![session_file, task_id, role, at, text]).map_err(err)?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO messages_indexed (session_file, task_id, size, mtime) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(session_file) DO UPDATE SET task_id = excluded.task_id, size = excluded.size, mtime = excluded.mtime",
+            params![session_file, task_id, size, mtime],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
+    /// Buscar dentro de las conversaciones (Ctrl+K): las tareas cuyo chat dice lo buscado (sin acentos
+    /// ni mayúsculas, por prefijos, en cualquier orden), la más relevante primero y una vez cada una,
+    /// con el pedazo del mensaje donde aparece. Sin corridas de rutina; las archivadas también.
+    pub fn search_conversations(&self, query: &str, limit: usize) -> R<Vec<ConversationHit>> {
+        let Some(q) = fts_query(query) else { return Ok(vec![]) };
+        let conn = self.lock();
+        let mut st = conn
+            .prepare(
+                "SELECT m.task_id, t.title, t.project_id, m.role, m.at, snippet(messages_fts, 0, '', '', '…', 14)
+                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN tasks t ON t.id = m.task_id
+                 WHERE messages_fts MATCH ?1 AND t.source <> 'routine'
+                 ORDER BY bm25(messages_fts) LIMIT 300",
+            )
+            .map_err(err)?;
+        let rows = st
+            .query_map(params![q], |r| {
+                Ok(ConversationHit { task_id: r.get(0)?, title: r.get(1)?, project_id: r.get(2)?, role: r.get(3)?, at: r.get(4)?, snippet: r.get(5)? })
+            })
+            .map_err(err)?;
+        let mut out: Vec<ConversationHit> = Vec::new();
+        for h in rows {
+            let h = h.map_err(err)?;
+            if !out.iter().any(|o| o.task_id == h.task_id) {
+                out.push(ConversationHit { snippet: h.snippet.split_whitespace().collect::<Vec<_>>().join(" "), ..h });
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Las propuestas ya resueltas (aplicadas, descartadas o reemplazadas) de hace más de `days` días.
     /// Las abiertas se quedan: esperan tu decisión.
     pub fn cleanup_old_proposals(&self, days: i64) -> R<usize> {
@@ -2154,7 +2272,7 @@ fn escape_like(s: &str) -> String {
 /// todas a la vez y en cualquier orden; la palabra completa cuenta doble («escrito» antes que
 /// «escritorio»). Sin operadores ni comillas del usuario (no hay consulta que falle). `None` si no
 /// queda ninguna palabra.
-fn fts_query(q: &str) -> Option<String> {
+pub(crate) fn fts_query(q: &str) -> Option<String> {
     let words: Vec<String> =
         q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(8).map(|w| format!("(\"{w}\" OR \"{w}\"*)")).collect();
     (!words.is_empty()).then(|| words.join(" AND "))
