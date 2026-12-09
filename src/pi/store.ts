@@ -45,7 +45,10 @@ export type Item =
     }
   | {
       kind: "tool";
+      /** Única en la conversación (clave de React). Casi siempre es `callId`. */
       id: string;
+      /** El id que da el proveedor; algunos lo repiten entre turnos. Las actualizaciones van a la más reciente. */
+      callId: string;
       name: string;
       args: Record<string, unknown>;
       status: "running" | "done" | "error";
@@ -155,8 +158,17 @@ function updateAt(items: Item[], index: number, patch: (it: Item) => Item): Item
 }
 
 function updateTool(items: Item[], toolCallId: string, patch: (it: Extract<Item, { kind: "tool" }>) => Item) {
-  const index = items.findIndex((it) => it.kind === "tool" && it.id === toolCallId);
+  let index = -1;
+  for (let i = items.length - 1; i >= 0 && index < 0; i--) {
+    const it = items[i];
+    if (it.kind === "tool" && it.callId === toolCallId) index = i;
+  }
   return updateAt(items, index, (it) => patch(it as Extract<Item, { kind: "tool" }>));
+}
+
+/** Clave única para una herramienta: su id, o uno derivado si ese ya se usó en la conversación. */
+function toolKey(taken: (id: string) => boolean, callId: string): string {
+  return callId && !taken(callId) ? callId : `${callId || "tool"}#${uid("t")}`;
 }
 
 function onPiEvent(state: State, e: PiEvent): State {
@@ -246,7 +258,8 @@ function onPiEvent(state: State, e: PiEvent): State {
           ...state.items,
           {
             kind: "tool",
-            id: e.toolCallId,
+            id: toolKey((id) => state.items.some((it) => it.id === id), e.toolCallId),
+            callId: e.toolCallId,
             name: e.toolName,
             args: e.args ?? {},
             status: "running",
@@ -396,6 +409,7 @@ function pruneImages(state: State): State {
 export function itemsFromMessages(messages: any[]): Item[] {
   const items: Item[] = [];
   const tools = new Map<string, number>();
+  const keys = new Set<string>();
   for (const m of messages ?? []) {
     if (m.role === "user") {
       const text = textOf(m.content);
@@ -408,8 +422,10 @@ export function itemsFromMessages(messages: any[]): Item[] {
         items.push({ kind: "assistant", id: uid("a"), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : undefined });
       }
       for (const b of blocks.filter((b) => b.type === "toolCall")) {
-        tools.set(b.id, items.length);
-        items.push({ kind: "tool", id: b.id, name: b.name, args: b.arguments ?? {}, status: "done", output: "", startedAt: m.timestamp ?? Date.now(), durationMs: 0 });
+        tools.set(b.id, items.length); // si el id se repite, el resultado va a la más reciente
+        const id = toolKey((k) => keys.has(k), b.id);
+        keys.add(id);
+        items.push({ kind: "tool", id, callId: b.id, name: b.name, args: b.arguments ?? {}, status: "done", output: "", startedAt: m.timestamp ?? Date.now(), durationMs: 0 });
       }
     } else if (m.role === "toolResult") {
       const i = tools.get(m.toolCallId);

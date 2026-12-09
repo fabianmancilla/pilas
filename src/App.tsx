@@ -14,7 +14,7 @@ import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
 import { goBack, goForward, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
-import { watchAway } from "./work/away";
+import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
 import "./App.css";
 
@@ -56,16 +56,21 @@ export default function App() {
   const error = useWork((s) => s.error);
   const ready = useWork((s) => s.ready);
   const quitAsk = useWork((s) => s.quitAsk);
+  const returned = useWork((s) => s.returned);
   const [palette, setPalette] = useState<Palette>(null);
   const [testInstance, setTestInstance] = useState(false);
 
   useEffect(() => {
     void startWork();
-    watchAway();
     void appInfo()
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
   }, []);
+
+  // Volviste después de un buen rato (lo decide Rust con los eventos de la ventana): el resumen.
+  useEffect(() => {
+    if (returned) void markBack(returned.since);
+  }, [returned]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -111,6 +111,8 @@ pub enum AppEvent {
     QuitRequested { active: usize },
     /// Clic en un aviso de Windows (o abrir Pilas después de uno): ir a Inicio y marcar ese aviso.
     AttentionRequested { item_id: Option<String> },
+    /// Volviste a Pilas después de un buen rato (presence.rs): «Mientras no estabas» desde `since`.
+    Returned { since: i64 },
     /// Pregunta, permiso o falla nuevos con la ventana al frente: los avisa la ventana, no Windows
     /// (inbox.rs).
     Notice { items: Vec<InboxItem> },

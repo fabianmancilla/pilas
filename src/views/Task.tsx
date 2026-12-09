@@ -96,7 +96,6 @@ export function TaskView({ id }: { id: string }) {
   const [discardApplied, setDiscardApplied] = useState<number | null>(null);
   /** Ejecución para la que ya se eligió la pestaña al abrir (en revisión con cambios → Resultados). */
   const autoTab = useRef<string | null>(null);
-  const streamRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const reloadRuns = useCallback(async () => {
@@ -184,12 +183,6 @@ export function TaskView({ id }: { id: string }) {
     setCurrentRun(isLast && last ? last.id : null);
     return () => setCurrentRun(null);
   }, [isLast, last?.id]);
-
-  // Autoscroll mientras llegan eventos (si ya estabas abajo).
-  useEffect(() => {
-    const el = streamRef.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
-  }, [view?.items]);
 
   const jobs = useMemo(
     () => (view?.items ?? []).filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool").reverse(),
@@ -507,7 +500,7 @@ export function TaskView({ id }: { id: string }) {
               </ErrorBoundary>
             </div>
           ) : (
-          <div className="stream" ref={streamRef}>
+          <ChatWindow items={view?.items ?? []} resetKey={shown?.id ?? task.id}>
             {!last && (
               <div className="empty">
                 <h2>Lista para ejecutar</h2>
@@ -519,8 +512,7 @@ export function TaskView({ id }: { id: string }) {
               </div>
             )}
             {last && view && view.items.length === 0 && <div className="empty muted">{queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : starting ? "Arrancando…" : "Sin mensajes todavía."}</div>}
-            {view && <ChatWindow items={view.items} resetKey={shown?.id ?? task.id} scrollRef={streamRef} />}
-          </div>
+          </ChatWindow>
           )}
 
           {!!view?.dialogs.length && isLast && (
