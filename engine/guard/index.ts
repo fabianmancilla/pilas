@@ -14,17 +14,36 @@
  *    OTRA tarea en el mismo repositorio se frenan (en cualquier modo).
  * 5. Prompt de los subagentes (../lib/subagent-prompt.ts): sin las líneas de herramientas del principal
  *    que no tienen.
+ * 6. Scripts: `bash x.sh`, `python x.py`, `powershell -File x.ps1`… se leen y su contenido pasa por las
+ *    mismas reglas que un comando (un script guardado en un skill ya no esconde lo que hace).
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
 import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
-import { classify, discardTargets } from "../lib/policy.ts";
+import { classify, discardTargets, scriptPaths } from "../lib/policy.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
 import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
+
+/** Los scripts que ejecuta un comando (policy.ts › scriptPaths), leídos para revisar su contenido: hasta
+ *  64 KB de cada uno. Lo que no existe o no se puede leer se ignora (el comando se juzga como antes). */
+function readScripts(command: string, tool: string, cwd: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  for (const p of scriptPaths(command, tool === "powershell" ? "powershell" : "bash")) {
+    try {
+      const abs = resolveLikePi(p, cwd);
+      const st = statSync(abs);
+      if (st.isFile() && st.size <= 1_000_000) out.push({ path: abs, text: readFileSync(abs, "utf8").slice(0, 64_000) });
+    } catch {
+      /* no existe o no se puede leer */
+    }
+  }
+  return out;
+}
 
 export default function (pi: ExtensionAPI) {
   const rt = guardRuntime();
@@ -128,7 +147,9 @@ export default function (pi: ExtensionAPI) {
 
     // --- permisos ---
     const hints = (pi as any).getAllTools?.().find((t: any) => t.name === event.toolName)?.annotations;
-    const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint });
+    const shellTool = event.toolName === "bash" || event.toolName === "powershell";
+    const scripts = shellTool && rt.mode !== "auto" ? readScripts(String(event.input?.command ?? ""), event.toolName, ctx.cwd) : undefined;
+    const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint, scripts });
     if (risk) {
       const fallback = ctx.hasUI
         ? async (): Promise<Decision> => ((await ctx.ui.confirm("Permiso", `${risk.reason}\n${risk.detail}`, { timeout: 300_000 })) ? "once" : "deny")
