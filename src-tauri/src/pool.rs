@@ -131,6 +131,9 @@ pub enum AppEvent {
     RoutinesChanged { paused: bool },
     /// El atajo global (system.rs): la ventana ya está al frente; abre la captura rápida.
     QuickCapture,
+    /// Una conversación propuso una ruta (F4.3) o la revisión semanal (F4.4): la Ruta del proyecto y
+    /// la tarea la muestran.
+    ProposalChanged { project_id: String, task_id: String },
 }
 
 pub type Sink = Arc<dyn Fn(AppEvent) + Send + Sync>;
@@ -176,6 +179,8 @@ struct Inner {
     /// Cómo terminó el último proceso de cada ejecución (código y últimas líneas de stderr): el
     /// proceso ya no está cuando `launch` arma el error.
     last_exit: HashMap<String, (Option<i32>, VecDeque<String>)>,
+    /// «Planifica conmigo» (F4.3): la ruta que ya vio cada conversación de planeación (hash), por tarea.
+    plan_seen: HashMap<String, u64>,
 }
 
 pub struct Pool {
@@ -251,6 +256,26 @@ impl Pool {
         Ok(self.db.run_get(&run.id)?.unwrap_or(run))
     }
 
+    /// La conversación de planeación ya vio esta ruta (su primer mensaje la lleva).
+    pub fn plan_seen(&self, task_id: &str, digest: &str) {
+        self.lock().plan_seen.insert(task_id.to_string(), text_hash(digest));
+    }
+
+    /// En una conversación de planeación, si la ruta cambió desde lo último que vio (aplicaste su
+    /// propuesta, moviste un hito…), el mensaje lleva la de ahora con sus ids; si no, va tal cual.
+    fn with_route_update(&self, run: &Run, message: &str) -> String {
+        let Ok(Some(task)) = self.db.task_get(&run.task_id) else { return message.to_string() };
+        if task.kind != "planning" {
+            return message.to_string();
+        }
+        let Ok(digest) = crate::roadmap::route_digest(&self.db, &task.project_id) else { return message.to_string() };
+        let hash = text_hash(&digest);
+        if self.lock().plan_seen.insert(task.id.clone(), hash) == Some(hash) {
+            return message.to_string();
+        }
+        format!("(Pilas: la ruta cambió desde lo último que viste; así está ahora)\n{digest}\n\n{message}")
+    }
+
     /// Escribirle a una ejecución: corrige o encola si está trabajando; si terminó, la continúa.
     pub async fn prompt(&self, run_id: &str, message: &str, mode: PromptMode) -> R<Run> {
         let message = message.trim();
@@ -258,6 +283,8 @@ impl Pool {
             return Err("el mensaje está vacío".into());
         }
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        let routed = self.with_route_update(&run, message);
+        let message = routed.as_str();
         match run.state {
             RunState::Working | RunState::Waiting | RunState::NeedsYou => {
                 let proc = self.proc_of(run_id).ok_or("el proceso de esta ejecución no está vivo")?;
@@ -984,6 +1011,10 @@ impl Pool {
             env.push(("PILAS_ALLOWED".to_string(), serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into())));
             env.push(("PILAS_DESKTOP".to_string(), "0".to_string()));
         }
+        // `plan_propose` solo en las conversaciones de planeación (F4.3): en las demás no cuesta nada.
+        if task.kind == "planning" {
+            env.push(("PILAS_PROPOSE".to_string(), "1".to_string()));
+        }
         // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
         env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
         if self.retro.enabled() {
@@ -1125,6 +1156,11 @@ impl Pool {
                     self.emit(AppEvent::RunChanged { run });
                 }
             }
+            Effect::Proposal { call_id, body } => match self.db.proposal_add(run_id, &call_id, &body) {
+                Ok(Some(p)) => self.emit(AppEvent::ProposalChanged { project_id: p.project_id, task_id: p.task_id }),
+                Ok(None) => eprintln!("[ruta] {run_id} propuso algo vacío o de un proyecto que no sirve"),
+                Err(e) => eprintln!("[ruta] no pude guardar la propuesta de {run_id}: {e}"),
+            },
         }
     }
 
@@ -1758,4 +1794,12 @@ fn write_routine_file(run: &Run, routine: &crate::db::Routine, text: &str) -> Re
     );
     std::fs::write(&path, body).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Hash de un texto para comparar sin guardarlo (la ruta que vio una conversación).
+fn text_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }

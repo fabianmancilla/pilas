@@ -262,9 +262,14 @@ export async function moveTaskNoted(id: string, to: TaskStatus, position?: numbe
   return task;
 }
 
-/** Cambiaron los hitos de algún proyecto: la Ruta y el avance del encabezado recargan. */
+/** Cambiaron los hitos o las propuestas de algún proyecto: la Ruta y el avance del encabezado recargan. */
 export function bumpRoadmap() {
   set((s) => ({ roadmapRev: s.roadmapRev + 1 }));
+}
+
+/** Cambiaron varias tareas a la vez (p. ej. al aplicar una propuesta): las listas se vuelven a pedir. */
+export function bumpTasks() {
+  set((s) => ({ tasksVersion: s.tasksVersion + 1 }));
 }
 
 /** Algo cambió en las rutinas (guardar, borrar, una corrida que empieza o termina): la vista recarga. */
@@ -316,6 +321,9 @@ function onEvent(ev: AppEvent) {
       return;
     case "quickCapture":
       set({ capture: state.capture + 1 });
+      return;
+    case "proposalChanged":
+      bumpRoadmap();
       return;
     case "attentionRequested":
       navigate({ kind: "home" });

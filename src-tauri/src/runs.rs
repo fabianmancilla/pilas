@@ -56,6 +56,9 @@ pub enum Effect {
     /// Dólares que no salen en las cuentas de Pi (F2.9): una corrida de Claude Code o lo que
     /// gastaron los subagentes desde la última foto.
     ExtraCost(f64),
+    /// Propuso una ruta con `plan_propose` (F4.3): lo que devolvió la herramienta (ya normalizado por
+    /// ella; roadmap.rs lo vuelve a acotar) y el id del llamado.
+    Proposal { call_id: String, body: Value },
 }
 
 /// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
@@ -161,6 +164,12 @@ impl Tracker {
                 self.set_activity(Some(a), &mut out);
             }
             "tool_execution_end" => {
+                let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                if str_of("toolName") == crate::roadmap::PROPOSE_TOOL && !failed {
+                    if let Some(body) = v.pointer("/result/details/proposal").filter(|b| b.is_object()) {
+                        out.push(Effect::Proposal { call_id: str_of("toolCallId").to_string(), body: body.clone() });
+                    }
+                }
                 // Claude Code (y cualquier trabajador con costo propio) lo dice en `details.costUsd`.
                 if let Some(usd) = v.pointer("/result/details/costUsd").and_then(Value::as_f64).filter(|c| *c > 0.0) {
                     out.push(Effect::ExtraCost(usd));
@@ -241,6 +250,7 @@ pub fn describe_tool(name: &str, args: &Value) -> String {
         "skill_manage" => format!("editando el skill {}", arg("name")),
         "tool_search" => "buscando herramientas".into(),
         "task_plan" => "actualizando el plan".into(),
+        "plan_propose" => "proponiendo la ruta".into(),
         n if n.starts_with("mcp__escritorio__") => "usando el escritorio".into(),
         n if n.starts_with("mcp__") => format!("usando {}", n.split("__").nth(1).unwrap_or("una herramienta externa")),
         n if n.to_lowercase().contains("agent") => {
@@ -293,6 +303,25 @@ mod tests {
         );
         let extra: Vec<f64> = fx.iter().filter_map(|e| if let Effect::ExtraCost(c) = e { Some((c * 1000.0).round() / 1000.0) } else { None }).collect();
         assert_eq!(extra, vec![0.25, 0.01, 0.025, 0.02], "Claude Code una vez; subagentes solo lo que subió el total, y tras volver a 0 cuenta desde ahí");
+    }
+
+    #[test]
+    fn propuesta_de_ruta() {
+        let mut t = Tracker::default();
+        let body = json!({"summary": "Dos hitos", "milestones": [{"title": "Guardián", "horizon": "now", "tasks": []}]});
+        let fx = feed(
+            &mut t,
+            &[
+                json!({"type": "tool_execution_end", "toolCallId": "c1", "toolName": "plan_propose", "isError": false, "result": {"details": {"proposal": body}}}),
+                // Falló (p. ej. argumentos inválidos) o no trae propuesta: nada.
+                json!({"type": "tool_execution_end", "toolCallId": "c2", "toolName": "plan_propose", "isError": true, "result": {"details": {"proposal": body}}}),
+                json!({"type": "tool_execution_end", "toolCallId": "c3", "toolName": "plan_propose", "result": {"details": {}}}),
+            ],
+        );
+        let props: Vec<(String, Value)> =
+            fx.into_iter().filter_map(|e| if let Effect::Proposal { call_id, body } = e { Some((call_id, body)) } else { None }).collect();
+        assert_eq!(props, vec![("c1".to_string(), body)]);
+        assert_eq!(describe_tool("plan_propose", &json!({})), "proponiendo la ruta");
     }
 
     #[test]

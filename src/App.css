@@ -886,3 +886,41 @@ button.link.now-progress { display: inline-flex; align-items: center; gap: 6px; 
 .milestone-move:hover { border-color: var(--border); background: #fff; }
 .chip.ms { background: #eef2fb; color: var(--accent); }
 @media (max-width: 900px) { .roadmap-cols { grid-template-columns: 1fr; } }
+
+/* ─────────── Planifica conmigo y propuestas (F4.3) ─────────── */
+.plan-start { background: #fff; border: 1px solid #c9d4f2; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.plan-start-head { display: flex; flex-direction: column; gap: 2px; }
+.plan-start textarea { width: 100%; resize: vertical; min-height: 64px; }
+.plan-start-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-existing { color: var(--muted); }
+.plan-existing .link { font-size: 12.5px; margin-left: 4px; }
+.proposal { background: #fff; border: 1px solid #c9d4f2; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.proposal.is-applied { border-color: #bfe5cf; }
+.proposal.is-replaced, .proposal.is-dismissed { border-color: var(--border); background: rgba(255, 255, 255, 0.6); }
+.proposal.is-replaced .proposal-summary, .proposal.is-dismissed .proposal-summary { color: var(--muted); }
+.proposal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proposal-head .spacer { flex: 1; }
+.proposal-head .link { font-size: 12px; }
+.proposal-state { font-weight: 600; font-size: 12.5px; color: var(--accent); }
+.proposal.is-applied .proposal-state { color: var(--ok); }
+.proposal.is-replaced .proposal-state, .proposal.is-dismissed .proposal-state { color: var(--muted); }
+.proposal-summary { margin: 0; font-size: 13px; }
+.proposal-body { display: flex; flex-direction: column; gap: 8px; }
+.proposal-group { display: flex; flex-direction: column; gap: 2px; }
+.proposal-group-title { font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+.proposal-line { display: flex; align-items: baseline; gap: 8px; font-size: 13px; padding: 2px 0; cursor: pointer; }
+.proposal-line.indent { padding-left: 22px; }
+.proposal-line input { margin: 0; flex: none; position: relative; top: 2px; }
+.proposal-nocheck { width: 13px; flex: none; text-align: center; color: var(--muted); }
+.proposal-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; flex: 1; }
+.proposal-label { min-width: 0; overflow-wrap: anywhere; }
+.proposal-line:not(.indent) .proposal-label { font-weight: 600; }
+.proposal-note { font-size: 11.5px; color: var(--muted); }
+.proposal-line.tone-new .proposal-note { color: var(--ok); }
+.proposal-line.tone-change .proposal-note { color: var(--accent); }
+.proposal-line.tone-archive .proposal-note { color: #8a5a00; }
+.proposal-line.tone-missing { opacity: 0.6; cursor: default; }
+.proposal-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proposals { display: flex; flex-direction: column; gap: 8px; }
+.side .proposal { padding: 8px 10px; }
+.side .proposal-line { font-size: 12.5px; }

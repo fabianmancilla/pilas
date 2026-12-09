@@ -16,6 +16,7 @@ import {
   milestonesList,
   milestoneUpdate,
   openProjectFolder,
+  planStart,
   roadmapExport,
   type Confidence,
   type Horizon,
@@ -24,8 +25,10 @@ import {
   type Run,
   type Task,
 } from "../work/api";
-import { bumpRoadmap, createTaskNoted, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
+import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
+import { adoptStarted } from "../pi/runViews";
+import { ProposalCard, useProposals } from "./Proposal";
 
 /** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando. */
 export function useMilestones(projectId: string | null | undefined): Milestone[] | null {
@@ -144,6 +147,8 @@ export function RoadmapView({ project }: { project: Project }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [showClosed, setShowClosed] = useState(false);
   const [allLoose, setAllLoose] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const proposals = useProposals(project.id, undefined, true);
   const today = localDate();
 
   useEffect(() => {
@@ -226,6 +231,9 @@ export function RoadmapView({ project }: { project: Project }) {
 
   if (ms === null || tasks === null) return <p className="empty-note">Cargando…</p>;
   const empty = ms.length === 0;
+  const planningTasks = tasks.filter((t) => t.kind === "planning");
+  const taskTitle = (id: string) => tasks.find((t) => t.id === id)?.title ?? "la revisión semanal";
+  const showPlanStart = planning || (empty && !proposals?.length);
 
   return (
     <div className="roadmap">
@@ -236,6 +244,11 @@ export function RoadmapView({ project }: { project: Project }) {
             : "Arrastra hitos entre columnas y tareas a un hito · fecha solo si tú la pones"}
         </span>
         <div className="spacer" />
+        {!showPlanStart && (
+          <button className={empty ? "primary" : "ghost"} onClick={() => setPlanning(true)} title="Cuéntale a Pilas qué quieres lograr: propone hitos y tareas que aplicas con un clic">
+            🗺 Planifica conmigo
+          </button>
+        )}
         {!empty && (
           <select
             className="export-menu"
@@ -253,6 +266,11 @@ export function RoadmapView({ project }: { project: Project }) {
           </select>
         )}
       </div>
+
+      {showPlanStart && <PlanStart project={project} existing={planningTasks} onClose={planning ? () => setPlanning(false) : undefined} />}
+      {proposals?.map((p) => (
+        <ProposalCard key={p.id} p={p} source={taskTitle(p.taskId)} collapsed />
+      ))}
 
       <div className="roadmap-cols">
         {HORIZONS.map(([h, label, hint]) => {
@@ -388,6 +406,66 @@ export function RoadmapView({ project }: { project: Project }) {
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** «Planifica conmigo» (F4.3): lo que quieres lograr → una conversación de planeación que propone hitos y tareas. */
+function PlanStart({ project, existing, onClose }: { project: Project; existing: Task[]; onClose?: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function start() {
+    setBusy(true);
+    try {
+      const r = await planStart(project.id, text);
+      adoptStarted(r.run);
+      noteRun(r.run, r.task);
+      navigate({ kind: "task", id: r.task.id });
+    } catch (e) {
+      toastError(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="plan-start">
+      <div className="plan-start-head">
+        <b>🗺 Planifica conmigo</b>
+        <span className="muted small">Cuéntale a Pilas qué quieres lograr: te hace preguntas y propone hitos y tareas. Nada cambia hasta que apliques la propuesta.</span>
+      </div>
+      {existing.length > 0 && (
+        <div className="plan-existing small">
+          Ya tienes {existing.length === 1 ? "una conversación" : `${existing.length} conversaciones`} de planeación:
+          {existing.map((t) => (
+            <button key={t.id} className="link" onClick={() => navigate({ kind: "task", id: t.id })}>
+              «{t.title}» →
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        rows={3}
+        autoFocus={!!onClose}
+        value={text}
+        placeholder="Ideas sueltas: qué quieres lograr, para cuándo, qué ya sabes… (Ctrl+Enter empieza)"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && e.ctrlKey) {
+            e.preventDefault();
+            void start();
+          }
+        }}
+      />
+      <div className="plan-start-actions">
+        <button className="primary" disabled={busy} onClick={() => void start()}>
+          {busy ? "Empezando…" : "Empezar a planear"}
+        </button>
+        {onClose && (
+          <button className="ghost" onClick={onClose}>
+            Cancelar
+          </button>
+        )}
+        <span className="muted small">Con el modelo del proyecto. Puedes empezar sin escribir nada: Pilas pregunta.</span>
+      </div>
     </div>
   );
 }
