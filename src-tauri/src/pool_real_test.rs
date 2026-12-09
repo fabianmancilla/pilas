@@ -1459,3 +1459,93 @@ fn rutina_perdida_corre_una_vez() {
         pool.shutdown();
     });
 }
+
+
+/// «Tú primero» (F3 con admission.rs y broker.rs): una rutina nunca le gana el lugar a una tarea
+/// tuya. 1) Cola: con el único lugar ocupado, llega una corrida de rutina y DESPUÉS una tarea tuya:
+/// entra la tuya primero. 2) Turnos: con 3 lugares pero una sola llamada al modelo a la vez, la rutina
+/// se pone en fila antes que tu tarea y aun así el turno es para la tuya.
+/// `cargo test --lib -- --ignored tus_tareas_antes_que_las_rutinas --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn tus_tareas_antes_que_las_rutinas() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-prioridad-{}", new_id("d"))));
+        // En qué orden le llega cada conversación al modelo (por su marca). A1 y A2 tardan en contestar:
+        // ocupan el lugar (A1) o el turno del modelo (A2) mientras las demás se forman.
+        let order: Arc<StdMutex<Vec<String>>> = Arc::default();
+        let seen = order.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let all: String = body["messages"].as_array().map(|m| m.iter().map(text_of).collect()).unwrap_or_default();
+            let mark = ["A1", "B1", "R1", "A2", "B2", "R2"].into_iter().find(|m| all.contains(&format!("[marca {m}]"))).unwrap_or("?");
+            seen.lock().unwrap().push(mark.to_string());
+            match mark {
+                "A1" => std::thread::sleep(Duration::from_secs(3)),
+                "A2" => std::thread::sleep(Duration::from_secs(10)),
+                _ => {}
+            }
+            Reply::Text("ok".into())
+        });
+        let fake = fake_server_with(Duration::from_millis(300), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool(&tmp, agent, 1);
+        let model = Some("falso-remoto/m1".to_string());
+        let start = |mark: &str| {
+            let task = db.task_create(&NewTask { title: format!("Tarea {mark}"), ..Default::default() }).unwrap();
+            pool.start(NewRun { task_id: task.id, model: model.clone(), ..Default::default() }, &format!("[marca {mark}] Responde solo: ok"), false).unwrap()
+        };
+        let routine = |mark: &str| {
+            let input = RoutineInput {
+                title: format!("Rutina {mark}"),
+                prompt: format!("[marca {mark}] Responde solo: ok"),
+                schedule: "0 8 * * 1".into(),
+                model: model.clone(),
+                ..Default::default()
+            };
+            db.routine_save(&input, None).unwrap()
+        };
+        let (r1, r2) = (routine("R1"), routine("R2"));
+        let sched = Scheduler::start(db.clone(), pool.clone());
+
+        // 1) Cola: A1 ocupa el único lugar; llega la rutina R1 y después tu tarea B1.
+        let a1 = start("A1");
+        wait_run(&db, &a1.id, "A1 con el lugar", |r| matches!(r.state, RunState::Starting | RunState::Working), 30).await;
+        let r1_run = sched.run_now(&r1.id, Why::Manual).unwrap();
+        let b1 = start("B1");
+        assert_eq!((r1_run.state, b1.state), (RunState::Queued, RunState::Queued), "{r1_run:?}\n{b1:?}");
+        assert!(r1_run.created_at <= b1.created_at, "la rutina llegó primero");
+        let b1 = wait_run(&db, &b1.id, "B1 en revisión", |r| r.state == RunState::Review, 90).await;
+        let r1_done = wait_run(&db, &r1_run.id, "R1 cerrada", |r| r.state == RunState::Closed, 90).await;
+        assert!(b1.started_at.unwrap() < r1_done.started_at.unwrap(), "la rutina entró antes que tu tarea");
+        assert!(r1_done.started_at.unwrap() >= b1.ended_at.unwrap(), "con un lugar, la rutina esperó a que terminara B1");
+        lap(&format!("cola: {:?} (la rutina llegó antes que B1)", order.lock().unwrap()));
+
+        // 2) Turnos: 3 lugares, una llamada al modelo a la vez. A2 tiene el turno (tarda 10 s); se forma
+        //    la rutina R2 y después tu tarea B2.
+        wait_run(&db, &a1.id, "sin turnos tomados", |_| pool.turns_idle(), 10).await;
+        pool.set_max_active(3);
+        pool.set_limits(Limits::from_json(r#"{"falso-remoto/m1": 1}"#));
+        let a2 = start("A2");
+        let t = Instant::now();
+        while !order.lock().unwrap().iter().any(|m| m == "A2") {
+            assert!(t.elapsed() < Duration::from_secs(60), "A2 no llegó al modelo");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let r2_run = sched.run_now(&r2.id, Why::Manual).unwrap();
+        wait_run(&db, &r2_run.id, "R2 esperando turno", |r| r.state == RunState::Waiting, 30).await;
+        let b2 = start("B2");
+        wait_run(&db, &b2.id, "B2 esperando turno", |r| r.state == RunState::Waiting, 30).await;
+        assert!(!order.lock().unwrap().iter().any(|m| m == "B2" || m == "R2"), "nadie más llamó al modelo mientras A2 tenía el turno");
+        wait_run(&db, &a2.id, "A2 en revisión", |r| r.state == RunState::Review, 60).await;
+        wait_run(&db, &b2.id, "B2 en revisión", |r| r.state == RunState::Review, 60).await;
+        wait_run(&db, &r2_run.id, "R2 cerrada", |r| r.state == RunState::Closed, 60).await;
+        let calls = order.lock().unwrap().clone();
+        let pos = |m: &str| calls.iter().position(|x| x == m).unwrap_or_else(|| panic!("{m} no llamó al modelo: {calls:?}"));
+        assert!(pos("B2") < pos("R2"), "el turno fue para la rutina antes que para tu tarea: {calls:?}");
+        assert_eq!(pool.turn_peak("model:falso-remoto/m1"), 1, "cupo 1: nunca dos llamadas a la vez");
+        lap(&format!("turnos: {calls:?} (la rutina se formó antes que B2)"));
+        pool.shutdown();
+    });
+}
