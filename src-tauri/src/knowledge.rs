@@ -293,7 +293,7 @@ pub fn retro_of_session(conn: &Connection, file: &str) -> Option<RetroView> {
     .ok()
 }
 
-fn session_map(db: &Db, project_id: Option<&str>) -> Result<HashMap<String, (String, String)>, String> {
+pub(crate) fn session_map(db: &Db, project_id: Option<&str>) -> Result<HashMap<String, (String, String)>, String> {
     Ok(db.session_tasks(project_id)?.into_iter().map(|(file, id, title)| (norm(&file), (id, title))).collect())
 }
 

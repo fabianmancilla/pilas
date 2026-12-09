@@ -587,7 +587,7 @@ export function TaskView({ id }: { id: string }) {
 
         <aside className="side">
           <ErrorBoundary name="Propuesta">
-            <TaskProposals taskId={task.id} planning={task.kind === "planning"} />
+            <TaskProposals taskId={task.id} planning={task.kind === "planning"} review={task.kind === "review"} />
           </ErrorBoundary>
           <ErrorBoundary name="Plan">
             <PlanBlock run={shown ?? null} />

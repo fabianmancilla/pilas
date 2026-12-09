@@ -18,12 +18,15 @@ import {
   ownCost,
   permissionLabel,
   promoteRoutineRun,
+  reviewEnable,
+  reviewGet,
   routinePreview,
   routineRuns,
   runRoutineNow,
   saveRoutine,
   setRoutineEnabled,
   setRoutinesPaused,
+  type ReviewState,
   type Run,
   type RoutineSave,
   type RoutineView,
@@ -48,6 +51,65 @@ export function fmtWhen(ms: number): string {
   if (diff === 1) return `mañana ${hm}`;
   if (diff === -1) return `ayer ${hm}`;
   return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+}
+
+// ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
+
+/** La rutina de la revisión semanal (si existe) y si dijiste «Ahora no»; se recarga con las rutinas. */
+export function useReview(): [ReviewState | null, () => void] {
+  const rev = useWork((s) => s.routines.rev);
+  const [state, setState] = useState<ReviewState | null>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void reviewGet()
+      .then((s) => alive && setState(s))
+      .catch(() => alive && setState(null));
+    return () => {
+      alive = false;
+    };
+  }, [rev, n]);
+  return [state, () => setN((x) => x + 1)];
+}
+
+/** «Activar»: la crea (viernes 17:00, solo mirar) o la reanuda, y dice cuándo llega la primera. */
+export async function enableReview(): Promise<RoutineView> {
+  const r = await reviewEnable();
+  bumpRoutines();
+  toast(r.next[0] ? `Revisión semanal activa: la primera llega a Inicio el ${fmtWhen(r.next[0])}.` : "Revisión semanal activa.", "info", {
+    label: "Ver la rutina",
+    run: () => navigate({ kind: "routines", id: r.id }),
+  });
+  return r;
+}
+
+/** En la lista global, mientras no exista: la sugerencia, que se activa con un clic. */
+function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="routine-suggest">
+      <span className="routine-icon">↻</span>
+      <span className="row-main">
+        <span className="row-title">
+          Revisión semanal <span className="pill">sugerida</span>
+        </span>
+        <span className="row-sub">vie 17:00 · todos los proyectos: qué subir a Ahora y qué archivar</span>
+      </span>
+      <button
+        className="primary"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void enableReview()
+            .then(onEnabled)
+            .catch(toastError)
+            .finally(() => setBusy(false));
+        }}
+      >
+        Activar
+      </button>
+    </div>
+  );
 }
 
 /** Cómo terminó una corrida (lista e historial). */
@@ -333,6 +395,7 @@ export function RoutinesPane({
         {list.map((r) => (
           <RoutineRow key={r.id} r={r} on={!creating && current?.id === r.id} project={projectId ? undefined : projectOf[r.projectId]?.name} onClick={() => onSelect(r.id)} />
         ))}
+        {!projectId && !list.some((r) => r.kind === "review") && <ReviewSuggestion onEnabled={(r) => onSelect(r.id)} />}
         {list.length === 0 && (
           <p className="empty-note">
             Una rutina hace algo sola a su hora: «cada lunes a las 9 revisa las dependencias con vulnerabilidades», «de lunes a viernes a las 8:30 resume lo
@@ -371,7 +434,7 @@ function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; 
         <span className="row-title">{r.title}</span>
         <span className="row-sub">
           {r.scheduleText || r.schedule}
-          {project && project !== "General" ? ` · ${project}` : ""}
+          {r.kind === "review" ? " · todos los proyectos" : project && project !== "General" ? ` · ${project}` : ""}
         </span>
         <span className={`row-sub ${r.last ? `o-${outcomeOf(r.last).cls}` : ""}`}>{status.join(" · ")}</span>
       </span>
@@ -511,6 +574,12 @@ function RoutineEditor({
           autoFocus={!routine}
         />
       </label>
+      {routine?.kind === "review" && (
+        <p className="hint">
+          Pilas le agrega lo que pasó en la semana en cada proyecto con ruta o con movimiento (tareas cerradas, resúmenes de las conversaciones, lo que no se
+          mueve) y su ruta. Lo que proponga llega a la Ruta de cada uno y a Inicio, y tú decides qué aplicar.
+        </p>
+      )}
 
       <label className="field">
         <span>¿Cuándo?</span>
@@ -543,16 +612,23 @@ function RoutineEditor({
           <span>Nombre</span>
           <input value={form.title} placeholder={defaultTitle(form.prompt) || "Sale de lo que hace"} onChange={(e) => set("title", e.target.value)} />
         </label>
-        <label className="field">
-          <span>Proyecto</span>
-          <select value={form.projectId} onChange={(e) => set("projectId", e.target.value)}>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id === GENERAL ? "General (sin proyecto)" : p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {routine?.kind === "review" ? (
+          <div className="field">
+            <span>Proyectos</span>
+            <span className="field-static">Todos los que tienen ruta o movimiento</span>
+          </div>
+        ) : (
+          <label className="field">
+            <span>Proyecto</span>
+            <select value={form.projectId} onChange={(e) => set("projectId", e.target.value)}>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id === GENERAL ? "General (sin proyecto)" : p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>Sin supervisión puede</span>
           <select value={form.permission} onChange={(e) => set("permission", e.target.value as Form["permission"])}>

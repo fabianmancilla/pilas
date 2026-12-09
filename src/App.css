@@ -924,3 +924,33 @@ button.link.now-progress { display: inline-flex; align-items: center; gap: 6px; 
 .proposals { display: flex; flex-direction: column; gap: 8px; }
 .side .proposal { padding: 8px 10px; }
 .side .proposal-line { font-size: 12.5px; }
+
+/* ─────────── Revisión semanal (F4.4) ─────────── */
+.review-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px dashed #c9d4f2;
+  background: var(--accent-soft);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.review-hint-text { flex: 1; min-width: 0; }
+.review-hint button { white-space: nowrap; }
+button.link.review-chip { font-size: 12.5px; text-decoration: none; white-space: nowrap; }
+button.link.review-chip:hover { text-decoration: underline; }
+.routine-suggest {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  border: 1px dashed #c9d4f2;
+  border-radius: 10px;
+}
+.routine-suggest .row-main { flex: 1; min-width: 0; }
+.routine-suggest .pill { font-size: 10.5px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
+.field > span.field-static { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); padding: 5px 0; }
+.proposal-project { font-size: 13px; }
