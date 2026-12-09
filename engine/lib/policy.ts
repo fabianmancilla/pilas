@@ -12,7 +12,7 @@
  *            leen (`readOnlyCommand`) y la propia memoria; todo lo demás necesita permiso.
  */
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 
 export type Mode = "seguro" | "estricto" | "auto" | "mirar";
 export const MODES: Mode[] = ["seguro", "estricto", "auto", "mirar"];
@@ -505,6 +505,72 @@ const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 /** Herramientas MCP que solo observan (por nombre), por si el servidor no declara `readOnlyHint`. */
 const MCP_READ_ONLY = /^(get_|list_|zoom$|verify_state$|page$|check_permissions$|health_report$)/;
 
+/** Archivos que un intérprete ejecuta: su contenido se revisa con las mismas reglas que un comando. */
+const SCRIPT_EXT = /\.(sh|bash|zsh|ps1|psm1|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|cmd|bat)$/i;
+/** Programas que ejecutan el archivo que se les pasa → sus opciones de código en línea (ese código ya
+ *  está en el comando: no hay archivo que leer). */
+const RUNNERS: Record<string, RegExp> = {
+  bash: /^-c$/, sh: /^-c$/, zsh: /^-c$/, dash: /^-c$/, source: /^$/, ".": /^$/,
+  node: /^(-e|--eval|-p|--print)$/, bun: /^(-e|--eval)$/, tsx: /^(-e|--eval)$/,
+  python: /^(-c|-m)$/, python3: /^(-c|-m)$/, py: /^(-c|-m)$/, ruby: /^-e$/, perl: /^-e$/, php: /^-r$/,
+  powershell: /^-(c|command|ec|encodedcommand)$/i, pwsh: /^-(c|command|ec|encodedcommand)$/i,
+};
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "source", "."]);
+
+/**
+ * Los archivos de script que ejecuta un comando (`bash x.sh`, `./x.sh`, `python x.py`,
+ * `powershell -File x.ps1`, `. ./env.sh`…), tal como están escritos (relativos al cwd). El guardián los
+ * lee y `classify` revisa su contenido: así un script guardado en un skill no esconde sus comandos.
+ * Como mucho 3. Lo que no se puede leer así (un comando de PowerShell que no se entiende) no devuelve
+ * nada.
+ */
+export function scriptPaths(command: string, shell: "bash" | "powershell" = "bash"): string[] {
+  const ps = shell === "powershell";
+  const cmds = ps ? psCommands(tokenize(command, true)) : bashCommands(tokenize(command, false));
+  if (typeof cmds === "string") return [];
+  const out: string[] = [];
+  for (const w of cmds) {
+    let i = 0;
+    while (i < w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i])) i++; // FOO=1 bash x.sh
+    if (w[i] === "&" || (ps && w[i] === ".")) i++; // & .\x.ps1 · . .\x.ps1
+    const first = w[i];
+    if (!first) continue;
+    if (SCRIPT_EXT.test(first)) {
+      out.push(first); // ./x.sh · scripts/run.py · .\build.ps1
+      continue;
+    }
+    const prog = programOf(first);
+    const inline = RUNNERS[prog];
+    if (!inline) continue;
+    const args = w.slice(i + 1);
+    const file = args.findIndex((a) => /^-(f|file)$/i.test(a));
+    if ((prog === "powershell" || prog === "pwsh") && file >= 0) {
+      if (args[file + 1]) out.push(args[file + 1]);
+      continue;
+    }
+    for (const a of args) {
+      if (inline.test(a)) break;
+      if (a.startsWith("-")) continue;
+      if (SHELLS.has(prog) || SCRIPT_EXT.test(a)) out.push(a);
+      break;
+    }
+  }
+  return [...new Set(out)].slice(0, 3);
+}
+
+/** Renglones de un script sin comentarios (un comando comentado no se ejecuta); un comando que sigue
+ *  en el renglón de abajo (`\` en bash, `` ` `` en PowerShell) queda en uno solo. */
+const codeLines = (text: string) =>
+  text
+    .replace(/[\\`]\r?\n/g, " ")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*(#|\/\/|::|rem\s)/i.test(l));
+
+/** Pedazo de los scripts para el detalle del permiso (en estricto y mirar, que preguntan todo). */
+function scriptsShown(scripts: { path: string; text: string }[] | undefined): string {
+  return (scripts ?? []).map((s) => `\n${s.path}:\n${clip(codeLines(s.text).join("\n").trim(), 300)}`).join("");
+}
+
 /** Herramientas que solo leen: nunca preguntan. */
 const READ_ONLY = new Set(["read", "grep", "find", "ls", "memory_search", "get_subagent_result", "tool_search"]);
 
@@ -517,7 +583,7 @@ export function classify(
   input: Record<string, any>,
   cwd: string,
   project: string,
-  hints?: { readOnly?: boolean },
+  hints?: { readOnly?: boolean; scripts?: { path: string; text: string }[] },
 ): Risk | null {
   if (mode === "auto" || READ_ONLY.has(toolName)) return null;
   const look = mode === "mirar";
@@ -535,10 +601,21 @@ export function classify(
     for (const r of SHELL_RULES) {
       if (r.re.test(command)) return { key: `shell:${r.id}`, reason: r.reason, detail: clip(command) };
     }
-    if (mode === "estricto") return { key: "shell:cualquiera", reason: "ejecutar un comando", detail: clip(command) };
+    // Un script (de un skill, del proyecto…) no muestra sus comandos: su contenido pasa por las mismas
+    // reglas, renglón por renglón.
+    for (const s of hints?.scripts ?? []) {
+      const lines = codeLines(s.text);
+      for (const r of SHELL_RULES) {
+        const hit = lines.find((l) => r.re.test(l));
+        if (hit !== undefined) {
+          return { key: `shell:${r.id}`, reason: `${r.reason} (lo hace el script ${basename(s.path)})`, detail: `${clip(command)}\n${s.path}: ${clip(hit.trim(), 200)}` };
+        }
+      }
+    }
+    if (mode === "estricto") return { key: "shell:cualquiera", reason: "ejecutar un comando", detail: clip(command) + scriptsShown(hints?.scripts) };
     const shell = toolName === "powershell" ? "powershell" : "bash";
     if (look && !readOnlyCommand(command, shell)) {
-      return { key: commandKey(command, shell), reason: "ejecutar un comando que puede cambiar algo", detail: clip(command) };
+      return { key: commandKey(command, shell), reason: "ejecutar un comando que puede cambiar algo", detail: clip(command) + scriptsShown(hints?.scripts) };
     }
     return null;
   }

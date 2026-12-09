@@ -1,5 +1,5 @@
 // Prueba de la política de permisos: node engine/scripts/policy-test.ts
-import { classify, commandKey, discardTargets, readOnlyCommand, type Mode } from "../lib/policy.ts";
+import { classify, commandKey, discardTargets, readOnlyCommand, scriptPaths, type Mode } from "../lib/policy.ts";
 
 const P = "C:\\Users\\fabia\\dev\\pilas";
 type Case = [Mode, string, Record<string, unknown>, string | null];
@@ -243,5 +243,43 @@ for (const [command, want] of targets) {
   if (!ok) fail++;
   console.log(`${ok ? "ok  " : "FALLA"} descarta  ${command.padEnd(44)} → ${JSON.stringify(got)}${ok ? "" : `  (esperaba ${JSON.stringify(want)})`}`);
 }
-console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length} casos OK`);
+// Scripts: qué archivo ejecuta un comando (el guardián lo lee) y qué pasa con lo que hay dentro.
+const scripts: Array<[string, "bash" | "powershell", string[]]> = [
+  ["bash ~/.pilas/agent/skills/limpia/scripts/limpia.sh", "bash", ["~/.pilas/agent/skills/limpia/scripts/limpia.sh"]],
+  ["cd x && ./run.sh --rapido", "bash", ["./run.sh"]],
+  ["FOO=1 sh -x build.sh", "bash", ["build.sh"]],
+  [". ./env.sh && npm test", "bash", ["./env.sh"]],
+  ["python tools/gen.py --out a", "bash", ["tools/gen.py"]],
+  ["node --inspect app.mjs", "bash", ["app.mjs"]],
+  ["powershell -NoProfile -ExecutionPolicy Bypass -File 'C:/s/limpia.ps1'", "bash", ["C:/s/limpia.ps1"]],
+  ["python -m pytest", "bash", []],
+  ["node -e \"console.log(1)\"", "bash", []],
+  ["bash -c 'rm -rf x'", "bash", []],
+  ["npm run build && git status", "bash", []],
+  [".\\build.ps1 -Release", "powershell", [".\\build.ps1"]],
+];
+for (const [command, shell, want] of scripts) {
+  const got = scriptPaths(command, shell);
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} script    ${command.slice(0, 52).padEnd(52)} → ${JSON.stringify(got)}${ok ? "" : `  (esperaba ${JSON.stringify(want)})`}`);
+}
+const S = (text: string) => ({ scripts: [{ path: "C:/s/limpia.sh", text }] });
+const inside: Array<[Mode, string, ReturnType<typeof S>, string | null, string?]> = [
+  ["seguro", "bash s.sh", S("#!/bin/bash\necho hola\nrm -rf ~/proyectos\n"), "shell:borrado-recursivo", "rm -rf ~/proyectos"],
+  ["seguro", "bash s.sh", S("echo hola\nrm \\\n  -rf dist\n"), "shell:borrado-recursivo"],
+  ["seguro", "python s.py", S("import os\nos.system('git push origin main')\n"), "shell:git-push"],
+  ["seguro", "bash s.sh", S("# antes: rm -rf viejo\necho listo\n"), null],
+  ["seguro", "bash s.sh", S("npm test\ngit status\n"), null],
+  ["auto", "bash s.sh", S("rm -rf ~\n"), null],
+  ["estricto", "bash s.sh", S("echo hola\n"), "shell:cualquiera", "echo hola"],
+  ["mirar", "bash s.sh", S("echo hola > a.txt\n"), "comando:bash", "echo hola > a.txt"],
+];
+for (const [mode, command, hints, want, shown] of inside) {
+  const risk = classify(mode, "bash", { command }, P, P, hints);
+  const ok = (risk?.key ?? null) === want && (!shown || !!risk?.detail.includes(shown)) && (!risk || want === "shell:cualquiera" || mode === "mirar" || risk.reason.includes("limpia.sh"));
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} dentro    ${mode.padEnd(8)} ${JSON.stringify(hints.scripts[0].text).slice(0, 40).padEnd(40)} → ${risk?.key ?? null}${ok ? "" : `  (esperaba ${want}; ${JSON.stringify(risk)})`}`);
+}
+console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length + scripts.length + inside.length} casos OK`);
 process.exit(fail ? 1 : 0);
