@@ -204,7 +204,7 @@ Reglas:
 
 ## 6. Flujos principales
 
-1. **Algo rápido sin proyecto**: `Ctrl+K` → escribes → *Hazlo ahora* → se abre la tarea en General y corre. (2 pasos)
+1. **Algo rápido sin proyecto**: `Ctrl+K` → escribes → *Hazlo ahora* → se abre la tarea en General y corre. (2 pasos) Desde el 9 dic también en General › Tareas: escribes → Enter (Ctrl+Enter la guarda); en un proyecto, Enter la guarda y Alt+Enter o *▶ Empezar* la empieza.
 2. **Proyecto nuevo desde una lluvia de ideas**: *+ Proyecto* → nombre y (opcional) carpeta → "cuéntame qué quieres lograr" → Pilas propone backlog y ruta Ahora/Siguiente/Después → ajustas arrastrando → *Ejecutar* lo primero.
 3. **Varias tareas en paralelo**: en Tareas seleccionas 3 → *Ejecutar en paralelo* → Inicio › En curso muestra las 3 con su paso actual → una pregunta algo → aparece en *Necesita tu atención* → respondes ahí mismo sin abrir la tarea.
 4. **Revisar un resultado**: la tarea pasa a Revisión → abres → se abre en **Resultados** (resumen, archivos con sus diferencias, documentos nuevos, capturas; la Conversación queda en la otra pestaña) → *Aceptar* (Hecho) · *Pedir cambios* (sigue la misma conversación) · *Otro intento* (un modelo o Claude Code; desde cero —deshago lo anterior— o encima) · *Descartar* (si hay cambios en la carpeta: deshacerlos o conservarlos). Para comparar: el selector de intentos cambia lo que muestra Resultados (las diferencias de cada intento se ven aunque ya no estén en la carpeta) y *Quedarme con este intento* deja la carpeta con los suyos. Cada archivo se puede deshacer o volver a aplicar solo.
