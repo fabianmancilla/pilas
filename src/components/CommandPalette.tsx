@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { currentRoute, navigate } from "../nav";
-import { listTasks, quickStart, GENERAL, TASK_STATUS_LABEL, type Project, type Task } from "../work/api";
+import { listTasks, quickStart, searchConversations, GENERAL, TASK_STATUS_LABEL, type ConversationHit, type Project, type Task } from "../work/api";
 import { adoptStarted } from "../pi/runViews";
 import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
 import { toast, toastError } from "./ui";
@@ -68,6 +68,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
+  const [convs, setConvs] = useState<ConversationHit[]>([]);
   const [busy, setBusy] = useState(false);
   const ctx = useRef(contextProject());
 
@@ -83,12 +84,21 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
       void listTasks(q ? { query: q, limit: 8, includeArchived: false } : { recent: true, limit: 6 })
         .then((list) => alive && setFound(list))
         .catch(() => undefined);
+      // También dentro de las conversaciones (lo que dijeron tú y Pilas). Una Pilas abierta desde antes
+      // no tiene el comando: sin resultados hasta reiniciarla.
+      if (q.length >= 2)
+        void searchConversations(q, 6)
+          .then((list) => alive && setConvs(list))
+          .catch(() => alive && setConvs([]));
+      else setConvs([]);
     }, 120);
     return () => {
       alive = false;
       clearTimeout(t);
     };
   }, [q]);
+  // Las que ya salieron en «Ir a…» (por título o notas) no se repiten.
+  const convHits = convs.filter((h) => !found.some((t) => t.id === h.taskId));
 
   const matchingProjects = useMemo(() => {
     const t = norm(q);
@@ -232,6 +242,26 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                     </Command.Item>
                   );
                 })}
+              </Command.Group>
+            )}
+            {convHits.length > 0 && (
+              <Command.Group heading="En conversaciones">
+                {convHits.map((h) => (
+                  <Command.Item
+                    key={`c-${h.taskId}`}
+                    value={`c-${h.taskId}`}
+                    onSelect={() => {
+                      onClose();
+                      navigate({ kind: "task", id: h.taskId });
+                    }}
+                  >
+                    <span className="cmd-icon">“</span>
+                    <span className="cmd-main">{h.title}</span>
+                    <span className="cmd-hint" title={h.snippet}>
+                      «{h.snippet}» · {h.role === "user" ? "tú" : "Pilas"}
+                    </span>
+                  </Command.Item>
+                ))}
               </Command.Group>
             )}
             {!q && matchingProjects.length === 0 && found.length === 0 && <Command.Empty>Escribe para crear una tarea.</Command.Empty>}

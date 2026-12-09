@@ -105,6 +105,12 @@ pub async fn tasks_list(db: DbState<'_>, filter: Option<TaskFilter>) -> Result<V
     db.tasks_list(&filter.unwrap_or_default())
 }
 
+/// Ctrl+K › En conversaciones: tareas cuyo chat dice lo buscado (`limit` tareas, 6 por defecto).
+#[tauri::command]
+pub async fn conversations_search(db: DbState<'_>, query: String, limit: Option<usize>) -> Result<Vec<crate::db::ConversationHit>, String> {
+    db.search_conversations(&query, limit.unwrap_or(6).clamp(1, 20))
+}
+
 #[tauri::command]
 pub async fn task_get(db: DbState<'_>, id: String) -> Result<Option<Task>, String> {
     db.task_get(&id)

@@ -1485,6 +1485,18 @@ impl Pool {
 
     async fn finish_turn(self: Arc<Self>, run_id: String, state: RunState) {
         let routine = self.db.run_get(&run_id).ok().flatten().is_some_and(|r| r.origin == "routine");
+        if !routine {
+            // Buscar dentro de las conversaciones: lo de este turno ya está en su archivo de sesión.
+            let db = self.db.clone();
+            let rid = run_id.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(Some(r)) = db.run_get(&rid) {
+                    if let Err(e) = crate::sessions::index_conversations(&db, Some(&r.task_id)) {
+                        eprintln!("[buscar] {rid}: {e}");
+                    }
+                }
+            });
+        }
         let Some(proc) = self.proc_of(&run_id) else {
             if routine {
                 self.routine_finished(&run_id, state, None);
