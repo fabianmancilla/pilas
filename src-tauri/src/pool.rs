@@ -389,6 +389,37 @@ impl Pool {
         Ok((run, task))
     }
 
+    /// Deshacer «Marcar hecha» (Inicio): la ejecución y su tarea vuelven a revisión y su aviso se abre
+    /// otra vez. El proceso ya se apagó; se reanuda solo si le escribes.
+    pub fn reopen(&self, run_id: &str) -> R<(Run, Task)> {
+        let (run, task) = self.db.run_reopen(run_id)?;
+        let n = self.db.inbox_reopen_for_run(run_id, "aceptada")?;
+        self.emit(AppEvent::TaskChanged { task: task.clone() });
+        self.emit(AppEvent::RunChanged { run: run.clone() });
+        if n > 0 {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        Ok((run, task))
+    }
+
+    /// Quitar un aviso de Inicio (la «×»): la ventana se entera al momento.
+    pub fn resolve_inbox(&self, id: &str, resolution: &str) -> R<bool> {
+        let done = self.db.inbox_resolve(id, resolution)?;
+        if done {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        Ok(done)
+    }
+
+    /// Deshacer la «×»: el aviso vuelve a Inicio. Sale como `item: None` para que no vuelva a avisar en Windows.
+    pub fn reopen_inbox(&self, id: &str) -> R<bool> {
+        let done = self.db.inbox_reopen(id)?;
+        if done {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        Ok(done)
+    }
+
     /// La tarea se movió a mano: sus ejecuciones terminadas pero abiertas se cierran (sus avisos
     /// se resuelven y su proceso se apaga). La conversación queda para verla o continuarla.
     pub fn close_finished_of_task(&self, task_id: &str, why: &str) -> R<usize> {

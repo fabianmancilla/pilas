@@ -484,6 +484,8 @@ export const runDetach = (runId: string) => invoke<void>("run_detach", { runId }
 export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string }) =>
   invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
+/** Deshacer «Marcar hecha» (Inicio): la ejecución y su tarea vuelven a revisión, con su aviso. */
+export const runReopen = (runId: string) => invoke<RunAndTask>("run_reopen", { runId });
 /** Descartar; con `undo`, antes deshace los cambios en archivos de todos los intentos de la tarea. */
 export const runDiscard = (runId: string, undo = false) => invoke<RunAndTask>("run_discard", { runId, undo });
 /** Otro intento: conversación nueva con el contexto de la tarea (+ instrucciones opcionales). Con
@@ -528,6 +530,8 @@ export const getRun = (runId: string) => invoke<Run | null>("run_get", { runId }
 
 export const listInbox = (openOnly = true, limit?: number) => invoke<InboxItem[]>("inbox_list", { openOnly, limit: limit ?? null });
 export const resolveInbox = (id: string, resolution?: string) => invoke<boolean>("inbox_resolve", { id, resolution: resolution ?? null });
+/** Deshacer la «×» de Inicio: el aviso vuelve (sin volver a avisar en Windows). */
+export const reopenInbox = (id: string) => invoke<boolean>("inbox_reopen", { id });
 /** Avisos de Windows para Pregunta, Permiso y Falla (Ajustes): "0" los apaga. */
 export const NOTIFY_KEY = "notify.windows";
 /** Un aviso de Windows de muestra. */

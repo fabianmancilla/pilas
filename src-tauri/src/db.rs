@@ -1414,6 +1414,27 @@ impl Db {
         Ok((run, task))
     }
 
+    /// Deshacer «Marcar hecha» (Inicio): la ejecución cerrada vuelve a revisión y su tarea, de hecha a
+    /// revisión, juntas. Solo el último intento de la tarea (si ya hay otro, no hay nada que deshacer).
+    pub fn run_reopen(&self, run_id: &str) -> R<(Run, Task)> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        let last: Option<String> = tx
+            .query_row("SELECT id FROM runs WHERE task_id = ?1 ORDER BY attempt DESC LIMIT 1", [&run.task_id], |r| r.get(0))
+            .optional()
+            .map_err(err)?;
+        if last.as_deref() != Some(run_id) {
+            return Err("la tarea ya tiene otro intento".into());
+        }
+        let to = run_transition(run.state, RunEvent::Reopen).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE runs SET state = ?2 WHERE id = ?1", params![run_id, to]).map_err(err)?;
+        let task = apply_task_event(&tx, &run.task_id, TaskEvent::Reopen, None)?;
+        let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
+        tx.commit().map_err(err)?;
+        Ok((run, task))
+    }
+
     /// Cierra una ejecución terminada (revisión, falló, detenida) sin tocar su tarea: cuando el
     /// usuario mueve la tarea a mano, su plan manda.
     pub fn run_close_only(&self, run_id: &str) -> R<Run> {
@@ -2023,6 +2044,25 @@ impl Db {
             )
             .map_err(err)?;
         Ok(n > 0)
+    }
+
+    /// Deshacer la «×» de Inicio: el aviso vuelve a estar abierto. `false` si ya lo estaba.
+    pub fn inbox_reopen(&self, id: &str) -> R<bool> {
+        let n = self
+            .lock()
+            .execute("UPDATE inbox SET resolved_at = NULL, resolution = NULL WHERE id = ?1 AND resolved_at IS NOT NULL", [id])
+            .map_err(err)?;
+        Ok(n > 0)
+    }
+
+    /// Vuelve a abrir los avisos de una ejecución que se resolvieron con `resolution` (deshacer «Marcar hecha»).
+    pub fn inbox_reopen_for_run(&self, run_id: &str, resolution: &str) -> R<usize> {
+        self.lock()
+            .execute(
+                "UPDATE inbox SET resolved_at = NULL, resolution = NULL WHERE run_id = ?1 AND resolution = ?2 AND resolved_at IS NOT NULL",
+                params![run_id, resolution],
+            )
+            .map_err(err)
     }
 
     /// Resuelve los avisos abiertos de una ejecución de ciertos tipos (y, si se da, de un diálogo).
@@ -2911,6 +2951,46 @@ mod tests {
         // Con una ejecución activa no hay otro intento.
         assert!(db.task_new_attempt(&t.id).unwrap_err().contains("detenla"));
         assert!(db.run_close(&second.id, TaskEvent::RunStarted).is_err());
+    }
+
+    /// Deshacer en Inicio: «Marcar hecha» vuelve a revisión (ejecución y tarea) con su aviso abierto, y
+    /// la «×» vuelve a abrir el aviso. Solo lo que se puede deshacer: el último intento de una tarea hecha.
+    #[test]
+    fn deshacer_marcar_hecha_y_la_x() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let t = new_task(&db, None, "Aceptada por error");
+        let (run, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        for ev in [RunEvent::Admitted, RunEvent::Ready, RunEvent::TurnEnded] {
+            db.run_apply(&run.id, ev).unwrap();
+        }
+        let item = db.inbox_add(&NewInbox { kind: "review".into(), run_id: Some(run.id.clone()), title: "listo".into(), ..Default::default() }).unwrap();
+        db.run_close(&run.id, TaskEvent::Accept).unwrap();
+        assert_eq!(db.inbox_resolve_for_run(&run.id, &["review"], None, "aceptada").unwrap(), 1);
+        let (r, task) = db.run_reopen(&run.id).unwrap();
+        assert_eq!((r.state, task.status), (RunState::Review, TaskStatus::Review));
+        assert!(task.done_at.is_none());
+        assert_eq!(db.inbox_reopen_for_run(&run.id, "aceptada").unwrap(), 1);
+        assert_eq!(db.inbox_list(true, None).unwrap().iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [item.id.clone()]);
+        // Ya está en revisión: no hay nada que deshacer.
+        assert!(db.run_reopen(&run.id).is_err());
+        // Descartada (la tarea pasa a siguiente): no se reabre como hecha.
+        db.run_close(&run.id, TaskEvent::Discard).unwrap();
+        assert!(db.run_reopen(&run.id).is_err());
+        // Aceptada y con otro intento después: tampoco.
+        let t2 = new_task(&db, None, "Con otro intento");
+        let (r1, _) = db.run_create(&NewRun { task_id: t2.id.clone(), ..Default::default() }).unwrap();
+        for ev in [RunEvent::Admitted, RunEvent::Ready, RunEvent::TurnEnded] {
+            db.run_apply(&r1.id, ev).unwrap();
+        }
+        db.run_close(&r1.id, TaskEvent::Accept).unwrap();
+        db.run_create(&NewRun { task_id: t2.id.clone(), ..Default::default() }).unwrap();
+        assert!(db.run_reopen(&r1.id).is_err());
+        // La «×»: se quita y se deshace una vez.
+        assert!(db.inbox_resolve(&item.id, "archivado").unwrap());
+        assert!(db.inbox_reopen(&item.id).unwrap());
+        assert!(!db.inbox_reopen(&item.id).unwrap());
+        assert_eq!(db.inbox_list(true, None).unwrap().len(), 1);
     }
 
     #[test]
