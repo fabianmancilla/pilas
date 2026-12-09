@@ -71,7 +71,29 @@ Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeño
 4. **Etiquetas en vez de texto suelto:** tipo de aviso, proyecto, tiempo y datos que sirven para decidir (archivos, propuestas, permisos pendientes) son chips con forma fija. El modelo y el costo no van en las tarjetas (decisión del usuario, 9 dic): se ven en la tarea y en el detalle.
 5. **Tipografía:** Segoe UI Variable (la del sistema, a propósito) con una sola escala de tamaños: 12, 13, 14, 16 y 20. La mono se usa solo para comandos, rutas y tiempos.
 6. **Espaciado de 4 en 4** (4, 8, 12, 16, 24) y radios de 6, 10 y 14.
-7. **Movimiento:** una tarjeta resuelta se cierra en su lugar (150–200 ms) y nada más se mueve.
+7. **Movimiento y microinteracciones** (maqueta `Inicio v13.html`, 9 dic). Sirven para que siempre sepas qué pasó, qué está corriendo y cuándo te toca.
+   - **Tokens.** Duraciones: 80 ms al presionar, 140 ms en cambios chicos, 240 ms para abrir o cerrar y 450 ms para un énfasis. Curvas: salida suave (`0.2, 0.8, 0.2, 1`) al entrar, aceleración al salir y un rebote leve solo en los contadores.
+   - **Reglas:**
+     1. Toda acción responde donde se hizo, en menos de 100 ms.
+     2. El movimiento explica a dónde van las cosas.
+     3. Nada más brinca.
+     4. Lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar, sin repetirse.
+     5. Con «reducir animaciones» de Windows solo hay cambios de estado, sin desplazamientos.
+   - **Catálogo:**
+
+     | Momento | Qué se ve |
+     |---|---|
+     | Resolver una tarjeta (Permitir, Marcar hecha, Responder, ×…) | La tarjeta confirma el resultado en su lugar, con un ícono que se dibuja y un texto («Permitido una vez», «Marcada como hecha»). Luego se cierra y los vecinos se acomodan; los contadores dan un brinco. |
+     | Deshacer (botón o Ctrl+Z, 5 s) | Una línea en el aviso muestra el tiempo que queda y se pausa con el ratón encima. Si la tarjeta aún no se cierra, se cancela ahí mismo; si ya se cerró, vuelve a abrirse en su lugar, resaltada. |
+     | Llega un aviso nuevo | Se abre arriba de su grupo con un resaltado que se desvanece, y suben los contadores de la barra, del encabezado y del grupo. |
+     | Algo trabaja | En «Ahora» hay un círculo que gira, el reloj avanza cada segundo y la barra crece con un brillo lento. Cuando la tarea espera tu permiso, todo se pone ámbar y en pausa; al permitir, vuelve a girar. Al terminar, la fila se desliza a «Recientes». |
+     | Menú «Permitir ▾» | Crece desde el botón; se maneja con flechas, Enter y Esc. |
+     | Teclado | ↑ ↓ (o J/K) entre avisos con anillo de foco, Enter abre, Supr quita, Ctrl+Z deshace, Esc cierra; el foco pasa al siguiente aviso al cerrar uno. |
+     | Responder | La caja crece con el texto. Enter con la caja vacía la hace temblar (sin aviso), «Enviando» muestra un círculo que gira y luego aparece «Respuesta enviada». |
+     | Ayudas | Aparecen a los 450 ms, con su atajo; en la barra de íconos salen a la derecha. |
+     | Ventana angosta | El cajón «Ahora» oscurece lo de atrás, y un clic afuera o Esc lo cierran. |
+     | Sin pendientes | «Todo al día», con una palomita que se dibuja. |
+   - **Al construirlo:** cada cierre lleva su propia ficha. Así, un Deshacer que llega antes de que termine la animación la cancela, en vez de que la tarjeta se borre igual.
 8. **Íconos:** un juego propio en SVG en línea (Inicio, General, proyecto, rutina, ajustes, estados), con trazo fino y sin emoji.
 
 ## 5. Pantallas
@@ -165,7 +187,7 @@ Reglas fijas:
 
 Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: solo íconos y «Ahora» como panel; laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
 
-Estilo visual, decidido con maquetas el 9 dic (v2 a v12; la base es `Inicio v12.html`):
+Estilo visual, decidido con maquetas el 9 dic (v2 a v13; la base es `Inicio v13.html`):
 
 - **Un solo fondo:** la cuadrícula cubre toda la ventana, de borde a borde; no hay marco ni otro fondo detrás.
 - **Volumen «Sutil»:** los paneles flotan como vidrio claro y las tarjetas tienen sombras en capas suaves.
