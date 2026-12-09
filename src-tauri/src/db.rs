@@ -1739,6 +1739,66 @@ impl Db {
         Ok((run, task))
     }
 
+    /// Limpieza (al abrir Pilas): las corridas de rutina que no pasaste a tarea y terminaron hace más de
+    /// `days` días, con los archivos de sesión de sus intentos. Quien llama borra esos archivos y luego
+    /// llama `cleanup_routine_tasks` con las que pudo limpiar: una sesión que quedara sin su tarea
+    /// volvería como conversación importada. Se salta lo que aún tenga un aviso sin ver o una propuesta
+    /// abierta (la revisión semanal). Como mucho 500 por vez.
+    pub fn old_routine_runs(&self, days: i64) -> R<Vec<(String, Vec<PathBuf>)>> {
+        let cutoff = now_ms() - days * 86_400_000;
+        let conn = self.lock();
+        let mut st = conn
+            .prepare(
+                "SELECT t.id FROM tasks t
+                 WHERE t.source = 'routine' AND t.created_at < ?1
+                   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id
+                         AND (r.state IN ('queued','starting','working','waiting','needs_you') OR COALESCE(r.ended_at, r.created_at) >= ?1))
+                   AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.resolved_at IS NULL
+                         AND (i.task_id = t.id OR i.run_id IN (SELECT id FROM runs WHERE task_id = t.id)))
+                   AND NOT EXISTS (SELECT 1 FROM proposals p WHERE p.task_id = t.id AND p.state = 'open')
+                 ORDER BY t.created_at LIMIT 500",
+            )
+            .map_err(err)?;
+        let ids: Vec<String> = st.query_map(params![cutoff], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+        let mut files = conn.prepare("SELECT session_file FROM runs WHERE task_id = ?1 AND session_file IS NOT NULL").map_err(err)?;
+        ids.into_iter()
+            .map(|id| {
+                let f: Vec<PathBuf> = files.query_map(params![id], |r| r.get::<_, String>(0)).map_err(err)?.filter_map(Result::ok).map(PathBuf::from).collect();
+                Ok((id, f))
+            })
+            .collect()
+    }
+
+    /// Borra esas tareas ocultas de rutina con todo lo suyo (intentos, diario de cambios, avisos y
+    /// propuestas). Solo de rutina: una tarea tuya nunca se borra por aquí. Devuelve cuántas borró.
+    pub fn cleanup_routine_tasks(&self, ids: &[String]) -> R<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let mut n = 0;
+        for id in ids {
+            let routine: i64 = tx.query_row("SELECT COUNT(*) FROM tasks WHERE id = ?1 AND source = 'routine'", params![id], |r| r.get(0)).map_err(err)?;
+            if routine == 0 {
+                continue;
+            }
+            tx.execute("DELETE FROM changes WHERE run_id IN (SELECT id FROM runs WHERE task_id = ?1)", params![id]).map_err(err)?;
+            tx.execute("DELETE FROM inbox WHERE task_id = ?1 OR run_id IN (SELECT id FROM runs WHERE task_id = ?1)", params![id]).map_err(err)?;
+            tx.execute("DELETE FROM proposals WHERE task_id = ?1", params![id]).map_err(err)?;
+            tx.execute("DELETE FROM runs WHERE task_id = ?1", params![id]).map_err(err)?;
+            n += tx.execute("DELETE FROM tasks WHERE id = ?1", params![id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(n)
+    }
+
+    /// Las propuestas ya resueltas (aplicadas, descartadas o reemplazadas) de hace más de `days` días.
+    /// Las abiertas se quedan: esperan tu decisión.
+    pub fn cleanup_old_proposals(&self, days: i64) -> R<usize> {
+        let cutoff = now_ms() - days * 86_400_000;
+        self.lock()
+            .execute("DELETE FROM proposals WHERE state <> 'open' AND COALESCE(resolved_at, created_at) < ?1", params![cutoff])
+            .map_err(err)
+    }
+
     /// La corrida de una rutina pasa a ser una tarea tuya (aparece en el proyecto). `status`: a dónde
     /// va (por defecto se queda donde está). Si ya era tuya, no cambia nada.
     pub fn task_promote(&self, task_id: &str, status: Option<TaskStatus>) -> R<Task> {
@@ -2210,6 +2270,96 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    /// Limpieza: se borran las corridas de rutina de hace más de 30 días que no pasaste a tarea (con sus
+    /// intentos, cambios, avisos vistos y propuestas), salvo las que tengan un aviso sin ver o una
+    /// propuesta abierta; nunca una tarea tuya. Y las propuestas resueltas de esa edad.
+    #[test]
+    fn limpieza_de_rutinas_y_propuestas() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let day = 86_400_000;
+        let old = now_ms() - 40 * day;
+        let recent = now_ms() - 10 * day;
+        let corrida = |title: &str, source: &str, ended: i64| {
+            let t = db.task_create(&NewTask { title: title.into(), source: Some(source.into()), ..Default::default() }).unwrap();
+            let origin = (source == "routine").then(|| "routine".to_string());
+            let (run, _) = db.run_create(&NewRun { task_id: t.id.clone(), origin, ..Default::default() }).unwrap();
+            db.run_apply(&run.id, RunEvent::Stop).unwrap();
+            let conn = db.lock();
+            conn.execute("UPDATE tasks SET created_at = ?2 WHERE id = ?1", params![t.id, old]).unwrap();
+            conn.execute(
+                "UPDATE runs SET state = 'closed', ended_at = ?2, session_file = ?3 WHERE id = ?1",
+                params![run.id, ended, format!("C:\\sesiones\\{}.jsonl", run.id)],
+            )
+            .unwrap();
+            (t.id, run.id)
+        };
+        let proposal = |task: &str, run: &str, state: &str, at: i64| {
+            db.lock()
+                .execute(
+                    "INSERT INTO proposals (id, project_id, task_id, run_id, call_id, body, state, created_at, resolved_at)
+                     VALUES (?1, ?2, ?3, ?4, ?1, '{}', ?5, ?6, CASE WHEN ?5 = 'open' THEN NULL ELSE ?6 END)",
+                    params![new_id("pp"), GENERAL, task, run, state, at],
+                )
+                .unwrap();
+        };
+        let notice = |run: &str, seen: bool| {
+            let n = db.inbox_add(&NewInbox { kind: "routine".into(), run_id: Some(run.into()), title: "Rutina".into(), body: "x".into(), payload: None }).unwrap();
+            if seen {
+                db.inbox_resolve(&n.id, "visto").unwrap();
+            }
+        };
+        // Vieja y vista: se va con todo lo suyo.
+        let (vieja, run_vieja) = corrida("Precios · 30 oct", "routine", old);
+        notice(&run_vieja, true);
+        proposal(&vieja, &run_vieja, "applied", old);
+        db.lock()
+            .execute("INSERT INTO changes (run_id, path, path_key, tool, after_hash, at) VALUES (?1, 'a.md', 'a.md', 'write', 'h', ?2)", params![run_vieja, old])
+            .unwrap();
+        // Se quedan: reciente, con aviso sin ver, con propuesta abierta, y una tarea tuya vieja.
+        let (reciente, _) = corrida("Precios · 29 nov", "routine", recent);
+        let (sin_ver, run_sin_ver) = corrida("Precios · 31 oct", "routine", old);
+        notice(&run_sin_ver, false);
+        let (abierta, run_abierta) = corrida("Revisión semanal · 30 oct", "routine", old);
+        proposal(&abierta, &run_abierta, "open", old);
+        let (tuya, run_tuya) = corrida("Mía, vieja", "manual", old);
+        proposal(&tuya, &run_tuya, "dismissed", old);
+        proposal(&tuya, &run_tuya, "applied", recent);
+
+        let found = db.old_routine_runs(30).unwrap();
+        assert_eq!(found.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), vec![vieja.clone()]);
+        assert_eq!(found[0].1, vec![PathBuf::from(format!("C:\\sesiones\\{run_vieja}.jsonl"))]);
+        assert_eq!(db.cleanup_routine_tasks(&[vieja.clone(), tuya.clone()]).unwrap(), 1, "una tarea tuya nunca se borra por aquí");
+        assert!(db.task_get(&vieja).unwrap().is_none() && db.run_get(&run_vieja).unwrap().is_none());
+        let left = |sql: &str, id: &str| db.lock().query_row(sql, params![id], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(left("SELECT COUNT(*) FROM inbox WHERE run_id = ?1", &run_vieja), 0);
+        assert_eq!(left("SELECT COUNT(*) FROM changes WHERE run_id = ?1", &run_vieja), 0);
+        assert_eq!(left("SELECT COUNT(*) FROM proposals WHERE task_id = ?1", &vieja), 0);
+        for id in [&reciente, &sin_ver, &abierta, &tuya] {
+            assert!(db.task_get(id).unwrap().is_some(), "{id} se queda");
+        }
+        // Propuestas: la resuelta de hace 40 días se va; la abierta y la reciente se quedan.
+        assert_eq!(db.cleanup_old_proposals(30).unwrap(), 1);
+        assert_eq!(left("SELECT COUNT(*) FROM proposals WHERE task_id = ?1", &tuya), 1);
+        assert_eq!(left("SELECT COUNT(*) FROM proposals WHERE task_id = ?1", &abierta), 1);
+        // De punta a punta (sessions.rs): primero el archivo de la conversación, luego la corrida; un
+        // archivo fuera de las sesiones de Pilas no se toca.
+        let sesiones = tmp.0.join("sessions");
+        std::fs::create_dir_all(sesiones.join("general")).unwrap();
+        let (otra, run_otra) = corrida("Precios · 1 nov", "routine", old);
+        let file = sesiones.join("general").join(format!("{run_otra}.jsonl"));
+        std::fs::write(&file, "{}\n").unwrap();
+        db.lock().execute("UPDATE runs SET session_file = ?2 WHERE id = ?1", params![run_otra, file.to_string_lossy()]).unwrap();
+        let ajeno = tmp.0.join("ajeno.jsonl");
+        std::fs::write(&ajeno, "{}\n").unwrap();
+        let (fuera, run_fuera) = corrida("Precios · 2 nov", "routine", old);
+        db.lock().execute("UPDATE runs SET session_file = ?2 WHERE id = ?1", params![run_fuera, ajeno.to_string_lossy()]).unwrap();
+        assert_eq!(crate::sessions::cleanup_old(&db, &sesiones, 30).unwrap(), (2, 0));
+        assert!(!file.exists(), "su conversación se borró");
+        assert!(ajeno.exists(), "lo de fuera no se toca");
+        assert!(db.task_get(&otra).unwrap().is_none() && db.task_get(&fuera).unwrap().is_none());
     }
 
     /// F4.5: buscar sin acentos ni mayúsculas, por prefijos y en cualquier orden, también en notas y

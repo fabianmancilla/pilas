@@ -116,6 +116,15 @@ pub fn run() {
                 if n > 0 {
                     eprintln!("[pilas] cambios: borré {n} copias viejas");
                 }
+                // Corridas de rutina de más de 30 días que no pasaste a tarea (con su conversación) y
+                // propuestas ya resueltas de esa edad.
+                match sessions::cleanup_old(&db, &sessions_root, 30) {
+                    Ok((runs, proposals)) if runs + proposals > 0 => {
+                        eprintln!("[pilas] limpieza: {runs} corridas de rutina y {proposals} propuestas viejas")
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("[pilas] limpieza: {e}"),
+                }
                 match sessions::import_sessions(&db, &sessions_root) {
                     Ok(r) => {
                         if r.imported > 0 || !r.errors.is_empty() {

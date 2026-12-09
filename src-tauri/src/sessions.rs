@@ -182,6 +182,32 @@ pub struct ImportReport {
 }
 
 /// Importa `<sessions_root>/*/*.jsonl` que aún no tengan ejecución.
+/// Limpieza al abrir Pilas: las corridas de rutina de más de `days` días que no pasaste a tarea, con
+/// sus conversaciones, y las propuestas ya resueltas de esa edad (db.rs). Primero los archivos: una
+/// sesión que quedara sin su tarea volvería como conversación importada. Solo se borran archivos dentro
+/// de `sessions_root`; si uno no se puede borrar, esa corrida queda para la próxima vez. Devuelve
+/// cuántas corridas y cuántas propuestas se fueron.
+pub fn cleanup_old(db: &Db, sessions_root: &Path, days: i64) -> R<(usize, usize)> {
+    let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let root = format!("{}\\", key(sessions_root).trim_end_matches('\\'));
+    let mut clean = Vec::new();
+    for (task_id, files) in db.old_routine_runs(days)? {
+        let gone = files.iter().all(|f| {
+            if !key(f).starts_with(&root) {
+                return true; // fuera de las sesiones de Pilas: no se toca (y la importación no la ve)
+            }
+            match std::fs::remove_file(f) {
+                Ok(()) => true,
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            }
+        });
+        if gone {
+            clean.push(task_id);
+        }
+    }
+    Ok((db.cleanup_routine_tasks(&clean)?, db.cleanup_old_proposals(days)?))
+}
+
 pub fn import_sessions(db: &Db, sessions_root: &Path) -> R<ImportReport> {
     let mut report = ImportReport::default();
     let Ok(dirs) = std::fs::read_dir(sessions_root) else { return Ok(report) };
