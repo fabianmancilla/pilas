@@ -33,7 +33,7 @@ import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../
 import { ModelSelect } from "../work/models";
 import { ChatItem, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { EditableText, Glyph, toast, toastError } from "../components/ui";
+import { EditableText, Glyph, PlanBlock, toast, toastError } from "../components/ui";
 import { AttemptDialog, ChangesSummary, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
@@ -572,6 +572,9 @@ export function TaskView({ id }: { id: string }) {
         </section>
 
         <aside className="side">
+          <ErrorBoundary name="Plan">
+            <PlanBlock run={shown ?? null} />
+          </ErrorBoundary>
           <ErrorBoundary name="Memoria">
             <RecallBlock
               mem={view?.memory ?? null}

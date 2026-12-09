@@ -51,6 +51,32 @@ pub enum Effect {
     Query { dialog_id: String, query: Value },
     /// Pi no tiene más trabajo automático para este turno (`agent_settled`).
     TurnSettled { aborted: bool, error: Option<String> },
+    /// El agente publicó su plan con `task_plan` (F2.8): `{steps, done}` ya normalizado.
+    Plan(Value),
+}
+
+/// Herramienta del plan (engine/extensions/plan.ts).
+pub const PLAN_TOOL: &str = "task_plan";
+const PLAN_MAX_STEPS: usize = 12;
+const PLAN_MAX_CHARS: usize = 120;
+
+/// `{steps, done}` como lo muestra Pilas (igual que `normalizePlan` de plan.ts); `None` sin pasos.
+pub fn plan_of(args: &Value) -> Option<Value> {
+    let steps: Vec<String> = args
+        .get("steps")?
+        .as_array()?
+        .iter()
+        .filter_map(|s| s.as_str())
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .take(PLAN_MAX_STEPS)
+        .map(|s| clip(&s, PLAN_MAX_CHARS))
+        .collect();
+    if steps.is_empty() {
+        return None;
+    }
+    let done = args.get("done").and_then(|d| d.as_f64()).unwrap_or(0.0).trunc().clamp(0.0, steps.len() as f64) as usize;
+    Some(serde_json::json!({ "steps": steps, "done": done }))
 }
 
 #[derive(Debug, Default)]
@@ -106,7 +132,13 @@ impl Tracker {
                 self.set_activity(Some("pensando".into()), &mut out);
             }
             "tool_execution_start" => {
-                let a = describe_tool(str_of("toolName"), v.get("args").unwrap_or(&Value::Null));
+                let args = v.get("args").unwrap_or(&Value::Null);
+                if str_of("toolName") == PLAN_TOOL {
+                    if let Some(plan) = plan_of(args) {
+                        out.push(Effect::Plan(plan));
+                    }
+                }
+                let a = describe_tool(str_of("toolName"), args);
                 self.set_activity(Some(a), &mut out);
             }
             "tool_execution_end" => self.set_activity(Some("pensando".into()), &mut out),
@@ -183,6 +215,7 @@ pub fn describe_tool(name: &str, args: &Value) -> String {
         "memory_forget" => "borrando una nota".into(),
         "skill_manage" => format!("editando el skill {}", arg("name")),
         "tool_search" => "buscando herramientas".into(),
+        "task_plan" => "actualizando el plan".into(),
         n if n.starts_with("mcp__escritorio__") => "usando el escritorio".into(),
         n if n.starts_with("mcp__") => format!("usando {}", n.split("__").nth(1).unwrap_or("una herramienta externa")),
         n if n.to_lowercase().contains("agent") => {
@@ -211,6 +244,24 @@ mod tests {
 
     fn feed(t: &mut Tracker, records: &[Value]) -> Vec<Effect> {
         records.iter().flat_map(|r| t.on_record(r)).collect()
+    }
+
+    #[test]
+    fn plan_de_la_tarea() {
+        let mut t = Tracker::default();
+        let fx = feed(
+            &mut t,
+            &[json!({"type": "tool_execution_start", "toolName": "task_plan", "args": {"steps": ["  Leer el   skill ", "", "Correr pruebas", "README"], "done": 1}})],
+        );
+        assert_eq!(fx, vec![Effect::Plan(json!({"steps": ["Leer el skill", "Correr pruebas", "README"], "done": 1})), Effect::Activity(Some("actualizando el plan".into()))]);
+        // `done` fuera de rango o con decimales: se acota; sin pasos no hay plan.
+        assert_eq!(plan_of(&json!({"steps": ["a", "b"], "done": 7.9})), Some(json!({"steps": ["a", "b"], "done": 2})));
+        assert_eq!(plan_of(&json!({"steps": ["a"], "done": -3})), Some(json!({"steps": ["a"], "done": 0})));
+        assert_eq!(plan_of(&json!({"steps": [], "done": 0})), None);
+        assert_eq!(plan_of(&json!({"steps": "no es lista"})), None);
+        let long = plan_of(&json!({"steps": (0..20).map(|i| format!("paso {i} {}", "x".repeat(200))).collect::<Vec<_>>(), "done": 3})).unwrap();
+        assert_eq!(long["steps"].as_array().unwrap().len(), 12);
+        assert_eq!(long["steps"][0].as_str().unwrap().chars().count(), 120);
     }
 
     #[test]

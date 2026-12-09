@@ -14,7 +14,6 @@ import {
   taskRun,
   updateProject,
   GENERAL,
-  RUN_STATE_LABEL,
   type Project,
   type ProjectPatch,
   type Run,
@@ -26,7 +25,7 @@ import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { createTaskNoted, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
-import { EditableText, fmtAgo, fmtDue, Glyph, Section, toast, toastError } from "../components/ui";
+import { EditableText, fmtAgo, fmtDue, Glyph, runLine, Section, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
 
@@ -76,7 +75,7 @@ async function runTask(task: Task) {
 function TaskRow({ task, run, today }: { task: Task; run: Run | null; today: string }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = (task.status === "backlog" || task.status === "next") && !run;
-  const sub = run ? (run.activity && ACTIVE_STATES.has(run.state) ? run.activity : RUN_STATE_LABEL[run.state]) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
+  const sub = run ? runLine(run) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
   return (
     <div className="task-row" role="button" tabIndex={0} onClick={() => navigate({ kind: "task", id: task.id })} onKeyDown={(e) => e.key === "Enter" && navigate({ kind: "task", id: task.id })}>
       <Glyph task={task} run={run} />
@@ -281,7 +280,7 @@ function BoardView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]
                   </div>
                   {(run || due || t.today) && (
                     <div className="card-meta">
-                      {run && <span>{run.activity && ACTIVE_STATES.has(run.state) ? run.activity : RUN_STATE_LABEL[run.state]}</span>}
+                      {run && <span className="card-run">{runLine(run)}</span>}
                       {due && <span className={`chip ${due.late && t.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
                       {t.today && <span className="chip">☀ hoy</span>}
                     </div>

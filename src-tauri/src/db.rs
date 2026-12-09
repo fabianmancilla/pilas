@@ -401,6 +401,8 @@ pub struct RunPatch {
     pub cost: Option<f64>,
     pub summary: Option<String>,
     pub error: Option<Option<String>>,
+    /// Plan de la ejecución (`{steps, done}` en JSON; F2.8, herramienta `task_plan`).
+    pub plan_json: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1096,10 +1098,13 @@ impl Db {
         if let Some(e) = &p.error {
             run.error = e.clone();
         }
+        if let Some(plan) = &p.plan_json {
+            run.plan_json = plan.clone();
+        }
         conn.execute(
             "UPDATE runs SET activity = ?2, session_file = ?3, model = ?4, tokens_in = ?5, tokens_out = ?6, \
-             cost = ?7, summary = ?8, error = ?9, permission_mode = ?10 WHERE id = ?1",
-            params![id, run.activity, run.session_file, run.model, run.tokens_in, run.tokens_out, run.cost, run.summary, run.error, run.permission_mode],
+             cost = ?7, summary = ?8, error = ?9, permission_mode = ?10, plan_json = ?11 WHERE id = ?1",
+            params![id, run.activity, run.session_file, run.model, run.tokens_in, run.tokens_out, run.cost, run.summary, run.error, run.permission_mode, run.plan_json],
         )
         .map_err(err)?;
         Ok(run)

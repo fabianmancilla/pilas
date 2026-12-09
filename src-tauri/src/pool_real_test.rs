@@ -1165,6 +1165,55 @@ fn retro_al_terminar() {
     });
 }
 
+/// F2.8: el agente publica su plan con `task_plan` (extensión plan.ts) y Pilas lo guarda en la
+/// ejecución mientras trabaja (Inicio y la Tarea lo muestran sin la ventana abierta). Modelo falso.
+/// `cargo test --lib -- --ignored plan_en_la_ejecucion --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn plan_en_la_ejecucion() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-plan-{}", new_id("d"))));
+        let seen = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        let steps = json!(["Leer el archivo", "Cambiar la línea", "Probar"]);
+        let s2 = steps.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let results: Vec<String> = msgs.iter().filter(|m| m["role"] == "tool").map(text_of).collect();
+            log.lock().unwrap().extend(results.last().cloned());
+            match results.len() {
+                0 => Reply::Tool("task_plan".into(), json!({"steps": s2, "done": 0})),
+                1 => Reply::Tool("task_plan".into(), json!({"steps": s2, "done": 2})),
+                _ => Reply::Text("Listo: hice los tres pasos.".into()),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(150), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool(&tmp, agent, 2);
+        let task = db.task_create(&NewTask { title: "Con plan".into(), ..Default::default() }).unwrap();
+        let run = pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), ..Default::default() }, "Haz el trabajo en tres pasos", false).unwrap();
+        let done = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(done.state, RunState::Review, "{done:?}");
+        let plan: Value = serde_json::from_str(done.plan_json.as_deref().expect("la ejecución guardó el plan")).unwrap();
+        assert_eq!(plan, json!({"steps": steps, "done": 2}));
+        // Mientras trabajaba se vio el primer plan (paso 1 de 3) y luego el avance.
+        let plans: Vec<Value> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunChanged { run: r } if r.id == run.id => r.plan_json.as_deref().and_then(|p| serde_json::from_str(p).ok()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plans.first().map(|p| p["done"].clone()), Some(json!(0)), "{plans:?}");
+        assert!(plans.iter().any(|p| p["done"] == 2 && p["steps"] == steps));
+        // Lo que recibe el modelo de vuelta es corto.
+        assert_eq!(*seen.lock().unwrap(), vec!["ok: paso 1 de 3".to_string(), "ok: paso 3 de 3".to_string()]);
+        pool.shutdown();
+    });
+}
+
 /// Criterio 1 de la Fase 2: 8 ejecuciones a la vez contra GLM-5.4 terminan sin un solo 1302 visible
 /// (sin el repartidor, la 7.ª y la 8.ª fallaban: bench/pool/concurrencia.mjs).
 /// `cargo test --lib -- --ignored ocho_a_la_vez_sin_1302 --nocapture` (~1 min, 8 prompts con glm-5.4).

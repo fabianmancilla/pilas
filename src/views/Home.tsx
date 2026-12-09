@@ -13,7 +13,6 @@ import {
   runDialogReply,
   runPrompt,
   setSetting,
-  RUN_STATE_LABEL,
   TASK_STATUS_LABEL,
   type ImportReportView,
   type InboxItem,
@@ -22,7 +21,7 @@ import {
 } from "../work/api";
 import { dialogAnswered, ACTIVE_STATES } from "../pi/runViews";
 import { ensureTasks, moveTaskNoted, noteRun, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
-import { fmtAgo, fmtDue, fmtElapsed, Glyph, Section, toastError, useTick } from "../components/ui";
+import { fmtAgo, fmtDue, fmtElapsed, Glyph, runLine, Section, toastError, useTick } from "../components/ui";
 
 const KIND: Record<string, string> = {
   permission: "Permiso",
@@ -217,7 +216,7 @@ function RunRow({ e, project }: { e: RunEntry; project?: Project }) {
           {project && project.id !== "general" ? <span className="muted">{project.name} · </span> : null}
           {e.task.title}
         </span>
-        <span className="row-sub">{e.run.activity ?? RUN_STATE_LABEL[e.run.state]}</span>
+        <span className="row-sub">{runLine(e.run)}</span>
       </span>
       <span className="row-end muted">{fmtElapsed(e.run.startedAt ?? e.run.createdAt)}</span>
     </button>

@@ -1024,6 +1024,11 @@ impl Pool {
             }
             Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
+            Effect::Plan(plan) => {
+                if let Ok(run) = self.db.run_update(run_id, &RunPatch { plan_json: Some(Some(plan.to_string())), ..Default::default() }) {
+                    self.emit(AppEvent::RunChanged { run });
+                }
+            }
         }
     }
 

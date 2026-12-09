@@ -168,6 +168,17 @@ kbd {
 .side-head { display: flex; align-items: baseline; justify-content: space-between; }
 .side-head h3 { margin: 0; font-size: 14px; }
 .jobs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+/* Tarea › Plan (F2.8) */
+.plan { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 35%; min-height: 0; overflow-y: auto; }
+.plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.plan-step { display: flex; gap: 6px; align-items: baseline; line-height: 1.35; }
+.plan-mark { flex: none; width: 14px; text-align: center; font-size: 11.5px; }
+.plan-step.done { color: var(--muted); }
+.plan-step.done .plan-mark { color: #2f855a; }
+.plan-step.now { font-weight: 600; }
+.plan-step.now .plan-mark { color: var(--accent); }
+.plan-step.todo .plan-mark { color: var(--muted); }
+.card-run { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .muted { color: var(--muted); }
 .subagents {
   max-height: 45%;
