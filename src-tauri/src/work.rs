@@ -426,6 +426,12 @@ pub async fn run_accept(pool: PoolState<'_>, run_id: String) -> Result<RunAndTas
     pool.close(&run_id, true).map(|(run, task)| RunAndTask { run, task, reverted: None })
 }
 
+/// Deshacer «Marcar hecha» (Inicio): la tarea vuelve a revisión con su aviso.
+#[tauri::command]
+pub async fn run_reopen(pool: PoolState<'_>, run_id: String) -> Result<RunAndTask, String> {
+    pool.reopen(&run_id).map(|(run, task)| RunAndTask { run, task, reverted: None })
+}
+
 /// Revisión → descartar (tarea a siguiente). Con `undo`, antes deshace los cambios en archivos de
 /// todos los intentos de la tarea (F2.7); lo que no se pudo deshacer se informa.
 #[tauri::command]
@@ -500,9 +506,16 @@ pub async fn inbox_list(db: DbState<'_>, open_only: Option<bool>, limit: Option<
     db.inbox_list(open_only.unwrap_or(true), limit)
 }
 
+/// Quitar un aviso (la «×» de Inicio). La ventana se entera con `InboxChanged`.
 #[tauri::command]
-pub async fn inbox_resolve(db: DbState<'_>, id: String, resolution: Option<String>) -> Result<bool, String> {
-    db.inbox_resolve(&id, resolution.as_deref().unwrap_or("visto"))
+pub async fn inbox_resolve(pool: PoolState<'_>, id: String, resolution: Option<String>) -> Result<bool, String> {
+    pool.resolve_inbox(&id, resolution.as_deref().unwrap_or("visto"))
+}
+
+/// Deshacer la «×»: el aviso vuelve a Inicio.
+#[tauri::command]
+pub async fn inbox_reopen(pool: PoolState<'_>, id: String) -> Result<bool, String> {
+    pool.reopen_inbox(&id)
 }
 
 #[tauri::command]
