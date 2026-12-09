@@ -29,7 +29,7 @@ import { ModelSelect } from "../work/models";
 import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
-import { createTaskNoted, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { createTaskNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, Section, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
@@ -77,12 +77,43 @@ async function runTask(task: Task) {
   }
 }
 
-function TaskRow({ task, run, today }: { task: Task; run: Run | null; today: string }) {
+const canRunTask = (task: Task, run: Run | null) => (task.status === "backlog" || task.status === "next") && !run;
+
+type Selectable = { selected: boolean; selecting: boolean; onSelect: (range: boolean) => void };
+
+function TaskRow({ task, run, today, sel }: { task: Task; run: Run | null; today: string; sel?: Selectable }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
-  const canRun = (task.status === "backlog" || task.status === "next") && !run;
+  const canRun = canRunTask(task, run);
   const sub = run ? runLine(run) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
   return (
-    <div className="task-row" role="button" tabIndex={0} onClick={() => navigate({ kind: "task", id: task.id })} onKeyDown={(e) => e.key === "Enter" && navigate({ kind: "task", id: task.id })}>
+    <div
+      className={`task-row ${sel?.selected ? "selected" : ""} ${sel?.selecting ? "selecting" : ""}`}
+      role="button"
+      tabIndex={0}
+      aria-selected={sel ? sel.selected : undefined}
+      onClick={(e) => (sel?.selecting && (e.ctrlKey || e.metaKey || e.shiftKey) ? sel.onSelect(e.shiftKey) : navigate({ kind: "task", id: task.id }))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") navigate({ kind: "task", id: task.id });
+        else if (sel && (e.key === "x" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault();
+          sel.onSelect(e.shiftKey);
+        }
+      }}
+    >
+      {sel && (
+        <input
+          type="checkbox"
+          className="row-check"
+          checked={sel.selected}
+          aria-label={`Seleccionar «${task.title}»`}
+          title="Seleccionar (x). Mayús: un rango"
+          onClick={(e) => {
+            e.stopPropagation();
+            sel.onSelect(e.shiftKey);
+          }}
+          onChange={() => undefined}
+        />
+      )}
       <Glyph task={task} run={run} />
       <span className="row-main">
         <span className="row-title">{task.title}</span>
@@ -153,18 +184,125 @@ const LIST_GROUPS: Array<[TaskStatus, string]> = [
   ["backlog", "Backlog"],
 ];
 
+/** Barra de la selección múltiple (F2.9): ejecutar en paralelo, mover y «para hoy» a la vez. */
+function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Task) => Run | null; clear: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const runnable = tasks.filter((t) => canRunTask(t, runFor(t)));
+  const movable = tasks.filter((t) => !isActive(runFor(t)));
+  const allToday = tasks.every((t) => t.today);
+  const n = tasks.length;
+  const each = async (list: Task[], f: (t: Task) => Promise<unknown>) => {
+    setBusy(true);
+    const failed: string[] = [];
+    for (const t of list) await f(t).catch((e) => failed.push(`«${t.title}»: ${String(e).replace(/^Error: /, "")}`));
+    setBusy(false);
+    if (failed.length) toast(`No se pudo con ${failed.length}: ${failed.join(" · ")}`, "error");
+    return list.length - failed.length;
+  };
+  const runAll = async () => {
+    let queued = 0;
+    const ok = await each(runnable, async (t) => {
+      const r = await taskRun({ taskId: t.id, attach: false });
+      noteRun(r.run, r.task);
+      if (r.run.state === "queued") queued++;
+    });
+    clear();
+    if (ok > 0) {
+      const text = ok === 1 ? "1 tarea trabajando" : queued ? `${ok - queued} trabajando y ${queued} en cola (por el límite de Ajustes)` : `${ok} tareas trabajando en paralelo`;
+      toast(text, "info", { label: "Ver en Inicio", run: () => navigate({ kind: "home" }) });
+    }
+  };
+  const skipped = n - runnable.length;
+  return (
+    <div className="selection-bar" role="toolbar" aria-label="Tareas seleccionadas">
+      <span>
+        <strong>{n}</strong> {n === 1 ? "seleccionada" : "seleccionadas"}
+      </span>
+      <button
+        className="primary"
+        disabled={busy || runnable.length === 0}
+        title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están hechas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
+        onClick={() => void runAll()}
+      >
+        ▶ {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
+      </button>
+      <select
+        className="bulk-move"
+        value=""
+        disabled={busy || movable.length === 0}
+        title={movable.length < n ? `${n - movable.length} trabajando: se quedan donde están` : "Mover todas a…"}
+        onChange={(e) => {
+          const to = e.target.value as TaskStatus;
+          if (to) void each(movable, (t) => moveTaskNoted(t.id, to)).then(clear);
+        }}
+      >
+        <option value="">Mover a…</option>
+        {MOVE_TARGETS.map(([s, label]) => (
+          <option key={s} value={s}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <button disabled={busy} onClick={() => void each(tasks, (t) => updateTaskNoted(t.id, { today: !allToday }))}>
+        ☀ {allToday ? "Quitar de Hoy" : "Para hoy"}
+      </button>
+      <button className="link" onClick={clear}>
+        Quitar selección (Esc)
+      </button>
+    </div>
+  );
+}
+
+/** Selección múltiple de la lista: casilla o «x» en una fila; Mayús, un rango; Esc la quita. */
+function useSelection(order: string[]) {
+  const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  // Lo que ya no está en la lista (se movió, se hizo) sale de la selección.
+  useEffect(() => {
+    setSel((s) => {
+      const keep = [...s].filter((id) => order.includes(id));
+      return keep.length === s.size ? s : new Set(keep);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.join(",")]);
+  useEffect(() => {
+    if (!sel.size) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSel(new Set());
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sel.size]);
+  const toggle = (id: string, range: boolean) => {
+    setSel((s) => {
+      const next = new Set(s);
+      const a = anchor.current ? order.indexOf(anchor.current) : -1;
+      const b = order.indexOf(id);
+      if (range && a >= 0 && b >= 0) {
+        for (const x of order.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(x);
+      } else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    anchor.current = id;
+  };
+  return { sel, toggle, clear: () => setSel(new Set()) };
+}
+
 function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string }) {
   const [showDone, setShowDone] = useState(false);
+  const groups = LIST_GROUPS.map(([status, label]) => [status, label, tasks.filter((t) => t.status === status)] as const);
+  const order = [...groups.flatMap(([, , items]) => items), ...(showDone ? done : [])].map((t) => t.id);
+  const { sel, toggle, clear } = useSelection(order);
+  const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
+  const picked = [...tasks, ...done].filter((t) => sel.has(t.id));
   return (
     <div className="task-list">
-      {LIST_GROUPS.map(([status, label]) => {
-        const items = tasks.filter((t) => t.status === status);
+      {groups.map(([status, label, items]) => {
         if (!items.length && (status === "doing" || status === "review")) return null;
         return (
           <Section key={status} title={label} count={items.length}>
             {items.length === 0 && <p className="empty-note">{status === "next" ? "Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente." : "Sin tareas."}</p>}
             {items.map((t) => (
-              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} />
+              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} />
             ))}
           </Section>
         );
@@ -180,8 +318,9 @@ function ListView({ tasks, done, runFor, today }: { tasks: Task[]; done: Task[];
           )
         }
       >
-        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} />)}
+        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} />)}
       </Section>
+      {picked.length > 0 && <SelectionBar tasks={picked} runFor={runFor} clear={clear} />}
     </div>
   );
 }
