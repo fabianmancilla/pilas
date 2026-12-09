@@ -17,6 +17,7 @@ import { projectRoot } from "../lib/project.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { lessonsFor } from "../lib/lessons.ts";
 import { approxTokens, type Hit, type Kind } from "../lib/memory-store.ts";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 
@@ -165,6 +166,16 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_settled", async () => {
     recall = undefined; // la próxima petición buscará de nuevo
+  });
+
+  // Subagentes: no ven esta conversación ni cargan esta extensión. Las lecciones relevantes para su
+  // tarea van al final de lo que se les pide, como con claude_code (no al retomar uno: ya las tiene).
+  pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName !== "Agent") return;
+    const input = (event as any).input as { prompt?: unknown; resume?: unknown } | undefined;
+    if (!input || typeof input.prompt !== "string" || !input.prompt.trim() || input.resume) return;
+    const lessons = await lessonsFor(input.prompt, ctx.cwd);
+    if (lessons.block) input.prompt += lessons.block;
   });
 
   pi.registerTool({
