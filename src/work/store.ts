@@ -11,6 +11,7 @@ import {
   listProjects,
   moveTask,
   quitApp,
+  retroJobs,
   runsOpen,
   subscribe,
   updateTask,
@@ -18,6 +19,7 @@ import {
   type InboxItem,
   type NewTask,
   type Project,
+  type RetroJobResult,
   type Run,
   type Task,
   type TaskPatch,
@@ -38,6 +40,11 @@ export function turnsTitle(turns: TurnUse[]): string {
 
 export type RunEntry = { run: Run; task: Task };
 
+/** Retrospectiva en cola o corriendo (retro.rs), por ejecución. */
+export type RetroJob = { state: "queued" | "running"; taskId: string | null; projectId: string | null; sessionFile: string };
+/** Cómo terminó la última retrospectiva de una ejecución (desde que se abrió la ventana). */
+export type RetroLast = { result: RetroJobResult | null; error: string | null; at: number };
+
 export type WorkState = {
   ready: boolean;
   /** Sin archivar; General primero. */
@@ -56,6 +63,9 @@ export type WorkState = {
   tasksVersion: number;
   /** Pidieron salir con tareas trabajando: la ventana confirma. */
   quitAsk: { active: number } | null;
+  /** Retrospectivas: en curso por ejecución, la última terminada y un contador que sube con cada una
+   *  (Historial y Notas se vuelven a pedir). */
+  retro: { jobs: Record<string, RetroJob>; last: Record<string, RetroLast>; rev: number };
   error: string | null;
 };
 
@@ -69,6 +79,7 @@ let state: WorkState = {
   tasks: {},
   tasksVersion: 0,
   quitAsk: null,
+  retro: { jobs: {}, last: {}, rev: 0 },
   error: null,
 };
 const listeners = new Set<() => void>();
@@ -100,11 +111,18 @@ export async function startWork() {
   started = true;
   try {
     await subscribe(onEvent);
-    await Promise.all([refreshProjects(), refreshRuns(), loadInbox()]);
+    await Promise.all([refreshProjects(), refreshRuns(), loadInbox(), loadRetroJobs()]);
     set({ ready: true });
   } catch (e) {
     set({ error: String(e), ready: true });
   }
+}
+
+async function loadRetroJobs() {
+  const list = await retroJobs().catch(() => []);
+  const jobs: Record<string, RetroJob> = {};
+  for (const j of list) jobs[j.runId] = { state: j.state, taskId: null, projectId: null, sessionFile: j.sessionFile };
+  set((s) => ({ retro: { ...s.retro, jobs } }));
 }
 
 export async function refreshProjects() {
@@ -233,6 +251,18 @@ function onEvent(ev: AppEvent) {
     case "quitRequested":
       set({ quitAsk: { active: ev.active } });
       return;
+    case "retroChanged": {
+      const jobs = { ...state.retro.jobs };
+      if (ev.state === "queued" || ev.state === "running") {
+        jobs[ev.runId] = { state: ev.state, taskId: ev.taskId, projectId: ev.projectId, sessionFile: ev.sessionFile };
+        set({ retro: { ...state.retro, jobs } });
+      } else {
+        delete jobs[ev.runId];
+        const last = { ...state.retro.last, [ev.runId]: { result: ev.result, error: ev.error, at: Date.now() } };
+        set({ retro: { jobs, last, rev: state.retro.rev + 1 } });
+      }
+      return;
+    }
   }
 }
 

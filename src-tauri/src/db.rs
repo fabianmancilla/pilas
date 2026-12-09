@@ -956,6 +956,20 @@ impl Db {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
+    /// Ejecuciones que ya no trabajan, con conversación, terminadas desde `since` (ms): las más
+    /// recientes primero. La puesta al día de las retrospectivas al abrir Pilas (retro.rs).
+    pub fn runs_finished_since(&self, since: i64, limit: usize) -> R<Vec<Run>> {
+        let conn = self.lock();
+        let sql = format!(
+            "SELECT {RUN_COLS} FROM runs WHERE session_file IS NOT NULL AND ended_at >= ?1 AND state NOT IN ({}) \
+             ORDER BY ended_at DESC LIMIT ?2",
+            RunState::active_sql_list()
+        );
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
+        let rows = stmt.query_map(params![since, limit as i64], run_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
     /// (archivo de sesión, tarea, título) de las ejecuciones con sesión: de un proyecto o de todos.
     /// Sirve para ubicar las retrospectivas (que se guardan por archivo de sesión).
     pub fn session_tasks(&self, project_id: Option<&str>) -> R<Vec<(String, String, String)>> {

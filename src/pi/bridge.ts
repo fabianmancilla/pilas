@@ -127,6 +127,7 @@ export type SkillsSnapshot = { v: 1; promptTokens: number; warn: boolean; skills
 
 export type RetroSnapshot = { v: 1; running: string | null; last: RetroOutcome | null; model: string };
 /** Retrospectiva de la conversación abierta (despierta su proceso si estaba apagado). */
+/** `/pilas-retro` dentro del proceso de Pi (para Pi sin Pilas). En Pilas la retrospectiva la hace Rust: `retroNow`. */
 export const runRetro = () => rpc({ type: "prompt", message: "/pilas-retro" });
 
 /** Controla subagentes vía comandos de pilas-bridge (se ejecutan al instante, incluso en un turno). */

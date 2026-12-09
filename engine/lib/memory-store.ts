@@ -87,6 +87,8 @@ function withBusyRetry<T>(fn: () => T, tries = 20): T {
 export class MemoryStore {
   readonly db: DatabaseSync;
   private vectors = new Map<string, Float32Array>();
+  /** `updated_at` de la nota cuando se tomó su vector: si otro proceso la cambia, se vuelve a leer. */
+  private vecAt = new Map<string, number>();
   private readonly embedder: Embedder;
 
   constructor(path: string, embedder: Embedder) {
@@ -114,8 +116,9 @@ export class MemoryStore {
         throw e;
       }
     });
-    for (const row of this.db.prepare("SELECT id, embedding FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
+    for (const row of this.db.prepare("SELECT id, embedding, updated_at FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
       this.vectors.set(row.id, fromBlob(row.embedding));
+      this.vecAt.set(row.id, row.updated_at);
     }
   }
 
@@ -155,6 +158,12 @@ export class MemoryStore {
       at INTEGER NOT NULL,
       model TEXT,
       result TEXT
+    )`);
+    // F2.10: quién está haciendo la retrospectiva de cada sesión (claimRetro).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS retro_claims (
+      session_file TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      at INTEGER NOT NULL
     )`);
   }
 
@@ -196,11 +205,20 @@ export class MemoryStore {
   /** Notas visibles desde el proyecto actual: globales + las de este proyecto. */
   private visible(project: string | null, kinds: Kind[]): Note[] {
     const marks = kinds.map(() => "?").join(",");
-    return (
-      this.db
-        .prepare(`SELECT * FROM notes WHERE kind IN (${marks}) AND (scope = 'global' OR project = ?)`)
-        .all(...kinds, project ?? "") as any[]
-    ).map((r) => this.row(r));
+    const rows = this.db
+      .prepare(`SELECT * FROM notes WHERE kind IN (${marks}) AND (scope = 'global' OR project = ?)`)
+      .all(...kinds, project ?? "") as any[];
+    for (const r of rows) this.syncVector(r);
+    return rows.map((r) => this.row(r));
+  }
+
+  /** Otros procesos (otras tareas, la retrospectiva de Pilas) también guardan y corrigen notas: su
+   *  vector se toma de la base cuando la nota es nueva para este proceso o cambió desde que la leyó. */
+  private syncVector(r: any) {
+    if (this.vecAt.get(r.id) === r.updated_at) return;
+    if (r.embedding) this.vectors.set(r.id, fromBlob(r.embedding));
+    else this.vectors.delete(r.id);
+    this.vecAt.set(r.id, r.updated_at);
   }
 
   async save(input: {
@@ -228,6 +246,7 @@ export class MemoryStore {
         .run(text, input.kind, input.scope, project, input.source, now, vec ? toBlob(vec) : null, vec ? "embeddinggemma-300m" : null, old.id);
       if (vec) this.vectors.set(old.id, vec);
       else this.vectors.delete(old.id);
+      this.vecAt.set(old.id, now);
       return { status: "updated", note: this.get(old.id)! };
     }
 
@@ -251,6 +270,7 @@ export class MemoryStore {
       )
       .run(id, input.kind, input.scope, project, text, input.source, now, now, vec ? toBlob(vec) : null, vec ? "embeddinggemma-300m" : null);
     if (vec) this.vectors.set(id, vec);
+    this.vecAt.set(id, now);
     return { status: "saved", note: this.get(id)! };
   }
 
@@ -259,6 +279,7 @@ export class MemoryStore {
     if (!note) return undefined;
     this.db.prepare("DELETE FROM notes WHERE id = ?").run(id);
     this.vectors.delete(id);
+    this.vecAt.delete(id);
     return note;
   }
 
@@ -328,6 +349,29 @@ export class MemoryStore {
   findBySource(source: string, kind: Kind): Note | undefined {
     const r = this.db.prepare("SELECT * FROM notes WHERE source = ? AND kind = ? ORDER BY updated_at DESC LIMIT 1").get(source, kind);
     return r ? this.row(r) : undefined;
+  }
+
+  /**
+   * Toma la retrospectiva de una sesión (F2.10): una sola a la vez entre todos los procesos (la
+   * extensión de cada tarea y el ayudante que lanza Pilas). Un reclamo de más de `ttlMs` es de un
+   * proceso que murió: se puede retomar. Devuelve si quedó para `owner`.
+   */
+  claimRetro(sessionFile: string, owner: string, ttlMs = 15 * 60_000): boolean {
+    const now = Date.now();
+    return withBusyRetry(() => {
+      const r = this.db
+        .prepare(
+          `INSERT INTO retro_claims (session_file, owner, at) VALUES (?, ?, ?)
+           ON CONFLICT(session_file) DO UPDATE SET owner = excluded.owner, at = excluded.at
+           WHERE retro_claims.at < ? OR retro_claims.owner = excluded.owner`,
+        )
+        .run(sessionFile, owner, now, now - ttlMs);
+      return Number(r.changes) > 0;
+    });
+  }
+
+  releaseRetro(sessionFile: string, owner: string) {
+    withBusyRetry(() => this.db.prepare("DELETE FROM retro_claims WHERE session_file = ? AND owner = ?").run(sessionFile, owner));
   }
 
   saveRetro(r: RetroRecord) {

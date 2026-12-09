@@ -1,10 +1,10 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Notas y skills) · Tarea · Ajustes, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Notas y skills | Historial) · Tarea · Ajustes, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
 
-export type ProjectTab = "tasks" | "notes";
+export type ProjectTab = "tasks" | "notes" | "history";
 export type Route =
   | { kind: "home" }
   | { kind: "settings" }

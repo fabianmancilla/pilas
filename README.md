@@ -7,7 +7,7 @@ Claude Code se usa como trabajador por CLI (`claude -p`), y se pueden combinar m
 ## Arquitectura
 
 ```
-React/TS (src/)            Inicio · Proyecto (Tareas | Notas y skills) · Tarea (chat) · Ajustes · Ctrl+K — solo pinta
+React/TS (src/)            Inicio · Proyecto (Tareas | Notas y skills | Historial) · Tarea (chat) · Ajustes · Ctrl+K — solo pinta
    ▲ Channel app_subscribe │ invoke: task_quick_start · run_prompt · run_rpc · run_stop · knowledge_* · …
 Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecuciones, avisos)
    pool.rs                 una ejecución = una sesión de Pi = ≤1 proceso; apagado por inactividad,
@@ -18,6 +18,8 @@ Rust (src-tauri/src/)      dueño del estado: pilas.db (proyectos, tareas, ejecu
    changes.rs              cola de cambios por archivo: diario, quién más tocó un archivo, copias;
                            revisión: tramos por intento, estado hoy, deshacer y volver a aplicar
    review.rs               diferencias por líneas y aplicar/deshacer un cambio sobre la versión de hoy
+   embed.rs                un solo servicio de embeddings para todos (engine/services/embed.ts)
+   retro.rs                retrospectiva al terminar cada ejecución, una a la vez (engine/helpers/retro.ts)
    tray.rs                 bandeja de Windows: cerrar = ocultar, Abrir / Salir, una sola instancia
    titles.rs · helpers.rs  títulos con el modelo barato vía engine/helpers/*.ts (fuera del agente)
    ▲ JSONL (proc.rs: Job Object por proceso, sin huérfanos)
@@ -43,6 +45,10 @@ node engine/…/pi --mode rpc --session-dir … --session-id <ejecución> -e eng
 | `src-tauri/src/pi.rs` | Rutas de Pi y del motor, registro del guardián, catálogo de modelos (`--list-models`, en memoria), modelo predeterminado (`settings.json`). Override de pruebas: `PILAS_AGENT_DIR`. |
 | `src-tauri/src/tray.rs` | Bandeja de Windows: cerrar la ventana la oculta y las tareas siguen; *Abrir Pilas* / *Salir* (si algo trabaja, la ventana pregunta antes); tooltip «Pilas · N trabajando · N te necesitan». Una sola instancia (`tauri-plugin-single-instance`): abrir Pilas otra vez muestra la que está; `pilas --salir` pide salir a la que corre. Las instancias de prueba (`PILAS_DB`) tienen identificador propio y dicen PRUEBA en el título y la barra. |
 | `src-tauri/src/titles.rs`, `helpers.rs`, `engine/helpers/` | Título automático de capturas largas (más de 60 caracteres o varias líneas) con el modelo barato, en segundo plano (la tarea se crea al instante con un título provisional); el texto completo queda como primer mensaje o en las notas; no pisa un título que cambiaste. `helpers.rs` corre ayudantes de Node de una sola llamada (`title.ts`, `skills.ts`): JSON por stdin, una línea JSON por stdout. |
+| `src-tauri/src/embed.rs`, `engine/services/embed.ts` | Embeddings compartidos (F2.3): un solo EmbeddingGemma para todos los procesos, en 127.0.0.1 con token. Lo arranca el primer proceso que usa la memoria (Job Object), se apaga tras 10 min sin procesos o al salir; si se cae, vuelve en el mismo puerto, y si se cae 3 veces en 2 min cada proceso carga el suyo (`embedder.ts` también lo carga si el servicio no responde). 4 tareas: de 2860 MB a 1353 MB. `PILAS_EMBED_SHARED=0` lo apaga. |
+| `src-tauri/src/retro.rs`, `engine/helpers/retro.ts`, `engine/lib/retro-core.ts` | Retrospectiva al terminar cada ejecución (F2.4): cuando se apaga el proceso de una ejecución que ya no trabaja, su conversación entra a una cola de una a la vez; el ayudante la revisa fuera del agente con el modelo barato y deja episodio, lecciones y calificaciones en la memoria. Una sesión no se repite (cola + reclamo en `memory.db`). Al abrir Pilas pone al día las que faltan. `PILAS_RETRO=0` la apaga. |
+| `src/views/History.tsx` | Proyecto › **Historial**: un resumen por conversación terminada (qué se pidió, qué se logró, qué quedó), por día, con su tarea y lo que Pilas aprendió de ella; muestra las que se están repasando. |
+| `engine/lib/json-file.ts` | JSON compartido entre procesos (F2.10): candado con O_EXCL y escritura atómica. Lo usa `skills/.usage.json`. |
 | `src-tauri/src/knowledge.rs` | Proyecto › Notas y skills y Ajustes, leídos del disco sin proceso de Pi: memoria (`memory.db`: notas del proyecto por raíz git o carpeta, globales, olvidar), skills (globales y `.pi/skills` del proyecto; borrar con respaldo en `.trash`; aplicar un borrador de la retrospectiva con las reglas de `skills-store.ts`) y retrospectivas ubicadas por tarea. |
 | `src/work/api.ts`, `src/pi/bridge.ts`, `src/pi/store.ts` | Cliente TS (proyectos, tareas, ejecuciones, eventos) + `rpc()` a la tarea abierta + reducer de eventos de Pi. |
 | `src/work/store.ts`, `src/pi/runViews.ts`, `src/nav.ts` | Estado de la ventana: proyectos, ejecuciones abiertas, avisos y pool (copia de lo que manda Rust); una vista por ejecución con `useSyncExternalStore` (solo la tarea abierta se repinta con cada token); navegación con atrás/adelante. |
@@ -80,7 +86,7 @@ Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
 | Episodios | misma base, `kind=episode` | Solo con la herramienta `memory_search` |
 | Procedimientos | skills de Pi | Descripción de una línea; el cuerpo se carga al usarse |
 
-- Embeddings: EmbeddingGemma-300m q4 en CPU dentro de Pi (ver `bench/embeddings`). El modelo carga en segundo plano (~1.6 s) y, si no está disponible, la búsqueda cae a palabras (FTS5).
+- Embeddings: EmbeddingGemma-300m q4 en CPU (ver `bench/embeddings`), en **un solo servicio para todos los procesos** (`engine/services/embed.ts`, lo maneja `embed.rs`). Sin Pilas (Pi en una terminal) o si el servicio no responde, el modelo carga dentro del proceso (~1.6 s); si no está disponible, la búsqueda cae a palabras (FTS5). Prueba: `node engine/scripts/embed-test.ts`.
 - Herramientas: `memory_search`, `memory_save` (detecta duplicados a partir de 0.90 de similitud y pide `replaces` o `force`) y `memory_forget`. Su costo fijo es de ~360 tokens (prompt base: 4.9K → 5.3K).
 - La UI muestra qué notas se usaron en cada turno y deja ver o borrar todas las notas y editar el núcleo.
 - Pruebas: `node engine/scripts/memory-test.ts` (calidad y respaldo, sin Pi) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
@@ -98,11 +104,13 @@ fricción (automática, 0 tokens) → retrospectiva (modelo barato, fuera del co
    - un **veredicto por nota usada**: útil +1, irrelevante -1, o incorrecta, que se corrige o se borra. Una nota que llega a -3 se borra sola;
    - **skills sugeridas**: solo se proponen, no se crean.
 3. **Cuándo corre:**
-   - con el botón *retrospectiva* de la UI (`/pilas-retro`);
-   - al iniciar cada sesión, sobre las sesiones de los últimos 7 días sin revisar o que siguieron usándose después de su revisión (máximo 3). Así sobrevive a cierres bruscos de la app.
+   - en Pilas, al terminar cada ejecución: cuando se apaga su proceso (aceptada, descartada, detenida, fallida o en revisión tras 10 min sin uso), en una cola de una a la vez (`retro.rs` → `engine/helpers/retro.ts`). Al abrir Pilas pone al día las conversaciones terminadas de los últimos 7 días que no tienen retrospectiva o que siguieron después de la suya (máximo 10). El episodio aparece en Proyecto › **Historial**;
+   - con el botón *retrospectiva* de la Tarea (va primero en la misma cola; no despierta a Pi);
+   - Pi en una terminal (sin Pilas): `/pilas-retro` y la puesta al día al iniciar cada sesión (máximo 3).
+   La lógica es una sola (`engine/lib/retro-core.ts`) y una sesión la revisa uno solo a la vez (reclamo en `memory.db`).
 4. **Costo en el prompt principal:** 0 tokens. No registra herramientas; es solo un comando.
 
-Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <modelo> "<prompt>"`.
+Pruebas: `node engine/scripts/retro-test.ts` (sin modelo: omitidas, episodio, lección, «al día», reclamo), `cargo test --lib -- --ignored retro_al_terminar --nocapture` (Pi real + modelo falso: aceptar → retrospectiva → Historial) y `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <modelo> "<prompt>"`.
 
 ## Guardián: permisos, un modelo local, recuperación
 
@@ -118,7 +126,7 @@ Pruebas: `SMOKE_PERSIST=1 SMOKE_FOLLOWUP="..." SMOKE_RETRO=1 npm run smoke -- <m
 
 Smoke: `SMOKE_APPROVE=once|session|deny` responde los diálogos de permiso.
 
-Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ignored <nombre> --nocapture`): `turnos_con_pi_real` (~45 s, ~$0.025: fila de turnos, matar un proceso con el turno tomado, dos tareas en el mismo repositorio), `ocho_a_la_vez_sin_1302` (~15 s, ~$0.05: 8 a la vez con glm-5.4), `un_modelo_local_a_la_vez`, `un_escritorio_a_la_vez`, `un_archivo_varias_tareas` (3 tareas cambian el mismo archivo), `subagente_en_la_cola_de_cambios` (también dentro de un subagente), `arranque_que_falla` (Pi que muere al arrancar se reintenta con el mismo mensaje), `intentos_deshacer_y_quedarse` (otro intento desde cero, quedarse con uno y con otro, descartar deshaciendo) y `claude_code_en_el_diario` (Claude Code falso, `engine/scripts/fixtures/fake-claude.mjs`, que corre los hooks como el de verdad) — gratis: modelo falso con guion en 127.0.0.1 y extensiones de prueba en `engine/scripts/fixtures/`; no cargan modelos ni tocan el escritorio.
+Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ignored <nombre> --nocapture`): `turnos_con_pi_real` (~45 s, ~$0.025: fila de turnos, matar un proceso con el turno tomado, dos tareas en el mismo repositorio), `ocho_a_la_vez_sin_1302` (~15 s, ~$0.05: 8 a la vez con glm-5.4), `un_modelo_local_a_la_vez`, `un_escritorio_a_la_vez`, `un_archivo_varias_tareas` (3 tareas cambian el mismo archivo), `subagente_en_la_cola_de_cambios` (también dentro de un subagente), `arranque_que_falla` (Pi que muere al arrancar se reintenta con el mismo mensaje), `intentos_deshacer_y_quedarse` (otro intento desde cero, quedarse con uno y con otro, descartar deshaciendo), `claude_code_en_el_diario` (Claude Code falso, `engine/scripts/fixtures/fake-claude.mjs`, que corre los hooks como el de verdad), `embeddings_compartidos` (ningún proceso de Pi carga el modelo; el servicio se cae y vuelve; se apaga con el pool) y `retro_al_terminar` — gratis: modelo falso con guion en 127.0.0.1 y extensiones de prueba en `engine/scripts/fixtures/`; no cargan modelos ni tocan el escritorio.
 
 ## Skills propios (Pilas aprende procedimientos)
 
@@ -171,6 +179,10 @@ Pendiente:
   - [ ] F2: varias a la vez. Puntos de control E–H en `docs/PLAN-PROYECTOS.md`.
     - [x] Punto E: turnos y pool a 4. Repartidor de turnos entre procesos (cupo por modelo, un modelo local, un escritorio; un proceso que muere suelta todo) y admisión (4 a la vez en Ajustes, *a la vez* por proyecto, una por repositorio git, tus tareas antes que las rutinas); la tarea en cola dice por qué espera. Criterios 1, 5 y 6 verificados con Pi real: 8 a la vez con glm-5.4 sin un 1302; matar un proceso con el turno tomado lo libera en 0.5 s; nunca dos usando el escritorio ni dos con modelo local.
     - [ ] Punto F: embeddings compartidos, retro disparada por Rust, bandeja de avisos con notificaciones, escrituras concurrentes.
+      - [x] F2.3: un solo servicio de embeddings para todos los procesos (4 tareas: de 2860 MB a 1353 MB), con respaldo local.
+      - [x] F2.4: retrospectiva al terminar cada ejecución, una a la vez y sin repetir; Proyecto › Historial; el botón *retrospectiva* ya no despierta a Pi.
+      - [x] F2.10: `skills/.usage.json` con candado y escritura atómica (antes se perdían usos y podía borrarse); reclamo de la retrospectiva por sesión; las notas nuevas de otro proceso se encuentran por significado sin reiniciar.
+      - [ ] F2.5: bandeja de avisos unificada con notificaciones de Windows.
     - [ ] Punto G: cola de cambios por archivo (sin copias aisladas) y revisión completa.
       - [x] F2.6: varias tareas en el mismo repositorio; una escritura a la vez por archivo, nadie pisa versiones que no vio, git no descarta cambios de otra tarea, diario y copias de cada cambio, Tarea › archivos cambiados. Al probarlo con procesos reales se arreglaron: «database is locked» en la memoria al arrancar varios Pi a la vez, reintento del arranque con el mensaje original, error con código y stderr, `settings.json` escrito con candado y de forma atómica.
       - [x] F2.7: Tarea › Resultados (resumen, diferencias por archivo, documentos nuevos, capturas); deshacer o volver a aplicar cada intento (todo o por archivo) sin llevarse lo que otros cambiaron después; *Otro intento* con un modelo o con Claude Code, desde cero o encima; *Quedarme con este intento*; *Descartar* deshaciendo o conservando. Claude Code entra a la cola de cambios con sus hooks.

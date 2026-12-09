@@ -23,7 +23,9 @@ use crate::{
     changes,
     broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
     db::{Db, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
+    embed::EmbedService,
     model::{RunEvent, RunState, TaskEvent},
+    retro::{RetroDeps, RetroJobView, RetroQueue},
     proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
     runs::{clip, is_turn_record, Dialog, Effect, Tracker},
 };
@@ -56,6 +58,13 @@ pub struct PoolConfig {
     pub limits: Limits,
     /// Copias del contenido de antes y de después de cada cambio (changes.rs; `PILAS_CHANGES_DIR`).
     pub changes_dir: PathBuf,
+    /// Un solo modelo de embeddings para todos los procesos (embed.rs, F2.3). `PILAS_EMBED_SHARED=0`
+    /// lo apaga: cada proceso carga el suyo, como antes.
+    pub shared_embeddings: bool,
+    /// Retrospectiva al terminar cada ejecución (retro.rs, F2.4). `PILAS_RETRO=0` la apaga.
+    pub retro: bool,
+    /// Espera antes de la puesta al día de retrospectivas al abrir Pilas.
+    pub retro_catch_up_after: Duration,
 }
 
 impl PoolConfig {
@@ -74,6 +83,10 @@ impl PoolConfig {
             extra_env: Vec::new(),
             turns: true,
             limits: Limits::default(),
+            shared_embeddings: std::env::var("PILAS_EMBED_SHARED").map(|v| v != "0").unwrap_or(true),
+            // En pruebas, apagada salvo que la prueba la pida: muchas usan el agente real (su memoria).
+            retro: !cfg!(test) && std::env::var("PILAS_RETRO").map(|v| v != "0").unwrap_or(true),
+            retro_catch_up_after: Duration::from_secs(90),
         }
     }
 }
@@ -96,6 +109,17 @@ pub enum AppEvent {
     PoolChanged { active: usize, queued: usize, live: usize, max_active: usize, turns: Vec<TurnUse> },
     /// *Salir* con tareas trabajando: la ventana pregunta antes (tray.rs).
     QuitRequested { active: usize },
+    /// Retrospectiva de una conversación (retro.rs): `queued` · `running` · `done` (con lo que dejó en
+    /// la memoria) · `error`.
+    RetroChanged {
+        run_id: String,
+        task_id: Option<String>,
+        project_id: Option<String>,
+        session_file: String,
+        state: String,
+        result: Option<Value>,
+        error: Option<String>,
+    },
 }
 
 pub type Sink = Arc<dyn Fn(AppEvent) + Send + Sync>;
@@ -149,13 +173,39 @@ pub struct Pool {
     sink: Sink,
     inner: StdMutex<Inner>,
     me: Weak<Pool>,
+    /// Servicio de embeddings compartido (embed.rs): lo arranca el primer proceso que lo necesita.
+    embed: Arc<EmbedService>,
+    /// Retrospectivas, una a la vez (retro.rs).
+    retro: Arc<RetroQueue>,
 }
 
 impl Pool {
     pub fn new(db: Arc<Db>, cfg: PoolConfig, sink: Sink) -> Arc<Pool> {
         let inner = Inner { broker: Broker::new(cfg.limits.clone()), max_active: cfg.max_active.max(1), ..Default::default() };
-        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone() });
+        let embed = EmbedService::new(&cfg.engine, cfg.shared_embeddings);
+        let retro = RetroQueue::new(RetroDeps {
+            db: db.clone(),
+            sink: sink.clone(),
+            embed: embed.clone(),
+            engine: cfg.engine.clone(),
+            agent_dir: cfg.agent_dir.clone(),
+            extra_env: cfg.extra_env.clone(),
+            enabled: cfg.retro,
+        });
+        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone(), embed, retro });
         pool.recover_after_restart();
+        // Retrospectivas que quedaron pendientes (Pilas se cerró antes): sin estorbar el arranque.
+        let weak = Arc::downgrade(&pool);
+        let delay = pool.cfg.retro_catch_up_after;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            if let Some(p) = weak.upgrade() {
+                let n = p.retro.catch_up();
+                if n > 0 {
+                    eprintln!("[retro] puesta al día: {n} conversaciones por revisar");
+                }
+            }
+        });
         let weak = Arc::downgrade(&pool);
         let every = pool.cfg.reap_every;
         tauri::async_runtime::spawn(async move {
@@ -581,6 +631,8 @@ impl Pool {
 
     /// Apaga todos los procesos (al salir de Pilas). Sus ejecuciones conservan el estado.
     pub fn shutdown(&self) {
+        // Lo que se apaga ahora no se revisa ya: lo pone al día la próxima vez que abra Pilas.
+        self.retro.close();
         let procs: Vec<Arc<PiProc>> = {
             let mut i = self.lock();
             i.live.values_mut().map(|l| {
@@ -591,6 +643,41 @@ impl Pool {
         for p in procs {
             p.kill();
         }
+        self.embed.stop();
+    }
+
+    /// Retrospectiva de una ejecución ahora (botón de la Tarea): primero en la cola y aunque ya esté al día.
+    pub fn retro_now(&self, run_id: &str) -> R<()> {
+        if !self.retro.enabled() {
+            return Err("las retrospectivas están apagadas (PILAS_RETRO=0)".into());
+        }
+        let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        let file = run.session_file.filter(|f| Path::new(f).is_file()).ok_or("la ejecución todavía no tiene conversación")?;
+        self.retro.push(&run.id, &file, true);
+        Ok(())
+    }
+
+    /// Retrospectivas en curso y en cola.
+    pub fn retro_jobs(&self) -> Vec<RetroJobView> {
+        self.retro.jobs()
+    }
+
+    /// Puesta al día de retrospectivas (pruebas; al abrir Pilas corre sola).
+    #[cfg(test)]
+    pub fn retro_catch_up(&self) -> usize {
+        self.retro.catch_up()
+    }
+
+    /// Pid del servicio de embeddings, si está corriendo (pruebas).
+    #[cfg(test)]
+    pub fn embed_pid(&self) -> Option<u32> {
+        self.embed.pid()
+    }
+
+    /// URL y token del servicio (pruebas).
+    #[cfg(test)]
+    pub fn embed_access(&self) -> (String, String) {
+        (self.embed.url(), self.embed.token().to_string())
     }
 
     // ─────────────────────── Cola ───────────────────────
@@ -803,10 +890,19 @@ impl Pool {
         }
         // El modelo barato de Ajustes también hace las retrospectivas (igual que los títulos).
         env.push(("PILAS_RETRO_MODEL".to_string(), crate::titles::cheap_model(&self.db)));
+        if self.retro.enabled() {
+            // Las retrospectivas las lanza Pilas al terminar cada ejecución (retro.rs), una a la vez:
+            // el proceso no se pone al día por su cuenta.
+            env.push(("PILAS_RETRO_CATCHUP".to_string(), "0".to_string()));
+        }
         if self.cfg.turns {
             env.push(("PILAS_TURNS".to_string(), "1".to_string()));
         }
         env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
+        // Un solo modelo de embeddings para todos (F2.3); sin servicio, el proceso carga el suyo.
+        if let Some(vars) = self.embed.ensure() {
+            env.extend(vars);
+        }
         env.extend(self.cfg.extra_env.iter().cloned());
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
@@ -1227,11 +1323,18 @@ impl Pool {
         self.send_grants(grants);
         self.emit(AppEvent::RunProcess { run_id: run_id.to_string(), pid, alive: false, code });
         self.emit_pool();
+        let run = self.db.run_get(run_id).ok().flatten();
+        // Terminó (aceptada, descartada, detenida, fallida o en revisión y sin uso): su retrospectiva.
+        if let Some(r) = run.as_ref().filter(|r| !r.state.is_active()) {
+            if let Some(f) = r.session_file.as_deref() {
+                self.retro.push(&r.id, f, false);
+            }
+        }
         if was_stopping {
             self.pump();
             return;
         }
-        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
+        let Some(run) = run else { return };
         if !run.state.is_active() {
             return; // se cayó sin trabajo: se reanuda cuando haga falta
         }
@@ -1291,6 +1394,13 @@ impl Pool {
     }
 
     fn reap(&self) {
+        // Embeddings compartidos: siguen mientras haya procesos; sin ninguno, se apagan tras el mismo
+        // rato que un proceso inactivo.
+        if self.lock().live.is_empty() {
+            self.embed.reap(self.cfg.idle_timeout);
+        } else {
+            self.embed.touch();
+        }
         let (expired, grants) = self.lock().broker.expire(Instant::now(), TURN_TTL_MODEL, TURN_TTL_DESKTOP, TURN_TTL_FILE);
         for a in &expired {
             eprintln!("[turnos] venció el turno de {} de {} ({}): nadie lo soltó", a.resource.label(), a.owner.run_id, a.who);

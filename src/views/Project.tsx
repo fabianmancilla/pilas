@@ -23,6 +23,7 @@ import {
 } from "../work/api";
 import { ModelSelect } from "../work/models";
 import { ProjectKnowledge } from "./Knowledge";
+import { ProjectHistory } from "./History";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { createTaskNoted, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, Section, toast, toastError } from "../components/ui";
@@ -392,6 +393,9 @@ function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; 
         <button role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
           Notas y skills
         </button>
+        <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "on" : ""} onClick={() => go("history")}>
+          Historial
+        </button>
       </div>
       {tab === "tasks" && (
         <div className="seg" role="tablist" aria-label="Vista">
@@ -454,6 +458,8 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
       <ProjectTabs id={id} tab={tab} mode={mode} setMode={setMode} />
       {tab === "notes" ? (
         <ProjectKnowledge project={project} />
+      ) : tab === "history" ? (
+        <ProjectHistory project={project} />
       ) : (
         <>
           <QuickAdd projectId={id} />
