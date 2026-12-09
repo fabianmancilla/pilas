@@ -165,14 +165,19 @@ Reglas fijas:
 
 Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: solo íconos y «Ahora» como panel; laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
 
-Estilo visual, decidido con maquetas el 9 dic (v2 a v10; la base es `Inicio v10.html`):
+Estilo visual, decidido con maquetas el 9 dic (v2 a v11; la base es `Inicio v11.html`):
 
 - **Volumen «Sutil»:** los paneles flotan como vidrio claro y las tarjetas tienen sombras en capas suaves.
 - **Una sola luz, de arriba a la izquierda,** para todo el sistema. Las sombras caen hacia abajo y un poco a la derecha (x ≈ y/2). Los brillos van en los cantos de arriba y de la izquierda.
 - **Solo lo que se presiona tiene relieve.** Los botones son perillas en estilo neumorfismo, metidas en el panel por un carril sin borde. El carril es casi negro pegado al botón y se desvanece hacia afuera: unos 10 px abajo a la derecha y unos 4 px arriba a la izquierda. Al presionar, la cara se hunde sin moverse.
 - **Etiquetas planas:** los chips, los tipos de aviso, los contadores y los rótulos de grupo no llevan brillo ni sombra. El comando va en un chip claro con letra mono. El relleno oscuro queda solo para la acción principal.
-- **Descartado:** tecla mecánica con paredes («anticuada»), anillo plano alrededor del botón («sombra plana»), franja gris alrededor del botón.
-- **Al construirlo:** la sombra de una tarjeta no debe recortarse. Si el envoltorio que anima el cierre recorta siempre, las esquinas se ven «encimadas». Solo debe recortar mientras la tarjeta se cierra.
+- **Títulos de proyecto en Inicio:** texto oscuro de 13 px con el mismo ícono de la barra, un contador gris y una línea fina que separa los grupos. No llevan pastilla ni fondo, y no se quedan pegados arriba al desplazar.
+- **Contadores:** planos y teñidos, en el mismo idioma que la etiqueta «TE NECESITA»: ámbar suave si algo te necesita, azul suave para lo que corre y gris para lo demás. Nada de círculos de color sólido.
+- **«Ahora»:** los títulos de sección van sobre el panel mismo, sin franja propia.
+- **Descartado:** tecla mecánica con paredes («anticuada»), anillo plano alrededor del botón («sombra plana»), franja gris alrededor del botón, rótulos de proyecto en pastilla esmerilada («se pierden») y contadores ámbar sólidos («no armonizan»).
+- **Al construirlo:**
+  - La sombra de una tarjeta no debe recortarse. Si el envoltorio que anima el cierre recorta siempre, las esquinas se ven «encimadas». Solo debe recortar mientras la tarjeta se cierra.
+  - Un encabezado fijo con `backdrop-filter` dentro de un panel que ya lo tiene pinta una franja más blanca que el panel. Por eso los títulos de «Ahora» no llevan fondo ni desenfoque.
 
 Las que estaban abiertas:
 
