@@ -65,6 +65,11 @@ pub struct PoolConfig {
     pub retro: bool,
     /// Espera antes de la puesta al día de retrospectivas al abrir Pilas.
     pub retro_catch_up_after: Duration,
+    /// Vigilante: cuánto silencio de un proceso que espera al modelo se tolera antes de dar el turno
+    /// por perdido (el proveedor se colgó). Con un modelo local, más: cargarlo o prellenar un contexto
+    /// largo no manda nada.
+    pub stall_timeout: Duration,
+    pub stall_timeout_local: Duration,
 }
 
 impl PoolConfig {
@@ -87,6 +92,8 @@ impl PoolConfig {
             // En pruebas, apagada salvo que la prueba la pida: muchas usan el agente real (su memoria).
             retro: !cfg!(test) && std::env::var("PILAS_RETRO").map(|v| v != "0").unwrap_or(true),
             retro_catch_up_after: Duration::from_secs(90),
+            stall_timeout: Duration::from_secs(5 * 60),
+            stall_timeout_local: Duration::from_secs(15 * 60),
         }
     }
 }
@@ -154,6 +161,10 @@ struct Live {
     proc: Arc<PiProc>,
     tracker: Tracker,
     last_used: Instant,
+    /// Lo último que mandó el proceso (registro o línea de stderr), para el vigilante.
+    last_output: Instant,
+    /// El vigilante ya dio por perdido su turno (se vuelve a vigilar en cuanto mande algo).
+    stalled: bool,
     /// Lo apagamos nosotros (inactividad, cierre): su salida no es una caída.
     stopping: bool,
     stderr_tail: VecDeque<String>,
@@ -1091,6 +1102,8 @@ impl Pool {
                 proc: proc.clone(),
                 tracker: Tracker::default(),
                 last_used: Instant::now(),
+                last_output: Instant::now(),
+                stalled: false,
                 stopping: false,
                 stderr_tail: VecDeque::new(),
                 priority: if run.origin == "routine" { 1 } else { 0 },
@@ -1110,6 +1123,8 @@ impl Pool {
             let attached = i.attached.contains(run_id);
             let Some(l) = i.live.get_mut(run_id).filter(|l| l.generation == generation) else { return };
             l.last_used = Instant::now();
+            l.last_output = Instant::now();
+            l.stalled = false;
             (l.tracker.on_record(&v), attached)
         };
         // Los turnos son entre Pi y Rust: la ventana no los ve.
@@ -1125,7 +1140,10 @@ impl Pool {
         let attached = {
             let mut i = self.lock();
             let tail = match i.live.get_mut(run_id).filter(|l| l.generation == generation) {
-                Some(l) => Some(&mut l.stderr_tail),
+                Some(l) => {
+                    l.last_output = Instant::now();
+                    Some(&mut l.stderr_tail)
+                }
                 // El proceso ya salió: las líneas que llegan tarde van a su registro de salida.
                 None => i.last_exit.get_mut(run_id).map(|(_, t)| t),
             };
@@ -1598,6 +1616,7 @@ impl Pool {
     }
 
     fn reap(&self) {
+        self.watch_stalls();
         // Embeddings compartidos: siguen mientras haya procesos; sin ninguno, se apagan tras el mismo
         // rato que un proceso inactivo.
         if self.lock().live.is_empty() {
@@ -1640,6 +1659,71 @@ impl Pool {
             if let Some(p) = proc {
                 p.kill();
             }
+        }
+    }
+
+    /// Vigilante: una ejecución trabajando que espera al modelo (turno en curso, sin herramientas ni
+    /// diálogos; `Tracker::waiting_for_model`) y cuyo proceso no manda nada —ni texto, ni reintentos, ni
+    /// líneas de error— en `stall_timeout`: el proveedor se colgó. Queda fallida con el motivo (aviso en
+    /// Inicio, o el de su rutina), su lugar se libera y se le puede volver a escribir; a Pi se le pide
+    /// abortar el turno y, si tampoco contesta, se cierra su proceso. Esperar turno del repartidor no
+    /// cuenta (la ejecución está `Waiting`, no `Working`).
+    fn watch_stalls(&self) {
+        let candidates: Vec<(String, u64, Duration)> = {
+            let i = self.lock();
+            i.live
+                .iter()
+                .filter(|(_, l)| !l.stopping && !l.stalled && l.tracker.waiting_for_model())
+                .filter_map(|(id, l)| {
+                    let local = i.slots.get(id).is_some_and(|s| s.local);
+                    let limit = if local { self.cfg.stall_timeout_local } else { self.cfg.stall_timeout };
+                    (l.last_output.elapsed() >= limit).then(|| (id.clone(), l.generation, limit))
+                })
+                .collect()
+        };
+        for (id, generation, limit) in candidates {
+            if !self.db.run_get(&id).ok().flatten().is_some_and(|r| r.state == RunState::Working) {
+                continue;
+            }
+            let proc = {
+                let mut i = self.lock();
+                match i.live.get_mut(&id).filter(|l| l.generation == generation && !l.stalled) {
+                    Some(l) => {
+                        l.stalled = true;
+                        l.proc.clone()
+                    }
+                    None => continue,
+                }
+            };
+            self.fail_stalled(&id, limit.as_secs().div_ceil(60));
+            let me = self.arc();
+            tauri::async_runtime::spawn(async move {
+                if proc.request(json!({"type": "abort"}), Duration::from_secs(20)).await.is_err() {
+                    if let Some(l) = me.lock().live.get_mut(&id).filter(|l| l.generation == generation) {
+                        l.stopping = true;
+                    }
+                    proc.kill();
+                }
+            });
+        }
+    }
+
+    /// La falla del vigilante: la de una ejecución tuya va a Inicio como cualquier falla; la de una
+    /// corrida de rutina, en el aviso de su rutina.
+    fn fail_stalled(&self, run_id: &str, minutes: u64) {
+        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
+        if run.origin != "routine" {
+            let why = format!("El modelo no respondió en {minutes} min: se canceló el turno (el proveedor pudo colgarse). Escríbele para reintentar.");
+            self.fail(run_id, &why);
+            return;
+        }
+        let why = format!("El modelo no respondió en {minutes} min: se canceló la corrida (el proveedor pudo colgarse).");
+        eprintln!("[pool] {run_id}: {why}");
+        if let Ok((run, _)) = self.db.run_apply(run_id, RunEvent::Failed) {
+            let _ = self.db.run_update(run_id, &RunPatch { error: Some(Some(why)), activity: Some(None), ..Default::default() });
+            self.emit(AppEvent::RunChanged { run: run.clone() });
+            self.after_state(&run);
+            self.routine_finished(run_id, RunState::Failed, None);
         }
     }
 
