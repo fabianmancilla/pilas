@@ -12,6 +12,8 @@
  * 4. Cola de cambios por archivo (F2.6, ./files.ts): `edit` y `write` toman el turno del archivo y no
  *    pisan versiones que la tarea no vio; los comandos de git que descartarían cambios sin aceptar de
  *    OTRA tarea en el mismo repositorio se frenan (en cualquier modo).
+ * 5. Prompt de los subagentes (../lib/subagent-prompt.ts): sin las líneas de herramientas del principal
+ *    que no tienen.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
@@ -19,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets } from "../lib/policy.ts";
+import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
 import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
@@ -51,6 +54,19 @@ export default function (pi: ExtensionAPI) {
     const s = wanted.toLowerCase();
     return (reg.getAvailable?.() ?? []).find((m: any) => m.id.toLowerCase().includes(s) || String(m.name ?? "").toLowerCase().includes(s));
   }
+
+  // 5. Subagentes: el prompt que heredan del principal, sin las líneas de herramientas que no tienen
+  //    (../lib/subagent-prompt.ts). La sesión principal anota las suyas en cada turno.
+  pi.on("before_agent_start", async (event: any, ctx: any) => {
+    const o = event.systemPromptOptions;
+    if (!o) return;
+    if (ctx.hasUI) {
+      rememberMainPrompt(o);
+      return;
+    }
+    const prompt = withoutForeignTools(event.systemPrompt, o.selectedTools ?? [], mainPromptTools(), o.toolGuidelines ?? {});
+    if (prompt !== event.systemPrompt) return { systemPrompt: prompt };
+  });
 
   pi.on("session_start", async (_e: any, ctx: any) => {
     // Los subagentes piden turno por la UI de la sesión principal (no tienen la suya).

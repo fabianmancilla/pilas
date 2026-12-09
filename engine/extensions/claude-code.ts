@@ -25,8 +25,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { fileKey, lineDelta, saveCopy, sha } from "../guard/files.ts";
-import { memoryRuntime } from "../lib/memory-runtime.ts";
-import { projectRoot } from "../lib/project.ts";
+import { lessonsFor } from "../lib/lessons.ts";
 import { acquireTurn, changesEnabled, releaseTurn } from "../lib/turns.ts";
 
 /** `claude`, o (pruebas) un script de Node que hace de Claude Code. */
@@ -153,30 +152,6 @@ class ClaudeChanges {
   }
 }
 const MAX_PROGRESS_LINES = 20;
-const LESSON_MIN_SCORE = 0.35; // un poco más estricto que la memoria del orquestador (0.32)
-const LESSON_MAX = 3;
-
-/** Lecciones de la memoria de Pilas relevantes para la tarea (Claude Code no ve la conversación). */
-export async function lessonsFor(task: string, cwd: string): Promise<{ block: string; ids: string[] }> {
-  try {
-    const { store } = memoryRuntime();
-    const project = projectRoot(cwd);
-    const hits = await store.search(task, { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 3000 });
-    const top = hits[0]?.score ?? 0;
-    const chosen = hits
-      .filter((h) => h.via !== "embeddings" || (h.score >= LESSON_MIN_SCORE && h.score >= top - 0.12))
-      .slice(0, LESSON_MAX);
-    if (!chosen.length) return { block: "", ids: [] };
-    store.markUsed(chosen.map((h) => h.id));
-    return {
-      block: `\n\nLecciones de experiencias anteriores en esta máquina (tenlas en cuenta):\n${chosen.map((h) => `- ${h.text}`).join("\n")}`,
-      ids: chosen.map((h) => h.id),
-    };
-  } catch (err) {
-    if (process.env.PILAS_DEBUG) console.error("lessonsFor:", err);
-    return { block: "", ids: [] }; // la memoria es opcional para el trabajador
-  }
-}
 
 type ClaudeEvent = {
   type: string;
