@@ -10,9 +10,9 @@
 // Sin las extensiones `-e` de Pilas (los subagentes tampoco las reciben); el guardián sí carga (settings).
 // Lo que pida permiso se NIEGA y se reporta (en la prueba nadie contesta); «Solo mirar» corre en modo mirar.
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const engine = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -71,59 +71,117 @@ function measure(dir, limit) {
   return { bytes, files };
 }
 
-/** La copia donde trabaja: git → árbol aparte con tus cambios sin guardar; si no, copia sin lo pesado. */
+/** Las copias de pruebas que quedaron (Pilas cerró a la fuerza la prueba): fuera las de más de 1 h. */
+function sweepOld() {
+  try {
+    for (const e of readdirSync(tmpdir(), { withFileTypes: true })) {
+      if (!e.isDirectory() || !e.name.startsWith("pilas-prueba-")) continue;
+      const p = join(tmpdir(), e.name);
+      if (Date.now() - statSync(p).mtimeMs > 3600_000) rmSync(p, { recursive: true, force: true });
+    }
+  } catch {
+    /* lo que no se pudo, en la siguiente */
+  }
+}
+
+/** Ruta real (junctions, subst, nombres cortos 8.3): git devuelve la real y se comparan. */
+const real = (p) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+
+/** Archivos de la copia y su huella (tamaño + fecha): antes y después, para saber qué cambió el agente. */
+function snapshot(c) {
+  const map = new Map();
+  let list;
+  if (c.git) {
+    list = git(c.root, "-c", "core.quotepath=false", "ls-files", "-co", "--exclude-standard", "-z").split("\0").filter(Boolean);
+  } else {
+    list = [];
+    const walk = (d, rel) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (HEAVY.has(e.name)) continue;
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) walk(join(d, e.name), r);
+        else if (e.isFile()) list.push(r);
+      }
+    };
+    walk(c.root, "");
+  }
+  for (const f of list) {
+    if (f.startsWith(".pi/")) continue;
+    try {
+      const s = statSync(join(c.root, f));
+      map.set(f, `${s.size}:${s.mtimeMs}`);
+    } catch {
+      /* borrado en el camino */
+    }
+  }
+  return map;
+}
+
+function diffSnapshots(before, after) {
+  const out = [];
+  for (const [f, h] of after) {
+    if (!before.has(f)) out.push({ status: "A", path: f });
+    else if (before.get(f) !== h) out.push({ status: "M", path: f });
+  }
+  for (const f of before.keys()) if (!after.has(f)) out.push({ status: "D", path: f });
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** La copia donde trabaja. Con git: un clon aparte (`--shared`: comparte los objetos, no las ramas,
+ *  el stash, la configuración ni los hooks; sin `origin`) con tus cambios sin guardar y tus archivos
+ *  nuevos; nada queda registrado en tu repositorio. Sin git: copia sin lo pesado. */
 function prepare() {
+  sweepOld();
   const tmp = mkdtempSync(join(tmpdir(), "pilas-prueba-"));
-  if (!folder) return { cwd: tmp, cleanup: () => rmSync(tmp, { recursive: true, force: true }), how: "carpeta vacía" };
+  const cleanup = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  if (!folder) return { cwd: tmp, root: tmp, cleanup, how: "carpeta vacía" };
   let root = null;
   try {
     root = git(folder, "rev-parse", "--show-toplevel");
   } catch {
     /* no es git */
   }
-  if (root) {
-    rmSync(tmp, { recursive: true, force: true });
-    try {
-      git(root, "worktree", "prune");
-    } catch {
-      /* nada que limpiar */
+  try {
+    if (root) {
+      const realRoot = real(root);
+      const rel = relative(realRoot, real(folder));
+      if (rel.startsWith("..") || isAbsolute(rel)) throw new Error(`no entiendo dónde queda ${folder} dentro de ${root}`);
+      let head;
+      try {
+        head = git(root, "rev-parse", "--verify", "HEAD");
+      } catch {
+        throw new Error("el repositorio no tiene commits todavía");
+      }
+      const base = git(root, "stash", "create"); // tus cambios sin guardar, sin tocarlos (vacío si no hay)
+      git(tmp, "-c", "core.longpaths=true", "clone", "-q", "--shared", "--no-checkout", realRoot, ".");
+      git(tmp, "remote", "remove", "origin"); // un `git push` de la prueba no llega a tu repositorio
+      git(tmp, "-c", "core.longpaths=true", "checkout", "-q", "--detach", head);
+      // Tus cambios sin guardar quedan SIN guardar en la copia (como los ve el agente en tu carpeta).
+      if (base) git(tmp, "stash", "apply", "-q", base);
+      // Y tus archivos nuevos (sin seguimiento, no ignorados).
+      const untracked = git(root, "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean);
+      for (const f of untracked) {
+        const to = join(tmp, f);
+        mkdirSync(dirname(to), { recursive: true });
+        cpSync(join(realRoot, f), to);
+      }
+      const cwd = rel ? join(tmp, rel) : tmp;
+      mkdirSync(cwd, { recursive: true }); // una subcarpeta ignorada o vacía no viene en el clon
+      return { cwd, root: tmp, git: true, how: base || untracked.length ? "copia con tus cambios sin guardar" : "copia de lo último guardado en git", cleanup };
     }
-    let base = "";
-    let head = true;
-    try {
-      git(root, "rev-parse", "--verify", "HEAD");
-    } catch {
-      head = false; // sin commits todavía
-    }
-    if (!head) throw new Error("el repositorio no tiene commits todavía");
-    base = git(root, "stash", "create"); // tus cambios sin guardar, sin tocarlos (vacío si no hay)
-    git(root, "worktree", "add", "--detach", tmp, "HEAD");
-    // Tus cambios sin guardar quedan SIN guardar en la copia (como los ve el agente en tu carpeta).
-    if (base) git(tmp, "stash", "apply", base);
-    const rel = relative(root.replace(/\//g, "\\"), folder.replace(/\//g, "\\"));
-    return {
-      cwd: rel ? join(tmp, rel) : tmp,
-      root: tmp,
-      git: true,
-      base: base || "HEAD",
-      how: base ? "copia con tus cambios sin guardar" : "copia de lo último guardado en git",
-      cleanup: () => {
-        try {
-          git(root, "worktree", "remove", "--force", tmp);
-        } catch {
-          rmSync(tmp, { recursive: true, force: true });
-          try {
-            git(root, "worktree", "prune");
-          } catch {
-            /* */
-          }
-        }
-      },
-    };
+    measure(folder, { bytes: 300e6, files: 20000 });
+    cpSync(folder, tmp, { recursive: true, filter: (src) => !HEAVY.has(src.split(/[\\/]/).pop()) });
+    return { cwd: tmp, root: tmp, how: "copia de la carpeta", cleanup };
+  } catch (e) {
+    cleanup();
+    throw e;
   }
-  measure(folder, { bytes: 300e6, files: 20000 });
-  cpSync(folder, tmp, { recursive: true, filter: (src) => !HEAVY.has(src.split(/[\\/]/).pop()) });
-  return { cwd: tmp, how: "copia de la carpeta", cleanup: () => rmSync(tmp, { recursive: true, force: true }) };
 }
 
 const textOf = (content) =>
@@ -140,6 +198,13 @@ try {
     throw new Error(String(e.message) === "grande" ? "la carpeta es muy grande para copiarla (más de 300 MB o 20 000 archivos): prueba en una carpeta vacía" : `no pude preparar la copia: ${e.message}`);
   }
   result.where = copy.how;
+  let before = new Map();
+  try {
+    before = snapshot(copy);
+  } catch {
+    /* sin lista de cambios */
+  }
+  copy.before = before;
   const promptFile = join(out, "instrucciones.md");
   writeFileSync(promptFile, def.instructions || "Haz la tarea que te pasen.");
   const args = [cli, "--mode", "rpc", "--agent-dir", agentDir, "--session-dir", out, "--system-prompt", promptFile, "-nc"];
@@ -208,22 +273,26 @@ try {
           say({ phase: "toolEnd", tool: t });
         }
       } else if (msg.type === "extension_ui_request" && ["select", "confirm", "input", "editor"].includes(msg.method)) {
-        // En la prueba nadie contesta: se niega y se anota.
+        // En la prueba nadie contesta: se niega y se anota (los diálogos internos `pilas:` no son permisos).
         const what = String(msg.message ?? msg.title ?? "").replace(/\s+/g, " ").slice(0, 300);
-        result.denied.push(what);
-        say({ phase: "denied", what });
+        if (!/^pilas:/.test(String(msg.title ?? ""))) {
+          result.denied.push(what);
+          say({ phase: "denied", what });
+        }
         const reply = msg.method === "confirm" ? { confirmed: false } : msg.method === "select" ? { value: msg.options?.at(-1) } : { cancelled: true };
         child.stdin.write(JSON.stringify({ type: "extension_ui_response", id: msg.id, ...reply }) + "\n");
       } else if (msg.type === "agent_settled") settle(msg);
     }
   });
   child.on("exit", (code) => settle({ exited: code }));
-  await req({ type: "get_state" }, 60000);
+  child.on("error", (e) => settle({ exited: -1, spawnError: e.message }));
+  await Promise.race([req({ type: "get_state" }, 60000), settled.then((e) => Promise.reject(new Error(`no pude arrancar Pi: ${e.spawnError ?? `código ${e.exited}`}`)))]);
   const [provider, ...rest] = String(model).split("/");
   const set = await req({ type: "set_model", provider, modelId: rest.join("/") });
   if (!set.success) throw new Error(`no pude usar ${model}: ${set.error ?? "modelo no disponible"}`);
   say({ phase: "start" });
-  await req({ type: "prompt", message: task });
+  const sent = await req({ type: "prompt", message: task });
+  if (!sent.success) throw new Error(`Pi no aceptó la tarea: ${sent.error ?? "sin detalle"}`);
   const end = await Promise.race([settled, new Promise((r) => setTimeout(() => r({ timeout: true }), 15 * 60_000))]);
   if (end.timeout) result.error = "pasaron 15 minutos sin terminar";
   if (end.exited !== undefined) throw new Error(`Pi se cerró (código ${end.exited}): ${stderr.trim().split("\n").slice(-2).join(" ")}`);
@@ -246,19 +315,10 @@ try {
 } catch (e) {
   result.error = String(e.message ?? e);
 } finally {
-  // Lo que cambió en la copia (antes de borrarla).
-  if (copy?.git) {
+  // Lo que cambió en la copia (antes de borrarla): solo lo que hizo el agente.
+  if (copy?.before) {
     try {
-      // Contra tu carpeta (lo guardado + tus cambios): solo lo que hizo el agente.
-      const changed = git(copy.root, "diff", "--name-status", copy.base)
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => ({ status: l.split("\t")[0], path: l.split("\t").slice(1).join(" → ") }));
-      const added = git(copy.root, "ls-files", "--others", "--exclude-standard")
-        .split("\n")
-        .filter(Boolean)
-        .map((path) => ({ status: "A", path }));
-      result.changes = [...changed, ...added].filter((c) => !c.path.startsWith(".pi/"));
+      result.changes = diffSnapshots(copy.before, snapshot(copy));
     } catch {
       /* */
     }
