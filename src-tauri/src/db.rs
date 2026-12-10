@@ -790,6 +790,15 @@ fn inbox_row(r: &Row) -> rusqlite::Result<InboxItem> {
     })
 }
 
+/// Uso de un modelo (Equipo › Modelos).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsage {
+    pub model: String,
+    pub tasks: i64,
+    pub last: i64,
+}
+
 /// Aviso nuevo para "Necesita tu atención". Lo crea el pool desde una ejecución.
 #[derive(Clone, Debug, Default)]
 pub struct NewInbox {
@@ -1652,6 +1661,22 @@ impl Db {
             .query_map(params![since], |r| {
                 Ok(ProjectCost { project_id: r.get(0)?, name: r.get(1)?, total: r.get(2)?, since: r.get(3)?, runs: r.get(4)? })
             })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    /// Uso de cada modelo desde `since` (ms): tareas distintas y la última vez (Equipo › Modelos).
+    /// `model` vacío = ejecuciones sin modelo propio (las que usaron el predeterminado de entonces).
+    pub fn model_usage(&self, since: i64) -> R<Vec<ModelUsage>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(model, ''), COUNT(DISTINCT task_id), MAX(created_at) FROM runs \
+                 WHERE created_at >= ?1 GROUP BY 1 ORDER BY 2 DESC",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map(params![since], |r| Ok(ModelUsage { model: r.get(0)?, tasks: r.get(1)?, last: r.get(2)? }))
             .map_err(err)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
@@ -3395,5 +3420,22 @@ mod tests {
         assert_eq!(db.run_get(&run.id).unwrap().unwrap().session_file.as_deref(), Some("C:\\s\\x.jsonl"));
         assert_eq!(inbox_rows(&db), 1);
         assert!(db.task_restore(&trash).is_err(), "dos veces no");
+    }
+
+    #[test]
+    fn uso_de_los_modelos() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let a = new_task(&db, None, "A");
+        let b = new_task(&db, None, "B");
+        for (t, m) in [(&a, Some("zai/glm-5.4")), (&a, Some("zai/glm-5.4")), (&b, Some("zai/glm-5.4")), (&b, None)] {
+            let (run, _) = db.run_create(&NewRun { task_id: t.id.clone(), model: m.map(String::from), ..Default::default() }).unwrap();
+            db.run_apply(&run.id, RunEvent::Stop).unwrap();
+        }
+        let u = db.model_usage(0).unwrap();
+        let glm = u.iter().find(|x| x.model == "zai/glm-5.4").unwrap();
+        assert_eq!(glm.tasks, 2, "tareas distintas, no intentos");
+        assert!(u.iter().any(|x| x.model.is_empty() && x.tasks == 1));
+        assert!(db.model_usage(now_ms() + 60_000).unwrap().is_empty());
     }
 }

@@ -12,6 +12,7 @@ import { NowPanel } from "./views/NowPanel";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
+import { TeamView } from "./views/Team";
 import { RoutinesView } from "./views/Routines";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
 import { folderLeaf } from "./components/FolderChooser";
@@ -190,7 +191,7 @@ export default function App() {
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
-      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" ? " main--flush" : ""}`}>
+      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
@@ -198,6 +199,7 @@ export default function App() {
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}
+            {route.kind === "team" && <TeamView />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} />}
           </ErrorBoundary>

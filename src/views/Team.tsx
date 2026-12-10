@@ -1,0 +1,287 @@
+/**
+ * Equipo (docs/UX-EQUIPO.md, maqueta `pilas-diseno\Equipo v1.html`): quién hace el trabajo.
+ * Pestaña Modelos: cuáles aparecen en los selectores (`enabledModels`), el predeterminado y el barato,
+ * cuánto se usó cada uno y «Conectar» otros proveedores. Los agentes llegan en la siguiente fase.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { filterModels } from "../pi/bridge";
+import { Button, Icon, notify, type IconName } from "../ui";
+import {
+  CHEAP_MODEL_KEY,
+  getSetting,
+  modelsUsage,
+  needsRestart,
+  providerLogin,
+  setDefaultModel,
+  setEnabledModels,
+  setSetting,
+  type ModelInfo,
+  type ModelUsage,
+} from "../work/api";
+import { reloadModels, useModels } from "../work/models";
+import "./Team.css";
+
+const DEFAULT_CHEAP = "zai/glm-5-turbo";
+const DAY = 86_400_000;
+
+/** Cómo se llama cada proveedor y qué ícono lleva su grupo. */
+const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }> = {
+  zai: { title: "z.ai · Coding Plan", icon: "cloud" },
+  lmstudio: { title: "LM Studio", icon: "chip", note: "Por ahora necesitan LM Studio abierto. Pronto Pilas los corre por su cuenta (y encuentra los demás que tienes)." },
+  ollama: { title: "Ollama", icon: "chip" },
+};
+/** Para «Conectar»: id de Pi (`auth login <id>`), nombre y para qué sirve. */
+const MORE: { id: string; name: string; sub?: string }[] = [
+  { id: "openai", name: "OpenAI", sub: "GPT y la serie o" },
+  { id: "google", name: "Google", sub: "Gemini" },
+  { id: "openrouter", name: "OpenRouter", sub: "cientos de modelos con una sola llave" },
+  { id: "anthropic", name: "Anthropic (API)", sub: "con llave de API, aparte de tu suscripción de Claude Code" },
+  { id: "deepseek", name: "DeepSeek" },
+  { id: "moonshotai", name: "Moonshot AI", sub: "Kimi" },
+  { id: "mistral", name: "Mistral" },
+  { id: "xai", name: "xAI", sub: "Grok" },
+  { id: "groq", name: "Groq" },
+];
+
+const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
+const errText = (e: unknown) => String(e).replace(/^Error: /, "");
+
+export function TeamView() {
+  return (
+    <div className="team">
+      <section className="panel team-panel" aria-labelledby="team-title">
+        <div className="team-head">
+          <div className="team-title">
+            <h1 id="team-title">Equipo</h1>
+          </div>
+          <div className="team-sub">Quién hace el trabajo: los modelos que pueden usar tus tareas.</div>
+        </div>
+        <div className="team-tabs" role="tablist">
+          <button type="button" className="team-tab" role="tab" aria-selected="true">
+            Modelos
+          </button>
+        </div>
+        <ModelsTab />
+      </section>
+    </div>
+  );
+}
+
+function ModelsTab() {
+  const c = useModels();
+  const [cheap, setCheap] = useState("");
+  const [usage, setUsage] = useState<ModelUsage[] | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  // Lo que apagaste o encendiste aquí se queda en su lugar hasta salir de la vista (nada brinca).
+  const [touched, setTouched] = useState<Set<string>>(new Set());
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const [old, setOld] = useState(false);
+
+  useEffect(() => {
+    void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
+    void modelsUsage(Date.now() - 30 * DAY)
+      .then(setUsage)
+      .catch((e) => {
+        if (needsRestart(e)) setOld(true);
+        setUsage([]);
+      });
+  }, []);
+
+  const shown = useMemo(() => new Set((c ? filterModels(c.models, c.enabledPatterns) : []).map(key)), [c]);
+  const groups = useMemo(() => {
+    const g = new Map<string, ModelInfo[]>();
+    for (const m of c?.models ?? []) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
+    // z.ai primero, luego los de la nube y al final los locales.
+    const rank = (p: string) => (p === "zai" ? 0 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
+    return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+  }, [c]);
+  const tasksOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const u of usage ?? []) {
+      const k = u.model || c?.defaultModel || "";
+      map.set(k, (map.get(k) ?? 0) + u.tasks);
+    }
+    return map;
+  }, [usage, c?.defaultModel]);
+
+  if (!c) return <p className="team-loading">Leyendo los modelos…</p>;
+  const cheapModel = cheap || DEFAULT_CHEAP;
+  const hiddenCount = c.models.filter((m) => !shown.has(key(m))).length;
+  const connected = new Set(c.models.map((m) => m.provider));
+
+  async function toggle(m: ModelInfo) {
+    const k = key(m);
+    const on = !shown.has(k);
+    if (!on && (k === c!.defaultModel || k === cheapModel)) {
+      notify(`${m.id} es el modelo ${k === c!.defaultModel ? "para tareas nuevas" : "barato"}: elige otro arriba antes de ocultarlo.`);
+      return;
+    }
+    const next = c!.models.map(key).filter((x) => (x === k ? on : shown.has(x)));
+    try {
+      await setEnabledModels(next);
+      setTouched((t) => new Set(t).add(k));
+      await reloadModels();
+      notify(on ? `${m.id} vuelve a los selectores` : `${m.id} ya no aparece en los selectores (ni para los subagentes)`, {
+        undo: () => void setEnabledModels([...shown]).then(() => reloadModels()),
+      });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder ocultar modelos" : errText(e), { tone: "error" });
+    }
+  }
+  async function pickDefault(v: string) {
+    try {
+      await setDefaultModel(v);
+      await reloadModels();
+      notify(`Tareas nuevas: ${v}`);
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  async function pickCheap(v: string) {
+    try {
+      await setSetting(CHEAP_MODEL_KEY, v);
+      setCheap(v);
+      notify(`Modelo barato: ${v}`);
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  async function connect(id: string) {
+    try {
+      await providerLogin(id);
+      setWaiting(id);
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder conectar proveedores" : errText(e), { tone: "error" });
+    }
+  }
+  async function refresh(id: string, name: string) {
+    await reloadModels(true);
+    setWaiting(null);
+    notify(connected.has(id) ? `${name} ya estaba conectado` : `Si pegaste la llave, sus modelos aparecen ocultos: enciende los que quieras usar.`);
+  }
+
+  const options = c.models.filter((m) => shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel);
+  const select = (value: string, onChange: (v: string) => void, id: string) => (
+    <select className="well team-select" id={id} value={value} onChange={(e) => void onChange(e.target.value)}>
+      {!options.some((m) => key(m) === value) && <option value={value}>{value}</option>}
+      {options.map((m) => (
+        <option key={key(m)} value={key(m)}>
+          {m.provider} / {m.id}
+        </option>
+      ))}
+    </select>
+  );
+
+  return (
+    <div className="scroll team-scroll">
+      <div className="team-inner">
+        {old && <p className="team-restart">Reinicia Pilas (bandeja › Salir y ábrela otra vez) para ocultar modelos y ver cuánto se usan.</p>}
+        <div className="team-card team-roles">
+          <div className="form-field">
+            <label htmlFor="r-def">Para tareas nuevas</label>
+            {select(c.defaultModel ?? "", pickDefault, "r-def")}
+          </div>
+          <div className="form-field">
+            <label htmlFor="r-cheap">Barato: títulos y retrospectivas</label>
+            {select(cheapModel, pickCheap, "r-cheap")}
+          </div>
+          <div className="team-count">
+            <span>{shown.size} en los selectores</span>
+            {hiddenCount > 0 && (
+              <button type="button" className="linkbtn" onClick={() => setShowHidden((v) => !v)}>
+                {showHidden ? "Esconder ocultos" : `Ver ocultos (${hiddenCount})`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {groups.map(([provider, models]) => {
+          const p = PROVIDERS[provider] ?? { title: MORE.find((x) => x.id === provider)?.name ?? provider, icon: "cloud" as IconName };
+          const rows = models.filter((m) => showHidden || shown.has(key(m)) || touched.has(key(m)));
+          const off = models.length - models.filter((m) => shown.has(key(m))).length;
+          return (
+            <div className="team-group" key={provider}>
+              <div className="team-ghead">
+                <Icon name={p.icon} />
+                <span>{p.title}</span>
+                <span className="rule" />
+                <span className="team-side">{off > 0 && !showHidden ? `${off} ocultos` : "conectado"}</span>
+              </div>
+              <div className="team-card">
+                {rows.map((m) => {
+                  const k = key(m);
+                  const on = shown.has(k);
+                  const n = tasksOf.get(k) ?? 0;
+                  const role = k === c.defaultModel ? "predeterminado" : k === cheapModel ? "barato" : null;
+                  return (
+                    <div className={`m-row${on ? "" : " off"}`} key={k}>
+                      <button
+                        type="button"
+                        className="sw"
+                        role="switch"
+                        aria-checked={on}
+                        aria-label={`Mostrar ${m.id} en los selectores`}
+                        title={on ? "Aparece en los selectores (clic: ocultar)" : "Oculto (clic: mostrar en los selectores)"}
+                        onClick={() => void toggle(m)}
+                      />
+                      <span className="m-name">
+                        <b>
+                          <span>{m.id}</span>
+                          {role && <span className="m-role">{role}</span>}
+                          {m.images && <span className="m-fact">imágenes</span>}
+                        </b>
+                      </span>
+                      <span className="m-num">
+                        {m.context || "—"}
+                        <small>contexto</small>
+                      </span>
+                      <span className={`m-use${n ? "" : " idle"}`}>{usage === null ? "" : n ? `${n} ${n === 1 ? "tarea" : "tareas"} en 30 días` : "sin uso en 30 días"}</span>
+                    </div>
+                  );
+                })}
+                {rows.length === 0 && <div className="team-note">Todos ocultos. «Ver ocultos» para encender alguno.</div>}
+                {p.note && <div className="team-note">{p.note}</div>}
+              </div>
+            </div>
+          );
+        })}
+
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="cloud" />
+            <span>Otros proveedores</span>
+            <span className="rule" />
+            <span className="team-side">sin conectar</span>
+          </div>
+          <div className="team-card">
+            {MORE.filter((x) => !connected.has(x.id)).map((x) => (
+              <div key={x.id}>
+                <div className="prov-row">
+                  <span>
+                    <b>{x.name}</b>
+                    {x.sub && <small>{x.sub}</small>}
+                  </span>
+                  {waiting === x.id ? (
+                    <Button size="sm" variant="primary" onClick={() => void refresh(x.id, x.name)}>
+                      Ya la pegué
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => void connect(x.id)}>
+                      Conectar
+                    </Button>
+                  )}
+                </div>
+                {waiting === x.id && (
+                  <div className="prov-wait">
+                    Se abrió una consola: pega ahí tu llave de {x.name} (no se ve al escribirla; Pilas nunca la lee). Cuando diga que quedó, ciérrala y presiona «Ya la pegué». Sus
+                    modelos llegan ocultos: enciende los que quieras usar.
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

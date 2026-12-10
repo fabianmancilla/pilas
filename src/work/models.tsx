@@ -7,14 +7,15 @@ let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
-/** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado en Ajustes). */
-export function reloadModels() {
+/** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado). `refresh`: pregunta otra
+ * vez a Pi (proveedor recién conectado); si no, Rust lo da de memoria con los ajustes al día. */
+export function reloadModels(refresh = false) {
   loading = null;
-  return load();
+  return load(refresh);
 }
 
-function load() {
-  loading ??= listModels()
+function load(refresh = false) {
+  loading ??= listModels(refresh)
     .then((c) => {
       catalog = c;
       listeners.forEach((l) => l());

@@ -161,6 +161,12 @@ pub async fn away_summary(db: DbState<'_>, since: i64) -> Result<AwaySummary, St
     db.away_summary(since)
 }
 
+/// Uso de cada modelo desde `since` (ms): Equipo › Modelos.
+#[tauri::command]
+pub async fn models_usage(db: DbState<'_>, since: i64) -> Result<Vec<crate::db::ModelUsage>, String> {
+    db.model_usage(since)
+}
+
 /// Gasto por proyecto: total y desde `since` (ms; p. ej. el inicio del mes). F2.9.
 #[tauri::command]
 pub async fn costs_by_project(db: DbState<'_>, since: i64) -> Result<Vec<ProjectCost>, String> {

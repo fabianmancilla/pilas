@@ -9,6 +9,8 @@ export type Route =
   | { kind: "home" }
   /** `section`: abrir en esa sección (p. ej. «pi» desde el aviso de versión nueva). */
   | { kind: "settings"; section?: "pi" }
+  /** Equipo: quién hace el trabajo (modelos; agentes en la siguiente fase). */
+  | { kind: "team"; tab?: "models" }
   /** `id`: la rutina abierta («new» = una nueva; `prompt` y `projectId` la empiezan, p. ej. desde Ctrl+K › Programar). */
   | { kind: "routines"; id?: string; prompt?: string; projectId?: string }
   | { kind: "project"; id: string; tab?: ProjectTab }

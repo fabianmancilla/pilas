@@ -10,7 +10,6 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { ModelSelect, reloadModels, useModels } from "../work/models";
 import {
   getSetting,
   setAutostart,
@@ -21,7 +20,6 @@ import {
   notifyTest,
   permissionsGlobal,
   quitApp,
-  setDefaultModel,
   setGlobalPermissions,
   setSetting,
   setMaxActive,
@@ -30,14 +28,12 @@ import {
   fmtUsd,
   monthStart,
   type ProjectCost,
-  CHEAP_MODEL_KEY,
   MAX_ACTIVE_KEY,
   NOTIFY_KEY,
   TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
 
-const DEFAULT_CHEAP = "zai/glm-5-turbo";
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
 
@@ -217,15 +213,12 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
     return () => clearInterval(t);
   }, [section]);
   const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
-  const catalog = useModels();
-  const [cheap, setCheap] = useState("");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
   const [maxActive, setMaxActiveState] = useState(4);
   const [notify, setNotify] = useState(true);
 
   useEffect(() => {
-    void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
     void getSetting(NOTIFY_KEY)
       .then((v) => setNotify(v !== "0"))
       .catch(() => undefined);
@@ -246,25 +239,6 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
       .catch(() => undefined);
   }, []);
 
-  async function pickDefault(v: string) {
-    if (!v) return;
-    try {
-      await setDefaultModel(v);
-      await reloadModels();
-      toast(`Tareas nuevas: ${v}`);
-    } catch (e) {
-      toastError(e);
-    }
-  }
-  async function pickCheap(v: string) {
-    try {
-      await setSetting(CHEAP_MODEL_KEY, v);
-      setCheap(v);
-      toast(`Modelo barato: ${v || DEFAULT_CHEAP}`);
-    } catch (e) {
-      toastError(e);
-    }
-  }
   async function pickMaxActive(n: number) {
     if (!Number.isInteger(n) || n < 1 || n > 8) return;
     try {
@@ -308,14 +282,13 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
       <div className="knowledge-cols">
         <div>
           <Section title="Modelos">
-            <label className="setting-row">
-              <span>Para tareas nuevas</span>
-              <ModelSelect value={catalog?.defaultModel ?? ""} onChange={(v) => void pickDefault(v)} title="Modelo con el que arrancan las tareas sin modelo propio ni del proyecto" />
-            </label>
-            <label className="setting-row">
-              <span>Barato: títulos y retrospectivas</span>
-              <ModelSelect value={cheap} fallback={DEFAULT_CHEAP} clearable onChange={(v) => void pickCheap(v)} title="Pone títulos a las capturas largas y revisa las conversaciones al terminar" />
-            </label>
+            <p className="muted small">
+              Cuáles ves, el de las tareas nuevas y el barato están en{" "}
+              <button className="link" onClick={() => navigate({ kind: "team" })}>
+                Equipo › Modelos
+              </button>
+              .
+            </p>
             <label className="setting-row">
               <span>Peticiones a la vez a z.ai (por modelo)</span>
               <input
@@ -329,7 +302,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
               />
             </label>
             <p className="muted small">
-              Los modelos valen para las conversaciones que empiecen desde ahora. El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
+              El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
             </p>
           </Section>
 

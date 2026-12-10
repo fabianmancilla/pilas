@@ -427,7 +427,7 @@ Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, fluj
 
 F5.3 ✅ (9 dic): conversación con UI generativa declarativa (F5.3a pasos, tarjetas y línea de estado; F5.3b catálogo de bloques; la vista libre F5.3c queda fuera por decisión del usuario), en `docs/UX-CONVERSACION.md`. Sigue F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
 
-Entre medias (10 dic, pedidos del usuario): eliminar tareas con «Deshacer» y archivar proyectos desde el menú (`ed2522b`); Pi actualizable desde Ajustes › Pi, probando la versión nueva aparte antes de usarla y con vuelta atrás (`src-tauri/src/pi_update.rs`, `engine/scripts/pi-update.mjs`).
+Entre medias (10 dic, pedidos del usuario): eliminar tareas con «Deshacer» y archivar proyectos desde el menú (`ed2522b`); Pi actualizable desde Ajustes › Pi, probando la versión nueva aparte antes de usarla y con vuelta atrás (`src-tauri/src/pi_update.rs`, `engine/scripts/pi-update.mjs`). Equipo (agentes y modelos, `docs/UX-EQUIPO.md`): fase 1 Modelos ✅; siguen agentes, locales sin LM Studio y Claude Code.
 
 ## 7. Dependencias nuevas (versión fijada al agregarlas)
 

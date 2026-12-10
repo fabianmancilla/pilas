@@ -264,6 +264,7 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
       </div>
 
       <div className="nav-bottom">
+        <NavLink icon="agent" label="Equipo" tip="Equipo: los modelos (y pronto los agentes) que hacen el trabajo" current={route.kind === "team"} onClick={() => navigate({ kind: "team" })} />
         <NavLink
           icon="loop"
           label="Rutinas"

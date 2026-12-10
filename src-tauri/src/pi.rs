@@ -151,6 +151,51 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
     write_atomic(&agent.join("settings.json"), &text)
 }
 
+/// Qué modelos aparecen en los selectores (Equipo › Modelos): `enabledModels` de Pi, lista explícita
+/// `proveedor/id`. Lo que no está queda oculto, también para los subagentes (`scopeModels`). Vacía
+/// significaría «todos» para Pi, así que no se acepta.
+#[tauri::command]
+pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
+    let mut list: Vec<String> = models.into_iter().map(|m| m.trim().to_string()).filter(|m| m.contains('/')).collect();
+    list.dedup();
+    if list.is_empty() {
+        return Err("deja al menos un modelo a la vista".into());
+    }
+    let agent = agent_dir()?;
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut json = read_settings(&agent)?;
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    obj.insert("enabledModels".into(), Value::Array(list.into_iter().map(Value::String).collect()));
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    write_atomic(&agent.join("settings.json"), &text)
+}
+
+/// «Conectar» un proveedor: abre una consola donde TÚ pegas la llave (Pi `auth login --api-key`, sin
+/// mostrarla). Pilas nunca la ve; al cerrar la consola, «Actualizar» trae sus modelos (ocultos).
+#[tauri::command]
+pub async fn provider_login(provider: String) -> Result<(), String> {
+    if provider.is_empty() || !provider.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err("proveedor inválido".into());
+    }
+    let cli = pi_cli(&engine_dir());
+    let agent = agent_dir()?;
+    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    // `start` abre una consola nueva; `/k` la deja abierta para leer el resultado.
+    let status = Command::new("cmd")
+        .args(["/c", "start", &format!("Pilas · conectar {provider}"), "cmd", "/k"])
+        .arg(node)
+        .arg(&cli)
+        .arg("--agent-dir")
+        .arg(&agent)
+        .args(["auth", "login", &provider, "--api-key"])
+        .status()
+        .map_err(|e| format!("no pude abrir la consola: {e}"))?;
+    if !status.success() {
+        return Err("no pude abrir la consola".into());
+    }
+    Ok(())
+}
+
 /// `proveedor/id` con el que Pi arranca (`defaultProvider` + `defaultModel` de settings.json).
 pub(crate) fn default_model(agent_dir: &Path) -> Option<String> {
     let s = read_settings(agent_dir).ok()?;
