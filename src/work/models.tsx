@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { filterModels } from "../pi/bridge";
 import { listModels, type ModelCatalog, type ModelInfo } from "./api";
-import { AGENT_PREFIX, isAgent, isClaude, useAgentList, workerLabel } from "./workers";
+import { AGENT_PREFIX, CLAUDE_PREFIX, isAgent, isClaude, useAgentList, workerLabel } from "./workers";
 
 let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
@@ -81,18 +81,31 @@ export function ModelSelect({
   const list = visibleModels(c, value || null);
   const def = fallback || c?.defaultModel;
   const mine = (agents ?? []).filter((a) => !a.projectId || a.projectId === projectId);
+  const models = list.filter((m) => m.provider !== "claude-code");
+  const claude = list.filter((m) => m.provider === "claude-code");
   // El elegido aunque ya no exista (o sea de otro proyecto): se ve qué tiene la tarea.
   const missing = isAgent(value) && !mine.some((a) => AGENT_PREFIX + a.name === value);
   return (
     <select className="model-select" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} title={title}>
       {(!value || clearable) && <option value="">{def ? `predeterminado (${workerLabel(def, agents)})` : c ? "predeterminado" : "cargando modelos…"}</option>}
       <optgroup label="Modelos">
-        {list.map((m) => (
+        {models.map((m) => (
           <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
             {m.provider} / {m.id}
           </option>
         ))}
       </optgroup>
+      {/* Claude Code hace la tarea entera con su CLI (engine/workers/claude-rpc.ts). */}
+      {(claude.length > 0 || isClaude(value)) && (
+        <optgroup label="Claude Code">
+          {claude.map((m) => (
+            <option key={m.id} value={CLAUDE_PREFIX + m.id}>
+              {workerLabel(CLAUDE_PREFIX + m.id)}
+            </option>
+          ))}
+          {isClaude(value) && !claude.some((m) => CLAUDE_PREFIX + m.id === value) && <option value={value}>{workerLabel(value)}</option>}
+        </optgroup>
+      )}
       {(mine.length > 0 || missing) && (
         <optgroup label="Agentes">
           {mine.map((a) => (

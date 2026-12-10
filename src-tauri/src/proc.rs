@@ -42,6 +42,8 @@ pub struct SpawnSpec {
     pub env: Vec<(String, String)>,
     /// Argumentos de más (p. ej. los de un agente: worker.rs › agent_args).
     pub args: Vec<String>,
+    /// Otro programa que habla el mismo RPC que Pi (Claude Code: engine/workers/claude-rpc.ts); None = Pi.
+    pub program: Option<PathBuf>,
 }
 
 pub struct Handlers {
@@ -66,9 +68,9 @@ pub struct PiProc {
 
 impl PiProc {
     pub fn spawn(spec: &SpawnSpec, h: Handlers) -> Result<Arc<PiProc>, String> {
-        let cli = crate::pi::pi_cli(&spec.engine);
+        let cli = spec.program.clone().unwrap_or_else(|| crate::pi::pi_cli(&spec.engine));
         if !cli.is_file() {
-            return Err(format!("no encontré Pi en {}. Ejecuta `npm install` dentro de engine/.", cli.display()));
+            return Err(format!("no encontré {}. Ejecuta `npm install` dentro de engine/.", cli.display()));
         }
         if !spec.cwd.is_dir() {
             return Err(format!("la carpeta de trabajo no existe: {}", spec.cwd.display()));

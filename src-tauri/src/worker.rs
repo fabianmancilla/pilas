@@ -115,18 +115,6 @@ pub fn agent_prompt(def: &AgentDef) -> String {
     format!("# Eres «{}»\n\n{}\n", def.label, def.instructions.trim())
 }
 
-/// Nombre para mostrar de un valor del selector (avisos, Resultados).
-pub fn label(value: &str) -> String {
-    if let Some(m) = value.strip_prefix(CLAUDE_PREFIX) {
-        let name = CLAUDE_MODELS.iter().find(|(id, _)| *id == m).map(|(_, l)| *l).unwrap_or(m);
-        return format!("Claude Code ({name})");
-    }
-    if let Some(a) = value.strip_prefix(AGENT_PREFIX) {
-        return format!("agente {a}");
-    }
-    value.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,7 +164,6 @@ mod tests {
         assert!(resolve(&dir, None, Some("agente/nadie"), None).is_err());
         assert!(matches!(resolve(&dir, None, None, Some("claude-code/opus".into())).unwrap(), Worker::Claude { .. }));
         assert_eq!(resolve(&dir, None, None, None).unwrap().pi_model(), None);
-        assert_eq!(label("claude-code/sonnet"), "Claude Code (Sonnet)");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

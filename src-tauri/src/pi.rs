@@ -158,6 +158,8 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
 pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     let mut list: Vec<String> = models.into_iter().map(|m| m.trim().to_string()).filter(|m| m.contains('/')).collect();
     list.dedup();
+    // Los de Claude Code no son de Pi: van aparte (Pi avisaría «No models match» en cada arranque).
+    let (claude, list): (Vec<String>, Vec<String>) = list.into_iter().partition(|m| m.starts_with(crate::worker::CLAUDE_PREFIX));
     if list.is_empty() {
         return Err("deja al menos un modelo a la vista".into());
     }
@@ -165,6 +167,7 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut json = read_settings(&agent)?;
     let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
     obj.insert("enabledModels".into(), Value::Array(list.into_iter().map(Value::String).collect()));
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     write_atomic(&agent.join("settings.json"), &text)
@@ -325,15 +328,38 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     };
     let settings = read_settings(&agent)?;
     let s = |k: &str| settings.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
-    Ok(ModelCatalog {
-        models,
-        default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")),
-        enabled_patterns: settings
-            .get("enabledModels")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-            .unwrap_or_default(),
-    })
+    let list = |k: &str| -> Option<Vec<String>> { settings.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()) };
+    let mut models = models;
+    let mut enabled_patterns = list("enabledModels").unwrap_or_default();
+    // Claude Code (si está instalado): la tarea entera la hace su CLI (worker.rs). A la vista los que
+    // guardaste en `pilasClaudeModels` (todos mientras no elijas).
+    if claude_bin().is_some() {
+        let visible = list(CLAUDE_VISIBLE_KEY);
+        for (id, _) in crate::worker::CLAUDE_MODELS {
+            let key = format!("{}{id}", crate::worker::CLAUDE_PREFIX);
+            if !enabled_patterns.is_empty() && visible.as_ref().is_none_or(|v| v.contains(&key)) {
+                enabled_patterns.push(key);
+            }
+            models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true });
+        }
+    }
+    Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns })
+}
+
+/// Modelos de Claude Code a la vista (en settings.json de Pilas; Pi no lo lee).
+const CLAUDE_VISIBLE_KEY: &str = "pilasClaudeModels";
+
+/// El CLI de Claude Code: `PILAS_CLAUDE_BIN` (pruebas) o `claude` en el PATH o en `~/.local/bin`.
+pub(crate) fn claude_bin() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PILAS_CLAUDE_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local").join("bin"));
+    }
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
 #[cfg(test)]
