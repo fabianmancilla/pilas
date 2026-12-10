@@ -91,6 +91,15 @@ const blank = (): AgentDef => ({
 /** Lo que se edita: comparar con lo guardado (sin campos de solo lectura). */
 const shape = (d: AgentDef) => JSON.stringify([d.label, d.description, d.instructions, d.model, d.thinking, d.caps, d.tools, d.maxTurns, d.projectId]);
 
+/** Lo que suma un agente al prompt de TODAS las tareas: pi-subagents lo lista dos veces (herramientas
+ *  Agent y SubagentWorkflow) como «- nombre: cuándo usarlo (Tools: …)». Medido (11 dic, glm-5-turbo): un
+ *  agente de 238 caracteres por línea sumó 109 tokens → ~4.3 caracteres por token. */
+const listingTokens = (d: AgentDef) => {
+  const tools = d.tools.length ? d.tools : CAP_TOOLS[d.caps];
+  const line = `- ${d.name || "agente"}: ${d.description} (Tools: ${tools.length ? tools.join(", ") : "*"})\n`;
+  return Math.round((2 * line.length) / 4.3);
+};
+
 /** Borradores y tareas de prueba sin guardar: sobreviven a cambiar de vista (sin preguntas al salir). */
 const drafts = new Map<string, { def: AgentDef; testTask: string }>();
 
@@ -462,9 +471,10 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
       <div className="form-field">
         <div className="ag-lbl">
           <label htmlFor="f-desc">Cuándo usarlo</label>
-          <span>lo lee el modelo principal para decidir si lo llama</span>
+          <span title="pi-subagents lo lista en la herramienta Agent y en la de flujos: va en el prompt de cada tarea">≈ {listingTokens(def)} tokens en cada tarea</span>
         </div>
         <textarea className="well ag-area" id="f-desc" rows={3} value={def.description} onChange={(e) => set({ description: e.target.value })} />
+        <span className="ag-hint">Lo lee el modelo principal para decidir si lo llama: corto y concreto.</span>
       </div>
       {!append && (
         <div className="form-field">
