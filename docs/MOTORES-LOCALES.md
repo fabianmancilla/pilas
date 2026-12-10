@@ -78,7 +78,29 @@ La ganancia depende del contenido: es mayor en código y texto estructurado, y m
 
 **Calidad.** En greedy, el texto con MTP es idéntico al de sin MTP hasta que dos tokens casi empatan. Ahí la verificación en lote redondea distinto y se elige el otro. Todas las divergencias medidas fueron en empates: 0.501 contra 0.498, 0.535/0.422, 0.472/0.468, 0.544/0.429, 0.424/0.404, 0.381/0.316 y un caso de 0.652/0.348 en IQ3_XXS. Cambiar de Vulkan a ROCm **sin** MTP diverge en esos mismos puntos (por ejemplo, el mismo 0.629/0.371), así que MTP no altera la salida más que cambiar de motor. Cada configuración es determinista: MTP contra MTP y base contra base dieron textos idénticos. Con temperatura mayor que 0, la distribución que se muestrea es la del modelo grande.
 
-Conclusión: **activar MTP en todo modelo que lo traiga**. En Qwen4, ROCm con MTP es lo mejor (73 tok/s). En Qwen3.8-27B, Vulkan con MTP (28 tok/s). Falta validar el MTP bajo carga larga con cortes, con contexto de 16K o más y en paralelo (`-np` mayor que 1).
+Conclusión: **activar MTP en todo modelo que lo traiga**. En Qwen4, ROCm con MTP es lo mejor (73 tok/s). En Qwen3.8-27B, Vulkan con MTP (28 tok/s).
+
+### 5.1 Profundidad, n-gramas y carga (10 dic, sin descargas)
+
+- **Tu Qwen4 ya trae el MTP actualizado del 7 dic.** El shard 1 tiene el SHA-256 `baf836c6…`, así que no hace falta bajar el MTP aparte.
+- **Profundidad (`--spec-draft-n-max`):**
+  - Qwen4 en ROCm: n=1 da 65.5 tok/s (aceptación 80 %), **n=2 da 74.0 (70 %)**, n=3 da 73.1 y n=4 da 70.1 (48 %). Se usa **2**, que es lo que recomienda unsloth.
+  - Qwen3.8-27B en Vulkan: n=2 da 26.4, **n=3 da 28.4**, n=4 da 24.8 y n=5 da 23.4. Se usa **3**.
+- **GLM-4.7-Flash con n-gramas** (`--spec-type ngram-mod --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64`, ROCm): pasa de 48.0 a **54.7 tok/s (+14 %)**, con texto **idéntico byte a byte** en las 4 pruebas. No requiere borrador.
+- **MTP más n-gramas en Qwen4:** 68.8, peor que solo MTP (73.1). No se combinan.
+- **Carga con MTP** (8 min, prompt de ~6.7K, `-c 16384`, cortes y 2 reinicios):
+  - Qwen4 ROCm con MTP: 63 peticiones, 0 fallas, 12/12 cortes recuperados, lectura 1096 y **escritura 57.1** (sin MTP eran 48.0), sin eventos del driver. El commit libre mínimo bajó a **9.3 GB** (sin MTP eran 12.0), porque MTP usa unos 3 GB más.
+  - Qwen3.8-27B Vulkan con MTP: 21 peticiones, 0 fallas, 4/4 cortes recuperados, lectura 269 y escritura 24.9. Commit libre mínimo de 20.8 GB.
+
+Falta probarlo en paralelo (`-np` mayor que 1): el issue #33673 reporta fallos de MTP con profundidad 2 o más y dos slots. Por ahora, `-np 1` con MTP.
+
+**Qué no conviene, por perder calidad o no rendir:**
+- Q4_0 o MXFP4 en vez de K-quants: el KLD sube unas 2.5 veces y gfx1151 no tiene FP4 por hardware.
+- Caché KV en q8_0: el KLD es de alrededor de 6e-4, una pérdida pequeña pero real. Úsala solo si falta memoria.
+- Qwen4 en la NPU: son 45 GB y da 15 tok/s.
+- `--repack`: no hace nada con `-ngl 99`.
+
+**Origen del Qwen3.8-27B:** el GGUF es de `netprojects` (organización de HF creada el 21 nov 2026, 1 like) y convierte el fine-tune `harness-hub/Qwen3.8-27B-super-adapter` (16 nov 2026). Las dos son fuentes recientes. El GGUF son datos y la plantilla de chat se interpreta en un entorno aislado (minja), así que el riesgo es bajo, pero la regla pide preferir el modelo oficial `Qwen/Qwen3.8-27B` en un GGUF de una organización establecida.
 
 ## 6. Conclusión para Pilas
 
