@@ -1190,9 +1190,12 @@ impl Pool {
         let mut program = None;
         if let crate::worker::Worker::Claude { model } = &worker {
             // Claude Code hace la tarea entera; habla el mismo RPC que Pi (engine/workers/claude-rpc.ts).
-            // La ruta del CLI que encontró Pilas (el trabajador no busca en ~/.local/bin ni entiende .cmd solo).
-            let bin = crate::pi::claude_bin().ok_or("no encontré Claude Code (el comando `claude`): instálalo o elige otro modelo")?;
-            env.push(("PILAS_CLAUDE_BIN".to_string(), bin.to_string_lossy().into_owned()));
+            // La ruta del CLI que encontró Pilas (el trabajador no busca en ~/.local/bin ni entiende .cmd solo);
+            // si la configuración del pool ya trae una (pruebas con un Claude falso), esa manda.
+            if !env.iter().any(|(k, _)| k == "PILAS_CLAUDE_BIN") {
+                let bin = crate::pi::claude_bin().ok_or("no encontré Claude Code (el comando `claude`): instálalo o elige otro modelo")?;
+                env.push(("PILAS_CLAUDE_BIN".to_string(), bin.to_string_lossy().into_owned()));
+            }
             program = Some(self.cfg.engine.join("workers").join("claude-rpc.ts"));
             args = vec!["--claude-model".to_string(), model.clone()];
         }
