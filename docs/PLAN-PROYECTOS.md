@@ -164,6 +164,7 @@ CREATE TABLE milestones (
 | review → doing | tú | *Pedir cambios* (misma conversación) u *Otro intento* (ejecución nueva) |
 | review → next | tú | *Descartar* (F2.7: pregunta si deshacer los cambios en archivos de los intentos o conservarlos) |
 | backlog/next → done | tú | tareas sin agente ("Llamar al hotel"): palomita |
+| done → review | tú | *Deshacer* después de «Marcar hecha» en Inicio (F5.2; solo si su último intento quedó cerrado al aceptarla) |
 
 ### Ejecución: la informa el sistema
 
@@ -177,13 +178,13 @@ CREATE TABLE milestones (
 | `review` | terminó el turno y espera tu revisión (el proceso puede estar apagado) | `starting`/`working` (pedir cambios), `closed` |
 | `failed` | error del proveedor tras reintentos, o 3 caídas en 2 min | `starting` (reintentar), `closed` |
 | `stopped` | la detuviste | `starting` (continuar), `closed` |
-| `closed` | la tarea se aceptó o se descartó | — |
+| `closed` | la tarea se aceptó o se descartó | `review` (*Deshacer* de «Marcar hecha» en Inicio, solo el último intento; F5.2) |
 
 La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`, `failed` o `stopped`, sin diálogos pendientes y tras 10 min sin uso. Una caída se recupera con el mismo `--session-id`; es lo que hoy hace `App.tsx`, ahora en Rust.
 
 ### Aviso de "Necesita tu atención"
 
-`abierto → resuelto` (respondido, aceptado o archivado), o `caducado` si era un diálogo y su proceso murió; al reanudar, Pi vuelve a preguntar. Generan aviso: permiso, pregunta (el turno terminó con "?"), revisión, falla y resultado de rutina.
+`abierto → resuelto` (respondido, aceptado o archivado), o `caducado` si era un diálogo y su proceso murió; al reanudar, Pi vuelve a preguntar. Desde F5.2, quitarlo con × se deshace (`resuelto → abierto`, sin volver a avisar en Windows) y resolverlo avisa a la ventana (`inbox_changed`) para que la tarjeta se cierre en todas las vistas. Generan aviso: permiso, pregunta (el turno terminó con "?"), revisión, falla y resultado de rutina.
 
 ## 5. Contratos
 
@@ -200,6 +201,7 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 | `run_attach` · `run_detach` | eventos crudos solo de la tarea abierta |
 | `session_read(ruta)` | conversación sin proceso |
 | `inbox_list` · `inbox_resolve` · `search(texto)` | bandeja y Ctrl+K |
+| `inbox_reopen` · `run_reopen` | *Deshacer* en Inicio: la × y «Marcar hecha» (F5.2) |
 
 ### Eventos (un solo canal, `app_subscribe`)
 
@@ -409,6 +411,18 @@ Pedidas por el usuario al cerrar F4 («comienza con las mejoras conocidas»), un
 
 Queda: abrir Pilas al hacer clic en un aviso de Windows cuando está cerrada (requiere registrar un enlace `pilas://` en Windows; se pregunta antes).
 
+### Fase 5: interfaz nueva (en curso, 9 dic)
+
+Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, flujos y fases en `docs/UX-INICIO-Y-NAVEGACION.md`.
+
+| Paso | Commit |
+|---|---|
+| Rust: quitar un aviso avisa a la ventana; la × y «Marcar hecha» se deshacen (`inbox_reopen`, `run_reopen`, `TaskEvent::Reopen`) | `be1fff3` |
+| F5.1: sistema de diseño en `src/ui/` y menú de orilla (de completo a sus íconos) · F5.2: Inicio y «Ahora» | `56efbb0` |
+| Editar `src/ui/` en caliente ya no deja la ventana sin trabajo | `c42b9dc` |
+
+Sigue F5.3 (conversación con UI generativa) y F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
+
 ## 7. Dependencias nuevas (versión fijada al agregarlas)
 
 | Fase | Rust | npm |
@@ -417,6 +431,7 @@ Queda: abrir Pilas al hacer clic en un aviso de Windows cuando está cerrada (re
 | F2 | ~~`tauri-plugin-notification` 2.8~~ → `windows` 0.62 (`UI_Notifications`, `Data_Xml_Dom`) y `winreg` 0.56, que ya venían con Tauri (F2.5: el plugin no avisa del clic en escritorio); `similar` 2.7, `flate2` 1.1, `sha2` 0.11 (F2.7: diferencias y copias `.gz` del diario; flate2 y sha2 ya venían con Tauri) | ~~`@tauri-apps/plugin-notification` 2.8~~, `@tanstack/react-virtual` 3.14 |
 | F3 | `croner` 5.0.1, `tauri-plugin-autostart` 2.7.0, `tauri-plugin-global-shortcut` 2.4.1 | ~~`cronstrue` 3.66~~ (no hizo falta: `schedule.rs` ya dice en español cómo entendió el horario) |
 | F4 | — | ~~`@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0~~ (no hizo falta: el arrastre nativo del tablero de F1 sirve para hitos y tareas) |
+| F5 | — | — (el sistema de diseño es CSS con variables y componentes propios) |
 
 Todas son dependencias del proyecto: nada se instala en el sistema.
 

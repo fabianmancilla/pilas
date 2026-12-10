@@ -1,6 +1,6 @@
 # UX: Inicio, barra lateral y la base del sistema de diseño
 
-Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pantalla. Es la primera de la fase de UI/UX: primero estructura e intención (un sistema de diseño real en el código), luego cada pantalla. Nada de esto está construido todavía.
+Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pantalla. Es la primera de la fase de UI/UX: primero estructura e intención (un sistema de diseño real en el código), luego cada pantalla. F5.1 y F5.2 ya están construidas (9 dic: `be1fff3`, `56efbb0`, `c42b9dc`); F5.3 y F5.4 siguen pendientes.
 
 **Principio:** cada pantalla tiene un trabajo claro y todo lo que muestra usa el mismo vocabulario. Un estado se ve igual en toda la app (palabra, color e ícono), una acción dice lo que va a pasar y siempre se nota que pasó.
 
@@ -53,7 +53,7 @@ Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pa
 
 ## 4. Sistema de diseño v0 (la base de todo)
 
-Vivirá en el código como `src/ui/` (tokens en CSS y componentes React pequeños, sin dependencias nuevas). `docs/DESIGN.md` documentará la referencia y `App.css` irá adelgazando pantalla por pantalla.
+Vive en el código como `src/ui/` (tokens en CSS y componentes React pequeños, sin dependencias nuevas). La referencia para usarlo está en `docs/DESIGN.md`, y `App.css` se adelgaza pantalla por pantalla.
 
 1. **Superficies por niveles:** fondo con cuadrícula → paneles (barra lateral y columnas: blanco casi opaco, borde y sombra suave) → tarjetas (blanco, borde, radio 10) → controles. Nada importante flota directo sobre la cuadrícula.
 2. **Un solo vocabulario de estados**, con palabra, color e ícono, igual en Inicio, barra, proyecto y conversación:

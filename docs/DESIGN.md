@@ -1,0 +1,114 @@
+# Sistema de diseño (v0)
+
+Vive en `src/ui/` (CSS con variables y componentes React pequeños, sin dependencias nuevas). Las pantallas lo importan de `../ui`. `main.tsx` carga `ui/index.css` antes que todo, así que lo de cada pantalla se apoya en él.
+
+El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. La maqueta de referencia es `C:\Users\fabia\dev\pilas-diseno\Inicio v15.html`.
+
+**Regla:** una pantalla nueva o rediseñada usa solo esto. `App.css` viste lo que aún no pasa al sistema (Proyecto, Tarea, Ruta, Rutinas, Ajustes, Ctrl+K y los diálogos) y se adelgaza pantalla por pantalla (F5.4). Para no chocar con él, las clases del sistema tienen nombres propios (`.btn--primary`, `.state-badge`, `.tag`, `.nav-panel`, `.now-panel`…).
+
+## Archivos
+
+| Archivo | Qué tiene |
+|---|---|
+| `tokens.css` | Color, tipografía, radios, sombras, movimiento, `@keyframes` y las variables registradas de los paneles (`--side-k`, `--now-k`) |
+| `components.css` | Íconos, botones, etiquetas, superficies, resultado en su lugar, ayudas y avisos |
+| `shell.css` | Estructura de la ventana: menú, vista y «Ahora» como paneles de orilla, asas y lo adaptable |
+| `icons.tsx` | `Icon`, `EdgeIcon` |
+| `Button.tsx` | `Button`, `IconButton`, `SplitButton`, `PopMenu` |
+| `Badge.tsx` | `StateBadge`, `Tag`, `Counter` |
+| `toast.tsx` | `notify`, `dismissToast`, `undoLast`, `ToastHost` |
+| `tooltip.ts` | `installTooltips` |
+| `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
+| `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse` |
+
+## Tokens
+
+**Color** (solo por variable; nada de colores sueltos en las pantallas):
+
+| Papel | Variables |
+|---|---|
+| Fondo (una cuadrícula de borde a borde) | `--bd-base`, `--grid`, `--bd-light-1`, `--bd-light-2` |
+| Superficies | `--pane-bg` (vidrio de los paneles), `--surface-2` (tarjetas), `--sunken` (hundido) |
+| Bordes | `--hairline`, `--border`, `--border-strong` |
+| Texto | `--text`, `--text-2`, `--muted`, `--faint` |
+| Acento (azul marino) | `--accent`, `--accent-hover`, `--accent-soft` |
+| Estados | `--ok`/`--ok-soft` (hecha), `--warn`/`--warn-soft`/`--warn-tint`/`--warn-ink` (te necesita), `--err`/`--err-soft` (falló) |
+
+**Tipografía:** `--font` (Segoe UI Variable Text), `--display` (títulos) y `--mono` (solo comandos, rutas y tiempos). Escala: 12 · 13 · 14 · 16 · 20.
+
+**Forma:** radios `--r-s` 6, `--r-m` 10, `--r-l` 14; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
+
+**Volumen «Sutil»** (una sola luz, arriba a la izquierda: sombras abajo y un poco a la derecha, brillos en los cantos de arriba y de la izquierda):
+
+| Variable | Para |
+|---|---|
+| `--sh-xs` | controles chicos |
+| `--sh-card` · `--sh-md` | tarjeta en reposo · al pasar el ratón o elegida |
+| `--sh-pane` · `--pane-blur` | paneles de vidrio |
+| `--groove` | carril «Profundo» donde se mete cada botón |
+| `--sh-well` | campos tallados (cajas de respuesta) |
+
+**Movimiento:** `--t-press` 80 ms (presionar), `--t-quick` 140 ms (cambios chicos), `--t-move` 240 ms (abrir y cerrar), `--t-emph` 450 ms (énfasis), `--t-panel` 300 ms (paneles). Curvas: `--ease-out` al entrar, `--ease-in` al salir, `--ease-spring` solo en contadores y `--ease-panel` en los paneles.
+
+## Acciones
+
+- `Button`: variantes `primary`, `secondary` (por defecto), `ghost` y `danger`; tamaños `md` (32 px) y `sm` (28 px). `icon` pone un ícono antes del texto, `kbd` muestra el atajo en la ayuda y `sending` cambia el ícono por un círculo que gira mientras se envía.
+- `IconButton`: botón de solo ícono, siempre con `label` (es su nombre y su ayuda).
+- `SplitButton`: la acción principal y una flecha con más opciones (`PopMenu`).
+- `PopMenu`: menú con teclado (↑/↓, Enter, Esc) que se cierra al hacer clic afuera.
+
+Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder»), no el gesto. Quitar siempre es la × de la esquina, con un aviso que ofrece «Deshacer». Solo lo que se presiona tiene relieve.
+
+## Etiquetas
+
+Planas: sin brillo ni sombra.
+
+- `StateBadge`: el tipo de aviso con palabra, color e ícono. Tonos: `need` (ámbar: «Te necesita», «Pregunta»), `review` (azul: «Para revisar»), `fail` (rojo: «Falló»), `ok` (verde) y `routine` (gris: «Rutina»).
+- `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo.
+- `Counter`: un número teñido. `warn` (ámbar) si algo te necesita, `run` (azul) para lo que corre y `calm` (gris) para lo demás; da un brinco breve cuando cambia.
+
+El modelo y el costo no van en las tarjetas: se ven en la tarea.
+
+## Íconos
+
+SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 px); con `drawn`, el trazo se dibuja al aparecer. Nombres: `home`, `tray`, `folder`, `loop`, `gear`, `plus`, `chev`, `x`, `check`, `alert`, `eye`, `fail`, `open`, `play`, `clock`, `circle`, `half`, `file`, `send`, `stop`. `EdgeIcon` es el ícono de las asas.
+
+## Avisos y ayudas
+
+- `notify(texto, { tone, action, undo, ms })` muestra un aviso abajo. Duración: 5 s con `undo` (también Ctrl+Z, fuera de los campos de texto), 9 s con `action`, 7 s si es error y 3.5 s en otro caso. Una línea abajo muestra cuánto queda y se pausa con el ratón encima. `toast()` y `toastError()` de `components/ui.tsx` pasan por aquí. `ToastHost` se monta una vez, en `App`.
+- `installTooltips()` (una vez, en `App`) cambia el `title` del sistema por una ayuda propia a los 450 ms, con el atajo de `data-kbd`. En el menú y en las asas sale de lado. No aparece si el texto ya se ve completo.
+
+## Estructura de la ventana
+
+`.app` es una rejilla de tres columnas: el menú (`.nav-panel`), la vista (`.main`; en Inicio, `.main.main--home`) y «Ahora» (`.now-panel`, solo en Inicio, con la clase `has-now`).
+
+- Cada panel se mueve con una variable registrada: `--side-k` y `--now-k` (1 = afuera, 0 = recogido). De ella salen el ancho de su columna, la posición del panel y la de su asa, el velo y qué tanto se ve cada cosa (`--full`: lo que solo vive en el menú completo; `--mini`: lo que solo vive en la barra de íconos; `--room-r`: el lugar de la pestaña de «Ahora»).
+- El menú va de `--side-w` (232 px) a `--rail` (56 px) y nunca desaparece. «Ahora» mide `--now-w` (300 px), sale de la pantalla y deja su pestaña.
+- `usePanels()` da el estado, `setPanel` y `togglePanel` lo cambian, `panelClasses()` da las clases de `.app` y `closeOverlay()` recoge el que salió encima. Se guarda en `localStorage` (`pilas-paneles`).
+- Con menos de 900 px de ancho, los paneles salen encima con velo (`overlay`); Esc, un clic afuera o elegir otra vista los recoge.
+- `EdgeHandle`: el asa de cada panel. Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste). La de «Ahora» lleva el número de lo que corre (`count`), en ámbar si algo espera tu permiso (`waiting`).
+- Atajos: Ctrl+B (menú) y Ctrl+Alt+B («Ahora»).
+
+Trampas conocidas:
+
+- Una columna de la rejilla con `minmax(0, 1fr)` evita que el contenido largo empuje los paneles. Su mínimo de contenido sí cuenta.
+- Lo que anima un cierre solo debe recortar mientras se cierra: si recorta siempre, corta la sombra de la tarjeta.
+- No anidar `backdrop-filter` dentro de un panel que ya lo tiene, porque pinta una franja más blanca.
+
+## Movimiento
+
+- `reducedMotion()` lee al momento la preferencia de Windows («reducir animaciones»). Con ella activa, el CSS apaga transiciones y animaciones y el código salta directo al final.
+- `replay(el, clase)` vuelve a lanzar una animación de CSS (resaltar, sacudir, asomarse).
+- `useBump(valor)` hace brincar un número cuando cambia.
+- `useFlip(contenedor, deps)` desliza las filas con `data-flip` a su nuevo lugar cuando cambia el orden; lo nuevo entra desde arriba y se resalta.
+- `collapse(el, abierto)` abre o cierra un bloque animando su alto (plegar Proyectos en el menú).
+
+Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el movimiento explica a dónde van las cosas; nada más brinca; lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar.
+
+## Cómo agregar algo
+
+1. Si ya existe en `src/ui/`, se usa tal cual.
+2. Si es nuevo y lo van a usar dos pantallas o más, va en `src/ui/` con nombre propio y se documenta aquí.
+3. Lo de una sola pantalla va en el CSS de esa vista (p. ej. `views/Home.css`), solo con tokens.
+4. Se revisa en la instancia de prueba (`scripts/ui/lanzar-prueba.mjs`) a ~1040 y ~1670 px, a 860 px para la ventana angosta y con «reducir animaciones».
+5. La tienda (`work/store.ts`), las conversaciones (`pi/store.ts`) y la ruta (`nav.ts`) no importan de `../ui` ni de `components/ui`. Así, editar el sistema en caliente no las vuelve a ejecutar; si un cambio las alcanza, recargan la ventana entera.
