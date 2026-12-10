@@ -23,7 +23,16 @@ Dos revisores de solo lectura (engine; Rust + React) sobre `8ceeb20..f84501c`. L
 | La prueba en curso se perdía al navegar o guardar; se podía lanzar otra encima | estado solo en el componente | `agent_test_active` la retoma; las terminadas sin leer se sueltan a la hora |
 | Varios detalles de UX: borrador único que se pisaba, el borrador de una frase te sacaba de donde estabas, «Cambios sin guardar» justo después de guardar, la tarea de prueba no se podía vaciar, «ya no existe» mientras cargaba, duplicados en el selector, «Ya la pegué» decía lo mismo aunque la llave no quedara | lectura | arreglados (ver commits `2c4675e`, `909596b`) |
 
-Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un `<Modal>` (pasarlo a panel en línea es un cambio de diseño); textos en inglés de los agentes de serie; accesibilidad de pestañas y grupos de Equipo; los procesos de prueba no van en un Job Object (si Pilas se cierra a la fuerza, Pi de la prueba vive hasta 15 min; la copia se limpia en la siguiente prueba); un permiso pendiente de Claude Code que Claude cancela queda en la bandeja hasta 5 min.
+Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un `<Modal>` (pasarlo a panel en línea es un cambio de diseño; lo revisamos juntos); accesibilidad de pestañas y grupos de Equipo (anotado como pendiente). Los textos en inglés de los agentes de serie se quedan así (decisión del usuario, 11 dic: importa que respondan en español, y lo hacen: la memoria base lo pide en cada conversación).
+
+### Después de la revisión (11 dic)
+
+| Hueco | Evidencia | Arreglo |
+|---|---|---|
+| Si Pilas se cerraba a la fuerza, las pruebas de agentes (y su Pi), los ayudantes, «actualizar Pi» y la lista de modelos seguían corriendo | solo `kill_on_drop`, que no corre si el proceso muere | `jobs.rs`: un Job Object de Pilas con `KILL_ON_JOB_CLOSE` (lo estándar en Windows, como cargo o Chromium; sin servicio vigilante). Probado: prueba de agente corriendo + `taskkill /F` a Pilas → su node y su Pi desaparecen |
+| Al corregir a Claude Code con un permiso esperando, la tarjeta 🔐 quedaba hasta 5 min aunque Claude ya había rechazado esa herramienta | probado con el CLI real: la tarjeta seguía abierta tras «listo» | al interrumpir se abandonan los permisos del turno y el trabajador avisa (`pilas:dialogo {closed}`); Rust y la vista la cierran (claude-worker-test 8, `runs::dialogos_de_permiso_y_pregunta`) |
+| El prompt base pesaba ~6.4K, ~1.5K de ellos la descripción de SubagentWorkflow en cada llamada | volcado de la petición al proveedor | SubagentWorkflow diferido + `tool_search` siempre activo + una línea que dice cómo cargarlo: 4,975 tokens; «usa un workflow» lo sigue usando |
+| Precios en Tarea, Proyecto, Rutinas, subagentes, «Mientras no estabas» y Ajustes aunque todo va por planes | — | `billing.rs`: solo se ponen precios a lo que se paga por uso (llave de API); planes (z.ai, Claude Code, OAuth) y locales muestran tokens. Corrección a mano: `pilasBilling` en settings.json |
 
 ## Corregido en esta revisión
 
