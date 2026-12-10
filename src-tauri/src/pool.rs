@@ -1151,6 +1151,9 @@ impl Pool {
         let mut program = None;
         if let crate::worker::Worker::Claude { model } = &worker {
             // Claude Code hace la tarea entera; habla el mismo RPC que Pi (engine/workers/claude-rpc.ts).
+            // La ruta del CLI que encontró Pilas (el trabajador no busca en ~/.local/bin ni entiende .cmd solo).
+            let bin = crate::pi::claude_bin().ok_or("no encontré Claude Code (el comando `claude`): instálalo o elige otro modelo")?;
+            env.push(("PILAS_CLAUDE_BIN".to_string(), bin.to_string_lossy().into_owned()));
             program = Some(self.cfg.engine.join("workers").join("claude-rpc.ts"));
             args = vec!["--claude-model".to_string(), model.clone()];
         }
@@ -1160,8 +1163,10 @@ impl Pool {
             std::fs::create_dir_all(&dir).map_err(|e| format!("no pude preparar el agente: {e}"))?;
             std::fs::write(&file, crate::worker::agent_prompt(def)).map_err(|e| format!("no pude preparar el agente: {e}"))?;
             args = crate::worker::agent_args(def, &file);
-            // El guardián aplica su permiso a la sesión principal como a sus subagentes (regla 7).
+            // El guardián aplica su permiso a la sesión principal y a SUS subagentes (regla 7): va ya
+            // resuelto (un `.md` del repositorio con el mismo nombre no lo cambia).
             env.push(("PILAS_AGENT".to_string(), def.name.clone()));
+            env.push(("PILAS_AGENT_PERM".to_string(), def.caps.clone()));
             if def.caps == "mirar" {
                 env.push(("PILAS_PERMISSIONS".to_string(), "mirar".to_string()));
             }

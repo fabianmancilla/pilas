@@ -109,10 +109,9 @@ export class ClaudeChanges {
     return isAbsolute(p) ? p : resolve(typeof ev.cwd === "string" ? ev.cwd : this.cwd, p);
   }
 
-  /** Antes de escribir: el turno del archivo y su contenido de antes. */
+  /** Antes de escribir: el turno del archivo y su contenido de antes. Lo pendiente de OTRAS
+   *  herramientas no se toca aquí: con subagentes en paralelo puede que aún no escribieron. */
   private async pre(ev: any): Promise<Record<string, unknown>> {
-    // Lo pendiente es de herramientas que ya terminaron (si fallaron, no hubo PostToolUse).
-    await this.settleAll();
     const abs = this.target(ev);
     if (!abs) return {};
     const key = await fileKey(abs);
@@ -152,7 +151,22 @@ export class ClaudeChanges {
     if (p.lease) releaseTurn(p.lease, change ? "escrito" : "sin cambios", undefined, change ? { change } : undefined);
   }
 
-  /** Suelta lo pendiente (herramientas que fallaron sin PostToolUse); al terminar cada turno. */
+  /** Una herramienta terminó (su `tool_result` en la salida de Claude Code): si escribía y no hubo
+   *  PostToolUse (falló o se negó), su turno se suelta ya. */
+  async settleId(toolUseId: string) {
+    const p = this.pending.get(toolUseId);
+    if (!p) return;
+    this.pending.delete(toolUseId);
+    await this.settle(p);
+  }
+
+  /** Lee un evento de la salida de Claude Code (stream-json): suelta lo de cada `tool_result`. */
+  onStreamEvent(ev: any) {
+    if (ev?.type !== "user" || !Array.isArray(ev.message?.content)) return;
+    for (const b of ev.message.content) if (b?.type === "tool_result" && b.tool_use_id) void this.settleId(String(b.tool_use_id));
+  }
+
+  /** Suelta todo lo pendiente; al terminar cada turno y al cerrar. */
   async settleAll() {
     const all = [...this.pending.values()];
     this.pending.clear();

@@ -26,6 +26,7 @@ let interrupted = false;
 function hook(event, input) {
   let decision = null;
   let reason = "";
+  if (process.env.FAKE_CLAUDE_NO_HOOKS === "1") return { decision: "allow", reason: "" }; // como si el hook no corriera
   for (const group of settings.hooks?.[event] ?? []) {
     if (!new RegExp(`^(${group.matcher === "*" ? ".*" : group.matcher})$`).test(input.tool_name)) continue;
     for (const h of group.hooks ?? []) {
@@ -77,7 +78,7 @@ function turn(text) {
   }
   const mid = `msg_${n}_fin`;
   const reply = `listo: ${text.slice(0, 60)}`;
-  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid } } });
+  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid, usage: { input_tokens: 100, cache_read_input_tokens: 50 } } } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: reply } } });
   out({ type: "assistant", session_id: session, parent_tool_use_id: null, message: { id: mid, content: [{ type: "text", text: reply }] } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_delta", usage: { output_tokens: 7 } } });
