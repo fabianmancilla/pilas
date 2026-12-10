@@ -606,6 +606,37 @@ export const appInfo = () => invoke<{ test: boolean }>("app_info");
 /** Salir de Pilas: sin `force`, si algo trabaja Rust pregunta primero (evento quitRequested). */
 export const quitApp = (force = false) => invoke<void>("app_quit", { force });
 export const setSetting = (key: string, value: string) => invoke<void>("settings_set", { key, value });
+
+// ── Versiones de Pi (Ajustes › Pi; src-tauri/src/pi_update.rs) ──
+export type PiCheck = { key: string; name: string; ok: boolean; detail: string };
+/** `prueba.json` de una versión instalada aparte. */
+export type PiTest = { ok: boolean; version: string; model: string; at: string; checks: PiCheck[]; prompt: { before: number | null; after: number | null } | null };
+export type PiNote = { version: string; date: string | null; text: string };
+export type PiStatus = {
+  /** La que trae Pilas (engine/). */
+  bundled: string | null;
+  /** Con la que arrancan las tareas nuevas. */
+  current: string | null;
+  previous: string | null;
+  installed: { version: string; test: PiTest | null }[];
+  latest: { latest: string; date: string | null; notes: PiNote[] } | null;
+  checkedAt: number | null;
+  /** Versión que se está instalando y probando. */
+  busy: string | null;
+  /** Pasos de esa prueba: `{step, state: "run"|"ok"|"fail", detail}` y al final el resultado (`done`). */
+  progress: ({ step: string; state: "run" | "ok" | "fail"; detail: string } | (PiTest & { done: true }))[];
+};
+export const piStatus = () => invoke<PiStatus>("pi_status");
+export const piCheck = () => invoke<PiStatus>("pi_check");
+export const piTry = (version: string) => invoke<PiStatus>("pi_try", { version });
+export const piUse = (version: string) => invoke<PiStatus>("pi_use", { version });
+/** 1.10.0 > 1.9.0 */
+export function piNewer(a: string, b: string): boolean {
+  const p = (s: string) => s.split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
+  const [x, y] = [p(a), p(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
 /** Cupos del repartidor de turnos: `{"zai/*": 5}` (peticiones a la vez por modelo). Valen ya. */
 export const TURN_CAPS_KEY = "turns.caps";
 export const setTurnCaps = (caps: Record<string, number>) => invoke<void>("turns_set_caps", { caps: JSON.stringify(caps) });

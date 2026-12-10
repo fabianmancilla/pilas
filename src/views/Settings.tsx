@@ -4,6 +4,7 @@
  * retrospectivas y salir de Pilas. Cada proyecto puede cambiar modelo y permisos en su encabezado.
  */
 import { BlockCatalog } from "./BlockCatalog";
+import { PiSection } from "./PiSection";
 import { useEffect, useState } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
@@ -202,7 +203,19 @@ function SpendSection() {
   );
 }
 
-export function SettingsView() {
+/** `section`: abrir ahí (p. ej. «pi», desde el aviso de versión nueva en Inicio). */
+export function SettingsView({ section }: { section?: "pi" } = {}) {
+  useEffect(() => {
+    if (!section) return;
+    // Las secciones cargan lo suyo al montarse: esperar a que exista.
+    let n = 0;
+    const t = setInterval(() => {
+      const el = document.getElementById(`ajustes-${section}`);
+      if (el || ++n > 20) clearInterval(t);
+      el?.closest(".section")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 100);
+    return () => clearInterval(t);
+  }, [section]);
   const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
   const catalog = useModels();
   const [cheap, setCheap] = useState("");
@@ -404,6 +417,7 @@ export function SettingsView() {
               </button>
             </div>
           </Section>
+          <PiSection />
           <WindowsSection />
         </div>
         <div>

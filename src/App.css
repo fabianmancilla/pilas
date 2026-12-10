@@ -833,3 +833,21 @@ button.link.review-chip:hover { text-decoration: underline; }
 .routine-suggest .pill { font-size: 10.5px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
 .field > span.field-static { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); padding: 5px 0; }
 .proposal-project { font-size: 13px; }
+
+/* Ajustes › Pi: versión nueva, su prueba y sus notas. */
+.pi-new { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255, 255, 255, 0.55); display: flex; flex-direction: column; gap: 6px; }
+.pi-new.passed { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.pi-new.failed { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); }
+.pi-new-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.pi-new-head .spacer { flex: 1; }
+.pi-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.pi-check { display: grid; grid-template-columns: 16px 190px minmax(0, 1fr); align-items: baseline; gap: 6px; }
+.pi-check .mark { text-align: center; font-weight: 600; }
+.pi-check.ok .mark { color: var(--ok); }
+.pi-check.fail .mark, .pi-check.fail .detail { color: var(--err); }
+.pi-check.wait { color: var(--muted); }
+.pi-check.run .mark::before { content: ""; display: inline-block; width: 9px; height: 9px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.pi-check .detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-notes summary { cursor: pointer; font-size: 12.5px; color: var(--text-2, inherit); }
+.pi-notes-body { max-height: 320px; overflow: auto; font-size: 12.5px; }
+.pi-notes h4 { margin: 8px 0 2px; font-size: 13px; }

@@ -11,6 +11,7 @@ mod inbox;
 mod knowledge;
 mod model;
 mod pi;
+mod pi_update;
 mod pool;
 #[cfg(test)]
 mod pool_real_test;
@@ -101,8 +102,12 @@ pub fn run() {
             let sessions_root = cfg.sessions_root.clone();
             let changes_dir = cfg.changes_dir.clone();
             app.manage(subs);
+            // Versiones de Pi: borrar las viejas (ningún proceso corre aún) y buscar una nueva una vez al día.
+            pi_update::prune();
             let pool = pool::Pool::new(db.clone(), cfg, sink);
             app.manage(pool.clone());
+            app.manage(pi_update::PiUpdate::default());
+            pi_update::start(db.clone(), pool.clone());
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
             app.manage(scheduler::Scheduler::start(db.clone(), pool));
             app.manage(work::SessionsRoot(sessions_root.clone()));
@@ -187,6 +192,10 @@ pub fn run() {
             work::project_update,
             work::project_archive,
             work::task_delete,
+            pi_update::pi_status,
+            pi_update::pi_check,
+            pi_update::pi_try,
+            pi_update::pi_use,
             work::task_restore,
             folders::folders_list,
             folders::folders_suggested,

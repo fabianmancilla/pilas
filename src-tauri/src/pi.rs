@@ -27,14 +27,10 @@ pub(crate) fn engine_dir() -> PathBuf {
         .join("engine")
 }
 
+/// El Pi con el que arrancan los procesos nuevos: el que eligió Ajustes › Pi (`pi_update.rs`) o,
+/// si no, el de `engine/`.
 pub(crate) fn pi_cli(engine: &Path) -> PathBuf {
-    engine
-        .join("node_modules")
-        .join("@earendil-works")
-        .join("pi-coding-agent")
-        .join("dist")
-        .join("bundle")
-        .join("cli.js")
+    crate::pi_update::active_cli(engine)
 }
 
 /// Config propia de Pilas (models.json, auth.json, settings.json, sesiones),
@@ -259,6 +255,13 @@ pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, St
 /// Catálogo en memoria (se pide una vez por sesión de Pilas o al pulsar «actualizar»).
 #[derive(Default)]
 pub struct ModelsCache(StdMutex<Option<Vec<ModelInfo>>>);
+
+impl ModelsCache {
+    /// Otra versión de Pi puede traer otros modelos: la próxima vez se vuelven a pedir.
+    pub fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
 
 #[tauri::command]
 pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -> Result<ModelCatalog, String> {
