@@ -159,6 +159,11 @@ export function localDate(d = new Date()): string {
 }
 
 export const listProjects = (includeArchived = false) => invoke<Project[]>("projects_list", { includeArchived });
+/** Lo que devuelve «Eliminar» de una tarea: `token` para «Deshacer» (mientras Pilas siga abierta). */
+export type Deleted = { token: string; title: string; changedFiles: number };
+/** Eliminar una tarea con sus intentos y conversaciones (no mientras trabaja). */
+export const deleteTask = (id: string) => invoke<Deleted>("task_delete", { id });
+export const restoreTask = (token: string) => invoke<Task>("task_restore", { token });
 /** En `folder` (una que ya tienes) o en una carpeta nueva con su nombre, dentro de `parent` o de ~/Pilas. */
 export const createProject = (name: string, goal?: string, folder?: string, parent?: string | null) =>
   invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null, parent: parent ?? null });
@@ -365,6 +370,7 @@ export type AppEvent =
   | { kind: "runProcess"; runId: string; pid: number; alive: boolean; code: number | null }
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
+  | { kind: "taskDeleted"; taskId: string; projectId: string }
   | { kind: "inboxChanged"; item: InboxItem | null }
   | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }

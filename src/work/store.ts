@@ -5,18 +5,23 @@
  */
 import { useSyncExternalStore } from "react";
 import {
+  archiveProject,
   createTask,
+  deleteTask,
   getSetting,
   getTask,
   listInbox,
   listProjects,
   moveTask,
+  needsRestart,
   quitApp,
+  restoreTask,
   retroJobs,
   runsOpen,
   subscribe,
   updateTask,
   type AppEvent,
+  type Deleted,
   type InboxItem,
   type NewTask,
   type Project,
@@ -268,6 +273,75 @@ export async function moveTaskNoted(id: string, to: TaskStatus, position?: numbe
   return task;
 }
 
+/** La tarea ya no existe (la eliminaste aquí o llegó `taskDeleted`): fuera de las listas y de lo abierto. */
+function forgetTask(id: string) {
+  const tasks = { ...state.tasks };
+  delete tasks[id];
+  const runs = { ...state.runs };
+  for (const k in runs) if (runs[k].task.id === id) delete runs[k];
+  set({ tasks, runs, tasksVersion: state.tasksVersion + 1 });
+}
+
+/**
+ * Eliminar tareas (docs/UX-INICIO-Y-NAVEGACION.md: nada de confirmaciones que bloquean; «Deshacer»
+ * 8 s o Ctrl+Z). Las que trabajan no se tocan (Rust lo dice). Devuelve cuántas eliminó.
+ */
+export async function deleteTasksNoted(list: { id: string; title: string }[]): Promise<number> {
+  const done: Deleted[] = [];
+  const failed: string[] = [];
+  for (const t of list) {
+    try {
+      done.push(await deleteTask(t.id));
+      forgetTask(t.id);
+    } catch (e) {
+      failed.push(needsRestart(e) ? "reinicia Pilas para poder eliminar tareas" : `«${t.title}»: ${String(e).replace(/^Error: /, "")}`);
+      if (needsRestart(e)) break;
+    }
+  }
+  if (done.length) {
+    const changed = done.reduce((n, d) => n + d.changedFiles, 0);
+    const what = done.length === 1 ? `Eliminaste «${done[0].title}»` : `Eliminaste ${done.length} tareas`;
+    const kept = changed ? `. Lo que cambió en ${changed === 1 ? "1 archivo" : `${changed} archivos`} se queda en la carpeta.` : ".";
+    notify(what + kept, {
+      ms: 8000,
+      undo: () =>
+        void Promise.all(done.map((d) => restoreTask(d.token).then(noteTask)))
+          .then(() => notify(done.length === 1 ? "La tarea volvió." : "Las tareas volvieron."))
+          .catch((e) => notify(String(e), { tone: "error" })),
+    });
+  }
+  if (failed.length) notify(`No se pudo eliminar: ${failed.join(" · ")}`, { tone: "error" });
+  return done.length;
+}
+
+/**
+ * Archivar un proyecto (menú y su encabezado): sin confirmar, con «Deshacer». Sale del menú y queda en
+ * «Archivados»; si lo estabas viendo, vas a Inicio. No se puede con tareas trabajando (Rust lo dice).
+ */
+export async function archiveProjectNoted(p: { id: string; name: string }): Promise<boolean> {
+  try {
+    await archiveProject(p.id);
+  } catch (e) {
+    notify(String(e).replace(/^Error: /, ""), { tone: "error" });
+    return false;
+  }
+  await refreshProjects();
+  const r = currentRoute();
+  if ((r.kind === "project" && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
+  notify(`Archivaste «${p.name}». Sus tareas y conversaciones se conservan.`, {
+    ms: 8000,
+    undo: () => void unarchiveProjectNoted(p.id).catch((e) => notify(String(e), { tone: "error" })),
+  });
+  return true;
+}
+
+/** Sacar un proyecto de «Archivados»: vuelve al menú y se abre. */
+export async function unarchiveProjectNoted(id: string) {
+  await archiveProject(id, false);
+  await refreshProjects();
+  navigate({ kind: "project", id });
+}
+
 /** Cambiaron los hitos o las propuestas de algún proyecto: la Ruta y el avance del encabezado recargan. */
 export function bumpRoadmap() {
   set((s) => ({ roadmapRev: s.roadmapRev + 1 }));
@@ -315,6 +389,9 @@ function onEvent(ev: AppEvent) {
     }
     case "taskChanged":
       noteTask(ev.task);
+      return;
+    case "taskDeleted":
+      forgetTask(ev.taskId);
       return;
     case "inboxChanged":
       refreshInbox();

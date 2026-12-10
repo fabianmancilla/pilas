@@ -353,12 +353,13 @@ export function OutputViewer({ title, text, onClose }: { title: string; text: st
 }
 
 /** «···»: acciones que no son la principal (Otro intento, Descartar). */
-export function MoreMenu({ options, disabled, label = "Más acciones" }: { options: MenuOption[]; disabled?: boolean; label?: string }) {
+/** `below`: el menú se abre hacia abajo (en encabezados); si no, hacia arriba (en la línea de estado). */
+export function MoreMenu({ options, disabled, label = "Más acciones", below }: { options: MenuOption[]; disabled?: boolean; label?: string; below?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <span className="more-menu">
       <IconButton icon="dots" label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)} />
-      {open && <PopMenu options={options.map((o) => ({ ...o, onSelect: () => (setOpen(false), o.onSelect()) }))} onClose={() => setOpen(false)} />}
+      {open && <PopMenu below={below} options={options.map((o) => ({ ...o, onSelect: () => (setOpen(false), o.onSelect()) }))} onClose={() => setOpen(false)} />}
     </span>
   );
 }
