@@ -221,6 +221,20 @@ Las que estaban abiertas:
 2. **General:** arriba junto a Inicio, como la bandeja de lo suelto (recomendado; así lo hacen Todoist y Things con su Inbox), o como primer proyecto dentro de Proyectos.
 3. **Barra lateral:** secciones con íconos (recomendado) o riel de íconos con panel (más estructura, pero quita unos 60 px a tu ventana).
 
+## 11. Proyectos: abrir una carpeta o empezar uno nuevo (9 dic)
+
+Elegir la carpeta real de un proyecto ya se podía, pero nadie lo veía: era un campo opcional escondido tras «Carpeta u objetivo…». El usuario pidió una forma más intuitiva, sin modales que bloqueen la pantalla: «que el diseño hable». Maqueta `C:\Users\fabia\dev\pilas-diseno\Proyecto nuevo v1.html` con tres variantes (A: en el menú; B: su propia vista; C: un solo campo). **Elegida: B** (9 dic). Commits `d8d27a3` (Rust) y `5ec20b5` (interfaz).
+
+- **Menú:** debajo de los proyectos, siempre a la vista, «Abrir carpeta…» y «Proyecto nuevo» (el «+» de Proyectos lleva a lo mismo). Sin proyectos, una línea dice que cada proyecto trabaja en una carpeta.
+- **Vista «Nuevo proyecto»:** no es un diálogo; Esc (fuera de los campos) o la × regresan a donde estabas, y cambiar de tarjeta no suma pasos al historial. Una frase dice qué es un proyecto, y dos tarjetas lado a lado:
+  - **Abrir una carpeta que ya tienes:** zona para soltarla del Explorador, sugeridas (donde trabajaste hace poco: repositorios, Documentos y Escritorio, sin las que ya son de un proyecto) y «Elegir otra carpeta…», un explorador en línea (Este equipo, migas, ↑/↓, Enter entra, Retroceso sube). Ya elegida: nombre (el de la carpeta) y objetivo opcional, y «Abrir como proyecto». Si ya es de un proyecto, «Abrir «X»» (o «Sacar «X» de archivados»).
+  - **Empezar desde cero:** nombre, la carpeta que Pilas le hará a la vista mientras escribes (con « 2» y un aviso si ya hay una con algo adentro), «otra ubicación» y objetivo opcional; «Crear proyecto».
+- **Deshacer:** crear o abrir se deshace con el aviso: el proyecto se quita si aún no tiene nada, y la carpeta que hizo Pilas también, si sigue vacía.
+- **Proyecto › «Trabaja en»:** la ruta, qué es (repositorio y rama, la hizo Pilas o es tuya), «Abrir en el Explorador» y «Cambiar carpeta…» (las mismas sugeridas, el explorador o soltar una). Las tareas que ya corren terminan donde empezaron, las notas del proyecto se van con él y lo que había en la carpeta de antes se queda ahí. Se deshace.
+- **Soltar una carpeta** en cualquier parte de la ventana abre «Nuevo proyecto» con ella elegida; mientras arrastras, el menú dice qué pasará. Un archivo solo avisa que hace falta una carpeta.
+- **Una carpeta, un proyecto** (los archivados cuentan): nunca dos sobre la misma.
+- **Descartado:** A (el menú es angosto: las rutas se cortan) y C (hay que saber que se puede escribir una ruta). Tampoco hizo falta el selector de carpetas de Windows: el explorador en línea no bloquea la ventana.
+
 ## Fuentes
 
 1. Linear Docs, «Inbox»: https://linear.app/docs/inbox
