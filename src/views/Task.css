@@ -1,0 +1,35 @@
+/*
+ * Tarea (F5.3a): la conversación ocupa la columna; «Contexto» va en el panel de la orilla (App.tsx,
+ * mismo lugar que «Ahora»). La conversación misma se viste con src/ui/work/work.css.
+ */
+.task-body.is-conv { grid-template-columns: minmax(0, 1fr); }
+.task-body.is-conv > .chat { overflow: hidden; }
+
+/* La caja de escribir y la línea de estado, abajo de la conversación. */
+.conv-dock { flex: none; }
+.conv-dock .model-select,
+.conv-dock .perm-mode { height: 22px; padding: 0 4px; border: 0; background: none; font: 12px var(--font); color: var(--muted); }
+
+/* «Contexto» */
+.ctx-panel .now-sec { padding: 0 4px; }
+.ctx-count { font: 12px var(--mono); color: var(--muted); }
+.ctx-plan { margin: 0; padding: 0 6px 6px; list-style: none; display: grid; gap: 4px; }
+.ctx-plan li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.ctx-plan li > .ic, .ctx-plan li > .spin { margin-top: 2px; }
+.ctx-plan li.is-done > .ic { color: var(--ok); }
+.ctx-plan li.is-now { color: var(--text); font-weight: 600; }
+.ctx-plan li.is-now > .spin { width: 12px; height: 12px; }
+.ctx-plan li.is-todo { color: var(--muted); }
+.ctx-plan li.is-todo > .ic { color: var(--faint); }
+.ctx-more { margin: 2px 6px 6px; font-size: 12.5px; }
+.ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: 11px; }
+.ctx-panel .subagents { display: grid; gap: 8px; padding: 0 2px 6px; }
+/* La memoria trae su propio encabezado (RecallBlock): se viste como los demás del panel. */
+.ctx-mem-sec .memory > .side-head { display: flex; align-items: center; gap: 8px; padding: 12px 4px 6px; }
+.ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 13px/1 var(--font); }
+.ctx-mem-sec .memory .link { font-size: 12px; }
+.ctx-mem-sec .memory > p, .ctx-mem-sec .retro-status, .ctx-mem-sec .retro-actions { padding: 0 6px; }
+.run-tabs { display: flex; align-items: flex-end; gap: 2px; }
+.run-tabs > button { white-space: nowrap; }
+.run-tabs .run-meta { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 6px; font-size: 12px; }
+.run-tabs .run-meta .cwd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

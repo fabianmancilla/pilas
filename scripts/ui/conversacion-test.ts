@@ -1,0 +1,123 @@
+/**
+ * Pruebas sin modelo de la conversación (F5.3): qué dice cada paso, cómo se agrupan y los bloques.
+ *   node scripts/ui/conversacion-test.ts
+ */
+import assert from "node:assert/strict";
+import { commandsOf, describeCommand, describeTool, leaf, testCounts } from "../../src/ui/work/describe.ts";
+import { editDiff, groupItems } from "../../src/ui/work/group.ts";
+
+let n = 0;
+function caso(nombre: string, fn: () => void) {
+  try {
+    fn();
+    n++;
+  } catch (e) {
+    console.error(`✗ ${nombre}`);
+    throw e;
+  }
+}
+const tool = (name: string, args: Record<string, unknown>, output = "", status: "running" | "done" | "error" = "done") => ({ name, args, output, status });
+
+caso("rutas cortas", () => {
+  assert.equal(leaf("C:\\Users\\fabia\\dev\\pilas\\src\\api.ts"), "src/api.ts");
+  assert.equal(leaf("api.ts"), "api.ts");
+  assert.equal(leaf(""), ".");
+});
+
+caso("git fetch con ramas nuevas", () => {
+  const out = "From github.com:x/y\n   1a2b3c4..5d6e7f8  main       -> origin/main\n * [new branch]      feat/x     -> origin/feat/x\n";
+  const d = describeCommand("cd C:/dev/web && git fetch origin", out, false);
+  assert.equal(d.icon, "branch");
+  assert.equal(d.title, "Trajo lo nuevo de origin");
+  assert.deepEqual(d.tags, ["1 rama nueva", "1 rama avanzó"]);
+  assert.equal(describeCommand("git fetch", "", false).title, "Nada nuevo en origin");
+});
+
+caso("git pull, log, commit", () => {
+  assert.equal(describeCommand("git pull --ff-only", "Updating a..b\nFast-forward\n", false).tags[0], "avance rápido");
+  assert.equal(describeCommand("git pull", "Already up to date.", false).title, "Ya estaba al día");
+  assert.deepEqual(describeCommand("git log --oneline -3", "a1b2c3d uno\nb2c3d4e dos\nc3d4e5f tres\n", false).tags, ["3 commits"]);
+  assert.equal(describeCommand('git commit -m "Arregla el menú"', "", false).title, "Hizo commit «Arregla el menú»");
+});
+
+caso("pruebas de cada corredor", () => {
+  assert.deepEqual(testCounts("test result: ok. 135 passed; 0 failed; 21 ignored\ntest result: ok. 3 passed; 0 failed;"), { passed: 138, failed: 0 });
+  assert.deepEqual(testCounts(" Test Files  14 passed (14)\n      Tests  128 passed (128)\n"), { passed: 128, failed: 0 });
+  assert.deepEqual(testCounts("      Tests  2 failed | 126 passed (128)"), { passed: 126, failed: 2 });
+  assert.deepEqual(testCounts("Tests:       1 failed, 127 passed, 128 total"), { passed: 127, failed: 1 });
+  assert.deepEqual(testCounts("# tests 12\n# pass 12\n# fail 0"), { passed: 12, failed: 0 });
+  assert.deepEqual(testCounts("ℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0"), { passed: 2, failed: 0 });
+  assert.deepEqual(testCounts("===== 3 passed, 1 failed in 0.52s ====="), { passed: 3, failed: 1 });
+  assert.equal(testCounts("nada"), null);
+  const d = describeCommand("npm test", "      Tests  128 passed (128)", false);
+  assert.equal(d.icon, "test");
+  assert.equal(d.title, "128 pruebas pasaron");
+  assert.equal(describeCommand("cargo test --lib", "test result: FAILED. 9 passed; 2 failed;", false).title, "2 pruebas fallaron");
+  assert.equal(describeCommand("npm test", "", true).act, "Corre las pruebas (npm test)");
+});
+
+caso("líneas con varios comandos", () => {
+  assert.deepEqual(commandsOf('cd C:/x && npm test 2>&1 | tail -5; git status'), ["cd C:/x", "npm test 2>&1", "git status"]);
+  assert.deepEqual(commandsOf('echo "a && b" | wc -l'), ['echo "a && b"']);
+  const d = describeCommand("ls -la && cat package.json 2>/dev/null", "", false);
+  assert.equal(d.title, "Miró `.`");
+  assert.deepEqual(d.tags, ["y 1 comando más"]);
+  assert.equal(describeCommand("cd web && git fetch", "", false).title, "Nada nuevo en origin");
+});
+
+caso("compilar, buscar, genérico", () => {
+  assert.equal(describeCommand("npx tsc --noEmit", "Found 3 errors in 2 files.", false).title, "Compilar dio 3 errores");
+  assert.equal(describeCommand("cargo check", "", false).title, "Compiló");
+  assert.deepEqual(describeCommand('rg "TODO" src', "a.ts:1:TODO\nb.ts:2:TODO\n", false).tags, ["2 resultados"]);
+  assert.equal(describeCommand("FOO=1 ./algo.sh --x", "", false).title, "Corrió `./algo.sh --x`");
+});
+
+caso("herramientas de Pi y de Pilas", () => {
+  assert.equal(describeTool(tool("read", { path: "C:/a/src/x.ts" })).title, "Leyó `src/x.ts`");
+  assert.deepEqual(describeTool(tool("read", { path: "x.ts", offset: 10, limit: 20 })).tags, ["líneas 10–29"]);
+  assert.equal(describeTool(tool("edit", { path: "a/b.ts", edits: [{}, {}] }, "", "running")).act, "Cambia `a/b.ts`");
+  assert.deepEqual(describeTool(tool("grep", { pattern: "foo" }, "")).tags, ["sin resultados"]);
+  assert.equal(describeTool(tool("task_plan", { steps: ["a", "b"], done: 1 })).quiet, true);
+  assert.equal(describeTool(tool("mcp__escritorio__click", { x: 1 })).title, "Hizo clic");
+  assert.equal(describeTool(tool("Agent", { description: "Revisa la UI" })).title, "Subagente: Revisa la UI");
+  assert.equal(describeTool(tool("rara", { query: "x" })).title, "rara · x");
+});
+
+caso("grupos: pasos entre dos textos, cambios aparte", () => {
+  let id = 0;
+  const T = (name: string, status: "running" | "done" | "error" = "done", args: Record<string, unknown> = {}) => ({ kind: "tool" as const, id: `t${++id}`, callId: `c${id}`, name, args, status, output: "", startedAt: 0 });
+  const A = (text: string, thinking = "") => ({ kind: "assistant" as const, id: `a${++id}`, text, thinking, streaming: false });
+  const parts = groupItems([
+    { kind: "user", id: "u1", text: "hola" },
+    A("", "pienso"),
+    T("bash"),
+    T("read"),
+    A("Reviso qué tocan."),
+    T("edit", "done", { path: "x.ts", edits: [{ oldText: "a", newText: "b" }] }),
+    T("bash", "running"),
+    { kind: "notice", id: "n1", text: "Pi se detuvo", tone: "warn" },
+  ]);
+  assert.deepEqual(
+    parts.map((p) => p.kind),
+    ["user", "steps", "say", "edit", "steps", "notice"],
+  );
+  const g = parts[1];
+  assert.ok(g.kind === "steps");
+  assert.deepEqual(g.steps.map((s) => s.kind), ["thought", "tool", "tool"]);
+  // Un edit que aún corre o que falló es un paso, no una tarjeta.
+  assert.deepEqual(groupItems([T("edit", "error")]).map((p) => p.kind), ["steps"]);
+});
+
+caso("diff de un edit", () => {
+  const d = editDiff({ edits: [{ oldText: "uno\ndos\ntres", newText: "uno\nDOS\ntres" }] });
+  assert.deepEqual(d.lines, [
+    { k: "ctx", text: "uno" },
+    { k: "del", text: "dos" },
+    { k: "add", text: "DOS" },
+    { k: "ctx", text: "tres" },
+  ]);
+  assert.equal(d.add, 1);
+  assert.equal(d.del, 1);
+});
+
+console.log(`ok: ${n} casos`);

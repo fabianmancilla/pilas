@@ -3,7 +3,10 @@
  * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, StateBadge } from "../ui";
+import { groupItems, type Part } from "../ui/work/group";
+import { EditCard, fmtDur, OutputViewer, PermissionCard, StepGroup, SysLine } from "../ui/work/Work";
 import { Markdown } from "./Markdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { navigate } from "../nav";
@@ -65,7 +68,10 @@ export const PERM_HELP = {
   mirar: "Solo mira: lee, busca y corre comandos que no cambian nada; todo lo demás pregunta (las rutinas sin supervisión lo niegan y lo dejan pendiente).",
 } as const;
 
-/** Diálogo pedido por Pi (permisos, preguntas de extensiones). No bloquea la ventana. */
+/**
+ * Diálogo pedido por Pi (permisos, preguntas de extensiones). No bloquea la ventana: va al final de la
+ * conversación, donde ocurrió (`data-need` → la línea de estado avisa si quedó fuera de la vista).
+ */
 export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<string, unknown> | null) => void }) {
   const [text, setText] = useState(d.prefill ?? "");
   useElapsed(d.timeout !== undefined);
@@ -74,39 +80,46 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
     if (left === 0) onReply(null); // Pi ya lo dio por cancelado: solo se quita
   }, [left, onReply]);
   const [head, ...rest] = (d.title ?? "").split("\n");
+  if (head.startsWith("🔐") && d.method === "select") return <PermissionCard title={d.title ?? ""} left={left} onReply={(value) => onReply({ value })} />;
   const body = [rest.join("\n"), d.message].filter(Boolean).join("\n");
-  const permission = head.startsWith("🔐");
   return (
-    <div className={`dialog ${permission ? "dialog-perm" : ""}`}>
-      <div className="dialog-head">
-        <strong>{head || "Pi pregunta"}</strong>
+    <div className="wcard is-need" data-need="ask">
+      <div className="wcard-head">
+        <StateBadge tone="need" icon="ask">
+          Pregunta
+        </StateBadge>
+        <b>{head || "Pi pregunta"}</b>
+        <span className="grow" />
         {left !== undefined && <span className="muted small">{left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}</span>}
       </div>
-      {body && <pre className="dialog-body">{body}</pre>}
-      {d.method === "select" && (
-        <div className="dialog-actions">
-          {(d.options ?? []).map((o, i) => (
-            <button key={o} className={i === 0 ? "primary" : /rechaz|cancel|no\b/i.test(o) ? "danger" : ""} onClick={() => onReply({ value: o })}>
-              {o}
-            </button>
-          ))}
-        </div>
-      )}
-      {d.method === "confirm" && (
-        <div className="dialog-actions">
-          <button className="primary" onClick={() => onReply({ confirmed: true })}>Sí</button>
-          <button className="danger" onClick={() => onReply({ confirmed: false })}>No</button>
-        </div>
-      )}
+      {body && <pre className="out">{body}</pre>}
       {(d.method === "input" || d.method === "editor") && (
-        <>
-          <textarea rows={d.method === "editor" ? 6 : 2} value={text} placeholder={d.placeholder} onChange={(e) => setText(e.target.value)} />
-          <div className="dialog-actions">
-            <button className="primary" onClick={() => onReply({ value: text })}>Enviar</button>
-            <button onClick={() => onReply({ cancelled: true })}>Cancelar</button>
-          </div>
-        </>
+        <textarea className="dlg-text" rows={d.method === "editor" ? 6 : 2} value={text} placeholder={d.placeholder} onChange={(e) => setText(e.target.value)} />
       )}
+      <div className="wcard-acts">
+        {d.method === "select" &&
+          (d.options ?? []).map((o, i) => (
+            <Button key={o} variant={i === 0 ? "primary" : "secondary"} onClick={() => onReply({ value: o })}>
+              {o}
+            </Button>
+          ))}
+        {d.method === "confirm" && (
+          <>
+            <Button onClick={() => onReply({ confirmed: false })}>No</Button>
+            <Button variant="primary" onClick={() => onReply({ confirmed: true })}>
+              Sí
+            </Button>
+          </>
+        )}
+        {(d.method === "input" || d.method === "editor") && (
+          <>
+            <Button onClick={() => onReply({ cancelled: true })}>Cancelar</Button>
+            <Button variant="primary" onClick={() => onReply({ value: text })}>
+              Enviar
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -151,17 +164,6 @@ export function fmtTokens(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
-export function fmtMs(ms?: number) {
-  if (ms === undefined) return "";
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
-
-export function argSummary(args: Record<string, unknown>) {
-  const v = args.command ?? args.path ?? args.file_path ?? args.task ?? args.pattern ?? args.text ?? args.name ?? args.query ?? args.summary ?? (args.pid ? `pid ${args.pid}` : "");
-  const s = String(v).replace(/\s+/g, " ").trim();
-  return s.length > 110 ? `${s.slice(0, 109)}…` : s;
-}
-
 export function useElapsed(running: boolean) {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -171,67 +173,65 @@ export function useElapsed(running: boolean) {
   }, [running]);
 }
 
-/** `memo`: en el chat y en Trabajos solo se vuelve a pintar la herramienta que cambió. */
-export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
-  // Esperando un diálogo (el permiso del guardián): no corre, así que no cuenta tiempo.
-  const waiting = item.status === "running" ? item.waiting : undefined;
-  useElapsed(item.status === "running" && !waiting);
-  const elapsed = item.durationMs ?? Date.now() - item.startedAt - (item.waitedMs ?? 0);
-  return (
-    <div className={`tool tool-${item.status}${waiting ? " tool-waiting" : ""}`}>
-      <div className="tool-head">
-        <span className="dot" />
-        <strong>{item.name.startsWith("mcp__escritorio__") ? `🖥 ${item.name.slice(17)}` : item.name}</strong>
-        <span className="muted">{argSummary(item.args)}</span>
-        <span className="tool-time">{waiting ? (waiting === "permiso" ? "esperando permiso" : "esperando tu respuesta") : elapsed > 0 ? fmtMs(elapsed) : ""}</span>
-      </div>
-      {item.image && (
-        <img className="tool-shot" src={item.image} alt="captura" title="Clic para abrir en grande" onClick={() => window.open(item.image, "_blank")} />
-      )}
-      {item.output && <pre className="tool-output">{item.output.slice(-2000)}</pre>}
-    </div>
-  );
-});
-
 /** Texto del asistente en Markdown; durante el streaming se re-renderiza con prioridad baja. */
 export function AssistantText({ text, streaming }: { text: string; streaming: boolean }) {
   const deferred = useDeferredValue(text);
   return (
-    <div className="msg-text">
+    <div className="say">
       <Markdown text={streaming ? deferred : text} />
-      {streaming && <span className="caret" />}
+      {streaming && <span className="cv-caret" />}
     </div>
   );
 }
 
 /**
- * Un mensaje del chat. `memo`: mientras el asistente escribe solo cambia el objeto del último
- * mensaje (store.ts conserva los demás), así que solo ese se vuelve a pintar.
+ * Una parte de la conversación (F5.3a, docs/UX-CONVERSACION.md §8). `memo`: mientras el asistente
+ * escribe solo cambia su parte (store.ts conserva los demás objetos).
  */
-export const ChatItem = memo(function ChatItem({ item }: { item: Item }) {
-  switch (item.kind) {
+const ChatPart = memo(function ChatPart({ part, onView, onOpenResults }: { part: Part; onView: (title: string, text: string) => void; onOpenResults?: () => void }) {
+  switch (part.kind) {
     case "user":
-      return <div className="msg msg-user">{item.text}</div>;
-    case "assistant":
       return (
-        <div className="msg msg-assistant">
-          {item.thinking && (
-            <details className="thinking" open={item.streaming && !item.text}>
-              <summary>razonamiento</summary>
-              <pre>{item.thinking}</pre>
-            </details>
-          )}
-          <AssistantText text={item.text} streaming={item.streaming} />
-          {item.error && <div className="msg-error">⚠ {item.error}</div>}
-          {item.model && <div className="msg-model">{item.model}</div>}
+        <div className="me">
+          <div>{part.text}</div>
         </div>
       );
-    case "tool":
-      return <ToolCard item={item} />;
+    case "say":
+      return <AssistantText text={part.item.text} streaming={part.item.streaming} />;
+    case "steps":
+      return <StepGroup steps={part.steps} onView={onView} />;
+    case "edit":
+      return <EditCard item={part.item} onOpen={onOpenResults} />;
     case "notice":
-      return <div className={`notice notice-${item.tone}`}>{item.text}</div>;
+      return <SysLine text={part.text} tone={part.tone} />;
+    case "error":
+      return <SysLine text={`⚠ ${part.text}`} tone="error" />;
   }
-});
+}, samePart);
+
+/**
+ * `groupItems` arma partes nuevas en cada fragmento del streaming; dos partes son la misma si sus
+ * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
+ * la parte que creció (medido con bench/chat/largo.js).
+ */
+function samePart(a: { part: Part; onView: unknown; onOpenResults?: unknown }, b: { part: Part; onView: unknown; onOpenResults?: unknown }): boolean {
+  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults) return false;
+  const x = a.part;
+  const y = b.part;
+  if (x === y) return true;
+  if (x.kind !== y.kind || x.id !== y.id) return false;
+  switch (x.kind) {
+    case "say":
+    case "edit":
+      return x.item === (y as typeof x).item;
+    case "steps": {
+      const ys = (y as typeof x).steps;
+      return x.steps.length === ys.length && x.steps.every((s, i) => (s.kind === "tool" ? s.item === (ys[i] as typeof s).item : s.kind === ys[i].kind && s.text === (ys[i] as typeof s).text && s.streaming === (ys[i] as typeof s).streaming));
+    }
+    default:
+      return (x as { text: string }).text === (y as { text: string }).text;
+  }
+}
 
 /** Mensajes que se montan al abrir una conversación, y cuántos más al pedir los anteriores. */
 export const CHAT_WINDOW = 120;
@@ -254,10 +254,30 @@ const STICK_PX = 160;
  *
  * Es dueño de su contenedor (`.stream`): con la ref del `div` de la vista, sus efectos la veían en
  * null al montarse (React la asigna después de los efectos del hijo) y no seguía el final. `children`
- * va antes de los mensajes (los estados vacíos de la Tarea).
+ * va antes de los mensajes (los estados vacíos de la Tarea); `tail`, después (lo que te necesita es lo
+ * último de la conversación: permisos y preguntas). Los mensajes se agrupan en partes (`groupItems`):
+ * los pasos entre dos textos se pliegan y los cambios a archivos van aparte. La salida completa de un
+ * paso se abre en un visor encima de la conversación (`OutputViewer`), no en una barra dentro de otra.
  */
-export function ChatWindow({ items, resetKey, children }: { items: Item[]; resetKey: string; children?: ReactNode }) {
+export function ChatWindow({
+  items,
+  resetKey,
+  children,
+  tail,
+  onOpenResults,
+  onNeedVisible,
+}: {
+  items: Item[];
+  resetKey: string;
+  children?: ReactNode;
+  tail?: ReactNode;
+  onOpenResults?: () => void;
+  /** Si lo que te necesita (`[data-need]`) quedó fuera de la vista: para el aviso «↓ Te pide…». */
+  onNeedVisible?: (visible: boolean) => void;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [viewer, setViewer] = useState<{ title: string; text: string } | null>(null);
+  const onView = useCallback((title: string, text: string) => setViewer({ title, text }), []);
   const start = (n: number) => Math.max(0, n - CHAT_WINDOW);
   // Otra conversación (o se volvió a cargar entera: cambia el primer id): la ventana se ajusta en el
   // mismo render. Con un efecto, el primer render usaba la de antes y montaba cientos de mensajes.
@@ -271,9 +291,19 @@ export function ChatWindow({ items, resetKey, children }: { items: Item[]; reset
   const keepFromBottom = useRef<number | null>(null);
   const openedKey = useRef<string | null>(null);
   const stick = useRef(true);
+  const checkNeed = () => {
+    const el = scrollRef.current;
+    if (!el || !onNeedVisible) return;
+    const need = el.querySelector("[data-need]");
+    if (!need) return onNeedVisible(true);
+    const a = need.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    onNeedVisible(a.top < b.bottom - 24 && a.bottom > b.top + 24);
+  };
   const onScroll = () => {
     const el = scrollRef.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+    checkNeed();
   };
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -289,6 +319,7 @@ export function ChatWindow({ items, resetKey, children }: { items: Item[]; reset
       if (items.length - from > CHAT_WINDOW + CHAT_SLACK) setWin((w) => ({ ...w, from: start(items.length) }));
       el.scrollTop = el.scrollHeight;
     }
+    checkNeed();
   });
   const hidden = Math.min(from, items.length);
   const more = () => {
@@ -296,23 +327,30 @@ export function ChatWindow({ items, resetKey, children }: { items: Item[]; reset
     keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
     setWin((w) => ({ ...w, from: Math.max(0, w.from - CHAT_PAGE) }));
   };
+  const parts = useMemo(() => groupItems(items.slice(hidden)), [items, hidden]);
   return (
-    <div className="stream" ref={scrollRef} onScroll={onScroll}>
-      {children}
-      {hidden > 0 && (
-        <div className="chat-more">
-          <button className="link" onClick={more}>
-            Mostrar {Math.min(CHAT_PAGE, hidden)} mensajes anteriores
-          </button>
-          <span className="muted">· {hidden} sin mostrar</span>
+    <>
+      <div className="stream conv-scroll" ref={scrollRef} onScroll={onScroll}>
+        <div className="conv-col">
+          {children}
+          {hidden > 0 && (
+            <div className="chat-more">
+              <button className="link" onClick={more}>
+                Mostrar {Math.min(CHAT_PAGE, hidden)} mensajes anteriores
+              </button>
+              <span className="muted">· {hidden} sin mostrar</span>
+            </div>
+          )}
+          {parts.map((p) => (
+            <ErrorBoundary key={p.id} name="mensaje">
+              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} />
+            </ErrorBoundary>
+          ))}
+          {tail}
         </div>
-      )}
-      {items.slice(hidden).map((it) => (
-        <ErrorBoundary key={it.id} name="mensaje">
-          <ChatItem item={it} />
-        </ErrorBoundary>
-      ))}
-    </div>
+      </div>
+      {viewer && <OutputViewer title={viewer.title} text={viewer.text} onClose={() => setViewer(null)} />}
+    </>
   );
 }
 
@@ -349,7 +387,7 @@ export function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: s
         <span className="dot" />
         <strong>{label}</strong>
         <span className="muted">{a.description}</span>
-        <span className="tool-time">{elapsed ? fmtMs(elapsed) : ""}</span>
+        <span className="tool-time">{elapsed ? fmtDur(elapsed) : ""}</span>
       </div>
       <div className="sub-meta">
         <span>{SUB_STATUS[a.status ?? ""] ?? a.status}</span>

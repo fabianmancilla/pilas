@@ -1,0 +1,90 @@
+/**
+ * La conversación como partes (docs/UX-CONVERSACION.md §8): lo que el modelo dice, los pasos entre dos
+ * cosas que dice (plegables), los cambios a archivos (nunca se pliegan) y los avisos. Puro.
+ */
+import type { Item } from "../../pi/store";
+
+export type ToolItem = Extract<Item, { kind: "tool" }>;
+export type AssistantItem = Extract<Item, { kind: "assistant" }>;
+
+export type Step = { kind: "tool"; id: string; item: ToolItem } | { kind: "thought"; id: string; text: string; streaming: boolean };
+
+export type Part =
+  | { kind: "user"; id: string; text: string }
+  | { kind: "say"; id: string; item: AssistantItem }
+  | { kind: "steps"; id: string; steps: Step[] }
+  | { kind: "edit"; id: string; item: ToolItem }
+  | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" }
+  | { kind: "error"; id: string; text: string };
+
+/** Un cambio a un archivo que ya se aplicó: va como tarjeta propia con su diff. */
+export const isEditCard = (t: ToolItem) => (t.name === "edit" || t.name === "write") && t.status === "done";
+
+/** Pasos de trámite: no cuentan como trabajo en el resumen del grupo. */
+export const isQuiet = (s: Step) => s.kind === "thought" || s.item.name === "task_plan";
+
+export function groupItems(items: Item[]): Part[] {
+  const out: Part[] = [];
+  let steps: Step[] = [];
+  const flush = () => {
+    if (steps.length) out.push({ kind: "steps", id: `g:${steps[0].id}`, steps });
+    steps = [];
+  };
+  for (const it of items) {
+    switch (it.kind) {
+      case "user":
+        flush();
+        out.push({ kind: "user", id: it.id, text: it.text });
+        break;
+      case "notice":
+        flush();
+        out.push({ kind: "notice", id: it.id, text: it.text, tone: it.tone });
+        break;
+      case "tool":
+        if (isEditCard(it)) {
+          flush();
+          out.push({ kind: "edit", id: it.id, item: it });
+        } else steps.push({ kind: "tool", id: it.id, item: it });
+        break;
+      case "assistant":
+        // Lo que pensó va antes de lo que dice, como un paso más (tenue, se abre).
+        if (it.thinking.trim()) steps.push({ kind: "thought", id: `t:${it.id}`, text: it.thinking, streaming: it.streaming && !it.text });
+        if (it.text.trim()) {
+          flush();
+          out.push({ kind: "say", id: it.id, item: it });
+        }
+        if (it.error) {
+          flush();
+          out.push({ kind: "error", id: `e:${it.id}`, text: it.error });
+        }
+        break;
+    }
+  }
+  flush();
+  return out;
+}
+
+/** Líneas añadidas y quitadas de un `edit` (por bloque: lo distinto entre el texto viejo y el nuevo). */
+export type DiffLine = { k: "add" | "del" | "ctx"; text: string };
+export function editDiff(args: Record<string, unknown>): { lines: DiffLine[]; add: number; del: number } {
+  const edits: { oldText?: unknown; newText?: unknown }[] = Array.isArray(args.edits) ? (args.edits as never[]) : [{ oldText: args.oldText, newText: args.newText }];
+  const lines: DiffLine[] = [];
+  let add = 0;
+  let del = 0;
+  edits.forEach((e, i) => {
+    const a = String(e.oldText ?? "").split("\n");
+    const b = String(e.newText ?? "").split("\n");
+    let pre = 0;
+    while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+    let suf = 0;
+    while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+    if (i > 0) lines.push({ k: "ctx", text: "…" });
+    if (pre) lines.push({ k: "ctx", text: a[pre - 1] });
+    for (const l of a.slice(pre, a.length - suf)) lines.push({ k: "del", text: l });
+    for (const l of b.slice(pre, b.length - suf)) lines.push({ k: "add", text: l });
+    if (suf) lines.push({ k: "ctx", text: a[a.length - suf] });
+    del += a.length - suf - pre;
+    add += b.length - suf - pre;
+  });
+  return { lines, add, del };
+}

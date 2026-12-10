@@ -89,7 +89,7 @@
     await frame();
     creceMs = performance.now() - t0;
   }
-  const msgs = document.querySelectorAll(".stream .msg, .stream .tool").length;
+  const msgs = document.querySelectorAll(".stream .me, .stream .say, .stream .step, .stream .steps-head, .stream .wcard").length;
   const nodes = document.querySelectorAll("*").length;
   // Streaming: un mensaje del asistente que crece de a una palabra.
   ev({ type: "message_start", message: { role: "assistant", model: "banco" } });

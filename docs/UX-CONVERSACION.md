@@ -178,9 +178,9 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 
 | Fase | Qué | Qué ganas |
 |---|---|---|
-| F5.3a | Tarjetas del trabajo, pasos plegados, línea de estado, caja nueva, visor de la salida y «Contexto» | Saber cuándo intervenir sin leer logs (0 tokens) |
+| F5.3a ✅ (9 dic) | Tarjetas del trabajo, pasos plegados, línea de estado, caja nueva, visor de la salida y «Contexto» | Saber cuándo intervenir sin leer logs (0 tokens) |
 | F5.3b | Catálogo de bloques (resultado, opciones, comparar, aviso, pasos, datos), el texto que lee el modelo, la pregunta como «Te necesita» y la página «Catálogo» | Preguntas con botones y resultados claros, con o sin código |
-| F5.3c (después) | Vista libre: HTML del modelo aislado, con los tokens de Pilas, en Resultados | Gráficas y prototipos sin salirse del diseño |
+| F5.3c (por ahora no: decisión del 9 dic) | Vista libre: HTML del modelo aislado, con los tokens de Pilas, en Resultados | Gráficas y prototipos sin salirse del diseño |
 
 ## 12. Decisiones abiertas
 
@@ -209,3 +209,8 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 - [18] Anthropic, «Redesigning Claude Code on desktop for parallel agents»: https://claude.com/resources/articles/claude-code-desktop-redesign
 - [19] Smashing Magazine, «Practical Interface Patterns For AI Transparency (Part 2)»: https://smashingmagazine.com/2026/05/practical-interface-patterns-ai-transparency
 - [20] Tambo AI, README: https://github.com/tambo-ai/tambo
+
+## Estado
+
+- **9 dic, decisión del usuario:** «obviamente no vamos a usar ui generativo abierto de momento». Se construyen F5.3a y F5.3b; la vista libre (F5.3c) queda fuera.
+- **F5.3a hecha (9 dic):** `src/ui/work/` (registro de herramientas, partes, pasos, tarjetas, línea de estado, visor), «Contexto» en el panel de la orilla (`views/TaskContext.tsx`, por portal en el lugar de «Ahora»). Los permisos pedidos antes de abrir la tarea salen de Inicio (inbox) y van igual al final de la conversación. Con 2600 mensajes, cada fragmento del streaming cuesta p50 5.6 ms (`bench/chat/largo.js`).

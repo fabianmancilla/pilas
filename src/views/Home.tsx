@@ -10,6 +10,7 @@ import { navigate } from "../nav";
 import {
   allowAndRetry,
   getSetting,
+  RETRY_MESSAGE,
   GENERAL,
   openRoutineOutput,
   promoteRoutineRun,
@@ -69,7 +70,6 @@ const OUTCOME = {
 } as const satisfies Record<string, readonly ["ok" | "neutral" | "info", IconName, string]>;
 type OutcomeKey = keyof typeof OUTCOME;
 
-const RETRY_MESSAGE = "El intento anterior falló. Inténtalo de nuevo desde donde te quedaste.";
 
 type DialogPayload = { dialogId?: string; method?: string; request?: { options?: string[]; title?: string; message?: string; placeholder?: string } };
 

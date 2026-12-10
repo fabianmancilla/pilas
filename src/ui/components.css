@@ -238,6 +238,20 @@
   background: var(--sunken);
   color: var(--text-2);
 }
+/* Trabajando y En cola (la línea de estado de la conversación, F5.3). */
+.state-badge--run {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.state-badge--run .live {
+  width: 6px;
+  height: 6px;
+  margin-right: 1px;
+}
+.state-badge--queued {
+  background: var(--sunken);
+  color: var(--muted);
+}
 
 .tag {
   display: inline-flex;
