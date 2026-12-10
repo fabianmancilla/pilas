@@ -1,14 +1,14 @@
 /**
- * Estructura de la ventana (F1.6): barra superior (Ctrl+K, + Tarea), barra lateral con puntos
- * vivos y la vista de la ruta: Inicio · Proyecto (Tareas | Notas y skills) · Tarea · Ajustes.
- * Pilas abre en Inicio; cerrar la ventana la oculta en la bandeja (F1.11).
+ * Estructura de la ventana (F5.1): el menú y «Ahora» son paneles de orilla (src/ui/shell.css) y en medio
+ * va la vista de la ruta: Inicio · Proyecto · Tarea · Rutinas · Ajustes. Pilas abre en Inicio; cerrar la
+ * ventana la oculta en la bandeja (F1.11).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { Toasts } from "./components/ui";
 import { HomeView } from "./views/Home";
+import { NowPanel } from "./views/NowPanel";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
@@ -17,6 +17,8 @@ import { goBack, goForward, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
+import { ACTIVE_STATES } from "./pi/runViews";
+import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog" } | null;
@@ -58,8 +60,13 @@ export default function App() {
   const ready = useWork((s) => s.ready);
   const quitAsk = useWork((s) => s.quitAsk);
   const returned = useWork((s) => s.returned);
+  const runs = useWork((s) => s.runs);
+  const panels = usePanels();
   const [palette, setPalette] = useState<Palette>(null);
   const [testInstance, setTestInstance] = useState(false);
+  // Sin animar al abrir: los paneles aparecen ya en su lugar.
+  const [settled, setSettled] = useState(false);
+  const home = route.kind === "home";
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -71,6 +78,12 @@ export default function App() {
     void appInfo()
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
+    const off = installTooltips();
+    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
+    return () => {
+      off();
+      cancelAnimationFrame(raf);
+    };
   }, []);
 
   // Volviste después de un buen rato (lo decide Rust con los eventos de la ventana): el resumen.
@@ -78,11 +91,27 @@ export default function App() {
     if (returned) void markBack(returned.since);
   }, [returned]);
 
+  const routeKey = "id" in route ? `${route.kind}:${route.id}` : route.kind;
+  // Ventana angosta: elegir otra vista recoge el panel que salió encima.
+  useEffect(() => {
+    closeOverlay();
+  }, [routeKey]);
+
+  const paletteOpen = !!palette;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => (p ? null : { mode: "now" }));
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
+        // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: «Ahora» (en Inicio).
+        e.preventDefault();
+        if (!e.altKey) togglePanel("side");
+        else if (document.getElementById("now-panel")) togglePanel("now");
+      } else if (e.key === "Escape" && !paletteOpen) {
+        const p = closeOverlay();
+        if (p) document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
       } else if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
         goBack();
@@ -100,59 +129,61 @@ export default function App() {
     const stopFiles = (e: DragEvent) => {
       if (!e.defaultPrevented && e.dataTransfer?.types.includes("Files")) e.preventDefault();
     };
+    // Ventana angosta: un clic afuera del panel que salió lo recoge.
+    const away = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (t && !t.closest(".nav-panel, .now-panel, .edge-handle, .palette-overlay, .toasts")) closeOverlay();
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
     window.addEventListener("dragover", stopFiles);
     window.addEventListener("drop", stopFiles);
+    window.addEventListener("pointerdown", away);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);
       window.removeEventListener("dragover", stopFiles);
       window.removeEventListener("drop", stopFiles);
+      window.removeEventListener("pointerdown", away);
     };
-  }, []);
+  }, [paletteOpen]);
 
-  const routeKey = "id" in route ? `${route.kind}:${route.id}` : route.kind;
+  // La pestaña de «Ahora» cuenta lo que corre; en ámbar si algo espera tu permiso.
+  const now = useMemo(() => {
+    const active = Object.values(runs).filter((e) => ACTIVE_STATES.has(e.run.state));
+    const waiting = active.filter((e) => e.run.state === "needs_you").length;
+    return { count: active.filter((e) => e.run.state !== "queued").length, waiting };
+  }, [runs]);
+  const sideOpen = isPanelOpen("side", panels);
+  const nowOpen = isPanelOpen("now", panels);
+  const nowTip = `${nowOpen ? "Ocultar" : "Mostrar"} Ahora${
+    !nowOpen && now.count ? ` · ${[now.count - now.waiting > 0 && `${now.count - now.waiting} trabajando`, now.waiting > 0 && `${now.waiting} espera${now.waiting === 1 ? "" : "n"} tu permiso`].filter(Boolean).join(", ")}` : ""
+  }`;
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          Pilas<span>π</span>
-          {testInstance && (
-            <em className="test-chip" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
-              PRUEBA
-            </em>
-          )}
-        </div>
-        <button className="omnibox" onClick={() => setPalette({ mode: "now" })} title="Captura rápida e ir a… (Ctrl+K)">
-          <span>Buscar o crear…</span>
-          <kbd>Ctrl K</kbd>
-        </button>
-        <div className="spacer" />
-        <button className="primary" onClick={() => setPalette({ mode: "backlog" })} title="Agregar una tarea (Ctrl+K)">
-          + Tarea
-        </button>
-      </header>
+    <div className={`app ${home ? "has-now" : ""} ${panelClasses(panels, home)} ${settled ? "" : "no-anim"}`}>
+      <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
+      <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
-      <Sidebar />
-
-      <main className="main">
+      <main className={`main${home ? " main--home" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
             {route.kind === "home" && <HomeView />}
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
-            {route.kind === "task" && <TaskView id={route.id} />}
+            {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
           </ErrorBoundary>
         )}
       </main>
 
+      {home && <NowPanel open={nowOpen} />}
+      {home && <EdgeHandle panel="now" controls="now-panel" label="Ahora" tip={nowTip} kbd="Ctrl Alt B" count={now.count} waiting={now.waiting} />}
+
       {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
       {quitAsk && <QuitDialog active={quitAsk.active} />}
-      <Toasts />
+      <ToastHost />
     </div>
   );
 }

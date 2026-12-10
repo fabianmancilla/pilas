@@ -1,42 +1,75 @@
 /**
- * Inicio (F1.9): Necesita tu atención · En curso · Hoy · Recientes.
- * Se responde desde aquí sin abrir la tarea: permisos y preguntas con opciones, aceptar revisiones.
+ * Inicio (F5.2, docs/UX-INICIO-Y-NAVEGACION.md): «Necesita tu atención», con cada aviso atendido ahí
+ * mismo. La tarjeta confirma el resultado en su lugar, se cierra y los vecinos se acomodan; quitarla (×)
+ * y «Marcar hecha» se pueden deshacer (5 s o Ctrl+Z). Los grupos siguen el orden del menú y nada más
+ * brinca. En pantallas anchas, el aviso completo se ve a un lado. «Ahora» es el panel de la derecha
+ * (NowPanel.tsx).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { navigate } from "../nav";
 import {
   allowAndRetry,
   getSetting,
-  listTasks,
-  localDate,
+  GENERAL,
   openRoutineOutput,
   promoteRoutineRun,
+  reopenInbox,
   resolveInbox,
   routineOutcome,
   runAccept,
+  runChanges,
   runDialogReply,
   runPrompt,
+  runReopen,
   runRoutineNow,
   setSetting,
-  TASK_STATUS_LABEL,
   type ImportReportView,
   type InboxItem,
   type Project,
+  type RoutineOutcome,
   type Task,
 } from "../work/api";
-import { dialogAnswered, ACTIVE_STATES } from "../pi/runViews";
-import { bumpRoutines, ensureTasks, moveTaskNoted, noteRun, noteTask, openRunOfTask, turnsTitle, useWork, waitingTurns, type RunEntry } from "../work/store";
-import { fmtAgo, fmtDue, fmtElapsed, Glyph, runLine, Section, toast, toastError, useTick } from "../components/ui";
+import { dialogAnswered } from "../pi/runViews";
+import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
+import { fmtAgo, toastError } from "../components/ui";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
+import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
+import "./Home.css";
 
-const KIND: Record<string, string> = {
-  permission: "Permiso",
-  question: "Pregunta",
-  review: "Para revisar",
-  failure: "Falló",
-  routine: "Rutina",
-  info: "Aviso",
+// ─────────────────────── Qué es cada aviso ───────────────────────
+
+type Kind = "permission" | "question" | "review" | "failure" | "routine-review" | "routine-denied" | "routine-failed" | "routine" | "info";
+
+const KIND: Record<Kind, { tone: StateTone; label: string; icon: IconName }> = {
+  permission: { tone: "need", label: "Te necesita", icon: "alert" },
+  question: { tone: "need", label: "Pregunta", icon: "alert" },
+  review: { tone: "review", label: "Para revisar", icon: "eye" },
+  failure: { tone: "fail", label: "Falló", icon: "fail" },
+  "routine-review": { tone: "routine", label: "Rutina", icon: "loop" },
+  "routine-denied": { tone: "need", label: "Rutina", icon: "loop" },
+  "routine-failed": { tone: "fail", label: "Rutina", icon: "loop" },
+  routine: { tone: "routine", label: "Rutina", icon: "loop" },
+  info: { tone: "routine", label: "Aviso", icon: "alert" },
 };
+
+/** Lo que la tarjeta confirma en su lugar: tono, ícono que se dibuja y texto. */
+const OUTCOME = {
+  allow: ["ok", "check", "Permitido una vez"],
+  "allow-task": ["ok", "check", "Permitido en esta tarea"],
+  deny: ["neutral", "x", "No permitido"],
+  answer: ["ok", "check", "Respondido"],
+  done: ["ok", "check", "Marcada como hecha"],
+  retry: ["info", "loop", "Reintentando"],
+  "allow-retry": ["ok", "check", "Permitido · la repito"],
+  repeat: ["info", "loop", "Repitiendo"],
+  send: ["ok", "send", "Respuesta enviada"],
+  promote: ["ok", "check", "En Siguiente"],
+  seen: ["ok", "open", "Abierto"],
+  dismiss: ["neutral", "x", "Quitado de Inicio"],
+} as const satisfies Record<string, readonly ["ok" | "neutral" | "info", IconName, string]>;
+type OutcomeKey = keyof typeof OUTCOME;
+
+const RETRY_MESSAGE = "El intento anterior falló. Inténtalo de nuevo desde donde te quedaste.";
 
 type DialogPayload = { dialogId?: string; method?: string; request?: { options?: string[]; title?: string; message?: string; placeholder?: string } };
 
@@ -49,8 +82,7 @@ function parsePayload(p: string | null): DialogPayload {
   }
 }
 
-/** El aviso en texto: sin marcas de Markdown (**negritas**, `código`, # títulos) ni renglones vacíos, que
- *  en las pocas líneas de la tarjeta solo estorban. */
+/** El aviso en texto: sin marcas de Markdown ni renglones vacíos. */
 function plain(md: string): string {
   return md
     .replace(/\*\*(.+?)\*\*/g, "$1")
@@ -61,265 +93,550 @@ function plain(md: string): string {
     .trim();
 }
 
-function InboxCard({ item, task, project }: { item: InboxItem; task?: Task; project?: Project }) {
-  const [busy, setBusy] = useState(false);
-  const [text, setText] = useState("");
+type Model = {
+  kind: Kind;
+  title: string;
+  /** Dos renglones en la tarjeta; completo en el detalle. */
+  body: string;
+  full: string;
+  tags: { text: string; code?: boolean; title?: string }[];
+  dialog: { id: string; method: string; options: string[]; placeholder?: string } | null;
+  routine: RoutineOutcome | null;
+  /** Se contesta escribiendo (caja de respuesta en lugar de botones). */
+  reply: "dialog" | "prompt" | null;
+};
+
+function describe(item: InboxItem, task: Task | undefined, files: number | undefined): Model {
   const payload = parsePayload(item.payload);
-  // Resultado de una rutina (F3.4): cómo terminó, lo que no se permitió y su archivo.
   const routine = item.kind === "routine" ? routineOutcome(item) : null;
-  const isDialog = (item.kind === "permission" || item.kind === "question") && !!payload.dialogId && !!item.runId;
-  const open = () => item.taskId && navigate({ kind: "task", id: item.taskId });
-  // Llegaste aquí con un clic en el aviso de Windows (F2.5): se marca y se trae a la vista.
-  const attention = useWork((s) => s.attention);
-  const flash = !!attention && attention.itemId === item.id;
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (flash) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [flash, attention?.seq]);
-
-  async function act(fn: () => Promise<unknown>) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await fn();
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
+  const dialog =
+    (item.kind === "permission" || item.kind === "question") && payload.dialogId && item.runId
+      ? { id: payload.dialogId, method: payload.method ?? "", options: payload.request?.options ?? [], placeholder: payload.request?.placeholder }
+      : null;
+  const taskTitle = task?.title ?? "";
+  const tags: Model["tags"] = [];
+  let kind: Kind;
+  let title = taskTitle || item.title;
+  let full = plain(item.body ?? "");
+  let reply: Model["reply"] = null;
+  if (item.kind === "permission") {
+    kind = "permission";
+    // «Pi quiere escribir un archivo fuera del proyecto:» + el comando o la ruta.
+    full = item.title.replace(/:\s*$/, ".");
+    const detail = (item.body ?? "").trim();
+    if (detail) tags.push({ text: detail.split("\n")[0], code: true, title: detail });
+  } else if (item.kind === "question") {
+    kind = "question";
+    if (dialog) {
+      // Las opciones ya son botones: el renglón «Opciones: …» sobra.
+      const body = (item.body ?? "").split("\n").filter((l) => !(dialog.options.length && l.startsWith("Opciones:")));
+      full = [item.title, ...body].filter(Boolean).join("\n").trim();
+      if (dialog.method === "input" || dialog.method === "editor") reply = "dialog";
+    } else {
+      reply = item.runId ? "prompt" : null;
     }
-  }
-  const reply = (r: Record<string, unknown>) =>
-    act(async () => {
-      await runDialogReply(item.runId!, payload.dialogId!, r);
-      dialogAnswered(item.runId!, payload.dialogId!);
-    });
-
-  let actions: React.ReactNode;
-  if (isDialog && payload.method === "select" && payload.request?.options?.length) {
-    actions = payload.request.options.map((o, i) => (
-      <button key={o} className={i === 0 ? "primary" : /rechaz|cancel|no\b|deneg/i.test(o) ? "danger" : ""} disabled={busy} onClick={() => void reply({ value: o })}>
-        {o}
-      </button>
-    ));
-  } else if (isDialog && payload.method === "confirm") {
-    actions = (
-      <>
-        <button className="primary" disabled={busy} onClick={() => void reply({ confirmed: true })}>
-          Sí
-        </button>
-        <button className="danger" disabled={busy} onClick={() => void reply({ confirmed: false })}>
-          No
-        </button>
-      </>
-    );
-  } else if (isDialog && (payload.method === "input" || payload.method === "editor")) {
-    // Pide texto: se escribe aquí, sin abrir la tarea.
-    const send = () => text.trim() && void reply({ value: text });
-    actions = (
-      <div className="inbox-reply">
-        <textarea
-          rows={payload.method === "editor" ? 5 : 2}
-          value={text}
-          placeholder={payload.request?.placeholder || "Tu respuesta"}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && payload.method === "input") {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div className="row-actions">
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>
-            Enviar
-          </button>
-          <button disabled={busy} onClick={() => void reply({ cancelled: true })}>
-            Cancelar
-          </button>
-          <button onClick={open}>Ver</button>
-        </div>
-      </div>
-    );
-  } else if (isDialog) {
-    actions = (
-      <button className="primary" onClick={open}>
-        Responder
-      </button>
-    );
-  } else if (item.kind === "question" && item.runId) {
-    // Terminó su turno con una pregunta: la respuesta sigue la misma conversación.
-    const send = () =>
-      text.trim() &&
-      void act(async () => {
-        await runPrompt(item.runId!, text.trim());
-        setText("");
-      });
-    actions = (
-      <div className="inbox-reply">
-        <textarea
-          rows={2}
-          value={text}
-          placeholder="Respóndele aquí (Enter envía · Mayús+Enter, otra línea)"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div className="row-actions">
-          <button className="primary" disabled={busy || !text.trim()} onClick={send}>
-            Responder
-          </button>
-          <button onClick={open}>Ver</button>
-          <button disabled={busy} onClick={() => void act(() => resolveInbox(item.id, "archivado"))}>
-            Archivar
-          </button>
-        </div>
-      </div>
-    );
-  } else if (item.kind === "review" && item.runId) {
-    actions = (
-      <>
-        <button onClick={open}>Ver</button>
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() =>
-            void act(async () => {
-              const r = await runAccept(item.runId!);
-              noteRun(r.run, r.task);
-            })
-          }
-        >
-          ✓ Aceptar
-        </button>
-      </>
-    );
+  } else if (item.kind === "review") {
+    kind = "review";
+    if (files) tags.push({ text: files === 1 ? "1 archivo" : `${files} archivos` });
+  } else if (item.kind === "failure") {
+    kind = "failure";
   } else if (routine) {
-    const runId = item.runId;
-    actions = (
-      <>
-        {routine.outcome === "denied" && runId && (
-          <button
-            className="primary"
-            disabled={busy}
-            title="Se lo permito a esta rutina desde ahora y la corro otra vez"
-            onClick={() =>
-              void act(async () => {
-                const run = await allowAndRetry(runId);
-                bumpRoutines();
-                toast("Le di los permisos y la estoy repitiendo.", "info", { label: "Ver", run: () => navigate({ kind: "task", id: run.taskId }) });
-              })
-            }
-          >
-            Permitir y repetir
-          </button>
-        )}
-        {routine.outcome === "failed" && routine.routineId && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                await runRoutineNow(routine.routineId!);
-                await resolveInbox(item.id, "repetida");
-                bumpRoutines();
-              })
-            }
-          >
-            Repetir
-          </button>
-        )}
-        {/* Revisión semanal (F4.4): abre la corrida, con el resumen y lo que propone para cada proyecto. */}
-        {item.taskId && routine.proposals?.length ? (
-          <button className="primary" onClick={open} title="El resumen de la semana y lo que propone para cada proyecto; aplicas lo que quieras">
-            {routine.proposals.length === 1 ? "Revisar la propuesta" : `Revisar ${routine.proposals.length} propuestas`}
-          </button>
-        ) : (
-          item.taskId && <button onClick={open}>Ver</button>
-        )}
-        {runId && routine.outcome !== "failed" && !routine.proposals?.length && (
-          <button
-            disabled={busy}
-            title="La pasa a Siguiente en su proyecto, con su conversación"
-            onClick={() =>
-              void act(async () => {
-                const t = await promoteRoutineRun(runId);
-                noteTask(t);
-                toast(`«${t.title}» está en Siguiente.`);
-              })
-            }
-          >
-            Crear tarea
-          </button>
-        )}
-        {routine.file && <button onClick={() => void openRoutineOutput(routine.file!).catch(toastError)}>Abrir archivo</button>}
-        <button disabled={busy} onClick={() => void act(() => resolveInbox(item.id, "visto"))}>
-          ✓ Visto
-        </button>
-      </>
-    );
+    title = item.title;
+    if (routine.proposals?.length) {
+      kind = "routine-review";
+      tags.push({ text: routine.proposals.length === 1 ? "1 propuesta" : `${routine.proposals.length} propuestas` });
+    } else if (routine.outcome === "denied") {
+      kind = "routine-denied";
+      for (const d of (routine.denied ?? []).slice(0, 2)) tags.push({ text: d.detail, code: true, title: d.detail });
+      if ((routine.denied?.length ?? 0) > 2) tags.push({ text: `+${routine.denied!.length - 2}` });
+    } else if (routine.outcome === "failed") {
+      kind = "routine-failed";
+    } else {
+      kind = "routine";
+      if (routine.file) tags.push({ text: routine.file.split(/[\\/]/).pop() ?? "archivo", title: routine.file });
+    }
   } else {
-    actions = (
-      <>
-        {item.taskId && <button onClick={open}>Ver</button>}
-        <button disabled={busy} onClick={() => void act(() => resolveInbox(item.id, "archivado"))}>
-          Archivar
-        </button>
-      </>
-    );
+    kind = "info";
   }
+  if (!full && item.title && item.title !== title) full = item.title;
+  return { kind, title, body: full.replace(/\s*\n\s*/g, " "), full, tags, dialog, routine, reply };
+}
 
-  return (
-    <article ref={ref} key={flash ? `flash-${attention!.seq}` : "card"} className={`inbox-card k-${item.kind} ${flash ? "flash" : ""}`}>
-      <div className="inbox-meta">
-        <span className="kind">{KIND[item.kind] ?? item.kind}</span>
-        {routine ? (
-          <button className="link" onClick={() => routine.routineId && navigate({ kind: "routines", id: routine.routineId })} title="Abrir la rutina">
-            {project && project.id !== "general" ? `${project.name} · ` : ""}↻ {item.title}
-          </button>
-        ) : task && (
-          <button className="link" onClick={open} title="Abrir la tarea">
-            {project && project.id !== "general" ? `${project.name} · ` : ""}
-            {task.title}
-          </button>
-        )}
-        <span className="muted">{fmtAgo(item.createdAt)}</span>
-      </div>
-      {!routine && item.title && item.title !== task?.title && <div className="inbox-title">{item.title}</div>}
-      {item.body && <div className="inbox-body">{plain(item.body)}</div>}
-      {!!routine?.denied?.length && (
-        <ul className="denied-list">
-          {routine.denied.map((d) => (
-            <li key={d.key} className="mono">
-              {d.detail}
-            </li>
+// ─────────────────────── Resolver una tarjeta ───────────────────────
+
+type Fx = { item: InboxItem; outcome: OutcomeKey | null; label?: string; phase: "outcome" | "gone" | "hidden" | "back"; token: object };
+type Resolve = (
+  item: InboxItem,
+  key: OutcomeKey,
+  perform: () => Promise<unknown>,
+  opts?: { text?: string; undo?: () => Promise<unknown>; after?: boolean; label?: string },
+) => Promise<boolean>;
+
+type Ctx = {
+  resolve: Resolve;
+  dismiss: (item: InboxItem) => void;
+  open: (item: InboxItem, focus?: "proposals") => void;
+};
+
+const openTask = (item: InboxItem, focus?: "proposals") => item.taskId && navigate({ kind: "task", id: item.taskId, focus });
+
+function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model; ctx: Ctx; project?: Project }) {
+  const { resolve } = ctx;
+  const open = (
+    <Button variant="ghost" icon="open" onClick={() => ctx.open(item)}>
+      Abrir
+    </Button>
+  );
+  const runId = item.runId;
+  const reply = (value: Record<string, unknown>) => async () => {
+    await runDialogReply(runId!, model.dialog!.id, value);
+    dialogAnswered(runId!, model.dialog!.id);
+  };
+  switch (model.kind) {
+    case "permission": {
+      if (!model.dialog || !runId) return open;
+      const opts = model.dialog.options;
+      const once = opts.find((o) => /una vez/i.test(o)) ?? opts[0];
+      const always = opts.find((o) => o !== once && /sesi[oó]n|tarea|siempre/i.test(o));
+      const deny = opts.find((o) => /rechaz|no permit|deneg|cancel/i.test(o));
+      const allowOnce = () => void resolve(item, "allow", reply({ value: once }), { text: "Permitido una vez: la tarea sigue." });
+      const allowTask = () => void resolve(item, "allow-task", reply({ value: always }), { text: "Permitido en esta tarea: la tarea sigue." });
+      return (
+        <>
+          {deny && <Button onClick={() => void resolve(item, "deny", reply({ value: deny }), { text: "No permitido: la tarea sigue sin hacerlo." })}>No permitir</Button>}
+          {always ? (
+            <SplitButton
+              label="Permitir"
+              onClick={allowOnce}
+              options={[
+                { key: "once", label: "Una vez", hint: "Solo este comando", onSelect: allowOnce },
+                { key: "task", label: "En esta tarea", hint: "Ya no pregunta en esta conversación", onSelect: allowTask },
+              ]}
+            />
+          ) : (
+            <Button variant="primary" onClick={allowOnce}>
+              Permitir
+            </Button>
+          )}
+        </>
+      );
+    }
+    case "question": {
+      if (!model.dialog || !runId) return open;
+      if (model.dialog.method === "confirm")
+        return (
+          <>
+            {open}
+            <Button onClick={() => void resolve(item, "answer", reply({ confirmed: false }), { text: "Le respondiste que no.", label: "Respondiste que no" })}>No</Button>
+            <Button variant="primary" onClick={() => void resolve(item, "answer", reply({ confirmed: true }), { text: "Le respondiste que sí.", label: "Respondiste que sí" })}>
+              Sí
+            </Button>
+          </>
+        );
+      return (
+        <>
+          {open}
+          {model.dialog.options.map((o, i) => (
+            <Button
+              key={o}
+              variant={i === 0 ? "primary" : /rechaz|cancel|no\b|deneg/i.test(o) ? "danger" : "secondary"}
+              onClick={() => void resolve(item, "answer", reply({ value: o }), { text: `Respondiste «${o}».`, label: o })}
+            >
+              {o}
+            </Button>
           ))}
-        </ul>
+        </>
+      );
+    }
+    case "review":
+      return (
+        <>
+          {open}
+          {runId && (
+            <Button
+              variant="primary"
+              icon="check"
+              onClick={() =>
+                void resolve(
+                  item,
+                  "done",
+                  async () => {
+                    const r = await runAccept(runId);
+                    noteRun(r.run, r.task);
+                  },
+                  {
+                    text: `«${model.title}» está en Hechas.`,
+                    undo: async () => {
+                      const r = await runReopen(runId);
+                      noteRun(r.run, r.task);
+                    },
+                  },
+                )
+              }
+            >
+              Marcar hecha
+            </Button>
+          )}
+        </>
+      );
+    case "failure":
+      return (
+        <>
+          {open}
+          {runId && (
+            <Button variant="primary" onClick={() => void resolve(item, "retry", () => runPrompt(runId, RETRY_MESSAGE), { text: "Reintentando en la misma conversación." })}>
+              Reintentar
+            </Button>
+          )}
+        </>
+      );
+    case "routine-review":
+      return (
+        <>
+          {open}
+          <Button variant="primary" onClick={() => ctx.open(item, "proposals")}>
+            Revisar propuestas
+          </Button>
+        </>
+      );
+    case "routine-denied":
+      return (
+        <>
+          {open}
+          {runId && (
+            <Button
+              variant="primary"
+              onClick={() =>
+                void resolve(
+                  item,
+                  "allow-retry",
+                  async () => {
+                    await allowAndRetry(runId);
+                    bumpRoutines();
+                  },
+                  { text: "Le di el permiso y la estoy repitiendo." },
+                )
+              }
+            >
+              Permitir y repetir
+            </Button>
+          )}
+        </>
+      );
+    case "routine-failed":
+      return (
+        <>
+          {open}
+          {model.routine?.routineId && (
+            <Button
+              variant="primary"
+              onClick={() =>
+                void resolve(
+                  item,
+                  "repeat",
+                  async () => {
+                    await runRoutineNow(model.routine!.routineId!);
+                    await resolveInbox(item.id, "repetida");
+                    bumpRoutines();
+                  },
+                  { text: "La estoy repitiendo." },
+                )
+              }
+            >
+              Repetir
+            </Button>
+          )}
+        </>
+      );
+    case "routine": {
+      const file = model.routine?.file;
+      return (
+        <>
+          {runId && (
+            <Button
+              title={`La pasa a Siguiente${project && project.id !== GENERAL ? ` en ${project.name}` : ""}, con su conversación`}
+              onClick={() =>
+                void resolve(
+                  item,
+                  "promote",
+                  async () => {
+                    const t = await promoteRoutineRun(runId);
+                    noteTask(t);
+                    await resolveInbox(item.id, "tarea").catch(() => false);
+                  },
+                  { text: "Quedó en Siguiente, con su conversación." },
+                )
+              }
+            >
+              Crear tarea
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            icon="open"
+            onClick={() => {
+              if (file) {
+                void resolve(item, "seen", () => openRoutineOutput(file).then(() => resolveInbox(item.id, "visto")), {
+                  text: "Abrí el resultado.",
+                  undo: () => reopenInbox(item.id),
+                });
+              } else {
+                void resolveInbox(item.id, "visto").catch(() => undefined);
+                ctx.open(item);
+              }
+            }}
+          >
+            Abrir resultado
+          </Button>
+        </>
+      );
+    }
+    default:
+      return item.taskId ? open : null;
+  }
+}
+
+/** Caja de respuesta: crece con el texto; Enter envía. Vacía, tiembla en lugar de avisar. */
+function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void; big?: boolean }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const send = async () => {
+    if (sending) return;
+    if (!text.trim()) {
+      replay(ta.current, "shake");
+      ta.current?.focus();
+      return;
+    }
+    setSending(true);
+    if (!(await onSend(text.trim()))) setSending(false);
+  };
+  return (
+    <div className="reply-box">
+      <textarea
+        ref={ta}
+        rows={1}
+        placeholder={placeholder}
+        value={text}
+        style={big ? { height: 64 } : undefined}
+        onChange={(e) => {
+          setText(e.target.value);
+          const el = e.target;
+          el.style.height = "auto";
+          el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, big ? 64 : 32), 132)}px`;
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      {onOpen && (
+        <Button variant="ghost" icon="open" onClick={onOpen}>
+          Abrir
+        </Button>
       )}
-      <div className="row-actions">{actions}</div>
-    </article>
+      <Button variant="primary" icon="send" sending={sending} onClick={() => void send()}>
+        {sending ? "Enviando" : "Responder"}
+      </Button>
+    </div>
   );
 }
 
-function RunRow({ e, project }: { e: RunEntry; project?: Project }) {
+function replyHandler(item: InboxItem, model: Model, resolve: Resolve) {
+  return (text: string) =>
+    resolve(
+      item,
+      "send",
+      async () => {
+        if (model.reply === "dialog") {
+          await runDialogReply(item.runId!, model.dialog!.id, { value: text });
+          dialogAnswered(item.runId!, model.dialog!.id);
+        } else {
+          await runPrompt(item.runId!, text);
+        }
+      },
+      { text: "Respuesta enviada: la conversación sigue.", after: true },
+    );
+}
+
+function Tags({ model }: { model: Model }) {
+  if (!model.tags.length) return null;
   return (
-    <button className="list-row" onClick={() => navigate({ kind: "task", id: e.task.id })}>
-      <Glyph task={e.task} run={e.run} />
-      <span className="row-main">
-        <span className="row-title">
-          {project && project.id !== "general" ? <span className="muted">{project.name} · </span> : null}
-          {e.run.origin === "routine" && <span title="Rutina">↻ </span>}
-          {e.task.title}
-        </span>
-        <span className="row-sub">{runLine(e.run)}</span>
-      </span>
-      <span className="row-end muted">{fmtElapsed(e.run.startedAt ?? e.run.createdAt)}</span>
-    </button>
+    <>
+      {model.tags.map((t, i) => (
+        <Tag key={i} code={t.code} title={t.title}>
+          {t.text}
+        </Tag>
+      ))}
+    </>
   );
 }
+
+// ─────────────────────── Tarjeta ───────────────────────
+
+function AttCard({
+  item,
+  model,
+  fx,
+  entering,
+  flashSeq,
+  selected,
+  ctx,
+  project,
+  onPick,
+}: {
+  item: InboxItem;
+  model: Model;
+  fx: Fx | undefined;
+  entering: boolean;
+  flashSeq: number;
+  selected: boolean;
+  ctx: Ctx;
+  project?: Project;
+  onPick: (id: string) => void;
+}) {
+  const k = KIND[model.kind];
+  const box = useRef<HTMLElement>(null);
+  // Lo nuevo (o lo que vuelve con Deshacer) se abre en su lugar: sin altura, recortado, y crece. Solo al aparecer.
+  const [enter, setEnter] = useState(entering);
+  const [clip, setClip] = useState(entering);
+  useLayoutEffect(() => {
+    if (!enter) return;
+    if (reducedMotion()) {
+      setEnter(false);
+      setClip(false);
+      return;
+    }
+    let t = 0;
+    const raf = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        setEnter(false);
+        t = window.setTimeout(() => setClip(false), 420);
+      }),
+    );
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (flashSeq > 0) replay(box.current, "is-flash");
+  }, [flashSeq]);
+  const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
+  const gone = fx?.phase === "gone";
+  return (
+    <div className={`att-card${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}${selected ? " is-sel" : ""}`} data-id={item.id}>
+      <div className="in">
+        <article ref={box} className="att-box" tabIndex={-1} data-card={item.id} onClick={() => onPick(item.id)} onFocus={() => onPick(item.id)}>
+          <div className="card-hd">
+            <StateBadge tone={k.tone} icon={k.icon}>
+              {k.label}
+            </StateBadge>
+            <span className="card-title" title={model.title}>
+              {model.title}
+            </span>
+            <span className="card-time">{fmtAgo(item.createdAt)}</span>
+            <IconButton
+              icon="x"
+              label="Quitar de Inicio (la tarea sigue en su proyecto)"
+              kbd="Supr"
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.dismiss(item);
+              }}
+            />
+          </div>
+          {model.body && <div className="card-body">{model.body}</div>}
+          {model.reply ? (
+            <>
+              {model.tags.length > 0 && (
+                <div className="card-tags">
+                  <Tags model={model} />
+                </div>
+              )}
+              <ReplyBox
+                placeholder={model.dialog?.placeholder || "Respóndele aquí (Enter envía)"}
+                onSend={replyHandler(item, model, ctx.resolve)}
+                onOpen={item.taskId ? () => ctx.open(item) : undefined}
+              />
+            </>
+          ) : (
+            <div className="card-foot">
+              <div className="card-tags">
+                <Tags model={model} />
+              </div>
+              <div className="card-acts">
+                <Actions item={item} model={model} ctx={ctx} project={project} />
+              </div>
+            </div>
+          )}
+          {outcome && (
+            <div className={`outcome ${outcome[0]}`} role="status">
+              <Icon name={outcome[1]} drawn />
+              <span>{fx?.label ?? outcome[2]}</span>
+            </div>
+          )}
+        </article>
+      </div>
+    </div>
+  );
+}
+
+function GroupLabel({ project, count }: { project: Project | undefined; count: number }) {
+  const n = useBump<HTMLSpanElement>(count);
+  return (
+    <h2 className="att-group-label">
+      <Icon name={!project || project.id === GENERAL ? "tray" : "folder"} small />
+      <span className="name">{project?.name ?? "General"}</span>
+      <span ref={n} className="n">
+        {count}
+      </span>
+    </h2>
+  );
+}
+
+/** En pantallas anchas: el aviso completo, sin salir de Inicio. */
+function Detail({ item, model, fx, ctx, project }: { item: InboxItem | null; model: Model | null; fx: Fx | undefined; ctx: Ctx; project?: Project }) {
+  if (!item || !model) return <div className="detail-empty">Elige un aviso para verlo completo aquí, sin salir de Inicio.</div>;
+  const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
+  if (outcome)
+    return (
+      <div className={`big-outcome ${outcome[0]}`}>
+        <Icon name={outcome[1]} drawn />
+        <b>{fx?.label ?? outcome[2]}</b>
+      </div>
+    );
+  const k = KIND[model.kind];
+  return (
+    <div className="detail-body" key={item.id}>
+      <StateBadge tone={k.tone} icon={k.icon}>
+        {k.label}
+      </StateBadge>
+      <h2>{model.title}</h2>
+      <div className="where">
+        {project?.name ?? "General"} · {fmtAgo(item.createdAt) === "ahora" ? "ahora" : `hace ${fmtAgo(item.createdAt)}`}
+      </div>
+      {model.tags.length > 0 && (
+        <div className="card-tags">
+          <Tags model={model} />
+        </div>
+      )}
+      {model.full && <div className="full">{model.full}</div>}
+      {model.reply ? (
+        <ReplyBox big placeholder={model.dialog?.placeholder || "Respóndele aquí (Enter envía)"} onSend={replyHandler(item, model, ctx.resolve)} />
+      ) : (
+        <div className="card-acts">
+          <Actions item={item} model={model} ctx={ctx} project={project} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────── Avisos de arriba ───────────────────────
 
 /** «Mientras no estabas» (F2.9): lo que terminó y lo que espera desde que la ventana se quedó sola un buen rato. */
 function AwayNotice() {
@@ -327,13 +644,13 @@ function AwayNotice() {
   if (!a) return null;
   const list = a.tasks.map((t) => `${t.failed ? "✗" : "✓"} ${t.title}`).join("\n");
   return (
-    <div className="notice-bar away-bar" title={list || undefined}>
+    <div className="att-notice away-bar" title={list || undefined}>
       <span>
         <strong>Mientras no estabas</strong> <span className="muted">({fmtSpan(a.until - a.since)})</span>: {awayText(a)}
       </span>
-      <button className="link" onClick={dismissAway}>
+      <Button variant="ghost" size="sm" onClick={dismissAway}>
         Entendido
-      </button>
+      </Button>
     </div>
   );
 }
@@ -350,135 +667,332 @@ function ImportNotice() {
   }, []);
   if (!report) return null;
   return (
-    <div className="notice-bar">
-      Importé {report.imported} conversaciones anteriores como tareas hechas
-      {report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes abrirlas y continuarlas.
-      <button
-        className="link"
+    <div className="att-notice">
+      <span>
+        Importé {report.imported} conversaciones anteriores como tareas hechas
+        {report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes abrirlas y continuarlas.
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
         onClick={() => {
           setReport(null);
           void setSetting("import:last", "");
         }}
       >
         Entendido
-      </button>
+      </Button>
     </div>
   );
 }
 
+// ─────────────────────── Inicio ───────────────────────
+
+const inField = (el: Element | null) => !!el && ((el as HTMLElement).isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
 export function HomeView() {
   const inbox = useWork((s) => s.inbox);
-  const runs = useWork((s) => s.runs);
   const tasks = useWork((s) => s.tasks);
   const projects = useWork((s) => s.projects);
-  const pool = useWork((s) => s.pool);
-  const version = useWork((s) => s.tasksVersion);
-  const [today, setToday] = useState<Task[] | null>(null);
-  const [recent, setRecent] = useState<Task[] | null>(null);
-  const day = localDate();
-  const anyWorking = useMemo(() => Object.values(runs).some((e) => ACTIVE_STATES.has(e.run.state)), [runs]);
-  useTick(anyWorking ? 5_000 : 30_000);
-
-  useEffect(() => {
-    void listTasks({ today: day }).then(setToday).catch(toastError);
-    void listTasks({ recent: true, limit: 8 }).then(setRecent).catch(toastError);
-  }, [version, day]);
+  const attention = useWork((s) => s.attention);
   useEffect(() => {
     void ensureTasks(inbox.map((i) => i.taskId));
   }, [inbox]);
 
-  const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
-  // Agrupado por proyecto (los más recientes primero dentro de cada uno).
+  // Resultado en su lugar y cierre: una ficha por cierre (un Deshacer que llega antes la cancela).
+  const fxs = useRef(new Map<string, Fx>());
+  const [fxVersion, bump] = useReducer((n: number) => n + 1, 0);
+  const setFx = useCallback((id: string, fx: Fx | null) => {
+    if (fx) fxs.current.set(id, fx);
+    else fxs.current.delete(id);
+    bump();
+  }, []);
+  const [flashes, setFlashes] = useState<Record<string, number>>({});
+  const flash = useCallback((id: string) => setFlashes((f) => ({ ...f, [id]: (f[id] ?? 0) + 1 })), []);
+  const [selected, setSelected] = useState<string | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const detailShown = () => !!detailRef.current && getComputedStyle(detailRef.current).display !== "none";
+
+  // Archivos que cambió cada intento para revisar (un dato que sirve para decidir).
+  const [files, setFiles] = useState<Record<string, number>>({});
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const i of inbox) {
+      if (i.kind !== "review" || !i.runId || asked.current.has(i.runId)) continue;
+      const runId = i.runId;
+      asked.current.add(runId);
+      void runChanges(runId)
+        .then((list) => setFiles((f) => ({ ...f, [runId]: list.length })))
+        .catch(() => undefined);
+    }
+  }, [inbox]);
+
+  // Lo que ya se quitó y lo que vuelve: se limpia cuando la lista de Rust lo confirma.
+  useEffect(() => {
+    const ids = new Set(inbox.map((i) => i.id));
+    let changed = false;
+    for (const [id, fx] of fxs.current) {
+      if ((fx.phase === "back" && ids.has(id)) || (fx.phase === "hidden" && !ids.has(id))) {
+        fxs.current.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) bump();
+  }, [inbox]);
+
+  // Lo nuevo entra arriba de su grupo, abriéndose y resaltado (no al abrir Inicio).
+  const seen = useRef<Set<string> | null>(null);
+  const entering = useRef(new Set<string>());
+  const displayed = useMemo(() => {
+    const ids = new Set(inbox.map((i) => i.id));
+    const list = inbox.filter((i) => fxs.current.get(i.id)?.phase !== "hidden");
+    for (const fx of fxs.current.values()) if (!ids.has(fx.item.id) && fx.phase !== "hidden") list.push(fx.item);
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox, fxVersion]);
+  if (seen.current === null) seen.current = new Set(displayed.map((i) => i.id));
+  for (const i of displayed) {
+    if (!seen.current.has(i.id)) {
+      seen.current.add(i.id);
+      entering.current.add(i.id);
+    }
+  }
+  useEffect(() => {
+    if (!entering.current.size) return;
+    const ids = [...entering.current];
+    entering.current.clear();
+    setFlashes((f) => {
+      const n = { ...f };
+      for (const id of ids) n[id] = (n[id] ?? 0) + 1;
+      return n;
+    });
+  });
+  // Al quitarse de la vista, se puede volver a anunciar si regresa.
+  useEffect(() => {
+    const shown = new Set(displayed.map((i) => i.id));
+    for (const id of [...(seen.current ?? [])]) if (!shown.has(id)) seen.current!.delete(id);
+  }, [displayed]);
+
+  // Grupos en el orden del menú (General primero y luego los proyectos); dentro, lo más nuevo arriba.
   const groups = useMemo(() => {
+    const order = new Map(projects.map((p, i) => [p.id, i]));
     const m = new Map<string, InboxItem[]>();
-    for (const i of [...inbox].sort((a, b) => b.createdAt - a.createdAt)) {
-      const k = i.projectId ?? "general";
+    for (const i of [...displayed].sort((a, b) => b.createdAt - a.createdAt)) {
+      const k = i.projectId ?? GENERAL;
       m.set(k, [...(m.get(k) ?? []), i]);
     }
-    return [...m.entries()];
-  }, [inbox]);
-  const working = useMemo(
-    () => Object.values(runs).filter((e) => ACTIVE_STATES.has(e.run.state)).sort((a, b) => (a.run.startedAt ?? a.run.createdAt) - (b.run.startedAt ?? b.run.createdAt)),
-    [runs],
+    return [...m.entries()].sort(([a], [b]) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+  }, [displayed, projects]);
+  const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
+  const models = useMemo(() => {
+    const m: Record<string, Model> = {};
+    for (const i of displayed) m[i.id] = describe(i, i.taskId ? tasks[i.taskId] : undefined, i.runId ? files[i.runId] : undefined);
+    return m;
+  }, [displayed, tasks, files]);
+  const total = inbox.length - [...fxs.current.values()].filter((f) => f.phase !== "back" && inbox.some((i) => i.id === f.item.id)).length;
+
+  const order = () => [...(scroll.current?.querySelectorAll<HTMLElement>(".att-card:not(.gone)") ?? [])].map((c) => c.dataset.id!);
+  const focusCard = useCallback((id: string | null | undefined) => {
+    if (!id) return;
+    const box = scroll.current?.querySelector<HTMLElement>(`.att-card[data-id="${CSS.escape(id)}"] .att-box`);
+    if (!box) return;
+    box.focus({ preventScroll: true });
+    const sc = scroll.current!.getBoundingClientRect();
+    const r = box.getBoundingClientRect();
+    const d = r.top < sc.top + 12 ? r.top - sc.top - 12 : r.bottom > sc.bottom - 12 ? r.bottom - sc.bottom + 12 : 0;
+    if (d) scroll.current!.scrollBy({ top: d, behavior: reducedMotion() ? "auto" : "smooth" });
+  }, []);
+
+  const resolve: Resolve = useCallback(
+    async (item, key, perform, opts = {}) => {
+      if (fxs.current.get(item.id)?.outcome) return false;
+      const token = {};
+      const live = () => fxs.current.get(item.id)?.token === token;
+      const ids = order();
+      const pos = ids.indexOf(item.id);
+      const next = ids[pos + 1] ?? ids[pos - 1] ?? null;
+      const hadFocus = !!document.activeElement?.closest(`.att-card[data-id="${CSS.escape(item.id)}"]`) || document.activeElement === document.body;
+      const t0 = performance.now();
+      if (!opts.after) setFx(item.id, { item, outcome: key, label: opts.label, phase: "outcome", token });
+      try {
+        await perform();
+      } catch (e) {
+        if (live() || opts.after) setFx(item.id, null);
+        toastError(e);
+        return false;
+      }
+      if (opts.after) setFx(item.id, { item, outcome: key, label: opts.label, phase: "outcome", token });
+      else if (!live()) return true;
+      const undo = opts.undo;
+      notify(opts.text ?? OUTCOME[key][2], {
+        undo: undo
+          ? () => {
+              const cur = fxs.current.get(item.id);
+              // Si la tarjeta aún no se cierra, se cancela ahí mismo; si ya se cerró, vuelve a su lugar.
+              setFx(item.id, { item, outcome: null, phase: "back", token: {} });
+              if (cur?.phase !== "outcome" && cur?.phase !== "gone") entering.current.add(item.id);
+              flash(item.id);
+              undo()
+                .then(() => notify("Volvió a Inicio."))
+                .catch((e) => {
+                  setFx(item.id, null);
+                  toastError(e);
+                });
+            }
+          : undefined,
+      });
+      const quick = reducedMotion();
+      window.setTimeout(
+        () => {
+          if (!live()) return;
+          setFx(item.id, { ...fxs.current.get(item.id)!, phase: "gone" });
+          window.setTimeout(
+            () => {
+              if (!live()) return;
+              setFx(item.id, { ...fxs.current.get(item.id)!, phase: "hidden" });
+              setSelected((s) => (s === item.id ? null : s));
+              if (hadFocus) requestAnimationFrame(() => focusCard(next));
+              // Por si Rust nunca lo quita (no debería): vuelve a mostrarse en 10 s.
+              window.setTimeout(() => live() && setFx(item.id, null), 10_000);
+            },
+            quick ? 0 : 260,
+          );
+        },
+        Math.max(0, (quick ? 450 : 750) - (opts.after ? 0 : performance.now() - t0)),
+      );
+      return true;
+    },
+    [setFx, flash, focusCard],
   );
 
+  const ctx: Ctx = useMemo(
+    () => ({
+      resolve,
+      dismiss: (item) =>
+        void resolve(item, "dismiss", () => resolveInbox(item.id, "archivado"), {
+          text: item.kind === "routine" ? "Quitado de Inicio." : "Quitado de Inicio. La tarea sigue en su proyecto.",
+          undo: () => reopenInbox(item.id),
+        }),
+      open: (item, focus) => openTask(item, focus),
+    }),
+    [resolve],
+  );
+
+  const pick = useCallback((id: string) => {
+    if (detailShown()) setSelected(id);
+  }, []);
+
+  // Llegaste con un clic en el aviso de Windows (F2.5): se trae a la vista y se resalta.
+  useEffect(() => {
+    if (!attention?.itemId) return;
+    const id = attention.itemId;
+    requestAnimationFrame(() => {
+      const card = scroll.current?.querySelector<HTMLElement>(`.att-card[data-id="${CSS.escape(id)}"]`);
+      card?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+      flash(id);
+      if (detailShown()) setSelected(id);
+    });
+  }, [attention?.seq, attention?.itemId, flash]);
+
+  // Teclado: ↑/↓ (o J/K) entre avisos, Enter abre, Supr quita, Esc suelta el foco. Ctrl+Z lo atiende el aviso de abajo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (inField(document.activeElement) || document.querySelector(".palette-overlay, .pop-menu")) return;
+      const ids = order();
+      if (!ids.length) return;
+      const active = document.activeElement as HTMLElement | null;
+      const onCard = active?.dataset?.card;
+      const within = active?.closest?.<HTMLElement>(".att-box")?.dataset.card;
+      const cur = within ? ids.indexOf(within) : -1;
+      const k = e.key;
+      if (k === "ArrowDown" || k === "j") {
+        e.preventDefault();
+        focusCard(cur < 0 ? ids[0] : ids[Math.min(ids.length - 1, cur + 1)]);
+      } else if (k === "ArrowUp" || k === "k") {
+        e.preventDefault();
+        focusCard(cur < 0 ? ids[0] : ids[Math.max(0, cur - 1)]);
+      } else if (onCard && k === "Enter") {
+        e.preventDefault();
+        const item = displayedRef.current.find((i) => i.id === onCard);
+        if (item) openTask(item);
+      } else if (onCard && (k === "Delete" || k === "Backspace")) {
+        e.preventDefault();
+        const item = displayedRef.current.find((i) => i.id === onCard);
+        if (item) ctxRef.current.dismiss(item);
+      } else if (onCard && k === "Escape") {
+        (document.activeElement as HTMLElement).blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusCard]);
+  const displayedRef = useRef(displayed);
+  displayedRef.current = displayed;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+
+  const sel = selected ? (displayed.find((i) => i.id === selected) ?? null) : null;
+
   return (
-    <div className="home">
-      <ImportNotice />
-      <AwayNotice />
-      <div className="home-cols">
-        <Section title="Necesita tu atención" count={inbox.length}>
-          {inbox.length === 0 && <p className="empty-note">Nada pendiente. Las preguntas, permisos, resultados para revisar y de las rutinas aparecen aquí.</p>}
-          {groups.map(([pid, items]) => (
-            <div key={pid} className="inbox-group">
-              {groups.length > 1 && <div className="group-label">{projectOf[pid]?.name ?? "General"}</div>}
-              {items.map((i) => (
-                <InboxCard key={i.id} item={i} task={i.taskId ? tasks[i.taskId] : undefined} project={i.projectId ? projectOf[i.projectId] : undefined} />
-              ))}
-            </div>
-          ))}
-        </Section>
-
-        <div className="home-side">
-          <Section
-            title="En curso"
-            count={working.length}
-            extra={
-              pool.queued > 0 || waitingTurns(pool.turns) > 0 ? (
-                <span className="muted" title={[`Hasta ${pool.maxActive} trabajando a la vez (Ajustes)`, turnsTitle(pool.turns)].filter(Boolean).join(" · ")}>
-                  {[pool.queued > 0 && `${pool.queued} en cola`, waitingTurns(pool.turns) > 0 && `${waitingTurns(pool.turns)} esperando turno`].filter(Boolean).join(" · ")}
-                </span>
-              ) : undefined
-            }
-          >
-            {working.length === 0 && <p className="empty-note">Nada trabajando. Ctrl+K para empezar algo.</p>}
-            {working.map((e) => (
-              <RunRow key={e.run.id} e={e} project={projectOf[e.task.projectId]} />
-            ))}
-          </Section>
-
-          <Section title="Hoy" count={today?.length}>
-            {today?.length === 0 && <p className="empty-note">Nada para hoy. Marca tareas con ☀ o ponles fecha.</p>}
-            {today?.map((t) => {
-              const due = t.dueDate ? fmtDue(t.dueDate, day) : null;
-              const run = openRunOfTask(runs, t.id);
-              return (
-                <div key={t.id} className="list-row">
-                  <input
-                    type="checkbox"
-                    title="Marcar como hecha"
-                    disabled={!!run && ACTIVE_STATES.has(run.state)}
-                    onChange={() => void moveTaskNoted(t.id, "done").catch(toastError)}
-                  />
-                  <button className="row-main link-row" onClick={() => navigate({ kind: "task", id: t.id })}>
-                    <span className="row-title">
-                      {t.projectId !== "general" && projectOf[t.projectId] ? <span className="muted">{projectOf[t.projectId].name} · </span> : null}
-                      {t.title}
-                    </span>
-                  </button>
-                  {due && <span className={`chip ${due.late ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
-                </div>
-              );
-            })}
-          </Section>
-
-          <Section title="Recientes">
-            {recent?.length === 0 && <p className="empty-note">Todavía no hay tareas.</p>}
-            {recent?.map((t) => (
-              <button key={t.id} className="list-row" onClick={() => navigate({ kind: "task", id: t.id })}>
-                <Glyph task={t} run={openRunOfTask(runs, t.id)} />
-                <span className="row-main">
-                  <span className="row-title">{t.title}</span>
-                  <span className="row-sub">
-                    {projectOf[t.projectId]?.name ?? ""} · {TASK_STATUS_LABEL[t.status].toLowerCase()}
-                  </span>
-                </span>
-                <span className="row-end muted">{fmtAgo(t.updatedAt)}</span>
-              </button>
-            ))}
-          </Section>
+    <div className="inicio">
+      <section className="att" aria-label="Necesita tu atención">
+        <div className="col-head">
+          <h1>Necesita tu atención</h1>
+          {total > 0 && <Counter value={total} />}
         </div>
-      </div>
+        <div className="scroll" ref={scroll}>
+          <ImportNotice />
+          <AwayNotice />
+          {groups.length ? (
+            <>
+              {groups.map(([pid, items]) => (
+                <section key={pid} className="att-group">
+                  <GroupLabel project={projectOf[pid]} count={items.filter((i) => !fxs.current.get(i.id)?.outcome).length} />
+                  <div className="att-cards">
+                    {items.map((i) => (
+                      <AttCard
+                        key={i.id}
+                        item={i}
+                        model={models[i.id]}
+                        fx={fxs.current.get(i.id)}
+                        entering={entering.current.has(i.id)}
+                        flashSeq={flashes[i.id] ?? 0}
+                        selected={selected === i.id}
+                        ctx={ctx}
+                        project={projectOf[pid]}
+                        onPick={pick}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+              <p className="kb-hint">
+                <kbd>↑</kbd>
+                <kbd>↓</kbd> para moverte · <kbd>Enter</kbd> abre · <kbd>Supr</kbd> quita · <kbd>Ctrl Z</kbd> deshace · <kbd>Ctrl B</kbd> menú · <kbd>Ctrl Alt B</kbd> Ahora
+              </p>
+            </>
+          ) : (
+            <AllClear />
+          )}
+        </div>
+      </section>
+      <section ref={detailRef} className="panel att-detail" aria-label="Aviso completo">
+        <div className="scroll">
+          <Detail item={sel} model={sel ? models[sel.id] : null} fx={sel ? fxs.current.get(sel.id) : undefined} ctx={ctx} project={sel ? projectOf[sel.projectId ?? GENERAL] : undefined} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function AllClear(): ReactNode {
+  return (
+    <div className="allclear">
+      <Icon name="check" drawn />
+      <b>Todo al día</b>
+      <span>Nada te necesita. Lo que termine o pregunte aparecerá aquí.</span>
     </div>
   );
 }

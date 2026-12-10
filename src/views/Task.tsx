@@ -41,6 +41,7 @@ import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, RecallBlock, Sub
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, PlanBlock, toast, toastError } from "../components/ui";
 import { AttemptDialog, ChangesSummary, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
+import { reducedMotion, replay } from "../ui";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -77,8 +78,22 @@ function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
   );
 }
 
-export function TaskView({ id }: { id: string }) {
+export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const cached = useWork((s) => s.tasks[id]);
+  // Desde Inicio («Revisar propuestas»): directo en sus propuestas, resaltadas un momento.
+  useEffect(() => {
+    if (focus !== "proposals") return;
+    let tries = 0;
+    const t = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(".task .proposal");
+      if (!el && ++tries < 25) return;
+      clearInterval(t);
+      if (!el) return;
+      el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+      replay(el, "is-flash");
+    }, 120);
+    return () => clearInterval(t);
+  }, [focus, id]);
   const projects = useWork((s) => s.projects);
   const openRuns = useWork((s) => s.runs);
   const [task, setTask] = useState<Task | null>(cached ?? null);

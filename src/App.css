@@ -1,24 +1,7 @@
 :root {
-  --bg: #f4f6fa;
+  /* Los tokens viven en src/ui/tokens.css (sistema de diseño); aquí solo lo que usan las pantallas que aún
+     no pasan al sistema (F5.4). */
   --panel: rgba(255, 255, 255, 0.78);
-  --border: #dde3ec;
-  --text: #1c2433;
-  --muted: #6b778c;
-  --accent: #1f3a8a;
-  --accent-soft: #e6ecfb;
-  --ok: #1f9d55;
-  --warn: #c27c0e;
-  --err: #c53030;
-  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-
-  font-family: "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--text);
-  background:
-    linear-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px) 0 0 / 24px 24px,
-    linear-gradient(90deg, rgba(148, 163, 184, 0.12) 1px, transparent 1px) 0 0 / 24px 24px,
-    var(--bg);
 }
 
 * { box-sizing: border-box; }
@@ -45,36 +28,7 @@ select, input, textarea {
   padding: 6px 10px;
 }
 
-/* ---------- Estructura: barra superior, barra lateral, vista ---------- */
-.shell {
-  height: 100vh;
-  display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas: "top top" "side main";
-}
 
-.topbar {
-  grid-area: top;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 16px;
-  background: var(--panel);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--border);
-}
-.brand { font-weight: 700; font-size: 18px; color: var(--accent); letter-spacing: -0.3px; width: 188px; }
-.brand span { margin-left: 2px; font-size: 14px; opacity: 0.7; }
-.omnibox {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
-  min-width: 340px;
-  color: var(--muted);
-  background: #fff;
-}
 kbd {
   font-family: var(--mono);
   font-size: 11px;
@@ -86,7 +40,6 @@ kbd {
   color: var(--muted);
 }
 .spacer { flex: 1; }
-.usage { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
 
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
@@ -336,32 +289,7 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
   word-break: break-all;
 }
 
-/* ---------- Barra lateral ---------- */
-.sidebar {
-  grid-area: side;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 12px 8px 10px;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(10px);
-}
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  border: none;
-  background: transparent;
-  border-radius: 8px;
-  padding: 7px 10px;
-}
-.nav-item:hover { background: rgba(31, 58, 138, 0.06); }
-.nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Puntos y contadores que usan la conversación y Rutinas. */
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s infinite; flex: none; }
 .badge {
   min-width: 18px;
@@ -377,15 +305,9 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
   justify-content: center;
   flex: none;
 }
-.nav-section { margin: 16px 10px 4px; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
-.nav-add { border: none; background: transparent; color: var(--muted); text-align: left; padding: 7px 10px; }
-.nav-add:hover:not(:disabled) { color: var(--accent); }
-.nav-foot { margin-top: auto; padding: 10px 10px 0; font-size: 11.5px; color: var(--muted); }
-.new-project { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin: 4px 2px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
-.new-project input { font-size: 13px; padding: 5px 8px; min-width: 0; }
 
 /* ---------- Vista ---------- */
-.main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 18px 22px; }
+.main { min-width: 0; min-height: 0; overflow: auto; padding: 18px 22px; }
 .view-empty { color: var(--muted); padding: 48px 0; text-align: center; }
 .mono { font-family: var(--mono); }
 
@@ -552,35 +474,6 @@ h1 .editable-input { font-size: inherit; font-weight: 700; letter-spacing: inher
 }
 .notice-bar .link { font-size: 12.5px; margin-left: auto; white-space: nowrap; }
 
-/* ---------- Inicio ---------- */
-.home { max-width: 1240px; }
-.home-cols { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 32px; align-items: start; }
-.home-side { min-width: 0; }
-.inbox-group { display: flex; flex-direction: column; gap: 8px; }
-.inbox-group + .inbox-group { margin-top: 12px; }
-.group-label { font-size: 12.5px; font-weight: 600; margin-top: 4px; }
-.inbox-card {
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  box-shadow: 0 1px 2px rgba(15, 30, 60, 0.04);
-}
-.inbox-meta { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
-.inbox-meta .link { flex: 1; min-width: 0; font-size: 12.5px; text-decoration: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-meta .link:hover { text-decoration: underline; }
-.kind { flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; padding: 1px 7px; border-radius: 5px; background: #e8edf5; color: var(--muted); }
-.k-permission .kind { background: #fff4dc; color: #8a5a00; }
-.k-question .kind { background: var(--accent-soft); color: var(--accent); }
-.k-review .kind { background: #eefaf3; color: var(--ok); }
-.k-failure .kind { background: #fdecec; color: var(--err); }
-.inbox-title { font-weight: 600; overflow-wrap: anywhere; }
-.inbox-body { font-size: 12.5px; color: #3b4659; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.4em; overflow: hidden; }
-.inbox-card .row-actions { margin-top: 4px; }
-
 /* ---------- Proyecto ---------- */
 .project { max-width: 1240px; }
 .view-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
@@ -595,7 +488,6 @@ button.link.folder:hover { color: var(--accent); text-decoration: underline; }
 .seg.small button { padding: 2px 8px; font-size: 11.5px; }
 
 /* Pestañas del proyecto (Tareas | Notas y skills) y lo que usan sus tareas. */
-.nav-spacer { flex: 1; min-height: 12px; }
 .tabs-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); margin: 0 0 14px; }
 .tabs { display: flex; gap: 2px; }
 .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 12px 7px; margin-bottom: -1px; color: var(--muted); font-weight: 600; }
@@ -712,7 +604,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
   padding-top: 12vh;
   background: rgba(15, 23, 42, 0.28);
 }
-.test-chip { margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--warn); color: #fff; font-size: 11px; font-style: normal; font-weight: 700; letter-spacing: 0.06em; vertical-align: middle; }
 .dialog { width: min(460px, 92vw); background: #fff; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 60px rgba(15, 30, 60, 0.25); padding: 20px 22px 16px; }
 .dialog h2 { margin: 0 0 8px; font-size: 17px; }
 .dialog p { margin: 0 0 10px; line-height: 1.45; }
@@ -732,29 +623,12 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .cmd-hint { min-width: 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-foot { padding: 8px 16px; border-top: 1px solid var(--border); }
 
-/* ---------- Avisos flotantes (arriba al centro: no tapan el escritor ni las acciones) ---------- */
-.toasts { position: fixed; left: 50%; top: 62px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
-.toast { max-width: min(640px, 80vw); padding: 8px 14px; border-radius: 10px; background: #1c2433; color: #fff; font-size: 13px; box-shadow: 0 8px 24px rgba(15, 30, 60, 0.25); }
-.toast-error { background: #9b2c2c; }
-.toast.has-action { pointer-events: auto; display: flex; align-items: baseline; gap: 12px; }
-.toast-action { background: none; border: 0; padding: 0; color: #9ec5ff; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.toast-action:hover { text-decoration: underline; }
-/* Inicio: el aviso al que llevó un clic en Windows (F2.5). */
-.inbox-card.flash { animation: inbox-flash 2.4s ease-out; }
-@keyframes inbox-flash { 0%, 35% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
-.inbox-reply { display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; min-width: 0; }
-.inbox-reply textarea { width: 100%; resize: vertical; min-height: 34px; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; }
 
 /* ---------- Ventanas angostas (mínimo 900 px) ---------- */
 @media (max-width: 1180px) {
   .task-body { grid-template-columns: minmax(0, 1fr) 300px; }
-  .home-cols { grid-template-columns: minmax(0, 1fr) minmax(280px, 0.9fr); gap: 24px; }
 }
 @media (max-width: 1020px) {
-  .shell { grid-template-columns: 188px minmax(0, 1fr); }
-  .brand { width: 160px; }
-  .omnibox { min-width: 240px; }
-  .home-cols { grid-template-columns: 1fr; }
   .task-body { grid-template-columns: minmax(0, 1fr); }
   .task-body .side { display: none; }
   .main { padding: 14px 16px; }
@@ -763,7 +637,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
   .live-dot, .g-work, .caret, .dot { animation: none !important; }
 }
 /* ---------- Rutinas (F3) ---------- */
-.nav-gap { height: 10px; flex: none; }
 .routines-page { max-width: 1240px; }
 .routines-page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .routines-page-head h1 { font-size: 20px; margin: 0; }

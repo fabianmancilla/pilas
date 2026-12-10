@@ -1,0 +1,4 @@
+/* Sistema de diseño v0 (docs/DESIGN.md): tokens, piezas y la estructura de la ventana. */
+@import "./tokens.css";
+@import "./components.css";
+@import "./shell.css";

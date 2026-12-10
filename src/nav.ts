@@ -11,7 +11,8 @@ export type Route =
   /** `id`: la rutina abierta («new» = una nueva; `prompt` y `projectId` la empiezan, p. ej. desde Ctrl+K › Programar). */
   | { kind: "routines"; id?: string; prompt?: string; projectId?: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
-  | { kind: "task"; id: string };
+  /** `focus`: dónde abrirla («proposals» = directo en sus propuestas, desde Inicio). */
+  | { kind: "task"; id: string; focus?: "proposals" };
 
 let current: Route = { kind: "home" };
 const back: Route[] = [];
@@ -19,7 +20,7 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 
