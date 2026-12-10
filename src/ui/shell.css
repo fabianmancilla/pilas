@@ -591,3 +591,103 @@
     transform: none;
   }
 }
+
+/* «···» de cada proyecto en el menú: aparece al pasar el ratón o con el foco; tapa su contador mientras. */
+.proj-row {
+  position: relative;
+}
+.proj-more {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity var(--t-quick);
+}
+.proj-more .iconbtn {
+  width: 26px;
+  height: 26px;
+}
+.proj-row:hover > .proj-more,
+.proj-more:focus-within,
+.proj-more:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+.proj-row:is(:hover, :focus-within) > .nav-link > :is(.counter:not(.rail-badge), .live:not(.rail-live)) {
+  visibility: hidden;
+}
+.app.rail .proj-more,
+.app.rail .proj-archived {
+  display: none;
+}
+/* Archivados: plegados al final de la lista de proyectos. */
+.proj-archived {
+  margin-top: 4px;
+}
+.proj-archived-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: 12px var(--font);
+  cursor: pointer;
+}
+.proj-archived-head:hover {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--text-2);
+}
+.proj-archived-head .chev {
+  transform: rotate(-90deg);
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.proj-archived-head[aria-expanded="true"] .chev {
+  transform: none;
+}
+.proj-archived-head .n {
+  margin-left: auto;
+  font: 11px var(--mono);
+}
+.proj-archived-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: 13px var(--font);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+.proj-archived-row:hover {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--text-2);
+}
+.proj-archived-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.proj-archived-row .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-archived-row .act {
+  display: none;
+  font-size: 12px;
+  color: var(--accent);
+}
+.proj-archived-row:is(:hover, :focus-visible) .act {
+  display: inline;
+}

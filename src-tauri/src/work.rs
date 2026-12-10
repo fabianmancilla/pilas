@@ -42,6 +42,78 @@ impl Subscribers {
 /// Dónde están las sesiones de Pi (para importar).
 pub struct SessionsRoot(pub PathBuf);
 
+/// Tareas eliminadas en esta sesión de Pilas, para «Deshacer» (`task_restore`). Sus archivos de sesión
+/// esperan en `papelera/` (junto a la carpeta de sesiones, fuera de ella: no se importan otra vez);
+/// al abrir Pilas se vacía.
+#[derive(Default)]
+pub struct Trash(pub StdMutex<std::collections::HashMap<String, (crate::db::TaskTrash, Vec<(PathBuf, PathBuf)>)>>);
+
+/// La papelera: junto a la carpeta de sesiones.
+pub fn trash_dir(sessions_root: &Path) -> PathBuf {
+    sessions_root.parent().unwrap_or(sessions_root).join("papelera")
+}
+
+/// Mover un archivo (otra unidad: copiar y borrar).
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deleted {
+    /// Para «Deshacer».
+    pub token: String,
+    pub title: String,
+    /// Archivos que sus intentos cambiaron: esos cambios se quedan en la carpeta.
+    pub changed_files: usize,
+}
+
+/// Eliminar una tarea (no mientras trabaja). Se puede deshacer mientras Pilas siga abierta.
+#[tauri::command]
+pub async fn task_delete(pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Trash>, id: String) -> Result<Deleted, String> {
+    let t = pool.delete_task(&id)?;
+    let token = crate::ids::new_id("x");
+    let dir = trash_dir(&root.0).join(&token);
+    let mut moved = Vec::new();
+    for (i, f) in t.session_files.iter().enumerate() {
+        if !f.exists() {
+            continue;
+        }
+        let to = dir.join(format!("{i}-{}", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+        match move_file(f, &to) {
+            Ok(()) => moved.push((f.clone(), to)),
+            Err(e) => eprintln!("[papelera] {}: {e}", f.display()),
+        }
+    }
+    let out = Deleted { token: token.clone(), title: t.title.clone(), changed_files: t.changed_files };
+    trash.0.lock().map_err(|_| "papelera bloqueada")?.insert(token, (t, moved));
+    Ok(out)
+}
+
+/// «Deshacer» de `task_delete`.
+#[tauri::command]
+pub async fn task_restore(db: DbState<'_>, pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Trash>, token: String) -> Result<Task, String> {
+    let (t, moved) = trash.0.lock().map_err(|_| "papelera bloqueada")?.remove(&token).ok_or("ya no se puede deshacer")?;
+    for (orig, now) in &moved {
+        if let Err(e) = move_file(now, orig) {
+            eprintln!("[papelera] {}: {e}", orig.display());
+        }
+    }
+    let _ = std::fs::remove_dir(trash_dir(&root.0).join(&token)); // solo si quedó vacía
+    let task = pool.restore_task(&t)?;
+    let db = db.inner().clone();
+    let id = task.id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = crate::sessions::index_conversations(&db, Some(&id)) {
+            eprintln!("[buscar] {id}: {e}");
+        }
+    });
+    Ok(task)
+}
+
 type DbState<'a> = State<'a, Arc<Db>>;
 type PoolState<'a> = State<'a, Arc<Pool>>;
 

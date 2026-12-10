@@ -106,6 +106,9 @@ pub fn run() {
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
             app.manage(scheduler::Scheduler::start(db.clone(), pool));
             app.manage(work::SessionsRoot(sessions_root.clone()));
+            app.manage(work::Trash::default());
+            // Lo eliminado en la sesión anterior ya no se puede deshacer: se vacía la papelera.
+            let _ = std::fs::remove_dir_all(work::trash_dir(&sessions_root));
 
             // En segundo plano: respaldo del día e importar sesiones nuevas que no tengan tarea.
             std::thread::spawn(move || {
@@ -183,6 +186,8 @@ pub fn run() {
             work::project_get,
             work::project_update,
             work::project_archive,
+            work::task_delete,
+            work::task_restore,
             folders::folders_list,
             folders::folders_suggested,
             folders::folder_info,

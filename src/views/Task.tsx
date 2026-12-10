@@ -35,14 +35,14 @@ import {
 import type { Dialog, Item } from "../pi/store";
 import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
-import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
+import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { MilestoneSelect } from "./Roadmap";
 import { ModelSelect } from "../work/models";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Button, Icon, reducedMotion, replay, type MenuOption } from "../ui";
+import { Button, Icon, notify, reducedMotion, replay, type MenuOption } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { trailingQuestion } from "../ui/blocks/spec";
@@ -560,6 +560,25 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     };
   }
 
+  // ── Archivar y eliminar la tarea (menú «···» del encabezado): sin confirmar, con «Deshacer». ──
+  const anyActive = runs.some((r) => ACTIVE_STATES.has(r.state));
+  const archive = () =>
+    act(async () => {
+      const before = task.status;
+      await moveTaskNoted(id, "archived");
+      notify(`Archivaste «${task.title}». Sale de las listas; su conversación se conserva.`, { undo: () => void moveTaskNoted(id, before).catch(toastError) });
+    });
+  const remove = () =>
+    act(async () => {
+      if ((await deleteTasksNoted([{ id, title: task.title }])) > 0) navigate({ kind: "project", id: task.projectId });
+    });
+  const taskMenu: MenuOption[] = [
+    task.status === "archived"
+      ? { key: "unarchive", label: "Desarchivar", hint: "vuelve a Backlog", onSelect: () => void act(() => moveTaskNoted(id, "backlog")) }
+      : { key: "archive", label: "Archivar", hint: anyActive ? "está trabajando: detenla primero" : "sale de las listas; su conversación se conserva", onSelect: () => void archive() },
+    { key: "delete", label: "Eliminar", hint: anyActive ? "está trabajando: detenla primero" : "con sus intentos y conversaciones (se puede deshacer)", onSelect: () => void remove() },
+  ];
+
   const composerDisabled = busy || starting || !isLast || task.status === "archived";
   const placeholder = !isLast
     ? "Estás viendo un intento anterior."
@@ -625,6 +644,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
             <EditableText value={task.title} placeholder="Título" onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
           </h1>
           <div className="spacer" />
+          <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
         </div>
         <div className="task-fields">
           <span className="field-label">Hecho cuando</span>

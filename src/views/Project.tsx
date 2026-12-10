@@ -9,7 +9,6 @@ import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
 import { NowProgress, RoadmapView, useMilestones } from "./Roadmap";
 import {
-  archiveProject,
   costsByProject,
   fmtUsd,
   listTasks,
@@ -33,7 +32,7 @@ import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
-import { createTaskNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { archiveProjectNoted, createTaskNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, Section, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
@@ -310,6 +309,20 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
       </select>
       <button disabled={busy} onClick={() => void each(tasks, (t) => updateTaskNoted(t.id, { today: !allToday }))}>
         ☀ {allToday ? "Quitar de Hoy" : "Para hoy"}
+      </button>
+      <button
+        className="danger"
+        disabled={busy || movable.length === 0}
+        title={movable.length < n ? `${n - movable.length} trabajando: se quedan` : "Con sus intentos y conversaciones; se puede deshacer unos segundos (Ctrl+Z)"}
+        onClick={() => {
+          setBusy(true);
+          void deleteTasksNoted(movable).finally(() => {
+            setBusy(false);
+            clear();
+          });
+        }}
+      >
+        Eliminar{movable.length < n ? ` ${movable.length}` : ""}
       </button>
       <button className="link" onClick={clear}>
         Quitar selección (Esc)
@@ -598,14 +611,8 @@ function ProjectHeader({ project }: { project: Project }) {
         {!isGeneral && (
           <button
             className="ghost"
-            title="Archivar el proyecto (sus tareas y conversaciones se conservan)"
-            onClick={() => {
-              if (!window.confirm(`¿Archivar «${project.name}»? Sus tareas se conservan.`)) return;
-              void archiveProject(project.id)
-                .then(refreshProjects)
-                .then(() => navigate({ kind: "home" }))
-                .catch(toastError);
-            }}
+            title="Archivar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Archivados» en el menú)"
+            onClick={() => void archiveProjectNoted(project)}
           >
             Archivar
           </button>

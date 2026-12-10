@@ -5,14 +5,85 @@
  * los contadores pasan a la esquina del ícono. Debajo de los proyectos, siempre a la vista, las dos
  * maneras de empezar uno: «Abrir carpeta…» y «Proyecto nuevo» (las dos abren «Nuevo proyecto», §11).
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "../nav";
-import { GENERAL } from "../work/api";
+import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { turnsTitle, useWork, waitingTurns } from "../work/store";
-import { closeOverlay, collapse, Counter, Icon, IconButton, replay, type IconName } from "../ui";
+import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
+import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
 
 type Live = { working: boolean; attention: number };
+
+/** «···» de un proyecto en el menú (aparece al pasar el ratón o con el foco): Archivar. */
+function ProjectMore({ project }: { project: Project }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="proj-more">
+      <IconButton icon="dots" label={`Más acciones de «${project.name}»`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} />
+      {open && (
+        <PopMenu
+          below
+          onClose={() => setOpen(false)}
+          options={[
+            {
+              key: "archive",
+              label: "Archivar",
+              hint: "sale del menú; sus tareas y conversaciones se conservan",
+              onSelect: () => {
+                setOpen(false);
+                void archiveProjectNoted(project);
+              },
+            },
+          ]}
+        />
+      )}
+    </span>
+  );
+}
+
+/** Los proyectos archivados, plegados al final de la lista: de aquí vuelven. */
+function ArchivedProjects({ projects }: { projects: Project[] }) {
+  const [archived, setArchived] = useState<Project[]>([]);
+  const [open, setOpen] = useState(false);
+  // Se vuelven a pedir cuando cambia la lista de activos (archivar o desarchivar mueve uno de lado).
+  useEffect(() => {
+    let alive = true;
+    void listProjects(true)
+      .then((all) => alive && setArchived(all.filter((p) => p.archivedAt).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [projects]);
+  if (!archived.length) return null;
+  return (
+    <div className="proj-archived">
+      <button type="button" className="proj-archived-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="chev" small className="chev" />
+        <span>Archivados</span>
+        <span className="n">{archived.length}</span>
+      </button>
+      {open &&
+        archived.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className="proj-archived-row"
+            title={`Desarchivar «${p.name}»: vuelve a Proyectos con sus tareas`}
+            onClick={() =>
+              void unarchiveProjectNoted(p.id)
+                .then(() => notify(`«${p.name}» volvió a Proyectos.`))
+                .catch((e) => notify(String(e), { tone: "error" }))
+            }
+          >
+            <Icon name="folder" small />
+            <span className="label">{p.name}</span>
+            <span className="act">Desarchivar</span>
+          </button>
+        ))}
+    </div>
+  );
+}
 
 /** Iniciales para la barra de íconos: «Viaje Oaxaca» → VO, «Mudanza a Puebla» → MP, «Pilas» → Pi. */
 export function initials(name: string): string {
@@ -164,10 +235,12 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
         </div>
         <div ref={list} className={`nav-projects${listOpen ? "" : " closed"}`}>
           {others.map((p) => (
-            <div key={p.id} data-project={p.id}>
+            <div key={p.id} data-project={p.id} className="proj-row">
               <NavLink proj icon="folder" label={p.name} tip={p.goal ? `${p.name}\n${p.goal}` : p.name} current={isOn(p.id)} live={live[p.id]} onClick={() => navigate({ kind: "project", id: p.id })} />
+              <ProjectMore project={p} />
             </div>
           ))}
+          <ArchivedProjects projects={projects} />
         </div>
         <div className="proj-add">
           {others.length === 0 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}

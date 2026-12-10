@@ -521,6 +521,20 @@ impl Run {
     }
 }
 
+/// Lo que se llevó «Eliminar» de una tarea (`Db::task_delete`), para «Deshacer».
+#[derive(Debug, Clone, Default)]
+pub struct TaskTrash {
+    pub task_id: String,
+    pub project_id: String,
+    pub title: String,
+    /// Por tabla, en orden de inserción: nombre, columnas y filas tal cual.
+    pub tables: Vec<(String, Vec<String>, Vec<Vec<rusqlite::types::Value>>)>,
+    pub run_ids: Vec<String>,
+    pub session_files: Vec<PathBuf>,
+    /// Archivos que sus intentos cambiaron (los cambios se quedan en la carpeta).
+    pub changed_files: usize,
+}
+
 const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
                         activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
                         created_at, started_at, ended_at, via, from_scratch, cost_base, extra_cost, tokens_in_base, tokens_out_base, \
@@ -1922,6 +1936,90 @@ impl Db {
         Ok(n)
     }
 
+    /// Eliminar una tarea (la eliges tú; no se puede mientras trabaja). Borra la tarea con sus intentos,
+    /// su diario de cambios, sus avisos, sus propuestas y lo indexado de sus conversaciones, y devuelve
+    /// las filas tal cual para «Deshacer» (`task_restore`). Los archivos de sesión los mueve quien llama:
+    /// una sesión que se quedara sin su tarea volvería como conversación importada.
+    pub fn task_delete(&self, id: &str) -> R<TaskTrash> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let task = get_task(&tx, id)?.ok_or("la tarea no existe")?;
+        let active: bool = tx
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ({}))", RunState::active_sql_list()),
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if active {
+            return Err("está trabajando: detenla primero".into());
+        }
+        // En orden de inserción (padres primero); se borran al revés.
+        const SETS: [(&str, &str); 5] = [
+            ("tasks", "id = ?1"),
+            ("runs", "task_id = ?1"),
+            ("changes", "run_id IN (SELECT id FROM runs WHERE task_id = ?1)"),
+            ("inbox", "task_id = ?1 OR run_id IN (SELECT id FROM runs WHERE task_id = ?1)"),
+            ("proposals", "task_id = ?1"),
+        ];
+        let mut trash = TaskTrash { task_id: task.id.clone(), project_id: task.project_id.clone(), title: task.title.clone(), ..Default::default() };
+        for (table, cond) in SETS {
+            let mut st = tx.prepare(&format!("SELECT * FROM {table} WHERE {cond}")).map_err(err)?;
+            let cols: Vec<String> = st.column_names().into_iter().map(|c| c.to_string()).collect();
+            let n = cols.len();
+            let rows = st
+                .query_map([id], |r| (0..n).map(|i| r.get::<_, rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>())
+                .map_err(err)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(err)?;
+            trash.tables.push((table.to_string(), cols, rows));
+        }
+        {
+            let mut st = tx.prepare("SELECT id, session_file FROM runs WHERE task_id = ?1").map_err(err)?;
+            for row in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).map_err(err)? {
+                let (run, file) = row.map_err(err)?;
+                trash.run_ids.push(run);
+                if let Some(f) = file {
+                    let f = PathBuf::from(f);
+                    if !trash.session_files.contains(&f) {
+                        trash.session_files.push(f);
+                    }
+                }
+            }
+        }
+        trash.changed_files = tx
+            .query_row("SELECT COUNT(DISTINCT path_key) FROM changes WHERE run_id IN (SELECT id FROM runs WHERE task_id = ?1)", [id], |r| r.get::<_, i64>(0))
+            .map_err(err)? as usize;
+        tx.execute("DELETE FROM messages WHERE task_id = ?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM messages_indexed WHERE task_id = ?1", [id]).map_err(err)?;
+        for (table, cond) in SETS.iter().rev() {
+            tx.execute(&format!("DELETE FROM {table} WHERE {cond}"), [id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(trash)
+    }
+
+    /// «Deshacer» de `task_delete`: vuelve a poner las filas tal cual. Lo indexado de sus conversaciones
+    /// lo rehace quien llama (`sessions::index_conversations`) cuando sus archivos están de vuelta.
+    pub fn task_restore(&self, trash: &TaskTrash) -> R<Task> {
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err)?;
+        if get_task(&tx, &trash.task_id)?.is_some() {
+            return Err("la tarea ya está".into());
+        }
+        for (table, cols, rows) in &trash.tables {
+            let marks = vec!["?"; cols.len()].join(", ");
+            let sql = format!("INSERT INTO {table} ({}) VALUES ({marks})", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "));
+            let mut st = tx.prepare(&sql).map_err(err)?;
+            for row in rows {
+                st.execute(rusqlite::params_from_iter(row.iter())).map_err(err)?;
+            }
+        }
+        let task = get_task(&tx, &trash.task_id)?.ok_or("la tarea no volvió")?;
+        tx.commit().map_err(err)?;
+        Ok(task)
+    }
+
     /// Sesiones con tarea (no corridas de rutina), una por archivo, con la versión que ya está en el
     /// índice de conversaciones (tamaño, fecha). `task_id`: solo las de esa tarea.
     pub fn conversation_files(&self, task_id: Option<&str>) -> R<Vec<(String, String, Option<(i64, i64)>)>> {
@@ -3273,5 +3371,29 @@ mod tests {
         assert_eq!(check_date(Some("2028-02-29")).unwrap().as_deref(), Some("2028-02-29"));
         assert!(check_date(Some("2027-02-29")).is_err());
         assert_eq!(check_date(Some("  ")).unwrap(), None);
+    }
+    #[test]
+    fn eliminar_una_tarea_y_deshacer() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let t = new_task(&db, None, "Borrarme");
+        let (run, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        // En cola (activa): no se puede.
+        assert!(db.task_delete(&t.id).unwrap_err().contains("trabajando"));
+        db.run_apply(&run.id, RunEvent::Stop).unwrap();
+        db.lock().execute("UPDATE runs SET session_file = 'C:\\s\\x.jsonl' WHERE id = ?1", [&run.id]).unwrap();
+        db.inbox_add(&NewInbox { kind: "review".into(), run_id: Some(run.id.clone()), title: "t".into(), ..Default::default() }).unwrap();
+        let trash = db.task_delete(&t.id).unwrap();
+        assert!(db.task_get(&t.id).unwrap().is_none());
+        assert!(db.run_get(&run.id).unwrap().is_none());
+        assert_eq!(trash.run_ids, vec![run.id.clone()]);
+        assert_eq!(trash.session_files, vec![PathBuf::from("C:\\s\\x.jsonl")]);
+        let inbox_rows = |db: &Db| db.lock().query_row("SELECT COUNT(*) FROM inbox", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(inbox_rows(&db), 0);
+        let back = db.task_restore(&trash).unwrap();
+        assert_eq!(back.title, "Borrarme");
+        assert_eq!(db.run_get(&run.id).unwrap().unwrap().session_file.as_deref(), Some("C:\\s\\x.jsonl"));
+        assert_eq!(inbox_rows(&db), 1);
+        assert!(db.task_restore(&trash).is_err(), "dos veces no");
     }
 }

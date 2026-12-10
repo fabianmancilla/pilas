@@ -108,6 +108,8 @@ pub enum AppEvent {
     RunProcess { run_id: String, pid: u32, alive: bool, code: Option<i32> },
     RunChanged { run: Run },
     TaskChanged { task: Task },
+    /// Eliminaste una tarea (`task_delete`): la ventana la quita de todas partes.
+    TaskDeleted { task_id: String, project_id: String },
     InboxChanged { item: Option<InboxItem> },
     /// Una ejecución cambió un archivo (Tarea › Cambios: `run_changes`).
     ChangesChanged { run_id: String },
@@ -443,6 +445,34 @@ impl Pool {
             self.emit(AppEvent::InboxChanged { item: None });
         }
         Ok(open.len())
+    }
+
+    /// Eliminar una tarea (no mientras trabaja): la borra de la base, apaga lo que quedara de sus
+    /// procesos y avisa a la ventana. Devuelve lo borrado para «Deshacer» (`restore_task`).
+    pub fn delete_task(&self, task_id: &str) -> R<crate::db::TaskTrash> {
+        let trash = self.db.task_delete(task_id)?;
+        for r in &trash.run_ids {
+            self.retire(r);
+            self.lock().attached.remove(r);
+        }
+        self.emit(AppEvent::TaskDeleted { task_id: trash.task_id.clone(), project_id: trash.project_id.clone() });
+        self.emit(AppEvent::InboxChanged { item: None });
+        self.emit(AppEvent::ProposalChanged { project_id: trash.project_id.clone(), task_id: trash.task_id.clone() });
+        Ok(trash)
+    }
+
+    /// «Deshacer» de `delete_task`: vuelve todo como estaba (los procesos se reanudan si le escribes).
+    pub fn restore_task(&self, trash: &crate::db::TaskTrash) -> R<Task> {
+        let task = self.db.task_restore(trash)?;
+        self.emit(AppEvent::TaskChanged { task: task.clone() });
+        for r in &trash.run_ids {
+            if let Ok(Some(run)) = self.db.run_get(r) {
+                self.emit(AppEvent::RunChanged { run });
+            }
+        }
+        self.emit(AppEvent::InboxChanged { item: None });
+        self.emit(AppEvent::ProposalChanged { project_id: task.project_id.clone(), task_id: task.id.clone() });
+        Ok(task)
     }
 
     /// Otro intento desde cero (otro modelo, Claude Code…): cierra lo anterior y arranca otra ejecución.
