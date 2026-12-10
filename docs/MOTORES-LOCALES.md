@@ -45,14 +45,32 @@ Medido desde el cliente con el mismo método, llama.cpp Vulkan con Qwen4 dio 104
 | **Halogen** y **Halogen-flash** (peonist-ai) | **No viables**: el motor es cerrado y solo existe como contenedor de Linux (KFD), no corre en WSL2 y usa pesos propios. |
 | **FastFlowLM** (NPU) | **Funciona y fue estable**: 0 fallas, arranca en 4 s y casi no ocupa memoria. Es 4–7 veces más lento que la GPU con el mismo modelo chico, pero deja la GPU libre. |
 
-## 4. Conclusión para Pilas
+## 4. De dónde salió cada cosa (auditoría del 10 dic)
+
+Verificar el SHA-256 solo prueba que el archivo es el que el autor subió, no que sea seguro. Por eso también se revisaron el origen, la firma digital, Defender y lo que cada programa dejó instalado.
+
+| Origen | Quién publica | Firma | Defender | Qué se hizo |
+|---|---|---|---|---|
+| `ggml-org/llama.cpp` (Vulkan b13146) | organización oficial de llama.cpp, desde 2023 | sin firma (normal en ese proyecto) | limpio | **se queda** |
+| `lemonade-sdk/llamacpp-rocm` (b1404 gfx1151) | Lemonade, proyecto de AMD (6.4K ★; la organización no está verificada en GitHub) | sin firma | limpio | **se queda** |
+| `ROCm/FastFlowLM` (1.0.15) | organización ROCm de AMD (desde 2016) | **firmado por AMD** (Authenticode válido) | limpio | **se queda** |
+| `gufo-org/gufo` (v0.41.0) | organización creada en agosto de 2026, sin verificar | — | **Trojan:Win32/Suschil!rfn (grave)**, bloqueado y eliminado por Defender; nunca se descomprimió ni se ejecutó | borrado |
+| `Niko1221/Strata` (control 0.1.78 + motores que baja él solo) | cuenta personal creada en septiembre de 2026, con ~60K ★ en 2.5 meses (señal de estrellas infladas) | sin firma | limpio | **borrado** (motor, estado en `%LOCALAPPDATA%\Strata` y la vista de 16.7 GB) |
+| `jaacMusic/gufo-win` (v0.8.0) | cuenta personal, 7 ★ | sin firma | limpio | borrado (se ejecutó una vez y falló al cargar el modelo en 0.07 s) |
+| ROCm oficial de llama.cpp (b13146) | `ggml-org` | sin firma | limpio | borrado (no ve la GPU) |
+
+Después de probar, nada quedó corriendo ni registrado para arrancar con Windows: sin procesos de esas carpetas, entradas en Run, tareas programadas, servicios, cambios al PATH ni exclusiones nuevas en Defender. El escaneo de Defender (firmas del 10 dic) sobre `~/.pilas/motores` y `%LOCALAPPDATA%\Strata` salió limpio antes de borrarlos. Tus GGUF de Qwen4 siguen intactos: el enlace duro que usó Strata se quitó y el archivo original quedó con un solo enlace.
+
+**Regla para Pilas:** solo descarga motores de organizaciones oficiales y conocidas (ggml-org, AMD/ROCm, lemonade-sdk), con versión y SHA-256 fijos. Antes de proponer un motor de una cuenta personal o una organización nueva, revisa la antigüedad, la firma y Defender, y pregúntale al usuario.
+
+## 5. Conclusión para Pilas
 
 - No hay un motor ganador. El mejor depende del modelo y del largo del contexto. Pilas debe fijar el motor **por modelo**, con medidas reales, y no uno global:
   - GLM-4.7-Flash: ROCm (Vulkan se desploma con contexto largo).
   - Qwen3.8-27B denso: ROCm.
   - Qwen4-35B-A3B: ROCm para leer contexto largo; empatan al escribir.
-  - Inkling: Vulkan si importa escribir con contexto largo, ROCm si es contexto corto. Strata gana si importa leer prompts largos (agentes) y se puede ceder velocidad de escritura.
+  - Inkling: Vulkan si importa escribir con contexto largo, ROCm si es contexto corto.
 - Base recomendada: **llama.cpp en dos builds fijos**, Vulkan b13146 oficial y ROCm gfx1151 de Lemonade b1404, los dos con su SHA-256. Mismo `llama-server`, misma API y la misma forma de administrarlos.
-- **Strata** como tercer motor opcional para Inkling y Qwen4 cuando se quiera leer más rápido.
+- **Strata queda fuera:** rindió bien, pero viene de una cuenta personal nueva, con estrellas sospechosas y binarios sin firmar (sección 4).
 - **FastFlowLM** para modelos chicos en la NPU, en paralelo a la GPU.
 - Ninguno produjo un evento del driver en ~2 h de carga. El riesgo real es la memoria: con Qwen4 el commit libre bajó a 11.7 GB. Dos modelos así a la vez no caben, y la regla de un modelo pesado a la vez se mantiene.
