@@ -158,7 +158,8 @@ pub async fn project_discard(db: DbState<'_>, id: String, remove_folder: bool) -
 /// Inicio › «Mientras no estabas»: lo que terminó desde `since` (ms) y lo que espera respuesta. F2.9.
 #[tauri::command]
 pub async fn away_summary(db: DbState<'_>, since: i64) -> Result<AwaySummary, String> {
-    db.away_summary(since)
+    let billing = crate::billing::Billing::load(&crate::pi::agent_dir()?);
+    db.away_summary(since, &|m| billing.model_pays(m))
 }
 
 /// Uso de cada modelo desde `since` (ms): Equipo › Modelos.
@@ -167,10 +168,11 @@ pub async fn models_usage(db: DbState<'_>, since: i64) -> Result<Vec<crate::db::
     db.model_usage(since)
 }
 
-/// Gasto por proyecto: total y desde `since` (ms; p. ej. el inicio del mes). F2.9.
+/// Gasto por proyecto (solo lo que se paga por uso; billing.rs): total y desde `since` (ms; p. ej. el inicio del mes). F2.9.
 #[tauri::command]
 pub async fn costs_by_project(db: DbState<'_>, since: i64) -> Result<Vec<ProjectCost>, String> {
-    db.costs_by_project(since)
+    let billing = crate::billing::Billing::load(&crate::pi::agent_dir()?);
+    db.costs_by_project(since, &|m| billing.model_pays(m))
 }
 
 #[tauri::command]

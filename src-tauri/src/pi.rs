@@ -290,6 +290,8 @@ pub struct ModelCatalog {
     pub default_model: Option<String>,
     /// Patrones `enabledModels` (vacío = todos); la UI filtra con ellos.
     pub enabled_patterns: Vec<String>,
+    /// Proveedores del catálogo que se pagan por uso (billing.rs): solo de ellos se muestran precios.
+    pub pay_per_use: Vec<String>,
 }
 
 /// La tabla de `pi --list-models`: `provider  model  context  max-out  thinking  images`.
@@ -386,7 +388,11 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
             models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true });
         }
     }
-    Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns })
+    let billing = crate::billing::Billing::load(&agent);
+    let mut pay_per_use: Vec<String> = models.iter().map(|m| m.provider.clone()).filter(|p| billing.provider_pays(p)).collect();
+    pay_per_use.sort();
+    pay_per_use.dedup();
+    Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns, pay_per_use })
 }
 
 /// Modelos de Claude Code a la vista (en settings.json de Pilas; Pi no lo lee).

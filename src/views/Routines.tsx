@@ -36,6 +36,7 @@ import {
 import { ACTIVE_STATES } from "../pi/runViews";
 import { bumpRoutines, noteTask, useWork } from "../work/store";
 import { ModelSelect } from "../work/models";
+import { usePrices } from "../work/billing";
 import { fmtAgo, toast, toastError, useTick } from "../components/ui";
 
 const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
@@ -787,6 +788,7 @@ function RoutineRuns({ routine }: { routine: RoutineView }) {
 
 function LastRun({ run }: { run: Run }) {
   const o = outcomeOf(run);
+  const priced = usePrices().pays(run.model);
   const [busy, setBusy] = useState(false);
   const retry = () => {
     if (busy) return;
@@ -807,7 +809,7 @@ function LastRun({ run }: { run: Run }) {
           {o.icon} {o.label}
         </span>
         <span className="muted">{fmtAgo(run.createdAt)}</span>
-        {!ACTIVE_STATES.has(run.state) && <span className="muted">{fmtUsd(ownCost(run))}</span>}
+        {priced && !ACTIVE_STATES.has(run.state) && <span className="muted">{fmtUsd(ownCost(run))}</span>}
         <div className="spacer" />
         <button className="link" onClick={() => navigate({ kind: "task", id: run.taskId })}>
           {ACTIVE_STATES.has(run.state) ? "Ver cómo va" : "Ver conversación"}
@@ -835,6 +837,7 @@ function LastRun({ run }: { run: Run }) {
 
 function RunLine({ run }: { run: Run }) {
   const o = outcomeOf(run);
+  const priced = usePrices().pays(run.model);
   const line = (run.error ?? run.summary ?? "").split("\n")[0];
   return (
     <button className="list-row" onClick={() => navigate({ kind: "task", id: run.taskId })}>
@@ -845,7 +848,7 @@ function RunLine({ run }: { run: Run }) {
         <span className="row-title">{fmtWhen(run.createdAt)}</span>
         {line && <span className="row-sub">{line}</span>}
       </span>
-      <span className="row-end muted">{fmtUsd(ownCost(run))}</span>
+      <span className="row-end muted">{priced ? fmtUsd(ownCost(run)) : ""}</span>
     </button>
   );
 }

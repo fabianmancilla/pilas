@@ -657,7 +657,13 @@ export type ImportReportView = {
 };
 
 export type ModelInfo = { provider: string; id: string; context: string; reasoning: boolean; images: boolean };
-export type ModelCatalog = { models: ModelInfo[]; defaultModel: string | null; enabledPatterns: string[] };
+export type ModelCatalog = {
+  models: ModelInfo[];
+  defaultModel: string | null;
+  enabledPatterns: string[];
+  /** Proveedores que se pagan por uso (billing.rs): solo de ellos se muestran precios. Falta con un Rust de antes. */
+  payPerUse?: string[];
+};
 /** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
 export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });
 /** Modelo de Pi para tareas sin modelo propio ni del proyecto (settings.json). */

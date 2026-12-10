@@ -181,7 +181,7 @@ export function PiSection() {
           ) : (
             <p className="muted small">
               La instala aparte (~150 MB) sin tocar la {current} y la prueba: que arranque, una conversación corta con las extensiones de Pilas y editar un archivo
-              con permiso. Cuesta ~$0.01 con el modelo barato. Si pasa, decides si la usas.
+              con permiso, con el modelo barato. Si pasa, decides si la usas.
             </p>
           )}
           {notes.length > 0 && (
