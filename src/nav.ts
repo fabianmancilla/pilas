@@ -62,3 +62,10 @@ function subscribe(l: () => void) {
 export function useRoute(): Route {
   return useSyncExternalStore(subscribe, () => current);
 }
+
+// Recarga en caliente (Vite; la Pilas de uso diario corre así): este módulo guarda estado de toda la
+// ventana. Si un cambio lo alcanza, volver a ejecutarlo dejaría una copia nueva y vacía mientras la
+// ventana sigue suscrita a la vieja, así que mejor se recarga la ventana entera.
+if (import.meta.hot) {
+  import.meta.hot.accept(() => location.reload());
+}

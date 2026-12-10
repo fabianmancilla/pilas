@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import { awaySummary, fmtUsd, type AwaySummary } from "./api";
 import { currentRoute, navigate } from "../nav";
-import { toast } from "../components/ui";
+import { notify } from "../ui/toast";
 
 export type Away = AwaySummary & { since: number; until: number };
 
@@ -60,7 +60,7 @@ export async function markBack(since: number): Promise<Away | null> {
   away = { ...s, since, until: Date.now() };
   emit();
   if (currentRoute().kind !== "home") {
-    toast(`Mientras no estabas: ${awayText(away)}`, "info", { label: "Ver en Inicio", run: () => navigate({ kind: "home" }) });
+    notify(`Mientras no estabas: ${awayText(away)}`, { action: { label: "Ver en Inicio", run: () => navigate({ kind: "home" }) } });
   }
   return away;
 }
