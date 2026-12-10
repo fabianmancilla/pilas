@@ -3,6 +3,7 @@
  * títulos y retrospectivas), permisos, memoria global con su núcleo, skills globales, las últimas
  * retrospectivas y salir de Pilas. Cada proyecto puede cambiar modelo y permisos en su encabezado.
  */
+import { BlockCatalog } from "./BlockCatalog";
 import { useEffect, useState } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
@@ -320,6 +321,10 @@ export function SettingsView() {
           </Section>
 
           <SpendSection />
+
+          <Section title="Bloques de la conversación">
+            <BlockCatalog />
+          </Section>
 
           <Section title="Permisos">
             <label className="setting-row">

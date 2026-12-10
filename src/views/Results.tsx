@@ -30,6 +30,7 @@ import { ModelSelect } from "../work/models";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { Markdown } from "../components/Markdown";
+import { AssistantText } from "../components/chat";
 import { toast, toastError } from "../components/ui";
 
 export const shortPath = (p: string) => p.replace(/^C:\\Users\\[^\\]+/i, "~");
@@ -330,7 +331,7 @@ export function Results({ run, runs, files, items, onShowChat }: { run: Run; run
             </button>
           </div>
           <div className={`results-summary${fullSummary ? " full" : ""}`}>
-            <Markdown text={summary} />
+            <AssistantText text={summary} streaming={false} />
           </div>
           {summary.length > 700 && (
             <button className="link" onClick={() => setFullSummary((v) => !v)}>

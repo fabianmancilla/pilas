@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { commandsOf, describeCommand, describeTool, leaf, testCounts } from "../../src/ui/work/describe.ts";
 import { editDiff, groupItems } from "../../src/ui/work/group.ts";
+import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
+import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
 let n = 0;
 function caso(nombre: string, fn: () => void) {
@@ -118,6 +120,55 @@ caso("diff de un edit", () => {
   ]);
   assert.equal(d.add, 1);
   assert.equal(d.del, 1);
+});
+
+caso("bloques: cada ejemplo valida y cada mal escrito no", () => {
+  for (const type of BLOCK_TYPES) {
+    const ok = splitBlocks(CATALOG[type].example);
+    assert.equal(ok.length, 1, type);
+    assert.ok(ok[0].kind === "block" && ok[0].closed, type);
+    assert.ok(ok[0].kind === "block" && parseBlock(ok[0]), `${type} debería validar`);
+    const bad = splitBlocks(CATALOG[type].bad);
+    assert.ok(bad[0].kind === "block" && !parseBlock(bad[0]), `${type} mal escrito no debería validar`);
+  }
+});
+
+caso("bloques: texto alrededor, llegando, código y desconocidos", () => {
+  const segs = splitBlocks("Listo.\n\n:::resultado Quedó\n- uno\n:::\nY algo más.");
+  assert.deepEqual(segs.map((s) => s.kind), ["md", "block", "md"]);
+  const arriving = splitBlocks("Va:\n:::opciones ¿Cuál?\n- A | x");
+  assert.ok(arriving[1].kind === "block" && !arriving[1].closed);
+  // Dentro de un bloque de código, «:::» es texto; un tipo desconocido también.
+  assert.deepEqual(splitBlocks("```\n:::resultado X\n:::\n```").map((s) => s.kind), ["md"]);
+  assert.deepEqual(splitBlocks(":::grafica X\n:::").map((s) => s.kind), ["md"]);
+  const o = parseBlock(splitBlocks(":::opciones ¿Sigo?\n- **Sí** | sigue (recomendada)\n- No | para\n:::")[0] as never);
+  assert.ok(o && o.type === "opciones");
+  assert.deepEqual(o.props.opts[0], { label: "Sí", hint: "sigue", rec: true });
+});
+
+caso("la pregunta al final de una respuesta", () => {
+  assert.equal(trailingQuestion("Hice X.\n" + CATALOG.opciones.example)?.opts.length, 3);
+  assert.equal(trailingQuestion(CATALOG.opciones.example + "\nY luego otra cosa."), null);
+  assert.equal(trailingQuestion(CATALOG.resultado.example), null);
+});
+
+caso("texto del catálogo para el modelo y cuándo va", () => {
+  const p = promptText();
+  for (const type of BLOCK_TYPES) assert.ok(p.includes(`- ${type}: `), type);
+  assert.ok(p.length < 700, `el texto creció: ${p.length} caracteres (medir con smoke)`);
+  assert.equal(blocksEnabled({}), false);
+  assert.equal(blocksEnabled({ PILAS_RUN_ID: "r-1" }), true);
+  assert.equal(blocksEnabled({ PILAS_RUN_ID: "r-1", PILAS_UNATTENDED: "1" }), false);
+  assert.equal(blocksEnabled({ PILAS_RUN_ID: "r-1", PILAS_BLOCKS: "0" }), false);
+});
+
+caso("lo que escribiste después contesta la respuesta anterior", () => {
+  const A = (id: string, text: string) => ({ kind: "assistant" as const, id, text, thinking: "", streaming: false });
+  const parts = groupItems([A("a1", "¿Cuál?"), { kind: "user", id: "u1", text: "La A" }, A("a2", "Hecho. ¿Algo más?")]);
+  const says = parts.filter((p) => p.kind === "say");
+  assert.equal(says[0].kind === "say" && says[0].reply, "La A");
+  assert.equal(says[1].kind === "say" && says[1].last, true);
+  assert.equal(says[0].kind === "say" && says[0].last, undefined);
 });
 
 console.log(`ok: ${n} casos`);

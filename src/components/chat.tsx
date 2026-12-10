@@ -7,6 +7,8 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { Button, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
 import { EditCard, fmtDur, OutputViewer, PermissionCard, StepGroup, SysLine } from "../ui/work/Work";
+import { Block } from "../ui/blocks/Blocks";
+import { splitBlocks } from "../ui/blocks/spec";
 import { Markdown } from "./Markdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { navigate } from "../nav";
@@ -173,14 +175,35 @@ export function useElapsed(running: boolean) {
   }, [running]);
 }
 
-/** Texto del asistente en Markdown; durante el streaming se re-renderiza con prioridad baja. */
-export function AssistantText({ text, streaming }: { text: string; streaming: boolean }) {
+/**
+ * Texto del asistente: Markdown y los bloques del catálogo (F5.3b, `ui/blocks`), que se pintan con el
+ * sistema de diseño. Durante el streaming se re-renderiza con prioridad baja.
+ */
+export function AssistantText({ text, streaming, reply, onChoose }: { text: string; streaming: boolean; reply?: string; onChoose?: (label: string) => void }) {
   const deferred = useDeferredValue(text);
+  const shown = streaming ? deferred : text;
+  const segs = useMemo(() => splitBlocks(shown), [shown]);
+  if (segs.length === 1 && segs[0].kind === "md") {
+    return (
+      <div className="say">
+        <Markdown text={shown} />
+        {streaming && <span className="cv-caret" />}
+      </div>
+    );
+  }
   return (
-    <div className="say">
-      <Markdown text={streaming ? deferred : text} />
-      {streaming && <span className="cv-caret" />}
-    </div>
+    <>
+      {segs.map((s, i) =>
+        s.kind === "md" ? (
+          <div key={i} className="say">
+            <Markdown text={s.text} />
+            {streaming && i === segs.length - 1 && <span className="cv-caret" />}
+          </div>
+        ) : (
+          <Block key={i} seg={s} chosen={s.type === "opciones" ? reply : undefined} onChoose={s.type === "opciones" && !streaming ? onChoose : undefined} />
+        ),
+      )}
+    </>
   );
 }
 
@@ -188,7 +211,17 @@ export function AssistantText({ text, streaming }: { text: string; streaming: bo
  * Una parte de la conversación (F5.3a, docs/UX-CONVERSACION.md §8). `memo`: mientras el asistente
  * escribe solo cambia su parte (store.ts conserva los demás objetos).
  */
-const ChatPart = memo(function ChatPart({ part, onView, onOpenResults }: { part: Part; onView: (title: string, text: string) => void; onOpenResults?: () => void }) {
+const ChatPart = memo(function ChatPart({
+  part,
+  onView,
+  onOpenResults,
+  onChoose,
+}: {
+  part: Part;
+  onView: (title: string, text: string) => void;
+  onOpenResults?: () => void;
+  onChoose?: (label: string) => void;
+}) {
   switch (part.kind) {
     case "user":
       return (
@@ -197,7 +230,7 @@ const ChatPart = memo(function ChatPart({ part, onView, onOpenResults }: { part:
         </div>
       );
     case "say":
-      return <AssistantText text={part.item.text} streaming={part.item.streaming} />;
+      return <AssistantText text={part.item.text} streaming={part.item.streaming} reply={part.reply} onChoose={part.last ? onChoose : undefined} />;
     case "steps":
       return <StepGroup steps={part.steps} onView={onView} />;
     case "edit":
@@ -214,14 +247,18 @@ const ChatPart = memo(function ChatPart({ part, onView, onOpenResults }: { part:
  * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
  * la parte que creció (medido con bench/chat/largo.js).
  */
-function samePart(a: { part: Part; onView: unknown; onOpenResults?: unknown }, b: { part: Part; onView: unknown; onOpenResults?: unknown }): boolean {
-  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults) return false;
+type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown };
+function samePart(a: PartProps, b: PartProps): boolean {
+  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose) return false;
   const x = a.part;
   const y = b.part;
   if (x === y) return true;
   if (x.kind !== y.kind || x.id !== y.id) return false;
   switch (x.kind) {
-    case "say":
+    case "say": {
+      const z = y as typeof x;
+      return x.item === z.item && x.reply === z.reply && x.last === z.last;
+    }
     case "edit":
       return x.item === (y as typeof x).item;
     case "steps": {
@@ -266,12 +303,15 @@ export function ChatWindow({
   tail,
   onOpenResults,
   onNeedVisible,
+  onChoose,
 }: {
   items: Item[];
   resetKey: string;
   children?: ReactNode;
   tail?: ReactNode;
   onOpenResults?: () => void;
+  /** Elegir una opción de la última respuesta (bloque «opciones»): se manda como tu respuesta. */
+  onChoose?: (label: string) => void;
   /** Si lo que te necesita (`[data-need]`) quedó fuera de la vista: para el aviso «↓ Te pide…». */
   onNeedVisible?: (visible: boolean) => void;
 }) {
@@ -343,7 +383,7 @@ export function ChatWindow({
           )}
           {parts.map((p) => (
             <ErrorBoundary key={p.id} name="mensaje">
-              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} />
+              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} />
             </ErrorBoundary>
           ))}
           {tail}
