@@ -35,6 +35,9 @@ Recomendación: «Equipo». Los modelos predeterminado y barato pasan de Ajustes
 ## Fases
 
 1. ✅ (10 dic) Modelos: lista, interruptores, predeterminado/barato, uso en 30 días y «Conectar» (abre una consola con `auth login`; la llave la pega el usuario).
-2. Agentes: lista, editor, borrador con GLM-5.4 y banco de pruebas.
+2. ✅ (10 dic) Agentes: lista, editor, borrador con el modelo predeterminado (GLM-5.4) y banco de pruebas. Cómo quedó:
+   - Archivos: `.md` de pi-subagents (`name` = tipo, `display_name`, `description`, `model`, `thinking`, `tools`, `max_turns`, `allowed_subagents`) más `pilas_permisos: mirar|editar|todo`. «Solo mirar» lo hace cumplir el guardián en los subagentes de ese tipo (niega sin preguntar lo que no sea mirar; `engine/lib/agent-file.ts`). Personalizar uno de serie = un archivo con su mismo nombre.
+   - Probar (`engine/scripts/agent-test.mjs`): Pi en RPC con las instrucciones del agente como TODO el prompt (`--system-prompt`, `-nc`), sus herramientas y su pensamiento, en un worktree aparte con tus cambios sin guardar aplicados (git) o una copia sin lo pesado (máx. 300 MB / 20 000 archivos) o una carpeta vacía. Lo que pide permiso se niega y se reporta («Intentó lo que no podía»). Remotos en paralelo; locales de uno en uno y no si una tarea ya usa uno. Resultados en `~/.pilas/pruebas-agentes/<nombre>/<fecha>/m<i>/` (sesión + `resultado.json`): respuesta, pasos, tokens, tiempo y archivos que cambió en la copia. Sin costo en pantalla (decisión del usuario).
+   - Pendiente: elegir un agente como «quién lo hace» de una tarea (hoy solo lo llama el modelo principal).
 3. Locales sin LM Studio: detección, llama.cpp propio, dar de alta con medición.
 4. Claude Code como quien hace la tarea.

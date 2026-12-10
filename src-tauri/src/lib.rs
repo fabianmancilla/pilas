@@ -1,4 +1,5 @@
 mod admission;
+mod agents;
 mod broker;
 mod changes;
 mod db;
@@ -107,6 +108,7 @@ pub fn run() {
             let pool = pool::Pool::new(db.clone(), cfg, sink);
             app.manage(pool.clone());
             app.manage(pi_update::PiUpdate::default());
+            app.manage(Arc::new(agents::AgentTests::default()));
             pi_update::start(db.clone(), pool.clone());
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
             app.manage(scheduler::Scheduler::start(db.clone(), pool));
@@ -196,6 +198,14 @@ pub fn run() {
             pi::models_set_enabled,
             pi::provider_login,
             work::models_usage,
+            agents::agents_list,
+            agents::agent_save,
+            agents::agent_delete,
+            agents::agent_restore,
+            agents::agent_draft,
+            agents::agent_test,
+            agents::agent_test_status,
+            agents::agent_tests,
             pi_update::pi_check,
             pi_update::pi_try,
             pi_update::pi_use,

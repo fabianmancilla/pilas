@@ -1,7 +1,7 @@
 /**
  * Equipo (docs/UX-EQUIPO.md, maqueta `pilas-diseno\Equipo v1.html`): quién hace el trabajo.
  * Pestaña Modelos: cuáles aparecen en los selectores (`enabledModels`), el predeterminado y el barato,
- * cuánto se usó cada uno y «Conectar» otros proveedores. Los agentes llegan en la siguiente fase.
+ * cuánto se usó cada uno y «Conectar» otros proveedores. Pestaña Agentes: views/TeamAgents.tsx.
  */
 import { useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
@@ -18,8 +18,11 @@ import {
   type ModelInfo,
   type ModelUsage,
 } from "../work/api";
+import { navigate } from "../nav";
 import { reloadModels, useModels } from "../work/models";
+import { AgentsTab } from "./TeamAgents";
 import "./Team.css";
+import "./TeamAgents.css";
 
 const DEFAULT_CHEAP = "zai/glm-5-turbo";
 const DAY = 86_400_000;
@@ -46,22 +49,33 @@ const MORE: { id: string; name: string; sub?: string }[] = [
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
-export function TeamView() {
+export function TeamView({ tab = "agents", agent }: { tab?: "agents" | "models"; agent?: string }) {
+  const tabs: [typeof tab, string][] = [
+    ["agents", "Agentes"],
+    ["models", "Modelos"],
+  ];
   return (
     <div className="team">
       <section className="panel team-panel" aria-labelledby="team-title">
-        <div className="team-head">
-          <div className="team-title">
-            <h1 id="team-title">Equipo</h1>
-          </div>
-          <div className="team-sub">Quién hace el trabajo: los modelos que pueden usar tus tareas.</div>
-        </div>
-        <div className="team-tabs" role="tablist">
-          <button type="button" className="team-tab" role="tab" aria-selected="true">
-            Modelos
-          </button>
-        </div>
-        <ModelsTab />
+        {/* Con un agente abierto, su encabezado (con «Agentes ›» para volver) ocupa este lugar. */}
+        {!(tab === "agents" && agent) && (
+          <>
+            <div className="team-head">
+              <div className="team-title">
+                <h1 id="team-title">Equipo</h1>
+              </div>
+              <div className="team-sub">Quién hace el trabajo: los agentes que el modelo principal puede llamar y los modelos que usan tus tareas.</div>
+            </div>
+            <div className="team-tabs" role="tablist">
+              {tabs.map(([k, label]) => (
+                <button key={k} type="button" className="team-tab" role="tab" aria-selected={tab === k} onClick={() => navigate({ kind: "team", tab: k })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {tab === "agents" ? <AgentsTab open={agent} /> : <ModelsTab />}
       </section>
     </div>
   );
