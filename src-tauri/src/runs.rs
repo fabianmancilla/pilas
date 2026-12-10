@@ -288,6 +288,44 @@ pub fn clip(s: &str, max: usize) -> String {
     out
 }
 
+/// Tipos de bloque que la ventana pinta (F5.3b; la lista vive en `src/ui/blocks/spec.ts`).
+const BLOCK_TYPES: [&str; 6] = ["resultado", "opciones", "comparar", "aviso", "pasos", "datos"];
+
+/// `:::tipo título` → (tipo, título) si es un bloque conocido.
+fn block_open(line: &str) -> Option<(&'static str, &str)> {
+    let rest = line.trim().strip_prefix(":::")?.trim_start();
+    let lower = rest.to_lowercase();
+    let ty = BLOCK_TYPES.iter().find(|t| lower.starts_with(*t) && !lower[t.len()..].starts_with(|c: char| c.is_alphanumeric()))?;
+    Some((ty, rest[ty.len()..].trim()))
+}
+
+/// La pregunta de un bloque «:::opciones» al final de la respuesta (cerrado, con 2–4 opciones): la
+/// tarea te espera con esa pregunta. Igual que `trailingQuestion` de la ventana.
+pub fn trailing_question(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    if lines.last()?.trim() != ":::" {
+        return None;
+    }
+    let body = &lines[..lines.len() - 1];
+    let open = body.iter().rposition(|l| l.trim().starts_with(":::"))?;
+    let (ty, title) = block_open(body[open])?;
+    let opts = body[open + 1..].iter().filter(|l| l.trim_start().starts_with("- ")).count();
+    (ty == "opciones" && !title.is_empty() && (2..=4).contains(&opts)).then(|| title.to_string())
+}
+
+/// El texto sin las marcas de los bloques (para avisos de Inicio y de Windows, que son texto): el
+/// encabezado `:::tipo título` queda como su título y el cierre `:::` se quita.
+pub fn without_block_marks(text: &str) -> String {
+    text.lines()
+        .filter_map(|l| match block_open(l) {
+            Some((_, title)) => (!title.is_empty()).then(|| title.to_string()),
+            None if l.trim() == ":::" => None,
+            None => Some(l.to_string()),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,5 +557,18 @@ mod tests {
         assert_eq!(describe_tool("Agent", &json!({"description": "Explora el repo"})), "subagente: Explora el repo");
         assert_eq!(describe_tool("claude_code", &json!({"task": "x".repeat(80)})).chars().count(), "Claude Code: ".len() + 48);
         assert_eq!(clip("ñandú", 3), "ña…");
+    }
+    #[test]
+    fn pregunta_con_opciones_al_final() {
+        let q = "Comparé las tres.\n:::opciones ¿Cuál compro?\n- ThinkPad | 32 GB (recomendada)\n- MacBook | 16 GB\n:::\n";
+        assert_eq!(trailing_question(q).as_deref(), Some("¿Cuál compro?"));
+        assert_eq!(trailing_question(":::opciones ¿Sigo?\n- Sí\n:::"), None, "una sola opción no es pregunta");
+        assert_eq!(trailing_question(":::resultado Listo\n- a\n:::"), None);
+        assert_eq!(trailing_question(":::opciones ¿X?\n- a\n- b\n:::\nY algo más."), None, "no está al final");
+        assert_eq!(trailing_question(":::opcionesx ¿X?\n- a\n- b\n:::"), None);
+        assert_eq!(
+            without_block_marks("Listo.\n:::resultado Quedó al día\n- 3 commits\n:::\n:::aviso riesgo\nOjo.\n:::"),
+            "Listo.\nQuedó al día\n- 3 commits\nriesgo\nOjo."
+        );
     }
 }

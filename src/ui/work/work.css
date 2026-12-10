@@ -145,3 +145,4 @@
 .compose textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compose-foot > * { flex: none; }
 .compose-foot .kb { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.conv-col, .conv-dock-in { grid-template-columns: minmax(0, 1fr); }

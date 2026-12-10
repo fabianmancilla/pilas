@@ -45,6 +45,7 @@ import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunC
 import { Button, Icon, reducedMotion, replay, type MenuOption } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
+import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
@@ -221,6 +222,16 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       .filter((d): d is Dialog => !!d && !own.some((o) => o.id === d.id));
     return extra.length ? [...own, ...extra] : own;
   }, [view?.dialogs, inbox, last]);
+  // La respuesta terminó con una pregunta con opciones (bloque «opciones», F5.3b) y aún no la contestas.
+  const question = useMemo(() => {
+    const items = view?.items ?? [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "user") return null;
+      if (it.kind === "assistant" && it.text.trim()) return it.streaming ? null : trailingQuestion(it.text);
+    }
+    return null;
+  }, [view?.items]);
 
   // Resultados empieza arriba (el encabezado del intento) al cambiar de pestaña o de intento.
   useEffect(() => {
@@ -252,6 +263,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // Estable: la conversación no vuelve a pintar todas sus partes en cada fragmento del streaming.
   const openResults = useCallback(() => setTab("results"), []);
+  // Elegir una opción de un bloque «opciones» la manda como tu respuesta (estable para la conversación).
+  const sendRef = useRef<(mode: PromptMode, text?: string) => void>(() => undefined);
+  const choose = useCallback((label: string) => sendRef.current("prompt", label), []);
   /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
   const turnRef = useRef<{ run: string; at: number } | null>(null);
   // La caja crece con el texto (40 → 160 px) y vuelve a una línea al enviar.
@@ -308,8 +322,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
 
   const execute = () => act(async () => started(await taskRun({ taskId: id, message: draft.trim() || undefined, ...options() })));
 
-  function send(mode: PromptMode) {
-    const text = draft.trim();
+  /** `text`: lo que se manda en lugar de la caja (una opción elegida de un bloque «opciones»). */
+  function send(mode: PromptMode, given?: string) {
+    const text = (given ?? draft).trim();
     if (!text) return;
     return act(async () => {
       if (!last) {
@@ -319,10 +334,12 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
         await started(await taskRun({ taskId: id, message: text, continueLast: true, model: draftModel || undefined, permissionMode: draftPerm ?? undefined }), prevSession);
       } else {
         await runPrompt(last.id, text, working && mode === "prompt" ? "steer" : mode);
-        setDraft("");
+        if (given === undefined) setDraft("");
       }
     });
   }
+
+  sendRef.current = (mode, text) => void send(mode, text);
 
   const stop = () =>
     act(async () => {
@@ -429,6 +446,25 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     sl = { tone: "queued", what: queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : "Esperando turno del modelo." };
   } else if (last.state === "starting") {
     sl = { tone: "queued", label: "Arrancando", what: "Pilas prepara la conversación…" };
+  } else if (question && (last.state === "review" || (last.state === "needs_you" && !dialogs.length))) {
+    sl = {
+      tone: "need",
+      what: (
+        <>
+          Pregunta: <b>{question.q}</b>
+        </>
+      ),
+      actions: (
+        <>
+          {!needVisible && (
+            <button type="button" className="linkbtn" onClick={showNeed}>
+              Ver
+            </button>
+          )}
+          <MoreMenu options={[{ key: "done", label: "Marcar hecha", hint: "ya no hace falta contestar", onSelect: () => void accept() }, ...moreActions]} disabled={busy} />
+        </>
+      ),
+    };
   } else if (last.state === "needs_you") {
     sl = {
       tone: "need",
@@ -537,7 +573,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
           ? "En cola: empieza sola en cuanto haya lugar."
           : starting
             ? "Arrancando…"
-            : last.state === "review"
+            : question
+              ? "Elige arriba o escribe otra respuesta…"
+              : last.state === "review"
               ? "¿Algo que cambiar?"
               : last.state === "failed"
                 ? "O dile qué hacer distinto…"
@@ -680,6 +718,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               resetKey={shown?.id ?? task.id}
               onOpenResults={openResults}
               onNeedVisible={setNeedVisible}
+              onChoose={choose}
               tail={
                 isLast && dialogs.length > 0 && dialogs.map((d) => <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />)
               }
@@ -746,7 +785,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                         </>
                       ) : (
                         <Button variant="primary" icon="send" onClick={() => submit("prompt")} disabled={composerDisabled}>
-                          {last.state === "review" ? "Pedir cambios" : "Enviar"}
+                          {question ? "Responder" : last.state === "review" ? "Pedir cambios" : "Enviar"}
                         </Button>
                       )}
                     </div>

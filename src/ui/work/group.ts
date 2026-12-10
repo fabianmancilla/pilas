@@ -11,7 +11,8 @@ export type Step = { kind: "tool"; id: string; item: ToolItem } | { kind: "thoug
 
 export type Part =
   | { kind: "user"; id: string; text: string }
-  | { kind: "say"; id: string; item: AssistantItem }
+  /** `reply`: lo que escribiste después (contesta sus opciones); `last`: la última respuesta, sin contestar. */
+  | { kind: "say"; id: string; item: AssistantItem; reply?: string; last?: boolean }
   | { kind: "steps"; id: string; steps: Step[] }
   | { kind: "edit"; id: string; item: ToolItem }
   | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" }
@@ -61,6 +62,19 @@ export function groupItems(items: Item[]): Part[] {
     }
   }
   flush();
+  // Lo que escribiste después de una respuesta la contesta: sus opciones dicen «Elegiste …».
+  let next: string | undefined;
+  let seenSay = false;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const p = out[i];
+    if (p.kind === "user") next = p.text;
+    else if (p.kind === "say") {
+      if (next !== undefined) out[i] = { ...p, reply: next };
+      else if (!seenSay) out[i] = { ...p, last: true };
+      next = undefined;
+      seenSay = true; // solo la última respuesta queda para contestar
+    }
+  }
   return out;
 }
 

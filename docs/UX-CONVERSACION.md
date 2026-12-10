@@ -179,7 +179,7 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 | Fase | Qué | Qué ganas |
 |---|---|---|
 | F5.3a ✅ (9 dic) | Tarjetas del trabajo, pasos plegados, línea de estado, caja nueva, visor de la salida y «Contexto» | Saber cuándo intervenir sin leer logs (0 tokens) |
-| F5.3b | Catálogo de bloques (resultado, opciones, comparar, aviso, pasos, datos), el texto que lee el modelo, la pregunta como «Te necesita» y la página «Catálogo» | Preguntas con botones y resultados claros, con o sin código |
+| F5.3b ✅ (9 dic) | Catálogo de bloques (resultado, opciones, comparar, aviso, pasos, datos), el texto que lee el modelo, la pregunta como «Te necesita» y la página «Catálogo» | Preguntas con botones y resultados claros, con o sin código |
 | F5.3c (por ahora no: decisión del 9 dic) | Vista libre: HTML del modelo aislado, con los tokens de Pilas, en Resultados | Gráficas y prototipos sin salirse del diseño |
 
 ## 12. Decisiones abiertas
@@ -214,3 +214,4 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 
 - **9 dic, decisión del usuario:** «obviamente no vamos a usar ui generativo abierto de momento». Se construyen F5.3a y F5.3b; la vista libre (F5.3c) queda fuera.
 - **F5.3a hecha (9 dic):** `src/ui/work/` (registro de herramientas, partes, pasos, tarjetas, línea de estado, visor), «Contexto» en el panel de la orilla (`views/TaskContext.tsx`, por portal en el lugar de «Ahora»). Los permisos pedidos antes de abrir la tarea salen de Inicio (inbox) y van igual al final de la conversación. Con 2600 mensajes, cada fragmento del streaming cuesta p50 5.6 ms (`bench/chat/largo.js`).
+- **F5.3b hecha (9 dic):** catálogo `src/ui/blocks/spec.ts` (doc para el modelo, ejemplo, mal escrito, `parse`, `splitBlocks`, `trailingQuestion`, `promptText`) y `Blocks.tsx` (cómo se ve cada uno). El motor lo lee del mismo archivo (`engine/extensions/blocks.ts`, solo en conversaciones de Pilas y no en rutinas sin supervisión). Prompt base medido con `PILAS_DESKTOP=0 SMOKE_ARGS=--no-skills npm run smoke -- zai/glm-5-turbo "di ok"`: 5725 → 5939 (+214; el texto para el modelo quedó en inglés y corto: en español con «» costaba +286). Elegir una opción la manda como tu respuesta y el bloque queda «Elegiste …»; una respuesta que termina en `:::opciones` pone la línea en «Te necesita · Pregunta» y, en Rust (`runs.rs › trailing_question`), el aviso de Inicio es de pregunta con su texto; los avisos van sin las marcas de los bloques (`without_block_marks`). Ajustes › «Bloques de la conversación» muestra cada bloque bien y mal escrito, y lo que lee el modelo. Probado con glm-5-turbo: usó comparar, aviso, opciones, pasos y resultado sin que se lo pidieran por nombre.

@@ -1562,8 +1562,12 @@ impl Pool {
         }
         if state == RunState::Review {
             let summary = text.unwrap_or_default();
-            let kind = if summary.trim_end().ends_with('?') { "question" } else { "review" };
-            self.add_inbox(kind, &run_id, &clip(&summary, 280));
+            // Terminó con un bloque «:::opciones» (F5.3b): te espera con esa pregunta. Los avisos son
+            // texto, así que van sin las marcas de los bloques.
+            let question = crate::runs::trailing_question(&summary);
+            let kind = if question.is_some() || summary.trim_end().ends_with('?') { "question" } else { "review" };
+            let body = question.unwrap_or_else(|| crate::runs::without_block_marks(&summary));
+            self.add_inbox(kind, &run_id, &clip(&body, 280));
         }
     }
 

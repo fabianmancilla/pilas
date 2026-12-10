@@ -20,6 +20,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | `tooltip.ts` | `installTooltips` |
 | `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
 | `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse` |
+| `blocks/` | Bloques que escribe el modelo (F5.3b): `spec.ts` (catálogo), `Blocks.tsx` (`Block`) y `blocks.css` |
 | `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`) y `work.css` |
 
 ## Tokens
@@ -133,6 +134,8 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 | `PermissionCard` | Un permiso, donde ocurrió | «No permitir» y `SplitButton` «Permitir ▾» (en esta tarea). Al contestarlo queda una `SysLine` antes del paso |
 | `StatusLine` | Una sola línea sobre la caja: Trabajando · Te necesita · Para revisar · Falló · En cola · Hecha · Lista | El encabezado no repite el estado. Lleva la acción que toca (Parar, Ver, Revisar cambios, Marcar hecha, Reintentar) y `MoreMenu` para lo demás |
 | `describeTool` | El registro de herramientas (y, en `bash`, de programas: git, pruebas, compilar, buscar…) | Lo desconocido cae en «Corrió `comando`». Para una herramienta nueva: una entrada en `describe.ts` y su caso en `scripts/ui/conversacion-test.ts` |
+
+**Bloques que escribe el modelo** (`src/ui/blocks/`, F5.3b): `spec.ts` es el catálogo y la única fuente (lo que lee el modelo, ejemplo, mal escrito y `parse`); `Blocks.tsx` decide cómo se ve cada uno (`resultado`, `opciones`, `comparar`, `aviso`, `pasos`, `datos`) y `blocks.css` lo viste. El modelo nunca elige colores, tamaños ni íconos. Para agregar un bloque: su entrada en `spec.ts`, su pieza en `Blocks.tsx`, su caso en `scripts/ui/conversacion-test.ts`, medir el prompt con smoke y revisarlo en Ajustes › «Bloques de la conversación».
 
 `StateBadge` tiene dos tonos más para la línea de estado: `run` (Trabajando, con el punto que late) y `queued` (En cola).
 

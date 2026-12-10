@@ -52,3 +52,20 @@
 .blk-raw { font-size: 14px; line-height: 1.55; white-space: pre-wrap; color: var(--text); }
 .writing { height: 10px; width: 46%; border-radius: 5px; background: linear-gradient(90deg, var(--sunken), #f8fafc, var(--sunken)); background-size: 200% 100%; animation: shimmer 1.1s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+
+/* Añadidos al construirlo en la app (F5.3b) */
+.note-blk p { margin: 0; }
+.note-blk p + p { margin-top: 4px; }
+.note-blk ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
+.blk.is-arriving .blk-head { color: var(--muted); }
+.blk-check { flex-wrap: wrap; }
+
+/* Ajustes › Bloques de la conversación (views/BlockCatalog.tsx) */
+.block-catalog { display: grid; gap: 8px; }
+.block-catalog .cat-item { display: grid; gap: 8px; }
+.block-catalog .cat-item > .linkbtn { justify-self: start; }
+.block-catalog .cat-body { display: grid; gap: 8px; padding: 4px 0 10px; }
+.block-catalog .cat-rendered { display: grid; gap: 8px; }
+.block-catalog pre.out { margin: 0; }
+.blk-cmp .cmp th .rec-tag { display: block; }
+.block-catalog > .linkbtn { justify-self: start; }

@@ -187,7 +187,7 @@ Reglas fijas:
 |---|---|---|
 | F5.1 | Base del sistema de diseño (tokens, botones, etiquetas, paneles, tarjeta, íconos) y la barra lateral nueva | La estructura se ve en toda la app desde el primer día |
 | F5.2 | Inicio: paneles con desplazamiento propio, tarjetas con anatomía, acciones con nombre de resultado, × con «Deshacer», orden estable, panel «Ahora» | Atender avisos sin sorpresas |
-| F5.3 | Conversación con UI generativa: una tarjeta por tipo de trabajo (comando, archivos, subagente, plan, permiso, Claude Code) y una línea de estado que diga si va bien, si espera algo de ti o si falló. Propuesta e investigación en `docs/UX-CONVERSACION.md` (9 dic) | Saber cuándo intervenir sin leer bloques de texto |
+| F5.3 ✅ (9 dic) | Conversación con UI generativa: una tarjeta por tipo de trabajo (comando, archivos, subagente, plan, permiso, Claude Code) y una línea de estado que diga si va bien, si espera algo de ti o si falló. Propuesta e investigación en `docs/UX-CONVERSACION.md` (9 dic) | Saber cuándo intervenir sin leer bloques de texto |
 | F5.4 | Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema | Todo con la misma intención |
 
 ## 10. Decisiones

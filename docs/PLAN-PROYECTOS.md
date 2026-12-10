@@ -425,7 +425,7 @@ Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, fluj
 | Editar `src/ui/` en caliente ya no deja la ventana sin trabajo | `c42b9dc` |
 | Proyectos: abrir una carpeta que ya tienes o empezar uno nuevo (vista «Nuevo proyecto», Proyecto › «Trabaja en» con «Cambiar carpeta…», soltar carpetas del Explorador; UX §11) | `d8d27a3` (Rust) · `5ec20b5` (interfaz) |
 
-Sigue F5.3 (conversación con UI generativa; propuesta, investigación y fases F5.3a–c en `docs/UX-CONVERSACION.md`, maqueta `pilas-diseno\Conversación v1.html`) y F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
+F5.3 ✅ (9 dic): conversación con UI generativa declarativa (F5.3a pasos, tarjetas y línea de estado; F5.3b catálogo de bloques; la vista libre F5.3c queda fuera por decisión del usuario), en `docs/UX-CONVERSACION.md`. Sigue F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
 
 ## 7. Dependencias nuevas (versión fijada al agregarlas)
 
