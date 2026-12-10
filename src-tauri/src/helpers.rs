@@ -33,6 +33,7 @@ pub async fn run_env(engine: &Path, agent_dir: &Path, name: &str, input: &Value,
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar Node: {e}. ¿Está `node` en el PATH?"))?;
+    crate::jobs::tie_tokio(&child);
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input.to_string().as_bytes()).await.map_err(|e| format!("ayudante {name}: {e}"))?;
         // Al soltar stdin el ayudante recibe fin de entrada.

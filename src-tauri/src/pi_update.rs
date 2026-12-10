@@ -203,7 +203,9 @@ fn node() -> tokio::process::Command {
 /// Preguntar a npm por la última versión (y las notas de lo que cambia desde la que se usa).
 async fn check(db: &Db) -> Result<Value, String> {
     let current = current_version(&crate::pi::engine_dir()).unwrap_or_default();
-    let out = tokio::time::timeout(Duration::from_secs(60), node().arg(script()).arg("check").arg(&current).output())
+    let child = node().arg(script()).arg("check").arg(&current).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("no pude lanzar Node: {e}"))?;
+    crate::jobs::tie_tokio(&child);
+    let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
         .await
         .map_err(|_| "npm no respondió".to_string())?
         .map_err(|e| format!("no pude lanzar Node: {e}"))?;
@@ -304,6 +306,7 @@ pub fn pi_try(db: DbState<'_>, st: State<'_, PiUpdate>, app: tauri::AppHandle, v
             .spawn();
         match child {
             Ok(mut child) => {
+                crate::jobs::tie_tokio(&child);
                 if let Some(out) = child.stdout.take() {
                     let mut lines = BufReader::new(out).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
