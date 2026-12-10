@@ -26,10 +26,7 @@ use serde_json::{json, Value};
 use tauri::State;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::{
-    db::{now_ms, Db},
-    model::RunState,
-};
+use crate::db::{now_ms, Db};
 
 /// Los de serie (pi-subagents) que se pueden personalizar con un archivo del mismo nombre.
 pub const BUILTINS: [&str; 3] = ["general-purpose", "Explore", "Plan"];
@@ -57,8 +54,10 @@ pub struct AgentDef {
     pub project_id: Option<String>,
     /// `general-purpose` | `Explore` | `Plan` si personaliza uno de serie.
     pub builtin: Option<String>,
-    /// `append` (como General) o `replace` (por defecto).
+    /// `prompt_mode: append` (como General) o `replace` (por defecto).
     pub prompt_mode: Option<String>,
+    /// `enabled: false` en el archivo: pi-subagents no lo ofrece; Pilas tampoco como «quién lo hace».
+    pub disabled: bool,
     /// Archivo (al leerlo).
     pub path: Option<String>,
 }
@@ -106,7 +105,44 @@ fn q(s: &str) -> String {
 }
 
 /// El `.md` de pi-subagents.
+#[cfg(test)]
 pub fn to_markdown(d: &AgentDef) -> String {
+    to_markdown_keeping(d, &[])
+}
+
+/// Claves del frontmatter que Pilas entiende y reescribe; las demás se conservan tal cual.
+const KNOWN_KEYS: [&str; 10] = ["name", "display_name", "description", "model", "thinking", "tools", "max_turns", "prompt_mode", "pilas_permisos", "allowed_subagents"];
+
+/// Las líneas del frontmatter que Pilas no entiende (`enabled`, `skills`, `isolated`, un
+/// `allowed_subagents` con lista…): al guardar desde Pilas un agente escrito a mano, no se pierden.
+pub fn unknown_lines(text: &str) -> Vec<String> {
+    let t = text.trim_start_matches('\u{feff}');
+    let Some((fm, _)) = t.strip_prefix("---").and_then(|r| r.split_once("\n---")) else { return vec![] };
+    // None = una clave que Pilas reescribe (sus continuaciones se descartan con ella).
+    let mut out: Vec<Option<String>> = vec![];
+    for line in fm.lines() {
+        let l = line.trim_end_matches('\r');
+        if l.trim().is_empty() {
+            continue;
+        }
+        // Continuación de un valor de varias líneas (lista YAML): va con la clave anterior.
+        if l.starts_with(' ') || l.starts_with('\t') || l.starts_with('-') {
+            if let Some(Some(last)) = out.last_mut() {
+                last.push('\n');
+                last.push_str(l);
+            }
+            continue;
+        }
+        let key = l.split_once(':').map(|(k, _)| k.trim()).unwrap_or("");
+        let v = l.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+        let known = KNOWN_KEYS.contains(&key) && !(key == "allowed_subagents" && !matches!(v, "" | "all" | "none" | "true" | "false"));
+        out.push(if known { None } else { Some(l.to_string()) });
+    }
+    out.into_iter().flatten().collect()
+}
+
+/// Como `to_markdown`, más las líneas que no entiende Pilas (`unknown_lines` del archivo de antes).
+pub fn to_markdown_keeping(d: &AgentDef, extra: &[String]) -> String {
     let mut fm = vec![format!("name: {}", d.name)];
     if !d.label.is_empty() && d.label != d.name {
         fm.push(format!("display_name: {}", q(&d.label)));
@@ -122,7 +158,8 @@ pub fn to_markdown(d: &AgentDef) -> String {
     if !tools.is_empty() {
         fm.push(format!("tools: {}", tools.join(", ")));
     }
-    if d.caps == "todo" {
+    let list_allowed = extra.iter().any(|l| l.starts_with("allowed_subagents"));
+    if d.caps == "todo" && !list_allowed {
         fm.push("allowed_subagents: all".into());
     }
     if d.max_turns > 0 {
@@ -132,6 +169,7 @@ pub fn to_markdown(d: &AgentDef) -> String {
         fm.push(format!("prompt_mode: {p}"));
     }
     fm.push(format!("pilas_permisos: {}", if d.caps.is_empty() { "editar" } else { &d.caps }));
+    fm.extend(extra.iter().cloned());
     format!("---\n{}\n---\n\n{}\n", fm.join("\n"), d.instructions.trim())
 }
 
@@ -165,7 +203,9 @@ pub fn from_markdown(text: &str, file_stem: &str) -> AgentDef {
             "max_turns" => d.max_turns = v.parse().unwrap_or(0),
             "prompt_mode" => d.prompt_mode = Some(v),
             "pilas_permisos" => perm = Some(v),
-            "allowed_subagents" => allowed = !matches!(v.as_str(), "" | "none" | "false"),
+            // `all`/`true` = puede lanzar cualquier subagente; una lista (`[Explore]`) no amplía permisos.
+            "allowed_subagents" => allowed = matches!(v.as_str(), "all" | "true"),
+            "enabled" => d.disabled = v == "false",
             _ => {}
         }
     }
@@ -339,16 +379,34 @@ async fn run_one(tests: Arc<AgentTests>, id: String, i: usize, input: Value) {
     });
 }
 
-/// Hay una tarea con un modelo local trabajando: otro modelo local a la vez puede congelar Windows.
-fn local_busy(db: &Db, agent: &Path) -> Result<Option<String>, String> {
-    let def = crate::pi::default_model(agent).unwrap_or_default();
-    for r in db.runs_in_states(&[RunState::Starting, RunState::Working, RunState::Waiting, RunState::NeedsYou])? {
-        let m = r.model.clone().unwrap_or_else(|| def.clone());
-        if crate::pi::is_local_model(agent, &m) {
-            return Ok(Some(m));
+/// Una prueba de agente tiene cargado (o va a cargar) un modelo local: el pool no admite otra tarea
+/// local mientras tanto, ni otra prueba usa uno (memoria unificada: dos congelaron Windows).
+static LOCAL_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn local_test_running() -> bool {
+    LOCAL_TEST.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Toma el turno local de las pruebas; `false` si ya lo tiene otra.
+fn take_local_test() -> bool {
+    LOCAL_TEST.compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok()
+}
+
+/// Suelta el turno local al soltarse (también si la prueba no llega a arrancar).
+struct LocalGuard(Option<Arc<crate::pool::Pool>>);
+
+impl Drop for LocalGuard {
+    fn drop(&mut self) {
+        if let Some(pool) = self.0.take() {
+            release_local_test(&pool);
         }
     }
-    Ok(None)
+}
+
+/// Suelta el turno local y deja pasar a las tareas locales que esperaban.
+fn release_local_test(pool: &crate::pool::Pool) {
+    LOCAL_TEST.store(false, std::sync::atomic::Ordering::SeqCst);
+    pool.reconsider();
 }
 
 // ─────────────────────────── Comandos ───────────────────────────
@@ -411,19 +469,32 @@ pub async fn agents_list(db: DbState<'_>) -> Result<Vec<AgentItem>, String> {
     Ok(defs.into_iter().map(|d| AgentItem { last_test: last_test(&d.name), def: d }).collect())
 }
 
-/// Guardar (nuevo o cambiado). `previous`: el archivo que tenía (si cambió de nombre o de lugar, se borra).
+/// Guardar (nuevo o cambiado). `previous`: el archivo que tenía (si cambió de lugar, se borra).
+/// El tipo (`name`, lo que guardan tareas, proyectos y rutinas como `agente/<name>`) se fija al
+/// crearlo: cambiar el nombre visible no lo cambia.
 #[tauri::command]
 pub async fn agent_save(db: DbState<'_>, def: AgentDef, previous: Option<String>) -> Result<AgentDef, String> {
     let mut d = def;
     d.label = d.label.trim().to_string();
+    d.description = d.description.trim().to_string();
+    d.instructions = d.instructions.trim().to_string();
     if d.label.is_empty() {
         return Err("ponle un nombre".into());
     }
-    d.name = d.builtin.clone().filter(|b| BUILTINS.contains(&b.as_str())).unwrap_or_else(|| slug(&d.label));
+    let prev = match previous.filter(|p| !p.is_empty()) {
+        Some(p) => Some(agent_file(&db, Path::new(&p))?),
+        None => None,
+    };
+    let old_text = prev.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+    let kept = match (&old_text, &prev) {
+        (Some(t), Some(p)) => Some(from_markdown(t, &file_stem(p)).name),
+        _ => None,
+    };
+    d.name = d.builtin.clone().filter(|b| BUILTINS.contains(&b.as_str())).or(kept).unwrap_or_else(|| slug(&d.label));
     if d.name.is_empty() {
         return Err("el nombre necesita al menos una letra o número".into());
     }
-    if d.description.trim().is_empty() {
+    if d.description.is_empty() {
         return Err("falta «Cuándo usarlo»: es lo que lee el modelo principal para llamarlo".into());
     }
     if !["mirar", "editar", "todo"].contains(&d.caps.as_str()) {
@@ -434,17 +505,72 @@ pub async fn agent_save(db: DbState<'_>, def: AgentDef, previous: Option<String>
     }
     let dir = dir_for(&db, d.project_id.as_deref())?;
     let path = dir.join(format!("{}.md", d.name));
-    let prev = previous.map(PathBuf::from);
-    if path.exists() && prev.as_deref() != Some(path.as_path()) {
+    let same = |a: &Path| norm(a) == norm(&path);
+    if path.exists() && !prev.as_deref().is_some_and(same) {
         return Err(format!("ya hay un agente «{}» ahí", d.name));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
-    crate::pi::write_atomic(&path, &to_markdown(&d))?;
-    if let Some(p) = prev.filter(|p| p != &path) {
+    let extra = old_text.as_deref().map(unknown_lines).unwrap_or_default();
+    let text = to_markdown_keeping(&d, &extra);
+    crate::pi::write_atomic(&path, &text)?;
+    if let Some(p) = prev.filter(|p| !same(p)) {
         let _ = std::fs::remove_file(p);
     }
-    d.path = Some(path.to_string_lossy().to_string());
-    Ok(d)
+    // Lo que quedó en el archivo (tal como se leerá después: la vista no ve «Cambios sin guardar»).
+    let mut out = from_markdown(&text, &d.name);
+    out.project_id = d.project_id.clone();
+    out.path = Some(path.to_string_lossy().to_string());
+    Ok(out)
+}
+
+fn file_stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Ruta comparable (en Windows, sin distinguir mayúsculas).
+fn norm(p: &Path) -> String {
+    let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = c.to_string_lossy().replace('/', "\\");
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).trim_end_matches('\\').to_string();
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s
+    }
+}
+
+/// `p` es el `.md` de un agente en una carpeta de agentes de Pilas (la de todos o la `.pi/agents` de
+/// un proyecto): lo que llega de la ventana no puede borrar ni escribir otra cosa.
+fn agent_file(db: &Db, p: &Path) -> Result<PathBuf, String> {
+    let bad = || "eso no es un agente".to_string();
+    let stem = file_stem(p);
+    if p.extension().is_none_or(|x| !x.eq_ignore_ascii_case("md")) || stem.is_empty() || stem.starts_with('.') || stem.contains(['/', '\\', ':']) {
+        return Err(bad());
+    }
+    let parent = norm(p.parent().ok_or_else(bad)?);
+    let mut dirs = vec![global_dir()?];
+    dirs.extend(db.projects_list(true)?.iter().map(|p| project_dir(&p.folder)));
+    if !dirs.iter().any(|d| norm(d) == parent) {
+        return Err(bad());
+    }
+    Ok(p.to_path_buf())
+}
+
+/// Quién usa el agente `name` como «quién lo hace» (proyectos y rutinas).
+fn used_by(db: &Db, name: &str) -> Result<Vec<String>, String> {
+    let v = format!("{}{name}", crate::worker::AGENT_PREFIX);
+    let mut out = vec![];
+    for p in db.projects_list(false)? {
+        if p.default_model.as_deref() == Some(v.as_str()) {
+            out.push(format!("el proyecto «{}»", p.name));
+        }
+    }
+    for r in db.routines_list(None)? {
+        if r.model.as_deref() == Some(v.as_str()) {
+            out.push(format!("la rutina «{}»", r.title));
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -452,23 +578,24 @@ pub async fn agent_save(db: DbState<'_>, def: AgentDef, previous: Option<String>
 pub struct Removed {
     pub path: String,
     pub content: String,
+    /// Proyectos y rutinas que lo tenían como «quién lo hace» (fallarán hasta restaurarlo).
+    #[serde(default)]
+    pub used_by: Vec<String>,
 }
 
 /// Eliminar (devuelve lo necesario para «Deshacer»).
 #[tauri::command]
-pub async fn agent_delete(path: String) -> Result<Removed, String> {
-    let p = PathBuf::from(&path);
-    if p.extension().is_none_or(|x| x != "md") || !p.parent().is_some_and(|d| d.ends_with("agents")) {
-        return Err("eso no es un agente".into());
-    }
+pub async fn agent_delete(db: DbState<'_>, path: String) -> Result<Removed, String> {
+    let p = agent_file(&db, Path::new(&path))?;
     let content = std::fs::read_to_string(&p).map_err(|e| format!("no pude leerlo: {e}"))?;
+    let used = used_by(&db, &from_markdown(&content, &file_stem(&p)).name)?;
     std::fs::remove_file(&p).map_err(|e| format!("no pude borrarlo: {e}"))?;
-    Ok(Removed { path, content })
+    Ok(Removed { path, content, used_by: used })
 }
 
 #[tauri::command]
-pub async fn agent_restore(removed: Removed) -> Result<(), String> {
-    let p = PathBuf::from(&removed.path);
+pub async fn agent_restore(db: DbState<'_>, removed: Removed) -> Result<(), String> {
+    let p = agent_file(&db, Path::new(&removed.path))?;
     if p.exists() {
         return Err("ya hay otro agente con ese nombre".into());
     }
@@ -491,6 +618,7 @@ pub async fn agent_draft(text: String) -> Result<Value, String> {
 #[tauri::command]
 pub async fn agent_test(
     db: DbState<'_>,
+    pool: State<'_, Arc<crate::pool::Pool>>,
     tests: State<'_, Arc<AgentTests>>,
     def: AgentDef,
     task: String,
@@ -507,9 +635,14 @@ pub async fn agent_test(
         return Err(format!("{m} no es un modelo de Pi: los agentes corren en Pi"));
     }
     let agent = crate::pi::agent_dir()?;
-    let locals: Vec<&String> = models.iter().filter(|m| crate::pi::is_local_model(&agent, m)).collect();
-    if !locals.is_empty() {
-        if let Some(m) = local_busy(&db, &agent)? {
+    let has_local = models.iter().any(|m| crate::pi::is_local_model(&agent, m));
+    // Primero el turno (desde aquí el pool ya no admite otra tarea local), luego ver si ya hay una.
+    if has_local && !take_local_test() {
+        return Err("otra prueba está usando un modelo local: espera a que termine o prueba con modelos remotos".into());
+    }
+    let local_guard = LocalGuard(has_local.then(|| pool.inner().clone()));
+    if has_local {
+        if let Some(m) = pool.local_in_use() {
             return Err(format!("una tarea está usando {m} (local): para no cargar dos modelos locales a la vez, prueba con modelos remotos o espera a que termine"));
         }
     }
@@ -543,7 +676,13 @@ pub async fn agent_test(
         done: false,
         instructions: def.instructions.clone(),
     };
-    tests.0.lock().map_err(|_| "estado bloqueado")?.insert(id.clone(), run.clone());
+    {
+        let mut m = tests.0.lock().map_err(|_| "estado bloqueado")?;
+        // Las terminadas que nadie volvió a leer (se cambió de vista) no se quedan para siempre.
+        let now = now_ms();
+        m.retain(|_, t| !(t.done && now - t.started_at > 3_600_000));
+        m.insert(id.clone(), run.clone());
+    }
     let cli = crate::pi::pi_cli(&crate::pi::engine_dir());
     let inputs: Vec<(usize, bool, Value)> = models
         .iter()
@@ -566,6 +705,7 @@ pub async fn agent_test(
         for (i, _, input) in inputs.iter().filter(|x| x.1).cloned() {
             run_one(tests.clone(), id.clone(), i, input).await;
         }
+        drop(local_guard);
         for h in handles {
             let _ = h.await;
         }
@@ -603,6 +743,13 @@ fn civil(z: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// La prueba en curso de un agente (al volver a su ficha se retoma, y no se lanza otra encima).
+#[tauri::command]
+pub fn agent_test_active(tests: State<'_, Arc<AgentTests>>, agent: String) -> Result<Option<TestRun>, String> {
+    let m = tests.0.lock().map_err(|_| "estado bloqueado")?;
+    Ok(m.values().filter(|t| t.agent == agent && !t.done).max_by_key(|t| t.started_at).cloned())
 }
 
 #[tauri::command]
@@ -662,6 +809,26 @@ mod tests {
         let todo = from_markdown("---\ndescription: x\n---\nhola", "general");
         assert_eq!(todo.caps, "todo");
         assert_eq!(from_markdown("---\nname: Explore\n---\n", "e").builtin.as_deref(), Some("Explore"));
+    }
+
+    #[test]
+    fn lo_que_no_entiende_se_conserva() {
+        let md = "---\nname: security_auditor\ndisplay_name: Auditor\ndescription: x\ntools: read, grep\nallowed_subagents: [Explore]\nenabled: false\nskills:\n  - seguridad\n  - git\nisolated: true\n---\n\nHola.\n";
+        let d = from_markdown(md, "security_auditor");
+        assert_eq!(d.caps, "mirar", "una lista de subagentes no amplía permisos");
+        assert!(d.disabled);
+        let extra = unknown_lines(md);
+        assert_eq!(extra, vec!["allowed_subagents: [Explore]", "enabled: false", "skills:\n  - seguridad\n  - git", "isolated: true"]);
+        let mut e = d.clone();
+        e.label = "Auditor de seguridad".into();
+        let out = to_markdown_keeping(&e, &extra);
+        assert!(out.contains("name: security_auditor\n"), "el tipo no cambia: {out}");
+        assert!(out.contains("enabled: false") && out.contains("  - git") && out.contains("allowed_subagents: [Explore]"));
+        assert!(!out.contains("allowed_subagents: all"));
+        let back = from_markdown(&out, "security_auditor");
+        assert_eq!((back.caps.as_str(), back.disabled, back.label.as_str()), ("mirar", true, "Auditor de seguridad"));
+        // Lo que Pilas reescribe no se duplica (tampoco sus continuaciones).
+        assert!(unknown_lines("---\nname: a\ntools:\n  - read\nmodel: x/y\n---\n").is_empty());
     }
 
     #[test]

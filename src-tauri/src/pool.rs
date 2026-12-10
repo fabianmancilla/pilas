@@ -739,6 +739,16 @@ impl Pool {
         };
         let special = |m: Option<&str>| m.is_some_and(|m| m.starts_with(crate::worker::AGENT_PREFIX) || m.starts_with(crate::worker::CLAUDE_PREFIX));
         let before = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        // Lo que no se podrá lanzar se dice ya (no al reanudar, a veces en una rutina desatendida).
+        if model.is_some() && model != before.model {
+            let mut probe = before.clone();
+            probe.model = model.clone();
+            if let crate::worker::Worker::Claude { .. } = self.worker_of(&probe)? {
+                if crate::pi::claude_bin().is_none() {
+                    return Err("no encontré Claude Code (el comando `claude`) en esta PC".into());
+                }
+            }
+        }
         // Cambiar a (o desde) un agente o Claude Code cambia el proceso entero, no solo el modelo: el
         // vivo se apaga y el siguiente mensaje arranca el nuevo con la misma conversación.
         let swap = model.is_some() && model != before.model && (special(model.as_deref()) || special(before.model.as_deref()));
@@ -762,7 +772,34 @@ impl Pool {
         }
         let run = self.db.run_update(run_id, &RunPatch { model, permission_mode, ..Default::default() })?;
         self.emit(AppEvent::RunChanged { run: run.clone() });
+        // En cola con otro trabajador: su lugar (modelo local o no) se recalcula.
+        if self.lock().queue.iter().any(|id| id == run_id) {
+            self.reconsider();
+        }
         Ok(run)
+    }
+
+    /// El modelo local de una ejecución admitida, si hay alguna (el banco de pruebas de agentes no
+    /// carga otro modelo local a la vez).
+    pub fn local_in_use(&self) -> Option<String> {
+        let ids: Vec<String> = {
+            let i = self.lock();
+            i.admitted.iter().filter(|id| i.slots.get(*id).is_some_and(|s| s.local)).cloned().collect()
+        };
+        ids.into_iter().find_map(|id| {
+            let run = self.db.run_get(&id).ok().flatten()?;
+            self.worker_of(&run).ok()?.pi_model().map(String::from).or(Some("un modelo local".into()))
+        })
+    }
+
+    /// Lo que está trabajando, más un modelo local ocupado por una prueba de agente (agents.rs):
+    /// así una tarea local espera a que termine la prueba.
+    fn active_with_tests<'a>(i: &'a Inner, none: &'a Slot, test: &'a Slot) -> Vec<&'a Slot> {
+        let mut v: Vec<&Slot> = i.admitted.iter().map(|id| i.slots.get(id).unwrap_or(none)).collect();
+        if crate::agents::local_test_running() {
+            v.push(test);
+        }
+        v
     }
 
 
@@ -923,7 +960,8 @@ impl Pool {
                 let mut i = self.lock();
                 let pick = {
                     let none = Slot::default();
-                    let active: Vec<&Slot> = i.admitted.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
+                    let test = Slot { local: true, ..Default::default() };
+                    let active = Self::active_with_tests(&i, &none, &test);
                     let queued: Vec<&Slot> = i.queue.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
                     admission::next(&queued, &active, i.max_active)
                 };
@@ -958,7 +996,8 @@ impl Pool {
         let reasons: Vec<(String, String)> = {
             let i = self.lock();
             let none = Slot::default();
-            let active: Vec<&Slot> = i.admitted.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
+            let test = Slot { local: true, ..Default::default() };
+            let active = Self::active_with_tests(&i, &none, &test);
             i.queue
                 .iter()
                 .map(|id| {
@@ -1161,6 +1200,15 @@ impl Pool {
             let dir = std::env::temp_dir().join("pilas-agentes");
             let file = dir.join(format!("{}.md", run.id));
             std::fs::create_dir_all(&dir).map_err(|e| format!("no pude preparar el agente: {e}"))?;
+            // Los de ejecuciones de hace más de una semana ya no se leen (Pi los lee al arrancar).
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                let week = std::time::Duration::from_secs(7 * 86_400);
+                for e in rd.flatten() {
+                    if e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week) {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
             std::fs::write(&file, crate::worker::agent_prompt(def)).map_err(|e| format!("no pude preparar el agente: {e}"))?;
             args = crate::worker::agent_args(def, &file);
             // El guardián aplica su permiso a la sesión principal y a SUS subagentes (regla 7): va ya
@@ -1966,7 +2014,6 @@ impl Pool {
             .unwrap_or_default()
     }
 
-    /// Apaga el proceso de una ejecución que ya no lo necesita (su salida no es una caída).
     /// Quién hace esta ejecución (worker.rs): el modelo elegido, un agente o Claude Code. Sin elección,
     /// la del proyecto y si no, el modelo predeterminado.
     fn worker_of(&self, run: &Run) -> R<crate::worker::Worker> {
@@ -1982,6 +2029,7 @@ impl Pool {
         crate::worker::resolve(&self.cfg.agent_dir, project.as_ref().map(|p| p.folder.as_str()), run.model.as_deref(), fallback)
     }
 
+    /// Apaga el proceso de una ejecución que ya no lo necesita (su salida no es una caída).
     fn retire(&self, run_id: &str) {
         let proc = {
             let mut i = self.lock();

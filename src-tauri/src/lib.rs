@@ -206,6 +206,7 @@ pub fn run() {
             agents::agent_draft,
             agents::agent_test,
             agents::agent_test_status,
+            agents::agent_test_active,
             agents::agent_tests,
             pi_update::pi_check,
             pi_update::pi_try,

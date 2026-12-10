@@ -80,21 +80,32 @@ export function ModelSelect({
   const agents = useAgentList();
   const list = visibleModels(c, value || null);
   const def = fallback || c?.defaultModel;
-  const mine = (agents ?? []).filter((a) => !a.projectId || a.projectId === projectId);
+  // Los de este proyecto ganan a los de todos con el mismo nombre (como find_agent en Rust); los
+  // desactivados (`enabled: false`) no se ofrecen.
+  const byName = new Map<string, NonNullable<typeof agents>[number]>();
+  for (const a of agents ?? []) {
+    if (a.disabled || (a.projectId && a.projectId !== projectId)) continue;
+    const prev = byName.get(a.name);
+    if (!prev || (a.projectId && !prev.projectId)) byName.set(a.name, a);
+  }
+  const mine = [...byName.values()];
   const models = list.filter((m) => m.provider !== "claude-code");
   const claude = list.filter((m) => m.provider === "claude-code");
-  // El elegido aunque ya no exista (o sea de otro proyecto): se ve qué tiene la tarea.
+  // El elegido aunque ya no exista (o sea de otro proyecto): se ve qué tiene la tarea. Mientras la
+  // lista carga no se sabe: se muestra sin «ya no existe».
   const missing = isAgent(value) && !mine.some((a) => AGENT_PREFIX + a.name === value);
   return (
     <select className="model-select" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} title={title}>
       {(!value || clearable) && <option value="">{def ? `predeterminado (${workerLabel(def, agents)})` : c ? "predeterminado" : "cargando modelos…"}</option>}
-      <optgroup label="Modelos">
-        {models.map((m) => (
-          <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-            {m.provider} / {m.id}
-          </option>
-        ))}
-      </optgroup>
+      {models.length > 0 && (
+        <optgroup label="Modelos">
+          {models.map((m) => (
+            <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+              {m.provider} / {m.id}
+            </option>
+          ))}
+        </optgroup>
+      )}
       {/* Claude Code hace la tarea entera con su CLI (engine/workers/claude-rpc.ts). */}
       {(claude.length > 0 || isClaude(value)) && (
         <optgroup label="Claude Code">
@@ -109,12 +120,12 @@ export function ModelSelect({
       {(mine.length > 0 || missing) && (
         <optgroup label="Agentes">
           {mine.map((a) => (
-            <option key={a.path ?? a.name} value={AGENT_PREFIX + a.name}>
+            <option key={a.name} value={AGENT_PREFIX + a.name}>
               {a.label}
               {a.model ? ` · ${a.model.split("/").pop()}` : ""}
             </option>
           ))}
-          {missing && <option value={value}>{workerLabel(value, agents)} · ya no existe</option>}
+          {missing && <option value={value}>{workerLabel(value, agents)}{agents === null ? "" : " · ya no existe"}</option>}
         </optgroup>
       )}
     </select>
