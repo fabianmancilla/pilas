@@ -63,7 +63,24 @@ Después de probar, nada quedó corriendo ni registrado para arrancar con Window
 
 **Regla para Pilas:** solo descarga motores de organizaciones oficiales y conocidas (ggml-org, AMD/ROCm, lemonade-sdk), con versión y SHA-256 fijos. Antes de proponer un motor de una cuenta personal o una organización nueva, revisa la antigüedad, la firma y Defender, y pregúntale al usuario.
 
-## 5. Conclusión para Pilas
+## 5. Decodificación especulativa con MTP embebido (sin descargas)
+
+Qwen3.8-27B (super-adapter) y Qwen4-35B-A3B (unsloth) traen capas `nextn` (MTP) dentro del GGUF. Se activan con `--spec-type draft-mtp` en `llama-server`. El modelo propone varios tokens y el grande los verifica de una sola vez. Escritura en tok/s con 4 peticiones fijas (código, prosa, refactor, lista), 400 tokens, greedy (`spec.mjs`, `mtp.sh`, `spec.jsonl`):
+
+| Modelo | Motor | Sin MTP | Con MTP | Aceptación |
+|---|---|---|---|---|
+| Qwen3.8-27B Q4_K_M (denso) | Vulkan | 12.5–13.0 | **28.4** (23–36) · 2.2× | 66 % |
+| Qwen3.8-27B Q4_K_M | ROCm | ~12.8 | 25.1 (21–32) | 67 % |
+| Qwen4-35B-A3B UD-IQ3_XXS | Vulkan | 44.6 | 64.0 (45–87) · +43 % | 56 % |
+| Qwen4-35B-A3B UD-IQ3_XXS | ROCm | 46.6 | **73.1** (57–98) · +57 % | 58 % |
+
+La ganancia depende del contenido: es mayor en código y texto estructurado, y menor en prosa libre.
+
+**Calidad.** En greedy, el texto con MTP es idéntico al de sin MTP hasta que dos tokens casi empatan. Ahí la verificación en lote redondea distinto y se elige el otro. Todas las divergencias medidas fueron en empates: 0.501 contra 0.498, 0.535/0.422, 0.472/0.468, 0.544/0.429, 0.424/0.404, 0.381/0.316 y un caso de 0.652/0.348 en IQ3_XXS. Cambiar de Vulkan a ROCm **sin** MTP diverge en esos mismos puntos (por ejemplo, el mismo 0.629/0.371), así que MTP no altera la salida más que cambiar de motor. Cada configuración es determinista: MTP contra MTP y base contra base dieron textos idénticos. Con temperatura mayor que 0, la distribución que se muestrea es la del modelo grande.
+
+Conclusión: **activar MTP en todo modelo que lo traiga**. En Qwen4, ROCm con MTP es lo mejor (73 tok/s). En Qwen3.8-27B, Vulkan con MTP (28 tok/s). Falta validar el MTP bajo carga larga con cortes, con contexto de 16K o más y en paralelo (`-np` mayor que 1).
+
+## 6. Conclusión para Pilas
 
 - No hay un motor ganador. El mejor depende del modelo y del largo del contexto. Pilas debe fijar el motor **por modelo**, con medidas reales, y no uno global:
   - GLM-4.7-Flash: ROCm (Vulkan se desploma con contexto largo).
