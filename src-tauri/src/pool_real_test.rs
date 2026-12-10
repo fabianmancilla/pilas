@@ -1401,7 +1401,7 @@ fn costo_de_un_intento_que_continua() {
         assert!((r2.own_cost() - 2.0 * c).abs() < 1e-9);
         assert_eq!((r2.tokens_in_base, r2.tokens_out_base), (FAKE_IN, FAKE_OUT));
         // Por proyecto: 1 + 2 respuestas, sin contar dos veces la primera.
-        let costs = db.costs_by_project(0).unwrap();
+        let costs = db.costs_by_project(0, &|_| true).unwrap();
         let general = costs.iter().find(|p| p.project_id == task.project_id).unwrap();
         assert!((general.total - 3.0 * c).abs() < 1e-9 && general.runs == 2, "{general:?}");
         pool.shutdown();

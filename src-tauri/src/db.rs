@@ -1614,8 +1614,9 @@ impl Db {
     }
 
     /// Lo que pasó desde `since` (ms): ejecuciones que terminaron (en revisión o con falla), lo que
-    /// costaron y las preguntas o permisos que llegaron y siguen abiertos.
-    pub fn away_summary(&self, since: i64) -> R<AwaySummary> {
+    /// costaron (solo lo que se paga por uso: `pays(runs.model)`, ver billing.rs) y las preguntas o
+    /// permisos que llegaron y siguen abiertos.
+    pub fn away_summary(&self, since: i64, pays: &dyn Fn(&str) -> bool) -> R<AwaySummary> {
         let conn = self.lock();
         let mut stmt = conn
             .prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE ended_at >= ?1 AND state IN ('review', 'failed') ORDER BY ended_at DESC"))
@@ -1642,27 +1643,42 @@ impl Db {
             failed: runs.iter().filter(|r| r.state == RunState::Failed).count() as i64,
             routines,
             waiting,
-            cost: runs.iter().map(Run::own_cost).sum(),
+            cost: runs.iter().filter(|r| pays(r.model.as_deref().unwrap_or(""))).map(Run::own_cost).sum(),
             tasks,
         })
     }
 
-    /// Costo por proyecto: total y desde `since` (ms; por fecha de la ejecución), los que más gastaron primero.
-    pub fn costs_by_project(&self, since: i64) -> R<Vec<ProjectCost>> {
+    /// Costo por proyecto de lo que se paga por uso (`pays(runs.model)`, ver billing.rs): total y desde
+    /// `since` (ms; por fecha de la ejecución), los que más gastaron primero. Sin nada por uso, vacío.
+    pub fn costs_by_project(&self, since: i64, pays: &dyn Fn(&str) -> bool) -> R<Vec<ProjectCost>> {
         let conn = self.lock();
         let sql = format!(
-            "SELECT p.id, p.name, COALESCE(SUM({OWN_COST_SQL}), 0), \
+            "SELECT p.id, p.name, COALESCE(r.model, ''), COALESCE(SUM({OWN_COST_SQL}), 0), \
                     COALESCE(SUM(CASE WHEN r.created_at >= ?1 THEN {OWN_COST_SQL} ELSE 0 END), 0), COUNT(r.id) \
              FROM projects p JOIN tasks t ON t.project_id = p.id JOIN runs r ON r.task_id = t.id \
-             GROUP BY p.id HAVING COUNT(r.id) > 0 ORDER BY 4 DESC, 3 DESC"
+             GROUP BY p.id, 3"
         );
         let mut stmt = conn.prepare(&sql).map_err(err)?;
         let rows = stmt
             .query_map(params![since], |r| {
-                Ok(ProjectCost { project_id: r.get(0)?, name: r.get(1)?, total: r.get(2)?, since: r.get(3)?, runs: r.get(4)? })
+                Ok((r.get::<_, String>(2)?, ProjectCost { project_id: r.get(0)?, name: r.get(1)?, total: r.get(3)?, since: r.get(4)?, runs: r.get(5)? }))
             })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(err)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+        let mut out: Vec<ProjectCost> = Vec::new();
+        for (_, c) in rows.into_iter().filter(|(m, _)| pays(m)) {
+            match out.iter_mut().find(|o| o.project_id == c.project_id) {
+                Some(o) => {
+                    o.total += c.total;
+                    o.since += c.since;
+                    o.runs += c.runs;
+                }
+                None => out.push(c),
+            }
+        }
+        out.sort_by(|a, b| b.since.total_cmp(&a.since).then(b.total.total_cmp(&a.total)));
+        Ok(out)
     }
 
     /// Uso de cada modelo desde `since` (ms): tareas distintas y la última vez (Equipo › Modelos).
@@ -2880,11 +2896,12 @@ mod tests {
         db.run_add_extra_cost("r3", 0.25).unwrap();
         db.run_add_extra_cost("r3", 0.10).unwrap();
         assert!((r("r3").own_cost() - 0.40).abs() < 1e-9);
-        let costs = db.costs_by_project(25).unwrap();
+        let costs = db.costs_by_project(25, &|_| true).unwrap();
         assert_eq!(costs.len(), 1);
         assert_eq!((costs[0].name.as_str(), costs[0].runs), ("Tesis", 3));
         assert!((costs[0].total - (0.50 + 0.30 + 0.40)).abs() < 1e-9, "{costs:?}");
         assert!((costs[0].since - 0.40).abs() < 1e-9, "solo r3 es de después de `since`: {costs:?}");
+        assert!(db.costs_by_project(25, &|_| false).unwrap().is_empty(), "con planes no hay gasto que mostrar");
         let base = db.run_set_base("r3", 0.01, 50, 5).unwrap();
         assert_eq!((base.cost_base, base.tokens_in_base, base.tokens_out_base), (0.01, 50, 5));
     }
@@ -2910,9 +2927,10 @@ mod tests {
         db.run_apply(&b.id, RunEvent::TurnEnded).unwrap();
         db.run_apply(&c.id, RunEvent::Failed).unwrap();
         db.inbox_add(&NewInbox { kind: "question".into(), run_id: Some(b.id.clone()), title: "¿cuál?".into(), ..Default::default() }).unwrap();
-        let s = db.away_summary(since).unwrap();
+        let s = db.away_summary(since, &|_| true).unwrap();
         assert_eq!((s.done, s.failed, s.waiting), (1, 1, 1), "{s:?}");
         assert!((s.cost - 0.02).abs() < 1e-9);
+        assert_eq!(db.away_summary(since, &|_| false).unwrap().cost, 0.0, "con planes no se cuenta precio");
         let titles: Vec<(&str, bool)> = s.tasks.iter().map(|t| (t.title.as_str(), t.failed)).collect();
         assert_eq!(titles, vec![("Rota", true), ("Lista", false)], "sin «Antes» (terminó antes de irse), la más reciente primero");
     }
@@ -3382,7 +3400,7 @@ mod tests {
         assert_eq!(db.routines_list(None).unwrap().len(), 1);
         assert!(db.routine_get(&g.id).unwrap().unwrap().deleted_at.is_some());
         // «Mientras no estabas» cuenta las corridas de rutinas aparte.
-        assert_eq!(db.away_summary(0).unwrap().routines, 1);
+        assert_eq!(db.away_summary(0, &|_| true).unwrap().routines, 1);
     }
 
     #[test]

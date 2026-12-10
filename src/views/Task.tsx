@@ -39,6 +39,7 @@ import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, u
 import { MilestoneSelect } from "./Roadmap";
 import { ModelSelect } from "../work/models";
 import { workerLabel } from "../work/workers";
+import { usePrices } from "../work/billing";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
@@ -65,20 +66,27 @@ function useDraft(taskId: string): [string, (v: string) => void] {
 
 /** Trabajos del panel: los más recientes (los demás siguen en la conversación). */
 
-/** Tokens y costo de este intento (sin lo que ya llevaba la conversación que continúa) y, con varios intentos, de toda la tarea. */
+/** Métricas de este intento (tokens sin lo que ya llevaba la conversación que continúa, y tiempo) y,
+ *  solo si se paga por uso (work/billing.ts), su precio y el de toda la tarea. */
 function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
+  const prices = usePrices();
   const t = ownTokens(run);
+  const priced = prices.pays(run.model);
   const cost = ownCost(run);
-  const task = runs.reduce((a, r) => a + ownCost(r), 0);
+  const task = runs.filter((r) => prices.pays(r.model)).reduce((a, r) => a + ownCost(r), 0);
   const many = runs.length > 1;
-  const why = ["Tokens de entrada / salida y costo de este intento."];
-  if (run.extraCost > 0) why.push(`Modelo ${fmtUsd(cost - run.extraCost)} + Claude Code y subagentes ${fmtUsd(run.extraCost)}.`);
-  if (run.costBase > 0) why.push(`No incluye ${fmtUsd(run.costBase)} de la conversación que continúa.`);
-  if (many) why.push(`Toda la tarea (${runs.length} intentos): ${fmtUsd(task)}.`);
+  const why = ["Tokens de entrada / salida de este intento."];
+  if (run.tokensInBase > 0) why.push("No incluye lo que ya llevaba la conversación que continúa.");
+  if (priced) {
+    why.push(`Se paga por uso: ${fmtUsd(cost)} este intento.`);
+    if (run.extraCost > 0) why.push(`Modelo ${fmtUsd(cost - run.extraCost)} + Claude Code y subagentes ${fmtUsd(run.extraCost)}.`);
+    if (many) why.push(`Toda la tarea (${runs.length} intentos): ${fmtUsd(task)}.`);
+  }
   return (
     <span className="usage" title={why.join("\n")}>
-      ↑{fmtTokens(t.in)} ↓{fmtTokens(t.out)} · {fmtUsd(cost)}
-      {many && <span className="muted"> · tarea {fmtUsd(task)}</span>}
+      ↑{fmtTokens(t.in)} ↓{fmtTokens(t.out)}
+      {priced && <> · {fmtUsd(cost)}</>}
+      {priced && many && <span className="muted"> · tarea {fmtUsd(task)}</span>}
     </span>
   );
 }

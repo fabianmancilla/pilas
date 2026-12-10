@@ -16,6 +16,7 @@ import { runRetro, steerSubagent, stopSubagent, type MemorySnapshot, type RetroS
 import type { Dialog, Item, PermissionsSnapshot } from "../pi/store";
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView, type RunState } from "../work/api";
 import { useWork } from "../work/store";
+import { usePrices } from "../work/billing";
 import { fmtAgo } from "./ui";
 
 /** Una línea con la última retrospectiva guardada de una conversación (memory.db). */
@@ -409,6 +410,7 @@ export function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: s
   const elapsed = active && a.startedAt ? Date.now() - a.startedAt : a.durationMs;
   const tone = active ? "running" : a.status === "completed" ? "done" : "error";
   const label = a.name ?? a.type ?? "agente";
+  const { pays } = usePrices();
 
   async function steer() {
     const msg = window.prompt(`Corregir a «${label}»:`);
@@ -434,7 +436,7 @@ export function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: s
         {a.model && <span>{a.model}</span>}
         <span>🔧 {a.toolUses ?? 0}</span>
         {a.tokens?.total ? <span>{fmtTokens(a.tokens.total)} tok</span> : null}
-        {a.costUsd ? <span>${a.costUsd.toFixed(3)}</span> : null}
+        {a.costUsd && pays(a.model) ? <span>${a.costUsd.toFixed(3)}</span> : null}
         {a.workflowId && <span>workflow</span>}
       </div>
       {a.lastSteer && <div className="sub-steer">↪ {a.lastSteer}</div>}

@@ -33,6 +33,7 @@ import {
   TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
+import { usePrices } from "../work/billing";
 
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
@@ -151,12 +152,15 @@ function WindowsSection() {
   );
 }
 
-/** Ajustes › Gasto (F2.9): cuánto lleva cada proyecto este mes y en total. */
+/** Ajustes › Gasto (F2.9): cuánto lleva cada proyecto este mes y en total, solo de lo que se paga
+ *  por uso (work/billing.ts). Con planes o modelos locales la sección no aparece. */
 function SpendSection() {
+  const prices = usePrices();
   const [rows, setRows] = useState<ProjectCost[] | null>(null);
   useEffect(() => {
-    void costsByProject(monthStart()).then(setRows).catch(toastError);
-  }, []);
+    if (prices.any) void costsByProject(monthStart()).then(setRows).catch(toastError);
+  }, [prices.any]);
+  if (!prices.any) return null;
   const month = rows?.reduce((a, r) => a + r.since, 0) ?? 0;
   const total = rows?.reduce((a, r) => a + r.total, 0) ?? 0;
   const monthName = new Date().toLocaleDateString("es-MX", { month: "long" });
@@ -193,7 +197,7 @@ function SpendSection() {
         </table>
       )}
       <p className="muted small">
-        Modelos, Claude Code y subagentes, con el precio de cada modelo: si pagas una suscripción, es lo que equivaldría, no lo que se te cobra.
+        Solo lo que pagas por uso (llaves de API), con el precio de cada modelo. Los planes (z.ai, la suscripción de Claude Code) y los modelos locales no cuentan.
       </p>
     </Section>
   );
