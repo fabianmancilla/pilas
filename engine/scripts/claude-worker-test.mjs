@@ -55,7 +55,8 @@ function start(extraArgs, plan, answer, env = {}) {
     }
     events.push(m);
     if (m.type === "extension_ui_request" && ["select", "input", "confirm"].includes(m.method)) {
-      p.stdin.write(`${JSON.stringify({ type: "extension_ui_response", id: m.id, ...answer(m) })}\n`);
+      const a = answer(m); // null = no contestar (la tarjeta se queda esperando)
+      if (a) p.stdin.write(`${JSON.stringify({ type: "extension_ui_response", id: m.id, ...a })}\n`);
     }
     if (m.type === "agent_settled") settled?.(m);
   });
@@ -187,6 +188,25 @@ try {
   const warn8 = w8.events.find((e) => e.method === "notify" && /sin pasar por los permisos/.test(e.message));
   check("herramienta sin gate: aviso y turno con error", !!warn8 && r8.end.type === "agent_settled", { warn8, end: r8.end });
   await w8.stop();
+
+  // 8. Permiso esperando y el usuario corrige: Claude Code rechaza esa herramienta, así que la tarjeta
+  //    se abandona (widget `pilas:dialogo`) en vez de quedarse 5 min en la bandeja.
+  let w9;
+  w9 = start(["--session-id", "r-9"], [{ tool: "Bash", command: "rm -rf build3" }], (m) => {
+    if (String(m.title).startsWith("🔐")) setTimeout(() => void w9.req({ type: "prompt", message: "mejor no", streamingBehavior: "steer" }).catch(() => undefined), 200);
+    return null;
+  });
+  const asked9 = new Promise((r) => {
+    const iv = setInterval(() => {
+      const ask = w9.events.find((e) => e.method === "select");
+      const gone = ask && w9.events.find((e) => e.widgetKey === "pilas:dialogo" && JSON.parse(e.widgetLines[0]).closed === ask.id);
+      if (gone) (clearInterval(iv), r(true));
+    }, 50);
+    setTimeout(() => (clearInterval(iv), r(false)), 20_000);
+  });
+  await w9.req({ type: "prompt", message: "borra" });
+  check("corregir con un permiso esperando: la tarjeta se cierra", await asked9, w9.events.filter((e) => e.method === "select" || e.widgetKey === "pilas:dialogo"));
+  await w9.stop();
 
   // 3. Sin respuesta de Pilas (no contestamos el permiso a tiempo): con dontAsk no corre.
   const w3 = start(["--session-id", "r-3"], [{ tool: "Bash", command: "rm -rf build2" }], () => ({ cancelled: true }));

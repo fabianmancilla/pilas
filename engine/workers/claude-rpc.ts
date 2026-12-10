@@ -81,8 +81,14 @@ function dialog(method: string, fields: Record<string, unknown>, timeoutMs?: num
     };
     pendingUI.set(id, finish);
     send({ type: "extension_ui_request", id, method, ...fields, ...(timeoutMs ? { timeout: timeoutMs } : {}) });
-    if (timeoutMs) setTimeout(() => finish(undefined), timeoutMs);
-    signal?.addEventListener("abort", () => finish(undefined), { once: true });
+    // Sin respuesta (venció o se abandonó): avisa a Pilas para que cierre la tarjeta.
+    const abandon = () => {
+      if (done) return;
+      finish(undefined);
+      setWidget("pilas:dialogo", [JSON.stringify({ closed: id })]);
+    };
+    if (timeoutMs) setTimeout(abandon, timeoutMs);
+    signal?.addEventListener("abort", abandon, { once: true });
   });
 }
 const setWidget = (key: string, lines: string[] | undefined) => send({ type: "extension_ui_request", id: `cc-ui-${++uiSeq}`, method: "setWidget", widgetKey: key, widgetLines: lines });
@@ -102,7 +108,8 @@ setTurnUI({
 const rt = guardRuntime();
 const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"];
 rt.asker = async (req): Promise<Decision> => {
-  const signal = turn?.abort.signal;
+  // Al corregir, Claude Code rechaza las herramientas que esperaban permiso: su tarjeta se abandona.
+  const signal = turn ? AbortSignal.any([turn.abort.signal, turn.asks.signal]) : undefined;
   const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, 5 * 60_000, signal);
   const choice = r?.value;
   if (choice === OPTIONS[0]) return "once";
@@ -299,6 +306,8 @@ function totals() {
 type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string };
 type Turn = {
   abort: AbortController;
+  /** Permisos que esperan respuesta; se abandonan al interrumpir (Claude Code ya rechazó esas herramientas). */
+  asks: AbortController;
   /** Mensajes escritos a Claude que aún no tienen su `result`. */
   outstanding: number;
   /** Interrupciones mandadas cuyo `result` (con error) aún no llega: ese error no cuenta. */
@@ -652,7 +661,7 @@ async function push(t: Turn, text: string) {
 function startTurn(text: string) {
   // Retoma una conversación de otro modelo: Claude Code no la vio (no hay sesión suya que reanudar).
   const history = !claudeSession && messages.some((m) => m.role === "assistant") ? transcript() : "";
-  const t: Turn = { abort: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
+  const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
   turn = t;
   send({ type: "agent_start" });
   recordUser(text);
@@ -662,6 +671,8 @@ function startTurn(text: string) {
 /** Interrumpe lo que hace Claude Code (si hay algo corriendo). */
 function interrupt(t: Turn) {
   t.interrupts++;
+  t.asks.abort();
+  t.asks = new AbortController();
   void deliver({ type: "control_request", request_id: `int-${Date.now()}`, request: { subtype: "interrupt" } }, t).then((ok) => {
     if (!ok) t.interrupts = Math.max(0, t.interrupts - 1);
   });
