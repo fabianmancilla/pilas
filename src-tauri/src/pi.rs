@@ -293,7 +293,14 @@ pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, St
     cmd.arg(&cli).arg("--agent-dir").arg(agent_dir).arg("--list-models").env("PI_SKIP_VERSION_CHECK", "1");
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let out = cmd.output().map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
+    let child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
+    crate::jobs::tie_std(&child);
+    let out = child.wait_with_output().map_err(|e| format!("Pi --list-models: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let models = parse_model_table(&text);
     if models.is_empty() {

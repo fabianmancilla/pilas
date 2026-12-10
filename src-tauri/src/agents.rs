@@ -335,7 +335,11 @@ async fn run_one(tests: Arc<AgentTests>, id: String, i: usize, input: Value) {
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let mut child = match cmd.spawn() {
-        Ok(c) => c,
+        Ok(c) => {
+            // Si Pilas se cierra de golpe, la prueba (y el Pi que lanza) se va con ella.
+            crate::jobs::tie_tokio(&c);
+            c
+        }
         Err(e) => {
             let msg = format!("no pude lanzar Node: {e}");
             set(&|r| r.result = Some(json!({"done": true, "ok": false, "error": msg})));

@@ -10,6 +10,7 @@ mod folders;
 mod helpers;
 mod ids;
 mod inbox;
+mod jobs;
 mod knowledge;
 mod model;
 mod pi;
