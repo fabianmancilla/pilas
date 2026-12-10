@@ -102,7 +102,28 @@ Falta probarlo en paralelo (`-np` mayor que 1): el issue #33673 reporta fallos d
 
 **Origen del Qwen3.8-27B:** el GGUF es de `netprojects` (organización de HF creada el 21 nov 2026, 1 like) y convierte el fine-tune `harness-hub/Qwen3.8-27B-super-adapter` (16 nov 2026). Las dos son fuentes recientes. El GGUF son datos y la plantilla de chat se interpreta en un entorno aislado (minja), así que el riesgo es bajo, pero la regla pide preferir el modelo oficial `Qwen/Qwen3.8-27B` en un GGUF de una organización establecida.
 
+### 5.2 Borradores descargados (organizaciones verificadas en HF, SHA-256 del LFS fijado y escaneados con Defender)
+
+| Modelo y borrador | Sin borrador | Con borrador | Veredicto |
+|---|---|---|---|
+| Inkling-3D-Coder + DSpark de `unsloth/Inkling-2-Mini-GGUF` (`Mainline_Support`, 0.5 GB) | 38.5 Vulkan / 40.6 ROCm | 38.4 / 37.8 (aceptación 34–43 %) | **Descartado y borrado.** Está entrenado sobre el Inkling base, no sobre el fine-tune. Gana en código nuevo (+54 %) y pierde en prosa y refactorización. |
+| Qwen3.8-27B + DFlash2 de `z-lab/Qwen3.8-27B-DFlash2-GGUF` (Q8_0, 2.06 GB, `c18e800d…`) | 12.6 | **36.2–36.3 en ROCm** con n=7 (n=10 y n=14 dan lo mismo: el borrador propone como máximo 7). Vulkan: 27.0 con n=4 y 22.4 con n=7. | **Se adopta en ROCm.** Mejora un 27 % sobre MTP (28.4 en Vulkan). |
+
+- **Calidad de DFlash2 contra la base, ambos en ROCm y en greedy:** 3 de 4 textos idénticos. El cuarto diverge en un empate exacto (0.155 contra 0.155).
+- **Carga con DFlash2** (8 min, prompt de ~6.7K, `-c 16384`, cortes y 2 reinicios): 26 peticiones, 0 fallas, 5/5 cortes recuperados, lectura **364** y escritura **28.1**. Vulkan con MTP daba 269 y 24.9. Commit libre mínimo de 18.8 GB, sin eventos del driver.
+
 ## 6. Conclusión para Pilas
+
+**Configuración por modelo (medida, sin pérdida de calidad):**
+
+| Modelo | Motor | Aceleración | Escritura (prompt corto / bajo carga) |
+|---|---|---|---|
+| Qwen4-35B-A3B UD-IQ3_XXS | ROCm (Lemonade b1404) | `--spec-type draft-mtp --spec-draft-n-max 2` | 74 / 57 tok/s (antes 47 / 48) |
+| Qwen3.8-27B super-adapter | ROCm | `-md Qwen3.8-27B-DFlash2-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 7 -ngld 99` | 36 / 28 tok/s (antes 12.6) |
+| GLM-4.7-Flash Q6_K | ROCm | `--spec-type ngram-mod --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64` | 55 tok/s (antes 48), texto idéntico |
+| Inkling-2-Mini-3D-Coder | Vulkan si el contexto es largo, ROCm si es corto | ninguna (DSpark no compensa en el fine-tune) | 35–41 tok/s |
+
+Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado con varios slots).
 
 - No hay un motor ganador. El mejor depende del modelo y del largo del contexto. Pilas debe fijar el motor **por modelo**, con medidas reales, y no uno global:
   - GLM-4.7-Flash: ROCm (Vulkan se desploma con contexto largo).
