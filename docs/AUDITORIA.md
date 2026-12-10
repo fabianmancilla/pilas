@@ -1,6 +1,29 @@
-# Auditoría (8 dic 2026)
+# Auditoría (8 dic 2026; revisión de Equipo el 11 dic)
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
+
+## Corregido en la revisión de Equipo (11 dic)
+
+Dos revisores de solo lectura (engine; Rust + React) sobre `8ceeb20..f84501c`. Lo de prioridad alta y media quedó así:
+
+| Hueco | Evidencia | Arreglo |
+|---|---|---|
+| Claude Code sin instalar (o como `.cmd`, o solo en `~/.local/bin`): la tarea quedaba «trabajando» para siempre | ENOENT emite `error`/`close`, no `exit`; reproducido con el CLI falso | Rust pasa la ruta que encontró (`PILAS_CLAUDE_BIN`), `.cmd` va por cmd; cualquier fin del proceso cierra su turno con el error (`claude-worker-test`: «sin CLI») |
+| Cambiar de modelo y escribir enseguida perdía el mensaje y marcaba error | el `exit` del proceso viejo cerraba el turno nuevo y apagaba su `ClaudeChanges` | cada proceso con su `ClaudeChanges`; `set_model` lo suelta; solo cierra el turno que él lanzó (prueba «set_model + mensaje») |
+| Dos mensajes mientras Claude Code arrancaba: el segundo se perdía y el turno no terminaba | `child` aún no existía | cola de escrituras que espera al arranque; si no se pudo escribir, el turno no lo espera (prueba «cola en el arranque») |
+| El costo se perdía (o bajaba) al reiniciarse el proceso de Claude, y al pasar de Pi a Claude Code en la misma ejecución | 0.01 en vez de 0.02 | costo por mensaje (`usage.cost.total` = diferencia de `total_cost_usd` del proceso), como Pi: ambos suman la conversación entera |
+| Con subagentes de Claude en paralelo, la cola de cambios soltaba el turno de un archivo antes de que se escribiera | `pre()` liquidaba todo lo pendiente | se suelta por herramienta al ver su `tool_result` (`settleId`) y todo al terminar el turno |
+| Tras Detener, gate seguía dejando pasar herramientas sin riesgo; el hook sin Pilas no decidía | lectura | gate niega sin turno o detenido; el hook niega sin `PILAS_CC_URL`; `--setting-sources user`; herramienta sin gate = se detiene y avisa (probado con el CLI real 2.1.333) |
+| Un agente «Solo mirar» como quien hace la tarea: sus subagentes seguían el modo de la tarea | `agentTypeOf` del subagente ganaba | `PILAS_AGENT_PERM` resuelto por Rust; gana el más estricto (guard-test) |
+| `agent_save/delete/restore` aceptaban cualquier ruta desde la ventana | `previous` se borraba sin comprobar | solo `.md` en una carpeta de agentes de Pilas, sin distinguir mayúsculas (probado por CDP: rutas ajenas → «eso no es un agente») |
+| Renombrar un agente cambiaba su tipo y rompía tareas, proyectos y rutinas que lo usaban | `name = slug(label)` en cada guardado | el tipo se fija al crearlo; eliminar avisa quién lo usa (probado: «el proyecto «Mate»») |
+| Guardar un agente escrito a mano perdía `enabled`, `skills`, `isolated` y ampliaba `allowed_subagents: [Explore]` a «Todo» | lectura | el frontmatter desconocido se conserva; una lista no amplía permisos (`lo_que_no_entiende_se_conserva`) |
+| El banco de pruebas podía cargar dos modelos locales (con el pool o entre dos pruebas) | `local_busy` no veía `agente/…` locales | turno local de pruebas (atómico) que el pool cuenta en la admisión; `local_in_use` resuelve quién lo hace de verdad |
+| La prueba de un agente dejaba worktrees registrados en tu repo y compartía ramas y stash | worktree + fallos antes del `cleanup` | clon `--shared` sin `origin` en el temporal; copia los archivos sin seguimiento; rutas reales; copias viejas se limpian (probado: tu carpeta, stash y worktrees intactos) |
+| La prueba en curso se perdía al navegar o guardar; se podía lanzar otra encima | estado solo en el componente | `agent_test_active` la retoma; las terminadas sin leer se sueltan a la hora |
+| Varios detalles de UX: borrador único que se pisaba, el borrador de una frase te sacaba de donde estabas, «Cambios sin guardar» justo después de guardar, la tarea de prueba no se podía vaciar, «ya no existe» mientras cargaba, duplicados en el selector, «Ya la pegué» decía lo mismo aunque la llave no quedara | lectura | arreglados (ver commits `2c4675e`, `909596b`) |
+
+Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un `<Modal>` (pasarlo a panel en línea es un cambio de diseño); textos en inglés de los agentes de serie; accesibilidad de pestañas y grupos de Equipo; los procesos de prueba no van en un Job Object (si Pilas se cierra a la fuerza, Pi de la prueba vive hasta 15 min; la copia se limpia en la siguiente prueba); un permiso pendiente de Claude Code que Claude cancela queda en la bandeja hasta 5 min.
 
 ## Corregido en esta revisión
 
