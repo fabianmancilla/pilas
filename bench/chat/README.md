@@ -51,3 +51,7 @@ Qué hizo cada cambio (1100 mensajes):
   final y el autoscroll dejaba de seguir al asistente («sigue abajo: no»). Sin él, ~8 ms y siempre abajo.
 - Al cambiar de conversación, el primer render usaba la ventana anterior y montaba cientos de mensajes
   (abrir 342 ms) → la ventana se ajusta en el mismo render: 85 ms.
+
+## F5.3a (9 dic): la conversación en partes (pasos plegados, tarjetas)
+
+`groupItems` arma las partes en cada fragmento; `ChatPart` compara por los objetos de cada mensaje (`samePart`), así que solo se vuelve a pintar la parte que crece. Conversación de «Arreglar la suma» (26 mensajes ×100 = 2600, glm-5-turbo): 107 partes pintadas, 1475 nodos, hidratar 72 ms, fragmento p50 5.6 / p90 7.4 / máx 9.8 ms, sigue abajo, 0 claves repetidas.

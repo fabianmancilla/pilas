@@ -4,12 +4,12 @@ import { Icon, type IconName } from "./icons";
 import { useBump } from "./motion";
 
 /** El vocabulario de estados: la misma palabra, color e ícono en toda la app. */
-export type StateTone = "need" | "review" | "fail" | "ok" | "routine";
+export type StateTone = "need" | "review" | "fail" | "ok" | "routine" | "run" | "queued";
 
 export function StateBadge({ tone, icon, children }: { tone: StateTone; icon?: IconName; children: ReactNode }) {
   return (
     <span className={`state-badge state-badge--${tone}`}>
-      {icon && <Icon name={icon} small />}
+      {tone === "run" ? <span className="live" aria-hidden="true" /> : icon && <Icon name={icon} small />}
       {children}
     </span>
   );

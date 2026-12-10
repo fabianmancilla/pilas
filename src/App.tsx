@@ -71,6 +71,9 @@ export default function App() {
   // Sin animar al abrir: los paneles aparecen ya en su lugar.
   const [settled, setSettled] = useState(false);
   const home = route.kind === "home";
+  // La Tarea usa el mismo lugar de la orilla derecha para su «Contexto» (F5.3a): lo llena con un portal.
+  const ctx = route.kind === "task";
+  const hasNow = home || ctx;
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -176,12 +179,14 @@ export default function App() {
   }, [runs]);
   const sideOpen = isPanelOpen("side", panels);
   const nowOpen = isPanelOpen("now", panels);
-  const nowTip = `${nowOpen ? "Ocultar" : "Mostrar"} Ahora${
+  const nowTip = ctx
+    ? `${nowOpen ? "Ocultar" : "Mostrar"} el contexto de la tarea`
+    : `${nowOpen ? "Ocultar" : "Mostrar"} Ahora${
     !nowOpen && now.count ? ` · ${[now.count - now.waiting > 0 && `${now.count - now.waiting} trabajando`, now.waiting > 0 && `${now.waiting} espera${now.waiting === 1 ? "" : "n"} tu permiso`].filter(Boolean).join(", ")}` : ""
   }`;
 
   return (
-    <div className={`app ${home ? "has-now" : ""} ${panelClasses(panels, home)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}`}>
+    <div className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}`}>
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
@@ -200,6 +205,15 @@ export default function App() {
       </main>
 
       {home && <NowPanel open={nowOpen} />}
+      {ctx && (
+        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Contexto" inert={!nowOpen}>
+          <div className="col-head">
+            <h1>Contexto</h1>
+          </div>
+          <div className="scroll" id="ctx-slot" />
+        </aside>
+      )}
+      {ctx && <EdgeHandle panel="now" controls="now-panel" label="Contexto" tip={nowTip} kbd="Ctrl Alt B" />}
       {home && <EdgeHandle panel="now" controls="now-panel" label="Ahora" tip={nowTip} kbd="Ctrl Alt B" count={now.count} waiting={now.waiting} />}
 
       {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}

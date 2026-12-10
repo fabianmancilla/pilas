@@ -20,6 +20,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | `tooltip.ts` | `installTooltips` |
 | `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
 | `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse` |
+| `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`) y `work.css` |
 
 ## Tokens
 
@@ -119,6 +120,21 @@ Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el mo
 Piezas que usan dos pantallas o más pero hablan con Rust, así que viven en `src/components/` y no en `src/ui/` (el sistema no importa `work/api`):
 
 - `FolderChooser` (`components/FolderChooser.tsx` y `.css`): elegir una carpeta sin salir de Pilas. Las sugeridas y un explorador en línea (`exploreOnly` va directo al explorador; `here` marca la carpeta del proyecto como «la de ahora»). Avisa la ruta con `onPick` y no decide nada. Con él: `FolderFacts` (las etiquetas «ya es «X»» y «git»), `FolderDropZone` (soltar una del Explorador), `folderLeaf` y `sameFolder`. Lo usan «Nuevo proyecto» y Proyecto › «Trabaja en».
+
+## La conversación
+
+La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8). Ningún mensaje se pinta como texto crudo de una herramienta:
+
+| Pieza | Qué muestra | Reglas |
+|---|---|---|
+| `StepRow` | Un paso: chevron (si tiene detalle), ícono o círculo que gira, qué hizo en pasado (`title`) o qué hace (`act`), sus datos como `Tag` y cuánto tardó | Al abrirlo: el comando y las últimas 12 líneas; «Ver toda la salida» abre `OutputViewer` encima de la conversación (nunca una barra dentro de otra). Esperando permiso: candado y «espera tu permiso» en ámbar |
+| `StepGroup` | Los pasos entre dos cosas que dice el modelo | Uno solo es su renglón; varios se pliegan en «N pasos» con íconos y resumen. Lo que corre y lo que falló siempre a la vista. «Pensó» y el plan son pasos tenues que no cuentan |
+| `EditCard` | Un archivo que cambió, con su diff corto | Nunca se pliega; «Ver en Resultados» |
+| `PermissionCard` | Un permiso, donde ocurrió | «No permitir» y `SplitButton` «Permitir ▾» (en esta tarea). Al contestarlo queda una `SysLine` antes del paso |
+| `StatusLine` | Una sola línea sobre la caja: Trabajando · Te necesita · Para revisar · Falló · En cola · Hecha · Lista | El encabezado no repite el estado. Lleva la acción que toca (Parar, Ver, Revisar cambios, Marcar hecha, Reintentar) y `MoreMenu` para lo demás |
+| `describeTool` | El registro de herramientas (y, en `bash`, de programas: git, pruebas, compilar, buscar…) | Lo desconocido cae en «Corrió `comando`». Para una herramienta nueva: una entrada en `describe.ts` y su caso en `scripts/ui/conversacion-test.ts` |
+
+`StateBadge` tiene dos tonos más para la línea de estado: `run` (Trabajando, con el punto que late) y `queued` (En cola).
 
 ## Cómo agregar algo
 

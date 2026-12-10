@@ -1,0 +1,364 @@
+/**
+ * Piezas de la conversación (F5.3a, docs/UX-CONVERSACION.md §8): pasos del trabajo plegables, tarjetas
+ * de cambios y de permisos, la línea de estado y el visor de una salida larga. Todo con `src/ui`.
+ */
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Button";
+import { StateBadge, Tag, type StateTone } from "../Badge";
+import { Icon, type IconName } from "../icons";
+import { describeTool, leaf, plain } from "./describe";
+import { editDiff, isQuiet, type Step, type ToolItem } from "./group";
+import "./work.css";
+
+/** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
+export function Inline({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  const re = /`([^`]+)`|\*\*([^*]+)\*\*/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[1] !== undefined ? <code key={m.index}>{m[1]}</code> : <b key={m.index}>{m[2]}</b>);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return <>{out}</>;
+}
+
+/** Vuelve a pintar cada segundo mientras `on` (relojes de lo que corre). */
+export function useTick(on: boolean) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+}
+
+export function fmtDur(ms: number | undefined): string {
+  // 0 = no se sabe (conversaciones viejas leídas del archivo sin hora de cada resultado).
+  if (ms === undefined || ms <= 0) return "";
+  if (ms < 1000) return `${Math.max(0.1, ms / 1000).toFixed(1)} s`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
+}
+/** Reloj de la línea de estado: 0:42, 12:05, 1:02:10. */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+
+const toolMs = (t: ToolItem) => t.durationMs ?? Date.now() - t.startedAt - (t.waitedMs ?? 0);
+const OUT_LINES = 12;
+
+/** Lo que se ve al abrir un paso: el comando, las últimas líneas y «Ver toda». */
+function StepDetail({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
+  if (step.kind === "thought") return <div className="step-detail"><div className="out out--text">{step.text}</div></div>;
+  const t = step.item;
+  const cmd = t.name === "bash" ? String(t.args.command ?? "") : "";
+  const lines = (t.output ?? "").replace(/\s+$/, "").split("\n");
+  const long = lines.length > OUT_LINES;
+  const state = t.status === "running" ? (t.waiting ? "esperando" : "corriendo") : t.status === "error" ? "falló" : "terminó bien";
+  return (
+    <div className="step-detail">
+      {(cmd || t.output) && (
+        <pre className="out">
+          {cmd && <span className="cmd">{cmd}</span>}
+          {long ? "…\n" : ""}
+          {lines.slice(-OUT_LINES).join("\n")}
+        </pre>
+      )}
+      {t.image && <img className="tool-shot" src={t.image} alt="captura" title="Abrir en grande" onClick={() => window.open(t.image, "_blank")} />}
+      <div className="out-foot">
+        {long && (
+          <button type="button" className="linkbtn" onClick={() => onView(plain(describeTool(t).title), `${cmd ? `> ${cmd}\n` : ""}${t.output}`)}>
+            Ver toda la salida ({lines.length} líneas)
+          </button>
+        )}
+        <span>{state}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Un paso: chevron (si se abre), ícono o círculo que gira, qué hizo, sus datos y cuánto tardó. */
+export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const t = step.kind === "tool" ? step.item : null;
+  const running = t ? t.status === "running" : step.kind === "thought" && step.streaming;
+  const waiting = t?.status === "running" ? t.waiting : undefined;
+  useTick(!!t && running && !waiting);
+  const info = t ? describeTool(t) : null;
+  const fail = t?.status === "error";
+  const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash"));
+  const title = step.kind === "thought" ? (running ? "Pensando…" : "Pensó") : running ? info!.act : info!.title;
+  const time = waiting ? (waiting === "permiso" ? "espera tu permiso" : "espera tu respuesta") : t && !info?.quiet ? fmtDur(toolMs(t)) : "";
+  const icon: IconName = step.kind === "thought" ? "think" : fail ? "fail" : info!.icon;
+  const cls = ["step", (step.kind === "thought" || info?.quiet) && "quiet", running && "is-run", fail && "is-fail", canOpen && "is-click", open && "open"].filter(Boolean).join(" ");
+  const toggle = () => canOpen && setOpen((v) => !v);
+  return (
+    <div
+      className={cls}
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      aria-expanded={canOpen ? open : undefined}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest(".step-detail")) return;
+        toggle();
+      }}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault();
+          toggle();
+        }
+      }}
+    >
+      <span className="rc">{canOpen && <Icon name="chev" small />}</span>
+      {running && !waiting ? <span className="spin" /> : <Icon name={waiting ? "lock" : icon} />}
+      <div className="what">
+        <span>
+          <Inline text={title} />
+        </span>
+        {!running && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
+      </div>
+      <span className={`t${waiting ? " is-wait" : ""}`}>{time}</span>
+      {open && <StepDetail step={step} onView={onView} />}
+    </div>
+  );
+});
+
+/**
+ * Los pasos entre dos cosas que dice el modelo. Uno solo es su propio renglón; varios se pliegan en
+ * «N pasos» con su resumen. Lo que corre y lo que falló quedan siempre a la vista.
+ */
+export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: string, text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const work = steps.filter((s) => !isQuiet(s));
+  const running = steps.find((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming));
+  const failed = steps.filter((s) => s.kind === "tool" && s.item.status === "error");
+  useTick(!!running);
+  if (work.length <= 1 && !failed.length) {
+    return (
+      <div className="steps">
+        {steps.map((s) => (
+          <StepRow key={s.id} step={s} onView={onView} />
+        ))}
+      </div>
+    );
+  }
+  const tools = work.filter((s): s is Extract<Step, { kind: "tool" }> => s.kind === "tool");
+  const kinds = [...new Set(tools.map((s) => describeTool(s.item).icon))].slice(0, 3);
+  const done = tools.filter((s) => s.item.status === "done");
+  const sum = done.length ? done.map((s) => plain(describeTool(s.item).title)).join(" · ") : running?.kind === "tool" ? plain(describeTool(running.item).act) : "";
+  const total = tools.reduce((a, s) => a + Math.max(0, toolMs(s.item)), 0);
+  return (
+    <div className={`steps${open ? " open" : ""}`}>
+      <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="chev" className="chev" />
+        <span className="kinds">
+          {kinds.map((k) => (
+            <Icon key={k} name={k} />
+          ))}
+        </span>
+        <span className="steps-n">{work.length === 1 ? "1 paso" : `${work.length} pasos`}</span>
+        <span className="sum">{sum}</span>
+        <span className="t">{fmtDur(total)}</span>
+      </button>
+      <div className="steps-body">{open && steps.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}</div>
+      {!open && running && running.kind === "tool" && (
+        <div className="live-step">
+          <StepRow step={running} onView={onView} />
+        </div>
+      )}
+      {!open && failed.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}
+    </div>
+  );
+}
+
+const DIFF_MAX = 14;
+
+/** Un archivo que cambió: nunca se pliega. El diff completo vive en Resultados. */
+export const EditCard = memo(function EditCard({ item, onOpen }: { item: ToolItem; onOpen?: () => void }) {
+  const path = String(item.args.path ?? item.args.file_path ?? "");
+  const write = item.name === "write";
+  const content = String(item.args.content ?? "");
+  const d = write ? null : editDiff(item.args);
+  const shown = d ? d.lines.slice(0, DIFF_MAX) : [];
+  const lines = write ? content.split("\n") : [];
+  return (
+    <div className="wcard">
+      <div className="wcard-head">
+        <Icon name={write ? "filePlus" : "edit"} />
+        <span>{write ? "Escribió" : "Cambió"}</span>
+        <b title={path}>{leaf(path)}</b>
+        {d ? (
+          <span className="lines-delta">
+            <span className="plus">+{d.add}</span>
+            <span className="minus">−{d.del}</span>
+          </span>
+        ) : (
+          <Tag small>{lines.length === 1 ? "1 línea" : `${lines.length} líneas`}</Tag>
+        )}
+        <span className="grow" />
+        {onOpen && (
+          <button type="button" className="linkbtn" onClick={onOpen}>
+            Ver en Resultados
+          </button>
+        )}
+      </div>
+      {d ? (
+        <div className="wdiff">
+          {shown.map((l, i) => (
+            <div key={i} className={`d-${l.k}`}>
+              {l.text || " "}
+            </div>
+          ))}
+          {d.lines.length > DIFF_MAX && <div className="d-ctx">… {d.lines.length - DIFF_MAX} líneas más</div>}
+        </div>
+      ) : (
+        <pre className="out">
+          {lines.slice(0, 8).join("\n")}
+          {lines.length > 8 ? "\n…" : ""}
+        </pre>
+      )}
+    </div>
+  );
+});
+
+/** Las opciones que manda el guardián (engine/extensions/permissions.ts › OPTIONS). */
+export const PERM_ONCE = "Permitir una vez";
+export const PERM_SESSION = "Permitir en esta sesión";
+export const PERM_DENY = "Rechazar";
+
+/** «🔐 Pilas quiere publicar en origin:\ngit push origin main» → quién, qué y el detalle. */
+export function parsePermission(title: string): { what: string; detail: string } {
+  const [head, ...rest] = title.replace(/^🔐\s*/, "").split("\n");
+  return { what: head.replace(/:\s*$/, ""), detail: rest.join("\n").trim() };
+}
+
+/** Un permiso: donde ocurrió, en ámbar, con «Permitir» y sus variantes en un solo botón. */
+export function PermissionCard({ title, left, onReply }: { title: string; left?: number; onReply: (value: string) => void }) {
+  const { what, detail } = parsePermission(title);
+  const oneLine = detail && !detail.includes("\n") && detail.length <= 90;
+  return (
+    <div className="wcard is-need" data-need="perm">
+      <div className="wcard-head">
+        <StateBadge tone="need" icon="lock">
+          Permiso
+        </StateBadge>
+        {oneLine && (
+          <Tag code title={detail}>
+            {detail}
+          </Tag>
+        )}
+      </div>
+      <p className="why">{what[0]?.toUpperCase() + what.slice(1)}.</p>
+      {detail && !oneLine && <pre className="out">{detail}</pre>}
+      <div className="wcard-acts">
+        <span className="note">{left !== undefined ? `Si no respondes en ${left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}, se rechaza.` : ""}</span>
+        <Button onClick={() => onReply(PERM_DENY)}>No permitir</Button>
+        <SplitButton
+          label="Permitir"
+          onClick={() => onReply(PERM_ONCE)}
+          menuLabel="Más formas de permitir"
+          options={[{ key: "session", label: "Permitir en esta tarea", hint: "lo mismo no vuelve a preguntar en esta conversación", onSelect: () => onReply(PERM_SESSION) }]}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Una línea de registro en medio de la conversación: «Permitido una vez · git push». */
+export function SysLine({ text, tone }: { text: string; tone?: "info" | "warn" | "error" }) {
+  return <div className={`sys${tone === "error" ? " is-fail" : ""}`}>{text}</div>;
+}
+
+export type StatusTone = "run" | "need" | "review" | "fail" | "ok" | "queued" | "idle";
+const STATUS_BADGE: Record<StatusTone, [StateTone, string, IconName | undefined]> = {
+  run: ["run", "Trabajando", undefined],
+  need: ["need", "Te necesita", "alert"],
+  review: ["review", "Para revisar", "eye"],
+  fail: ["fail", "Falló", "fail"],
+  ok: ["ok", "Hecha", "check"],
+  queued: ["queued", "En cola", "clock"],
+  idle: ["queued", "Lista", "circle"],
+};
+
+/**
+ * La línea de estado (§8): si va bien, si te necesita o si falló, con la acción que toca. Va sobre la
+ * caja de escribir, siempre; el encabezado ya no repite el estado.
+ */
+export function StatusLine({ tone, label, since, actions, children }: { tone: StatusTone; label?: string; since?: number | null; actions?: ReactNode; children: ReactNode }) {
+  useTick(!!since);
+  const [badge, text, icon] = STATUS_BADGE[tone];
+  const [prev, setPrev] = useState(tone);
+  const arrive = prev !== tone && (tone === "need" || tone === "fail" || tone === "review");
+  useEffect(() => {
+    const t = setTimeout(() => setPrev(tone), 900);
+    return () => clearTimeout(t);
+  }, [tone]);
+  return (
+    <div className={`sline s-${tone}${arrive ? " arrive" : ""}`} role="status">
+      <StateBadge tone={badge} icon={icon}>
+        {label ?? text}
+      </StateBadge>
+      <span className="what">{children}</span>
+      {since ? <span className="t">{clock(Date.now() - since)}</span> : null}
+      {actions && <span className="acts">{actions}</span>}
+    </div>
+  );
+}
+
+/** Puntos del plan junto a «paso 2 de 4». */
+export function PlanDots({ total, done }: { total: number; done: number }) {
+  return (
+    <span className="plan-dots" aria-hidden="true">
+      {Array.from({ length: total }, (_, i) => (
+        <i key={i} className={i < done ? "is-on" : i === done ? "is-now" : ""} />
+      ))}
+    </span>
+  );
+}
+
+/** Toda la salida de un paso, encima de la conversación (sin barras dentro de barras). Esc cierra. */
+export function OutputViewer({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  return (
+    <div className="viewer" role="dialog" aria-label={title}>
+      <div className="viewer-head">
+        <b>{title}</b>
+        <Button size="sm" onClick={() => void navigator.clipboard?.writeText(text)}>
+          Copiar
+        </Button>
+        <Button size="sm" icon="x" kbd="Esc" onClick={onClose}>
+          Cerrar
+        </Button>
+      </div>
+      <pre className="out">{text}</pre>
+    </div>
+  );
+}
+
+/** «···»: acciones que no son la principal (Otro intento, Descartar). */
+export function MoreMenu({ options, disabled, label = "Más acciones" }: { options: MenuOption[]; disabled?: boolean; label?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="more-menu">
+      <IconButton icon="dots" label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)} />
+      {open && <PopMenu options={options.map((o) => ({ ...o, onSelect: () => (setOpen(false), o.onSelect()) }))} onClose={() => setOpen(false)} />}
+    </span>
+  );
+}

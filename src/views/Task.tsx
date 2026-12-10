@@ -4,7 +4,8 @@
  * Descartar. Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada:
  * escribir continúa su conversación. Pestañas Conversación · Resultados (F2.7, `Results.tsx`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { navigate } from "../nav";
 import { RoutineRunBanner } from "./Routines";
 import {
@@ -21,27 +22,30 @@ import {
   runsOfTask,
   taskRun,
   GENERAL,
-  RUN_STATE_LABEL,
-  TASK_STATUS_LABEL,
+  planOf,
+  RETRY_MESSAGE,
   type PromptMode,
   fmtUsd,
   ownCost,
   ownTokens,
+  type InboxItem,
   type Run,
   type Task,
 } from "../work/api";
+import type { Dialog, Item } from "../pi/store";
 import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
-import type { Item } from "../pi/store";
 import { cacheTask, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { MilestoneSelect } from "./Roadmap";
-import { TaskProposals } from "./Proposal";
 import { ModelSelect } from "../work/models";
-import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, RecallBlock, SubagentCard, ToolCard, type PermMode } from "../components/chat";
+import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { EditableText, Glyph, PlanBlock, toast, toastError } from "../components/ui";
-import { AttemptDialog, ChangesSummary, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { reducedMotion, replay } from "../ui";
+import { EditableText, Glyph, toast, toastError } from "../components/ui";
+import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
+import { Button, Icon, reducedMotion, replay, type MenuOption } from "../ui";
+import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
+import { TaskContext } from "./TaskContext";
+import { leaf } from "../ui/work/describe";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -58,7 +62,6 @@ function useDraft(taskId: string): [string, (v: string) => void] {
 }
 
 /** Trabajos del panel: los más recientes (los demás siguen en la conversación). */
-const JOBS_SHOWN = 40;
 
 /** Tokens y costo de este intento (sin lo que ya llevaba la conversación que continúa) y, con varios intentos, de toda la tarea. */
 function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
@@ -76,6 +79,30 @@ function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
       {many && <span className="muted"> · tarea {fmtUsd(task)}</span>}
     </span>
   );
+}
+
+/** Al abrir una tarea a media marcha: el primer paso después de tu último mensaje (si ya hubo uno). */
+function turnStartOf(items: Item[]): number | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind !== "user") continue;
+    const t = items.slice(i + 1).find((x) => x.kind === "tool");
+    return t && t.kind === "tool" ? t.startedAt : null;
+  }
+  return null;
+}
+
+/** Un permiso o pregunta pendiente de Inicio (inbox.rs guarda la petición de Pi en `payload`). */
+function dialogOfInbox(i: InboxItem): Dialog | null {
+  let p: { dialogId?: string; method?: string; request?: Record<string, any> } = {};
+  try {
+    p = JSON.parse(i.payload ?? "{}");
+  } catch {
+    return null;
+  }
+  if (!p.dialogId) return null;
+  const r = p.request ?? {};
+  const method = (p.method ?? r.method ?? "select") as Dialog["method"];
+  return { id: p.dialogId, method, title: r.title ?? i.title, message: r.message, options: r.options ?? [], placeholder: r.placeholder, prefill: r.prefill, timeout: r.timeout, at: i.createdAt };
 }
 
 export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
@@ -106,7 +133,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const [globalPerm, setGlobalPerm] = useState<PermMode | null>(null);
   const [busy, setBusy] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
-  const [showLog, setShowLog] = useState(false);
   /** Conversación o Resultados (F2.7). */
   const [tab, setTab] = useState<"chat" | "results">("chat");
   const [attemptOpen, setAttemptOpen] = useState(false);
@@ -183,6 +209,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
   const files = useRunChanges(shown?.id ?? null);
+  const inbox = useWork((s) => s.inbox);
+  // Lo que pidió antes de abrir la tarea (sin adjuntar no llegan sus eventos) está en Inicio con el mismo
+  // id de diálogo: también va al final de la conversación, donde se contesta igual.
+  const dialogs = useMemo(() => {
+    const own = view?.dialogs ?? [];
+    if (!last) return own;
+    const extra = inbox
+      .filter((i) => i.runId === last.id && !i.resolvedAt && (i.kind === "permission" || i.kind === "question"))
+      .map(dialogOfInbox)
+      .filter((d): d is Dialog => !!d && !own.some((o) => o.id === d.id));
+    return extra.length ? [...own, ...extra] : own;
+  }, [view?.dialogs, inbox, last]);
 
   // Resultados empieza arriba (el encabezado del intento) al cambiar de pestaña o de intento.
   useEffect(() => {
@@ -202,10 +240,27 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     return () => setCurrentRun(null);
   }, [isLast, last?.id]);
 
-  const jobs = useMemo(
-    () => (view?.items ?? []).filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool").reverse(),
-    [view?.items],
-  );
+  // «Contexto» va en el panel de la orilla que pone App.tsx (mismo lugar que «Ahora»): un portal.
+  const [ctxSlot, setCtxSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setCtxSlot(document.getElementById("ctx-slot")), []);
+  /** Lo que te necesita (permiso, pregunta) está a la vista en la conversación. */
+  const [needVisible, setNeedVisible] = useState(true);
+  const showNeed = () => {
+    setTab("chat");
+    requestAnimationFrame(() => document.querySelector(".conv-scroll [data-need]")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }));
+  };
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  // Estable: la conversación no vuelve a pintar todas sus partes en cada fragmento del streaming.
+  const openResults = useCallback(() => setTab("results"), []);
+  /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
+  const turnRef = useRef<{ run: string; at: number } | null>(null);
+  // La caja crece con el texto (40 → 160 px) y vuelve a una línea al enviar.
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`;
+  }, [draft]);
 
   if (missing) return <div className="view-empty">Esta tarea no existe.</div>;
   if (!task || runs === null) return <div className="view-empty">Cargando…</div>;
@@ -323,85 +378,200 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const replyDialog = (dialogId: string, reply: Record<string, unknown> | null) => {
     if (!shown) return;
     if (reply) void runDialogReply(shown.id, dialogId, reply).catch(toastError);
+    // Un permiso respondido deja su línea de registro donde ocurrió (§8: «después queda una línea»).
+    const d = dialogs.find((x) => x.id === dialogId);
+    if (reply && d?.title?.startsWith("🔐")) {
+      const { detail, what } = parsePermission(d.title);
+      const how = reply.value === PERM_ONCE ? "Permitido una vez" : reply.value === PERM_SESSION ? "Permitido en esta tarea" : "No lo permitiste";
+      const first = detail.split("\n")[0] || what;
+      const short = /^[A-Za-z]:[\\/]|^\//.test(first) && !/\s/.test(first) ? leaf(first) : first.slice(0, 90);
+      dispatchTo(shown.id, { type: "notice", text: `${how} · ${short}`, tone: reply.value === PERM_DENY ? "warn" : "info", beforeWaiting: true });
+    }
     dispatchTo(shown.id, { type: "dialogDone", id: dialogId });
   };
 
-  // ── Acciones según el estado ──
-  let actions: React.ReactNode = null;
-  if (task.status === "archived") {
-    actions = (
-      <button onClick={() => void act(() => moveTaskNoted(id, "backlog"))} disabled={busy}>
-        Desarchivar
-      </button>
-    );
+  // ── La línea de estado (F5.3a, docs/UX-CONVERSACION.md §8): una sola, sobre la caja; el encabezado
+  // ya no repite el estado. Dice si va bien, si te necesita o si falló, con la acción que toca. ──
+  const plan = planOf(shown ?? null);
+  const permDialog = isLast ? dialogs.find((d) => d.title?.startsWith("🔐")) : undefined;
+  const askDialog = isLast ? dialogs.find((d) => !d.title?.startsWith("🔐")) : undefined;
+  const retry = () => act(async () => runPrompt(last!.id, RETRY_MESSAGE));
+  const moreActions: MenuOption[] = [
+    { key: "attempt", label: "Otro intento", hint: "conversación nueva: otro modelo o Claude Code", onSelect: () => newAttempt() },
+    { key: "discard", label: "Descartar", hint: "cierra este intento; la tarea vuelve a Siguiente", onSelect: () => void discard() },
+  ];
+  const added = files?.reduce((n, f) => n + f.added, 0) ?? 0;
+  const removed = files?.reduce((n, f) => n + f.removed, 0) ?? 0;
+  if (working && last) {
+    if (turnRef.current?.run !== last.id) turnRef.current = { run: last.id, at: turnStartOf(view?.items ?? []) ?? Date.now() };
+  } else turnRef.current = null;
+  type Sline = { tone: StatusTone; label?: string; what: React.ReactNode; since?: number | null; actions?: React.ReactNode };
+  let sl: Sline;
+  if (!isLast) {
+    sl = {
+      tone: "idle",
+      label: "Intento anterior",
+      what: `Viendo el intento ${shown?.attempt} (cerrado).`,
+      actions: (
+        <button type="button" className="linkbtn" onClick={() => setPicked(null)}>
+          Ir al último
+        </button>
+      ),
+    };
+  } else if (task.status === "archived") {
+    sl = { tone: "idle", label: "Archivada", what: "No aparece en las listas.", actions: <Button size="sm" onClick={() => void act(() => moveTaskNoted(id, "backlog"))}>Desarchivar</Button> };
   } else if (!last) {
-    actions = (
-      <button className="primary" onClick={() => void execute()} disabled={busy} title="Pilas recibe el título, «hecho cuando», las notas y el objetivo del proyecto, más lo que escribas abajo">
-        ▶ Ejecutar
-      </button>
-    );
+    sl = {
+      tone: "idle",
+      what: `Al ejecutarla, Pilas recibe el título${task.doneWhen ? ", «hecho cuando»" : ""}${task.notes ? ", las notas" : ""}${project && project.id !== GENERAL && project.goal ? " y el objetivo del proyecto" : ""}.`,
+    };
+  } else if (last.state === "queued" || last.state === "waiting") {
+    sl = { tone: "queued", what: queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : "Esperando turno del modelo." };
+  } else if (last.state === "starting") {
+    sl = { tone: "queued", label: "Arrancando", what: "Pilas prepara la conversación…" };
+  } else if (last.state === "needs_you") {
+    sl = {
+      tone: "need",
+      what: permDialog ? (
+        <>
+          Pide permiso para <b>{parsePermission(permDialog.title ?? "").what.replace(/^.*? quiere /, "")}</b>
+        </>
+      ) : askDialog ? (
+        <>
+          Pregunta: <b>{(askDialog.title ?? "").split("\n")[0]}</b>
+        </>
+      ) : (
+        <Inline text={last.activity ?? "Espera tu respuesta."} />
+      ),
+      actions: !needVisible && (permDialog || askDialog) && (
+        <button type="button" className="linkbtn" onClick={showNeed}>
+          Ver
+        </button>
+      ),
+    };
+  } else if (working) {
+    sl = {
+      tone: "run",
+      what: (
+        <>
+          <b>{last.activity ? <Inline text={`${last.activity[0].toUpperCase()}${last.activity.slice(1)}`} /> : "Trabajando"}</b>
+          {plan && plan.done < plan.steps.length && (
+            <>
+              {" "}
+              · paso {plan.done + 1} de {plan.steps.length}
+              <PlanDots total={plan.steps.length} done={plan.done} />
+            </>
+          )}
+        </>
+      ),
+      since: turnRef.current?.at ?? last.startedAt ?? last.createdAt,
+      actions: (
+        <Button size="sm" variant="ghost" icon="stop" onClick={() => void stop()} disabled={busy}>
+          Parar
+        </Button>
+      ),
+    };
   } else if (last.state === "review") {
-    actions = (
-      <>
-        <button className="primary" onClick={() => void accept()} disabled={busy} title="Marcar la tarea como hecha">
-          ✓ Aceptar
-        </button>
-        <button onClick={() => newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea: otro modelo o Claude Code, desde cero o encima de lo que hay">
-          ↻ Otro intento
-        </button>
-        <button className="ghost" onClick={() => void discard()} disabled={busy} title="Cerrar este intento; la tarea vuelve a Siguiente">
-          Descartar
-        </button>
-      </>
-    );
+    sl = {
+      tone: "review",
+      what: files?.length ? (
+        <>
+          <b>{files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}</b> · +{added} −{removed}
+        </>
+      ) : (
+        <b>Terminó. ¿Quedó como querías?</b>
+      ),
+      actions: (
+        <>
+          {!!files?.length && tab !== "results" && (
+            <Button size="sm" onClick={() => setTab("results")}>
+              Revisar cambios
+            </Button>
+          )}
+          <MoreMenu options={moreActions} disabled={busy} />
+          <Button size="sm" variant="primary" icon="check" onClick={() => void accept()} disabled={busy}>
+            Marcar hecha
+          </Button>
+        </>
+      ),
+    };
   } else if (last.state === "failed" || last.state === "stopped") {
-    actions = (
-      <>
-        <button onClick={() => newAttempt()} disabled={busy} title="Conversación nueva con el contexto de la tarea: otro modelo o Claude Code, desde cero o encima de lo que hay">
-          ↻ Otro intento
-        </button>
-        <button className="ghost" onClick={() => void discard()} disabled={busy} title="Cerrar este intento; la tarea vuelve a Siguiente">
-          Descartar
-        </button>
-      </>
-    );
-  } else if (last.state === "closed" && task.status === "done") {
-    actions = (
-      <button className="ghost" onClick={() => void act(() => moveTaskNoted(id, "next"))} disabled={busy} title="Volver a Siguiente sin ejecutar">
-        Reabrir
-      </button>
-    );
-  } else if (last.state === "closed") {
-    // Descartada o regresada al plan: empezar de cero (o escribir abajo para continuar la conversación).
-    actions = (
-      <button className="primary" onClick={() => void execute()} disabled={busy} title="Conversación nueva con el contexto de la tarea; para seguir la anterior, escribe abajo">
-        ▶ Ejecutar de nuevo
-      </button>
-    );
+    sl = {
+      tone: "fail",
+      label: last.state === "stopped" ? "Detenida" : undefined,
+      what: <b>{last.state === "stopped" ? "La paraste." : (last.error ?? "Algo salió mal.")}</b>,
+      actions: (
+        <>
+          <MoreMenu options={moreActions} disabled={busy} />
+          <Button size="sm" variant="primary" icon="loop" onClick={() => void retry()} disabled={busy}>
+            {last.state === "stopped" ? "Seguir" : "Reintentar"}
+          </Button>
+        </>
+      ),
+    };
+  } else if (task.status === "done") {
+    sl = { tone: "ok", what: "La marcaste como hecha.", actions: <Button size="sm" onClick={() => void act(() => moveTaskNoted(id, "next"))}>Reabrir</Button> };
+  } else {
+    sl = {
+      tone: "idle",
+      label: "Cerrada",
+      what: canContinue ? "Escribe abajo para seguir esta conversación." : "Este intento terminó.",
+      actions: (
+        <Button size="sm" icon="play" onClick={() => void execute()} disabled={busy} title="Conversación nueva con el contexto de la tarea; para seguir la anterior, escribe abajo">
+          Ejecutar de nuevo
+        </Button>
+      ),
+    };
   }
 
   const composerDisabled = busy || starting || !isLast || task.status === "archived";
   const placeholder = !isLast
     ? "Estás viendo un intento anterior."
     : !last
-      ? "Instrucciones para empezar (opcional). Enter ejecuta."
+      ? "Instrucciones para empezar (opcional)…"
       : working
-        ? "Corrige el rumbo (Enter) o encola para después (⏭)…"
+        ? permDialog
+          ? "¿Prefieres otra cosa? Escríbela…"
+          : "Corrige el rumbo…"
         : queuedWhy
           ? "En cola: empieza sola en cuanto haya lugar."
           : starting
             ? "Arrancando…"
-          : last.state === "review"
-            ? "Pide cambios o sigue la conversación…"
-            : last.state === "closed"
-              ? canContinue
-                ? "Escribe para continuar esta conversación…"
-                : "Escribe para empezar de nuevo…"
-              : "Escribe para continuar…";
+            : last.state === "review"
+              ? "¿Algo que cambiar?"
+              : last.state === "failed"
+                ? "O dile qué hacer distinto…"
+                : last.state === "closed"
+                  ? canContinue
+                    ? "Escribe para seguir…"
+                    : "Escribe para empezar de nuevo…"
+                  : "Escribe para continuar…";
+  const kbd = !last ? (
+    <>
+      <kbd>Enter</kbd> ejecuta
+    </>
+  ) : working ? (
+    <>
+      <kbd>Enter</kbd> corrige ahora · <kbd>Ctrl Enter</kbd> lo deja para después
+    </>
+  ) : (
+    <>
+      <kbd>Enter</kbd> envía · <kbd>Shift Enter</kbd> otra línea
+    </>
+  );
+  /** Enter sin texto: la caja tiembla (ningún botón se ve apagado, §8 regla 6). */
+  const shake = () => {
+    const el = composerRef.current;
+    if (el) replay(el, "shake");
+    el?.focus();
+  };
+  const submit = (mode: PromptMode) => {
+    if (!last) return void execute();
+    if (!draft.trim()) return shake();
+    void send(mode);
+  };
+  const queued = view ? [...view.queue.steering.map((t) => ["Se lo digo al terminar el paso en curso", t]), ...view.queue.followUp.map((t) => ["Para cuando termine", t])] : [];
   const today = localDate();
-  const subagents = view?.subagents?.agents ?? [];
-  const activeSubagents = subagents.filter((a) => a.status === "running" || a.status === "queued").length;
-  const activeJobs = jobs.filter((j) => j.status === "running").length + activeSubagents;
 
   return (
     <div className="task">
@@ -416,16 +586,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
           <h1>
             <EditableText value={task.title} placeholder="Título" onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
           </h1>
-          {last && last.state !== "closed" ? (
-            <span className={`pill run-${last.state}`} title={last.error ?? `Tarea: ${TASK_STATUS_LABEL[task.status]}`}>
-              {queuedWhy ?? RUN_STATE_LABEL[last.state]}
-              {last.activity && working ? ` · ${last.activity}` : ""}
-            </span>
-          ) : (
-            <span className={`pill st-${task.status}`}>{TASK_STATUS_LABEL[task.status]}</span>
-          )}
           <div className="spacer" />
-          <div className="row-actions">{actions}</div>
         </div>
         <div className="task-fields">
           <span className="field-label">Hecho cuando</span>
@@ -473,45 +634,38 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
             <EditableText multiline value={task.notes} placeholder="Notas, enlaces, contexto (Ctrl+Enter guarda)…" onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
           </div>
         )}
-        <div className="run-meta">
-          {runs.length > 1 ? (
-            <select className="attempt" value={shown?.id ?? ""} onChange={(e) => setPicked(e.target.value === last?.id ? null : e.target.value)} title="Intentos de esta tarea">
-              {runs.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Intento {r.attempt} de {runs.length}
-                  {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${r.model}` : ""}
-                </option>
-              ))}
-            </select>
-          ) : last ? (
-            <span className="muted">Intento 1</span>
-          ) : (
-            <span className="muted">Sin ejecutar</span>
-          )}
-          <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting || !isLast} />
-          <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting || !isLast} onChange={(m) => void pickPerm(m)} />
-          {shown && (
-            <span className="mono cwd" title={shown.cwd}>
-              {shortPath(shown.cwd)}
-            </span>
-          )}
-          <div className="spacer" />
-          {shown && <RunUsage run={shown} runs={runs ?? []} />}
-        </div>
-        <ChangesSummary files={files} onOpen={() => setTab("results")} />
         <RoutineRunBanner task={task} run={shown ?? null} />
       </header>
 
-      <div className="task-body">
-        <section className="chat">
+      <div className="task-body is-conv">
+        <section className="chat conv">
           {shown && (
-            <div className="tabs" role="tablist">
+            <div className="tabs run-tabs" role="tablist">
               <button role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}>
                 Conversación
               </button>
               <button role="tab" aria-selected={tab === "results"} className={tab === "results" ? "on" : ""} onClick={() => setTab("results")}>
                 Resultados{files?.length ? ` · ${files.length === 1 ? "1 archivo" : `${files.length} archivos`}` : ""}
               </button>
+              <div className="spacer" />
+              <div className="run-meta">
+                {runs.length > 1 ? (
+                  <select className="attempt" value={shown?.id ?? ""} onChange={(e) => setPicked(e.target.value === last?.id ? null : e.target.value)} title="Intentos de esta tarea">
+                    {runs.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        Intento {r.attempt} de {runs.length}
+                        {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${r.model}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="muted">Intento 1</span>
+                )}
+                <span className="mono cwd" title={shown.cwd}>
+                  {shortPath(shown.cwd)}
+                </span>
+                <RunUsage run={shown} runs={runs ?? []} />
+              </div>
             </div>
           )}
           {tab === "results" && shown ? (
@@ -521,139 +675,100 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               </ErrorBoundary>
             </div>
           ) : (
-          <ChatWindow items={view?.items ?? []} resetKey={shown?.id ?? task.id}>
-            {!last && (
-              <div className="empty">
-                <h2>Lista para ejecutar</h2>
-                <p>
-                  Al ejecutarla, Pilas recibe el título{task.doneWhen ? ", «hecho cuando»" : ""}
-                  {task.notes ? ", las notas" : ""}
-                  {project && project.id !== GENERAL && project.goal ? " y el objetivo del proyecto" : ""} en el primer mensaje. Puedes agregar instrucciones abajo.
-                </p>
-              </div>
+            <ChatWindow
+              items={view?.items ?? []}
+              resetKey={shown?.id ?? task.id}
+              onOpenResults={openResults}
+              onNeedVisible={setNeedVisible}
+              tail={
+                isLast && dialogs.length > 0 && dialogs.map((d) => <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />)
+              }
+            >
+              {!last && (
+                <div className="empty">
+                  <h2>Lista para ejecutar</h2>
+                  <p>Escribe abajo instrucciones extra si quieres, y Enter.</p>
+                </div>
+              )}
+              {last && view && view.items.length === 0 && <div className="empty muted">{starting ? "Arrancando…" : queuedWhy ? "En cola." : "Sin mensajes todavía."}</div>}
+            </ChatWindow>
+          )}
+
+          <div className="conv-dock">
+            {sl.tone === "need" && !needVisible && tab === "chat" && (
+              <button type="button" className="jump" onClick={showNeed}>
+                <Icon name="arrowDown" small />
+                {permDialog ? "Te pide permiso" : "Te pregunta algo"}
+              </button>
             )}
-            {last && view && view.items.length === 0 && <div className="empty muted">{queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : starting ? "Arrancando…" : "Sin mensajes todavía."}</div>}
-          </ChatWindow>
-          )}
-
-          {!!view?.dialogs.length && isLast && (
-            <div className="dialogs">
-              {view.dialogs.map((d) => (
-                <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />
+            <div className="conv-dock-in">
+              <StatusLine tone={sl.tone} label={sl.label} since={sl.since} actions={sl.actions}>
+                {sl.what}
+              </StatusLine>
+              {queued.map(([why, t], i) => (
+                <div key={i} className="queued-note">
+                  <Icon name="clock" small />
+                  <span>
+                    {why}: «{t}»
+                  </span>
+                </div>
               ))}
+              {isLast && (
+                <>
+                  <div className="compose">
+                    <textarea
+                      ref={composerRef}
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          submit(working && (e.ctrlKey || e.metaKey) ? "follow_up" : "prompt");
+                        }
+                      }}
+                      placeholder={placeholder}
+                      disabled={composerDisabled}
+                      rows={1}
+                    />
+                    <div className="btns">
+                      {!last ? (
+                        <Button variant="primary" icon="play" onClick={() => void execute()} disabled={composerDisabled}>
+                          Ejecutar
+                        </Button>
+                      ) : working ? (
+                        <>
+                          <Button onClick={() => submit("follow_up")} disabled={busy} title="Se entrega cuando termine">
+                            Después
+                          </Button>
+                          <Button variant="primary" icon="send" onClick={() => submit("prompt")} disabled={busy} title="Se entrega al terminar el paso en curso">
+                            Corregir
+                          </Button>
+                        </>
+                      ) : (
+                        <Button variant="primary" icon="send" onClick={() => submit("prompt")} disabled={composerDisabled}>
+                          {last.state === "review" ? "Pedir cambios" : "Enviar"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="compose-foot">
+                    <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} />
+                    <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
+                    <span className="kb">{kbd}</span>
+                  </div>
+                </>
+              )}
             </div>
-          )}
-
-          {view && (view.queue.steering.length > 0 || view.queue.followUp.length > 0) && (
-            <div className="queue">
-              En cola: {[...view.queue.steering.map((s) => `↪ ${s}`), ...view.queue.followUp.map((s) => `⏭ ${s}`)].join(" · ")}
-            </div>
-          )}
-
-          {!isLast ? (
-            <div className="composer composer-note">
-              Viendo el intento {shown?.attempt} (cerrado).{" "}
-              <button className="link" onClick={() => setPicked(null)}>
-                Ir al último
-              </button>
-            </div>
-          ) : (
-            <div className="composer">
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    if (!last && !draft.trim()) void execute();
-                    else void send("prompt");
-                  }
-                }}
-                placeholder={placeholder}
-                disabled={composerDisabled}
-                rows={3}
-              />
-              <div className="composer-actions">
-                {working ? (
-                  <>
-                    <button onClick={() => void send("steer")} disabled={!draft.trim() || busy} title="Se entrega tras la herramienta en curso">
-                      ↪ Corregir
-                    </button>
-                    <button onClick={() => void send("follow_up")} disabled={!draft.trim() || busy} title="Se entrega cuando termine">
-                      ⏭ Después
-                    </button>
-                    <button className="danger" onClick={() => void stop()} disabled={busy}>
-                      ■ Parar
-                    </button>
-                  </>
-                ) : !last ? (
-                  <button className="primary" onClick={() => void execute()} disabled={composerDisabled}>
-                    ▶ Ejecutar
-                  </button>
-                ) : (
-                  <button className="primary" onClick={() => void send("prompt")} disabled={composerDisabled || !draft.trim()}>
-                    {last.state === "review" ? "Pedir cambios" : "Enviar"}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+          </div>
         </section>
-
-        <aside className="side">
-          <ErrorBoundary name="Propuesta">
-            <TaskProposals taskId={task.id} planning={task.kind === "planning"} review={task.kind === "review"} />
-          </ErrorBoundary>
-          <ErrorBoundary name="Plan">
-            <PlanBlock run={shown ?? null} />
-          </ErrorBoundary>
-          <ErrorBoundary name="Memoria">
-            <RecallBlock
-              mem={view?.memory ?? null}
-              retro={view?.retro ?? null}
-              projectId={task.projectId}
-              runId={shown?.id ?? null}
-              sessionFile={shown?.sessionFile ?? null}
-              canRetro={!!shown?.sessionFile}
-              onError={toastError}
-            />
-          </ErrorBoundary>
-          {subagents.length > 0 && (
-            <>
-              <div className="side-head">
-                <h3>Subagentes</h3>
-                <span className="muted">{activeSubagents > 0 ? `${activeSubagents} activos` : `${subagents.length} terminados`}</span>
-              </div>
-              <div className="subagents">
-                {subagents.map((a) => (
-                  <ErrorBoundary key={a.id} name="subagente">
-                    <SubagentCard a={a} onError={toastError} />
-                  </ErrorBoundary>
-                ))}
-              </div>
-            </>
-          )}
-          <div className="side-head">
-            <h3>Trabajos</h3>
-            <span className="muted">{activeJobs > 0 ? `${activeJobs} en curso` : "sin trabajos activos"}</span>
-          </div>
-          <div className="jobs">
-            {jobs.length === 0 && <p className="muted small">Aquí aparecen herramientas y subagentes (Claude Code, etc.) con su avance en vivo.</p>}
-            {jobs.slice(0, JOBS_SHOWN).map((j) => (
-              <ToolCard key={j.id} item={j} />
-            ))}
-            {jobs.length > JOBS_SHOWN && <p className="muted small">y {jobs.length - JOBS_SHOWN} anteriores (en la conversación).</p>}
-          </div>
-          {view && (
-            <>
-              <button className="log-toggle" onClick={() => setShowLog((v) => !v)}>
-                {showLog ? "Ocultar" : "Ver"} registro del motor ({view.log.length})
-              </button>
-              {showLog && <pre className="log">{view.log.slice(-150).join("\n")}</pre>}
-            </>
-          )}
-        </aside>
       </div>
+      {ctxSlot &&
+        createPortal(
+          <ErrorBoundary name="Contexto">
+            <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} onOpenResults={openResults} />
+          </ErrorBoundary>,
+          ctxSlot,
+        )}
       {attemptOpen && (
         <AttemptDialog task={task} project={project} runs={runs} draft={draft} onClose={() => setAttemptOpen(false)} onStarted={(run) => void attemptStarted(run).catch(toastError)} />
       )}

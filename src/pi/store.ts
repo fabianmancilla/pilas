@@ -112,7 +112,8 @@ export type State = {
 export type Action =
   | { type: "starting" }
   | { type: "bridge"; ev: BridgeEvent }
-  | { type: "notice"; text: string; tone?: "info" | "warn" | "error" }
+  /** `beforeWaiting`: va antes de la herramienta que esperaba (p. ej. «Permitido una vez» antes del paso que lo pidió). */
+  | { type: "notice"; text: string; tone?: "info" | "warn" | "error"; beforeWaiting?: boolean }
   | { type: "clear" }
   | { type: "dialogDone"; id: string }
   | { type: "recovering"; attempt: number }
@@ -459,7 +460,11 @@ export function itemsFromMessages(messages: any[]): Item[] {
     } else if (m.role === "toolResult") {
       const i = tools.get(m.toolCallId);
       const it = i !== undefined ? items[i] : undefined;
-      if (it && it.kind === "tool") items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content) };
+      if (it && it.kind === "tool") {
+        // Sin eventos no hay duración: la aproxima la hora del resultado menos la del mensaje que la pidió.
+        const took = typeof m.timestamp === "number" && it.startedAt ? Math.max(0, m.timestamp - it.startedAt) : 0;
+        items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content), durationMs: took };
+      }
     }
   }
   return items;
@@ -497,8 +502,14 @@ export function reducer(state: State, action: Action): State {
       return go(state, "stopped", "manual");
     case "hydrate":
       return { ...state, items: itemsFromMessages(action.messages) };
-    case "notice":
-      return notice(state, action.text, action.tone);
+    case "notice": {
+      let at = -1;
+      if (action.beforeWaiting) for (let i = state.items.length - 1; i >= 0 && at < 0; i--) if (state.items[i].kind === "tool" && (state.items[i] as { waiting?: string }).waiting) at = i;
+      if (at < 0) return notice(state, action.text, action.tone);
+      const items = [...state.items];
+      items.splice(at, 0, { kind: "notice", id: uid("notice"), text: action.text, tone: action.tone ?? "info" });
+      return { ...state, items };
+    }
     case "clear":
       return { ...state, items: [], usage: initialState.usage, subagents: null, queue: initialState.queue };
     case "dialogDone": {

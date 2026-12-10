@@ -761,6 +761,8 @@ export const saveRoutine = (input: RoutineSave) => invoke<RoutineView>("routine_
 export const setRoutineEnabled = (id: string, enabled: boolean) => invoke<RoutineView>("routine_set_enabled", { id, enabled });
 export const deleteRoutine = (id: string) => invoke<void>("routine_delete", { id });
 export const runRoutineNow = (id: string) => invoke<Run>("routine_run_now", { id });
+/** Lo que se le dice al modelo al reintentar un intento que falló (Inicio y la Tarea). */
+export const RETRY_MESSAGE = "El intento anterior falló. Inténtalo de nuevo desde donde te quedaste.";
 export const allowAndRetry = (runId: string, keys?: string[]) => invoke<Run>("routine_allow_retry", { runId, keys: keys ?? null });
 export const disallowRoutine = (id: string, keys: string[]) => invoke<RoutineView>("routine_disallow", { id, keys });
 export const routineRuns = (id: string, limit = 20) => invoke<Run[]>("routine_runs", { id, limit });
