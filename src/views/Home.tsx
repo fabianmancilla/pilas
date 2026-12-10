@@ -6,7 +6,7 @@
  * (NowPanel.tsx).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { navigate } from "../nav";
+import { navigate, type Route } from "../nav";
 import {
   allowAndRetry,
   getSetting,
@@ -178,7 +178,22 @@ type Ctx = {
   open: (item: InboxItem, focus?: "proposals") => void;
 };
 
-const openTask = (item: InboxItem, focus?: "proposals") => item.taskId && navigate({ kind: "task", id: item.taskId, focus });
+const openTask = (item: InboxItem, focus?: "proposals") => {
+  if (item.taskId) return navigate({ kind: "task", id: item.taskId, focus });
+  const to = linkOf(item);
+  if (to) navigate(to);
+};
+
+/** Adónde lleva un aviso sin tarea (`payload: {open: "settings", section}`). */
+function linkOf(item: InboxItem): Route | null {
+  if (item.taskId || !item.payload) return null;
+  try {
+    const p = JSON.parse(item.payload) as { open?: string; section?: "pi" };
+    return p.open === "settings" ? { kind: "settings", section: p.section } : null;
+  } catch {
+    return null;
+  }
+}
 
 function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model; ctx: Ctx; project?: Project }) {
   const { resolve } = ctx;
@@ -391,8 +406,17 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
         </>
       );
     }
-    default:
+    default: {
+      // Avisos que no son de una tarea y llevan a otra parte (`payload.open`), p. ej. «Pi 1.9.0 disponible».
+      const to = linkOf(item);
+      if (to)
+        return (
+          <Button variant="primary" onClick={() => navigate(to)}>
+            Abrir Ajustes
+          </Button>
+        );
       return item.taskId ? open : null;
+    }
   }
 }
 

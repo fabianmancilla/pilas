@@ -1891,6 +1891,14 @@ impl Pool {
         }
     }
 
+    /// Aviso en Inicio que no es de una tarea (p. ej. «Pi 1.9.0 disponible»); `payload.open` dice adónde lleva.
+    pub fn notice(&self, title: &str, body: &str, payload: serde_json::Value) {
+        match self.db.inbox_add(&NewInbox { kind: "info".into(), run_id: None, title: title.into(), body: body.into(), payload: Some(payload) }) {
+            Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
+            Err(e) => eprintln!("[pool] aviso: {e}"),
+        }
+    }
+
     fn add_inbox(&self, kind: &str, run_id: &str, body: &str) {
         let title = self.task_title(run_id).unwrap_or_else(|| "Ejecución".into());
         match self.db.inbox_add(&NewInbox { kind: kind.into(), run_id: Some(run_id.into()), title, body: body.into(), payload: None }) {

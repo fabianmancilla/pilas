@@ -2,13 +2,14 @@
 // Uso:  node scripts/smoke-rpc.mjs                 -> get_state, modelos, comandos, herramientas
 //       node scripts/smoke-rpc.mjs lmstudio/lfm3-1.7b "di hola"   -> además manda un prompt
 import { spawn } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const engine = join(dirname(fileURLToPath(import.meta.url)), "..");
-const cli = join(engine, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+// SMOKE_PI_DIR=<carpeta con node_modules/@earendil-works/pi-coding-agent>: otra versión de Pi (las extensiones siguen siendo las del repo).
+const cli = join(process.env.SMOKE_PI_DIR || engine, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 // SMOKE_AGENT_DIR: otra carpeta del agente (p. ej. la de una instancia de prueba, con copia de la
 // memoria), para probar lo que escribe en la memoria sin tocar la real.
 const agentDir = process.env.SMOKE_AGENT_DIR || join(homedir(), ".pilas", "agent");
@@ -25,7 +26,12 @@ const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...
   stdio: ["pipe", "pipe", "pipe"],
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });
-child.stderr.on("data", (d) => process.stderr.write(`[stderr] ${d}`));
+// SMOKE_JSON=<archivo>: además, un resumen en JSON (lo lee scripts/pi-update.mjs al probar otra versión de Pi).
+const report = { ok: false, error: null, reply: "", commands: [], widgets: [], notifies: [], dialogs: 0, stderr: "", tokens: null, counts: null };
+child.stderr.on("data", (d) => {
+  report.stderr = (report.stderr + d).slice(-4000);
+  process.stderr.write(`[stderr] ${d}`);
+});
 
 const pending = new Map();
 const counts = {};
@@ -52,8 +58,11 @@ child.stdout.on("data", (chunk) => {
     counts[msg.type] = (counts[msg.type] ?? 0) + 1;
     if (process.env.SMOKE_VERBOSE && msg.type !== "message_update")
       console.error(`[evento] ${JSON.stringify(msg).slice(0, 300)}`);
-    if (msg.type === "message_update" && msg.assistantMessageEvent?.type === "text_delta")
+    if (msg.type === "message_update" && msg.assistantMessageEvent?.type === "text_delta") {
+      report.reply += msg.assistantMessageEvent.delta;
       process.stdout.write(msg.assistantMessageEvent.delta);
+    }
+    if (msg.type === "extension_ui_request" && msg.widgetKey && !report.widgets.includes(msg.widgetKey)) report.widgets.push(msg.widgetKey);
     if (msg.type === "agent_settled") settled(msg);
     if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:memory" && msg.widgetLines?.[0]) {
       const m = JSON.parse(msg.widgetLines[0]);
@@ -97,6 +106,7 @@ child.stdout.on("data", (chunk) => {
     }
     if (msg.type === "extension_ui_request" && msg.method === "notify") {
       console.error(`[notify:${msg.notifyType ?? "info"}] ${msg.message}`);
+      report.notifies.push({ type: msg.notifyType ?? "info", message: String(msg.message ?? "").slice(0, 500) });
     }
     if (msg.type === "extension_ui_request" && msg.widgetKey === "pilas:permissions" && msg.widgetLines?.[0]) {
       const line = msg.widgetLines[0];
@@ -106,6 +116,7 @@ child.stdout.on("data", (chunk) => {
     // Diálogos: SMOKE_APPROVE = once | session | deny (por defecto deny). Siempre se responden.
     if (msg.type === "extension_ui_request" && ["select", "confirm", "input", "editor"].includes(msg.method)) {
       const mode = process.env.SMOKE_APPROVE ?? "deny";
+      report.dialogs++;
       console.error(`[diálogo:${msg.method}] ${String(msg.title ?? "").replace(/\n/g, " ⏎ ")} ${msg.options ? JSON.stringify(msg.options) : ""} → ${mode}`);
       const reply =
         msg.method === "confirm"
@@ -138,6 +149,7 @@ try {
   console.log("modelos:", models.data.models.map((m) => `${m.provider}/${m.id}`).join(", ") || "(ninguno)");
   const cmds = await req({ type: "get_commands" });
   console.log("comandos:", cmds.data.commands.map((c) => c.name).join(", ") || "(ninguno)");
+  report.commands = cmds.data.commands.map((c) => c.name);
 
   if (modelArg) {
     const [provider, ...rest] = modelArg.split("/");
@@ -165,6 +177,8 @@ try {
     if (process.env.SMOKE_LINGER) await new Promise((r) => setTimeout(r, Number(process.env.SMOKE_LINGER)));
     const stats = await req({ type: "get_session_stats" });
     console.log("tokens:", JSON.stringify(stats.data.tokens), "contexto:", JSON.stringify(stats.data.contextUsage));
+    report.tokens = stats.data.tokens;
+    report.aborted = !!s.aborted;
     if (process.env.SMOKE_CHECK_EPHEMERAL) {
       const msgs = await req({ type: "get_messages" });
       const leaked = (msgs.data.messages ?? msgs.data).filter((m) => m.role === "user" && JSON.stringify(m.content).includes("memoria_relevante"));
@@ -174,10 +188,14 @@ try {
     }
   }
   console.log("eventos:", JSON.stringify(counts));
+  report.ok = true;
 } catch (e) {
   console.error("FALLO:", e.message);
+  report.error = e.message;
   process.exitCode = 1;
 } finally {
+  report.counts = counts;
+  if (process.env.SMOKE_JSON) writeFileSync(process.env.SMOKE_JSON, JSON.stringify(report, null, 1));
   if (process.exitCode) console.log("eventos:", JSON.stringify(counts));
   // Matar el árbol completo (Pi + servidores MCP como cua-driver); child.kill() deja huérfanos en Windows.
   // Después salir: algo (lectores de la tubería, temporizadores) mantenía vivo al script.

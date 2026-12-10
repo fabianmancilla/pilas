@@ -79,6 +79,8 @@ const env = {
   PILAS_PROJECTS_DIR: join(dir, "Pilas"),
   PILAS_SESSIONS_DIR: join(dir, "sessions"),
   PILAS_AGENT_DIR: agent,
+  // Versiones de Pi propias (Ajustes › Pi): probar y cambiar aquí no toca la Pilas real.
+  PILAS_PI_DIR: join(dir, "pi"),
   PILAS_RETRO_CATCHUP: "0",
   PILAS_RETRO_MIN_TURNS: "99",
   ...(opt("--escritorio") ? {} : { PILAS_DESKTOP: "0" }),

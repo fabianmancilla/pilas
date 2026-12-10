@@ -7,7 +7,8 @@ import { useSyncExternalStore } from "react";
 export type ProjectTab = "tasks" | "route" | "routines" | "notes" | "history";
 export type Route =
   | { kind: "home" }
-  | { kind: "settings" }
+  /** `section`: abrir en esa sección (p. ej. «pi» desde el aviso de versión nueva). */
+  | { kind: "settings"; section?: "pi" }
   /** `id`: la rutina abierta («new» = una nueva; `prompt` y `projectId` la empiezan, p. ej. desde Ctrl+K › Programar). */
   | { kind: "routines"; id?: string; prompt?: string; projectId?: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
@@ -22,7 +23,7 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 
