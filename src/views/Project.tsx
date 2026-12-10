@@ -533,7 +533,7 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
   return (
     <div className="project-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
       <span className="muted small">Sus tareas usan</span>
-      <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Modelo para las tareas de este proyecto" />
+      <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Quién hace las tareas de este proyecto" projectId={project.id} />
       <select
         className="perm-mode"
         value={project.permissionMode ?? ""}

@@ -17,7 +17,6 @@ import {
   agentDraft,
   agentRestore,
   agentSave,
-  agentsList,
   agentTest,
   agentTestStatus,
   agentTests,
@@ -32,6 +31,7 @@ import {
 } from "../work/api";
 import { useModels } from "../work/models";
 import { useWork } from "../work/store";
+import { agentsNeedRestart, reloadAgents, useAgentList } from "../work/workers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
 
 const CAPS: Record<AgentCaps, [string, string]> = {
@@ -94,29 +94,13 @@ const shape = (d: AgentDef) => JSON.stringify([d.label, d.description, d.instruc
 /** Borradores y tareas de prueba sin guardar: sobreviven a cambiar de vista (sin preguntas al salir). */
 const drafts = new Map<string, { def: AgentDef; testTask: string }>();
 
-let listCache: AgentItem[] | null = null;
+/** La lista compartida con los selectores de «quién lo hace» (work/workers.ts); al entrar, al día. */
 function useAgents() {
-  const [list, setList] = useState<AgentItem[] | null>(listCache);
-  const [old, setOld] = useState(false);
-  const reload = useCallback(
-    () =>
-      agentsList()
-        .then((l) => {
-          listCache = l;
-          setList(l);
-          return l;
-        })
-        .catch((e) => {
-          if (needsRestart(e)) setOld(true);
-          setList([]);
-          return [] as AgentItem[];
-        }),
-    [],
-  );
+  const list = useAgentList();
   useEffect(() => {
-    void reload();
-  }, [reload]);
-  return { list, reload, old };
+    void reloadAgents();
+  }, []);
+  return { list, reload: reloadAgents, old: agentsNeedRestart() };
 }
 
 // ─────────────────────────── Lista ───────────────────────────

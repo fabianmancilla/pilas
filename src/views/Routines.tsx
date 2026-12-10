@@ -651,8 +651,8 @@ function RoutineEditor({
           </select>
         </label>
         <label className="field">
-          <span>Modelo</span>
-          <ModelSelect value={form.model} onChange={(v) => set("model", v)} fallback={project?.defaultModel} clearable />
+          <span>Quién lo hace</span>
+          <ModelSelect value={form.model} onChange={(v) => set("model", v)} fallback={project?.defaultModel} clearable projectId={project?.id} />
         </label>
       </div>
       <p className="hint">
