@@ -202,6 +202,8 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 | `session_read(ruta)` | conversación sin proceso |
 | `inbox_list` · `inbox_resolve` · `search(texto)` | bandeja y Ctrl+K |
 | `inbox_reopen` · `run_reopen` | *Deshacer* en Inicio: la × y «Marcar hecha» (F5.2) |
+| `project_create(nombre, objetivo?, carpeta?, parent?)` · `project_folder_for(nombre, parent?)` · `project_discard(id, removeFolder)` · `project_update {folder}` | «Nuevo proyecto» (F5): en una carpeta que ya tienes o en una nueva dentro de `parent` (o `~/Pilas`; « 2» si ya hay una con algo adentro), la carpeta que se haría mientras escribes, deshacer un proyecto que aún no tiene nada (y su carpeta, si Pilas la hizo y sigue vacía) y cambiar la carpeta (las ejecuciones conservan su `cwd`; las notas del proyecto se van con él) |
+| `folders_suggested` · `folders_list(ruta?)` · `folder_info(ruta)` | carpetas: dónde trabajaste hace poco, explorar el equipo (`~` = tu carpeta; sin ruta = «Este equipo») y qué es una carpeta (repositorio y rama, de qué proyecto es, si la hizo Pilas) |
 
 ### Eventos (un solo canal, `app_subscribe`)
 
@@ -211,6 +213,7 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 | `run_changed {resumen}` | estado, actividad o costo; máximo 2 por segundo por ejecución |
 | `task_changed` · `project_changed` · `inbox_changed` | cambios en la base |
 | `pool_changed` | trabajando / en cola / apagadas / esperando turno |
+| `folder_dropped {folders, files}` | soltaste algo del Explorador sobre la ventana (rutas de WebView2, `folders.rs`) |
 
 ### Variables de entorno por proceso
 
@@ -420,6 +423,7 @@ Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, fluj
 | Rust: quitar un aviso avisa a la ventana; la × y «Marcar hecha» se deshacen (`inbox_reopen`, `run_reopen`, `TaskEvent::Reopen`) | `be1fff3` |
 | F5.1: sistema de diseño en `src/ui/` y menú de orilla (de completo a sus íconos) · F5.2: Inicio y «Ahora» | `56efbb0` |
 | Editar `src/ui/` en caliente ya no deja la ventana sin trabajo | `c42b9dc` |
+| Proyectos: abrir una carpeta que ya tienes o empezar uno nuevo (vista «Nuevo proyecto», Proyecto › «Trabaja en» con «Cambiar carpeta…», soltar carpetas del Explorador; UX §11) | `d8d27a3` (Rust) · `5ec20b5` (interfaz) |
 
 Sigue F5.3 (conversación con UI generativa) y F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
 
@@ -431,7 +435,7 @@ Sigue F5.3 (conversación con UI generativa) y F5.4 (Proyecto, Tarea, Ruta, Ruti
 | F2 | ~~`tauri-plugin-notification` 2.8~~ → `windows` 0.62 (`UI_Notifications`, `Data_Xml_Dom`) y `winreg` 0.56, que ya venían con Tauri (F2.5: el plugin no avisa del clic en escritorio); `similar` 2.7, `flate2` 1.1, `sha2` 0.11 (F2.7: diferencias y copias `.gz` del diario; flate2 y sha2 ya venían con Tauri) | ~~`@tauri-apps/plugin-notification` 2.8~~, `@tanstack/react-virtual` 3.14 |
 | F3 | `croner` 5.0.1, `tauri-plugin-autostart` 2.7.0, `tauri-plugin-global-shortcut` 2.4.1 | ~~`cronstrue` 3.66~~ (no hizo falta: `schedule.rs` ya dice en español cómo entendió el horario) |
 | F4 | — | ~~`@dnd-kit/core` 6.3, `@dnd-kit/sortable` 10.0~~ (no hizo falta: el arrastre nativo del tablero de F1 sirve para hitos y tareas) |
-| F5 | — | — (el sistema de diseño es CSS con variables y componentes propios) |
+| F5 | `webview2-com` 0.39 (rutas de lo que sueltas sobre la ventana; ya venía con Tauri, la misma versión) | — (el sistema de diseño es CSS con variables y componentes propios) |
 
 Todas son dependencias del proyecto: nada se instala en el sistema.
 

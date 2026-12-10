@@ -33,6 +33,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | Texto | `--text`, `--text-2`, `--muted`, `--faint` |
 | Acento (azul marino) | `--accent`, `--accent-hover`, `--accent-soft` |
 | Estados | `--ok`/`--ok-soft` (hecha), `--warn`/`--warn-soft`/`--warn-tint`/`--warn-ink` (te necesita), `--err`/`--err-soft` (falló) |
+| Campos tallados | `--well-bg` (su fondo; el hundido es `--sh-well`) |
 
 **Tipografía:** `--font` (Segoe UI Variable Text), `--display` (títulos) y `--mono` (solo comandos, rutas y tiempos). Escala: 12 · 13 · 14 · 16 · 20.
 
@@ -57,21 +58,27 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 - `SplitButton`: la acción principal y una flecha con más opciones (`PopMenu`).
 - `PopMenu`: menú con teclado (↑/↓, Enter, Esc) que se cierra al hacer clic afuera.
 
-Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder»), no el gesto. Quitar siempre es la × de la esquina, con un aviso que ofrece «Deshacer». Solo lo que se presiona tiene relieve.
+Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder»), no el gesto. Quitar siempre es la × de la esquina, con un aviso que ofrece «Deshacer». Solo lo que se presiona tiene relieve. Un botón que abre algo en su lugar («Cambiar carpeta…») se queda hundido (`is-pressed`) mientras está abierto.
+
+## Formularios
+
+- `.well`: campo tallado de una línea (32 px, el mismo hundido que la caja de respuesta). Con `shake` (vía `replay`) dice que falta algo.
+- `.form-field`: etiqueta arriba y campo abajo; «(opcional)» va en `<span class="optional">`.
+- `.linkbtn`: un enlace dentro de un texto que hace algo ahí mismo («otra ubicación»).
 
 ## Etiquetas
 
 Planas: sin brillo ni sombra.
 
 - `StateBadge`: el tipo de aviso con palabra, color e ícono. Tonos: `need` (ámbar: «Te necesita», «Pregunta»), `review` (azul: «Para revisar»), `fail` (rojo: «Falló»), `ok` (verde) y `routine` (gris: «Rutina»).
-- `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo.
+- `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo. `icon` pone un ícono chico antes, `tone="accent"` dice a qué pertenece («ya es «Pilas»») y `small` es para filas densas (listas de carpetas).
 - `Counter`: un número teñido. `warn` (ámbar) si algo te necesita, `run` (azul) para lo que corre y `calm` (gris) para lo demás; da un brinco breve cuando cambia.
 
 El modelo y el costo no van en las tarjetas: se ven en la tarea.
 
 ## Íconos
 
-SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 px); con `drawn`, el trazo se dibuja al aparecer. Nombres: `home`, `tray`, `folder`, `loop`, `gear`, `plus`, `chev`, `x`, `check`, `alert`, `eye`, `fail`, `open`, `play`, `clock`, `circle`, `half`, `file`, `send`, `stop`. `EdgeIcon` es el ícono de las asas.
+SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 px); con `drawn`, el trazo se dibuja al aparecer. Nombres: `home`, `tray`, `folder`, `loop`, `gear`, `plus`, `chev`, `x`, `check`, `alert`, `eye`, `fail`, `open`, `play`, `clock`, `circle`, `half`, `file`, `send`, `stop`, `folderOpen` (abrir una carpeta que ya tienes), `folderPlus` (proyecto nuevo), `drive`, `branch` (git) y `chevr` (entrar). `EdgeIcon` es el ícono de las asas.
 
 ## Avisos y ayudas
 
@@ -88,6 +95,8 @@ SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 p
 - Con menos de 900 px de ancho, los paneles salen encima con velo (`overlay`); Esc, un clic afuera o elegir otra vista los recoge.
 - `EdgeHandle`: el asa de cada panel. Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste). La de «Ahora» lleva el número de lo que corre (`count`), en ámbar si algo espera tu permiso (`waiting`).
 - Atajos: Ctrl+B (menú) y Ctrl+Alt+B («Ahora»).
+- Una vista que se desplaza por su cuenta (Inicio, «Nuevo proyecto») quita el margen de `.main` con `main--home` o `main--flush`.
+- Mientras arrastras algo del Explorador sobre la ventana, `.app` lleva `is-dropping` (`work/drop.ts`): el menú dice qué pasa si lo sueltas y las zonas para soltar se encienden.
 
 Trampas conocidas:
 
@@ -104,6 +113,12 @@ Trampas conocidas:
 - `collapse(el, abierto)` abre o cierra un bloque animando su alto (plegar Proyectos en el menú).
 
 Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el movimiento explica a dónde van las cosas; nada más brinca; lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar.
+
+## Componentes con datos
+
+Piezas que usan dos pantallas o más pero hablan con Rust, así que viven en `src/components/` y no en `src/ui/` (el sistema no importa `work/api`):
+
+- `FolderChooser` (`components/FolderChooser.tsx` y `.css`): elegir una carpeta sin salir de Pilas. Las sugeridas y un explorador en línea (`exploreOnly` va directo al explorador; `here` marca la carpeta del proyecto como «la de ahora»). Avisa la ruta con `onPick` y no decide nada. Con él: `FolderFacts` (las etiquetas «ya es «X»» y «git»), `FolderDropZone` (soltar una del Explorador), `folderLeaf` y `sameFolder`. Lo usan «Nuevo proyecto» y Proyecto › «Trabaja en».
 
 ## Cómo agregar algo
 
