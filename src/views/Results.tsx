@@ -416,8 +416,9 @@ export function AttemptDialog({
 }) {
   const last = runs.length ? runs[runs.length - 1] : null;
   const next = (last?.attempt ?? 0) + 1;
-  const [via, setVia] = useState<"model" | "claude_code">(last?.via === "claude_code" ? "claude_code" : "model");
-  const [model, setModel] = useState(last?.model ?? "");
+  // Claude Code ya está en «quién lo hace» (lo hace entero su CLI); un intento viejo que el modelo le
+  // pasaba a Claude Code (via) se ofrece así.
+  const [model, setModel] = useState(last?.via === "claude_code" ? "claude-code/sonnet" : (last?.model ?? ""));
   const [scratch, setScratch] = useState(true);
   const [text, setText] = useState(draft);
   const [applied, setApplied] = useState<number | null>(null);
@@ -439,7 +440,7 @@ export function AttemptDialog({
         message: text.trim() || undefined,
         model: model || undefined,
         permissionMode: last?.permissionMode ?? undefined,
-        via: via === "claude_code" ? "claude_code" : null,
+        via: null,
         undoPrevious: !!applied && scratch,
       });
       if (r.reverted && (r.reverted.done.length || r.reverted.skipped.length)) toast(revertSummary(r.reverted), r.reverted.skipped.length ? "error" : "info");
@@ -455,20 +456,8 @@ export function AttemptDialog({
       <h2>Otro intento (el {next})</h2>
       <div className="dlg-field">
         <span className="field-label">Quién lo hace</span>
-        <div className="seg" role="radiogroup">
-          <button role="radio" aria-checked={via === "model"} className={via === "model" ? "on" : ""} onClick={() => setVia("model")}>
-            Un modelo
-          </button>
-          <button role="radio" aria-checked={via === "claude_code"} className={via === "claude_code" ? "on" : ""} onClick={() => setVia("claude_code")}>
-            Claude Code
-          </button>
-        </div>
-      </div>
-      <div className="dlg-field">
-        <span className="field-label">{via === "claude_code" ? "Lo dirige" : "Quién lo hace"}</span>
         <ModelSelect value={model} onChange={setModel} fallback={project?.defaultModel} clearable projectId={project?.id} />
       </div>
-      {via === "claude_code" && <p className="muted small">El modelo le pasa la tarea a Claude Code y revisa su reporte; los archivos los cambia Claude Code.</p>}
       {applied === null ? (
         <p className="muted small">Revisando los cambios de los intentos anteriores…</p>
       ) : applied > 0 ? (

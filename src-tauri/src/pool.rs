@@ -814,6 +814,12 @@ impl Pool {
         self.lock().live.len()
     }
 
+    /// Apaga el proceso de una ejecución (como el apagado por inactividad).
+    #[cfg(test)]
+    pub fn retire_for_tests(&self, run_id: &str) {
+        self.retire(run_id);
+    }
+
     /// Máximo de turnos simultáneos que hubo de un recurso (`model:zai/glm-5-turbo`, `desktop`…).
     #[cfg(test)]
     pub fn turn_peak(&self, resource: &str) -> usize {
@@ -1130,14 +1136,24 @@ impl Pool {
             env.push(("PILAS_TURNS".to_string(), "1".to_string()));
         }
         env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
-        // Un solo modelo de embeddings para todos (F2.3); sin servicio, el proceso carga el suyo.
-        if let Some(vars) = self.embed.ensure() {
-            env.extend(vars);
+        // Un solo modelo de embeddings para todos (F2.3); sin servicio, el proceso carga el suyo. Claude
+        // Code no carga la memoria de Pilas: no lo necesita.
+        let claude = matches!(worker, crate::worker::Worker::Claude { .. });
+        if !claude {
+            if let Some(vars) = self.embed.ensure() {
+                env.extend(vars);
+            }
         }
         env.extend(self.cfg.extra_env.iter().cloned());
         // Un agente como quien hace la tarea (Equipo): sus instrucciones, herramientas y pensamiento; si
         // solo puede mirar, la conversación arranca en modo mirar (después de lo demás: manda).
         let mut args = vec![];
+        let mut program = None;
+        if let crate::worker::Worker::Claude { model } = &worker {
+            // Claude Code hace la tarea entera; habla el mismo RPC que Pi (engine/workers/claude-rpc.ts).
+            program = Some(self.cfg.engine.join("workers").join("claude-rpc.ts"));
+            args = vec!["--claude-model".to_string(), model.clone()];
+        }
         if let crate::worker::Worker::Pi { agent: Some(def), .. } = &worker {
             let dir = std::env::temp_dir().join("pilas-agentes");
             let file = dir.join(format!("{}.md", run.id));
@@ -1158,6 +1174,7 @@ impl Pool {
             session,
             env,
             args,
+            program,
         };
         // El candado se mantiene mientras se lanza: así `on_exit` de un proceso que muere al
         // instante siempre encuentra su entrada (y se trata como caída).

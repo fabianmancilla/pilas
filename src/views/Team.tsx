@@ -30,6 +30,11 @@ const DAY = 86_400_000;
 /** Cómo se llama cada proveedor y qué ícono lleva su grupo. */
 const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }> = {
   zai: { title: "z.ai · Coding Plan", icon: "cloud" },
+  "claude-code": {
+    title: "Claude Code · tu suscripción",
+    icon: "cloud",
+    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. No usa la memoria ni los skills de Pilas.",
+  },
   lmstudio: { title: "LM Studio", icon: "chip", note: "Por ahora necesitan LM Studio abierto. Pronto Pilas los corre por su cuenta (y encuentra los demás que tienes)." },
   ollama: { title: "Ollama", icon: "chip" },
 };
@@ -105,8 +110,8 @@ function ModelsTab() {
   const groups = useMemo(() => {
     const g = new Map<string, ModelInfo[]>();
     for (const m of c?.models ?? []) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
-    // z.ai primero, luego los de la nube y al final los locales.
-    const rank = (p: string) => (p === "zai" ? 0 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
+    // z.ai y Claude Code primero, luego los de la nube y al final los locales.
+    const rank = (p: string) => (p === "zai" ? 0 : p === "claude-code" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
     return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
   }, [c]);
   const tasksOf = useMemo(() => {
@@ -174,7 +179,8 @@ function ModelsTab() {
     notify(connected.has(id) ? `${name} ya estaba conectado` : `Si pegaste la llave, sus modelos aparecen ocultos: enciende los que quieras usar.`);
   }
 
-  const options = c.models.filter((m) => shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel);
+  // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.
+  const options = c.models.filter((m) => m.provider !== "claude-code" && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
   const select = (value: string, onChange: (v: string) => void, id: string) => (
     <select className="well team-select" id={id} value={value} onChange={(e) => void onChange(e.target.value)}>
       {!options.some((m) => key(m) === value) && <option value={value}>{value}</option>}

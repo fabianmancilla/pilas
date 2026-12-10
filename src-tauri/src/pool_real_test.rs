@@ -965,6 +965,79 @@ fn claude_code_en_el_diario() {
     });
 }
 
+/// Claude Code como QUIEN HACE la tarea (Equipo, fase 4): el valor `claude-code/<modelo>` lanza
+/// engine/workers/claude-rpc.ts en vez de Pi. Con un Claude Code falso (fixtures/fake-claude-stream.mjs):
+/// el turno termina en revisión, sus cambios entran al diario con el turno del archivo, lo riesgoso
+/// pasa por el permiso de Pilas (aquí se rechaza solo: rutina sin supervisión no; modo seguro + diálogo
+/// sin respuesta → el pool lo deja en «te necesita»), la conversación se lee como una de Pi y seguir
+/// escribiéndole la reanuda (--resume) sumando el costo.
+/// `cargo test --lib -- --ignored claude_code_hace_la_tarea --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Claude Code falso"]
+fn claude_code_hace_la_tarea() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ccw-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let file = repo.join("plan.md");
+        std::fs::write(&file, "- uno\n").unwrap();
+        // Sin modelo de Pi: nadie le habla al servidor falso.
+        let script: Script = Arc::new(|_: &Value| Reply::Text("no deberías verme".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let plan = json!([
+            {"tool": "Edit", "file_path": file.to_string_lossy(), "old_string": "uno", "new_string": "UNO"},
+            {"tool": "Bash", "command": "git status"}
+        ]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+        let (db, _events, pool) = test_pool_env(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", plan.to_string()),
+            ],
+        );
+        let task = db.task_create(&NewTask { title: "La hace Claude Code".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let new_run = NewRun { task_id: task.id, model: Some("claude-code/sonnet".into()), cwd, ..Default::default() };
+        let run = pool.start(new_run, "Cambia uno por UNO", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        assert_eq!(run.model.as_deref(), Some("claude-code/sonnet"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "- UNO\n");
+        assert!(run.summary.as_deref().unwrap_or("").starts_with("listo"), "{:?}", run.summary);
+        assert!((run.cost - 0.01).abs() < 1e-9, "costo {}", run.cost);
+        let rows: Vec<String> = {
+            let conn = db.conn_for_tests();
+            let mut st = conn.prepare("SELECT tool FROM changes WHERE run_id = ?1").unwrap();
+            st.query_map([&run.id], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows, vec!["claude_code".to_string()]);
+        let key = crate::changes::path_key(&file.to_string_lossy());
+        assert_eq!(pool.turn_peak(&format!("file:{key}")), 1, "tomó el turno del archivo");
+        let view = crate::sessions::read_session(std::path::Path::new(run.session_file.as_deref().unwrap())).unwrap();
+        assert_eq!(view.model.as_deref(), Some("claude-code/sonnet"));
+        let roles: Vec<&str> = view.messages.iter().filter_map(|m| m["role"].as_str()).collect();
+        assert_eq!(roles.first(), Some(&"user"));
+        assert!(roles.contains(&"toolResult") && roles.last() == Some(&"assistant"), "{roles:?}");
+        lap("Claude Code hizo la tarea: diario, turno del archivo, costo y conversación con formato de Pi");
+        // Seguir la conversación con el proceso apagado: --resume y el costo se suma.
+        pool.retire_for_tests(&run.id);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        pool.prompt(&run.id, "Otra vez", PromptMode::Prompt).await.unwrap();
+        let run = wait_run(&db, &run.id, "revisión 2", |r| matches!(r.state, RunState::Review | RunState::Failed) && r.cost > 0.015, 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        assert!((run.cost - 0.02).abs() < 1e-9, "costo {}", run.cost);
+        lap("reanudada en otro proceso: el costo sigue sumando");
+        pool.shutdown();
+    });
+}
+
 /// GET /health del servicio de embeddings (sin dependencias: HTTP a mano sobre TcpStream).
 fn embed_health(url: &str, token: &str) -> Option<Value> {
     use std::io::{Read, Write};
