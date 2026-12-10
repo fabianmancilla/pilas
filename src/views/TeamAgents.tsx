@@ -461,7 +461,8 @@ function BuiltinDetail({ b, list }: { b: Builtin; list: AgentItem[] | null }) {
 function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) => void }) {
   const c = useModels();
   const projects = useWork((s) => s.projects);
-  const models = c ? filterModels(c.models, c.enabledPatterns).map((m) => `${m.provider}/${m.id}`) : [];
+  // Un agente corre en Pi (pi-subagents): Claude Code no puede ser su modelo.
+  const models = c ? filterModels(c.models, c.enabledPatterns).filter((m) => m.provider !== "claude-code").map((m) => `${m.provider}/${m.id}`) : [];
   if (def.model && !models.includes(def.model)) models.unshift(def.model);
   const tools = def.tools.length ? def.tools : CAP_TOOLS[def.caps];
   const append = def.promptMode === "append";
@@ -582,7 +583,7 @@ function Probe({
 }) {
   const c = useModels();
   const projects = useWork((s) => s.projects);
-  const visible = c ? filterModels(c.models, c.enabledPatterns).map((m) => `${m.provider}/${m.id}`) : [];
+  const visible = c ? filterModels(c.models, c.enabledPatterns).filter((m) => m.provider !== "claude-code").map((m) => `${m.provider}/${m.id}`) : [];
   const own = def.model ?? c?.defaultModel ?? "";
   const [picked, setPicked] = useState<string[]>(() => (own ? [own] : []));
   // El catálogo llega después: el suyo queda elegido de entrada.

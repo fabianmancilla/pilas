@@ -429,6 +429,9 @@ pub async fn agent_save(db: DbState<'_>, def: AgentDef, previous: Option<String>
     if !["mirar", "editar", "todo"].contains(&d.caps.as_str()) {
         d.caps = "editar".into();
     }
+    if d.model.as_deref().is_some_and(not_pi_model) {
+        return Err("un agente corre en Pi: elige un modelo (no Claude Code ni otro agente)".into());
+    }
     let dir = dir_for(&db, d.project_id.as_deref())?;
     let path = dir.join(format!("{}.md", d.name));
     let prev = previous.map(PathBuf::from);
@@ -500,6 +503,9 @@ pub async fn agent_test(
     if models.is_empty() || models.len() > 3 {
         return Err("elige de 1 a 3 modelos".into());
     }
+    if let Some(m) = models.iter().find(|m| not_pi_model(m)) {
+        return Err(format!("{m} no es un modelo de Pi: los agentes corren en Pi"));
+    }
     let agent = crate::pi::agent_dir()?;
     let locals: Vec<&String> = models.iter().filter(|m| crate::pi::is_local_model(&agent, m)).collect();
     if !locals.is_empty() {
@@ -570,6 +576,11 @@ pub async fn agent_test(
         }
     });
     Ok(run)
+}
+
+/// `agente/…` o `claude-code/…`: valores de «quién lo hace» que no son modelos de Pi (worker.rs).
+fn not_pi_model(m: &str) -> bool {
+    m.starts_with(crate::worker::AGENT_PREFIX) || m.starts_with(crate::worker::CLAUDE_PREFIX)
 }
 
 /// `20261210-1430`: ordena las carpetas de pruebas por fecha.
