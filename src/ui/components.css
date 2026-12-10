@@ -265,6 +265,21 @@
   box-shadow: inset 0 0 0 1px rgba(30, 40, 70, 0.1);
   font: 12px var(--mono);
 }
+.tag > .ic {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.tag--accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag--sm {
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+}
 
 /* Contadores: teñidos y planos. Ámbar = te necesita; azul = corre; gris = lo demás. */
 .counter {
@@ -368,7 +383,7 @@
   resize: none;
   border: 0;
   border-radius: 8px;
-  background: #f3f5f9;
+  background: var(--well-bg);
   box-shadow: var(--sh-well);
   font: inherit;
   font-size: 13px;
@@ -380,6 +395,60 @@
 }
 .reply-box textarea.shake {
   animation: shake 320ms var(--ease-out);
+}
+
+/* ----- Formularios: campo tallado de una línea, su etiqueta y un enlace dentro de un texto ----- */
+.well {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--well-bg);
+  box-shadow: var(--sh-well);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+}
+.well::placeholder {
+  color: var(--faint);
+}
+.well:focus {
+  outline: 2px solid rgba(31, 58, 138, 0.35);
+  outline-offset: 2px;
+}
+.well.shake {
+  animation: shake 320ms var(--ease-out);
+}
+.form-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.form-field > label {
+  font: 600 12px/1 var(--font);
+  color: var(--text-2);
+}
+.form-field .optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+.linkbtn {
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--accent);
+  font: 600 12px/1.2 var(--font);
+  cursor: pointer;
+}
+.linkbtn:hover {
+  text-decoration: underline;
+}
+.linkbtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ----- Resultado en su lugar: un ícono que se dibuja y lo que pasó ----- */

@@ -1,0 +1,167 @@
+/*
+ * «Nuevo proyecto» (views/NewProject.tsx): las dos maneras de empezar, lado a lado. Solo tokens.
+ * El encabezado (fijo) y el contenido (se desplaza) se arman igual: caja a todo lo ancho con el mismo
+ * margen y el mismo lugar para la barra (`scrollbar-gutter`), y adentro una columna centrada de
+ * `--np-max`. Así el título, el texto y las tarjetas empiezan en el mismo punto a cualquier ancho.
+ */
+.app > .main.main--flush {
+  padding: 0;
+  overflow: hidden;
+}
+.np {
+  --np-pad: 24px;
+  --np-max: 1040px;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.np > .np-head {
+  padding-inline: var(--np-pad);
+  overflow: hidden;
+  scrollbar-gutter: stable both-edges;
+  /* El mismo ancho de barra que el contenido (.scroll es «thin»): si no, el título se corre. */
+  scrollbar-width: thin;
+}
+.np-head-in {
+  flex: 1;
+  min-width: 0;
+  max-width: var(--np-max);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.np-head h1 {
+  flex: 1;
+  min-width: 0;
+}
+.np > .np-scroll {
+  padding: 2px var(--np-pad) 60px;
+  scrollbar-gutter: stable both-edges;
+}
+.np-inner {
+  max-width: var(--np-max);
+  margin-inline: auto;
+}
+.np-lead {
+  max-width: 660px;
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.np-restart {
+  margin: -6px 0 16px;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 13px;
+}
+.np-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.np-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(30, 40, 70, 0.08);
+  border-radius: var(--r-m);
+  /* La misma superficie que las tarjetas de Inicio. */
+  background: linear-gradient(180deg, #fff, #fcfdfe);
+  box-shadow: var(--sh-card);
+}
+.np-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 600 15px/1.3 var(--display);
+}
+.np-card h2 .ic {
+  color: var(--accent);
+}
+.np-sub {
+  margin: -6px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.np-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px 14px;
+}
+.np-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* La carpeta elegida: su nombre, su ruta y lo que sirve para decidir. */
+.np-chosen {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--accent-soft);
+  animation: rise-in 200ms var(--ease-out);
+}
+.np-chosen > .ic {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+}
+.np-chosen-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.np-chosen-text b {
+  font-size: 14px;
+}
+.np-chosen-text .path {
+  overflow-wrap: anywhere;
+  font: 11.5px/1.4 var(--mono);
+  color: var(--text-2);
+}
+.np-chosen .facts {
+  display: flex;
+  gap: 4px;
+}
+
+/* «Carpeta nueva: …» mientras escribes el nombre. */
+.np-newline {
+  margin: -4px 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.np-newline.is-pending {
+  visibility: hidden;
+}
+.np-newline .path {
+  color: var(--text-2);
+}
+.np-newline .path b {
+  font-weight: 600;
+  color: var(--text);
+}
+.np-newline i {
+  font-style: normal;
+  color: var(--faint);
+}
+.np-newline .dup {
+  color: var(--warn);
+}

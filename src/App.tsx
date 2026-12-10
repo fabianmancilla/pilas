@@ -13,12 +13,15 @@ import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
 import { RoutinesView } from "./views/Routines";
-import { goBack, goForward, useRoute } from "./nav";
+import { closeNewProject, NewProjectView } from "./views/NewProject";
+import { folderLeaf } from "./components/FolderChooser";
+import { currentRoute, goBack, goForward, navigate, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
+import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { ACTIVE_STATES } from "./pi/runViews";
-import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog" } | null;
@@ -62,6 +65,7 @@ export default function App() {
   const returned = useWork((s) => s.returned);
   const runs = useWork((s) => s.runs);
   const panels = usePanels();
+  const dropping = useDropping();
   const [palette, setPalette] = useState<Palette>(null);
   const [testInstance, setTestInstance] = useState(false);
   // Sin animar al abrir: los paneles aparecen ya en su lugar.
@@ -79,9 +83,23 @@ export default function App() {
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
     const off = installTooltips();
+    // Soltar algo del Explorador sobre la ventana. Si ninguna vista espera una carpeta (la del proyecto
+    // que estás cambiando, «Nuevo proyecto» ya abierta), se abre «Nuevo proyecto» con ella.
+    const offDrop = installFolderDrop();
+    const offDefault = onFolderDrop(({ folders, files }) => {
+      if (!folders.length) {
+        notify(`${files === 1 ? "Eso es un archivo" : "Eso son archivos"}: suelta una carpeta para abrirla como proyecto.`);
+        return;
+      }
+      if (folders.length > 1) notify(`Elegí «${folderLeaf(folders[0])}»: suelta una carpeta a la vez.`);
+      closeOverlay();
+      navigate({ kind: "new-project", focus: "open", chosen: folders[0] });
+    });
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
     return () => {
       off();
+      offDrop();
+      offDefault();
       cancelAnimationFrame(raf);
     };
   }, []);
@@ -112,6 +130,8 @@ export default function App() {
       } else if (e.key === "Escape" && !paletteOpen) {
         const p = closeOverlay();
         if (p) document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
+        // «Nuevo proyecto» es una vista, no un diálogo, pero Esc la cierra igual (fuera de los campos).
+        else if (!e.defaultPrevented && currentRoute().kind === "new-project" && !(e.target as Element | null)?.closest?.("input, textarea, select")) closeNewProject();
       } else if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
         goBack();
@@ -161,11 +181,11 @@ export default function App() {
   }`;
 
   return (
-    <div className={`app ${home ? "has-now" : ""} ${panelClasses(panels, home)} ${settled ? "" : "no-anim"}`}>
+    <div className={`app ${home ? "has-now" : ""} ${panelClasses(panels, home)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}`}>
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
-      <main className={`main${home ? " main--home" : ""}`}>
+      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
@@ -174,6 +194,7 @@ export default function App() {
             {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
+            {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} />}
           </ErrorBoundary>
         )}
       </main>

@@ -57,7 +57,40 @@ export type ProjectPatch = Partial<{
   position: number;
   /** 1 a 8; 0 = automático */
   maxParallel: number;
+  /** Otra carpeta de trabajo (que ya exista). Las tareas que ya corren terminan en la suya. */
+  folder: string;
 }>;
+
+/** El proyecto (activo o archivado) que ya trabaja en una carpeta. */
+export type FolderOwner = { id: string; name: string; archived: boolean };
+
+/** Una carpeta para elegir (folders.rs). */
+export type FolderEntry = {
+  path: string;
+  /** Como se ve: «Documentos», «Disco D:». */
+  name: string;
+  /** Es la raíz de un repositorio git. */
+  git: boolean;
+  project: FolderOwner | null;
+  /** De dónde es («dev», «Documentos») o, en una unidad, su etiqueta. */
+  hint: string | null;
+  drive: boolean;
+};
+
+/** Una carpeta abierta en el explorador de Pilas; `path: null` = «Este equipo». */
+export type FolderListing = { path: string | null; crumbs: { name: string; path: string }[]; folders: FolderEntry[]; more: number };
+
+/** Lo que sirve para decidir sobre una carpeta elegida o soltada. */
+export type FolderInfo = FolderEntry & {
+  /** Dentro de un repositorio (aunque no sea su raíz). */
+  repo: boolean;
+  branch: string | null;
+  /** Pilas la hizo: está en su carpeta de proyectos (~/Pilas). */
+  made: boolean;
+};
+
+/** La carpeta que Pilas le haría a un proyecto nuevo; `path: null` mientras no hay nombre. */
+export type NewFolder = { parent: string; path: string | null; taken: string | null };
 
 export type Task = {
   id: string;
@@ -126,8 +159,18 @@ export function localDate(d = new Date()): string {
 }
 
 export const listProjects = (includeArchived = false) => invoke<Project[]>("projects_list", { includeArchived });
-export const createProject = (name: string, goal?: string, folder?: string) =>
-  invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null });
+/** En `folder` (una que ya tienes) o en una carpeta nueva con su nombre, dentro de `parent` o de ~/Pilas. */
+export const createProject = (name: string, goal?: string, folder?: string, parent?: string | null) =>
+  invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null, parent: parent ?? null });
+/** La carpeta que Pilas le haría a un proyecto con ese nombre (sin crearla). */
+export const projectFolderFor = (name: string, parent?: string | null) => invoke<NewFolder>("project_folder_for", { name, parent: parent ?? null });
+/** Deshacer «proyecto nuevo» o «abrir carpeta» (solo si aún no tiene nada). `removeFolder`: la carpeta la hizo Pilas; se borra si sigue vacía. Devuelve si la borró. */
+export const discardProject = (id: string, removeFolder: boolean) => invoke<boolean>("project_discard", { id, removeFolder });
+export const listFolders = (path?: string | null) => invoke<FolderListing>("folders_list", { path: path ?? null });
+export const suggestedFolders = () => invoke<FolderEntry[]>("folders_suggested");
+export const folderInfo = (path: string) => invoke<FolderInfo>("folder_info", { path });
+/** La ventana se actualizó en caliente, pero la Pilas que corre (Rust) es la de antes y no conoce ese comando. */
+export const needsRestart = (e: unknown) => /command \S+ not found/i.test(String(e));
 export const getProject = (id: string) => invoke<Project | null>("project_get", { id });
 export const updateProject = (id: string, patch: ProjectPatch) => invoke<Project>("project_update", { id, patch });
 export const archiveProject = (id: string, archived = true) => invoke<Project>("project_archive", { id, archived });
@@ -337,6 +380,8 @@ export type AppEvent =
   | { kind: "routinesChanged"; paused: boolean }
   /** El atajo global (system.rs) trajo la ventana al frente: abrir la captura rápida. */
   | { kind: "quickCapture" }
+  /** Soltaste algo del Explorador sobre la ventana (folders.rs): las carpetas y cuántos archivos. */
+  | { kind: "folderDropped"; folders: string[]; files: number }
   /** Una conversación propuso una ruta (F4.3) o la revisión semanal (F4.4). */
   | { kind: "proposalChanged"; projectId: string; taskId: string }
   /** Retrospectiva de una conversación (retro.rs): en cola, corriendo, hecha (con su resultado) o con error. */
