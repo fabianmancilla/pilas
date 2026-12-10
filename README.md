@@ -87,6 +87,8 @@ src-tauri/target/debug/pilas.exe   # o el exe de desarrollo (el acceso directo):
 
 Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
 
+Atajos de la ventana: Ctrl+K (nueva tarea o buscar), Ctrl+B (menú completo o solo sus íconos), Ctrl+Alt+B («Ahora» en Inicio), Ctrl+Z (deshace lo último que ofreció «Deshacer»), Alt+← / Alt+→ (atrás y adelante) y, en Inicio, ↑/↓ o J/K entre avisos, Enter para abrir y Supr para quitar.
+
 ## Memoria
 
 | Capa | Dónde vive | Cómo entra al prompt |
@@ -222,3 +224,8 @@ Pendiente:
     - [x] Títulos automáticos: si el modelo barato falla, se vuelve a pedir a los 30 s y a los 3 min, y el título provisional ya se lee bien (primera frase o cortado en una palabra, no a media palabra).
     - [x] Una herramienta que espera tu permiso lo dice en su tarjeta («esperando permiso») en vez de contar tiempo, y esa espera no entra en su duración.
     - [x] Buscar dentro de las conversaciones: Ctrl+K también encuentra lo que dijeron tú y Pilas (grupo «En conversaciones», con el pedazo y quién lo dijo), sin acentos, por prefijos y en cualquier orden. Índice en `pilas.db` (migración 8, `sessions::index_conversations`): al abrir Pilas se ponen al día las conversaciones nuevas o cambiadas y cada turno agrega la suya. No entran herramientas, razonamiento, subagentes ni corridas de rutina.
+  - [ ] F5: interfaz nueva con un sistema de diseño (iterada en maquetas v1–v15 en `C:\Users\fabia\dev\pilas-diseno`; decisiones y fases en `docs/UX-INICIO-Y-NAVEGACION.md`).
+    - [x] F5.1: sistema de diseño en código (`src/ui/`, sin dependencias nuevas): tokens de color, sombra (una sola luz, arriba a la izquierda) y movimiento; botones neumórficos con su carril; etiquetas y contadores planos y teñidos (ámbar si algo te necesita, azul lo que corre, gris lo demás); avisos abajo con «Deshacer» (5 s o Ctrl+Z) o con una acción; ayudas propias con su atajo; íconos. Con «reducir animaciones» de Windows, nada se anima. El menú es un panel de orilla que va de completo (232 px) a sus íconos (56 px) con Ctrl+B, un clic en su asa o jalándola, y nunca desaparece; en ventanas de menos de 900 px se queda en sus íconos y sale completo encima, con velo (Esc, un clic afuera o elegir algo lo recogen). Pilas recuerda cómo dejaste cada panel.
+    - [x] F5.2: Inicio nuevo. «Necesita tu atención» agrupa por proyecto en el orden del menú, con tarjetas de anatomía fija y acciones con nombre de resultado (*Permitir*, *Responder*, *Marcar hecha*, *Reintentar*, *Revisar propuestas*); el resultado se ve en su lugar y la tarjeta se cierra. La × y «Marcar hecha» se deshacen (`inbox_reopen`, `run_reopen`: solo el último intento). Teclado: ↑/↓ o J/K, Enter abre, Supr quita, Esc suelta. Desde 1700 px de ancho, el aviso completo a un lado. «Ahora» (Ctrl+Alt+B): lo que trabaja con su reloj y la barra de su plan (ámbar y quieta si espera tu permiso), lo de hoy (o *Elegir de Siguiente*) y lo reciente; sale de la pantalla y deja una pestaña con el número de lo que corre. Probado en la instancia de prueba por CDP a 860, 1040, 1280, 1670 y 1760 px, con y sin animaciones.
+    - [ ] F5.3: conversación con UI generativa (una tarjeta por tipo de trabajo y una línea de estado).
+    - [ ] F5.4: Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema (hoy conservan su estilo de `App.css` dentro de la estructura nueva).
