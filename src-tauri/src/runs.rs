@@ -49,6 +49,9 @@ pub enum Effect {
     TurnReleased { lease: String, why: String, change: Option<Value> },
     /// Consulta del guardián (`pilas:consulta`): la responde el pool.
     Query { dialog_id: String, query: Value },
+    /// Quien abrió el diálogo lo abandonó sin respuesta (p. ej. Claude Code rechazó la herramienta al
+    /// corregirlo): widget `pilas:dialogo` `{"closed": id}`. La tarjeta se cierra.
+    DialogAbandoned(String),
     /// Pi no tiene más trabajo automático para este turno (`agent_settled`).
     TurnSettled { aborted: bool, error: Option<String> },
     /// El agente publicó su plan con `task_plan` (F2.8): `{steps, done}` ya normalizado.
@@ -63,6 +66,8 @@ pub enum Effect {
 
 /// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
 pub const SUBAGENTS_KEY: &str = "pilas:subagents";
+/// Aviso de un diálogo abandonado por quien lo abrió (`{"closed": id}`).
+pub const DIALOG_KEY: &str = "pilas:dialogo";
 
 /// Herramienta del plan (engine/extensions/plan.ts).
 pub const PLAN_TOOL: &str = "task_plan";
@@ -126,6 +131,12 @@ impl Tracker {
                     if !lease.is_empty() {
                         let change = info.get("change").filter(|c| c.is_object()).cloned();
                         out.push(Effect::TurnReleased { lease, why: field(&info, "why"), change });
+                    }
+                } else if method == "setWidget" && str_of("widgetKey") == DIALOG_KEY {
+                    let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
+                    let id = field(&info, "closed");
+                    if !id.is_empty() && self.open_dialogs.contains_key(&id) {
+                        out.push(Effect::DialogAbandoned(id));
                     }
                 } else if method == "setWidget" && str_of("widgetKey") == SUBAGENTS_KEY {
                     let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
@@ -517,6 +528,11 @@ mod tests {
         }
         assert!(!t.close_dialog("d1"));
         assert!(t.close_dialog("d2"));
+        // Quien lo abrió lo abandona (Claude Code corregido): se cierra; un id que no está abierto, no.
+        t.on_record(&json!({"type": "extension_ui_request", "id": "d3", "method": "select", "title": "🔐 x", "options": ["Rechazar"]}));
+        let gone = |id: &str| json!({"type": "extension_ui_request", "id": "w2", "method": "setWidget", "widgetKey": DIALOG_KEY, "widgetLines": [json!({"closed": id}).to_string()]});
+        assert_eq!(t.on_record(&gone("d3")), vec![Effect::DialogAbandoned("d3".into())]);
+        assert!(t.on_record(&gone("nada")).is_empty());
     }
 
     #[test]

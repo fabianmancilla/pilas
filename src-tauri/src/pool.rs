@@ -1345,6 +1345,7 @@ impl Pool {
                 self.turn_released(run_id, &lease)
             }
             Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
+            Effect::DialogAbandoned(dialog_id) => self.close_dialog(run_id, &dialog_id, "se canceló"),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
             Effect::ExtraCost(usd) => {
                 if let Ok(run) = self.db.run_add_extra_cost(run_id, usd) {

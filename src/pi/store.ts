@@ -358,6 +358,16 @@ function onExtensionUi(state: State, e: PiEvent): State {
           return state;
         }
       }
+      if (e.widgetKey === "pilas:dialogo") {
+        // Quien abrió el diálogo lo abandonó (Claude Code corregido): la tarjeta ya no sirve.
+        try {
+          const id = JSON.parse(e.widgetLines?.[0] ?? "{}").closed;
+          const dialogs = state.dialogs.filter((d) => d.id !== id);
+          return dialogs.length === state.dialogs.length ? state : { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };
+        } catch {
+          return state;
+        }
+      }
       return state;
     case "notify":
       return notice(
