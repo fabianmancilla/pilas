@@ -2,15 +2,15 @@
  * Menú (docs/UX-INICIO-Y-NAVEGACION.md §3 B y §10): vistas del sistema arriba (Inicio, General), la
  * sección Proyectos con su «+», y Rutinas y Ajustes aparte, con lo que corre y lo que te necesita en cada
  * uno. Es un panel de orilla que se recoge hasta sus íconos: ahí los proyectos se ven por sus iniciales y
- * los contadores pasan a la esquina del ícono.
+ * los contadores pasan a la esquina del ícono. Debajo de los proyectos, siempre a la vista, las dos
+ * maneras de empezar uno: «Abrir carpeta…» y «Proyecto nuevo» (las dos abren «Nuevo proyecto», §11).
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "../nav";
-import { createProject, GENERAL, type Project } from "../work/api";
+import { GENERAL } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { refreshProjects, turnsTitle, useWork, waitingTurns } from "../work/store";
-import { closeOverlay, collapse, Counter, Icon, IconButton, notify, replay, type IconName } from "../ui";
-import { toastError } from "./ui";
+import { turnsTitle, useWork, waitingTurns } from "../work/store";
+import { closeOverlay, collapse, Counter, Icon, IconButton, replay, type IconName } from "../ui";
 
 type Live = { working: boolean; attention: number };
 
@@ -30,6 +30,7 @@ function NavLink({
   onClick,
   tip,
   proj,
+  add,
   extra,
 }: {
   icon: IconName;
@@ -39,6 +40,8 @@ function NavLink({
   onClick: () => void;
   tip?: string;
   proj?: boolean;
+  /** Una acción para empezar algo («Abrir carpeta…»), no un lugar: más tenue. */
+  add?: boolean;
   extra?: React.ReactNode;
 }) {
   const n = live?.attention ?? 0;
@@ -46,7 +49,7 @@ function NavLink({
   return (
     <button
       type="button"
-      className={`nav-link${proj ? " proj" : ""}`}
+      className={`nav-link${proj ? " proj" : ""}${add ? " add" : ""}`}
       aria-current={current ? "page" : undefined}
       title={tip ?? label}
       onClick={() => {
@@ -75,65 +78,6 @@ function NavLink({
   );
 }
 
-/** Nuevo proyecto en dos pasos: «+» → nombre → Enter. La carpeta y el objetivo son opcionales. */
-function NewProjectForm({ onDone }: { onDone: (p: Project | null) => void }) {
-  const [name, setName] = useState("");
-  const [goal, setGoal] = useState("");
-  const [folder, setFolder] = useState("");
-  const [more, setMore] = useState(false);
-  const [busy, setBusy] = useState(false);
-  async function create() {
-    if (!name.trim() || busy) return;
-    setBusy(true);
-    try {
-      const p = await createProject(name.trim(), goal.trim() || undefined, folder.trim() || undefined);
-      await refreshProjects();
-      onDone(p);
-    } catch (e) {
-      toastError(e);
-      setBusy(false);
-    }
-  }
-  return (
-    <form
-      className="newproj"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void create();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onDone(null);
-        }
-      }}
-    >
-      <input autoFocus aria-label="Nombre del proyecto" placeholder="Nombre del proyecto" value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
-      {more ? (
-        <>
-          <input aria-label="Objetivo" placeholder="Objetivo (opcional)" value={goal} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
-          <input
-            className="mono"
-            aria-label="Carpeta"
-            placeholder="Carpeta (opcional)"
-            title="Una carpeta que ya existe (p. ej. un repositorio). Si la dejas vacía, Pilas crea ~/Pilas/<Nombre>."
-            value={folder}
-            disabled={busy}
-            onChange={(e) => setFolder(e.target.value)}
-          />
-          <p className="hint">Enter crea · Esc cancela</p>
-        </>
-      ) : (
-        <button type="button" className="more" onClick={() => setMore(true)}>
-          Carpeta u objetivo…
-        </button>
-      )}
-      {/* Enter en cualquier campo envía el formulario. */}
-      <button type="submit" hidden />
-    </form>
-  );
-}
-
 export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; testInstance: boolean }) {
   const route = useRoute();
   const projects = useWork((s) => s.projects);
@@ -143,10 +87,9 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
   const routinesPaused = useWork((s) => s.routines.paused);
   // Proyecto de la tarea abierta, para resaltar su proyecto en el menú.
   const taskProject = useWork((s) => (route.kind === "task" ? (s.tasks[route.id]?.projectId ?? null) : null));
-  const [adding, setAdding] = useState(false);
   const [listOpen, setListOpen] = useState(() => localStorage.getItem("pilas-proyectos") !== "0");
   const list = useRef<HTMLDivElement>(null);
-  const created = useRef<string | null>(null);
+  const known = useRef<Set<string> | null>(null);
 
   const live = useMemo(() => {
     const m: Record<string, Live> = {};
@@ -157,13 +100,17 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
   }, [runs, inbox]);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
 
-  // El proyecto recién creado se resalta un momento en su lugar.
+  // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de archivados) se
+  // resalta un momento en su lugar.
   useLayoutEffect(() => {
-    if (!created.current) return;
-    const el = list.current?.querySelector<HTMLElement>(`[data-project="${created.current}"] > .nav-link`);
-    if (el) {
-      replay(el, "flash-bg");
-      created.current = null;
+    const ids = new Set(projects.map((p) => p.id));
+    const before = known.current;
+    known.current = ids;
+    if (!before) return;
+    for (const id of ids) {
+      if (before.has(id)) continue;
+      const el = list.current?.querySelector<HTMLElement>(`[data-project="${id}"] > .nav-link`);
+      if (el) replay(el, "flash-bg");
     }
   }, [projects]);
 
@@ -212,35 +159,34 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
         </nav>
         <div className="nav-sec">
           <h3>Proyectos</h3>
-          <IconButton
-            icon="plus"
-            label="Nuevo proyecto"
-            onClick={() => {
-              if (!listOpen) void toggleList();
-              setAdding(true);
-            }}
-          />
+          <IconButton icon="plus" label="Abrir una carpeta o crear un proyecto" onClick={() => navigate({ kind: "new-project", focus: "new" })} />
           <IconButton icon="chev" label={listOpen ? "Ocultar proyectos" : "Mostrar proyectos"} aria-expanded={listOpen} onClick={() => void toggleList()} />
         </div>
         <div ref={list} className={`nav-projects${listOpen ? "" : " closed"}`}>
-          {adding && (
-            <NewProjectForm
-              onDone={(p) => {
-                setAdding(false);
-                if (p) {
-                  created.current = p.id;
-                  notify(`Proyecto «${p.name}» creado.`);
-                  closeOverlay();
-                  navigate({ kind: "project", id: p.id });
-                }
-              }}
-            />
-          )}
           {others.map((p) => (
             <div key={p.id} data-project={p.id}>
               <NavLink proj icon="folder" label={p.name} tip={p.goal ? `${p.name}\n${p.goal}` : p.name} current={isOn(p.id)} live={live[p.id]} onClick={() => navigate({ kind: "project", id: p.id })} />
             </div>
           ))}
+        </div>
+        <div className="proj-add">
+          {others.length === 0 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
+          <NavLink
+            add
+            icon="folderOpen"
+            label="Abrir carpeta…"
+            tip="Abrir una carpeta que ya tienes"
+            current={route.kind === "new-project" && route.focus !== "new"}
+            onClick={() => navigate({ kind: "new-project", focus: "open" })}
+          />
+          <NavLink
+            add
+            icon="folderPlus"
+            label="Proyecto nuevo"
+            tip="Proyecto nuevo, con su propia carpeta"
+            current={route.kind === "new-project" && route.focus === "new"}
+            onClick={() => navigate({ kind: "new-project", focus: "new" })}
+          />
         </div>
       </div>
 

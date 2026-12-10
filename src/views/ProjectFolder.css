@@ -1,0 +1,78 @@
+/*
+ * Proyecto › «Trabaja en» (views/ProjectFolder.tsx): la carpeta del proyecto y cambiarla ahí mismo.
+ * Solo tokens. Con poco ancho, los botones bajan debajo de la ruta.
+ */
+.pf {
+  container-type: inline-size;
+  display: grid;
+  gap: 12px;
+  max-width: 860px;
+  margin: 8px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid rgba(30, 40, 70, 0.08);
+  border-radius: var(--r-m);
+  background: linear-gradient(180deg, #fff, #fcfdfe);
+  box-shadow: var(--sh-card);
+}
+.pf-main {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px 12px;
+  align-items: center;
+}
+.pf-main > .ic {
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+}
+.pf-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pf-k {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pf-path {
+  overflow-wrap: anywhere;
+  font: 12.5px/1.4 var(--mono);
+  color: var(--text);
+}
+.pf-m {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.pf-m.is-warn {
+  color: var(--warn);
+}
+.pf-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px 14px;
+}
+.pf-change {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  animation: rise-in 200ms var(--ease-out);
+}
+.pf-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+@container (max-width: 560px) {
+  .pf-main {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+  .pf-acts {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}

@@ -1,0 +1,218 @@
+/*
+ * Elegir una carpeta (components/FolderChooser.tsx): sugeridas, explorador en línea y la zona para
+ * soltar una del Explorador. Solo tokens del sistema de diseño (docs/DESIGN.md).
+ */
+.fc {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.fc h5 {
+  margin: 4px 8px 6px;
+  font: 600 10.5px/1 var(--font);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fc .facts {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.fc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px 14px;
+}
+.fc-acts.left {
+  justify-content: flex-start;
+}
+.fc-empty {
+  margin: 6px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.fc-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ----- Sugeridas: nombre, lo que sirve para decidir y la ruta completa ----- */
+.fc-sugs {
+  display: grid;
+  gap: 1px;
+}
+.fc-sug {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-quick);
+}
+.fc-sug:hover,
+.fc-sug:focus-visible {
+  background: rgba(31, 58, 138, 0.06);
+  outline: none;
+}
+.fc-sug > .ic {
+  color: var(--muted);
+}
+.fc-sug .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fc-sug .m {
+  grid-column: 2 / 4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11.5px/1.4 var(--mono);
+  color: var(--muted);
+}
+
+/* ----- Explorador: dónde estás, sus carpetas (un pozo con su propia barra) y usar la abierta ----- */
+.fc-browser {
+  gap: 8px;
+  animation: rise-in 200ms var(--ease-out);
+}
+.fc-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2px;
+  font-size: 13px;
+}
+.fc-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.fc-crumbs button {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.fc-crumbs > :last-child button,
+.fc-crumbs > button:only-child {
+  color: var(--text);
+  font-weight: 600;
+}
+.fc-crumbs button:hover,
+.fc-crumbs button:focus-visible {
+  background: rgba(31, 58, 138, 0.06);
+  color: var(--accent);
+  outline: none;
+}
+.fc-crumbs .sep {
+  color: var(--faint);
+}
+.fc-dirs {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  max-height: 248px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--r-m);
+  background: var(--well-bg);
+  box-shadow: var(--sh-well);
+  scrollbar-width: thin;
+  transition: opacity var(--t-quick);
+}
+.fc-browser[aria-busy] .fc-dirs {
+  opacity: 0.55;
+}
+.fc-dir {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 14px;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.fc-dir:hover,
+.fc-dir:focus-visible {
+  background: var(--surface-2);
+  box-shadow: var(--sh-xs);
+  outline: none;
+}
+.fc-dir > .ic {
+  color: var(--muted);
+}
+.fc-dir .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-dir .n small {
+  margin-left: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ----- Soltar una carpeta: punteada; se enciende mientras arrastras algo sobre la ventana ----- */
+.fc-drop {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  transition: border-color var(--t-quick), background-color var(--t-quick), color var(--t-quick);
+}
+.fc-drop .ic {
+  width: 22px;
+  height: 22px;
+}
+.fc-drop b {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.app.is-dropping .fc-drop {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.app.is-dropping .fc-drop b {
+  color: var(--accent);
+}

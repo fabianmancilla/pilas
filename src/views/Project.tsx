@@ -16,7 +16,6 @@ import {
   monthStart,
   ownCost,
   localDate,
-  openProjectFolder,
   permissionsGlobal,
   quickStart,
   taskRun,
@@ -32,6 +31,7 @@ import {
 import { ModelSelect } from "../work/models";
 import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
+import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { createTaskNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, Section, toast, toastError } from "../components/ui";
@@ -589,9 +589,7 @@ function ProjectHeader({ project }: { project: Project }) {
             <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />
           )}
         </div>
-        <button className="link mono folder" title="Abrir la carpeta en el Explorador" onClick={() => void openProjectFolder(project.id).catch(toastError)}>
-          {project.folder}
-        </button>
+        <ProjectFolder project={project} />
         <ProjectDefaults project={project} save={save} />
       </div>
       <div className="view-tools">

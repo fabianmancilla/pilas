@@ -29,6 +29,7 @@ import {
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
 import { currentRoute, navigate } from "../nav";
+import { folderDropped } from "./drop";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
 // ayuda no vuelve a ejecutar esta tienda en caliente.
 import { notify } from "../ui/toast";
@@ -326,6 +327,9 @@ function onEvent(ev: AppEvent) {
       return;
     case "quickCapture":
       set({ capture: state.capture + 1 });
+      return;
+    case "folderDropped":
+      folderDropped({ folders: ev.folders, files: ev.files });
       return;
     case "proposalChanged":
       bumpRoadmap();

@@ -91,6 +91,35 @@ const PATHS = {
     </>
   ),
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
+  folderOpen: (
+    <>
+      <path d="M4 18V7.5h6l2 2h7v2.5" />
+      <path d="M4 18l2.6-6.5H21L18.4 18z" />
+    </>
+  ),
+  folderPlus: (
+    <>
+      <path d="M4 7.5V18h16V9.5h-8l-2-2z" />
+      <path d="M12 11.5v4.5M9.75 13.75h4.5" />
+    </>
+  ),
+  drive: (
+    <>
+      <rect x="3.5" y="13" width="17" height="6" rx="1.5" />
+      <path d="M5.5 13 8 6h8l2.5 7" />
+      <path d="M16.5 16h.5" />
+    </>
+  ),
+  branch: (
+    <>
+      <circle cx="6.5" cy="6" r="2.2" />
+      <circle cx="6.5" cy="18" r="2.2" />
+      <circle cx="17.5" cy="7" r="2.2" />
+      <path d="M6.5 8.2v7.6" />
+      <path d="M17.5 9.2c0 4.3-5.5 3.6-10 6.8" />
+    </>
+  ),
+  chevr: <path d="m10 7 5 5-5 5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

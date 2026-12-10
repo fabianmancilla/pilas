@@ -15,10 +15,29 @@ export function StateBadge({ tone, icon, children }: { tone: StateTone; icon?: I
   );
 }
 
-/** Dato que sirve para decidir («2 archivos», un comando en mono). Se corta con «…» si no cabe. */
-export function Tag({ code, title, children }: { code?: boolean; title?: string; children: ReactNode }) {
+/**
+ * Dato que sirve para decidir («2 archivos», un comando en mono, «git»). Se corta con «…» si no cabe.
+ * `accent`: dice a qué pertenece («ya es «Pilas»»); `small`: en filas densas (listas de carpetas).
+ */
+export function Tag({
+  code,
+  title,
+  icon,
+  tone,
+  small,
+  children,
+}: {
+  code?: boolean;
+  title?: string;
+  icon?: IconName;
+  tone?: "accent";
+  small?: boolean;
+  children: ReactNode;
+}) {
+  const cls = ["tag", code && "tag--code", tone && `tag--${tone}`, small && "tag--sm"].filter(Boolean).join(" ");
   return (
-    <span className={`tag${code ? " tag--code" : ""}`} title={title}>
+    <span className={cls} title={title}>
+      {icon && <Icon name={icon} small />}
       <span className="tag-text">{children}</span>
     </span>
   );

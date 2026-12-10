@@ -1,5 +1,5 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Ruta | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Ruta | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
@@ -12,7 +12,9 @@ export type Route =
   | { kind: "routines"; id?: string; prompt?: string; projectId?: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
   /** `focus`: dónde abrirla («proposals» = directo en sus propuestas, desde Inicio). */
-  | { kind: "task"; id: string; focus?: "proposals" };
+  | { kind: "task"; id: string; focus?: "proposals" }
+  /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
+  | { kind: "new-project"; focus?: "open" | "new"; chosen?: string };
 
 let current: Route = { kind: "home" };
 const back: Route[] = [];
@@ -20,14 +22,17 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 
 export function navigate(to: Route) {
   if (same(to, current)) return;
-  back.push(current);
-  if (back.length > 50) back.shift();
+  // «Nuevo proyecto» es un solo lugar: cambiar su foco o la carpeta elegida no suma pasos al historial.
+  if (!(to.kind === "new-project" && current.kind === "new-project")) {
+    back.push(current);
+    if (back.length > 50) back.shift();
+  }
   forward.length = 0;
   current = to;
   emit();
@@ -51,6 +56,9 @@ export function goForward() {
 
 /** Ruta actual fuera de React (p. ej. para sugerir el proyecto en Ctrl+K). */
 export const currentRoute = () => current;
+
+/** Hay a dónde volver (cerrar una vista que se abrió encima de otra). */
+export const canGoBack = () => back.length > 0;
 
 function subscribe(l: () => void) {
   listeners.add(l);
