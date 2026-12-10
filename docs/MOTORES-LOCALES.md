@@ -146,3 +146,27 @@ Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado co
 - **llama.cpp:** `--lora` funciona sobre un GGUF cuantizado, con un costo de unos −3 a −6 % al escribir y −8 a −40 % al leer el prompt, medido por terceros. Funciona junto con MTP, pero el LoRA no adapta la cabeza nextn ni el `-md`, así que hay que volver a barrer n. Cambiar de LoRA por petición descarta la caché de prompt del slot (#32123): un adaptador fijo por servidor.
 - **No recomendadas:** `AtomicChat/*` (descargas incongruentes), `wolfiesch/*`, `dymoo/*`, `autotrust/*`, `ponzles/*`, las re-cuantizaciones de comunidad y `gufo-org/*`.
 - **Cómo medirlo:** un set de 20–30 tareas en repos de prueba con tests ocultos, corridas con Pilas/Pi, 3 semillas y en pares base contra adaptador. Se mide si resolvió la tarea, las llamadas totales e inválidas, los tokens de salida y de prompt, el tiempo real y la aceptación de la especulación. Se adopta solo si resuelve al menos lo mismo que la base y tarda menos.
+
+## 8. Otras versiones de los mismos modelos (investigado el 10 dic)
+
+Al escribir, la velocidad depende de los bytes leídos por token. Una versión más chica con KLD igual o menor frente a BF16 es más rápida sin perder calidad. Los bytes activos se leyeron de la cabecera GGUF (rangos HTTP, sin descargar).
+
+| Modelo | Candidata | KLD frente a BF16 (actual → candidata) | Bytes por token | Veredicto |
+|---|---|---|---|---|
+| Qwen4-35B-A3B | unsloth **UD-IQ3_S** (18.3 GB + el engram actual) | 0.0760 → **0.0664**; top-1 90.0 → 90.7 % | 2.70 → 2.41 GB (−11 %) | **Medir**: más rápida y mejor |
+| Qwen4-35B-A3B | unsloth **UD-IQ4_XS** (20.5 GB + el engram actual) | 0.0760 → **0.0532**; top-1 90.0 → 91.8 % | 2.66 GB (igual) | **Medir**: misma velocidad, mejor calidad. Necesita el engram en la CPU (`-ot per_layer_token_embd=CPU`) |
+| Qwen4-35B-A3B | Engram Q8_0 | −6 % de KLD | sin cambio | Opcional (+10 GB de RAM) |
+| Qwen3.8-27B | Ninguna | — | Al ser denso, menos bytes = más error | Se queda (o base + LoRA, por calidad y procedencia) |
+| GLM-4.7-Flash | unsloth Q5_K_M (21.4 GB) | **No hay KLD publicado** | 2.98 → 2.72 GB (−9 %) | Solo si nuestro KLD contra Q6_K o Q8_0 sale despreciable |
+| Inkling-3D-Coder | mradermacher i1-IQ4_XS (14.4 GB) | **No hay KLD publicado** | 3.53 → 3.13 GB (−11 %) | Solo si nuestro KLD contra Q8_0 sale despreciable |
+
+- Las KLD de Qwen4 son de unsloth, con el mismo método para todas sus versiones (11 conjuntos de datos).
+- **Descartadas:**
+  - Q4_0 (KLD 2.5 veces mayor).
+  - REAP: poda expertos pero no los activos, así que no acelera; las versiones de Qwen4 vienen de cuentas no confiables.
+  - FP8, MXFP4 y AWQ de AMD, Intel y Qwen: llama.cpp no las carga.
+  - DFlash2 para Qwen4: el PR #33695 sigue abierto.
+  - GSQ-RCO de ISTA: no publica KLD.
+  - Las fusiones de Vulkan de #34187: cambian los logits.
+- **En gfx1151:** IQ4_NL ≈ Q4_K_M en Vulkan (77.3 contra 76.9 tg, medido por terceros). Los IQ no son lentos; las UD van más lentas solo porque leen más bytes.
+- **Windows:** Qwen4 con MTP en Vulkan pide el driver 32.0.32029.2010 o posterior (#33827).
