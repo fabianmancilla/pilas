@@ -17,8 +17,9 @@
  * 6. Scripts: `bash x.sh`, `python x.py`, `powershell -File x.ps1`… se leen y su contenido pasa por las
  *    mismas reglas que un comando (un script guardado en un skill ya no esconde lo que hace).
  * 7. Agentes de «Solo mirar» (Equipo, `pilas_permisos: mirar` en su `.md`): lo que no sea mirar se
- *    niega sin preguntar, sea cual sea el modo de la tarea. Vale en sus subagentes y en la sesión
- *    principal cuando el agente ES quien hace la tarea (`PILAS_AGENT`, src-tauri/src/worker.rs).
+ *    niega sin preguntar, sea cual sea el modo de la tarea. Vale en sus subagentes y, cuando el agente
+ *    ES quien hace la tarea (`PILAS_AGENT_PERM`, src-tauri/src/worker.rs), en la sesión principal y en
+ *    todos los subagentes que lance.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
@@ -152,9 +153,12 @@ export default function (pi: ExtensionAPI) {
     // --- permisos ---
     const hints = (pi as any).getAllTools?.().find((t: any) => t.name === event.toolName)?.annotations;
     const shellTool = event.toolName === "bash" || event.toolName === "powershell";
-    // 7. Un subagente cuyo agente solo puede mirar: su permiso manda (sin preguntar).
-    const type = ctx.hasUI ? process.env.PILAS_AGENT || null : agentTypeOf(ctx.sessionManager?.getSessionName?.());
-    if (type && agentPerm(type, projectRoot(ctx.cwd), getAgentDir()) === "mirar") {
+    // 7. Un agente que solo puede mirar: su permiso manda (sin preguntar). En un subagente, el de su
+    //    tipo; y si la tarea la hace un agente de «Solo mirar» (PILAS_AGENT_PERM), también todos sus
+    //    subagentes y la sesión principal: gana el más estricto.
+    const type = ctx.hasUI ? null : agentTypeOf(ctx.sessionManager?.getSessionName?.());
+    const lookOnly = process.env.PILAS_AGENT_PERM === "mirar" || (!!type && agentPerm(type, projectRoot(ctx.cwd), getAgentDir()) === "mirar");
+    if (lookOnly) {
       const look = shellTool ? readScripts(String(event.input?.command ?? ""), event.toolName, ctx.cwd) : undefined;
       const r = classify("mirar", event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint, scripts: look });
       if (r) return { block: true, reason: `Este agente solo puede mirar: no puede ${r.reason}. Termina con lo que sí puedas y di qué haría falta.` };

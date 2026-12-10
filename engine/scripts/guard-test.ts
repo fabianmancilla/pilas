@@ -293,11 +293,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const e = await call("revisor", "write", { path: "x.txt", content: "x" });
   check("agente de solo mirar: escribir un archivo se niega", e?.block === true);
   check("otro agente (editar) sigue el modo de la tarea", (await call("editor", "bash", { command: "npm test" })) === undefined);
-  // El agente como quien hace la tarea (sesión principal, PILAS_AGENT): su permiso manda igual.
-  process.env.PILAS_AGENT = "revisor";
+  // El agente como quien hace la tarea (sesión principal, PILAS_AGENT_PERM ya resuelto): su permiso manda.
+  process.env.PILAS_AGENT_PERM = "mirar";
   const main = await h.tool_call({ toolName: "bash", input: { command: "rm -rf build" } }, { hasUI: true, cwd: dir, sessionManager: { getSessionName: () => "Tarea" } });
   check("agente de solo mirar como quien hace la tarea: niega sin preguntar", main?.block === true && /solo puede mirar/.test(main.reason) && asked === 0);
-  delete process.env.PILAS_AGENT;
+  // …y también en los subagentes que lance, aunque su tipo (editor) sí pueda editar.
+  check("sus subagentes heredan «Solo mirar» (gana el más estricto)", (await call("editor", "write", { path: "x.txt", content: "x" }))?.block === true);
+  delete process.env.PILAS_AGENT_PERM;
   rm(dir, { recursive: true, force: true });
 }
 

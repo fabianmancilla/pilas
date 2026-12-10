@@ -9,7 +9,16 @@
 // Sin Pilas (PILAS_CC_URL vacío) no hace nada.
 const phase = process.argv[2];
 const url = process.env.PILAS_CC_URL;
-if (!url || !["pre", "post", "gate"].includes(phase)) process.exit(0);
+if (!["pre", "post", "gate"].includes(phase)) process.exit(0);
+const deny = (reason) => {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+  process.exit(0);
+};
+// gate sin Pilas que responda: se niega (falla cerrado); pre/post sin Pilas no hacen nada.
+if (!url) {
+  if (phase === "gate") deny("Pilas no está escuchando; no se hizo.");
+  process.exit(0);
+}
 
 let input = "";
 process.stdin.setEncoding("utf8");

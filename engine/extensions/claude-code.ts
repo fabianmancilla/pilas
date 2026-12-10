@@ -114,6 +114,7 @@ export default function (pi: ExtensionAPI) {
       };
 
       const handle = (ev: ClaudeEvent) => {
+        changes?.onStreamEvent(ev);
         if (ev.session_id) sessionId = ev.session_id;
         if (ev.type === "system" && ev.subtype === "init") {
           push(`▶ Claude Code iniciado${ev.model ? ` (${ev.model})` : ""} en ${cwd}`);

@@ -30,10 +30,10 @@ mkdirSync(agent, { recursive: true });
 writeFileSync(join(project, "a.txt"), "uno dos\n");
 
 /** Arranca el trabajador; `answer(dialog)` responde los diálogos. */
-function start(extraArgs, plan, answer) {
+function start(extraArgs, plan, answer, env = {}) {
   const p = spawn(process.execPath, [worker, "--mode", "rpc", "--agent-dir", agent, "--session-dir", sessions, "--claude-model", "sonnet", ...extraArgs], {
     cwd: project,
-    env: { ...process.env, PILAS_CLAUDE_BIN: fake, FAKE_CLAUDE_PLAN: JSON.stringify(plan), PILAS_PERMISSIONS: "seguro", PILAS_TURNS: "", PILAS_CHANGES_DIR: "" },
+    env: { ...process.env, PILAS_CLAUDE_BIN: fake, FAKE_CLAUDE_PLAN: JSON.stringify(plan), PILAS_PERMISSIONS: "seguro", PILAS_TURNS: "", PILAS_CHANGES_DIR: "", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const events = [];
@@ -149,6 +149,44 @@ try {
   const t4 = await w4.req({ type: "get_last_assistant_text" });
   check("retoma de otro modelo: le pasa la conversación", t4.data.text.startsWith("listo: Esta conversación la venía haciendo otro"), t4.data);
   await w4.stop();
+
+  // 4. Sin Claude Code instalado: el turno termina con el error (no se queda «trabajando»).
+  const w5 = start(["--session-id", "r-5"], [], () => ({ value: "Rechazar" }), { PILAS_CLAUDE_BIN: join(dir, "no-existe", "claude.exe") });
+  const r5 = await w5.turn("hola");
+  const err5 = [...w5.events].reverse().find((e) => e.type === "message_end" && e.message?.stopReason === "error");
+  check("sin CLI: el turno termina con error", r5.end.type === "agent_settled" && /No pude lanzar Claude Code/.test(err5?.message?.errorMessage ?? ""), { end: r5.end, err: err5?.message });
+  await w5.stop();
+
+  // 5. Cambiar de modelo y escribir enseguida: el mensaje llega al proceso nuevo y el costo suma.
+  const w6 = start(["--session-id", "r-6"], [], () => ({ value: "Rechazar" }));
+  await w6.turn("uno");
+  await w6.req({ type: "set_model", provider: "claude-code", modelId: "haiku" });
+  const r6 = await w6.turn("dos");
+  const s6 = await w6.req({ type: "get_session_stats" });
+  check("set_model + mensaje: llega y termina bien", r6.end.type === "agent_settled" && !w6.events.some((e) => e.message?.stopReason === "error"), r6.end);
+  check("costo de los dos procesos (0.01 + 0.01)", Math.abs(s6.data.cost - 0.02) < 1e-9, s6.data);
+  check("tokens de los mensajes (2 × 100 de entrada)", s6.data.tokens.input === 200 && s6.data.tokens.cacheRead === 100, s6.data.tokens);
+  await w6.stop();
+
+  // 6. Dos mensajes seguidos mientras arranca Claude Code: los dos se contestan y el turno termina.
+  const w7 = start(["--session-id", "r-7"], [], () => ({ value: "Rechazar" }));
+  const settled7 = new Promise((r) => {
+    const iv = setInterval(() => w7.events.some((e) => e.type === "agent_settled") && (clearInterval(iv), r(true)), 50);
+    setTimeout(() => (clearInterval(iv), r(false)), 30_000);
+  });
+  await w7.req({ type: "prompt", message: "primero" });
+  await w7.req({ type: "prompt", message: "segundo", streamingBehavior: "followUp" });
+  const ok7 = await settled7;
+  const answers7 = w7.events.filter((e) => e.type === "message_end" && e.message?.role === "assistant").map((e) => e.message.content.map((b) => b.text).join(""));
+  check("mensaje en cola durante el arranque: ambos contestados", ok7 && answers7.some((a) => a.includes("primero")) && answers7.some((a) => a.includes("segundo")), answers7);
+  await w7.stop();
+
+  // 7. Una herramienta que corre sin pasar por gate (hook ignorado): se detiene y se avisa.
+  const w8 = start(["--session-id", "r-8"], [{ tool: "Bash", command: "git status" }], () => ({ value: "Rechazar" }), { FAKE_CLAUDE_NO_HOOKS: "1" });
+  const r8 = await w8.turn("sin hooks");
+  const warn8 = w8.events.find((e) => e.method === "notify" && /sin pasar por los permisos/.test(e.message));
+  check("herramienta sin gate: aviso y turno con error", !!warn8 && r8.end.type === "agent_settled", { warn8, end: r8.end });
+  await w8.stop();
 
   // 3. Sin respuesta de Pilas (no contestamos el permiso a tiempo): con dontAsk no corre.
   const w3 = start(["--session-id", "r-3"], [{ tool: "Bash", command: "rm -rf build2" }], () => ({ cancelled: true }));
