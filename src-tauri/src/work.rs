@@ -15,7 +15,7 @@ use tauri::{ipc::Channel, State};
 
 use crate::{
     changes,
-    db::{AwaySummary, Db, InboxItem, NewRun, NewTask, Project, ProjectCost, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
+    db::{folder_key, AwaySummary, Db, InboxItem, NewFolder, NewRun, NewTask, Project, ProjectCost, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
     pool::{AppEvent, Pool, PromptMode},
     sessions::{self, ImportReport, SessionView},
@@ -62,9 +62,25 @@ pub async fn projects_list(db: DbState<'_>, include_archived: Option<bool>) -> R
     db.projects_list(include_archived.unwrap_or(false))
 }
 
+/// «Nuevo proyecto»: en una carpeta que ya tienes (`folder`) o en una que Pilas le hace con su nombre,
+/// dentro de `parent` («otra ubicación») o de `~/Pilas`.
 #[tauri::command]
-pub async fn project_create(db: DbState<'_>, name: String, goal: Option<String>, folder: Option<String>) -> Result<Project, String> {
-    db.project_create(&name, goal.as_deref().unwrap_or(""), folder.as_deref())
+pub async fn project_create(db: DbState<'_>, name: String, goal: Option<String>, folder: Option<String>, parent: Option<String>) -> Result<Project, String> {
+    db.project_create_in(&name, goal.as_deref().unwrap_or(""), folder.as_deref(), parent.as_deref())
+}
+
+/// «Nuevo proyecto» › la carpeta que Pilas le haría, mientras escribes el nombre.
+#[tauri::command]
+pub async fn project_folder_for(db: DbState<'_>, name: String, parent: Option<String>) -> Result<NewFolder, String> {
+    db.project_folder_preview(&name, parent.as_deref())
+}
+
+/// Deshacer «proyecto nuevo» o «abrir carpeta»: lo quita mientras no tenga nada. Con `remove_folder` (la
+/// carpeta la hizo Pilas para él) también la borra, solo si sigue vacía. Devuelve si la borró.
+#[tauri::command]
+pub async fn project_discard(db: DbState<'_>, id: String, remove_folder: bool) -> Result<bool, String> {
+    let p = db.project_discard(&id)?;
+    Ok(remove_folder && std::fs::remove_dir(&p.folder).is_ok())
 }
 
 /// Inicio › «Mientras no estabas»: lo que terminó desde `since` (ms) y lo que espera respuesta. F2.9.
@@ -86,9 +102,19 @@ pub async fn project_get(db: DbState<'_>, id: String) -> Result<Option<Project>,
 
 #[tauri::command]
 pub async fn project_update(db: DbState<'_>, pool: PoolState<'_>, id: String, patch: ProjectPatch) -> Result<Project, String> {
+    let before = if patch.folder.is_some() { db.project_get(&id)? } else { None };
     let project = db.project_update(&id, &patch)?;
     if patch.max_parallel.is_some() {
         pool.reconsider(); // «a la vez» cambió: lo que esperaba por este proyecto puede entrar ya
+    }
+    // Otra carpeta: las notas del proyecto (la memoria las guarda por carpeta o repositorio) se van con él.
+    if let Some(before) = before.filter(|b| folder_key(&b.folder) != folder_key(&project.folder)) {
+        let others: Vec<String> = db.projects_list(true)?.into_iter().filter(|p| p.id != id).map(|p| p.folder).collect();
+        let moved = crate::pi::agent_dir()
+            .and_then(|agent| crate::knowledge::move_project_notes(&agent, Path::new(&before.folder), Path::new(&project.folder), &others));
+        if let Err(e) = moved {
+            eprintln!("[pilas] notas de «{}» al cambiar de carpeta: {e}", project.name);
+        }
     }
     Ok(project)
 }

@@ -340,6 +340,21 @@ pub struct ProjectPatch {
     pub position: Option<f64>,
     /// 1 a 8; `0` = automático.
     pub max_parallel: Option<i64>,
+    /// Otra carpeta de trabajo, que ya exista. Las ejecuciones guardan la suya (`runs.cwd`): las que ya
+    /// existen terminan donde empezaron y las nuevas trabajan en esta.
+    pub folder: Option<String>,
+}
+
+/// La carpeta que Pilas le haría a un proyecto nuevo (Proyecto nuevo la muestra mientras escribes).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewFolder {
+    /// Dónde se haría: `~/Pilas` u «otra ubicación».
+    pub parent: String,
+    /// `None` mientras no hay nombre.
+    pub path: Option<String>,
+    /// El nombre que ya estaba ocupado ahí, cuando la nueva lleva « 2».
+    pub taken: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -894,8 +909,15 @@ impl Db {
         get_project(&self.lock(), id)
     }
 
-    /// Sin carpeta: crea `~/Pilas/<Nombre>` (con sufijo si esa ya es de otro proyecto).
+    /// Sin carpeta: crea `~/Pilas/<Nombre>` (con sufijo si esa ya es de otro proyecto o tiene algo).
     pub fn project_create(&self, name: &str, goal: &str, folder: Option<&str>) -> R<Project> {
+        self.project_create_in(name, goal, folder, None)
+    }
+
+    /// Proyecto nuevo. Con `folder` trabaja en esa carpeta (que ya existe y no es de otro proyecto); sin
+    /// ella, Pilas le hace una con su nombre dentro de `parent` (o de `~/Pilas`): la primera libre de
+    /// `new_project_dir`, la misma que mostró `project_folder_preview`.
+    pub fn project_create_in(&self, name: &str, goal: &str, folder: Option<&str>, parent: Option<&str>) -> R<Project> {
         let name = clean_line(name);
         if name.is_empty() {
             return Err("el proyecto necesita un nombre".into());
@@ -903,26 +925,12 @@ impl Db {
         if name.chars().count() > 80 {
             return Err("el nombre del proyecto es muy largo (máx. 80 caracteres)".into());
         }
+        let parent = self.parent_dir(parent)?;
         let conn = self.lock();
         let folder = match folder.map(str::trim).filter(|f| !f.is_empty()) {
-            Some(f) => {
-                let p = Path::new(f);
-                if !p.is_dir() {
-                    return Err(format!("la carpeta no existe: {f}"));
-                }
-                normalize_dir(p)?
-            }
+            Some(f) => existing_dir(f)?,
             None => {
-                let base = folder_name(&name);
-                let mut n = 1;
-                let dir = loop {
-                    let candidate =
-                        self.paths.projects_dir.join(if n == 1 { base.clone() } else { format!("{base} {n}") });
-                    if folder_owner(&conn, &candidate)?.is_none() {
-                        break candidate;
-                    }
-                    n += 1;
-                };
+                let (dir, _) = new_project_dir(&conn, &parent, &name)?;
                 std::fs::create_dir_all(&dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
                 normalize_dir(&dir)?
             }
@@ -954,9 +962,69 @@ impl Db {
         Ok(p)
     }
 
+    /// La carpeta que tendría un proyecto nuevo con ese nombre, sin crearla.
+    pub fn project_folder_preview(&self, name: &str, parent: Option<&str>) -> R<NewFolder> {
+        let parent = self.parent_dir(parent)?;
+        let shown = path_string(&std::path::absolute(&parent).unwrap_or_else(|_| parent.clone()));
+        let name = clean_line(name);
+        if name.is_empty() {
+            return Ok(NewFolder { parent: shown, path: None, taken: None });
+        }
+        let (dir, taken) = new_project_dir(&self.lock(), &parent, &name)?;
+        Ok(NewFolder { parent: shown, path: Some(path_string(&dir)), taken })
+    }
+
+    /// Dónde se hacen las carpetas de los proyectos nuevos: la elegida (que ya exista) o `~/Pilas`.
+    fn parent_dir(&self, parent: Option<&str>) -> R<PathBuf> {
+        match parent.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) => Ok(PathBuf::from(existing_dir(p)?)),
+            None => Ok(self.paths.projects_dir.clone()),
+        }
+    }
+
+    /// `~/Pilas` (o `PILAS_PROJECTS_DIR`): ahí viven las carpetas que Pilas hace.
+    pub fn projects_dir(&self) -> &Path {
+        &self.paths.projects_dir
+    }
+
+    /// Deshacer «proyecto nuevo» o «abrir carpeta»: lo quita mientras no tenga nada (tareas, avisos,
+    /// rutinas, ruta ni propuestas); con algo, lo que toca es archivarlo. La carpeta no se toca aquí.
+    pub fn project_discard(&self, id: &str) -> R<Project> {
+        if id == GENERAL {
+            return Err("el proyecto General no se puede quitar".into());
+        }
+        let conn = self.lock();
+        let p = get_project(&conn, id)?.ok_or("el proyecto no existe")?;
+        let used: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id = ?1) OR EXISTS(SELECT 1 FROM inbox WHERE project_id = ?1) \
+                 OR EXISTS(SELECT 1 FROM routines WHERE project_id = ?1) OR EXISTS(SELECT 1 FROM milestones WHERE project_id = ?1) \
+                 OR EXISTS(SELECT 1 FROM proposals WHERE project_id = ?1)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if used {
+            return Err(format!("«{}» ya tiene trabajo: archívalo en lugar de quitarlo", p.name));
+        }
+        conn.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(err)?;
+        Ok(p)
+    }
+
     pub fn project_update(&self, id: &str, patch: &ProjectPatch) -> R<Project> {
         let conn = self.lock();
         let mut p = get_project(&conn, id)?.ok_or("el proyecto no existe")?;
+        if let Some(folder) = &patch.folder {
+            if p.id == GENERAL {
+                return Err("la carpeta de General no se cambia".into());
+            }
+            let folder = existing_dir(folder.trim())?;
+            if let Some(other) = folder_owner(&conn, Path::new(&folder))?.filter(|o| o.id != p.id) {
+                let archived = if other.archived_at.is_some() { " (archivado)" } else { "" };
+                return Err(format!("esa carpeta ya es del proyecto «{}»{archived}", other.name));
+            }
+            p.folder = folder;
+        }
         if let Some(name) = &patch.name {
             let name = clean_line(name);
             if name.is_empty() || name.chars().count() > 80 {
@@ -987,8 +1055,8 @@ impl Db {
             p.max_parallel = Some(n).filter(|n| *n > 0);
         }
         conn.execute(
-            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6, max_parallel = ?7 WHERE id = ?1",
-            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position, p.max_parallel],
+            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6, max_parallel = ?7, folder = ?8 WHERE id = ?1",
+            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position, p.max_parallel, p.folder],
         )
         .map_err(err)?;
         Ok(p)
@@ -2246,12 +2314,44 @@ fn path_string(p: &Path) -> String {
 }
 
 /// Ruta absoluta, sin separador final (salvo la raíz de una unidad), sin el prefijo `\\?\`.
-fn normalize_dir(p: &Path) -> R<String> {
+pub(crate) fn normalize_dir(p: &Path) -> R<String> {
     let abs = std::path::absolute(p).map_err(|e| format!("ruta inválida {}: {e}", p.display()))?;
     let s = path_string(&abs);
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
     let trimmed = s.trim_end_matches(['\\', '/']);
     Ok(if trimmed.ends_with(':') { format!("{trimmed}\\") } else { trimmed.to_string() })
+}
+
+/// Una carpeta que ya existe, normalizada como se guarda.
+fn existing_dir(f: &str) -> R<String> {
+    let p = Path::new(f);
+    if f.is_empty() || !p.is_dir() {
+        return Err(format!("la carpeta no existe: {f}"));
+    }
+    normalize_dir(p)
+}
+
+/// Primera carpeta libre para un proyecto nuevo: `<parent>/<Nombre>`, luego « 2», « 3»… Ocupada = de
+/// otro proyecto o con algo adentro: un proyecto nuevo nunca se mezcla con lo que ya había ahí. Devuelve
+/// también el nombre ocupado cuando lleva sufijo.
+fn new_project_dir(conn: &Connection, parent: &Path, name: &str) -> R<(PathBuf, Option<String>)> {
+    let base = folder_name(name);
+    let mut n = 1;
+    loop {
+        let candidate = parent.join(if n == 1 { base.clone() } else { format!("{base} {n}") });
+        if folder_owner(conn, &candidate)?.is_none() && !has_content(&candidate) {
+            return Ok((candidate, (n > 1).then(|| base.clone())));
+        }
+        n += 1;
+    }
+}
+
+/// Existe y no es una carpeta vacía (un archivo con ese nombre, o una carpeta que no se puede leer, cuenta).
+fn has_content(p: &Path) -> bool {
+    match std::fs::read_dir(p) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(_) => p.exists(),
+    }
 }
 
 /// Nombre de carpeta válido en Windows a partir del nombre del proyecto.
@@ -2720,6 +2820,60 @@ mod tests {
         assert!(e.contains("«Repo»"), "{e}");
         assert!(db.project_create("Nada", "", Some(&path_string(&tmp.0.join("no-existe")))).is_err());
         assert!(db.project_create("   ", "", None).is_err());
+    }
+
+    #[test]
+    fn carpeta_de_un_proyecto_nuevo_y_otra_ubicacion() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        // Sin nombre todavía no hay carpeta; con nombre, la que se haría (sin crearla).
+        assert!(db.project_folder_preview("  ", None).unwrap().path.is_none());
+        let v = db.project_folder_preview("Viaje: Chiapas", None).unwrap();
+        let path = v.path.unwrap();
+        assert!(path.ends_with("Viaje Chiapas") && v.taken.is_none(), "{path}");
+        assert!(!Path::new(&path).exists());
+        assert_eq!(db.project_create("Viaje: Chiapas", "", None).unwrap().folder, path);
+        // Otra ubicación: una carpeta con algo adentro no se reutiliza (« 2»); una vacía, sí.
+        let otra = tmp.0.join("Proyectos");
+        std::fs::create_dir_all(otra.join("Tesis")).unwrap();
+        std::fs::write(otra.join("Tesis").join("notas.txt"), "x").unwrap();
+        let otra_s = path_string(&otra);
+        let v = db.project_folder_preview("Tesis", Some(&otra_s)).unwrap();
+        assert!(v.path.as_deref().unwrap().ends_with("Tesis 2"));
+        assert_eq!(v.taken.as_deref(), Some("Tesis"));
+        let p = db.project_create_in("Tesis", "", None, Some(&otra_s)).unwrap();
+        assert!(p.folder.ends_with("Tesis 2") && Path::new(&p.folder).is_dir());
+        std::fs::create_dir_all(otra.join("Vacía")).unwrap();
+        assert!(db.project_create_in("Vacía", "", None, Some(&otra_s)).unwrap().folder.ends_with("Vacía"));
+        // La ubicación tiene que existir.
+        assert!(db.project_create_in("X", "", None, Some(&path_string(&tmp.0.join("no-existe")))).is_err());
+        assert!(db.project_folder_preview("X", Some(&path_string(&tmp.0.join("no-existe")))).is_err());
+    }
+
+    #[test]
+    fn cambiar_la_carpeta_y_quitar_un_proyecto_nuevo() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let a = db.project_create("Tesis", "", None).unwrap();
+        let b = db.project_create("Novela", "", None).unwrap();
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let to = |f: &Path| ProjectPatch { folder: Some(path_string(f)), ..Default::default() };
+        let a2 = db.project_update(&a.id, &to(&repo)).unwrap();
+        assert_eq!(folder_key(&a2.folder), folder_key(&path_string(&repo)));
+        assert_eq!(db.project_get(&a.id).unwrap().unwrap().folder, a2.folder);
+        // La de otro proyecto, una que no existe o la de General: no.
+        assert!(db.project_update(&b.id, &to(&repo)).unwrap_err().contains("«Tesis»"));
+        assert!(db.project_update(&b.id, &to(&tmp.0.join("nada"))).is_err());
+        assert!(db.project_update(GENERAL, &to(&repo)).is_err());
+        // Volver a la suya: sin problema.
+        db.project_update(&a.id, &to(&repo)).unwrap();
+        // Quitar (deshacer «proyecto nuevo»): sin nada adentro se va; con una tarea, no.
+        assert_eq!(db.project_discard(&b.id).unwrap().name, "Novela");
+        assert!(db.project_get(&b.id).unwrap().is_none());
+        new_task(&db, Some(&a.id), "Capítulo 3");
+        assert!(db.project_discard(&a.id).unwrap_err().contains("archívalo"));
+        assert!(db.project_discard(GENERAL).is_err());
     }
 
     #[test]

@@ -184,6 +184,31 @@ pub fn notes(conn: &Connection, key: Option<&str>) -> Result<Vec<NoteView>, Stri
     })
 }
 
+/// Cambiaste la carpeta de un proyecto: sus notas, que la memoria guarda por carpeta (o por repositorio),
+/// pasan a la nueva. Si otro proyecto (`others`, sus carpetas) sigue en la de antes, se quedan ahí.
+/// Devuelve cuántas se movieron.
+pub fn move_project_notes(agent: &Path, from: &Path, to: &Path, others: &[String]) -> Result<usize, String> {
+    let old_key = norm(&project_key(from).to_string_lossy());
+    let new_key = project_key(to).to_string_lossy().into_owned();
+    if old_key == norm(&new_key) || others.iter().any(|f| norm(&project_key(Path::new(f)).to_string_lossy()) == old_key) {
+        return Ok(0);
+    }
+    let Some(conn) = open_memory(agent)? else { return Ok(0) };
+    let ids: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT id, project FROM notes WHERE scope = 'project'").map_err(|e| format!("memoria: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+            .and_then(|r| r.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|e| format!("memoria: {e}"))?;
+        rows.into_iter().filter(|(_, p)| p.as_deref().is_some_and(|p| norm(p) == old_key)).map(|(id, _)| id).collect()
+    };
+    for id in &ids {
+        conn.execute("UPDATE notes SET project = ?2 WHERE id = ?1", [id, &new_key]).map_err(|e| format!("memoria: {e}"))?;
+    }
+    Ok(ids.len())
+}
+
 pub fn forget(conn: &Connection, id: &str) -> Result<(), String> {
     let n = conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(|e| format!("memoria: {e}"))?;
     if n == 0 {
@@ -554,6 +579,41 @@ mod tests {
         assert_eq!(m["description"], "Usa cuando \"empaquetas\" la app: pasos y trampas");
         assert_eq!(m["metadata.author"], "pilas");
         assert!(frontmatter("# sin frontmatter").is_empty());
+    }
+
+    #[test]
+    fn las_notas_siguen_a_la_carpeta_del_proyecto() {
+        let t = tmp("mover");
+        let (old, new, shared) = (t.0.join("Viaje"), t.0.join("D").join("Viaje"), t.0.join("Compartida"));
+        for d in [&old, &new, &shared] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let agent = t.0.join("agent");
+        std::fs::create_dir_all(memory_dir(&agent)).unwrap();
+        // Sin memoria todavía: nada que mover.
+        assert_eq!(move_project_notes(&agent, &old, &new, &[]).unwrap(), 0);
+        let conn = Connection::open(memory_dir(&agent).join("memory.db")).unwrap();
+        conn.execute_batch("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT, scope TEXT, project TEXT, text TEXT)").unwrap();
+        let add = |id: &str, scope: &str, project: Option<&Path>| {
+            let p = project.map(|p| p.to_string_lossy().into_owned());
+            conn.execute("INSERT INTO notes VALUES (?1, 'fact', ?2, ?3, 'x')", rusqlite::params![id, scope, p]).unwrap();
+        };
+        add("n1", "project", Some(&old));
+        add("n2", "project", Some(&PathBuf::from(old.to_string_lossy().to_uppercase())));
+        add("n3", "global", None);
+        add("n4", "project", Some(&shared));
+        drop(conn);
+        assert_eq!(move_project_notes(&agent, &old, &new, &[]).unwrap(), 2);
+        let conn = open_memory(&agent).unwrap().unwrap();
+        let project_of = |id: &str| conn.query_row("SELECT project FROM notes WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0)).unwrap();
+        assert_eq!(project_of("n1").as_deref(), Some(&*new.to_string_lossy()));
+        assert_eq!(project_of("n2").as_deref(), Some(&*new.to_string_lossy()));
+        assert_eq!(project_of("n3"), None);
+        // Otro proyecto sigue en la carpeta de antes: sus notas se quedan.
+        let elsewhere = t.0.join("Otra");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(move_project_notes(&agent, &shared, &elsewhere, &[shared.to_string_lossy().into_owned()]).unwrap(), 0);
+        assert_eq!(project_of("n4").as_deref(), Some(&*shared.to_string_lossy()));
     }
 
     #[test]
