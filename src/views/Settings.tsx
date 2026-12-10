@@ -284,7 +284,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
           <Section title="Modelos">
             <p className="muted small">
               Cuáles ves, el de las tareas nuevas y el barato están en{" "}
-              <button className="link" onClick={() => navigate({ kind: "team" })}>
+              <button className="link" onClick={() => navigate({ kind: "team", tab: "models" })}>
                 Equipo › Modelos
               </button>
               .

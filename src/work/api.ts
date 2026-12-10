@@ -669,6 +669,60 @@ export type ModelUsage = { model: string; tasks: number; last: number };
 export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage", { since });
 /** Abre una consola donde el usuario pega la llave del proveedor (Pilas no la ve). */
 export const providerLogin = (provider: string) => invoke<void>("provider_login", { provider });
+
+// ── Agentes (Equipo › Agentes; src-tauri/src/agents.rs) ──
+export type AgentCaps = "mirar" | "editar" | "todo";
+export type AgentDef = {
+  /** El tipo (`subagent_type`): Rust lo saca del nombre al guardar. */
+  name: string;
+  label: string;
+  /** Cuándo usarlo: lo lee el modelo principal. */
+  description: string;
+  instructions: string;
+  model: string | null;
+  /** no | bajo | medio | alto */
+  thinking: string | null;
+  caps: AgentCaps;
+  /** Herramientas una por una (vacío = las de `caps`). */
+  tools: string[];
+  maxTurns: number;
+  /** Proyecto donde vale; null = todos. */
+  projectId: string | null;
+  /** general-purpose | Explore | Plan si personaliza uno de serie. */
+  builtin: string | null;
+  promptMode: string | null;
+  path: string | null;
+};
+export type AgentItem = AgentDef & { lastTest: { ok: number; of: number; at: number } | null };
+export type AgentDraft = { label: string; description: string; instructions: string; caps: AgentCaps; thinking: string; maxTurns: number; testTask: string; model: string };
+export type TestTool = { id: string; name: string; args: Record<string, unknown>; status: "running" | "done" | "error"; output: string; blocked?: boolean };
+export type TestResult = {
+  done: true;
+  ok: boolean;
+  model: string;
+  text: string;
+  tools?: TestTool[];
+  toolCount?: number;
+  denied: string[];
+  changes: { status: string; path: string }[];
+  tokens: { input: number; output: number; cacheRead: number; total: number } | null;
+  ms: number;
+  turns: number;
+  error: string | null;
+  where: string;
+};
+export type ModelTestRun = { model: string; tools: TestTool[]; denied: string[]; turns: number; phase: string; result: TestResult | null; waiting: boolean };
+export type TestRun = { id: string; agent: string; task: string; whereLabel: string; startedAt: number; runs: ModelTestRun[]; done: boolean; instructions: string };
+export type PastTest = { id: string; at: number; task: string; instructions: string; runs: TestResult[] };
+export type RemovedAgent = { path: string; content: string };
+export const agentsList = () => invoke<AgentItem[]>("agents_list");
+export const agentSave = (def: AgentDef, previous: string | null) => invoke<AgentDef>("agent_save", { def, previous });
+export const agentDelete = (path: string) => invoke<RemovedAgent>("agent_delete", { path });
+export const agentRestore = (removed: RemovedAgent) => invoke<void>("agent_restore", { removed });
+export const agentDraft = (text: string) => invoke<AgentDraft>("agent_draft", { text });
+export const agentTest = (def: AgentDef, task: string, models: string[], projectId: string | null) => invoke<TestRun>("agent_test", { def, task, models, projectId });
+export const agentTestStatus = (id: string) => invoke<TestRun>("agent_test_status", { id });
+export const agentTests = (name: string) => invoke<PastTest[]>("agent_tests", { name });
 /** Modo de permisos global (permissions.json): vale para las conversaciones que arranquen. */
 export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto" | "mirar") => invoke<void>("permissions_set_global", { mode });
 /** Ajuste con el modelo barato (títulos y retrospectivas). */

@@ -271,5 +271,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   rmSync(dir, { recursive: true, force: true });
 }
 
+// 7. Agentes de «Solo mirar» (Equipo): su permiso manda en sus subagentes, sin preguntar.
+{
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync: rm } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join: j } = await import("node:path");
+  const dir = mkdtempSync(j(tmpdir(), "pilas-agente-"));
+  mkdirSync(j(dir, ".git"));
+  mkdirSync(j(dir, ".pi", "agents"), { recursive: true });
+  writeFileSync(j(dir, ".pi", "agents", "revisor.md"), '---\nname: revisor\ndisplay_name: "Revisor"\npilas_permisos: mirar\n---\nRevisa.\n');
+  writeFileSync(j(dir, ".pi", "agents", "editor.md"), "---\nname: editor\npilas_permisos: editar\n---\nEdita.\n");
+  const h: Record<string, Function> = {};
+  guard({ on: (ev: string, fn: Function) => (h[ev] = fn), registerTool: () => undefined, getAllTools: () => [] } as any);
+  let asked = 0;
+  guardRuntime().ask = (async () => ((asked++), "once")) as any;
+  const sub = (type: string) => ({ hasUI: false, cwd: dir, sessionManager: { getSessionName: () => `${type}#ab12` } });
+  const call = (type: string, toolName: string, input: any) => h.tool_call({ toolName, input }, sub(type));
+  const w = await call("revisor", "bash", { command: "rm -rf build" });
+  check("agente de solo mirar: un comando que escribe se niega sin preguntar", w?.block === true && /solo puede mirar/.test(w.reason) && asked === 0);
+  check("agente de solo mirar: git diff sí pasa", (await call("revisor", "bash", { command: "git diff" })) === undefined);
+  const e = await call("revisor", "write", { path: "x.txt", content: "x" });
+  check("agente de solo mirar: escribir un archivo se niega", e?.block === true);
+  check("otro agente (editar) sigue el modo de la tarea", (await call("editor", "bash", { command: "npm test" })) === undefined);
+  rm(dir, { recursive: true, force: true });
+}
+
 console.log(fail ? `\n${fail} fallas` : "\ntodo OK");
 process.exit(fail ? 1 : 0);

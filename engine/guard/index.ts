@@ -16,12 +16,15 @@
  *    que no tienen.
  * 6. Scripts: `bash x.sh`, `python x.py`, `powershell -File x.ps1`… se leen y su contenido pasa por las
  *    mismas reglas que un comando (un script guardado en un skill ya no esconde lo que hace).
+ * 7. Agentes de «Solo mirar» (Equipo, `pilas_permisos: mirar` en su `.md`): lo que no sea mirar se
+ *    niega sin preguntar, sea cual sea el modo de la tarea.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, scriptPaths } from "../lib/policy.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
@@ -148,6 +151,13 @@ export default function (pi: ExtensionAPI) {
     // --- permisos ---
     const hints = (pi as any).getAllTools?.().find((t: any) => t.name === event.toolName)?.annotations;
     const shellTool = event.toolName === "bash" || event.toolName === "powershell";
+    // 7. Un subagente cuyo agente solo puede mirar: su permiso manda (sin preguntar).
+    const type = ctx.hasUI ? null : agentTypeOf(ctx.sessionManager?.getSessionName?.());
+    if (type && agentPerm(type, projectRoot(ctx.cwd), getAgentDir()) === "mirar") {
+      const look = shellTool ? readScripts(String(event.input?.command ?? ""), event.toolName, ctx.cwd) : undefined;
+      const r = classify("mirar", event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint, scripts: look });
+      if (r) return { block: true, reason: `Este agente solo puede mirar: no puede ${r.reason}. Termina con lo que sí puedas y di qué haría falta.` };
+    }
     const scripts = shellTool && rt.mode !== "auto" ? readScripts(String(event.input?.command ?? ""), event.toolName, ctx.cwd) : undefined;
     const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint, scripts });
     if (risk) {

@@ -1,0 +1,822 @@
+/**
+ * Equipo › Agentes (docs/UX-EQUIPO.md, maqueta `pilas-diseno\Equipo v1.html`): la lista, «Agente nuevo»
+ * (borrador con el modelo predeterminado) y cada agente en dos columnas: Definición | Probar.
+ * Los agentes son los `.md` de pi-subagents (src-tauri/src/agents.rs); probar corre el agente en una
+ * copia con hasta 3 modelos (engine/scripts/agent-test.mjs).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { Markdown } from "../components/Markdown";
+import { navigate } from "../nav";
+import { filterModels } from "../pi/bridge";
+import { Button, Icon, notify } from "../ui";
+import { describeTool } from "../ui/work/describe";
+import { MoreMenu } from "../ui/work/Work";
+import {
+  agentDelete,
+  agentDraft,
+  agentRestore,
+  agentSave,
+  agentsList,
+  agentTest,
+  agentTestStatus,
+  agentTests,
+  needsRestart,
+  type AgentCaps,
+  type AgentDef,
+  type AgentItem,
+  type ModelTestRun,
+  type PastTest,
+  type TestResult,
+  type TestRun,
+} from "../work/api";
+import { useModels } from "../work/models";
+import { useWork } from "../work/store";
+import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
+
+const CAPS: Record<AgentCaps, [string, string]> = {
+  mirar: ["Solo mirar", "Leer, buscar y comandos que no cambian nada. Lo demás se le niega sin preguntarte."],
+  editar: ["Editar archivos", "Además cambia archivos y corre comandos; lo que tus permisos marquen te lo pregunta."],
+  todo: ["Todo", "Todas sus herramientas y, además, sus propios subagentes."],
+};
+const TOOLS: [string, string][] = [
+  ["read", "leer"],
+  ["grep", "buscar en archivos"],
+  ["find", "buscar archivos"],
+  ["ls", "listar"],
+  ["bash", "comandos"],
+  ["edit", "editar"],
+  ["write", "escribir"],
+];
+const CAP_TOOLS: Record<AgentCaps, string[]> = { mirar: ["read", "grep", "find", "ls", "bash"], editar: ["read", "grep", "find", "ls", "bash", "edit", "write"], todo: [] };
+const THINK = ["no", "bajo", "medio", "alto"];
+const COLORS = ["#2f4fae", "#1a8a4a", "#a8571a", "#7a3fb0", "#2b7a8c", "#8a2f5a"];
+
+const errText = (e: unknown) => String(e).replace(/^Error: /, "");
+const initials = (s: string) =>
+  s
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+const colorOf = (s: string) => COLORS[[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
+const ago = (ms: number) => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 2) return "hace un momento";
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `hace ${h} h` : `hace ${Math.round(h / 24)} d`;
+};
+const dur = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const blank = (): AgentDef => ({
+  name: "",
+  label: "",
+  description: "",
+  instructions: "",
+  model: null,
+  thinking: "medio",
+  caps: "mirar",
+  tools: [],
+  maxTurns: 30,
+  projectId: null,
+  builtin: null,
+  promptMode: null,
+  path: null,
+});
+/** Lo que se edita: comparar con lo guardado (sin campos de solo lectura). */
+const shape = (d: AgentDef) => JSON.stringify([d.label, d.description, d.instructions, d.model, d.thinking, d.caps, d.tools, d.maxTurns, d.projectId]);
+
+/** Borradores y tareas de prueba sin guardar: sobreviven a cambiar de vista (sin preguntas al salir). */
+const drafts = new Map<string, { def: AgentDef; testTask: string }>();
+
+let listCache: AgentItem[] | null = null;
+function useAgents() {
+  const [list, setList] = useState<AgentItem[] | null>(listCache);
+  const [old, setOld] = useState(false);
+  const reload = useCallback(
+    () =>
+      agentsList()
+        .then((l) => {
+          listCache = l;
+          setList(l);
+          return l;
+        })
+        .catch((e) => {
+          if (needsRestart(e)) setOld(true);
+          setList([]);
+          return [] as AgentItem[];
+        }),
+    [],
+  );
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { list, reload, old };
+}
+
+// ─────────────────────────── Lista ───────────────────────────
+
+export function AgentsTab({ open }: { open?: string }) {
+  const { list, reload, old } = useAgents();
+  if (open) return <AgentDetail key={open} id={open} list={list} reload={reload} />;
+  return <AgentList list={list} old={old} />;
+}
+
+function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const projects = useWork((s) => s.projects);
+  const mine = list ?? [];
+  const overridden = new Set(mine.map((a) => a.builtin).filter(Boolean));
+
+  async function draft() {
+    const t = text.trim();
+    if (!t) {
+      ref.current?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const d = await agentDraft(t);
+      drafts.set("nuevo", {
+        def: { ...blank(), label: d.label, description: d.description, instructions: d.instructions, caps: d.caps, thinking: d.thinking, maxTurns: d.maxTurns },
+        testTask: d.testTask,
+      });
+      setText("");
+      navigate({ kind: "team", tab: "agents", agent: "nuevo" });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para crear agentes" : `No salió el borrador: ${errText(e)}`, { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const row = (key: string, label: string, desc: string, model: string, caps: AgentCaps, right: React.ReactNode, onOpen: () => void) => (
+    <button type="button" className="ag-row" key={key} onClick={onOpen}>
+      <span className="ag-av" style={{ background: colorOf(label) }}>
+        {initials(label)}
+      </span>
+      <span className="ag-main">
+        <span className="ag-name">{label}</span>
+        <span className="ag-desc" title={desc}>
+          {desc || "sin «cuándo usarlo»"}
+        </span>
+      </span>
+      <span className="ag-tags">
+        <span className="tag tag--sm">
+          <Icon name="chip" small />
+          <span className="tag-text">{model}</span>
+        </span>
+        <span className="tag tag--sm">
+          <span className="tag-text">{CAPS[caps][0]}</span>
+        </span>
+      </span>
+      <span className="ag-test">
+        {right}
+        <Icon name="chevr" small className="ag-chev" />
+      </span>
+    </button>
+  );
+  const where = (a: AgentItem) => (a.projectId ? ` · solo en ${projects.find((p) => p.id === a.projectId)?.name ?? "un proyecto"}` : "");
+
+  return (
+    <div className="scroll team-scroll">
+      <div className="team-inner">
+        {old && <p className="team-restart">Reinicia Pilas (bandeja › Salir y ábrela otra vez) para crear y probar agentes.</p>}
+        <div className="team-card ag-new">
+          <h2>Agente nuevo</h2>
+          <p>
+            Dile en una frase qué necesitas. El modelo para tareas nuevas escribe un borrador —nombre, cuándo usarlo, instrucciones, permisos— y una tarea para
+            probarlo; lo ajustas y lo pruebas antes de guardarlo.
+          </p>
+          <div className="reply-box">
+            <textarea
+              ref={ref}
+              rows={1}
+              value={text}
+              disabled={busy}
+              placeholder="p. ej. «que revise que mis pantallas se vean bien a 1040 y 1670 px»"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void draft();
+                }
+              }}
+            />
+            <Button variant="primary" sending={busy} onClick={() => void draft()}>
+              {busy ? "Escribiendo…" : "Escribir borrador"}
+            </Button>
+          </div>
+          <div className="ag-alt">
+            <button
+              type="button"
+              className="linkbtn"
+              onClick={() => {
+                drafts.set("nuevo", { def: blank(), testTask: "" });
+                navigate({ kind: "team", tab: "agents", agent: "nuevo" });
+              }}
+            >
+              Empezar en blanco
+            </button>
+            <span>· Se guarda como archivo en la carpeta de agentes de Pilas (o en la del proyecto, si solo vale ahí).</span>
+          </div>
+        </div>
+
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="agent" />
+            <span>Tuyos</span>
+            <span className="team-n">{mine.length}</span>
+            <span className="rule" />
+            <span className="team-side">el modelo principal los llama cuando la tarea lo pide</span>
+          </div>
+          <div className="team-card">
+            {list === null && <div className="team-note">Cargando…</div>}
+            {list !== null && mine.length === 0 && <div className="team-note">Todavía no tienes agentes. Empieza con una frase arriba.</div>}
+            {mine.map((a) =>
+              row(
+                a.path ?? a.name,
+                a.label,
+                a.description,
+                a.model ? a.model.split("/").pop()! : "el de la tarea",
+                a.caps,
+                a.lastTest ? (
+                  <>
+                    <span className={a.lastTest.ok === a.lastTest.of ? "ok" : "bad"}>
+                      <Icon name={a.lastTest.ok === a.lastTest.of ? "check" : "alert"} small />
+                    </span>
+                    <span>
+                      probado {ago(a.lastTest.at)}
+                      {where(a)}
+                    </span>
+                  </>
+                ) : (
+                  <span>sin probar{where(a)}</span>
+                ),
+                () => navigate({ kind: "team", tab: "agents", agent: a.path ?? a.name }),
+              ),
+            )}
+          </div>
+        </div>
+
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="agent" />
+            <span>De serie</span>
+            <span className="team-n">{BUILTINS.length}</span>
+            <span className="rule" />
+            <span className="team-side">personalízalos para cambiar su modelo o sus instrucciones</span>
+          </div>
+          <div className="team-card">
+            {BUILTINS.map((b) =>
+              row(
+                b.type,
+                b.label,
+                b.summary,
+                "el de la tarea",
+                b.caps,
+                <span>{overridden.has(b.type) ? "personalizado" : "de serie"}</span>,
+                () => navigate({ kind: "team", tab: "agents", agent: `serie:${b.type}` }),
+              ),
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────── Un agente ───────────────────────────
+
+function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | null; reload: () => Promise<AgentItem[]> }) {
+  const builtin = id.startsWith("serie:") ? BUILTINS.find((b) => `serie:${b.type}` === id) : undefined;
+  const saved = useMemo(() => (builtin || id === "nuevo" ? null : (list?.find((a) => (a.path ?? a.name) === id) ?? null)), [builtin, id, list]);
+  const [def, setDef] = useState<AgentDef | null>(() => drafts.get(id)?.def ?? null);
+  const [testTask, setTestTask] = useState(() => drafts.get(id)?.testTask ?? "");
+  const [saving, setSaving] = useState(false);
+
+  // Lo guardado llega después (la lista carga): parte de ahí si no hay un borrador.
+  useEffect(() => {
+    if (def || builtin) return;
+    if (saved) setDef({ ...saved });
+  }, [saved, def, builtin]);
+  // Guardar el borrador al salir y en cada cambio (sin preguntas al cambiar de vista).
+  useEffect(() => {
+    if (!def) return;
+    if (saved && shape(def) === shape(saved) && !testTask) drafts.delete(id);
+    else drafts.set(id, { def, testTask });
+  }, [def, testTask, id, saved]);
+
+  if (builtin) return <BuiltinDetail b={builtin} list={list} />;
+  if (!def) return <p className="team-loading">{list === null ? "Cargando…" : "Ese agente ya no está."}</p>;
+  const dirty = !saved || shape(def) !== shape(saved);
+  const isNew = id === "nuevo";
+  const set = (p: Partial<AgentDef>) => setDef((d) => (d ? { ...d, ...p } : d));
+
+  async function save() {
+    if (!def) return;
+    setSaving(true);
+    try {
+      const out = await agentSave(def, saved?.path ?? null);
+      drafts.delete(id);
+      if (testTask) drafts.set(out.path!, { def: out, testTask });
+      await reload();
+      notify(`Guardado: ${out.label}. Desde la próxima tarea el modelo principal lo puede llamar.`);
+      if (out.path !== id) navigate({ kind: "team", tab: "agents", agent: out.path! });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para guardar agentes" : errText(e), { tone: "error" });
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function remove() {
+    if (!saved?.path) return;
+    try {
+      const r = await agentDelete(saved.path);
+      drafts.delete(id);
+      await reload();
+      navigate({ kind: "team", tab: "agents" });
+      notify(`Eliminaste «${saved.label}».`, {
+        undo: () =>
+          void agentRestore(r)
+            .then(reload)
+            .catch((e) => notify(errText(e), { tone: "error" })),
+      });
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  const more = saved
+    ? [
+        {
+          key: "dup",
+          label: "Duplicar",
+          hint: "una copia sin guardar para cambiarla",
+          onSelect: () => {
+            drafts.set("nuevo", { def: { ...def, label: `${def.label} (copia)`, name: "", path: null, builtin: null }, testTask });
+            navigate({ kind: "team", tab: "agents", agent: "nuevo" });
+          },
+        },
+        { key: "open", label: "Abrir el archivo", hint: saved.path ?? "", onSelect: () => void openPath(saved.path!).catch((e) => notify(errText(e), { tone: "error" })) },
+        { key: "del", label: "Eliminar", hint: "se puede deshacer unos segundos", onSelect: () => void remove() },
+      ]
+    : [];
+
+  return (
+    <div className="ag-wrap">
+      <div className="ag-head">
+        <div className="ag-crumb">
+          <button type="button" onClick={() => navigate({ kind: "team", tab: "agents" })}>
+            Agentes
+          </button>
+          <Icon name="chevr" small />
+        </div>
+        <div className="ag-titlerow">
+          <input className="ag-title" value={def.label} placeholder="Nombre del agente" onChange={(e) => set({ label: e.target.value })} aria-label="Nombre del agente" />
+          {dirty && <span className="ag-dirty">{isNew ? "Borrador sin guardar" : "Cambios sin guardar"}</span>}
+          {saved && <MoreMenu below options={more} label="Más acciones del agente" />}
+          {dirty && saved && (
+            <Button variant="ghost" onClick={() => (drafts.delete(id), setDef({ ...saved }))}>
+              Descartar cambios
+            </Button>
+          )}
+          <Button variant={dirty ? "primary" : "secondary"} disabled={!dirty} sending={saving} onClick={() => void save()}>
+            Guardar
+          </Button>
+        </div>
+        <div className="ag-sub">
+          {isNew
+            ? "Nadie lo puede llamar hasta que lo guardes."
+            : def.builtin
+              ? `Personaliza «${BUILTINS.find((b) => b.type === def.builtin)?.label}»: reemplaza al de serie.`
+              : `Lo llama el modelo principal como «${saved?.name ?? def.name}».`}
+        </div>
+      </div>
+      <div className="ag-detail">
+        <div className="ag-col">
+          <Definition def={def} set={set} />
+        </div>
+        <div className="ag-col ag-col--test">
+          <Probe def={def} saved={saved} testTask={testTask} setTestTask={setTestTask} onUseModel={(m) => set({ model: m })} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BuiltinDetail({ b, list }: { b: Builtin; list: AgentItem[] | null }) {
+  const mine = list?.find((a) => a.builtin === b.type);
+  return (
+    <div className="ag-wrap">
+      <div className="ag-head">
+        <div className="ag-crumb">
+          <button type="button" onClick={() => navigate({ kind: "team", tab: "agents" })}>
+            Agentes
+          </button>
+          <Icon name="chevr" small />
+        </div>
+        <div className="ag-titlerow">
+          <h1 className="ag-h1">{b.label}</h1>
+          {mine ? (
+            <Button variant="primary" onClick={() => navigate({ kind: "team", tab: "agents", agent: mine.path ?? mine.name })}>
+              Abrir tu versión
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              onClick={() => {
+                drafts.set("nuevo", { def: customize(b), testTask: "" });
+                navigate({ kind: "team", tab: "agents", agent: "nuevo" });
+              }}
+            >
+              Personalizar
+            </Button>
+          )}
+        </div>
+        <div className="ag-sub">De serie (pi-subagents). «Personalizar» crea tu copia con su mismo nombre: la tuya lo reemplaza.</div>
+      </div>
+      <div className="scroll team-scroll">
+        <div className="team-inner ag-builtin">
+          <p>{b.summary}</p>
+          <div className="form-field">
+            <label>Qué puede hacer</label>
+            <p className="ag-hint">
+              {CAPS[b.caps][0]}: {CAPS[b.caps][1]}
+            </p>
+          </div>
+          <div className="form-field">
+            <label>Cuándo usarlo (lo que lee el modelo principal)</label>
+            <p className="ag-hint">{b.description}</p>
+          </div>
+          <div className="form-field">
+            <label>Instrucciones</label>
+            {b.instructions ? <pre className="ag-pre">{b.instructions}</pre> : <p className="ag-hint">Hereda las del modelo principal (sus reglas y las de tu proyecto).</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) => void }) {
+  const c = useModels();
+  const projects = useWork((s) => s.projects);
+  const models = c ? filterModels(c.models, c.enabledPatterns).map((m) => `${m.provider}/${m.id}`) : [];
+  if (def.model && !models.includes(def.model)) models.unshift(def.model);
+  const tools = def.tools.length ? def.tools : CAP_TOOLS[def.caps];
+  const append = def.promptMode === "append";
+  return (
+    <div className="ag-in">
+      <h2>Definición</h2>
+      <div className="form-field">
+        <div className="ag-lbl">
+          <label htmlFor="f-desc">Cuándo usarlo</label>
+          <span>lo lee el modelo principal para decidir si lo llama</span>
+        </div>
+        <textarea className="well ag-area" id="f-desc" rows={3} value={def.description} onChange={(e) => set({ description: e.target.value })} />
+      </div>
+      {!append && (
+        <div className="form-field">
+          <div className="ag-lbl">
+            <label htmlFor="f-instr">Instrucciones</label>
+            <span>≈ {Math.round(def.instructions.length / 3.6)} tokens</span>
+          </div>
+          <textarea className="well ag-area ag-area--tall" id="f-instr" value={def.instructions} onChange={(e) => set({ instructions: e.target.value })} />
+          <span className="ag-hint">Son todo su prompt: solo sabe lo que dice aquí y la tarea que le pasen.</span>
+        </div>
+      )}
+      <div className="ag-two">
+        <div className="form-field">
+          <label htmlFor="f-model">Modelo</label>
+          <select className="well team-select" id="f-model" value={def.model ?? ""} onChange={(e) => set({ model: e.target.value || null })}>
+            <option value="">El de la tarea</option>
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m.replace("/", " / ")}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="form-field">
+          <label>Pensamiento</label>
+          <div className="ag-seg" role="radiogroup">
+            {THINK.map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={(def.thinking ?? "medio") === t} onClick={() => set({ thinking: t })}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="form-field">
+        <label>Qué puede hacer</label>
+        <div className="ag-caps">
+          {(Object.keys(CAPS) as AgentCaps[]).map((k) => (
+            <button key={k} type="button" className="ag-cap" aria-pressed={def.caps === k} onClick={() => set({ caps: k, tools: [] })}>
+              <span className="dot" />
+              <b>{CAPS[k][0]}</b>
+              <small>{CAPS[k][1]}</small>
+            </button>
+          ))}
+        </div>
+        {def.caps !== "todo" && (
+          <details className="ag-tools">
+            <summary>Elegir herramientas una por una</summary>
+            <div className="ag-tool-grid">
+              {TOOLS.map(([k, label]) => (
+                <label key={k}>
+                  <input
+                    type="checkbox"
+                    checked={tools.includes(k)}
+                    onChange={(e) => {
+                      const next = e.target.checked ? [...tools, k] : tools.filter((t) => t !== k);
+                      set({ tools: JSON.stringify(next) === JSON.stringify(CAP_TOOLS[def.caps]) ? [] : next });
+                    }}
+                  />{" "}
+                  {label}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+      <div className="ag-two">
+        <div className="form-field">
+          <label htmlFor="f-turns">Límite de pasos</label>
+          <input className="well" id="f-turns" type="number" min={0} max={200} value={def.maxTurns} onChange={(e) => set({ maxTurns: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })} />
+          <span className="ag-hint">Al llegar, entrega lo que tenga. 0 = sin límite.</span>
+        </div>
+        <div className="form-field">
+          <label htmlFor="f-scope">Vale en</label>
+          <select className="well team-select" id="f-scope" value={def.projectId ?? ""} onChange={(e) => set({ projectId: e.target.value || null })}>
+            <option value="">Todos los proyectos</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                Solo en {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────── Probar ───────────────────────────
+
+let lastWhere: string | null = null;
+
+function Probe({
+  def,
+  saved,
+  testTask,
+  setTestTask,
+  onUseModel,
+}: {
+  def: AgentDef;
+  saved: AgentItem | null;
+  testTask: string;
+  setTestTask: (s: string) => void;
+  onUseModel: (m: string) => void;
+}) {
+  const c = useModels();
+  const projects = useWork((s) => s.projects);
+  const visible = c ? filterModels(c.models, c.enabledPatterns).map((m) => `${m.provider}/${m.id}`) : [];
+  const own = def.model ?? c?.defaultModel ?? "";
+  const [picked, setPicked] = useState<string[]>(() => (own ? [own] : []));
+  // El catálogo llega después: el suyo queda elegido de entrada.
+  useEffect(() => {
+    if (own) setPicked((p) => (p.length ? p : [own]));
+  }, [own]);
+  const [where, setWhere] = useState<string>(() => lastWhere ?? def.projectId ?? projects.find((p) => p.id !== "general")?.id ?? "");
+  const [run, setRun] = useState<TestRun | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [past, setPast] = useState<PastTest[]>([]);
+  const name = saved?.name ?? "";
+
+  const loadPast = useCallback(() => {
+    if (!name) return;
+    void agentTests(name)
+      .then(setPast)
+      .catch(() => setPast([]));
+  }, [name]);
+  useEffect(loadPast, [loadPast]);
+  useEffect(() => {
+    if (!testTask && past[0]?.task) setTestTask(past[0].task);
+  }, [past, testTask, setTestTask]);
+
+  // Mientras corre, seguirla.
+  useEffect(() => {
+    if (!run || run.done) return;
+    const t = setInterval(() => {
+      void agentTestStatus(run.id)
+        .then((r) => {
+          setRun(r);
+          if (r.done) loadPast();
+        })
+        .catch(() => undefined);
+    }, 800);
+    return () => clearInterval(t);
+  }, [run, loadPast]);
+
+  const running = !!run && !run.done;
+  async function start() {
+    if (!testTask.trim()) {
+      notify("Escribe una tarea de prueba", { tone: "error" });
+      return;
+    }
+    setStarting(true);
+    try {
+      lastWhere = where;
+      setRun(await agentTest({ ...def, name: def.name || saved?.name || "" }, testTask, picked, where || null));
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para probar agentes" : errText(e), { tone: "error" });
+    } finally {
+      setStarting(false);
+    }
+  }
+  const options = [...new Set([own, ...visible].filter(Boolean))];
+
+  return (
+    <div className="ag-in">
+      <h2>
+        Probar<span className="ag-h2-side">en una copia: tus archivos no cambian</span>
+      </h2>
+      <div className="team-card ag-testbox">
+        <div className="form-field">
+          <label htmlFor="t-task">Tarea de prueba</label>
+          <textarea className="well ag-area" id="t-task" rows={3} value={testTask} placeholder="Algo concreto que este agente debería saber hacer" onChange={(e) => setTestTask(e.target.value)} />
+        </div>
+        <div className="form-field">
+          <label htmlFor="t-where">Dónde</label>
+          <select className="well team-select" id="t-where" value={where} onChange={(e) => setWhere(e.target.value)}>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                Copia de {p.name}
+              </option>
+            ))}
+            <option value="">Carpeta vacía</option>
+          </select>
+        </div>
+        <div className="form-field">
+          <label>
+            Con qué modelos <span className="optional">(hasta 3, para comparar)</span>
+          </label>
+          <div className="ag-chips">
+            {options.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="ag-chip"
+                aria-pressed={picked.includes(m)}
+                onClick={() =>
+                  setPicked((p) => (p.includes(m) ? p.filter((x) => x !== m) : p.length >= 3 ? (notify("Hasta 3 modelos a la vez"), p) : [...p, m]))
+                }
+              >
+                {m.split("/").pop()}
+                {m === own && <span className="k"> · el suyo</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="ag-testacts">
+          <Button variant="primary" icon="play" sending={starting} disabled={running || picked.length === 0} onClick={() => void start()}>
+            {running ? "Probando…" : picked.length > 1 ? `Probar con ${picked.length} modelos` : "Probar"}
+          </Button>
+        </div>
+      </div>
+      {run?.runs.map((r) => (
+        <ResultCard key={r.model} r={r} own={own} onUse={onUseModel} />
+      ))}
+      {past.length > 0 && (
+        <details className="ag-hist">
+          <summary>Pruebas anteriores ({past.length})</summary>
+          <ul>
+            {past.map((p) => (
+              <li key={p.id}>
+                <span className="ag-hist-runs">
+                  {p.runs.map((r) => (
+                    <span key={r.model} className={r.ok ? "ok" : "bad"} title={r.error ?? r.text.slice(0, 200)}>
+                      <Icon name={r.ok ? "check" : "alert"} small /> {r.model.split("/").pop()} · {dur(r.ms)}
+                    </span>
+                  ))}
+                </span>
+                <span className="ag-hist-task" title={p.task}>
+                  {p.task}
+                </span>
+                <span className="when">
+                  {ago(p.at)}
+                  {p.instructions !== def.instructions && " · instrucciones de antes"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ResultCard({ r, own, onUse }: { r: ModelTestRun; own: string; onUse: (m: string) => void }) {
+  const [steps, setSteps] = useState(false);
+  const res: TestResult | null = r.result;
+  const name = r.model.split("/").pop()!;
+  const tools = res?.tools ?? r.tools;
+  const blocked = tools.filter((t) => t.blocked);
+  if (!res) {
+    const last = tools[tools.length - 1];
+    return (
+      <div className="team-card ag-res">
+        <div className="ag-res-head">
+          <span className="spin" />
+          <b>{name}</b>
+          <span className="when">{r.waiting ? "espera su turno (un modelo local a la vez)" : r.phase === "copy" ? "preparando la copia…" : `paso ${r.turns || 1}`}</span>
+        </div>
+        {last && (
+          <div className="ag-steps">
+            <Step t={last} />
+          </div>
+        )}
+      </div>
+    );
+  }
+  const changes = res.changes ?? [];
+  return (
+    <div className={`team-card ag-res${res.ok ? "" : " is-fail"}`}>
+      <div className="ag-res-head">
+        <span className={res.ok ? "ok" : "bad"}>
+          <Icon name={res.ok ? "check" : "fail"} />
+        </span>
+        <b>{name}</b>
+        <span className="when">{res.where}</span>
+      </div>
+      <div className="ag-facts">
+        <span className="m-fact">{dur(res.ms)}</span>
+        <span className="m-fact">
+          {tools.length} {tools.length === 1 ? "herramienta" : "herramientas"}
+        </span>
+        {res.tokens && <span className="m-fact">{Math.round(res.tokens.total / 1000)}K tokens</span>}
+        {changes.length > 0 && (
+          <span className="m-fact" title={changes.map((c) => `${c.status} ${c.path}`).join("\n")}>
+            cambió {changes.length} {changes.length === 1 ? "archivo" : "archivos"}
+          </span>
+        )}
+      </div>
+      {res.error && <div className="ag-err">{res.error}</div>}
+      {res.text && (
+        <div className="ag-res-body">
+          <Markdown text={res.text} />
+        </div>
+      )}
+      {(blocked.length > 0 || res.denied.length > 0) && (
+        <div className="ag-warn">
+          <Icon name="alert" small />
+          <span>
+            Intentó lo que no podía:{" "}
+            {/* Lo negado por permisos aparece como herramienta bloqueada y como pregunta: una sola vez. */}
+            {(blocked.length ? blocked.map((t) => describeTool({ name: t.name, args: t.args, output: "", status: "done" }).title) : res.denied.map((d) => d.slice(0, 120)))
+              .slice(0, 4)
+              .join(" · ")}
+            . Si pasa seguido, dilo en las instrucciones o cambia «Qué puede hacer».
+          </span>
+        </div>
+      )}
+      {steps && (
+        <div className="ag-steps">
+          {tools.map((t) => (
+            <Step key={t.id} t={t} />
+          ))}
+        </div>
+      )}
+      <div className="ag-res-acts">
+        {tools.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => setSteps((v) => !v)}>
+            {steps ? "Ocultar pasos" : `Ver pasos (${tools.length})`}
+          </Button>
+        )}
+        {r.model !== own && res.ok && (
+          <Button size="sm" onClick={() => onUse(r.model)}>
+            Usar {name}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Step({ t }: { t: { name: string; args: Record<string, unknown>; status: string; output: string; blocked?: boolean } }) {
+  const info = describeTool({ name: t.name, args: t.args, output: t.output, status: t.status === "running" ? "running" : t.status === "error" ? "error" : "done" });
+  return (
+    <div className={`ag-step${t.status === "error" ? " is-error" : ""}`} title={t.output.slice(0, 400)}>
+      {t.status === "running" ? <span className="spin" /> : <Icon name={t.status === "error" ? "alert" : info.icon} small />}
+      <span>{info.title}</span>
+    </div>
+  );
+}
