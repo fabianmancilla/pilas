@@ -29,7 +29,9 @@ import {
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
 import { currentRoute, navigate } from "../nav";
-import { toast } from "../components/ui";
+// El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
+// ayuda no vuelve a ejecutar esta tienda en caliente.
+import { notify } from "../ui/toast";
 
 /** Peticiones esperando turno (de modelo, modelo local o escritorio) en todo Pilas. */
 export const waitingTurns = (turns: TurnUse[]) => turns.reduce((n, t) => n + t.waiting, 0);
@@ -171,11 +173,14 @@ function noticeInApp(items: InboxItem[]) {
           .slice(0, 2)
           .map(name)
           .join(", ")}${fresh.length > 2 ? "…" : ""}`;
-  toast(text, fresh.some((i) => i.kind === "failure") ? "error" : "info", {
-    label: "Ver en Inicio",
-    run: () => {
-      navigate({ kind: "home" });
-      set({ attention: { itemId: first.id, seq: (state.attention?.seq ?? 0) + 1 } });
+  notify(text, {
+    tone: fresh.some((i) => i.kind === "failure") ? "error" : "info",
+    action: {
+      label: "Ver en Inicio",
+      run: () => {
+        navigate({ kind: "home" });
+        set({ attention: { itemId: first.id, seq: (state.attention?.seq ?? 0) + 1 } });
+      },
     },
   });
 }
@@ -372,4 +377,11 @@ export function openRunOfTask(runs: Record<string, RunEntry>, taskId: string): R
     if (e.task.id === taskId && (!best || e.run.attempt > best.attempt)) best = e.run;
   }
   return best;
+}
+
+// Recarga en caliente (Vite; la Pilas de uso diario corre así): este módulo guarda estado de toda la
+// ventana. Si un cambio lo alcanza, volver a ejecutarlo dejaría una copia nueva y vacía mientras la
+// ventana sigue suscrita a la vieja, así que mejor se recarga la ventana entera.
+if (import.meta.hot) {
+  import.meta.hot.accept(() => location.reload());
 }
