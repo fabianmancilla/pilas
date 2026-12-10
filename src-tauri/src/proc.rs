@@ -40,6 +40,8 @@ pub struct SpawnSpec {
     pub cwd: PathBuf,
     pub session: SessionArg,
     pub env: Vec<(String, String)>,
+    /// Argumentos de más (p. ej. los de un agente: worker.rs › agent_args).
+    pub args: Vec<String>,
 }
 
 pub struct Handlers {
@@ -93,6 +95,7 @@ impl PiProc {
                 }
             }
         }
+        cmd.args(&spec.args);
         cmd.current_dir(&spec.cwd)
             .env("PI_SKIP_VERSION_CHECK", "1")
             .stdin(Stdio::piped())

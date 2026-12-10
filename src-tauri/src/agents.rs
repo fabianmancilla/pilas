@@ -65,6 +65,11 @@ pub struct AgentDef {
 
 const THINKING: [(&str, &str); 4] = [("no", "off"), ("bajo", "low"), ("medio", "medium"), ("alto", "high")];
 
+/// `alto` → `high` (lo que entiende Pi).
+pub fn thinking_en(es: &str) -> Option<&'static str> {
+    THINKING.iter().find(|(e, _)| *e == es).map(|(_, en)| *en)
+}
+
 pub fn caps_tools(caps: &str) -> Vec<String> {
     let t: &[&str] = match caps {
         "mirar" => &["read", "grep", "find", "ls", "bash"],
@@ -210,7 +215,7 @@ fn tests_dir(name: &str) -> PathBuf {
     data_dir().join("pruebas-agentes").join(if s.is_empty() { "agente".to_string() } else { s })
 }
 
-fn read_dir_defs(dir: &Path, project_id: Option<&str>) -> Vec<AgentDef> {
+pub fn read_dir_defs(dir: &Path, project_id: Option<&str>) -> Vec<AgentDef> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut out = vec![];
     for e in rd.flatten() {

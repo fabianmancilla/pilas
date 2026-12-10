@@ -1,5 +1,6 @@
 mod admission;
 mod agents;
+mod worker;
 mod broker;
 mod changes;
 mod db;

@@ -737,6 +737,17 @@ impl Pool {
             }
             None => (None, None),
         };
+        let special = |m: Option<&str>| m.is_some_and(|m| m.starts_with(crate::worker::AGENT_PREFIX) || m.starts_with(crate::worker::CLAUDE_PREFIX));
+        let before = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        // Cambiar a (o desde) un agente o Claude Code cambia el proceso entero, no solo el modelo: el
+        // vivo se apaga y el siguiente mensaje arranca el nuevo con la misma conversación.
+        let swap = model.is_some() && model != before.model && (special(model.as_deref()) || special(before.model.as_deref()));
+        if swap && self.proc_of(run_id).is_some() {
+            if before.state.is_active() {
+                return Err("cambia quién lo hace cuando termine lo que está haciendo".into());
+            }
+            self.retire(run_id);
+        }
         if let Some(proc) = self.proc_of(run_id) {
             if let (Some(p), Some(id)) = (&provider, &model_id) {
                 let resp = proc.request(json!({"type": "set_model", "provider": p, "modelId": id}), Duration::from_secs(30)).await?;
@@ -891,7 +902,7 @@ impl Pool {
             .as_ref()
             .and_then(|r| self.db.task_get(&r.task_id).ok().flatten())
             .and_then(|t| self.db.project_get(&t.project_id).ok().flatten());
-        let model = run.as_ref().and_then(|r| r.model.clone()).or_else(|| crate::pi::default_model(&self.cfg.agent_dir));
+        let model = run.as_ref().and_then(|r| self.worker_of(r).ok()).and_then(|w| w.pi_model().map(String::from));
         Slot {
             priority: if run.as_ref().is_some_and(|r| r.origin == "routine") { 1 } else { 0 },
             project_id: project.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
@@ -1050,7 +1061,8 @@ impl Pool {
             patch.model = current.clone();
         }
         let run = self.db.run_update(run_id, &patch)?;
-        if let Some(want) = run.model.as_deref().filter(|w| Some(*w) != current.as_deref()) {
+        let worker = self.worker_of(&run)?;
+        if let Some(want) = worker.pi_model().filter(|w| Some(*w) != current.as_deref()) {
             let (provider, model_id) = want.split_once('/').ok_or_else(|| format!("modelo inválido: {want}"))?;
             let resp = proc
                 .request(json!({"type": "set_model", "provider": provider, "modelId": model_id}), Duration::from_secs(30))
@@ -1083,6 +1095,7 @@ impl Pool {
             Some(f) => SessionArg::Resume(PathBuf::from(f)),
             None => SessionArg::New { id: run.id.clone(), name: Some(task.title.clone()) },
         };
+        let worker = self.worker_of(run)?;
         let mut env = vec![
             ("PILAS_RUN_ID".to_string(), run.id.clone()),
             ("PILAS_TASK_ID".to_string(), task.id.clone()),
@@ -1122,6 +1135,21 @@ impl Pool {
             env.extend(vars);
         }
         env.extend(self.cfg.extra_env.iter().cloned());
+        // Un agente como quien hace la tarea (Equipo): sus instrucciones, herramientas y pensamiento; si
+        // solo puede mirar, la conversación arranca en modo mirar (después de lo demás: manda).
+        let mut args = vec![];
+        if let crate::worker::Worker::Pi { agent: Some(def), .. } = &worker {
+            let dir = std::env::temp_dir().join("pilas-agentes");
+            let file = dir.join(format!("{}.md", run.id));
+            std::fs::create_dir_all(&dir).map_err(|e| format!("no pude preparar el agente: {e}"))?;
+            std::fs::write(&file, crate::worker::agent_prompt(def)).map_err(|e| format!("no pude preparar el agente: {e}"))?;
+            args = crate::worker::agent_args(def, &file);
+            // El guardián aplica su permiso a la sesión principal como a sus subagentes (regla 7).
+            env.push(("PILAS_AGENT".to_string(), def.name.clone()));
+            if def.caps == "mirar" {
+                env.push(("PILAS_PERMISSIONS".to_string(), "mirar".to_string()));
+            }
+        }
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
             agent_dir: self.cfg.agent_dir.clone(),
@@ -1129,6 +1157,7 @@ impl Pool {
             cwd: PathBuf::from(&run.cwd),
             session,
             env,
+            args,
         };
         // El candado se mantiene mientras se lanza: así `on_exit` de un proceso que muere al
         // instante siempre encuentra su entrada (y se trata como caída).
@@ -1916,6 +1945,21 @@ impl Pool {
     }
 
     /// Apaga el proceso de una ejecución que ya no lo necesita (su salida no es una caída).
+    /// Quién hace esta ejecución (worker.rs): el modelo elegido, un agente o Claude Code. Sin elección,
+    /// la del proyecto y si no, el modelo predeterminado.
+    fn worker_of(&self, run: &Run) -> R<crate::worker::Worker> {
+        let project = self.db.task_get(&run.task_id)?.and_then(|t| self.db.project_get(&t.project_id).ok().flatten());
+        let fallback = project.as_ref().and_then(|p| p.default_model.clone()).or_else(|| crate::pi::default_model(&self.cfg.agent_dir));
+        let fallback = match run.model.as_deref() {
+            // El modelo de un agente sin modelo propio: el del proyecto si es un modelo, si no el predeterminado.
+            Some(m) if m.starts_with(crate::worker::AGENT_PREFIX) => fallback
+                .filter(|f| !f.starts_with(crate::worker::AGENT_PREFIX) && !f.starts_with(crate::worker::CLAUDE_PREFIX))
+                .or_else(|| crate::pi::default_model(&self.cfg.agent_dir)),
+            _ => fallback,
+        };
+        crate::worker::resolve(&self.cfg.agent_dir, project.as_ref().map(|p| p.folder.as_str()), run.model.as_deref(), fallback)
+    }
+
     fn retire(&self, run_id: &str) {
         let proc = {
             let mut i = self.lock();

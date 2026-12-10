@@ -38,6 +38,7 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { MilestoneSelect } from "./Roadmap";
 import { ModelSelect } from "../work/models";
+import { workerLabel } from "../work/workers";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
@@ -712,7 +713,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                     {runs.map((r) => (
                       <option key={r.id} value={r.id}>
                         Intento {r.attempt} de {runs.length}
-                        {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${r.model}` : ""}
+                        {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}
                       </option>
                     ))}
                   </select>
@@ -811,7 +812,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                     </div>
                   </div>
                   <div className="compose-foot">
-                    <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} />
+                    <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
                     <span className="kb">{kbd}</span>
                   </div>

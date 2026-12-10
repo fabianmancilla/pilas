@@ -27,6 +27,7 @@ import {
 } from "../work/api";
 import { useWork } from "../work/store";
 import { ModelSelect } from "../work/models";
+import { workerLabel } from "../work/workers";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { Markdown } from "../components/Markdown";
@@ -42,9 +43,9 @@ export const relPath = (p: string, cwd: string) => {
   return low.startsWith(`${base}\\`) || low.startsWith(`${base}/`) ? p.slice(base.length + 1) : shortPath(p);
 };
 
-/** «GLM-5.4» o «Claude Code (lo dirige glm-5.4)». */
+/** «glm-5.4», «Revisor de cambios», «Claude Code · Sonnet» o «Claude Code (lo dirige glm-5.4)». */
 export const whoDid = (r: Run) => {
-  const model = r.model ? r.model.split("/").pop() : null;
+  const model = r.model ? workerLabel(r.model, undefined, true) : null;
   return r.via === "claude_code" ? `Claude Code${model ? ` (lo dirige ${model})` : ""}` : (model ?? "modelo predeterminado");
 };
 
@@ -464,8 +465,8 @@ export function AttemptDialog({
         </div>
       </div>
       <div className="dlg-field">
-        <span className="field-label">{via === "claude_code" ? "Lo dirige" : "Modelo"}</span>
-        <ModelSelect value={model} onChange={setModel} fallback={project?.defaultModel} clearable />
+        <span className="field-label">{via === "claude_code" ? "Lo dirige" : "Quién lo hace"}</span>
+        <ModelSelect value={model} onChange={setModel} fallback={project?.defaultModel} clearable projectId={project?.id} />
       </div>
       {via === "claude_code" && <p className="muted small">El modelo le pasa la tarea a Claude Code y revisa su reporte; los archivos los cambia Claude Code.</p>}
       {applied === null ? (
