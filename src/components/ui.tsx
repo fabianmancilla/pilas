@@ -1,6 +1,7 @@
 /** Piezas pequeñas compartidas por las vistas: texto editable, avisos flotantes, estado, fechas. */
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
+import { notify } from "../ui";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
 
@@ -122,59 +123,13 @@ export function EditableText({
 
 // ─────────────────────── Avisos flotantes ───────────────────────
 
-type Toast = { id: number; text: string; tone: "info" | "error"; action?: { label: string; run: () => void } };
-let toasts: Toast[] = [];
-let seq = 0;
-const toastListeners = new Set<() => void>();
-const emitToasts = () => toastListeners.forEach((l) => l());
-
-/** Aviso breve arriba al centro (errores de acciones fuera del chat). Con `action`, un botón (y dura más). */
-export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
-  const id = ++seq;
-  toasts = [...toasts, { id, text: text.replace(/^Error: /, ""), tone, action }].slice(-3);
-  emitToasts();
-  setTimeout(() => dismissToast(id), action ? 9000 : tone === "error" ? 7000 : 3500);
-}
-
-function dismissToast(id: number) {
-  toasts = toasts.filter((t) => t.id !== id);
-  emitToasts();
+/** Aviso breve (errores de acciones fuera del chat). Con `action`, un botón (y dura más). Los pinta el
+ *  sistema de diseño (src/ui/toast.tsx), que también da «Deshacer». */
+export function toast(text: string, tone: "info" | "error" = "info", action?: { label: string; run: () => void }) {
+  notify(text, { tone, action });
 }
 
 export const toastError = (e: unknown) => toast(String(e), "error");
-
-export function Toasts() {
-  const list = useSyncExternalStore(
-    (l) => {
-      toastListeners.add(l);
-      return () => {
-        toastListeners.delete(l);
-      };
-    },
-    () => toasts,
-  );
-  if (!list.length) return null;
-  return (
-    <div className="toasts" role="status">
-      {list.map((t) => (
-        <div key={t.id} className={`toast toast-${t.tone} ${t.action ? "has-action" : ""}`}>
-          {t.text}
-          {t.action && (
-            <button
-              className="toast-action"
-              onClick={() => {
-                dismissToast(t.id);
-                t.action!.run();
-              }}
-            >
-              {t.action.label}
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 // ─────────────────────── Estado de tareas y ejecuciones ───────────────────────
 

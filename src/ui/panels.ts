@@ -1,0 +1,100 @@
+/**
+ * Paneles de orilla (docs/UX-INICIO-Y-NAVEGACION.md §10): el menú (`side`) se recoge hasta sus íconos y
+ * «Ahora» (`now`) sale de la pantalla. En ventanas anchas se acomodan junto a la lista y Pilas recuerda
+ * cómo los dejaste; en angostas salen encima de la lista y se recogen solos.
+ */
+import { useSyncExternalStore } from "react";
+
+export type PanelId = "side" | "now";
+type Dock = Record<PanelId, boolean>;
+export type PanelState = {
+  /** Ventanas anchas: afuera (true) o recogido. Se guarda. */
+  dock: Dock;
+  /** Ventanas angostas: el que salió encima de la lista. */
+  open: PanelId | null;
+  /** Ventana angosta (< 900 px): los paneles salen encima de la lista. */
+  overlay: boolean;
+  /** La sombra de fondo se va junto con un panel que se guarda (no de golpe). */
+  scrimOut: boolean;
+};
+
+const KEY = "pilas-paneles";
+const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 899px)") : null;
+
+function load(): Dock {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Dock>;
+    return { side: d.side !== false, now: d.now !== false };
+  } catch {
+    return { side: true, now: true };
+  }
+}
+
+let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false };
+const listeners = new Set<() => void>();
+function set(patch: Partial<PanelState>) {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+// Al cambiar el tamaño de la ventana los paneles se acomodan sin oscurecer nada.
+narrow?.addEventListener("change", () => set({ overlay: narrow.matches, open: null, scrimOut: false }));
+
+export function usePanels(): PanelState {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
+    },
+    () => state,
+  );
+}
+
+export const getPanels = () => state;
+export const isPanelOpen = (p: PanelId, s: PanelState = state) => (s.overlay ? s.open === p : s.dock[p]);
+
+let scrimTimer = 0;
+export function setPanel(p: PanelId, open: boolean) {
+  if (state.overlay) {
+    if (!open && state.open === p) {
+      clearTimeout(scrimTimer);
+      scrimTimer = window.setTimeout(() => set({ scrimOut: false }), 340);
+      set({ open: null, scrimOut: true });
+    } else if (open) {
+      set({ open: p });
+    }
+    return;
+  }
+  const dock = { ...state.dock, [p]: open };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(dock));
+  } catch {
+    /* sin almacenamiento: vale para esta sesión */
+  }
+  set({ dock });
+}
+
+export const togglePanel = (p: PanelId) => setPanel(p, !isPanelOpen(p));
+
+/** Ventana angosta: elegir algo, un clic afuera o Esc recogen el panel que salió encima. */
+export function closeOverlay(): PanelId | null {
+  const p = state.open;
+  if (state.overlay && p) setPanel(p, false);
+  return p;
+}
+
+/** Clases de la raíz `.app` (el CSS hace todo el movimiento con --side-k y --now-k). */
+export function panelClasses(s: PanelState, hasNow: boolean): string {
+  const sideOpen = isPanelOpen("side", s);
+  return [
+    !sideOpen && "rail",
+    !s.overlay && !s.dock.side && "side-closed",
+    hasNow && !s.overlay && !s.dock.now && "now-closed",
+    s.overlay && s.open === "side" && "side-open",
+    hasNow && s.overlay && s.open === "now" && "now-open",
+    s.scrimOut && "scrim-out",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}

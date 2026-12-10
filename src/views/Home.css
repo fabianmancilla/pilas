@@ -1,0 +1,444 @@
+/*
+ * Inicio (F5.2): «Necesita tu atención», el aviso completo en pantallas anchas y «Ahora».
+ * Las piezas (botones, etiquetas, contadores, resultado en su lugar) vienen de src/ui/.
+ */
+.app > .main.main--home {
+  padding: 0;
+  overflow: hidden;
+}
+.inicio {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* ----- Columna de atención: se desplaza sola, con su encabezado fijo ----- */
+.att {
+  --head-pad: 20px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* La lista deja lugar a la pestaña de «Ahora» cuando se guarda. */
+.att > .col-head {
+  padding-left: var(--head-pad);
+  padding-right: calc(var(--head-pad) + var(--room-r));
+}
+.att > .scroll {
+  padding: 0 20px 80px;
+}
+.att-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 6px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--r-m);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.att-notice > span {
+  flex: 1;
+  min-width: 0;
+}
+.att-notice .muted {
+  color: var(--muted);
+}
+
+/* Títulos de proyecto: texto oscuro con el ícono del menú, un contador gris y una línea fina. */
+.att-group-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px 2px 10px;
+  font: 600 13px/1.2 var(--font);
+  color: var(--text);
+}
+.att-group:first-of-type .att-group-label {
+  margin-top: 6px;
+}
+.att-group-label .ic {
+  flex: none;
+  color: var(--muted);
+}
+.att-group-label .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.att-group-label .n {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(30, 40, 70, 0.08);
+  color: var(--text-2);
+  font: 600 11px/18px var(--font);
+  text-align: center;
+}
+.att-group-label::after {
+  content: "";
+  flex: 1 1 24px;
+  height: 1px;
+  margin-left: 4px;
+  background: linear-gradient(90deg, rgba(30, 40, 70, 0.16), rgba(30, 40, 70, 0));
+}
+.att-cards {
+  display: grid;
+  gap: 8px;
+}
+
+/* Tarjeta: se cierra en su lugar y vuelve a abrirse donde estaba. Solo recorta mientras se abre o se
+   cierra (si recortara siempre, cortaría su propia sombra y las esquinas se verían «encimadas»). */
+.att-card {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--t-move) var(--ease-out), opacity var(--t-move) var(--ease-out), margin var(--t-move) var(--ease-out);
+}
+.att-card > .in {
+  min-height: 0;
+}
+.att-card.clip > .in {
+  overflow: hidden;
+}
+.att-card:is(.gone, .entering) {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: -8px;
+}
+.att-card.gone {
+  transition-timing-function: var(--ease-in);
+}
+/* Anatomía: encabezado · cuerpo (2 renglones) · etiquetas y acciones abajo a la derecha. */
+.att-box {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(30, 40, 70, 0.08);
+  border-radius: var(--r-m);
+  background: linear-gradient(180deg, #fff, #fcfdfe);
+  box-shadow: var(--sh-card);
+  cursor: default;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.att-box:hover {
+  transform: translateY(-1px);
+  border-color: rgba(30, 40, 70, 0.12);
+  box-shadow: var(--sh-md);
+}
+.att-card.is-sel .att-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--sh-md);
+}
+.att-box:focus {
+  outline: none;
+}
+.att-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.card-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 14px;
+}
+.card-time {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.card-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 4px;
+}
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.card-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-left: auto;
+  padding-inline: 4px;
+}
+
+/* ----- El aviso completo (desde ~1700 px) ----- */
+.inicio > .att-detail {
+  display: none;
+  margin: 10px calc(10px + var(--room-r)) 10px 0;
+}
+.att-detail .scroll {
+  padding: 16px 24px 40px;
+}
+.att-detail .detail-body > * {
+  max-width: 860px;
+  animation: rise-in 260ms var(--ease-out) both;
+}
+.att-detail .detail-body > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.att-detail .detail-body > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.att-detail .detail-body > :nth-child(n + 4) {
+  animation-delay: 90ms;
+}
+.att-detail h2 {
+  margin: 10px 0 4px;
+  font: 600 20px/1.25 var(--display);
+}
+.att-detail .where {
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.att-detail .full {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(30, 40, 70, 0.08);
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+  color: var(--text-2);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.att-detail .card-acts {
+  justify-content: flex-start;
+  margin-left: 0;
+}
+.detail-empty {
+  max-width: 280px;
+  margin: 48px auto;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ----- «Ahora» ----- */
+.now-panel > .col-head {
+  padding: 14px 18px 6px 50px;
+}
+.now-panel > .scroll {
+  padding: 0 14px 24px;
+}
+.now-sec {
+  margin-top: 6px;
+}
+.now-sec + .now-sec {
+  margin-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.now-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 4px 6px;
+}
+.now-head h4 {
+  flex: 1;
+  margin: 0;
+  font: 600 13px/1 var(--font);
+}
+.now-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 8px;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--t-press) var(--ease-out), background var(--t-quick);
+}
+.now-row:hover {
+  background: rgba(31, 58, 138, 0.05);
+}
+.now-row:active {
+  transform: scale(0.99);
+}
+.now-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.now-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.now-row > .now-s {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.now-row[data-st="waiting"] > .now-s {
+  color: var(--warn-ink);
+}
+.now-tm {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.now-st {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+.now-st .spin {
+  width: 13px;
+  height: 13px;
+}
+.now-st:is(.working, .review, .doing) {
+  color: var(--accent);
+}
+.now-st.waiting {
+  color: var(--warn);
+}
+.now-st.queued {
+  color: var(--muted);
+}
+.now-st.done {
+  color: var(--ok);
+}
+.now-st.fail {
+  color: var(--err);
+}
+.now-st:is(.todo, .next) {
+  color: var(--faint);
+}
+/* La barra crece con el plan, con un brillo lento; en ámbar y quieta si espera tu permiso. */
+.now-bar {
+  grid-column: 2 / 4;
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--sunken);
+  box-shadow: inset 0 1px 1px rgba(20, 28, 50, 0.1);
+}
+.now-bar > i {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(180deg, #3152b3, #1f3a8a);
+  transition: width 900ms linear;
+}
+.now-bar > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: sheen 2.4s ease-in-out infinite;
+}
+.now-bar.paused > i {
+  background: var(--warn);
+}
+.now-bar.paused > i::after {
+  display: none;
+}
+.now-hint {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 4px 6px 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pick-today {
+  position: relative;
+}
+.see-all {
+  display: inline-block;
+  margin: 4px 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 600 12px/1.2 var(--font);
+  cursor: pointer;
+  transition: transform var(--t-press) var(--ease-out);
+}
+.see-all:active {
+  transform: scale(0.95);
+}
+
+/* ----- Adaptable ----- */
+@media (max-width: 1150px) {
+  .att {
+    --head-pad: 14px;
+  }
+  .att > .scroll {
+    padding: 0 14px 80px;
+  }
+  .att > .col-head {
+    padding-top: 14px;
+    padding-bottom: 8px;
+  }
+}
+@media (min-width: 1700px) {
+  .inicio {
+    grid-template-columns: minmax(480px, 620px) minmax(0, 1fr);
+  }
+  .inicio > .att-detail {
+    display: flex;
+  }
+  .att-box {
+    cursor: pointer;
+  }
+}
+@media (min-width: 2600px) {
+  .inicio {
+    grid-template-columns: 720px minmax(0, 1fr);
+  }
+  .att-detail .scroll {
+    padding-inline: max(24px, calc((100% - 860px) / 2));
+  }
+}

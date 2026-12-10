@@ -1,0 +1,197 @@
+/*
+ * Sistema de diseño v0 · tokens (docs/DESIGN.md).
+ * Una sola luz, arriba a la izquierda: las sombras caen abajo y un poco a la derecha, los brillos van en
+ * los cantos de arriba y de la izquierda. Solo lo que se presiona tiene relieve; las etiquetas son planas.
+ */
+
+/* Paneles de orilla: una variable por panel (1 = afuera, 0 = recogido). De ella sale todo lo demás. */
+@property --side-k {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --now-k {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+:root {
+  /* ----- Color ----- */
+  --grid: rgba(148, 163, 184, 0.12);
+  --bd-base: #e9edf4;
+  --bd-light-1: rgba(255, 255, 255, 0.95);
+  --bd-light-2: rgba(206, 217, 240, 0.65);
+  --surface-2: #ffffff;
+  --sunken: #eef2f7;
+  --border: #dde3ec;
+  --border-strong: #c8d2e0;
+  --hairline: rgba(30, 40, 70, 0.07);
+  --text: #1c2433;
+  --text-2: #3d4a5f;
+  --muted: #6b778c;
+  --faint: #98a3b5;
+  --accent: #1f3a8a;
+  --accent-hover: #182f72;
+  --accent-soft: #e6ecfb;
+  --ok: #1a8a4a;
+  --ok-soft: #e2f4e9;
+  --warn: #a8650a;
+  --warn-soft: #fcefd9;
+  --warn-tint: #fbead0;
+  --warn-ink: #82500c;
+  --err: #b8302f;
+  --err-soft: #fbe6e5;
+
+  /* ----- Tipografía: 12 · 13 · 14 · 16 · 20. La mono solo para comandos, rutas y tiempos. ----- */
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  /* ----- Radios (6 · 10 · 14); el espacio va de 4 en 4 ----- */
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 14px;
+
+  /* ----- Volumen «Sutil» ----- */
+  --pane-bg: rgba(255, 255, 255, 0.74);
+  --pane-blur: blur(16px) saturate(140%);
+  --sh-xs: 0 1px 1px rgba(20, 28, 50, 0.05), 0 1px 3px -1px rgba(20, 28, 50, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 1px 2px rgba(20, 28, 50, 0.05),
+    0 4px 10px -3px rgba(20, 28, 50, 0.08), 0 12px 24px -12px rgba(20, 28, 50, 0.15);
+  --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 2px 4px rgba(20, 28, 50, 0.06),
+    0 8px 18px -4px rgba(20, 28, 50, 0.13), 0 22px 40px -16px rgba(20, 28, 50, 0.24);
+  --sh-pane: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 0 1px rgba(30, 40, 70, 0.05), 0 1px 1px rgba(12, 18, 34, 0.05),
+    0 4px 10px -2px rgba(12, 18, 34, 0.07), 0 18px 36px -14px rgba(12, 18, 34, 0.16);
+  /* Carril «Profundo»: el hueco sin borde donde se mete cada botón (casi negro pegado al botón). */
+  --groove: 0 0 0 1px rgba(6, 10, 22, 0.72), 0 0 1px 1.5px rgba(6, 10, 22, 0.45), 1px 1px 4px 1px rgba(12, 18, 34, 0.3),
+    3px 3px 12px rgba(12, 18, 34, 0.14), -1px -1px 2px rgba(12, 18, 34, 0.3);
+  /* Campo tallado (cajas de respuesta). */
+  --sh-well: inset 2px 2px 4px rgba(20, 28, 50, 0.14), inset -1px -1px 2px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(30, 40, 70, 0.06);
+
+  /* ----- Movimiento ----- */
+  --t-press: 80ms;
+  --t-quick: 140ms;
+  --t-move: 240ms;
+  --t-emph: 450ms;
+  --t-panel: 300ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-panel: cubic-bezier(0.2, 0, 0, 1);
+
+  font: 14px/1.45 var(--font);
+  color: var(--text);
+  background: var(--bd-base);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes bump {
+  40% {
+    transform: scale(1.3);
+  }
+}
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+@keyframes flash-out {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes flash-bg {
+  from {
+    background-color: rgba(31, 58, 138, 0.12);
+  }
+}
+@keyframes ping {
+  0% {
+    transform: scale(0.5);
+    opacity: 1;
+  }
+  75%,
+  100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+@keyframes sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes toast-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes nudge-r {
+  20% {
+    transform: translateX(-7px);
+  }
+  45% {
+    transform: none;
+  }
+  65% {
+    transform: translateX(-3px);
+  }
+  85% {
+    transform: none;
+  }
+}
