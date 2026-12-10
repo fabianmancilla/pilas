@@ -125,6 +125,39 @@ pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<
         obj.insert("retry".into(), serde_json::json!({ "maxRetries": 5, "baseDelayMs": 2000 }));
         changed = true;
     }
+    // `tool_search` siempre activo: carga bajo demanda lo diferido (SubagentWorkflow, el escritorio).
+    let mut tools: Vec<Value> = obj.get("defaultTools").and_then(Value::as_array).cloned().unwrap_or_default();
+    if !tools.iter().any(|t| t.as_str().is_some_and(|s| s.trim_start_matches('+') == "tool_search")) {
+        tools.push(Value::String("+tool_search".into()));
+        obj.insert("defaultTools".into(), Value::Array(tools));
+        changed = true;
+    }
+    ensure_subagent_settings(agent_dir)?;
+    if !changed {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    write_atomic(&path, &text)
+}
+
+/// pi-subagents: descripciones compactas y SubagentWorkflow diferido (su texto, ~1.5K tokens, ya no
+/// va en cada llamada; `pilas-bridge.ts` deja una línea que dice cómo cargarlo). Medido el 11 dic:
+/// 6,440 → 4,950 tokens de base; «usa un workflow» lo sigue encontrando con tool_search.
+fn ensure_subagent_settings(agent_dir: &Path) -> Result<(), String> {
+    let path = agent_dir.join("subagents.json");
+    let mut json: Value = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("subagents.json inválido ({}): {e}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Object(Default::default()),
+        Err(e) => return Err(format!("no pude leer {}: {e}", path.display())),
+    };
+    let obj = json.as_object_mut().ok_or("subagents.json no es un objeto")?;
+    let mut changed = false;
+    for (key, value) in [("toolDescriptionMode", "compact"), ("workflowToolExposure", "deferred")] {
+        if obj.get(key).and_then(Value::as_str) != Some(value) {
+            obj.insert(key.into(), Value::String(value.into()));
+            changed = true;
+        }
+    }
     if !changed {
         return Ok(());
     }
