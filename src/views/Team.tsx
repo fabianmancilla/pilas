@@ -19,7 +19,7 @@ import {
   type ModelUsage,
 } from "../work/api";
 import { navigate } from "../nav";
-import { reloadModels, useModels } from "../work/models";
+import { currentModels, reloadModels, useModels } from "../work/models";
 import { AgentsTab } from "./TeamAgents";
 import "./Team.css";
 import "./TeamAgents.css";
@@ -176,7 +176,15 @@ function ModelsTab() {
   async function refresh(id: string, name: string) {
     await reloadModels(true);
     setWaiting(null);
-    notify(connected.has(id) ? `${name} ya estaba conectado` : `Si pegaste la llave, sus modelos aparecen ocultos: enciende los que quieras usar.`);
+    if (connected.has(id)) return notify(`${name} ya estaba conectado`);
+    // Lo que de verdad trajo el catálogo nuevo: si no hay modelos de ese proveedor, la llave no quedó.
+    const n = currentModels()?.models.filter((m) => m.provider === id).length ?? 0;
+    notify(
+      n > 0
+        ? `${name} conectado: ${n} modelo${n === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`
+        : `No encontré modelos de ${name}: ¿se guardó la llave? Puedes volver a «Conectar».`,
+      n > 0 ? {} : { tone: "error" },
+    );
   }
 
   // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.

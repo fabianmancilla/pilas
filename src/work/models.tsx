@@ -15,6 +15,9 @@ export function reloadModels(refresh = false) {
   return load(refresh);
 }
 
+/** El catálogo tal como está ahora (fuera de React). */
+export const currentModels = () => catalog;
+
 function load(refresh = false) {
   loading ??= listModels(refresh)
     .then((c) => {
