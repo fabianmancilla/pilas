@@ -175,6 +175,16 @@ export default function (pi: ExtensionAPI) {
     flush();
   });
 
+  // SubagentWorkflow va diferido (Pilas pone `workflowToolExposure: "deferred"` y `+tool_search`): su
+  // descripción (~1.5K tokens) ya no viaja en cada llamada. Una línea le dice al modelo dónde está.
+  pi.on("before_agent_start", async (event) => {
+    const wf = pi.getAllTools().find((t) => t.name === "SubagentWorkflow");
+    if (wf?.exposure !== "deferred" || !pi.getActiveTools().includes("tool_search")) return;
+    const rules = event.systemPromptOptions.promptGuidelines;
+    const line = "Multi-agent workflows: load the SubagentWorkflow tool with tool_search, only when the user explicitly asks for a workflow.";
+    if (Array.isArray(rules) && !rules.includes(line)) rules.push(line);
+  });
+
   pi.registerCommand("pilas-steer", {
     description: "Pilas: corrige el rumbo de un subagente (/pilas-steer <id> <mensaje>)",
     handler: async (args, ctx) => {
