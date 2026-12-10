@@ -226,8 +226,9 @@ impl RetroQueue {
             "sessionFile": job.session_file,
             "force": job.force,
             "model": crate::titles::cheap_model(&self.db),
-            // Si el modelo barato no está disponible (sin cuenta), el de la ejecución.
-            "fallbackModel": run.as_ref().and_then(|r| r.model.clone()),
+            // Si el modelo barato no está disponible (sin cuenta), el de la ejecución si es un modelo de
+            // Pi (no `agente/…` ni `claude-code/…`, que el ayudante no entiende).
+            "fallbackModel": run.as_ref().and_then(|r| r.model.clone()).filter(|m| !m.starts_with(crate::worker::AGENT_PREFIX) && !m.starts_with(crate::worker::CLAUDE_PREFIX)),
             "cwd": run.as_ref().map(|r| r.cwd.clone()),
         });
         let mut env = self.embed.ensure().unwrap_or_default();

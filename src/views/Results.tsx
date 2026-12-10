@@ -26,7 +26,7 @@ import {
   type Task,
 } from "../work/api";
 import { useWork } from "../work/store";
-import { ModelSelect } from "../work/models";
+import { ModelSelect, useModels } from "../work/models";
 import { workerLabel } from "../work/workers";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
@@ -417,8 +417,13 @@ export function AttemptDialog({
   const last = runs.length ? runs[runs.length - 1] : null;
   const next = (last?.attempt ?? 0) + 1;
   // Claude Code ya está en «quién lo hace» (lo hace entero su CLI); un intento viejo que el modelo le
-  // pasaba a Claude Code (via) se ofrece así.
-  const [model, setModel] = useState(last?.via === "claude_code" ? "claude-code/sonnet" : (last?.model ?? ""));
+  // pasaba a Claude Code (via) se ofrece así, si el CLI está en esta PC (sus modelos están en el catálogo).
+  const catalog = useModels();
+  const hasClaude = !!catalog?.models.some((m) => m.provider === "claude-code");
+  const [model, setModel] = useState(last?.model ?? "");
+  useEffect(() => {
+    if (last?.via === "claude_code" && hasClaude) setModel((m) => (m === (last?.model ?? "") ? "claude-code/sonnet" : m));
+  }, [hasClaude, last?.via, last?.model]);
   const [scratch, setScratch] = useState(true);
   const [text, setText] = useState(draft);
   const [applied, setApplied] = useState<number | null>(null);

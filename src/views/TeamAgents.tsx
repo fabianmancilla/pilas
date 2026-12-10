@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
-import { navigate } from "../nav";
+import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
 import { Button, Icon, notify } from "../ui";
 import { describeTool } from "../ui/work/describe";
@@ -18,6 +18,7 @@ import {
   agentRestore,
   agentSave,
   agentTest,
+  agentTestActive,
   agentTestStatus,
   agentTests,
   needsRestart,
@@ -100,8 +101,17 @@ const listingTokens = (d: AgentDef) => {
   return Math.round((2 * line.length) / 4.3);
 };
 
-/** Borradores y tareas de prueba sin guardar: sobreviven a cambiar de vista (sin preguntas al salir). */
+/** Borradores y tareas de prueba sin guardar: sobreviven a cambiar de vista (sin preguntas al salir).
+ *  Los agentes nuevos tienen cada uno su id (`nuevo-…`): empezar otro no pisa uno sin guardar. */
 const drafts = new Map<string, { def: AgentDef; testTask: string }>();
+const isDraftId = (id: string) => id.startsWith("nuevo");
+
+/** Abre un agente nuevo con `entry` (su propio borrador). */
+function openNewDraft(entry: { def: AgentDef; testTask: string }) {
+  const id = `nuevo-${Date.now().toString(36)}`;
+  drafts.set(id, entry);
+  navigate({ kind: "team", tab: "agents", agent: id });
+}
 
 /** La lista compartida con los selectores de «quién lo hace» (work/workers.ts); al entrar, al día. */
 function useAgents() {
@@ -127,6 +137,8 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
   const projects = useWork((s) => s.projects);
   const mine = list ?? [];
   const overridden = new Set(mine.map((a) => a.builtin).filter(Boolean));
+  // Agentes nuevos sin guardar (se ven: empezar otro no los pisa).
+  const pending = [...drafts.entries()].filter(([k, p]) => isDraftId(k) && (p.def.label.trim() || p.def.instructions.trim() || p.def.description.trim()));
 
   async function draft() {
     const t = text.trim();
@@ -137,12 +149,19 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
     setBusy(true);
     try {
       const d = await agentDraft(t);
-      drafts.set("nuevo", {
+      const entry = {
         def: { ...blank(), label: d.label, description: d.description, instructions: d.instructions, caps: d.caps, thinking: d.thinking, maxTurns: d.maxTurns },
         testTask: d.testTask,
-      });
+      };
       setText("");
-      navigate({ kind: "team", tab: "agents", agent: "nuevo" });
+      // Tarda: si ya te fuiste de la lista de agentes, no te saca de donde estás.
+      const r = currentRoute();
+      if (r.kind === "team" && (r.tab ?? "agents") === "agents" && !r.agent) openNewDraft(entry);
+      else {
+        const id = `nuevo-${Date.now().toString(36)}`;
+        drafts.set(id, entry);
+        notify(`Borrador listo: ${entry.def.label}.`, { action: { label: "Abrir", run: () => navigate({ kind: "team", tab: "agents", agent: id }) } });
+      }
     } catch (e) {
       notify(needsRestart(e) ? "Reinicia Pilas para crear agentes" : `No salió el borrador: ${errText(e)}`, { tone: "error" });
     } finally {
@@ -211,10 +230,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
             <button
               type="button"
               className="linkbtn"
-              onClick={() => {
-                drafts.set("nuevo", { def: blank(), testTask: "" });
-                navigate({ kind: "team", tab: "agents", agent: "nuevo" });
-              }}
+              onClick={() => openNewDraft({ def: blank(), testTask: "" })}
             >
               Empezar en blanco
             </button>
@@ -232,7 +248,18 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
           </div>
           <div className="team-card">
             {list === null && <div className="team-note">Cargando…</div>}
-            {list !== null && mine.length === 0 && <div className="team-note">Todavía no tienes agentes. Empieza con una frase arriba.</div>}
+            {list !== null && mine.length === 0 && pending.length === 0 && <div className="team-note">Todavía no tienes agentes. Empieza con una frase arriba.</div>}
+            {pending.map(([pid, p]) =>
+              row(
+                pid,
+                p.def.label || "Agente nuevo",
+                p.def.description,
+                p.def.model ? p.def.model.split("/").pop()! : "el de la tarea",
+                p.def.caps,
+                <span>borrador sin guardar</span>,
+                () => navigate({ kind: "team", tab: "agents", agent: pid }),
+              ),
+            )}
             {mine.map((a) =>
               row(
                 a.path ?? a.name,
@@ -290,7 +317,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
 
 function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | null; reload: () => Promise<AgentItem[]> }) {
   const builtin = id.startsWith("serie:") ? BUILTINS.find((b) => `serie:${b.type}` === id) : undefined;
-  const saved = useMemo(() => (builtin || id === "nuevo" ? null : (list?.find((a) => (a.path ?? a.name) === id) ?? null)), [builtin, id, list]);
+  const saved = useMemo(() => (builtin || isDraftId(id) ? null : (list?.find((a) => (a.path ?? a.name) === id) ?? null)), [builtin, id, list]);
   const [def, setDef] = useState<AgentDef | null>(() => drafts.get(id)?.def ?? null);
   const [testTask, setTestTask] = useState(() => drafts.get(id)?.testTask ?? "");
   const [saving, setSaving] = useState(false);
@@ -310,7 +337,7 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
   if (builtin) return <BuiltinDetail b={builtin} list={list} />;
   if (!def) return <p className="team-loading">{list === null ? "Cargando…" : "Ese agente ya no está."}</p>;
   const dirty = !saved || shape(def) !== shape(saved);
-  const isNew = id === "nuevo";
+  const isNew = isDraftId(id);
   const set = (p: Partial<AgentDef>) => setDef((d) => (d ? { ...d, ...p } : d));
 
   async function save() {
@@ -336,7 +363,10 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
       drafts.delete(id);
       await reload();
       navigate({ kind: "team", tab: "agents" });
-      notify(`Eliminaste «${saved.label}».`, {
+      // Si un proyecto o una rutina lo tenía como «quién lo hace», fallará hasta restaurarlo: se dice.
+      const uses = r.usedBy?.length ? ` Lo usa${r.usedBy.length > 1 ? "n" : ""} ${r.usedBy.join(", ")}: fallará${r.usedBy.length > 1 ? "n" : ""} hasta que lo restaures o elijas otro.` : "";
+      notify(`Eliminaste «${saved.label}».${uses}`, {
+        ms: uses ? 9000 : undefined,
         undo: () =>
           void agentRestore(r)
             .then(reload)
@@ -352,10 +382,7 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
           key: "dup",
           label: "Duplicar",
           hint: "una copia sin guardar para cambiarla",
-          onSelect: () => {
-            drafts.set("nuevo", { def: { ...def, label: `${def.label} (copia)`, name: "", path: null, builtin: null }, testTask });
-            navigate({ kind: "team", tab: "agents", agent: "nuevo" });
-          },
+          onSelect: () => openNewDraft({ def: { ...def, label: `${def.label} (copia)`, name: "", path: null, builtin: null }, testTask }),
         },
         { key: "open", label: "Abrir el archivo", hint: saved.path ?? "", onSelect: () => void openPath(saved.path!).catch((e) => notify(errText(e), { tone: "error" })) },
         { key: "del", label: "Eliminar", hint: "se puede deshacer unos segundos", onSelect: () => void remove() },
@@ -422,13 +449,7 @@ function BuiltinDetail({ b, list }: { b: Builtin; list: AgentItem[] | null }) {
               Abrir tu versión
             </Button>
           ) : (
-            <Button
-              variant="primary"
-              onClick={() => {
-                drafts.set("nuevo", { def: customize(b), testTask: "" });
-                navigate({ kind: "team", tab: "agents", agent: "nuevo" });
-              }}
-            >
+            <Button variant="primary" onClick={() => openNewDraft({ def: customize(b), testTask: "" })}>
               Personalizar
             </Button>
           )}
@@ -603,9 +624,20 @@ function Probe({
       .catch(() => setPast([]));
   }, [name]);
   useEffect(loadPast, [loadPast]);
+  // La tarea de la última prueba, una sola vez (después se puede vaciar para escribir otra).
+  const seeded = useRef(false);
   useEffect(() => {
+    if (seeded.current || !past.length) return;
+    seeded.current = true;
     if (!testTask && past[0]?.task) setTestTask(past[0].task);
   }, [past, testTask, setTestTask]);
+  // Una prueba que sigue corriendo (se cambió de vista o se guardó): se retoma, no se lanza otra encima.
+  useEffect(() => {
+    if (!name) return;
+    void agentTestActive(name)
+      .then((r) => r && setRun((cur) => cur ?? r))
+      .catch(() => undefined);
+  }, [name]);
 
   // Mientras corre, seguirla.
   useEffect(() => {

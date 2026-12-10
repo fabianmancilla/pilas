@@ -691,6 +691,8 @@ export type AgentDef = {
   /** general-purpose | Explore | Plan si personaliza uno de serie. */
   builtin: string | null;
   promptMode: string | null;
+  /** `enabled: false` en el archivo: no se ofrece como «quién lo hace». */
+  disabled?: boolean;
   path: string | null;
 };
 export type AgentItem = AgentDef & { lastTest: { ok: number; of: number; at: number } | null };
@@ -714,7 +716,8 @@ export type TestResult = {
 export type ModelTestRun = { model: string; tools: TestTool[]; denied: string[]; turns: number; phase: string; result: TestResult | null; waiting: boolean };
 export type TestRun = { id: string; agent: string; task: string; whereLabel: string; startedAt: number; runs: ModelTestRun[]; done: boolean; instructions: string };
 export type PastTest = { id: string; at: number; task: string; instructions: string; runs: TestResult[] };
-export type RemovedAgent = { path: string; content: string };
+/** `usedBy`: proyectos y rutinas que lo tenían como «quién lo hace». */
+export type RemovedAgent = { path: string; content: string; usedBy?: string[] };
 export const agentsList = () => invoke<AgentItem[]>("agents_list");
 export const agentSave = (def: AgentDef, previous: string | null) => invoke<AgentDef>("agent_save", { def, previous });
 export const agentDelete = (path: string) => invoke<RemovedAgent>("agent_delete", { path });
@@ -722,6 +725,8 @@ export const agentRestore = (removed: RemovedAgent) => invoke<void>("agent_resto
 export const agentDraft = (text: string) => invoke<AgentDraft>("agent_draft", { text });
 export const agentTest = (def: AgentDef, task: string, models: string[], projectId: string | null) => invoke<TestRun>("agent_test", { def, task, models, projectId });
 export const agentTestStatus = (id: string) => invoke<TestRun>("agent_test_status", { id });
+/** La prueba en curso de un agente (al volver a su ficha). */
+export const agentTestActive = (agent: string) => invoke<TestRun | null>("agent_test_active", { agent });
 export const agentTests = (name: string) => invoke<PastTest[]>("agent_tests", { name });
 /** Modo de permisos global (permissions.json): vale para las conversaciones que arranquen. */
 export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto" | "mirar") => invoke<void>("permissions_set_global", { mode });

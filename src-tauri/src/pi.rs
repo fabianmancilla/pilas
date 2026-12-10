@@ -156,8 +156,8 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
 /// significaría «todos» para Pi, así que no se acepta.
 #[tauri::command]
 pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
-    let mut list: Vec<String> = models.into_iter().map(|m| m.trim().to_string()).filter(|m| m.contains('/')).collect();
-    list.dedup();
+    let mut seen = std::collections::HashSet::new();
+    let list: Vec<String> = models.into_iter().map(|m| m.trim().to_string()).filter(|m| m.contains('/') && seen.insert(m.clone())).collect();
     // Los de Claude Code no son de Pi: van aparte (Pi avisaría «No models match» en cada arranque).
     let (claude, list): (Vec<String>, Vec<String>) = list.into_iter().partition(|m| m.starts_with(crate::worker::CLAUDE_PREFIX));
     if list.is_empty() {
@@ -167,7 +167,10 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut json = read_settings(&agent)?;
     let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
-    obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
+    // Sin el CLI de Claude Code la vista no los trae: no se borra lo que el usuario había elegido.
+    if !claude.is_empty() || claude_bin().is_some() {
+        obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
+    }
     obj.insert("enabledModels".into(), Value::Array(list.into_iter().map(Value::String).collect()));
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     write_atomic(&agent.join("settings.json"), &text)
