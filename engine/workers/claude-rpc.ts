@@ -213,8 +213,11 @@ async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; re
     }
   }
   if (ev.tool_use_id) gated.add(String(ev.tool_use_id));
+  else gateWithoutIds = true;
   return { allow: true };
 }
+/** Si el CLI no manda `tool_use_id` al hook, no se puede saber qué pasó por gate: no se vigila. */
+let gateWithoutIds = false;
 
 // ─────────────────────────── Archivo de sesión (formato de Pi) ───────────────────────────
 
@@ -468,6 +471,7 @@ function textOfResult(content: any): string {
 
 /** Una herramienta corrió sin pasar por gate (hook caído, configuración del usuario…): se detiene todo. */
 function bypassed(p: Proc, name: string) {
+  if (gateWithoutIds) return;
   notify(`Claude Code corrió «${name}» sin pasar por los permisos de Pilas: se detuvo la tarea.`, "error");
   if (turn) turn.error = `Claude Code corrió «${name}» sin pasar por los permisos de Pilas; se detuvo por seguridad.`;
   killTree(p.c);
