@@ -662,6 +662,13 @@ export type ModelCatalog = { models: ModelInfo[]; defaultModel: string | null; e
 export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });
 /** Modelo de Pi para tareas sin modelo propio ni del proyecto (settings.json). */
 export const setDefaultModel = (model: string) => invoke<void>("models_set_default", { model });
+/** Qué modelos aparecen en los selectores (`enabledModels`, lista explícita; nunca vacía). */
+export const setEnabledModels = (models: string[]) => invoke<void>("models_set_enabled", { models });
+/** Uso de cada modelo desde `since` (ms): tareas distintas; `model` vacío = sin modelo propio. */
+export type ModelUsage = { model: string; tasks: number; last: number };
+export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage", { since });
+/** Abre una consola donde el usuario pega la llave del proveedor (Pilas no la ve). */
+export const providerLogin = (provider: string) => invoke<void>("provider_login", { provider });
 /** Modo de permisos global (permissions.json): vale para las conversaciones que arranquen. */
 export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto" | "mirar") => invoke<void>("permissions_set_global", { mode });
 /** Ajuste con el modelo barato (títulos y retrospectivas). */
