@@ -4,6 +4,7 @@ mod changes;
 mod db;
 mod devserver;
 mod embed;
+mod folders;
 mod helpers;
 mod ids;
 mod inbox;
@@ -143,6 +144,11 @@ pub fn run() {
                 }
             });
             tray::create(app.handle())?;
+            // Soltar una carpeta del Explorador sobre la ventana abre «Nuevo proyecto» con ella (F5).
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                folders::install_drop(&window);
+            }
             // La ventana nace oculta (tauri.conf.json): se muestra salvo al arrancar con Windows.
             let db = app.state::<Arc<db::Db>>().inner().clone();
             system::start(app.handle(), &db);
@@ -172,9 +178,14 @@ pub fn run() {
             pi::models_list,
             work::projects_list,
             work::project_create,
+            work::project_folder_for,
+            work::project_discard,
             work::project_get,
             work::project_update,
             work::project_archive,
+            folders::folders_list,
+            folders::folders_suggested,
+            folders::folder_info,
             work::tasks_list,
             work::conversations_search,
             work::task_get,

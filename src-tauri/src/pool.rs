@@ -138,6 +138,9 @@ pub enum AppEvent {
     RoutinesChanged { paused: bool },
     /// El atajo global (system.rs): la ventana ya está al frente; abre la captura rápida.
     QuickCapture,
+    /// Soltaste algo del Explorador sobre la ventana (folders.rs): las carpetas, con su ruta, y
+    /// cuántos archivos venían (esos no abren un proyecto).
+    FolderDropped { folders: Vec<String>, files: usize },
     /// Una conversación propuso una ruta (F4.3) o la revisión semanal (F4.4): la Ruta del proyecto y
     /// la tarea la muestran.
     ProposalChanged { project_id: String, task_id: String },
