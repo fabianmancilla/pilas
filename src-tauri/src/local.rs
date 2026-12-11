@@ -58,6 +58,9 @@ const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(120);
 /// Un modelo sin pedidos en este rato se descarga (el router sigue y lo vuelve a cargar al pedirlo).
 const MODEL_IDLE_SECS: u32 = 600;
+/// Lo que se deja libre al decidir si un modelo cabe: la memoria compartida sale de la RAM, y Windows
+/// y el escritorio crecen.
+const GPU_MARGIN_MB: u64 = 2048;
 
 // ───────────────────────────── Registro ─────────────────────────────
 
@@ -672,6 +675,31 @@ impl LocalEngine {
             }
         }
         Live { running: true, models, used_mb: used, total_mb: gpu_total_mb(), ..Default::default() }
+    }
+
+    /// Memoria libre para un modelo de Pilas (MB): lo que la GPU puede usar (dedicada + la compartida
+    /// que Windows le deja) menos lo que usan los demás programas. Lo que tenga cargado el router no
+    /// cuenta: lo descarga antes de cargar otro.
+    pub fn gpu_free_mb(&self) -> Option<u64> {
+        let gpu = crate::gpumem::main_gpu()?;
+        let (d, s) = crate::gpumem::gpu_usage_mb(&gpu)?;
+        let mine = self.lock().running.as_ref().map(|r| r.pid).and_then(|pid| crate::gpumem::usage_mb(&crate::gpumem::children(pid))).map(|(d, s)| d + s).unwrap_or(0);
+        let others = (d + s).saturating_sub(mine);
+        Some((gpu.dedicated_mb + gpu.shared_mb).saturating_sub(others).saturating_sub(GPU_MARGIN_MB))
+    }
+
+    /// Cuánta memoria de GPU necesita `model` (`local/<id>`): lo medido, o el tamaño de sus archivos.
+    pub fn need_mb(&self, model: &str) -> Option<u64> {
+        let id = model.strip_prefix("local/")?;
+        let p = self.prepared();
+        let m = p.registry.modelos.iter().find(|m| m.id == id)?;
+        if let Some(mb) = m.medicion.as_ref().and_then(|x| x.memoria_mb).or_else(|| read_state(&self.state_path).memoria.get(id).copied()) {
+            return Some(mb);
+        }
+        let mut files = crate::gguf::shards(Path::new(&m.archivo));
+        files.extend([&m.proyector, &m.adaptador, &m.borrador].into_iter().flatten().map(PathBuf::from));
+        let bytes: u64 = files.iter().map(|f| std::fs::metadata(f).map(|x| x.len()).unwrap_or(0)).sum();
+        (bytes > 0).then_some((bytes + bytes / 10) >> 20)
     }
 
     /// Descarga lo que esté cargado (el router sigue y lo vuelve a cargar al pedirlo).

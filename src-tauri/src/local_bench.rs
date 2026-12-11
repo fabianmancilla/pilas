@@ -309,9 +309,15 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
 
     // 4. Medir: primero el turno de modelo local (nadie más usa la GPU mientras).
     job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
+    let file_mb = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum::<u64>() * 11 / 10 >> 20;
     let _turn = loop {
         job.check()?;
         let users = pool.local_users();
+        if let Some(free) = engine.gpu_free_mb().filter(|free| *free < file_mb) {
+            job.set(3, "corriendo", Some(format!("esperando lugar en la GPU: otro programa la ocupa ({} libres; para medir hacen falta unos {})…", gb(free), gb(file_mb))));
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        }
         if users.is_empty() && crate::agents::take_local_test() {
             break Turn(pool.clone());
         }
@@ -321,7 +327,8 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     };
     MEASURING.store(true, Ordering::SeqCst);
     let _ = engine.unload_all();
-    let total_mb = crate::gpumem::dedicated_total_mb().unwrap_or(16 * 1024);
+    // Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada).
+    let total_mb = crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb).or_else(crate::gpumem::dedicated_total_mb).unwrap_or(16 * 1024);
     // Lo que se le deja a un modelo: 3/4 de la memoria de la GPU (el resto, para Windows y lo que
     // corra a la par; con memoria unificada, pasarse congela el equipo).
     let budget = total_mb * 3 / 4;
