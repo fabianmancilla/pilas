@@ -14,7 +14,7 @@
 //   instancia, como hace tu Pilas al abrir. Luego: node scripts/ui/cdp.mjs 9223 eval "document.title"
 import { spawnSync } from "node:child_process";
 import { connect } from "node:net";
-import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +81,9 @@ const env = {
   PILAS_AGENT_DIR: agent,
   // Versiones de Pi propias (Ajustes › Pi): probar y cambiar aquí no toca la Pilas real.
   PILAS_PI_DIR: join(dir, "pi"),
+  // Registro de modelos locales propio (dar de alta o quitar aquí no toca el de la Pilas real); el
+  // motor (llama.cpp) es el mismo, por una unión.
+  PILAS_MOTORES_DIR: join(dir, "motores"),
   PILAS_RETRO_CATCHUP: "0",
   PILAS_RETRO_MIN_TURNS: "99",
   ...(opt("--escritorio") ? {} : { PILAS_DESKTOP: "0" }),
@@ -104,6 +107,22 @@ if (copy) {
   console.log(`copia de ${src}`);
 }
 if (copy || !existsSync(agent)) await buildAgent();
+buildMotores();
+
+/** `<dir>/motores`: copia del registro (si no hay uno) y uniones a los motores instalados.
+ * `--sin-motor`: sin uniones (para probar «Falta el motor» y su descarga). */
+function buildMotores() {
+  const real = join(homedir(), ".pilas", "motores");
+  const mine = join(dir, "motores");
+  mkdirSync(mine, { recursive: true });
+  for (const f of ["modelos.json", "publicadores.json"]) {
+    if ((copy || !existsSync(join(mine, f))) && existsSync(join(real, f))) copyFileSync(join(real, f), join(mine, f));
+  }
+  if (!existsSync(real) || argv.includes("--sin-motor")) return;
+  for (const e of readdirSync(real, { withFileTypes: true })) {
+    if (e.isDirectory() && !existsSync(join(mine, e.name))) symlinkSync(join(real, e.name), join(mine, e.name), "junction");
+  }
+}
 
 // Start-Process deja la ventana independiente de esta terminal (como hija directa, WebView2 falla en algunas).
 const quote = (s) => `'${s.replaceAll("'", "''")}'`;
