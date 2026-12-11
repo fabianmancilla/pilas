@@ -24,6 +24,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GIT = process.env.GIT || (existsSync("C:/Program Files/Git/cmd/git.exe") ? "C:/Program Files/Git/cmd/git.exe" : "git");
 const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 
+// El entorno que ve Pi dentro de Pilas (src-tauri/src/shellenv.rs): sin las variables que apagan la
+// traducción de rutas de Git Bash, TEMP/TMP de Windows y sin herramientas empaquetadas de la terminal
+// desde la que se corre el banco (Hermes deja un rg en WindowsApps que bash no puede ejecutar).
+function entornoPilas() {
+  const env = { ...process.env };
+  delete env.MSYS_NO_PATHCONV; delete env.MSYS2_ARG_CONV_EXCL;
+  const temp = join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Temp");
+  for (const k of ["TEMP", "TMP"]) if (!/^[A-Za-z]:[\\/]/.test(env[k] ?? "")) env[k] = temp;
+  const pk = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+  if (pk) env[pk] = env[pk].split(";").filter((p) => !/\\WindowsApps\\NousResearch/i.test(p)).join(";");
+  return env;
+}
+
 function materializar(dir, archivos) {
   for (const [p, c] of Object.entries(archivos)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), c); }
 }
@@ -110,7 +123,7 @@ async function correrTarea(c, agent, t, dir, st) {
     .flatMap((f) => ["-e", join(ENGINE, "extensions", f)]);
   const pi = spawn(process.execPath, [CLI, "--mode", "rpc", "--no-session", "--agent-dir", agent, ...exts], {
     cwd: dir, stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, PI_SKIP_VERSION_CHECK: "1", PI_CODING_AGENT_DIR: agent, PILAS_PERMISSIONS: "auto", PILAS_DESKTOP: "0", PILAS_RETRO: "0", PILAS_RETRO_CATCHUP: "0", PILAS_RETRO_MIN_TURNS: "99" },
+    env: { ...entornoPilas(), PI_SKIP_VERSION_CHECK: "1", PI_CODING_AGENT_DIR: agent, PILAS_PERMISSIONS: "auto", PILAS_DESKTOP: "0", PILAS_RETRO: "0", PILAS_RETRO_CATCHUP: "0", PILAS_RETRO_MIN_TURNS: "99" },
   });
   const r = { herramientas: {}, errores: {}, erroresTexto: [], llamadasModelo: 0, dialogos: 0, abortada: false };
   const pend = new Map(); let id = 0, settled, buf = "", stderr = "";

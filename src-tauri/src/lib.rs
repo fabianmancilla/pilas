@@ -28,6 +28,7 @@ mod runs;
 mod schedule;
 mod scheduler;
 mod sessions;
+mod shellenv;
 mod system;
 mod titles;
 mod tray;
@@ -39,6 +40,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Antes de crear hilos: el entorno que heredan Pi y bash (rutas /tmp en Windows).
+    shellenv::apply();
     let mut context = tauri::generate_context!();
     tray::mark_test_instance(&mut context);
     tauri::Builder::default()
