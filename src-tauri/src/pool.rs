@@ -978,16 +978,33 @@ impl Pool {
             .and_then(|r| self.db.task_get(&r.task_id).ok().flatten())
             .and_then(|t| self.db.project_get(&t.project_id).ok().flatten());
         let model = run.as_ref().and_then(|r| self.worker_of(r).ok()).and_then(|w| w.pi_model().map(String::from));
+        let local = model.as_deref().is_some_and(|m| crate::pi::is_local_model(&self.cfg.agent_dir, m));
         Slot {
             priority: if run.as_ref().is_some_and(|r| r.origin == "routine") { 1 } else { 0 },
             project_id: project.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
             project_limit: project.as_ref().and_then(|p| p.max_parallel).filter(|n| *n > 0).map(|n| n as usize),
-            local: model.is_some_and(|m| crate::pi::is_local_model(&self.cfg.agent_dir, &m)),
+            local,
+            need_mb: if local { model.as_deref().and_then(|m| crate::local::global()?.need_mb(m)) } else { None },
+        }
+    }
+
+    /// Memoria de GPU libre para un modelo local, solo si en la cola hay alguno que la necesite (leerla
+    /// cuesta unos ms de contadores de Windows).
+    fn gpu_free_mb(&self) -> Option<u64> {
+        let wants = {
+            let i = self.lock();
+            i.queue.iter().any(|id| i.slots.get(id).is_some_and(|s| s.local && s.need_mb.is_some()))
+        };
+        if wants {
+            crate::local::global()?.gpu_free_mb()
+        } else {
+            None
         }
     }
 
     fn pump(&self) {
         loop {
+            let gpu_free = self.gpu_free_mb();
             let next = {
                 let mut i = self.lock();
                 let pick = {
@@ -995,7 +1012,7 @@ impl Pool {
                     let test = Slot { local: true, ..Default::default() };
                     let active = Self::active_with_tests(&i, &none, &test);
                     let queued: Vec<&Slot> = i.queue.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
-                    admission::next(&queued, &active, i.max_active)
+                    admission::next(&queued, &active, i.max_active, gpu_free)
                 };
                 pick.and_then(|k| i.queue.remove(k)).map(|id| {
                     i.admitted.insert(id.clone());
@@ -1025,6 +1042,7 @@ impl Pool {
 
     /// Lo que no cabe queda en cola y se ve: cada una dice por qué espera.
     fn explain_queue(&self) {
+        let gpu_free = self.gpu_free_mb();
         let reasons: Vec<(String, String)> = {
             let i = self.lock();
             let none = Slot::default();
@@ -1033,7 +1051,7 @@ impl Pool {
             i.queue
                 .iter()
                 .map(|id| {
-                    let why = admission::blocker(i.slots.get(id).unwrap_or(&none), &active, i.max_active);
+                    let why = admission::blocker(i.slots.get(id).unwrap_or(&none), &active, i.max_active, gpu_free);
                     (id.clone(), why.map(|w| w.text()).unwrap_or_else(|| "en cola".into()))
                 })
                 .collect()
@@ -1837,6 +1855,10 @@ impl Pool {
 
     fn reap(&self) {
         self.watch_stalls();
+        // Un modelo local que espera lugar en la GPU entra cuando el otro programa la suelta.
+        if self.gpu_free_mb().is_some() {
+            self.pump();
+        }
         // Embeddings compartidos: siguen mientras haya procesos; sin ninguno, se apagan tras el mismo
         // rato que un proceso inactivo.
         if self.lock().live.is_empty() {
