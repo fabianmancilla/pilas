@@ -673,6 +673,104 @@ export const setEnabledModels = (models: string[]) => invoke<void>("models_set_e
 /** Uso de cada modelo desde `since` (ms): tareas distintas; `model` vacío = sin modelo propio. */
 export type ModelUsage = { model: string; tasks: number; last: number };
 export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage", { since });
+// ── Modelos locales (Equipo › Modelos › «En este equipo»; src-tauri/src/local.rs) ──
+export type LocalEngineStatus = { estado: "listo"; exe: string } | { estado: "falta"; carpeta: string } | { estado: "distinto"; exe: string; sha256: string };
+export type LocalOverview = {
+  engine: string;
+  engineUrl: string;
+  engineSha256: string;
+  status: LocalEngineStatus;
+  models: string[];
+  /** Modelos del registro que no se pueden usar y por qué. */
+  skipped: [string, string][];
+  port: number;
+  running: boolean;
+};
+export type LocalFile = { rol: "modelo" | "parte" | "imagenes" | "adaptador" | "borrador"; ruta: string; bytes: number; publicador: string | null; repo: string | null };
+/** `texto`: lo que escribe comparado con correrlo sin acelerar. */
+export type LocalTrial = { nombre: string; escribe: number | null; memoriaMb: number | null; texto: "referencia" | "identico" | "empate" | "cambia" | "no_cabe" | "no_hay"; nota: string | null; elegida: boolean };
+export type LocalMeasure = { fecha: string; motor: string; escribe: number | null; lee: number | null; memoriaMb: number | null; pruebas: LocalTrial[]; resumen: string | null };
+export type LocalModelView = {
+  id: string;
+  nombre: string;
+  problema: string | null;
+  archivos: LocalFile[];
+  publicador: string | null;
+  repo: string | null;
+  cuantizacion: string | null;
+  bytes: number;
+  contexto: number;
+  imagenes: boolean;
+  aceleracion: string | null;
+  adaptador: boolean;
+  razona: boolean;
+  muestreo: [string, string][];
+  medido: string | null;
+  medicion: LocalMeasure | null;
+  memoriaMb: number | null;
+  alta: string | null;
+};
+export type LocalModels = { overview: LocalOverview; models: LocalModelView[]; lmstudioDuplicates: string[]; publishers?: Record<string, { tipo: "organizacion" | "cuenta"; modelos: number | null; desde: string | null }> };
+export type LocalUser = { runId: string; taskId: string; title: string; model: string };
+export type LocalLive = {
+  running: boolean;
+  models: { id: string; status: "unloaded" | "loading" | "loaded" | "sleeping"; failed: boolean }[];
+  usedMb: number | null;
+  totalMb: number | null;
+  users: LocalUser[];
+  agentTest: boolean;
+  /** Nombre del modelo que se está midiendo para darlo de alta. */
+  measuring?: string | null;
+};
+export const localModels = () => invoke<LocalModels>("local_models");
+export const localLive = () => invoke<LocalLive>("local_live");
+/** «Descargar ahora»; con `stopRuns` detiene antes las tareas que lo usan. */
+export const localUnload = (stopRuns: boolean) => invoke<string[]>("local_unload", { stopRuns });
+/** Lo quita del registro (los archivos se quedan); devuelve lo quitado para «Deshacer». */
+export const localRemove = (id: string) => invoke<unknown>("local_remove", { id });
+export const localAdd = (model: unknown) => invoke<void>("local_add", { model });
+export const localReveal = (path: string) => invoke<void>("local_reveal", { path });
+/** Quien publica un archivo en Hugging Face. */
+export type LocalPublisher = { tipo: "organizacion" | "cuenta"; modelos: number | null; desde: string | null };
+export type LocalFound = {
+  ruta: string;
+  nombre: string;
+  publicador: string | null;
+  repo: string | null;
+  cuantizacion: string | null;
+  bytes: number;
+  arquitectura: string | null;
+  contexto: number | null;
+  proyector: string | null;
+  mtp: boolean;
+  problema: string | null;
+};
+export type LocalFoundList = { folders: { ruta: string; existe: boolean }[]; models: LocalFound[]; publishers: Record<string, LocalPublisher> };
+export const localFound = () => invoke<LocalFoundList>("local_found");
+export type EngineDownload = { estado: "bajando" | "verificando" | "listo" | "error"; detalle: string; hechoMb: number; totalMb: number | null };
+/** Descarga el motor fijo (lemonade-sdk), comprueba su huella y lo revisa con Defender. */
+export const localEngineDownload = () => invoke<void>("local_engine_download");
+export const localEngineStatus = () => invoke<EngineDownload | null>("local_engine_status");
+export type EnrollStep = { titulo: string; estado: "espera" | "corriendo" | "ok" | "aviso" | "error" | "pregunta"; detalle: string | null };
+export type EnrollJob = {
+  ruta: string;
+  nombre: string;
+  /** Id del registro si es «Medir otra vez». */
+  remide: string | null;
+  estado: "corriendo" | "pregunta" | "error" | "listo" | "detenido";
+  pasos: EnrollStep[];
+  pruebas: LocalTrial[];
+  propuesta: (Record<string, unknown> & { id: string; contexto: number; medicion: LocalMeasure | null }) | null;
+  inicio: number;
+};
+/** Dar de alta un GGUF (`ruta`) o medir otra vez uno dado de alta (`remeasure` = id). */
+export const localEnroll = (ruta: string | null, remeasure: string | null = null) => invoke<EnrollJob>("local_enroll", { ruta, remeasure });
+export const localEnrollStatus = () => invoke<EnrollJob | null>("local_enroll_status");
+export const localEnrollAnswer = (goOn: boolean) => invoke<void>("local_enroll_answer", { goOn });
+export const localEnrollStop = () => invoke<void>("local_enroll_stop");
+/** Guarda lo medido en el registro; devuelve el id. */
+export const localEnrollAccept = () => invoke<string>("local_enroll_accept");
+
 /** Abre una consola donde el usuario pega la llave del proveedor (Pilas no la ve). */
 export const providerLogin = (provider: string) => invoke<void>("provider_login", { provider });
 

@@ -40,6 +40,16 @@ const TURN_TTL_FILE: Duration = Duration::from_secs(2 * 60);
 pub const RECOVERY_PROMPT: &str = "[Pilas] El proceso se reinició por una falla. Continúa la tarea desde donde \
 quedó; si ya estaba terminada, resume el resultado en dos líneas.";
 
+/// Una tarea que usa ahora el motor local (Equipo › Modelos › «Ahora»).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalUser {
+    pub run_id: String,
+    pub task_id: String,
+    pub title: String,
+    pub model: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct PoolConfig {
     pub engine: PathBuf,
@@ -790,6 +800,25 @@ impl Pool {
             let run = self.db.run_get(&id).ok().flatten()?;
             self.worker_of(&run).ok()?.pi_model().map(String::from).or(Some("un modelo local".into()))
         })
+    }
+
+    /// Las tareas que trabajan ahora con un modelo del motor local de Pilas (`local/…`).
+    pub fn local_users(&self) -> Vec<LocalUser> {
+        let ids: Vec<String> = {
+            let i = self.lock();
+            i.admitted.iter().filter(|id| i.slots.get(*id).is_some_and(|s| s.local)).cloned().collect()
+        };
+        ids.into_iter()
+            .filter_map(|id| {
+                let run = self.db.run_get(&id).ok().flatten()?;
+                let model = self.worker_of(&run).ok()?.pi_model()?.to_string();
+                if !model.starts_with("local/") {
+                    return None;
+                }
+                let title = self.db.task_get(&run.task_id).ok().flatten().map(|t| t.title).unwrap_or_default();
+                Some(LocalUser { run_id: id, task_id: run.task_id, title, model })
+            })
+            .collect()
     }
 
     /// Lo que está trabajando, más un modelo local ocupado por una prueba de agente (agents.rs):

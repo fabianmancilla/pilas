@@ -3,7 +3,7 @@
  * Pestaña Modelos: cuáles aparecen en los selectores (`enabledModels`), el predeterminado y el barato,
  * cuánto se usó cada uno y «Conectar» otros proveedores. Pestaña Agentes: views/TeamAgents.tsx.
  */
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
 import { Button, Icon, notify, type IconName } from "../ui";
 import {
@@ -21,6 +21,7 @@ import {
 import { navigate } from "../nav";
 import { currentModels, reloadModels, useModels } from "../work/models";
 import { AgentsTab } from "./TeamAgents";
+import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
 import "./Team.css";
 import "./TeamAgents.css";
 
@@ -35,7 +36,7 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
     icon: "cloud",
     note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. No usa la memoria ni los skills de Pilas.",
   },
-  lmstudio: { title: "LM Studio", icon: "chip", note: "Por ahora necesitan LM Studio abierto. Pronto Pilas los corre por su cuenta (y encuentra los demás que tienes)." },
+  lmstudio: { title: "LM Studio", icon: "chip", note: "Solo funcionan con LM Studio abierto." },
   ollama: { title: "Ollama", icon: "chip" },
 };
 /** Para «Conectar»: id de Pi (`auth login <id>`), nombre y para qué sirve. */
@@ -54,7 +55,7 @@ const MORE: { id: string; name: string; sub?: string }[] = [
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
-export function TeamView({ tab = "agents", agent }: { tab?: "agents" | "models"; agent?: string }) {
+export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "models"; agent?: string; model?: string }) {
   const tabs: [typeof tab, string][] = [
     ["agents", "Agentes"],
     ["models", "Modelos"],
@@ -62,8 +63,8 @@ export function TeamView({ tab = "agents", agent }: { tab?: "agents" | "models";
   return (
     <div className="team">
       <section className="panel team-panel" aria-labelledby="team-title">
-        {/* Con un agente abierto, su encabezado (con «Agentes ›» para volver) ocupa este lugar. */}
-        {!(tab === "agents" && agent) && (
+        {/* Con un agente o un modelo abierto, su encabezado (con «Agentes ›» o «Modelos ›») ocupa este lugar. */}
+        {!(tab === "agents" && agent) && !(tab === "models" && model) && (
           <>
             <div className="team-head">
               <div className="team-title">
@@ -80,7 +81,7 @@ export function TeamView({ tab = "agents", agent }: { tab?: "agents" | "models";
             </div>
           </>
         )}
-        {tab === "agents" ? <AgentsTab open={agent} /> : <ModelsTab />}
+        {tab === "agents" ? <AgentsTab open={agent} /> : model === "@alta" ? <EnrollPage /> : model ? <LocalModelPage id={model} /> : <ModelsTab />}
       </section>
     </div>
   );
@@ -95,6 +96,7 @@ function ModelsTab() {
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [waiting, setWaiting] = useState<string | null>(null);
   const [old, setOld] = useState(false);
+  const local = useLocal();
 
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
@@ -114,6 +116,9 @@ function ModelsTab() {
     const rank = (p: string) => (p === "zai" ? 0 : p === "claude-code" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
     return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
   }, [c]);
+  // Los locales de Pilas van en su propio grupo («En este equipo»), entre la nube y LM Studio/Ollama.
+  const localOwn = !!local.data;
+  const isChip = (p: string) => PROVIDERS[p]?.icon === "chip";
   const tasksOf = useMemo(() => {
     const map = new Map<string, number>();
     for (const u of usage ?? []) {
@@ -147,6 +152,20 @@ function ModelsTab() {
       notify(needsRestart(e) ? "Reinicia Pilas para poder ocultar modelos" : errText(e), { tone: "error" });
     }
   }
+  async function hideAll(keys: string[], label: string) {
+    const next = c!.models.map(key).filter((x) => shown.has(x) && !keys.includes(x));
+    try {
+      await setEnabledModels(next);
+      await reloadModels();
+      notify(`${keys.length} ${label} ocultos`, { undo: () => void setEnabledModels([...shown]).then(() => reloadModels()) });
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  const useText = (k: string) => {
+    const n = tasksOf.get(k) ?? 0;
+    return { text: usage === null ? "" : n ? `${n} ${n === 1 ? "tarea" : "tareas"} en 30 días` : "sin uso en 30 días", idle: !n };
+  };
   async function pickDefault(v: string) {
     try {
       await setDefaultModel(v);
@@ -223,11 +242,19 @@ function ModelsTab() {
           </div>
         </div>
 
-        {groups.map(([provider, models]) => {
+        {groups.map(([provider, models], gi) => {
+          if (provider === "local" && localOwn) return null;
+          const before =
+            localOwn && isChip(provider) && !groups.slice(0, gi).some(([pv]) => isChip(pv) && pv !== "local") ? (
+              <LocalGroup key="local-own" local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
+            ) : null;
+          const dups = provider === "lmstudio" ? (local.data?.lmstudioDuplicates ?? []).filter((k) => shown.has(k)) : [];
           const p = PROVIDERS[provider] ?? { title: MORE.find((x) => x.id === provider)?.name ?? provider, icon: "cloud" as IconName };
           const rows = models.filter((m) => showHidden || shown.has(key(m)) || touched.has(key(m)));
           const off = models.length - models.filter((m) => shown.has(key(m))).length;
           return (
+            <Fragment key={provider}>
+              {before}
             <div className="team-group" key={provider}>
               <div className="team-ghead">
                 <Icon name={p.icon} />
@@ -236,6 +263,17 @@ function ModelsTab() {
                 <span className="team-side">{off > 0 && !showHidden ? `${off} ocultos` : "conectado"}</span>
               </div>
               <div className="team-card">
+                {dups.length > 0 && (
+                  <div className="lm-now quiet">
+                    <Icon name="info" small />
+                    <span className="txt">
+                      {dups.length === models.length ? `Los ${dups.length} son` : `${dups.length} son`} los mismos modelos que ya corren arriba sin LM Studio; estos solo funcionan con LM Studio abierto.
+                    </span>
+                    <Button size="sm" onClick={() => void hideAll(dups, dups.length === 1 ? "repetido" : "repetidos")}>
+                      Ocultar {dups.length === 1 ? "el repetido" : `los ${dups.length}`}
+                    </Button>
+                  </div>
+                )}
                 {rows.map((m) => {
                   const k = key(m);
                   const on = shown.has(k);
@@ -260,7 +298,7 @@ function ModelsTab() {
                         </b>
                       </span>
                       <span className="m-num">
-                        {m.context || "—"}
+                        {ctxLabel(m.context)}
                         <small>contexto</small>
                       </span>
                       <span className={`m-use${n ? "" : " idle"}`}>{usage === null ? "" : n ? `${n} ${n === 1 ? "tarea" : "tareas"} en 30 días` : "sin uso en 30 días"}</span>
@@ -271,8 +309,12 @@ function ModelsTab() {
                 {p.note && <div className="team-note">{p.note}</div>}
               </div>
             </div>
+            </Fragment>
           );
         })}
+        {localOwn && !groups.some(([pv]) => isChip(pv) && pv !== "local") && (
+          <LocalGroup local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
+        )}
 
         <div className="team-group">
           <div className="team-ghead">
