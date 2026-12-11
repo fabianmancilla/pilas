@@ -1,0 +1,880 @@
+/**
+ * Equipo › Modelos › «En este equipo» (docs/UX-EQUIPO.md › Propuesta para «En este equipo», maqueta
+ * `pilas-diseno\Modelos locales v1.html`): los modelos que corre el llama.cpp propio de Pilas
+ * (src-tauri/src/local.rs). «Ahora» dice qué está cargado y cuánta memoria usa; cada modelo abre su
+ * página con lo medido y de dónde vienen sus archivos.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Button, Icon, StateBadge } from "../ui";
+import { notify } from "../ui/toast";
+import { MoreMenu } from "../ui/work/Work";
+import { navigate } from "../nav";
+import {
+  localAdd,
+  localEnroll,
+  localEnrollAccept,
+  localEnrollAnswer,
+  localEnrollStatus,
+  localEnrollStop,
+  localEngineDownload,
+  localEngineStatus,
+  localFound,
+  localLive,
+  localModels,
+  localRemove,
+  localReveal,
+  localUnload,
+  needsRestart,
+  type EngineDownload,
+  type EnrollJob,
+  type LocalFoundList,
+  type LocalLive,
+  type LocalModelView,
+  type LocalModels,
+  type LocalPublisher,
+  type LocalTrial,
+  type ModelInfo,
+} from "../work/api";
+import { reloadModels } from "../work/models";
+
+const errText = (e: unknown) => String(e).replace(/^Error: /, "");
+/** 65536 → «64K»; lo que ya viene con letra («200K», de `pi --list-models`) queda igual. */
+export const ctxLabel = (v: number | string | null | undefined) => {
+  const n = typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v;
+  if (typeof n === "string") return n || "—";
+  return !n ? "—" : n >= 1000 ? `${Math.round(n / 1024)}K` : String(n);
+};
+const gb = (mb: number) => `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB`;
+const size = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`);
+const tps = (n: number | null | undefined) => (n == null ? null : `${n >= 100 ? Math.round(n) : Math.round(n * 10) / 10} t/s`);
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** Registro y estado del motor (al abrir y tras cada cambio) + «Ahora» cada 3 s mientras se ve. */
+export function useLocal() {
+  const [data, setData] = useState<LocalModels | null>(null);
+  const [live, setLive] = useState<LocalLive | null>(null);
+  const [old, setOld] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      setData(await localModels());
+    } catch (e) {
+      if (needsRestart(e)) setOld(true);
+    }
+  }, []);
+  const poll = useCallback(async () => {
+    try {
+      setLive(await localLive());
+    } catch {
+      /* Rust de antes: sin «Ahora» */
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+    void poll();
+    const t = window.setInterval(() => void poll(), 3000);
+    return () => window.clearInterval(t);
+  }, [reload, poll]);
+  return { data, live, old, reload, poll };
+}
+
+/** El modelo cargado ahora (o cargándose) según el router. */
+function current(live: LocalLive | null) {
+  const m = live?.models.find((x) => x.status === "loaded" || x.status === "loading");
+  return m ? { id: m.id, loading: m.status === "loading" } : null;
+}
+
+function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: LocalModelView[]; onChanged: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cur = current(live);
+  const users = live?.users ?? [];
+  useEffect(() => {
+    if (!users.length) setConfirm(false);
+  }, [users.length]);
+  if (!live) return null;
+  const name = (id: string) => views.find((v) => v.id === id)?.nombre ?? id;
+  const mem =
+    live.usedMb != null && cur ? (
+      <span className="mem">
+        {live.totalMb ? (
+          <span className="lm-mem" aria-hidden="true">
+            <i style={{ width: `${Math.min(100, Math.round((live.usedMb / live.totalMb) * 100))}%` }} />
+          </span>
+        ) : null}
+        {gb(live.usedMb)}
+        {live.totalMb ? ` de ${gb(live.totalMb)}` : ""}
+      </span>
+    ) : null;
+  if (live.measuring)
+    return (
+      <div className="lm-now">
+        <span className="spin" aria-hidden="true" />
+        <span className="txt">
+          <b>Midiendo {live.measuring}</b> para darlo de alta <span className="sep">·</span> mientras, ningún otro modelo local corre
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => navigate({ kind: "team", tab: "models", model: "@alta" })}>
+          Ver
+        </Button>
+      </div>
+    );
+  if (!cur)
+    return (
+      <div className="lm-now quiet">
+        <Icon name="circle" small />
+        <span className="txt">{live.running ? "Ningún modelo cargado: la memoria de la GPU está libre." : "El motor está apagado: arranca solo cuando una tarea usa un modelo de aquí."}</span>
+      </div>
+    );
+  const who = users[0];
+  async function unload(stopRuns: boolean) {
+    setBusy(true);
+    try {
+      const freed = live!.usedMb;
+      await localUnload(stopRuns);
+      setConfirm(false);
+      notify(`${name(cur!.id)} descargado${freed ? `: ${gb(freed)} libres` : ""}${stopRuns && who ? ` · «${who.title}» quedó para continuar después` : ""}`);
+      onChanged();
+    } catch (e) {
+      if (!stopRuns && users.length) setConfirm(true);
+      else notify(needsRestart(e) ? "Reinicia Pilas para poder descargar modelos desde aquí" : errText(e), { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="lm-now">
+        {cur.loading ? <span className="spin" aria-hidden="true" /> : <span className="live lm-live" aria-hidden="true" />}
+        <span className="txt">
+          <b>
+            {cur.loading ? "Cargando " : ""}
+            {name(cur.id)}
+          </b>{" "}
+          {who ? (
+            <>
+              {cur.loading ? "para" : "trabajando en"} «{who.title}»{users.length > 1 ? ` y ${users.length - 1} más` : ""}
+            </>
+          ) : live.agentTest ? (
+            "en una prueba de agente"
+          ) : cur.loading ? (
+            ""
+          ) : (
+            <>
+              cargado, sin tareas <span className="sep">·</span> se descarga solo tras 10 min sin uso
+            </>
+          )}
+        </span>
+        {mem}
+        {!cur.loading && (
+          <Button size="sm" icon="arrowDown" disabled={busy} aria-expanded={confirm} onClick={() => (users.length ? setConfirm((v) => !v) : void unload(false))}>
+            Descargar ahora
+          </Button>
+        )}
+      </div>
+      {confirm && who && (
+        <div className="lm-confirm">
+          <span>
+            «{who.title}» lo está usando{users.length > 1 ? ` (y ${users.length - 1} más)` : ""}: se detiene y queda para continuar después.
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+            Cancelar
+          </Button>
+          <Button size="sm" variant="danger" sending={busy} onClick={() => void unload(true)}>
+            Detener {users.length > 1 ? "las tareas" : "la tarea"} y descargar
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function personal(p: LocalPublisher | undefined) {
+  return p?.tipo === "cuenta" ? (
+    <span className="m-fact warn" title={`Cuenta personal de Hugging Face${p.desde ? ` desde ${p.desde}` : ""}${p.modelos ? `, ${p.modelos} modelos publicados` : ""}: no hay una organización que responda por sus archivos`}>
+      cuenta personal
+    </span>
+  ) : null;
+}
+
+/** «Falta el motor»: de dónde viene y «Descargar» (el clic es el permiso); avance hasta «listo». */
+function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; onReady: () => void }) {
+  const [dl, setDl] = useState<EngineDownload | null>(null);
+  const status = overview.status;
+  useEffect(() => {
+    if (!dl || dl.estado === "listo" || dl.estado === "error") return;
+    const t = window.setInterval(() => {
+      void localEngineStatus().then((d) => {
+        setDl(d);
+        if (d?.estado === "listo") {
+          notify(d.detalle);
+          onReady();
+        }
+      });
+    }, 700);
+    return () => window.clearInterval(t);
+  }, [dl, onReady]);
+  const busy = dl && (dl.estado === "bajando" || dl.estado === "verificando");
+  async function start() {
+    try {
+      await localEngineDownload();
+      setDl({ estado: "bajando", detalle: "Empezando…", hechoMb: 0, totalMb: null });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder descargar el motor" : errText(e), { tone: "error" });
+    }
+  }
+  return (
+    <div className="lm-engine">
+      {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="alert" />}
+      <b>{status.estado === "falta" ? "Falta el motor para correr estos modelos" : "El motor que hay no es el esperado: Pilas no lo usa"}</b>
+      {busy ? (
+        <span />
+      ) : (
+        <Button size="sm" variant="primary" icon="arrowDown" onClick={() => void start()}>
+          {dl?.estado === "error" ? "Intentar otra vez" : "Descargar"}
+        </Button>
+      )}
+      <small className={dl?.estado === "error" ? "lm-err" : ""}>
+        {dl ? (
+          <>
+            {dl.detalle}
+            {dl.estado === "bajando" && dl.hechoMb > 0 ? ` ${dl.hechoMb}${dl.totalMb ? ` de ${dl.totalMb}` : ""} MB` : ""}
+          </>
+        ) : (
+          <>
+            {overview.engine}, de <b>lemonade-sdk</b> (proyecto de AMD en GitHub). Pilas comprueba su huella SHA-256 fija y lo revisa con Defender antes de usarlo; no instala nada en Windows.
+          </>
+        )}
+      </small>
+      {dl?.estado === "bajando" && dl.totalMb ? (
+        <div className="lm-bar">
+          <i style={{ width: `${Math.min(100, Math.round((dl.hechoMb / dl.totalMb) * 100))}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function facts(v: LocalModelView, pubs?: Record<string, LocalPublisher>) {
+  return (
+    <>
+      {v.imagenes && <span className="m-fact">imágenes</span>}
+      {v.aceleracion && (
+        <span className="m-fact acc" title="Aceleración que no cambia lo que escribe (medida)">
+          {v.aceleracion}
+        </span>
+      )}
+      {v.adaptador && (
+        <span className="m-fact acc" title="Adaptador (LoRA) cargado encima del modelo">
+          adaptador
+        </span>
+      )}
+      {v.publicador && personal(pubs?.[v.publicador])}
+    </>
+  );
+}
+
+/** El grupo «En este equipo» dentro de Equipo › Modelos. */
+export function LocalGroup({
+  local,
+  catalog,
+  shown,
+  onToggle,
+  useText,
+}: {
+  local: ReturnType<typeof useLocal>;
+  catalog: ModelInfo[];
+  shown: Set<string>;
+  onToggle: (m: ModelInfo) => void;
+  useText: (key: string) => { text: string; idle: boolean };
+}) {
+  const { data, live, poll, reload } = local;
+  if (!data) return null;
+  const status = data.overview.status;
+  const cur = current(live);
+  const side =
+    status.estado === "listo" ? "llama.cpp b1404 · listo · uno cargado a la vez" : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
+  return (
+    <>
+    <div className="team-group">
+      <div className="team-ghead">
+        <Icon name="chip" />
+        <span>En este equipo</span>
+        <span className="rule" />
+        <span className={`team-side${status.estado === "listo" ? "" : " lm-err"}`}>{side}</span>
+      </div>
+      <div className="team-card">
+        {status.estado === "listo" && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
+        {status.estado !== "listo" && <EngineRow overview={data.overview} onReady={reload} />}
+        {data.models.map((v) => {
+          const key = `local/${v.id}`;
+          const info = catalog.find((m) => m.provider === "local" && m.id === v.id);
+          const on = shown.has(key);
+          const loaded = cur?.id === v.id && !cur.loading;
+          const use = useText(key);
+          const speed = tps(v.medicion?.escribe);
+          return (
+            <div className={`m-row lm-row${on && !v.problema ? "" : " off"}`} key={v.id}>
+              {info && !v.problema ? (
+                <button
+                  type="button"
+                  className="sw"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`Mostrar ${v.nombre} en los selectores`}
+                  title={on ? "Aparece en los selectores (clic: ocultar)" : "Oculto (clic: mostrar en los selectores)"}
+                  onClick={() => onToggle(info)}
+                />
+              ) : (
+                <span />
+              )}
+              <button type="button" className="lm-open" title="Qué se midió y de dónde vienen sus archivos" onClick={() => navigate({ kind: "team", tab: "models", model: v.id })}>
+                <span className="m-name">
+                  <b>
+                    <span>{v.nombre}</span>
+                    {loaded && <span className="live lm-live" title="Cargado ahora" />}
+                    {facts(v, data.publishers)}
+                  </b>
+                  {v.problema ? (
+                    <small className="lm-err">{v.problema}</small>
+                  ) : (
+                    <small>{[v.publicador, v.cuantizacion, v.bytes ? size(v.bytes) : null].filter(Boolean).join(" · ")}</small>
+                  )}
+                </span>
+              </button>
+              <span className="m-num ctx">
+                {ctxLabel(v.contexto)}
+                <small>contexto</small>
+              </span>
+              <span className="m-num speed">
+                {speed ? <b>{speed}</b> : "—"}
+                <small>{v.memoriaMb ? `${gb(v.memoriaMb)} de memoria` : "escribe"}</small>
+              </span>
+              <span className={`m-use${use.idle ? " idle" : ""}`}>{use.text}</span>
+              <span className="lm-chev">
+                <Icon name="chevr" />
+              </span>
+            </div>
+          );
+        })}
+        {data.models.length === 0 && <div className="team-note">Todavía no hay modelos dados de alta.</div>}
+        <div className="team-note">
+          Pilas los arranca cuando una tarea los usa y los descarga tras 10 min sin uso; si eliges otro, el anterior se descarga primero. No hace falta LM Studio.
+        </div>
+      </div>
+    </div>
+    <FoundGroup engineReady={status.estado === "listo"} onEnrolled={reload} />
+    </>
+  );
+}
+
+const ROLE: Record<string, string> = {
+  modelo: "Modelo",
+  parte: "Modelo, otra parte",
+  imagenes: "Lector de imágenes",
+  adaptador: "Adaptador (LoRA)",
+  borrador: "Borrador para acelerar",
+};
+const TEXT: Record<string, string> = {
+  referencia: "la referencia",
+  identico: "idéntico",
+  empate: "idéntico salvo casi empates",
+  cambia: "cambia",
+  no_cabe: "no cabe",
+  no_hay: "—",
+};
+
+/** Página de un modelo dado de alta: Equipo › Modelos › <modelo>. */
+export function LocalModelPage({ id }: { id: string }) {
+  const local = useLocal();
+  const { data, live } = local;
+  const v = data?.models.find((m) => m.id === id);
+  if (!data) return <p className="team-loading">Leyendo el modelo…</p>;
+  if (!v)
+    return (
+      <div className="lm-page">
+        <Head title="Ese modelo ya no está dado de alta" sub="" />
+      </div>
+    );
+  const cur = current(live);
+  const loaded = cur?.id === v.id;
+  const me = v.medicion;
+  async function remove() {
+    try {
+      const removed = await localRemove(v!.id);
+      await reloadModels(true);
+      navigate({ kind: "team", tab: "models" });
+      notify(`${v!.nombre} ya no está en Pilas (sus archivos siguen en tu disco)`, {
+        undo: () => void localAdd(removed).then(() => reloadModels(true)),
+      });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder quitar modelos" : errText(e), { tone: "error" });
+    }
+  }
+  async function remeasure() {
+    try {
+      await localEnroll(null, v!.id);
+      navigate({ kind: "team", tab: "models", model: "@alta" });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder medir modelos" : errText(e), { tone: "error" });
+    }
+  }
+  const sub = (
+    <>
+      {[v.publicador, v.cuantizacion, size(v.bytes)].filter(Boolean).join(" · ")}
+      {v.publicador && personal(data.publishers?.[v.publicador])}
+      {v.alta && (
+        <>
+          <span className="sep">·</span>dado de alta el {fmtDate(v.alta)}
+        </>
+      )}
+      {loaded && <StateBadge tone="run">{cur!.loading ? "cargando" : "cargado"}</StateBadge>}
+    </>
+  );
+  return (
+    <div className="lm-page">
+      <Head
+        title={v.nombre}
+        sub={sub}
+        acts={
+          <>
+            <Button onClick={() => void remeasure()} title="Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)">
+              Medir otra vez
+            </Button>
+            <MoreMenu below label="Más acciones del modelo" options={[{ key: "quitar", label: "Quitar de Pilas", hint: "sus archivos se quedan; se puede deshacer", onSelect: () => void remove() }]} />
+          </>
+        }
+      />
+      <div className="scroll team-scroll">
+        <div className="team-inner">
+          {v.problema && <p className="team-restart">No se puede usar: {v.problema}</p>}
+          <div className="team-group">
+            <div className="team-ghead">
+              <Icon name="data" />
+              <span>Queda así</span>
+              <span className="rule" />
+              <span className="team-side">{me ? `medido el ${fmtDate(me.fecha)} con ${me.motor.replace(/^llama\.cpp /, "llama.cpp ")}` : "sin medición"}</span>
+            </div>
+            <div className="team-card lm-sum">
+              <div className="lm-facts">
+                <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
+                <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
+                <Fact value={v.memoriaMb ? gb(v.memoriaMb) : "—"} label={live?.totalMb ? `de ${gb(live.totalMb)} de la GPU` : "de memoria de la GPU"} />
+                <Fact value={ctxLabel(v.contexto)} label="de contexto" />
+              </div>
+              {(me?.resumen || v.medido) && (
+                <p>
+                  {v.aceleracion && <b>Aceleración: {v.aceleracion}. </b>}
+                  {me?.resumen ?? v.medido}
+                </p>
+              )}
+              {!v.memoriaMb && <p className="lm-hint">La memoria aparece la primera vez que el modelo se carga.</p>}
+            </div>
+          </div>
+
+          {me && me.pruebas.length > 0 && (
+            <div className="team-group">
+              <div className="team-ghead">
+                <Icon name="table" />
+                <span>Lo que se midió</span>
+                <span className="rule" />
+                <span className="team-side">el texto se compara con el de «sin acelerar»</span>
+              </div>
+              <div className="team-card">
+                <TrialsTable pruebas={me.pruebas} />
+              </div>
+            </div>
+          )}
+
+          <div className="team-group">
+            <div className="team-ghead">
+              <Icon name="file" />
+              <span>Archivos y de dónde vienen</span>
+              <span className="rule" />
+            </div>
+            <div className="team-card">
+              {v.archivos.map((f) => (
+                <div className="lm-file" key={f.ruta}>
+                  <Icon name={f.rol === "imagenes" ? "eye" : "file"} />
+                  <b>{ROLE[f.rol] ?? f.rol}</b>
+                  <button type="button" className="linkbtn" onClick={() => void localReveal(f.ruta).catch((e) => notify(errText(e), { tone: "error" }))}>
+                    Abrir carpeta
+                  </button>
+                  <small>
+                    <span>
+                      {f.publicador ? `${f.publicador}${f.repo ? ` / ${f.repo}` : ""}` : "origen sin anotar"} · {size(f.bytes)}
+                    </span>
+                    <code>{fileName(f.ruta)}</code>
+                  </small>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="team-group">
+            <div className="team-ghead">
+              <Icon name="gear" />
+              <span>Cómo lo usa</span>
+              <span className="rule" />
+            </div>
+            <div className="team-card">
+              <div className="lm-kv">
+                {v.muestreo.map(([k, val]) => (
+                  <div key={k}>
+                    <span>{k}</span>
+                    <b>{val}</b>
+                  </div>
+                ))}
+                <div>
+                  <span>Razonamiento</span>
+                  <b>{v.razona ? "lo pide la tarea" : "no razona aparte"}</b>
+                </div>
+                <div>
+                  <span>Imágenes</span>
+                  <b>{v.imagenes ? "las lee" : "no"}</b>
+                </div>
+                <div>
+                  <span>En los selectores</span>
+                  <b>
+                    <code>local/{v.id}</code>
+                  </b>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Head({ title, sub, acts }: { title: string; sub: React.ReactNode; acts?: React.ReactNode }) {
+  return (
+    <div className="ag-head">
+      <div className="ag-crumb">
+        <button type="button" onClick={() => navigate({ kind: "team", tab: "models" })}>
+          Modelos
+        </button>
+        <Icon name="chevr" small />
+      </div>
+      <div className="ag-titlerow">
+        <h1 className="lm-h1">{title}</h1>
+        {acts}
+      </div>
+      {sub && <div className="ag-sub lm-sub">{sub}</div>}
+    </div>
+  );
+}
+
+function Fact({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="lm-fact">
+      <b>{value}</b>
+      <small>{label}</small>
+    </div>
+  );
+}
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+function fmtDate(d: string) {
+  const [y, m, day] = d.split("-").map(Number);
+  if (!y || !m || !day) return d;
+  return `${day} ${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ` ${y}` : ""}`;
+}
+
+function TrialsTable({ pruebas }: { pruebas: LocalTrial[] }) {
+  return (
+    <table className="lm-table">
+      <thead>
+        <tr>
+          <th>Cómo corre</th>
+          <th>Escribe</th>
+          <th className="hide-n">Memoria</th>
+          <th>Lo que escribe</th>
+        </tr>
+      </thead>
+      <tbody>
+        {pruebas.map((p) => (
+          <tr key={p.nombre} className={p.elegida ? "lm-pick" : p.texto === "cambia" || p.texto === "no_cabe" || p.texto === "no_hay" ? "lm-no" : ""}>
+            <td>
+              {p.nombre}
+              {p.elegida && <small>elegida</small>}
+              {p.nota && <small>{p.nota}</small>}
+            </td>
+            <td>{tps(p.escribe) ?? "—"}</td>
+            <td className="hide-n">{p.memoriaMb ? gb(p.memoriaMb) : "—"}</td>
+            <td>
+              {p.texto === "identico" || p.texto === "empate" ? (
+                <span className="same">
+                  <Icon name="check" small />
+                  {TEXT[p.texto]}
+                </span>
+              ) : (
+                <span className={p.texto === "cambia" ? "diff" : ""}>{TEXT[p.texto] ?? p.texto}</span>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** «En tu disco, sin dar de alta». */
+export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; onEnrolled?: () => void }) {
+  const [list, setList] = useState<LocalFoundList | null>(null);
+  const [job, setJob] = useState<EnrollJob | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const scan = useCallback(async () => {
+    setScanning(true);
+    try {
+      setList(await localFound());
+    } catch {
+      /* Rust de antes */
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+  useEffect(() => {
+    void scan();
+    const poll = () => void localEnrollStatus().then(setJob, () => undefined);
+    poll();
+    const t = window.setInterval(poll, 1500);
+    return () => window.clearInterval(t);
+  }, [scan]);
+  const prevState = job?.estado;
+  useEffect(() => {
+    if (prevState === "listo") onEnrolled?.();
+  }, [prevState, onEnrolled]);
+  if (!list) return null;
+  async function enroll(ruta: string) {
+    try {
+      await localEnroll(ruta);
+      navigate({ kind: "team", tab: "models", model: "@alta" });
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder dar de alta modelos" : errText(e), { tone: "error" });
+    }
+  }
+  const where = list.folders.filter((f) => f.existe).map((f) => f.ruta.replace(/^C:\\Users\\[^\\]+/i, "~").replace(/\\/g, "/"));
+  return (
+    <div className="team-group">
+      <div className="team-ghead">
+        <Icon name="search" />
+        <span>En tu disco, sin dar de alta</span>
+        {list.models.length > 0 && <span className="m-fact">{list.models.length}</span>}
+        <span className="rule" />
+        <span className="team-side">
+          <button type="button" className="linkbtn" disabled={scanning} onClick={() => void scan()}>
+            {scanning ? "Buscando…" : "Buscar otra vez"}
+          </button>
+        </span>
+      </div>
+      <div className="team-card">
+        {list.models.map((f) => {
+          const mine = job && job.ruta.replace(/\//g, "\\").toLowerCase() === f.ruta.replace(/\//g, "\\").toLowerCase() && !job.remide ? job : null;
+          const pub = f.publicador ? list.publishers[f.publicador] : undefined;
+          return (
+            <div className="m-row lm-row found" key={f.ruta}>
+              <span />
+              <span className="m-name">
+                <b>
+                  <span>{f.nombre}</span>
+                  {f.proyector && <span className="m-fact">imágenes</span>}
+                  {f.mtp && (
+                    <span className="m-fact" title="Trae capas MTP: se puede acelerar sin borrador">
+                      MTP
+                    </span>
+                  )}
+                  {personal(pub)}
+                </b>
+                <small className={f.problema ? "lm-err" : ""}>{f.problema ?? [f.publicador, f.cuantizacion, size(f.bytes), f.contexto ? `aprendió con ${ctxLabel(f.contexto)}` : null].filter(Boolean).join(" · ")}</small>
+              </span>
+              <span className="m-act">
+                {mine ? (
+                  <>
+                    {(mine.estado === "corriendo" || mine.estado === "pregunta") && <span className="spin" aria-hidden="true" />}
+                    <span className={mine.estado === "error" ? "lm-err" : ""}>
+                      {mine.estado === "corriendo"
+                        ? `midiendo · paso ${mine.pasos.findIndex((p) => p.estado === "corriendo") + 1} de ${mine.pasos.length}`
+                        : mine.estado === "pregunta"
+                          ? "espera tu respuesta"
+                          : mine.estado === "listo"
+                            ? "medido"
+                            : mine.estado === "error"
+                              ? "no se pudo"
+                              : "detenido"}
+                    </span>
+                    <Button size="sm" variant={mine.estado === "listo" ? "primary" : "secondary"} onClick={() => navigate({ kind: "team", tab: "models", model: "@alta" })}>
+                      {mine.estado === "listo" ? "Ver cómo queda" : "Ver"}
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" disabled={!engineReady || !!f.problema || job?.estado === "corriendo" || job?.estado === "pregunta"} title={!engineReady ? "Primero el motor" : job?.estado === "corriendo" ? "Se está midiendo otro modelo" : undefined} onClick={() => void enroll(f.ruta)}>
+                    Dar de alta
+                  </Button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+        {list.models.length === 0 && <div className="team-note">No hay otros modelos en tus carpetas: todo lo que encontré ya está dado de alta.</div>}
+        <div className="team-note">
+          Al darlo de alta Pilas revisa quién lo publicó y su huella, lee el archivo y mide en tu equipo cuánto contexto cabe y qué aceleración rinde <b>sin cambiar ni una palabra</b> de lo que escribe. Unos minutos; mientras, ningún otro modelo local corre. Busca en{" "}
+          {where.map((w, i) => (
+            <span key={w}>
+              {i > 0 && " · "}
+              <code>{w}</code>
+            </span>
+          ))}
+          .
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Dar de alta (o medir otra vez): los cinco pasos y «Queda así». Equipo › Modelos › @alta. */
+export function EnrollPage() {
+  const [job, setJob] = useState<EnrollJob | null | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => void localEnrollStatus().then((j) => alive && setJob(j), () => alive && setJob(null));
+    poll();
+    const t = window.setInterval(poll, 700);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, []);
+  if (job === undefined) return <p className="team-loading">Leyendo…</p>;
+  if (!job)
+    return (
+      <div className="lm-page">
+        <Head title="No hay nada midiéndose" sub="Elige un modelo en «En tu disco» y presiona «Dar de alta»." />
+      </div>
+    );
+  const running = job.estado === "corriendo" || job.estado === "pregunta";
+  const re = !!job.remide;
+  async function accept() {
+    setSaving(true);
+    try {
+      const id = await localEnrollAccept();
+      await reloadModels(true);
+      navigate({ kind: "team", tab: "models", model: id });
+      notify(re ? `Medición guardada: ${job!.nombre}` : `${job!.nombre} dado de alta: ya aparece en los selectores como local/${id}`);
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function stop() {
+    await localEnrollStop().catch(() => undefined);
+    if (!running) navigate({ kind: "team", tab: "models" });
+  }
+  const p = job.propuesta;
+  const me = p?.medicion ?? null;
+  const sub = (
+    <>
+      {fileName(job.ruta)}
+      <span className="sep">·</span>
+      {job.estado === "listo" ? (re ? "medido de nuevo" : "listo para dar de alta") : job.estado === "error" ? "no se pudo" : job.estado === "pregunta" ? "espera tu respuesta" : job.estado === "detenido" ? "detenido" : re ? "midiendo otra vez" : "dándolo de alta"}
+    </>
+  );
+  return (
+    <div className="lm-page">
+      <Head
+        title={job.nombre}
+        sub={sub}
+        acts={
+          running ? (
+            <Button variant="ghost" onClick={() => void stop()}>
+              Detener
+            </Button>
+          ) : job.estado !== "listo" ? (
+            <Button variant="ghost" onClick={() => void stop()}>
+              Cerrar
+            </Button>
+          ) : null
+        }
+      />
+      <div className="scroll team-scroll">
+        <div className="team-inner">
+          <div className="team-group">
+            <div className="team-ghead">
+              <Icon name="list" />
+              <span>{re ? "Medirlo otra vez" : "Darlo de alta"}</span>
+              <span className="rule" />
+              <span className="team-side">{running ? "puedes salir de aquí: sigue solo" : ""}</span>
+            </div>
+            <div className="team-card">
+              {job.pasos.map((s, i) => (
+                <div className={`lm-step ${s.estado}`} key={s.titulo}>
+                  <span className="st">
+                    {s.estado === "corriendo" ? (
+                      <span className="spin" aria-hidden="true" />
+                    ) : s.estado === "ok" ? (
+                      <Icon name="check" />
+                    ) : s.estado === "error" ? (
+                      <Icon name="fail" />
+                    ) : s.estado === "aviso" || s.estado === "pregunta" ? (
+                      <Icon name="alert" />
+                    ) : (
+                      <Icon name="circle" small />
+                    )}
+                  </span>
+                  <b>{s.titulo}</b>
+                  {(s.detalle || (i === 3 && job.pruebas.length > 0)) && (
+                    <div className="d">
+                      {s.estado === "pregunta" ? (
+                        <div className="lm-ask">
+                          <span>{s.detalle}</span>
+                          <div className="acts">
+                            <Button size="sm" onClick={() => void localEnrollAnswer(true)}>
+                              Seguir de todos modos
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => void localEnrollAnswer(false)}>
+                              Mejor no
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        s.detalle
+                      )}
+                      {i === 3 && job.pruebas.length > 0 && <TrialsTable pruebas={job.pruebas} />}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+          {job.estado === "listo" && p && (
+            <div className="team-group">
+              <div className="team-ghead">
+                <Icon name="data" />
+                <span>Queda así</span>
+                <span className="rule" />
+              </div>
+              <div className="team-card lm-sum">
+                <div className="lm-facts">
+                  <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
+                  <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
+                  <Fact value={me?.memoriaMb ? gb(me.memoriaMb) : "—"} label="de memoria de la GPU" />
+                  <Fact value={ctxLabel(p.contexto)} label="de contexto" />
+                </div>
+                {me?.resumen && <p>{me.resumen}</p>}
+                <div className="acts">
+                  <Button variant="ghost" onClick={() => void stop()}>
+                    Descartar
+                  </Button>
+                  <Button variant="primary" sending={saving} onClick={() => void accept()}>
+                    {re ? "Guardar la medición" : "Dar de alta"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -199,7 +199,7 @@ export default function App() {
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}
-            {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} />}
+            {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} />}
           </ErrorBoundary>

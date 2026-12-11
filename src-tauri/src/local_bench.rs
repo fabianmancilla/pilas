@@ -1,0 +1,910 @@
+//! Dar de alta un modelo local midiendo en este equipo (Equipo › Modelos › «Dar de alta»; también
+//! «Medir otra vez» de uno ya dado de alta).
+//!
+//! Cinco pasos, en un hilo aparte (la UI pregunta el estado con `local_enroll_status`):
+//! 1. **De dónde viene**: quién lo publicó en Hugging Face (organización o cuenta personal: esta
+//!    pregunta antes de seguir) y si la huella SHA-256 del archivo es la publicada.
+//! 2. **Leer el archivo**: arquitectura, contexto de entrenamiento, plantilla (herramientas,
+//!    razonamiento), lector de imágenes al lado, capas MTP.
+//! 3. **Ajustes recomendados**: los que trae el GGUF (`general.sampling.*`) o el
+//!    `generation_config.json` del modelo base; si no, los de llama.cpp.
+//! 4. **Medir**: cuánto contexto cabe (memoria real de la GPU a dos tamaños) y cada aceleración que
+//!    aplica (n-gramas, MTP del propio archivo, borrador si ya tiene uno), comparando el texto con el de
+//!    sin acelerar en modo determinista: solo se elige una que escribe lo mismo (o difiere únicamente
+//!    donde dos tokens eran casi igual de probables).
+//! 5. **Una tarea corta**: pide usar una herramienta y responder con lo que devolvió.
+//!
+//! Mientras mide, ningún otro modelo local corre (toma el mismo turno que las pruebas de agentes y
+//! descarga lo que tenga el router): un solo modelo pesado a la vez.
+
+use std::{
+    collections::BTreeMap,
+    io::{BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::gguf::{read_gguf, shards, GgufInfo};
+use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, ENGINE};
+
+// ───────────────────────────── Estado que ve la UI ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub titulo: String,
+    /// `espera`, `corriendo`, `ok`, `aviso`, `error`, `pregunta`.
+    pub estado: String,
+    pub detalle: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    pub ruta: String,
+    pub nombre: String,
+    /// El id del registro si es «Medir otra vez».
+    pub remide: Option<String>,
+    /// `corriendo`, `pregunta`, `error`, `listo`, `detenido`.
+    pub estado: String,
+    pub pasos: Vec<Step>,
+    /// Lo medido hasta ahora (crece mientras mide).
+    pub pruebas: Vec<Prueba>,
+    /// Lo que se daría de alta.
+    pub propuesta: Option<LocalModel>,
+    pub inicio: u64,
+}
+
+struct Job {
+    view: Mutex<JobView>,
+    stop: AtomicBool,
+    answer: Mutex<Option<bool>>,
+}
+
+static JOB: Mutex<Option<Arc<Job>>> = Mutex::new(None);
+static MEASURING: AtomicBool = AtomicBool::new(false);
+
+/// Un modelo se está midiendo (para «Ahora»).
+pub fn measuring() -> Option<String> {
+    if !MEASURING.load(Ordering::SeqCst) {
+        return None;
+    }
+    current().map(|j| j.view.lock().unwrap_or_else(|p| p.into_inner()).nombre.clone())
+}
+
+fn current() -> Option<Arc<Job>> {
+    JOB.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+pub fn status() -> Option<JobView> {
+    current().map(|j| j.view.lock().unwrap_or_else(|p| p.into_inner()).clone())
+}
+
+const TITLES: [&str; 5] = ["De dónde viene", "Leer el archivo", "Ajustes recomendados", "Medir en tu equipo", "Una tarea corta"];
+
+impl Job {
+    fn set(&self, i: usize, estado: &str, detalle: Option<String>) {
+        let mut v = self.view.lock().unwrap_or_else(|p| p.into_inner());
+        v.pasos[i].estado = estado.into();
+        if detalle.is_some() || estado == "corriendo" {
+            v.pasos[i].detalle = detalle;
+        }
+    }
+    fn state(&self, s: &str) {
+        self.view.lock().unwrap_or_else(|p| p.into_inner()).estado = s.into();
+    }
+    fn push(&self, p: Prueba) {
+        self.view.lock().unwrap_or_else(|p| p.into_inner()).pruebas.push(p);
+    }
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+    fn check(&self) -> Result<(), String> {
+        if self.stopped() {
+            Err("detenido".into())
+        } else {
+            Ok(())
+        }
+    }
+    /// Espera la respuesta de la UI («Seguir de todos modos» / «Mejor no»).
+    fn ask(&self, i: usize, question: String) -> Result<bool, String> {
+        self.set(i, "pregunta", Some(question));
+        self.state("pregunta");
+        loop {
+            self.check()?;
+            if let Some(a) = self.answer.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                self.state("corriendo");
+                return Ok(a);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+// ───────────────────────────── Comandos ─────────────────────────────
+
+/// Empieza a dar de alta `ruta` (un GGUF encontrado) o a medir otra vez el modelo `remeasure`.
+#[tauri::command]
+pub fn local_enroll(pool: tauri::State<'_, Arc<crate::pool::Pool>>, ruta: Option<String>, remeasure: Option<String>) -> Result<JobView, String> {
+    let engine = global().ok_or("el motor local no está listo")?;
+    if engine.exe().is_none() {
+        return Err("falta el motor de Pilas: descárgalo primero".into());
+    }
+    if let Some(j) = current() {
+        let v = j.view.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if matches!(v.estado.as_str(), "corriendo" | "pregunta") {
+            return Err(format!("ya se está midiendo {}", v.nombre));
+        }
+    }
+    let (path, existing) = match (&ruta, &remeasure) {
+        (_, Some(id)) => {
+            let m = engine.registry().modelos.into_iter().find(|m| &m.id == id).ok_or_else(|| format!("{id} no está dado de alta"))?;
+            (PathBuf::from(&m.archivo), Some(m))
+        }
+        (Some(r), None) => (PathBuf::from(r), None),
+        _ => return Err("falta el archivo".into()),
+    };
+    if !path.is_file() {
+        return Err(format!("no encuentro {}", path.display()));
+    }
+    let nombre = existing.as_ref().map(|m| m.nombre.clone()).unwrap_or_else(|| crate::local_found::model_name(&path, read_gguf(&path).ok().as_ref()));
+    let job = Arc::new(Job {
+        view: Mutex::new(JobView {
+            ruta: path.to_string_lossy().into_owned(),
+            nombre,
+            remide: existing.as_ref().map(|m| m.id.clone()),
+            estado: "corriendo".into(),
+            pasos: TITLES.iter().map(|t| Step { titulo: (*t).into(), estado: "espera".into(), detalle: None }).collect(),
+            pruebas: vec![],
+            propuesta: None,
+            inicio: chrono::Utc::now().timestamp_millis() as u64,
+        }),
+        stop: AtomicBool::new(false),
+        answer: Mutex::new(None),
+    });
+    *JOB.lock().unwrap_or_else(|p| p.into_inner()) = Some(job.clone());
+    let pool = pool.inner().clone();
+    let view = job.view.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    std::thread::spawn(move || {
+        let result = run(&job, &pool, &path, existing);
+        MEASURING.store(false, Ordering::SeqCst);
+        match result {
+            Ok(()) => job.state("listo"),
+            Err(e) if job.stopped() => {
+                let _ = e;
+                job.state("detenido")
+            }
+            Err(e) => {
+                let mut v = job.view.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(s) = v.pasos.iter_mut().find(|s| matches!(s.estado.as_str(), "corriendo" | "pregunta")) {
+                    s.estado = "error".into();
+                    s.detalle = Some(e);
+                } else if let Some(s) = v.pasos.iter_mut().rev().find(|s| s.estado != "espera") {
+                    s.estado = "error".into();
+                    s.detalle = Some(e);
+                }
+                v.estado = "error".into();
+            }
+        }
+    });
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn local_enroll_status() -> Option<JobView> {
+    status()
+}
+
+#[tauri::command]
+pub fn local_enroll_answer(go_on: bool) -> Result<(), String> {
+    let j = current().ok_or("no hay nada midiéndose")?;
+    *j.answer.lock().unwrap_or_else(|p| p.into_inner()) = Some(go_on);
+    Ok(())
+}
+
+/// Detiene lo que esté midiendo, o (si ya terminó) olvida el resultado.
+#[tauri::command]
+pub fn local_enroll_stop() {
+    if let Some(j) = current() {
+        j.stop.store(true, Ordering::SeqCst);
+        let done = !matches!(j.view.lock().unwrap_or_else(|p| p.into_inner()).estado.as_str(), "corriendo" | "pregunta");
+        if done {
+            *JOB.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
+}
+
+/// Guarda la propuesta en el registro («Dar de alta» / «Guardar la medición»).
+#[tauri::command]
+pub async fn local_enroll_accept() -> Result<String, String> {
+    let j = current().ok_or("no hay nada medido")?;
+    let model = j.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta.clone().ok_or("todavía no termina de medir")?;
+    let engine = global().ok_or("el motor local no está listo")?;
+    let id = model.id.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.add(model)).await.map_err(|e| e.to_string())??;
+    *JOB.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    Ok(id)
+}
+
+// ───────────────────────────── El trabajo ─────────────────────────────
+
+fn slug(name: &str, taken: &[String]) -> String {
+    let mut s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    let base = s.trim_matches('-').chars().take(48).collect::<String>();
+    let base = if base.is_empty() { "modelo".to_string() } else { base };
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+fn gb(mb: u64) -> String {
+    format!("{:.1} GB", mb as f64 / 1024.0)
+}
+
+fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>) -> Result<(), String> {
+    let engine = global().ok_or("el motor local no está listo")?;
+    let exe = engine.exe().ok_or("falta el motor")?;
+    let files = shards(path);
+
+    // 1. De dónde viene
+    job.set(0, "corriendo", Some("preguntando a Hugging Face quién lo publicó…".into()));
+    if existing.is_some() {
+        job.set(0, "ok", Some("ya está dado de alta".into()));
+    } else {
+        origin_step(job, &files)?;
+    }
+    job.check()?;
+
+    // 2. Leer el archivo
+    job.set(1, "corriendo", Some("leyendo la cabecera del GGUF…".into()));
+    let info = read_gguf(path)?;
+    let template = info.chat_template.clone().ok_or("el archivo no trae plantilla de chat: no sirve para conversar")?;
+    let thinking = existing.as_ref().map(|m| crate::local::thinking_for(m, Some(&template))).unwrap_or_else(|| thinking_from_template(&template));
+    let tools = template.contains("tool");
+    let projector = existing.as_ref().and_then(|m| m.proyector.clone()).or_else(|| sibling_projector(path));
+    let train = info.context_length.unwrap_or(4096);
+    let mut facts = vec![];
+    facts.push(info.architecture.clone().unwrap_or_else(|| "arquitectura desconocida".into()));
+    if let Some(s) = &info.size_label {
+        facts.push(format!("{s} parámetros"));
+    }
+    facts.push(format!("aprendió con {}K de contexto", train / 1024));
+    facts.push(if tools { "su plantilla sabe usar herramientas".into() } else { "su plantilla no menciona herramientas".into() });
+    facts.push(match thinking {
+        Thinking::None => "no razona aparte".into(),
+        _ => "razona aparte (se puede apagar)".into(),
+    });
+    facts.push(if projector.is_some() { "lee imágenes".into() } else { "sin imágenes".into() });
+    if info.mtp_layers.is_some_and(|n| n > 0) {
+        facts.push("trae capas MTP".into());
+    }
+    job.set(1, "ok", Some(facts.join(" · ")));
+    job.check()?;
+
+    // 3. Ajustes recomendados
+    job.set(2, "corriendo", Some("buscando los ajustes que recomienda quien lo hizo…".into()));
+    let (sampling, source) = match &existing {
+        Some(m) => (m.ajustes.iter().filter(|(k, _)| matches!(k.as_str(), "temp" | "top-p" | "top-k" | "min-p")).map(|(k, v)| (k.clone(), v.clone())).collect(), "los que ya tenía".to_string()),
+        None => recommended_sampling(&info),
+    };
+    let shown: Vec<String> = sampling.iter().map(|(k, v)| format!("{} {}", label(k), crate::local::ini_value(v))).collect();
+    job.set(2, "ok", Some(format!("{} ({source})", if shown.is_empty() { "los de llama.cpp".into() } else { shown.join(" · ") })));
+    job.check()?;
+
+    // 4. Medir: primero el turno de modelo local (nadie más usa la GPU mientras).
+    job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
+    let _turn = loop {
+        job.check()?;
+        let users = pool.local_users();
+        if users.is_empty() && crate::agents::take_local_test() {
+            break Turn(pool.clone());
+        }
+        let who = users.first().map(|u| format!("«{}»", u.title)).unwrap_or_else(|| "una prueba de agente".into());
+        job.set(3, "corriendo", Some(format!("esperando a que termine {who} (un modelo local a la vez)…")));
+        std::thread::sleep(Duration::from_secs(2));
+    };
+    MEASURING.store(true, Ordering::SeqCst);
+    let _ = engine.unload_all();
+    let total_mb = crate::gpumem::dedicated_total_mb().unwrap_or(16 * 1024);
+    // Lo que se le deja a un modelo: 3/4 de la memoria de la GPU (el resto, para Windows y lo que
+    // corra a la par; con memoria unificada, pasarse congela el equipo).
+    let budget = total_mb * 3 / 4;
+    let base = Base {
+        exe,
+        model: path.to_path_buf(),
+        projector: projector.clone(),
+        adapter: existing.as_ref().and_then(|m| m.adaptador.clone()),
+        thinking,
+    };
+    let log_dir = std::env::temp_dir();
+
+    // Contexto: memoria a 8K y a 32K → cuánto cuesta cada token de contexto → el más grande que cabe.
+    let c_small = 8192.min(train as u32);
+    let c_ref = 32768.min(train as u32);
+    job.set(3, "corriendo", Some(format!("cargando el modelo para medir cuánto ocupa ({}K de contexto)…", c_small / 1024)));
+    let m_small = {
+        let s = Server::start(&base, c_small, &BTreeMap::new(), None, &log_dir, job)?;
+        s.memory_mb()
+    };
+    job.check()?;
+    job.set(3, "corriendo", Some(format!("sin acelerar, {}K de contexto: escribiendo 3 respuestas de prueba…", c_ref / 1024)));
+    let ref_server = Server::start(&base, c_ref, &BTreeMap::new(), None, &log_dir, job)?;
+    let m_ref = ref_server.memory_mb();
+    let ref_run = ref_server.generate(job, false)?;
+    // Las probabilidades de cada token (para juzgar si una diferencia es un casi empate).
+    let ref_probs = ref_server.generate(job, true)?;
+    drop(ref_server);
+    job.push(Prueba { nombre: format!("Sin acelerar · {}K", c_ref / 1024), escribe: Some(ref_run.speed), memoria_mb: Some(m_ref), texto: "referencia".into(), nota: None, elegida: false });
+    let per_token = (m_ref.saturating_sub(m_small)) as f64 / (c_ref.saturating_sub(c_small)).max(1) as f64;
+    let mut context = c_ref;
+    for c in [131072u32, 65536] {
+        if c <= c_ref || c as u64 > train {
+            continue;
+        }
+        let predicted = m_ref as f64 + per_token * (c - c_ref) as f64;
+        if predicted <= budget as f64 {
+            context = c;
+            break;
+        }
+        job.push(Prueba { nombre: format!("Contexto de {}K", c / 1024), escribe: None, memoria_mb: Some(predicted as u64), texto: "no_cabe".into(), nota: Some(format!("necesitaría unos {} de {}", gb(predicted as u64), gb(total_mb))), elegida: false });
+    }
+    job.check()?;
+
+    // La referencia al contexto elegido (con probabilidades, para juzgar las diferencias).
+    let (reference, base_speed, base_mem, read_speed) = if context != c_ref {
+        job.set(3, "corriendo", Some(format!("sin acelerar, {}K de contexto…", context / 1024)));
+        let s = Server::start(&base, context, &BTreeMap::new(), None, &log_dir, job)?;
+        let mem = s.memory_mb();
+        if mem > budget {
+            return Err(format!("con {}K de contexto ocupa {}: no deja memoria para Windows", context / 1024, gb(mem)));
+        }
+        let r = s.generate(job, false)?;
+        let probs = s.generate(job, true)?;
+        job.push(Prueba { nombre: format!("Contexto de {}K", context / 1024), escribe: Some(r.speed), memoria_mb: Some(mem), texto: compare(&ref_run, &probs.texts_as_run()), nota: None, elegida: false });
+        (probs, r.speed, mem, r.read)
+    } else {
+        (ref_probs, ref_run.speed, m_ref, ref_run.read)
+    };
+
+    // Aceleraciones que aplican a este modelo.
+    let mut candidates: Vec<(String, BTreeMap<String, Value>, Option<String>)> = vec![];
+    let ngram = BTreeMap::from([("spec-type".to_string(), json!("ngram-mod")), ("spec-ngram-mod-n-match".into(), json!(24)), ("spec-ngram-mod-n-min".into(), json!(48)), ("spec-ngram-mod-n-max".into(), json!(64))]);
+    candidates.push(("n-gramas".into(), ngram, None));
+    if info.mtp_layers.is_some_and(|n| n > 0) {
+        for n in 1..=3 {
+            candidates.push((format!("MTP, {n} por paso"), BTreeMap::from([("spec-type".to_string(), json!("draft-mtp")), ("spec-draft-n-max".into(), json!(n))]), None));
+        }
+    }
+    if let Some(m) = &existing {
+        if let Some(draft) = &m.borrador {
+            let mut a: BTreeMap<String, Value> = m.ajustes.iter().filter(|(k, _)| k.starts_with("spec-")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            a.entry("spec-type".into()).or_insert(json!("draft"));
+            candidates.push(("Borrador".into(), a, Some(draft.clone())));
+        }
+    }
+    let mut best: (String, BTreeMap<String, Value>, Option<String>, f64, u64) = ("Sin acelerar".into(), BTreeMap::new(), None, base_speed, base_mem);
+    for (name, args, draft) in candidates {
+        job.check()?;
+        job.set(3, "corriendo", Some(format!("probando {name}…")));
+        let server = match Server::start(&base, context, &args, draft.as_deref(), &log_dir, job) {
+            Ok(s) => s,
+            Err(e) => {
+                if job.stopped() {
+                    return Err(e);
+                }
+                job.push(Prueba { nombre: name, escribe: None, memoria_mb: None, texto: "no_hay".into(), nota: Some(short(&e)), elegida: false });
+                continue;
+            }
+        };
+        let mem = server.memory_mb();
+        let r = server.generate(job, false)?;
+        drop(server);
+        let verdict = compare_with_probs(&reference, &r);
+        let ok = matches!(verdict.as_str(), "identico" | "empate");
+        let nota = (!ok).then(|| "escribe distinto: se descarta".to_string());
+        job.push(Prueba { nombre: name.clone(), escribe: Some(r.speed), memoria_mb: Some(mem), texto: verdict, nota, elegida: false });
+        if ok && r.speed > best.3 * 1.05 && mem <= budget {
+            best = (name, args, draft, r.speed, mem);
+        }
+    }
+    drop(reference);
+    // Marca la elegida en la tabla.
+    {
+        let mut v = job.view.lock().unwrap_or_else(|p| p.into_inner());
+        let chosen = if best.0 == "Sin acelerar" { if context != c_ref { format!("Contexto de {}K", context / 1024) } else { format!("Sin acelerar · {}K", c_ref / 1024) } } else { best.0.clone() };
+        for p in v.pruebas.iter_mut() {
+            p.elegida = p.nombre == chosen;
+        }
+    }
+    let gain = if best.0 != "Sin acelerar" { ((best.3 / base_speed - 1.0) * 100.0).round() as i64 } else { 0 };
+    job.set(
+        3,
+        "ok",
+        Some(if best.0 == "Sin acelerar" {
+            format!("{}K de contexto · sin aceleración que le gane sin cambiar el texto · escribe {:.0} t/s · {}", context / 1024, best.3, gb(best.4))
+        } else {
+            format!("{}K de contexto · {}: {:.0} t/s ({gain:+}% sin cambiar el texto) · {}", context / 1024, best.0, best.3, gb(best.4))
+        }),
+    );
+    job.check()?;
+
+    // 5. Una tarea corta con herramientas.
+    job.set(4, "corriendo", Some("pidiéndole que use una herramienta y responda con lo que devolvió…".into()));
+    let server = Server::start(&base, context, &best.1, best.2.as_deref(), &log_dir, job)?;
+    let t0 = Instant::now();
+    let tool = server.tool_test();
+    drop(server);
+    match tool {
+        Ok(()) => job.set(4, "ok", Some(format!("usó la herramienta y respondió bien · {:.0} s", t0.elapsed().as_secs_f64()))),
+        Err(e) => job.set(4, "aviso", Some(format!("{e}: para tareas con herramientas no conviene; para conversar sí"))),
+    }
+
+    // Propuesta.
+    let taken: Vec<String> = engine.registry().modelos.iter().map(|m| m.id.clone()).filter(|id| existing.as_ref().is_none_or(|m| &m.id != id)).collect();
+    let nombre = job.view.lock().unwrap_or_else(|p| p.into_inner()).nombre.clone();
+    let mut ajustes: BTreeMap<String, Value> = existing.as_ref().map(|m| m.ajustes.iter().filter(|(k, _)| !k.starts_with("spec-")).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    ajustes.extend(sampling);
+    ajustes.extend(best.1.clone());
+    let resumen = if best.0 == "Sin acelerar" {
+        format!("Ninguna aceleración le ganó sin cambiar lo que escribe: corre sin acelerar a {:.0} t/s con {}K de contexto.", best.3, context / 1024)
+    } else {
+        format!("Con {} escribe {:.0} t/s, {gain} % más rápido que sin acelerar y con el mismo texto; caben {}K de contexto.", best.0, best.3, context / 1024)
+    };
+    let pruebas = job.view.lock().unwrap_or_else(|p| p.into_inner()).pruebas.clone();
+    let model = LocalModel {
+        id: existing.as_ref().map(|m| m.id.clone()).unwrap_or_else(|| slug(&nombre, &taken)),
+        nombre,
+        archivo: path.to_string_lossy().replace('\\', "/"),
+        proyector: projector.map(|p| p.replace('\\', "/")),
+        adaptador: existing.as_ref().and_then(|m| m.adaptador.clone()),
+        borrador: best.2.clone(),
+        contexto: context,
+        ajustes,
+        pensamiento: existing.as_ref().map(|m| m.pensamiento.clone()).unwrap_or_else(|| "auto".into()),
+        medido: None,
+        alta: existing.as_ref().and_then(|m| m.alta.clone()).or_else(|| Some(chrono::Local::now().format("%Y-%m-%d").to_string())),
+        medicion: Some(Medicion {
+            fecha: chrono::Local::now().format("%Y-%m-%d").to_string(),
+            motor: ENGINE.name.into(),
+            escribe: Some((best.3 * 10.0).round() / 10.0),
+            lee: Some(read_speed.round()),
+            memoria_mb: Some(best.4),
+            pruebas,
+            resumen: Some(resumen),
+        }),
+    };
+    job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
+    Ok(())
+}
+
+/// Suelta el turno de modelo local al terminar (también si falla o se detiene).
+struct Turn(Arc<crate::pool::Pool>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        MEASURING.store(false, Ordering::SeqCst);
+        crate::agents::release_local_test(&self.0);
+    }
+}
+
+/// 75395 → «75,395».
+fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn short(e: &str) -> String {
+    e.lines().next().unwrap_or(e).chars().take(140).collect()
+}
+
+fn label(k: &str) -> &str {
+    match k {
+        "temp" => "temperatura",
+        "top-p" => "top-p",
+        "top-k" => "top-k",
+        "min-p" => "min-p",
+        other => other,
+    }
+}
+
+fn sibling_projector(path: &Path) -> Option<String> {
+    let dir = path.parent()?;
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().contains("mmproj") && n.to_lowercase().ends_with(".gguf"))).collect();
+    v.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
+    v.into_iter().next().map(|p| p.to_string_lossy().into_owned())
+}
+
+// ── Paso 1 ──
+
+fn origin_step(job: &Job, files: &[PathBuf]) -> Result<(), String> {
+    let Some((org, repo)) = origin_of(&files[0]) else {
+        let go = job.ask(0, "No está en una carpeta de Hugging Face ni de LM Studio: no se sabe quién lo publicó. Pilas solo carga sus pesos (no corre código suyo).".into())?;
+        if !go {
+            return Err("no se dio de alta".into());
+        }
+        job.set(0, "aviso", Some("origen desconocido · seguiste de todos modos".into()));
+        return Ok(());
+    };
+    let publisher = crate::local_found::ask_hf(&org);
+    let mut detail = vec![];
+    match &publisher {
+        Some(p) if p.tipo == "organizacion" => detail.push(format!("{org}: organización en Hugging Face{}", p.modelos.map(|n| format!(", {} modelos", thousands(n))).unwrap_or_default())),
+        Some(p) => {
+            let desde = p.desde.clone().map(|d| format!(" desde {d}")).unwrap_or_default();
+            let n = p.modelos.map(|n| format!(", {} modelos publicados", thousands(n))).unwrap_or_default();
+            let go = job.ask(0, format!("{org} es una cuenta personal de Hugging Face{desde}{n}, sin organización detrás. Pilas solo carga sus pesos (no corre código suyo), pero no hay quién responda por el archivo."))?;
+            if !go {
+                return Err("no se dio de alta".into());
+            }
+            detail.push(format!("{org}: cuenta personal{desde} · seguiste de todos modos"));
+        }
+        None => {
+            let go = job.ask(0, format!("No pude confirmar en Hugging Face quién es {org} (sin conexión o ya no existe)."))?;
+            if !go {
+                return Err("no se dio de alta".into());
+            }
+            detail.push(format!("{org}: sin confirmar"));
+        }
+    }
+    job.set(0, "corriendo", Some(format!("{} · comparando la huella del archivo con la publicada…", detail.join(" · "))));
+    // Huellas publicadas (LFS) de los archivos del repositorio.
+    let tree = crate::local_found::curl_json(&format!("https://huggingface.co/api/models/{org}/{repo}/tree/main?recursive=1"));
+    let published: BTreeMap<String, String> = match &tree {
+        Some((200, Value::Array(list))) => list
+            .iter()
+            .filter_map(|e| Some((e.get("path")?.as_str()?.rsplit('/').next()?.to_string(), e.pointer("/lfs/oid")?.as_str()?.to_string())))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    if published.is_empty() {
+        detail.push(format!("no encontré {org}/{repo} en Hugging Face: no se pudo comprobar la huella"));
+        job.set(0, "aviso", Some(detail.join(" · ")));
+        return Ok(());
+    }
+    let total: u64 = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum();
+    let mut done = 0u64;
+    for f in files {
+        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let Some(want) = published.get(name) else {
+            detail.push(format!("{name} no está en {org}/{repo}: no se pudo comprobar"));
+            job.set(0, "aviso", Some(detail.join(" · ")));
+            return Ok(());
+        };
+        let got = sha256_file(f, job, &mut done, total, &detail.join(" · "))?;
+        if &got != want {
+            return Err(format!("{name} no es el que publicó {org}: su huella SHA-256 no coincide. No lo des de alta."));
+        }
+    }
+    detail.push("huella SHA-256 igual a la publicada".into());
+    job.set(0, "ok", Some(detail.join(" · ")));
+    Ok(())
+}
+
+fn sha256_file(path: &Path, job: &Job, done: &mut u64, total: u64, prefix: &str) -> Result<String, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("no pude abrir {}: {e}", path.display()))?;
+    let mut r = BufReader::with_capacity(4 << 20, f);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 4 << 20];
+    let mut last = Instant::now();
+    loop {
+        let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        *done += n as u64;
+        if last.elapsed() > Duration::from_millis(500) {
+            job.check()?;
+            job.set(0, "corriendo", Some(format!("{prefix} · comprobando la huella: {} de {}", gb(*done >> 20), gb(total >> 20))));
+            last = Instant::now();
+        }
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+// ── Paso 3 ──
+
+fn recommended_sampling(info: &GgufInfo) -> (BTreeMap<String, Value>, String) {
+    let mut m = BTreeMap::new();
+    if let Some(t) = info.sampling_temp {
+        m.insert("temp".to_string(), json!(round2(t as f64)));
+    }
+    if let Some(p) = info.sampling_top_p {
+        m.insert("top-p".to_string(), json!(round2(p as f64)));
+    }
+    if let Some(k) = info.sampling_top_k {
+        m.insert("top-k".to_string(), json!(k));
+    }
+    if !m.is_empty() {
+        return (m, "vienen en el archivo".into());
+    }
+    if let Some(repo) = info.base_repo.as_deref().and_then(|u| u.strip_prefix("https://huggingface.co/")) {
+        if let Some((200, v)) = crate::local_found::curl_json(&format!("https://huggingface.co/{repo}/resolve/main/generation_config.json")) {
+            for (k, key) in [("temperature", "temp"), ("top_p", "top-p"), ("top_k", "top-k")] {
+                if let Some(x) = v.get(k).filter(|x| x.is_number()) {
+                    m.insert(key.to_string(), x.clone());
+                }
+            }
+            if !m.is_empty() {
+                return (m, format!("de {repo}"));
+            }
+        }
+    }
+    (m, "no publica recomendados: los de llama.cpp".into())
+}
+
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+// ── Paso 4: un llama-server de un solo modelo ──
+
+struct Base {
+    exe: PathBuf,
+    model: PathBuf,
+    projector: Option<String>,
+    adapter: Option<String>,
+    thinking: Thinking,
+}
+
+struct Server {
+    child: Child,
+    port: u16,
+    thinking: Thinking,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Lo que escribió en las respuestas de prueba.
+struct RunResult {
+    speed: f64,
+    read: f64,
+    texts: Vec<String>,
+    /// Por respuesta: (texto de cada token, diferencia de logprob entre el 1.º y el 2.º).
+    tokens: Vec<Vec<(String, f64)>>,
+}
+
+impl RunResult {
+    fn texts_as_run(&self) -> RunResult {
+        RunResult { speed: self.speed, read: self.read, texts: self.texts.clone(), tokens: vec![] }
+    }
+}
+
+const PROMPTS: [&str; 3] = [
+    "Agrega validación de entradas y comentarios breves en español a este archivo. Devuelve el archivo completo, sin explicar nada más.\n\n```js\nexport function total(items) {\n  let sum = 0;\n  for (const item of items) {\n    sum += item.precio * item.cantidad;\n  }\n  return Math.round(sum * 100) / 100;\n}\n\nexport function descuento(total, codigo) {\n  if (codigo === \"HOLA10\") return total * 0.9;\n  if (codigo === \"HOLA20\") return total * 0.8;\n  return total;\n}\n\nexport function envio(total, destino) {\n  if (destino === \"local\") return total >= 500 ? 0 : 49;\n  if (destino === \"nacional\") return total >= 1000 ? 0 : 129;\n  return 349;\n}\n\nexport function resumen(items, codigo, destino) {\n  const t = total(items);\n  const d = descuento(t, codigo);\n  const e = envio(d, destino);\n  return { subtotal: t, conDescuento: d, envio: e, total: d + e };\n}\n```",
+    "Explica en cinco viñetas qué es una condición de carrera y cómo evitarla en Node.js.",
+    "Escribe una función de Python que agrupe una lista de palabras por sus anagramas, con dos pruebas usando assert.",
+];
+
+impl Server {
+    fn start(base: &Base, ctx: u32, args: &BTreeMap<String, Value>, draft: Option<&str>, log_dir: &Path, job: &Job) -> Result<Server, String> {
+        let port = crate::embed::free_port().ok_or("no hay un puerto libre")?;
+        let mut cmd = Command::new(&base.exe);
+        cmd.arg("-m").arg(&base.model).args(["-c", &ctx.to_string(), "-ngl", "99", "-fa", "on", "-np", "1", "--jinja", "--host", "127.0.0.1", "--port", &port.to_string(), "--no-webui"]);
+        if let Some(p) = &base.projector {
+            cmd.arg("--mmproj").arg(p);
+        }
+        if let Some(a) = &base.adapter {
+            cmd.arg("--lora").arg(a);
+        }
+        if let Some(d) = draft {
+            cmd.arg("-md").arg(d).args(["-ngld", "99"]);
+        }
+        for (k, v) in args {
+            cmd.arg(format!("--{k}")).arg(crate::local::ini_value(v));
+        }
+        let log = std::fs::File::create(log_dir.join(format!("pilas-medir-{port}.log"))).map_err(|e| e.to_string())?;
+        let log2 = log.try_clone().map_err(|e| e.to_string())?;
+        cmd.current_dir(base.exe.parent().unwrap_or(Path::new("."))).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log2));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let child = cmd.spawn().map_err(|e| format!("no pude lanzar el motor: {e}"))?;
+        crate::jobs::tie_std(&child);
+        let mut s = Server { child, port, thinking: base.thinking };
+        let t0 = Instant::now();
+        loop {
+            if job.stopped() {
+                return Err("detenido".into());
+            }
+            if let Ok(Some(status)) = s.child.try_wait() {
+                let tail = std::fs::read_to_string(log_dir.join(format!("pilas-medir-{port}.log"))).unwrap_or_default();
+                let why = tail.lines().rev().find(|l| l.contains("error") || l.contains("failed") || l.contains("unknown")).unwrap_or("").trim().to_string();
+                return Err(format!("el motor no pudo cargarlo (código {:?}){}", status.code(), if why.is_empty() { String::new() } else { format!(": {why}") }));
+            }
+            if let Ok((200, _)) = http(port, "", "GET", "/health", None, Duration::from_secs(2)) {
+                break;
+            }
+            if t0.elapsed() > Duration::from_secs(600) {
+                return Err("el modelo tardó más de 10 min en cargar".into());
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        Ok(s)
+    }
+
+    fn memory_mb(&self) -> u64 {
+        crate::gpumem::usage_mb(&[self.child.id()]).map(|(d, s)| d + s).unwrap_or(0)
+    }
+
+    fn kwargs(&self) -> Value {
+        match self.thinking {
+            Thinking::Qwen | Thinking::EnableThinking => json!({ "enable_thinking": false }),
+            Thinking::ReasoningEffort => json!({ "reasoning_effort": "none" }),
+            Thinking::None => json!({}),
+        }
+    }
+
+    fn chat(&self, body: Value, timeout: Duration) -> Result<Value, String> {
+        let (code, text) = http(self.port, "", "POST", "/v1/chat/completions", Some(&body.to_string()), timeout)?;
+        if code != 200 {
+            return Err(format!("el motor respondió {code}: {}", short(&text)));
+        }
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    }
+
+    /// Las tres respuestas de prueba en modo determinista.
+    fn generate(&self, job: &Job, probs: bool) -> Result<RunResult, String> {
+        let (mut gen_n, mut gen_ms, mut read) = (0.0, 0.0, 0.0);
+        let mut texts = vec![];
+        let mut tokens = vec![];
+        for (i, p) in PROMPTS.iter().enumerate() {
+            job.check()?;
+            let mut body = json!({
+                "messages": [{ "role": "user", "content": p }],
+                "max_tokens": 256, "temperature": 0, "top_k": 1, "seed": 7,
+                "chat_template_kwargs": self.kwargs(),
+            });
+            if probs {
+                body["logprobs"] = json!(true);
+                body["top_logprobs"] = json!(2);
+            }
+            let v = self.chat(body, Duration::from_secs(600))?;
+            let text = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("").to_string();
+            gen_n += v.pointer("/timings/predicted_n").and_then(Value::as_f64).unwrap_or(0.0);
+            gen_ms += v.pointer("/timings/predicted_ms").and_then(Value::as_f64).unwrap_or(0.0);
+            if i == 0 {
+                read = v.pointer("/timings/prompt_per_second").and_then(Value::as_f64).unwrap_or(0.0);
+            }
+            if probs {
+                let list = v.pointer("/choices/0/logprobs/content").and_then(Value::as_array).cloned().unwrap_or_default();
+                tokens.push(
+                    list.iter()
+                        .map(|t| {
+                            let tok = t.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+                            let top: Vec<f64> = t.get("top_logprobs").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.get("logprob").and_then(Value::as_f64)).collect()).unwrap_or_default();
+                            let margin = if top.len() >= 2 { top[0] - top[1] } else { f64::INFINITY };
+                            (tok, margin)
+                        })
+                        .collect(),
+                );
+            }
+            texts.push(text);
+        }
+        let speed = if gen_ms > 0.0 { gen_n / gen_ms * 1000.0 } else { 0.0 };
+        Ok(RunResult { speed, read, texts, tokens })
+    }
+
+    /// ¿Usa una herramienta y responde con lo que le devolvió?
+    fn tool_test(&self) -> Result<(), String> {
+        let tools = json!([{ "type": "function", "function": { "name": "leer_archivo", "description": "Lee un archivo de texto y devuelve su contenido.", "parameters": { "type": "object", "properties": { "ruta": { "type": "string", "description": "Ruta del archivo" } }, "required": ["ruta"] } } }]);
+        let ask = json!({ "role": "user", "content": "Lee el archivo notas.txt con la herramienta y dime qué número contiene. Responde solo el número." });
+        let v = self.chat(json!({ "messages": [ask], "tools": tools, "max_tokens": 512, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
+        let call = v.pointer("/choices/0/message/tool_calls/0").cloned().ok_or("no usó la herramienta")?;
+        let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+        let args: Value = call.pointer("/function/arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
+        if name != "leer_archivo" || !args.get("ruta").and_then(Value::as_str).is_some_and(|r| r.contains("notas")) {
+            return Err("llamó mal a la herramienta".into());
+        }
+        let id = call.get("id").and_then(Value::as_str).unwrap_or("llamada-1").to_string();
+        let msgs = json!([ask, { "role": "assistant", "content": "", "tool_calls": [call] }, { "role": "tool", "tool_call_id": id, "content": "El número guardado es 4721." }]);
+        let v = self.chat(json!({ "messages": msgs, "tools": tools, "max_tokens": 256, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
+        let text = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
+        if text.contains("4721") {
+            Ok(())
+        } else {
+            Err("usó la herramienta pero no respondió con lo que devolvió".into())
+        }
+    }
+}
+
+/// Compara textos: `identico` o `cambia` (sin probabilidades).
+fn compare(reference: &RunResult, other: &RunResult) -> String {
+    if reference.texts == other.texts {
+        "identico".into()
+    } else {
+        "cambia".into()
+    }
+}
+
+/// Casi empate: el 1.º y el 2.º token estaban a menos de esto (logprob) en la referencia.
+const NEAR_TIE: f64 = 0.15;
+
+/// `identico`, `empate` (se separa justo donde la referencia dudaba entre dos tokens) o `cambia`.
+fn compare_with_probs(reference: &RunResult, other: &RunResult) -> String {
+    let mut tie = false;
+    for (i, (a, b)) in reference.texts.iter().zip(&other.texts).enumerate() {
+        if a == b {
+            continue;
+        }
+        let at = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+        let Some(tokens) = reference.tokens.get(i) else { return "cambia".into() };
+        // El token de la referencia donde empieza la diferencia.
+        let mut pos = 0usize;
+        let mut margin = f64::INFINITY;
+        for (tok, m) in tokens {
+            let len = tok.chars().count();
+            if pos + len > at {
+                margin = *m;
+                break;
+            }
+            pos += len;
+        }
+        if margin < NEAR_TIE {
+            tie = true;
+        } else {
+            return "cambia".into();
+        }
+    }
+    if tie {
+        "empate".into()
+    } else {
+        "identico".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(texts: &[&str], tokens: Vec<Vec<(&str, f64)>>) -> RunResult {
+        RunResult { speed: 1.0, read: 1.0, texts: texts.iter().map(|s| s.to_string()).collect(), tokens: tokens.into_iter().map(|v| v.into_iter().map(|(t, m)| (t.to_string(), m)).collect()).collect() }
+    }
+
+    #[test]
+    fn juzgar_diferencias() {
+        let reference = run(&["hola mundo", "dos"], vec![vec![("hola", 5.0), (" mundo", 0.05)], vec![("dos", 3.0)]]);
+        assert_eq!(compare_with_probs(&reference, &run(&["hola mundo", "dos"], vec![])), "identico");
+        assert_eq!(compare_with_probs(&reference, &run(&["hola gente", "dos"], vec![])), "empate", "difiere donde la referencia dudaba");
+        assert_eq!(compare_with_probs(&reference, &run(&["adios", "dos"], vec![])), "cambia", "difiere donde estaba segura");
+    }
+
+    #[test]
+    fn nombres_del_registro() {
+        assert_eq!(slug("TwIL 8B ARA Abliterated", &[]), "twil-8b-ara-abliterated");
+        assert_eq!(slug("Qwen3.8 27B", &["qwen3.8-27b".into()]), "qwen3.8-27b-2");
+        assert_eq!(slug("¡!", &[]), "modelo");
+        assert_eq!(thousands(75395), "75,395");
+        assert_eq!(thousands(444), "444");
+    }
+}

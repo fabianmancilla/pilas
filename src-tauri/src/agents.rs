@@ -392,7 +392,7 @@ pub fn local_test_running() -> bool {
 }
 
 /// Toma el turno local de las pruebas; `false` si ya lo tiene otra.
-fn take_local_test() -> bool {
+pub(crate) fn take_local_test() -> bool {
     LOCAL_TEST.compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok()
 }
 
@@ -408,7 +408,7 @@ impl Drop for LocalGuard {
 }
 
 /// Suelta el turno local y deja pasar a las tareas locales que esperaban.
-fn release_local_test(pool: &crate::pool::Pool) {
+pub(crate) fn release_local_test(pool: &crate::pool::Pool) {
     LOCAL_TEST.store(false, std::sync::atomic::Ordering::SeqCst);
     pool.reconsider();
 }

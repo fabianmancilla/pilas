@@ -20,7 +20,7 @@
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex as StdMutex, MutexGuard, OnceLock, Weak},
@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::{process::Command, sync::oneshot};
+
+use crate::gguf::{read_gguf, GgufInfo};
 
 /// Un build fijo de llama.cpp (se descarga solo con permiso y se verifica por SHA-256).
 pub struct EngineBuild {
@@ -98,6 +100,51 @@ pub struct LocalModel {
     /// Lo medido al darlo de alta, para mostrarlo (texto libre).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub medido: Option<String>,
+    /// Cuándo se dio de alta (AAAA-MM-DD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alta: Option<String>,
+    /// La medición con la que se eligieron sus ajustes (Equipo › el modelo › «Lo que se midió»).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medicion: Option<Medicion>,
+}
+
+/// Cómo corre un modelo en este equipo, medido: la configuración elegida y las que se probaron.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Medicion {
+    /// AAAA-MM-DD.
+    pub fecha: String,
+    /// Con qué motor se midió (`ENGINE.name`).
+    pub motor: String,
+    /// Tokens por segundo al escribir y al leer, con la configuración elegida.
+    #[serde(default)]
+    pub escribe: Option<f64>,
+    #[serde(default)]
+    pub lee: Option<f64>,
+    #[serde(default)]
+    pub memoria_mb: Option<u64>,
+    #[serde(default)]
+    pub pruebas: Vec<Prueba>,
+    /// La frase que explica la elección.
+    #[serde(default)]
+    pub resumen: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Prueba {
+    pub nombre: String,
+    #[serde(default)]
+    pub escribe: Option<f64>,
+    #[serde(default)]
+    pub memoria_mb: Option<u64>,
+    /// Lo que escribe comparado con correrlo sin acelerar: `referencia`, `identico`, `empate` (difiere
+    /// solo donde dos palabras eran casi igual de probables), `cambia`, `no_cabe`, `no_hay`.
+    pub texto: String,
+    #[serde(default)]
+    pub nota: Option<String>,
+    #[serde(default)]
+    pub elegida: bool,
 }
 
 fn auto() -> String {
@@ -122,111 +169,6 @@ pub fn load_registry(dir: &Path) -> Result<Registry, String> {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
-}
-
-// ───────────────────────────── GGUF ─────────────────────────────
-
-/// Lo que Pilas necesita de la cabecera de un GGUF (sin leer los pesos).
-#[derive(Debug, Default, PartialEq)]
-pub struct GgufInfo {
-    pub architecture: Option<String>,
-    pub context_length: Option<u64>,
-    pub chat_template: Option<String>,
-}
-
-/// Lee las claves de la cabecera hasta tener lo que hace falta. Los arreglos (el vocabulario) se
-/// saltan sin cargarlos.
-pub fn read_gguf(path: &Path) -> Result<GgufInfo, String> {
-    let f = File::open(path).map_err(|e| format!("no pude abrir {}: {e}", path.display()))?;
-    let mut r = BufReader::with_capacity(1 << 16, f);
-    gguf_header(&mut r).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn gguf_header<R: Read + Seek>(r: &mut R) -> Result<GgufInfo, String> {
-    let mut magic = [0u8; 4];
-    r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if &magic != b"GGUF" {
-        return Err("no es un GGUF".into());
-    }
-    let version = rd_u32(r)?;
-    if version < 2 {
-        return Err(format!("GGUF versión {version} no soportada"));
-    }
-    let _tensors = rd_u64(r)?;
-    let kv = rd_u64(r)?;
-    let mut info = GgufInfo::default();
-    for _ in 0..kv.min(100_000) {
-        let key = rd_str(r)?;
-        let ty = rd_u32(r)?;
-        let wanted_ctx = info.architecture.as_ref().is_some_and(|a| key == format!("{a}.context_length"));
-        match (key.as_str(), ty) {
-            ("general.architecture", 8) => info.architecture = Some(rd_str(r)?),
-            ("tokenizer.chat_template", 8) => info.chat_template = Some(rd_str(r)?),
-            (_, 4) if wanted_ctx => info.context_length = Some(rd_u32(r)? as u64),
-            (_, 10) if wanted_ctx => info.context_length = Some(rd_u64(r)?),
-            _ => skip_value(r, ty)?,
-        }
-        if info.chat_template.is_some() && info.context_length.is_some() {
-            break;
-        }
-    }
-    Ok(info)
-}
-
-fn rd_u32<R: Read>(r: &mut R) -> Result<u32, String> {
-    let mut b = [0u8; 4];
-    r.read_exact(&mut b).map_err(|e| e.to_string())?;
-    Ok(u32::from_le_bytes(b))
-}
-
-fn rd_u64<R: Read>(r: &mut R) -> Result<u64, String> {
-    let mut b = [0u8; 8];
-    r.read_exact(&mut b).map_err(|e| e.to_string())?;
-    Ok(u64::from_le_bytes(b))
-}
-
-fn rd_str<R: Read>(r: &mut R) -> Result<String, String> {
-    let n = rd_u64(r)?;
-    if n > 64 << 20 {
-        return Err("cadena demasiado larga en la cabecera".into());
-    }
-    let mut b = vec![0u8; n as usize];
-    r.read_exact(&mut b).map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
-}
-
-fn scalar_size(ty: u32) -> Option<i64> {
-    match ty {
-        0 | 1 | 7 => Some(1),
-        2 | 3 => Some(2),
-        4..=6 => Some(4),
-        10..=12 => Some(8),
-        _ => None,
-    }
-}
-
-fn skip_value<R: Read + Seek>(r: &mut R, ty: u32) -> Result<(), String> {
-    if let Some(n) = scalar_size(ty) {
-        return r.seek(SeekFrom::Current(n)).map(|_| ()).map_err(|e| e.to_string());
-    }
-    match ty {
-        8 => {
-            let n = rd_u64(r)?;
-            r.seek(SeekFrom::Current(n as i64)).map(|_| ()).map_err(|e| e.to_string())
-        }
-        9 => {
-            let elem = rd_u32(r)?;
-            let n = rd_u64(r)?;
-            if let Some(size) = scalar_size(elem) {
-                return r.seek(SeekFrom::Current(size * n as i64)).map(|_| ()).map_err(|e| e.to_string());
-            }
-            for _ in 0..n {
-                skip_value(r, elem)?;
-            }
-            Ok(())
-        }
-        t => Err(format!("tipo {t} desconocido en la cabecera")),
-    }
 }
 
 // ───────────────────────────── Pensamiento ─────────────────────────────
@@ -255,6 +197,10 @@ pub fn thinking_from_template(template: &str) -> Thinking {
     }
 }
 
+pub(crate) fn thinking_for(m: &LocalModel, template: Option<&str>) -> Thinking {
+    thinking_of(m, template)
+}
+
 fn thinking_of(m: &LocalModel, template: Option<&str>) -> Thinking {
     match m.pensamiento.as_str() {
         "qwen" => Thinking::Qwen,
@@ -274,7 +220,7 @@ pub struct Ready {
     pub thinking: Thinking,
 }
 
-fn ini_value(v: &Value) -> String {
+pub(crate) fn ini_value(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Bool(b) => b.to_string(),
@@ -390,10 +336,29 @@ struct InstanceState {
     /// `enabledModels` al darlos de alta; si después los ocultas, se quedan ocultos).
     #[serde(default)]
     conocidos: Vec<String>,
+    /// La memoria de GPU (MB) más alta que se le vio a cada modelo cargado.
+    #[serde(default)]
+    memoria: BTreeMap<String, u64>,
 }
 
 fn port_free(port: u16) -> bool {
     port != 0 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+static STATE_LOCK: StdMutex<()> = StdMutex::new(());
+
+fn read_state(path: &Path) -> InstanceState {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn update_state(path: &Path, f: impl FnOnce(&mut InstanceState)) -> InstanceState {
+    let _one = STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut s = read_state(path);
+    f(&mut s);
+    if let Ok(t) = serde_json::to_string_pretty(&s) {
+        let _ = crate::pi::write_atomic(path, &t);
+    }
+    s
 }
 
 // ───────────────────────────── Motor ─────────────────────────────
@@ -437,13 +402,24 @@ pub struct Overview {
     pub running: bool,
 }
 
-pub struct LocalEngine {
+/// Lo que sale del registro cada vez que se lee (al abrir Pilas y al cambiarlo).
+struct Prepared {
     exe: Option<PathBuf>,
+    overview: Overview,
+    registry: Registry,
+    infos: BTreeMap<String, GgufInfo>,
+}
+
+pub struct LocalEngine {
+    agent_dir: PathBuf,
+    registry_dir: PathBuf,
+    engines: PathBuf,
     preset: PathBuf,
     log: PathBuf,
+    state_path: PathBuf,
     port: u16,
     key: String,
-    overview: Overview,
+    prepared: StdMutex<Prepared>,
     inner: StdMutex<Inner>,
     me: Weak<LocalEngine>,
 }
@@ -458,6 +434,7 @@ struct Inner {
 
 struct Running {
     generation: u64,
+    pid: u32,
     kill: Option<oneshot::Sender<()>>,
     #[cfg(windows)]
     _job: win32job::Job,
@@ -484,84 +461,43 @@ pub fn prepare(agent_dir: &Path) -> Arc<LocalEngine> {
 /// `registry_dir` tiene `modelos.json`; `engines` tiene los builds (`<ENGINE.dir>/llama-server.exe`).
 pub fn prepare_with(agent_dir: &Path, registry_dir: &Path, engines: &Path) -> Arc<LocalEngine> {
     let state_path = agent_dir.join("motor-local.json");
-    let preset = agent_dir.join("motor-local.ini");
-    let log = agent_dir.join("motor-local.log");
-    let mut state: InstanceState = std::fs::read_to_string(&state_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let mut skipped = vec![];
-    let registry = load_registry(registry_dir).unwrap_or_else(|e| {
-        skipped.push(("modelos.json".into(), e));
-        Registry::default()
+    let state = update_state(&state_path, |s| {
+        if !port_free(s.puerto) {
+            s.puerto = crate::embed::free_port().unwrap_or(0);
+        }
+        if s.llave.is_empty() {
+            s.llave = crate::embed::random_token();
+        }
     });
-    let mut ready = vec![];
-    for m in registry.modelos {
-        if !valid_id(&m.id) {
-            skipped.push((m.id.clone(), "nombre inválido (minúsculas, números, punto, guion)".into()));
-            continue;
-        }
-        let missing = [Some(&m.archivo), m.proyector.as_ref(), m.adaptador.as_ref(), m.borrador.as_ref()].into_iter().flatten().find(|p| !Path::new(p).is_file()).cloned();
-        if let Some(p) = missing {
-            skipped.push((m.id.clone(), format!("no encuentro {p}")));
-            continue;
-        }
-        let info = read_gguf(Path::new(&m.archivo));
-        let template = info.as_ref().ok().and_then(|i| i.chat_template.clone());
-        if let Err(e) = &info {
-            skipped.push((m.id.clone(), e.clone()));
-            continue;
-        }
-        let thinking = thinking_of(&m, template.as_deref());
-        ready.push(Ready { model: m, thinking });
-    }
-    let status = engine_status(engines);
-    let exe = match &status {
-        EngineStatus::Listo { exe } => Some(PathBuf::from(exe)),
-        _ => None,
-    };
-    if !port_free(state.puerto) {
-        state.puerto = crate::embed::free_port().unwrap_or(0);
-    }
-    if state.llave.is_empty() {
-        state.llave = crate::embed::random_token();
-    }
-    let provider = (!ready.is_empty() && state.puerto != 0).then(|| provider_json(&ready, state.puerto, &state.llave));
-    if let Err(e) = sync_models_json(agent_dir, provider) {
-        eprintln!("[motor local] {e}");
-    }
-    let _ = crate::pi::write_atomic(&preset, &preset_ini(&ready));
-    // Los recién dados de alta aparecen en los selectores (una vez).
-    let new: Vec<String> = ready.iter().map(|r| format!("local/{}", r.model.id)).filter(|id| !state.conocidos.contains(id)).collect();
-    if !new.is_empty() {
-        if let Err(e) = crate::pi::models_show(agent_dir, &new) {
-            eprintln!("[motor local] {e}");
-        }
-        state.conocidos.extend(new);
-    }
-    if let Ok(t) = serde_json::to_string_pretty(&state) {
-        let _ = crate::pi::write_atomic(&state_path, &t);
-    }
-    for (id, why) in &skipped {
-        eprintln!("[motor local] {id}: {why}");
-    }
-    let overview = Overview {
-        engine: ENGINE.name.into(),
-        engine_url: ENGINE.zip_url.into(),
-        engine_sha256: ENGINE.zip_sha256.into(),
-        status,
-        models: ready.iter().map(|r| r.model.id.clone()).collect(),
-        skipped,
-        port: state.puerto,
-        running: false,
-    };
-    Arc::new_cyclic(|me| LocalEngine {
-        exe,
-        preset,
-        log,
+    let engine = Arc::new_cyclic(|me| LocalEngine {
+        agent_dir: agent_dir.to_path_buf(),
+        registry_dir: registry_dir.to_path_buf(),
+        engines: engines.to_path_buf(),
+        preset: agent_dir.join("motor-local.ini"),
+        log: agent_dir.join("motor-local.log"),
+        state_path,
         port: state.puerto,
         key: state.llave,
-        overview,
+        prepared: StdMutex::new(Prepared {
+            exe: None,
+            overview: Overview {
+                engine: ENGINE.name.into(),
+                engine_url: ENGINE.zip_url.into(),
+                engine_sha256: ENGINE.zip_sha256.into(),
+                status: EngineStatus::Falta { carpeta: String::new() },
+                models: vec![],
+                skipped: vec![],
+                port: state.puerto,
+                running: false,
+            },
+            registry: Registry::default(),
+            infos: BTreeMap::new(),
+        }),
         inner: StdMutex::new(Inner::default()),
         me: me.clone(),
-    })
+    });
+    engine.refresh_files();
+    engine
 }
 
 impl LocalEngine {
@@ -569,8 +505,83 @@ impl LocalEngine {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    fn prepared(&self) -> MutexGuard<'_, Prepared> {
+        self.prepared.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Registro → modelos listos, presets del router y proveedor `local` de `models.json`.
+    fn refresh_files(&self) {
+        let mut skipped = vec![];
+        let registry = load_registry(&self.registry_dir).unwrap_or_else(|e| {
+            skipped.push(("modelos.json".into(), e));
+            Registry::default()
+        });
+        let mut ready = vec![];
+        let mut infos = BTreeMap::new();
+        for m in &registry.modelos {
+            if !valid_id(&m.id) {
+                skipped.push((m.id.clone(), "nombre inválido (minúsculas, números, punto, guion)".into()));
+                continue;
+            }
+            let missing = [Some(&m.archivo), m.proyector.as_ref(), m.adaptador.as_ref(), m.borrador.as_ref()].into_iter().flatten().find(|p| !Path::new(p).is_file()).cloned();
+            if let Some(p) = missing {
+                skipped.push((m.id.clone(), format!("no encuentro {p}")));
+                continue;
+            }
+            let info = match read_gguf(Path::new(&m.archivo)) {
+                Ok(i) => i,
+                Err(e) => {
+                    skipped.push((m.id.clone(), e));
+                    continue;
+                }
+            };
+            let thinking = thinking_of(m, info.chat_template.as_deref());
+            infos.insert(m.id.clone(), info);
+            ready.push(Ready { model: m.clone(), thinking });
+        }
+        let status = engine_status(&self.engines);
+        let exe = match &status {
+            EngineStatus::Listo { exe } => Some(PathBuf::from(exe)),
+            _ => None,
+        };
+        let provider = (!ready.is_empty() && self.port != 0).then(|| provider_json(&ready, self.port, &self.key));
+        if let Err(e) = sync_models_json(&self.agent_dir, provider) {
+            eprintln!("[motor local] {e}");
+        }
+        let _ = crate::pi::write_atomic(&self.preset, &preset_ini(&ready));
+        // Los recién dados de alta aparecen en los selectores (una vez).
+        let ids: Vec<String> = ready.iter().map(|r| format!("local/{}", r.model.id)).collect();
+        let known = read_state(&self.state_path).conocidos;
+        let new: Vec<String> = ids.iter().filter(|id| !known.contains(id)).cloned().collect();
+        if !new.is_empty() {
+            if let Err(e) = crate::pi::models_show(&self.agent_dir, &new) {
+                eprintln!("[motor local] {e}");
+            }
+            update_state(&self.state_path, |s| s.conocidos.extend(new));
+        }
+        for (id, why) in &skipped {
+            eprintln!("[motor local] {id}: {why}");
+        }
+        let mut p = self.prepared();
+        p.exe = exe;
+        p.overview.status = status;
+        p.overview.models = ready.iter().map(|r| r.model.id.clone()).collect();
+        p.overview.skipped = skipped;
+        p.registry = registry;
+        p.infos = infos;
+    }
+
+    /// Volver a leer el registro (se dio de alta o se quitó un modelo). Si el router corre, relee
+    /// sus presets: lo que se quitó y estaba cargado se descarga.
+    pub fn refresh(&self) {
+        self.refresh_files();
+        if self.running() {
+            let _ = http(self.port, &self.key, "GET", "/models?reload=1", None, Duration::from_secs(5));
+        }
+    }
+
     pub fn overview(&self) -> Overview {
-        let mut o = self.overview.clone();
+        let mut o = self.prepared().overview.clone();
         o.running = self.running();
         o
     }
@@ -581,7 +592,8 @@ impl LocalEngine {
     }
 
     fn usable(&self) -> bool {
-        self.exe.is_some() && self.port != 0 && !self.overview.models.is_empty()
+        let p = self.prepared();
+        p.exe.is_some() && self.port != 0 && !p.overview.models.is_empty()
     }
 
     /// Arranca el router si hay modelos y no corre (no espera a que escuche: el primer pedido de Pi
@@ -630,7 +642,6 @@ impl LocalEngine {
         }
     }
 
-
     pub fn stop(&self) {
         let kill = self.lock().running.as_mut().and_then(|r| r.kill.take());
         if let Some(tx) = kill {
@@ -638,11 +649,141 @@ impl LocalEngine {
         }
     }
 
+    /// Qué modelos tiene el router y en qué estado, y cuánta memoria de GPU usan (bloquea: HTTP
+    /// local y contadores de Windows, ~50 ms).
+    pub fn live(&self) -> Live {
+        let Some(pid) = self.lock().running.as_ref().map(|r| r.pid) else {
+            return Live { total_mb: gpu_total_mb(), ..Default::default() };
+        };
+        let models = match http(self.port, &self.key, "GET", "/models", None, Duration::from_secs(2)) {
+            Ok((200, body)) => parse_router_models(&body),
+            _ => vec![],
+        };
+        let mem = crate::gpumem::usage_mb(&crate::gpumem::children(pid));
+        let used = mem.map(|(d, s)| d + s);
+        // Lo que ocupa un modelo cargado se recuerda para mostrarlo cuando no lo está.
+        if let (Some(mb), [one]) = (used, &models.iter().filter(|m| m.status == "loaded").collect::<Vec<_>>()[..]) {
+            let seen = read_state(&self.state_path).memoria.get(&one.id).copied().unwrap_or(0);
+            if mb > seen + seen / 20 && mb > 256 {
+                let id = one.id.clone();
+                update_state(&self.state_path, |s| {
+                    s.memoria.insert(id, mb);
+                });
+            }
+        }
+        Live { running: true, models, used_mb: used, total_mb: gpu_total_mb(), ..Default::default() }
+    }
+
+    /// Descarga lo que esté cargado (el router sigue y lo vuelve a cargar al pedirlo).
+    pub fn unload_all(&self) -> Result<Vec<String>, String> {
+        if !self.running() {
+            return Ok(vec![]);
+        }
+        let (code, body) = http(self.port, &self.key, "GET", "/models", None, Duration::from_secs(3))?;
+        if code != 200 {
+            return Err(format!("el motor respondió {code}"));
+        }
+        let mut done = vec![];
+        for m in parse_router_models(&body).into_iter().filter(|m| matches!(m.status.as_str(), "loaded" | "loading" | "sleeping")) {
+            let body = json!({ "model": m.id }).to_string();
+            let (code, text) = http(self.port, &self.key, "POST", "/models/unload", Some(&body), Duration::from_secs(20))?;
+            if code != 200 {
+                return Err(format!("no se pudo descargar {}: {}", m.id, text.chars().take(200).collect::<String>()));
+            }
+            done.push(m.id);
+        }
+        Ok(done)
+    }
+
+    pub fn exe(&self) -> Option<PathBuf> {
+        self.prepared().exe.clone()
+    }
+
+    pub fn registry(&self) -> Registry {
+        self.prepared().registry.clone()
+    }
+
+    pub fn registry_dir(&self) -> &Path {
+        &self.registry_dir
+    }
+
+    /// Lo que la UI muestra de cada modelo del registro.
+    pub fn views(&self) -> Vec<ModelView> {
+        let p = self.prepared();
+        let memoria = read_state(&self.state_path).memoria;
+        p.registry
+            .modelos
+            .iter()
+            .map(|m| {
+                let problem = p.overview.skipped.iter().find(|(id, _)| id == &m.id).map(|(_, why)| why.clone());
+                model_view(m, p.infos.get(&m.id), problem, memoria.get(&m.id).copied())
+            })
+            .collect()
+    }
+
+    /// Quita un modelo del registro (sus archivos se quedan donde están). Devuelve lo quitado, para
+    /// «Deshacer».
+    pub fn remove(&self, id: &str) -> Result<LocalModel, String> {
+        let mut reg = load_registry(&self.registry_dir)?;
+        let pos = reg.modelos.iter().position(|m| m.id == id).ok_or_else(|| format!("{id} no está dado de alta"))?;
+        let removed = reg.modelos.remove(pos);
+        save_registry(&self.registry_dir, &reg)?;
+        self.refresh();
+        Ok(removed)
+    }
+
+    /// Da de alta (o reemplaza, con el mismo id) un modelo en el registro.
+    pub fn add(&self, model: LocalModel) -> Result<(), String> {
+        if !valid_id(&model.id) {
+            return Err(format!("nombre inválido: {}", model.id));
+        }
+        let mut reg = load_registry(&self.registry_dir)?;
+        match reg.modelos.iter_mut().find(|m| m.id == model.id) {
+            Some(m) => *m = model,
+            None => reg.modelos.push(model),
+        }
+        save_registry(&self.registry_dir, &reg)?;
+        self.refresh();
+        Ok(())
+    }
+
+    /// Si `path` es uno de los archivos de un modelo dado de alta (lo único que la UI puede abrir).
+    pub fn owns_file(&self, path: &Path) -> bool {
+        let p = self.prepared();
+        p.registry.modelos.iter().any(|m| {
+            let mut files = crate::gguf::shards(Path::new(&m.archivo));
+            files.extend([&m.proyector, &m.adaptador, &m.borrador].into_iter().flatten().map(PathBuf::from));
+            files.iter().any(|f| f == path)
+        })
+    }
+
+    /// Lo que `models.json` tiene de LM Studio y son los mismos modelos que ya corren aquí.
+    pub fn lmstudio_duplicates(&self) -> Vec<String> {
+        let dirs: Vec<String> = self
+            .prepared()
+            .registry
+            .modelos
+            .iter()
+            .filter_map(|m| Path::new(&m.archivo).parent()?.file_name()?.to_str().map(|d| d.to_lowercase()))
+            .collect();
+        let Ok(text) = std::fs::read_to_string(self.agent_dir.join("models.json")) else { return vec![] };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { return vec![] };
+        let list = v.pointer("/providers/lmstudio/models").and_then(Value::as_array).cloned().unwrap_or_default();
+        list.iter()
+            .filter_map(|m| m.get("id").and_then(Value::as_str))
+            .filter(|id| {
+                let name = id.rsplit('/').next().unwrap_or(id).to_lowercase();
+                dirs.iter().any(|d| d.contains(&name))
+            })
+            .map(|id| format!("lmstudio/{id}"))
+            .collect()
+    }
+
     fn spawn(&self, i: &mut Inner) -> Result<(), String> {
-        let exe = self.exe.as_ref().ok_or("falta el motor")?;
+        let exe = self.prepared().exe.clone().ok_or("falta el motor")?;
         let log = File::create(&self.log).map_err(|e| format!("no pude crear {}: {e}", self.log.display()))?;
         let log2 = log.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(exe);
+        let mut cmd = Command::new(&exe);
         cmd.arg("--models-preset")
             .arg(&self.preset)
             .args(["--models-max", "1", "--host", "127.0.0.1", "--port", &self.port.to_string(), "--api-key", &self.key, "--no-webui"])
@@ -686,6 +827,7 @@ impl LocalEngine {
         eprintln!("[motor local] router de llama.cpp en el puerto {} (pid {pid})", self.port);
         i.running = Some(Running {
             generation,
+            pid,
             kill: Some(kill_tx),
             #[cfg(windows)]
             _job: job,
@@ -727,66 +869,487 @@ impl Drop for LocalEngine {
     }
 }
 
+pub fn save_registry(dir: &Path, reg: &Registry) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(reg).map_err(|e| e.to_string())?;
+    crate::pi::write_atomic(&dir.join("modelos.json"), &(text + "\n"))
+}
+
+fn gpu_total_mb() -> Option<u64> {
+    static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
+    *TOTAL.get_or_init(crate::gpumem::dedicated_total_mb)
+}
+
+// ───────────────────────────── HTTP con el router ─────────────────────────────
+
+/// Un pedido HTTP/1.1 al router en 127.0.0.1 (sin dependencias: es local y corto).
+pub(crate) fn http(port: u16, key: &str, method: &str, path: &str, body: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
+    use std::io::Write;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|e| format!("el motor no responde: {e}"))?;
+    let _ = s.set_read_timeout(Some(timeout));
+    let _ = s.set_write_timeout(Some(timeout));
+    let body = body.unwrap_or("");
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = vec![];
+    s.read_to_end(&mut buf).map_err(|e| format!("el motor no terminó de responder: {e}"))?;
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("respuesta incompleta del motor")?;
+    let head = String::from_utf8_lossy(&buf[..split]).to_string();
+    let rest = &buf[split + 4..];
+    let code = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("respuesta sin código")?;
+    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") { dechunk(rest) } else { rest.to_vec() };
+    Ok((code, String::from_utf8_lossy(&body).into_owned()))
+}
+
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    while let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size = String::from_utf8_lossy(&rest[..eol]);
+        let n = usize::from_str_radix(size.split(';').next().unwrap_or("0").trim(), 16).unwrap_or(0);
+        rest = &rest[eol + 2..];
+        if n == 0 || rest.len() < n {
+            out.extend_from_slice(&rest[..n.min(rest.len())]);
+            break;
+        }
+        out.extend_from_slice(&rest[..n]);
+        rest = rest.get(n + 2..).unwrap_or(&[]);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RouterModel {
+    pub id: String,
+    /// `unloaded`, `loading`, `loaded` o `sleeping`.
+    pub status: String,
+    /// La última carga falló (el router lo marca con `failed`).
+    pub failed: bool,
+}
+
+fn parse_router_models(body: &str) -> Vec<RouterModel> {
+    let Ok(v) = serde_json::from_str::<Value>(body) else { return vec![] };
+    v.get("data")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| {
+                    Some(RouterModel {
+                        id: m.get("id")?.as_str()?.to_string(),
+                        status: m.pointer("/status/value").and_then(Value::as_str).unwrap_or("unloaded").to_string(),
+                        failed: m.pointer("/status/failed").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Lo que pasa ahora en el motor: «Ahora» en Equipo › Modelos.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub running: bool,
+    pub models: Vec<RouterModel>,
+    /// Memoria de GPU (dedicada + compartida) de los modelos cargados, en MB.
+    pub used_mb: Option<u64>,
+    /// Memoria dedicada de la GPU, en MB.
+    pub total_mb: Option<u64>,
+    /// Tareas que usan un modelo local ahora.
+    pub users: Vec<crate::pool::LocalUser>,
+    /// Una prueba de agente con modelo local está corriendo.
+    pub agent_test: bool,
+    /// Se está midiendo un modelo para darlo de alta (nombre).
+    pub measuring: Option<String>,
+}
+
+// ───────────────────────────── Lo que ve la UI ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileView {
+    /// `modelo`, `parte`, `imagenes`, `adaptador`, `borrador`.
+    pub rol: String,
+    pub ruta: String,
+    pub bytes: u64,
+    pub publicador: Option<String>,
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelView {
+    pub id: String,
+    pub nombre: String,
+    /// Por qué no se puede usar (falta un archivo, cabecera ilegible…).
+    pub problema: Option<String>,
+    pub archivos: Vec<FileView>,
+    pub publicador: Option<String>,
+    pub repo: Option<String>,
+    pub cuantizacion: Option<String>,
+    pub bytes: u64,
+    pub contexto: u32,
+    pub imagenes: bool,
+    /// `MTP`, `DFlash2`, `borrador`, `n-gramas`.
+    pub aceleracion: Option<String>,
+    pub adaptador: bool,
+    pub razona: bool,
+    /// Ajustes de muestreo para mostrar (temperatura, top-p…).
+    pub muestreo: Vec<(String, String)>,
+    pub medido: Option<String>,
+    pub medicion: Option<Medicion>,
+    /// Memoria de GPU medida (al darlo de alta o la más alta que se le vio cargado).
+    pub memoria_mb: Option<u64>,
+    pub alta: Option<String>,
+}
+
+/// `…/.lmstudio/models/<org>/<repo>/…` o la caché de Hugging Face (`models--org--repo`).
+pub fn origin_of(path: &Path) -> Option<(String, String)> {
+    let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    if let Some(i) = parts.iter().position(|p| p.eq_ignore_ascii_case(".lmstudio")) {
+        if parts.get(i + 1).is_some_and(|p| p.eq_ignore_ascii_case("models")) && parts.len() > i + 4 {
+            return Some((parts[i + 2].clone(), parts[i + 3].clone()));
+        }
+    }
+    parts.iter().find_map(|p| {
+        let rest = p.strip_prefix("models--")?;
+        let (org, repo) = rest.split_once("--")?;
+        Some((org.to_string(), repo.to_string()))
+    })
+}
+
+fn file_view(rol: &str, path: &Path) -> FileView {
+    let origin = origin_of(path);
+    FileView {
+        rol: rol.into(),
+        ruta: path.to_string_lossy().into_owned(),
+        bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        publicador: origin.as_ref().map(|o| o.0.clone()),
+        repo: origin.map(|o| o.1),
+    }
+}
+
+fn acceleration_of(m: &LocalModel) -> Option<String> {
+    let spec = m.ajustes.get("spec-type").and_then(Value::as_str).unwrap_or("");
+    Some(
+        match spec {
+            s if s.contains("mtp") => "MTP",
+            s if s.contains("dflash") => "DFlash2",
+            s if s.contains("ngram") => "n-gramas",
+            _ if m.borrador.is_some() => "borrador",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<String>, seen_mb: Option<u64>) -> ModelView {
+    let main = Path::new(&m.archivo);
+    let mut archivos: Vec<FileView> = crate::gguf::shards(main).iter().enumerate().map(|(i, p)| file_view(if i == 0 { "modelo" } else { "parte" }, p)).collect();
+    for (rol, p) in [("imagenes", &m.proyector), ("adaptador", &m.adaptador), ("borrador", &m.borrador)] {
+        if let Some(p) = p {
+            archivos.push(file_view(rol, Path::new(p)));
+        }
+    }
+    let origin = origin_of(main);
+    let file_name = main.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let labels = [("temp", "Temperatura"), ("top-p", "Top-p"), ("top-k", "Top-k"), ("min-p", "Min-p"), ("repeat-penalty", "Penalización por repetir")];
+    let muestreo = labels.iter().filter_map(|(k, label)| m.ajustes.get(*k).map(|v| (label.to_string(), ini_value(v)))).collect();
+    ModelView {
+        id: m.id.clone(),
+        nombre: m.nombre.clone(),
+        problema,
+        bytes: archivos.iter().filter(|f| f.rol == "modelo" || f.rol == "parte").map(|f| f.bytes).sum(),
+        archivos,
+        publicador: origin.as_ref().map(|o| o.0.clone()),
+        repo: origin.map(|o| o.1),
+        cuantizacion: crate::gguf::quant_label(file_name, info),
+        contexto: m.contexto,
+        imagenes: m.proyector.is_some(),
+        aceleracion: acceleration_of(m),
+        adaptador: m.adaptador.is_some(),
+        razona: thinking_of(m, info.and_then(|i| i.chat_template.as_deref())) != Thinking::None,
+        muestreo,
+        medido: m.medido.clone(),
+        memoria_mb: m.medicion.as_ref().and_then(|x| x.memoria_mb).or(seen_mb),
+        medicion: m.medicion.clone(),
+        alta: m.alta.clone(),
+    }
+}
+
+// ───────────────────────────── Comandos ─────────────────────────────
+
 #[tauri::command]
 pub fn local_overview() -> Option<Overview> {
     global().map(|e| e.overview())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalModels {
+    pub overview: Overview,
+    pub models: Vec<ModelView>,
+    /// `lmstudio/<id>` que son los mismos archivos que ya corren en Pilas.
+    pub lmstudio_duplicates: Vec<String>,
+    /// Quién publica cada archivo (organización o cuenta personal), lo que ya se sabe.
+    pub publishers: BTreeMap<String, crate::local_found::Publisher>,
+}
+
+#[tauri::command]
+pub async fn local_models() -> Result<LocalModels, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let models = e.views();
+        let names = models.iter().flat_map(|m| m.archivos.iter().filter_map(|f| f.publicador.clone())).collect();
+        crate::local_found::learn_publishers(e.registry_dir().to_path_buf(), names);
+        LocalModels { overview: e.overview(), models, lmstudio_duplicates: e.lmstudio_duplicates(), publishers: crate::local_found::publishers(e.registry_dir()) }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundModels {
+    pub folders: Vec<crate::local_found::Folder>,
+    pub models: Vec<crate::local_found::Found>,
+    pub publishers: BTreeMap<String, crate::local_found::Publisher>,
+}
+
+/// «En tu disco, sin dar de alta».
+#[tauri::command]
+pub async fn local_found() -> Result<FoundModels, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dirs = crate::local_found::folders();
+        let models = crate::local_found::scan(&dirs, &e.registry());
+        crate::local_found::learn_publishers(e.registry_dir().to_path_buf(), models.iter().filter_map(|m| m.publicador.clone()).collect());
+        FoundModels {
+            folders: dirs.iter().map(|d| crate::local_found::Folder { ruta: d.to_string_lossy().into_owned(), existe: d.is_dir() }).collect(),
+            models,
+            publishers: crate::local_found::publishers(e.registry_dir()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_live(pool: tauri::State<'_, Arc<crate::pool::Pool>>) -> Result<Live, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let users = pool.local_users();
+    let mut live = tauri::async_runtime::spawn_blocking(move || e.live()).await.map_err(|e| e.to_string())?;
+    live.users = users;
+    live.measuring = crate::local_bench::measuring();
+    live.agent_test = crate::agents::local_test_running() && live.measuring.is_none();
+    Ok(live)
+}
+
+/// «Descargar ahora». Si una tarea lo usa, solo con `stop_runs` (las detiene primero: quedan para
+/// continuar después).
+#[tauri::command]
+pub async fn local_unload(pool: tauri::State<'_, Arc<crate::pool::Pool>>, stop_runs: bool) -> Result<Vec<String>, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let users = pool.local_users();
+    if !users.is_empty() {
+        if !stop_runs {
+            return Err(format!("«{}» lo está usando", users[0].title));
+        }
+        for u in &users {
+            pool.stop(&u.run_id).await?;
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || e.unload_all()).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn local_add(model: LocalModel) -> Result<(), String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    tauri::async_runtime::spawn_blocking(move || e.add(model)).await.map_err(|e| e.to_string())?
+}
+
+/// Muestra el archivo en el Explorador (solo archivos de modelos dados de alta).
+#[tauri::command]
+pub fn local_reveal(path: String) -> Result<(), String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let p = PathBuf::from(&path);
+    if !e.owns_file(&p) {
+        return Err("ese archivo no es de un modelo dado de alta".into());
+    }
+    std::process::Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_remove(pool: tauri::State<'_, Arc<crate::pool::Pool>>, id: String) -> Result<LocalModel, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let model = format!("local/{id}");
+    if pool.local_users().iter().any(|u| u.model == model) {
+        return Err("una tarea lo está usando: espera a que termine o detenla".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || e.remove(&id)).await.map_err(|e| e.to_string())?
+}
+
+// ───────────────────────────── Descargar el motor (con el clic del usuario) ─────────────────────────────
+
+/// Cómo va la descarga del motor: `bajando`, `verificando`, `listo`, `error`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineDownload {
+    pub estado: String,
+    pub detalle: String,
+    pub hecho_mb: u64,
+    pub total_mb: Option<u64>,
+}
+
+static DOWNLOAD: StdMutex<Option<EngineDownload>> = StdMutex::new(None);
+
+fn set_download(estado: &str, detalle: String, hecho_mb: u64, total_mb: Option<u64>) {
+    *DOWNLOAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(EngineDownload { estado: estado.into(), detalle, hecho_mb, total_mb });
+}
+
+fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// Baja el zip fijo de `ENGINE` (GitHub de lemonade-sdk), comprueba su SHA-256, lo revisa con
+/// Defender, lo descomprime y comprueba el del ejecutable. Nada se instala en Windows.
+fn download_engine(e: &LocalEngine) -> Result<(), String> {
+    let dl = e.engines.join("_descargas");
+    std::fs::create_dir_all(&dl).map_err(|e| e.to_string())?;
+    let zip = dl.join(ENGINE.zip_url.rsplit('/').next().unwrap_or("motor.zip"));
+    let sha_of = |p: &Path| -> Result<String, String> {
+        let mut f = File::open(p).map_err(|e| e.to_string())?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 4 << 20];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    };
+    if !zip.is_file() || sha_of(&zip)? != ENGINE.zip_sha256 {
+        let _ = std::fs::remove_file(&zip);
+        // Tamaño para mostrar el avance (sigue las redirecciones de GitHub).
+        let head = hidden(std::process::Command::new("curl.exe").args(["-sIL", "--max-time", "20", ENGINE.zip_url])).output().map_err(|e| e.to_string())?;
+        let total = String::from_utf8_lossy(&head.stdout).lines().filter_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<u64>().unwrap_or(0))).filter(|n| *n > 0).last();
+        let mut cmd = std::process::Command::new("curl.exe");
+        hidden(cmd.args(["-sL", "--fail", "--max-time", "1800", "-o"]).arg(&zip).arg(ENGINE.zip_url)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar curl: {e}"))?;
+        crate::jobs::tie_std(&child);
+        loop {
+            let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+            set_download("bajando", "Descargando de GitHub (lemonade-sdk)…".into(), got >> 20, total.map(|t| t >> 20));
+            if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+                if !st.success() {
+                    let mut err = String::new();
+                    if let Some(mut s) = child.stderr.take() {
+                        let _ = s.read_to_string(&mut err);
+                    }
+                    return Err(format!("la descarga falló{}", if err.trim().is_empty() { String::new() } else { format!(": {}", err.trim()) }));
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        set_download("verificando", "Comprobando la huella SHA-256…".into(), 0, None);
+        let got = sha_of(&zip)?;
+        if got != ENGINE.zip_sha256 {
+            let _ = std::fs::remove_file(&zip);
+            return Err("lo descargado no es el archivo esperado (la huella SHA-256 no coincide): se borró".into());
+        }
+    }
+    set_download("verificando", "Revisándolo con Microsoft Defender…".into(), 0, None);
+    let mp = std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("Windows Defender").join("MpCmdRun.exe");
+    if mp.is_file() {
+        let st = hidden(std::process::Command::new(&mp).args(["-Scan", "-ScanType", "3", "-File"]).arg(&zip)).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?;
+        if st.code() == Some(2) {
+            return Err("Defender encontró una amenaza en lo descargado: no se usa".into());
+        }
+    }
+    set_download("verificando", "Descomprimiendo…".into(), 0, None);
+    let target = e.engines.join(ENGINE.dir);
+    let tmp = e.engines.join("_descargas").join("extraer");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let st = hidden(std::process::Command::new(r"C:\Windows\System32\tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&tmp)).status().map_err(|e| format!("no pude descomprimir: {e}"))?;
+    if !st.success() {
+        return Err("no pude descomprimir el motor".into());
+    }
+    // El ejecutable puede venir en una subcarpeta del zip.
+    let mut stack = vec![tmp.clone()];
+    let mut root = None;
+    while let Some(d) = stack.pop() {
+        if d.join("llama-server.exe").is_file() {
+            root = Some(d);
+            break;
+        }
+        for x in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            if x.path().is_dir() {
+                stack.push(x.path());
+            }
+        }
+    }
+    let root = root.ok_or("el zip no trae llama-server.exe")?;
+    if sha_of(&root.join("llama-server.exe"))? != ENGINE.exe_sha256 {
+        return Err("el llama-server.exe del zip no es el esperado".into());
+    }
+    let _ = std::fs::remove_dir_all(&target);
+    std::fs::create_dir_all(target.parent().unwrap_or(&e.engines)).map_err(|e| e.to_string())?;
+    std::fs::rename(&root, &target).map_err(|e| format!("no pude mover el motor a {}: {e}", target.display()))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    e.refresh();
+    Ok(())
+}
+
+/// «Descargar» en «Falta el motor»: el clic del usuario es el permiso.
+#[tauri::command]
+pub fn local_engine_download() -> Result<(), String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    if matches!(e.overview().status, EngineStatus::Listo { .. }) {
+        return Ok(());
+    }
+    if DOWNLOAD.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|d| matches!(d.estado.as_str(), "bajando" | "verificando")) {
+        return Ok(());
+    }
+    set_download("bajando", "Empezando…".into(), 0, None);
+    std::thread::spawn(move || match download_engine(&e) {
+        Ok(()) => set_download("listo", "Motor listo: huella correcta y Defender sin amenazas.".into(), 0, None),
+        Err(err) => set_download("error", err, 0, None),
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn local_engine_status() -> Option<EngineDownload> {
+    DOWNLOAD.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+#[tauri::command]
+pub async fn local_reload() -> Result<Overview, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        e.refresh();
+        e.overview()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
-
-    fn kv_str(out: &mut Vec<u8>, k: &str, v: &str) {
-        out.extend((k.len() as u64).to_le_bytes());
-        out.extend(k.as_bytes());
-        out.extend(8u32.to_le_bytes());
-        out.extend((v.len() as u64).to_le_bytes());
-        out.extend(v.as_bytes());
-    }
-
-    /// Una cabecera como la de llama.cpp: arquitectura, un arreglo de cadenas (el vocabulario),
-    /// un arreglo de números, el contexto y la plantilla al final.
-    fn fake_gguf(template: &str) -> Vec<u8> {
-        let mut b = b"GGUF".to_vec();
-        b.extend(3u32.to_le_bytes());
-        b.extend(0u64.to_le_bytes());
-        b.extend(5u64.to_le_bytes());
-        kv_str(&mut b, "general.architecture", "qwen4exp");
-        let k = "tokenizer.ggml.tokens";
-        b.extend((k.len() as u64).to_le_bytes());
-        b.extend(k.as_bytes());
-        b.extend(9u32.to_le_bytes());
-        b.extend(8u32.to_le_bytes());
-        b.extend(3u64.to_le_bytes());
-        for t in ["a", "bb", "<think>"] {
-            b.extend((t.len() as u64).to_le_bytes());
-            b.extend(t.as_bytes());
-        }
-        let k = "tokenizer.ggml.scores";
-        b.extend((k.len() as u64).to_le_bytes());
-        b.extend(k.as_bytes());
-        b.extend(9u32.to_le_bytes());
-        b.extend(6u32.to_le_bytes());
-        b.extend(2u64.to_le_bytes());
-        b.extend([0u8; 8]);
-        let k = "qwen4exp.context_length";
-        b.extend((k.len() as u64).to_le_bytes());
-        b.extend(k.as_bytes());
-        b.extend(4u32.to_le_bytes());
-        b.extend(262_144u32.to_le_bytes());
-        kv_str(&mut b, "tokenizer.chat_template", template);
-        b
-    }
-
-    #[test]
-    fn cabecera_gguf() {
-        let info = gguf_header(&mut Cursor::new(fake_gguf("{{ enable_thinking }}{{ preserve_thinking }}"))).unwrap();
-        assert_eq!(info.architecture.as_deref(), Some("qwen4exp"));
-        assert_eq!(info.context_length, Some(262_144));
-        assert_eq!(thinking_from_template(info.chat_template.as_deref().unwrap()), Thinking::Qwen);
-        assert!(gguf_header(&mut Cursor::new(b"NOPE....".to_vec())).is_err());
-    }
 
     #[test]
     fn pensamiento_por_plantilla() {
@@ -949,6 +1512,25 @@ mod tests {
             let reply = curl(&["-H", &key, "-H", "Content-Type: application/json", "-d", body, &format!("{url}/v1/chat/completions")]);
             assert!(reply.contains("\"choices\""), "{reply}");
             assert_eq!(llama_servers(), 2, "router + el proceso del modelo");
+
+            // «Ahora»: el modelo cargado y su memoria de GPU; luego «Descargar ahora».
+            let live = eng.live();
+            assert!(live.models.iter().any(|m| m.id == "lfm3-1.7b" && m.status == "loaded"), "{live:?}");
+            assert!(live.used_mb.is_some_and(|mb| mb > 500), "{live:?}");
+            assert!(live.total_mb.is_some_and(|mb| mb > 1024), "{live:?}");
+            let views = eng.views();
+            assert_eq!(views.len(), 2);
+            assert!(views[1].problema.as_deref().is_some_and(|p| p.contains("no encuentro")), "{:?}", views[1].problema);
+            assert_eq!(views[0].cuantizacion.as_deref(), Some("Q4_K_M"));
+            assert_eq!(views[0].publicador.as_deref(), Some("Mungert"));
+            assert!(views[0].memoria_mb.is_some(), "aprendió cuánto ocupa cargado");
+            assert_eq!(eng.unload_all().unwrap(), ["lfm3-1.7b"]);
+            let t0 = Instant::now();
+            while llama_servers() > 1 {
+                assert!(t0.elapsed() < Duration::from_secs(20), "el modelo no se descargó");
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            assert!(eng.running(), "el router sigue");
 
             eng.stop();
             let t0 = Instant::now();

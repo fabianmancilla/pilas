@@ -39,6 +39,11 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 
 
+# Pilas de todos los días es un build de desarrollo: la huella SHA-256 de un modelo de 20 GB (dar de
+# alta, local_bench.rs) tardaría minutos sin optimizar solo este paquete.
+[profile.dev.package.sha2]
+opt-level = 3
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
@@ -51,7 +56,7 @@ strip = true
 win32job = "2.1.0"
 # F2.5: avisos de Windows nativos (WinRT) con nombre «Pilas» y clic → Inicio. Las mismas versiones que
 # ya trae Tauri (Cargo.lock): no se descarga nada nuevo.
-windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
+windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_System_Performance", "Win32_System_Diagnostics_ToolHelp"] }
 # F5: rutas de las carpetas que sueltas sobre la ventana (folders.rs). La misma versión que ya usa Tauri
 # para su WebView2 (Cargo.lock): no se descarga nada nuevo.
 webview2-com = "0.39"

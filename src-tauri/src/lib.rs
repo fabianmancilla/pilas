@@ -8,12 +8,16 @@ mod db;
 mod devserver;
 mod embed;
 mod folders;
+mod gguf;
+mod gpumem;
 mod helpers;
 mod ids;
 mod inbox;
 mod jobs;
 mod knowledge;
 mod local;
+mod local_bench;
+mod local_found;
 mod model;
 mod pi;
 mod pi_update;
@@ -197,6 +201,21 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pi::models_list,
             local::local_overview,
+            local::local_models,
+            local::local_live,
+            local::local_unload,
+            local::local_remove,
+            local::local_add,
+            local::local_reveal,
+            local::local_found,
+            local::local_engine_download,
+            local::local_engine_status,
+            local_bench::local_enroll,
+            local_bench::local_enroll_status,
+            local_bench::local_enroll_answer,
+            local_bench::local_enroll_stop,
+            local_bench::local_enroll_accept,
+            local::local_reload,
             work::projects_list,
             work::project_create,
             work::project_folder_for,
