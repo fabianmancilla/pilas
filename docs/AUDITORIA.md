@@ -2,6 +2,14 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Corregido en la conversación v2 (11 dic)
+
+- «Corregir» un subagente usaba `window.prompt` (modal del sistema, bloquea la ventana): ahora es un campo dentro de su tarjeta (`ui/work/Agents.tsx`).
+- «En paralelo» en Contexto se veía cortado, con barra horizontal y el contador en 0 aunque hubiera subagentes: pasa a «Agentes», una fila por subagente (`agentInfos`, la misma fuente que la conversación).
+- La línea de estado contaba el turno desde la primera herramienta, no desde tu mensaje, y no se reiniciaba si escribías otro mensaje en el mismo intento: ahora cuenta desde tu último mensaje (`Item.at`).
+- Un subagente que detuviste se veía como «Falló»: ahora es «Detenido» (gris), distinto de un error real.
+- Al volver a una tarea, React en desarrollo monta la vista dos veces y el guardado de «la viste a las …» borraba la hora que el segundo montaje leía; se guarda un instante después. Al abrir en «Desde que te fuiste», el seguimiento del final volvía a bajar la conversación: tras un salto de Pilas no se sigue el final hasta que tú la muevas.
+
 ## Corregido en la revisión de Equipo (11 dic)
 
 Dos revisores de solo lectura (engine; Rust + React) sobre `8ceeb20..f84501c`. Lo de prioridad alta y media quedó así:
