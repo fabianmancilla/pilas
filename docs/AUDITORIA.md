@@ -158,6 +158,13 @@ Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un 
 - «Contexto» usa el mismo lugar y la misma memoria que «Ahora» (si guardas uno, el otro también sale guardado). Los permisos pedidos antes de abrir la tarea se leen del aviso de Inicio: la herramienta que los pidió no se ve «esperando» hasta que llega su siguiente evento.
 - Las duraciones de los pasos de una conversación leída del archivo (no en vivo) se aproximan con la hora del resultado menos la del mensaje que la pidió.
 
+### Modelos locales (11 dic, `local.rs`)
+- Una instancia de prueba (`lanzar-prueba.mjs`) corre su propio router: con la Pilas real abierta, las dos podrían tener un modelo pesado cargado a la vez. «Uno a la vez» vale dentro de cada instancia.
+- El registro se edita a mano hasta que exista «Dar de alta» en Equipo; un error de formato deja sin modelos locales (se dice en el log y en `local_overview`).
+- El motor no se descarga solo: si falta, los modelos locales no arrancan (el plan es descargarlo con permiso desde Equipo, con URL y SHA-256 fijos).
+- `motor-local.log` se vacía cada vez que arranca el router; en una sesión larga crece con cada pedido.
+- LM Studio sigue instalado y sus modelos siguen en `models.json` (proveedor `lmstudio`): se ocultan desde Equipo › Modelos.
+
 ### Empaquetado
 9. `engine_dir()` usa la ruta del código fuente; `node` y Git Bash se toman del sistema; `node_modules` pesa 623 MB (onnxruntime-node 288 MB con binarios de otras plataformas); el modelo de embeddings no se descarga solo en el primer arranque.
 10. (F1 D) La Pilas de uso diario es el build de desarrollo: carga la interfaz de Vite (:1420) y recibe en caliente cada cambio de React, aunque su Rust sea de antes. Si se agregan o cambian comandos de Tauri, falla hasta reiniciarla (Salir y volver a abrir). Empaquetar (punto 9) lo elimina. Desde el 9 dic, si Vite no corre (p. ej. tras reiniciar la PC: la ventana se quedaba en «localhost rechazó la conexión»), Pilas lo arranca oculto antes de mostrar la ventana y lo cierra al salir (Job Object, `devserver.rs`); si ya corría, lo usa sin tocarlo. Si la Pilas que lo arrancó sale mientras otra lo usa, esa otra se queda sin recarga en vivo hasta reabrirla: por eso `lanzar-prueba.mjs` arranca Vite aparte (salvo con `--sin-vite`) y la instancia de prueba nunca es su dueña.
