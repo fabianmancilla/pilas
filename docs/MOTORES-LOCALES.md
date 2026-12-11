@@ -214,3 +214,22 @@ Al escribir, la velocidad depende de los bytes leídos por token. Una versión m
 - **Registro** `~/.pilas/motores/modelos.json` (única fuente; por ahora a mano, después desde Equipo): archivo, proyector, adaptador, borrador, contexto y ajustes. De ahí salen `motor-local.ini` (presets) y el proveedor `local` de `models.json` (`local/<id>`), al abrir Pilas. El formato de pensamiento sale de la plantilla de chat del GGUF (`preserve_thinking` → `qwen-chat-template`; `enable_thinking` → `chat-template` con `{"$var":"thinking.enabled"}`; `reasoning_effort` → `{"$var":"thinking.effort"}` con `off → none`). Un modelo con un archivo faltante se salta y se dice por qué.
 - **Vida:** lo arranca el primer proceso de Pi (y las pruebas de agentes y los ayudantes), se apaga con el pool vacío, se relanza si se cae (3 en 2 min = se rinde) y muere con Pilas (Job Object; los procesos de modelo son hijos del router y heredan el Job). Puerto y llave por instancia en `<agente>/motor-local.json`; registro en `<agente>/motor-local.log`.
 - **Probado:** `cargo test --lib -- --ignored motor_local_real` (LFM3: carga, llave obligatoria, 2 procesos, 0 al parar) y en la instancia de prueba una tarea con `local/qwen4-35b-a3b`: 46 s con la carga, usó bash, MTP activo, sin ventanas de consola; `taskkill /F` a Pilas dejó 0 llama-server.
+
+### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
+
+Lo que antes hacía a mano en §5–§8, ahora en Equipo › Modelos › «Dar de alta» (y «Medir otra vez»):
+
+1. **De dónde viene**: organización o cuenta personal en Hugging Face (cuenta personal = pregunta) y SHA-256 de cada parte contra el `lfs.oid` publicado (`sha2` optimizado también en el build de desarrollo: 5 GB en ~5 s).
+2. **Leer el archivo**: arquitectura, contexto de entrenamiento, plantilla (herramientas, razonamiento), lector de imágenes al lado, capas MTP (`<arq>.nextn_predict_layers`).
+3. **Ajustes recomendados**: `general.sampling.*` del GGUF o `generation_config.json` del modelo base.
+4. **Medir**: memoria real (contadores de GPU por proceso) a 8K y 32K → contexto más grande que cabe en 3/4 de la GPU; referencia sin acelerar con probabilidades; n-gramas, MTP 1–3 (si trae capas) y el borrador que ya tenga; se elige la más rápida que escribe lo mismo (o difiere solo en casi empates) y gana ≥5 %.
+5. **Una tarea corta**: llamada a una herramienta y respuesta con lo que devolvió.
+
+Primeras mediciones con el flujo (ROCm b1404):
+
+| Modelo | Contexto elegido | Sin acelerar | Elegida | Memoria |
+|---|---|---|---|---|
+| TwIL 8B ARA (mradermacher, i1-Q4_K_M) | 64K (128K pedía 25.8 GB) | 37 t/s | sin acelerar (n-gramas 36.2, idéntico) | 16 GB |
+| Ternary Bonsai 2.5 27B (Kujira, Q2_0 + MTP) | 128K | 22.4 t/s | MTP 2 por paso: 38.3 t/s (+71 %, casi empates) | 17.7 GB |
+
+Bonsai no se dio de alta (solo prueba del flujo); TwIL se dio de alta en la instancia de prueba, no en la real.
