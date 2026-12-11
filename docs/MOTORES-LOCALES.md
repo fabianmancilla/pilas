@@ -147,6 +147,27 @@ Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado co
 - **No recomendadas:** `AtomicChat/*` (descargas incongruentes), `wolfiesch/*`, `dymoo/*`, `autotrust/*`, `ponzles/*`, las re-cuantizaciones de comunidad y `gufo-org/*`.
 - **Cómo medirlo:** un set de 20–30 tareas en repos de prueba con tests ocultos, corridas con Pilas/Pi, 3 semillas y en pares base contra adaptador. Se mide si resolvió la tarea, las llamadas totales e inválidas, los tokens de salida y de prompt, el tiempo real y la aceptación de la especulación. Se adopta solo si resuelve al menos lo mismo que la base y tarda menos.
 
+### 7.1 Resultado con Qwen3.8-27B (10 dic, `bench/agente/`)
+
+12 tareas con tests ocultos, 2 semillas cada una, Pi con las extensiones de Pilas, ROCm + DFlash2 n=7, `-c 65536`.
+
+| Configuración | Resueltas | Tiempo total | Mediana por tarea | Tokens de salida | Escritura | Herramientas (con error) |
+|---|---|---|---|---|---|---|
+| Actual (super-adapter fusionado, Q4_K_M de netprojects) | 24/24 | 1753 s | 43 s | 50.6 K | 32.3 tok/s | 139 (5) |
+| **Base unsloth UD-Q4_K_XL + LoRA think-pi** | 24/24 | **1597 s** | 51 s | **42.5 K** | 30.5 tok/s | 150 (6) |
+| Base + LoRA pi sin razonar | 24/24 | 2844 s | 71 s | 70.0 K | 27.6 tok/s | 150 (12), 1 tarea llegó al límite de 15 min |
+| Base sola (control) | 24/24 | 2562 s | 64 s | 72.9 K | 31.4 tok/s | 169 (6) |
+
+- **El banco quedó saturado: 96 de 96 resueltas.** No separa la calidad; sí separa la eficiencia. Para medir la calidad hacen falta tareas más difíciles (varios archivos, contexto largo, especificaciones ambiguas).
+- **El adaptador sí acelera el trabajo del agente:** think-pi frente a la base sola da −38 % de tiempo y −42 % de tokens. El modelo escribe y verifica menos de más.
+- **Sin razonamiento no conviene:** escribe más (scripts de prueba largos), falla más herramientas y es el más lento.
+- **Actual frente a base + think-pi: empate técnico.** −9 % de tiempo total y −16 % de tokens a favor de think-pi, pero la mediana favorece a la actual y con 2 semillas la varianza (colas de 200+ s en ambas) es mayor que la diferencia. Por token, el LoRA y la cuantización más grande cuestan un 6 %.
+- **Decisión:** base unsloth + LoRA think-pi. Iguala la calidad y la velocidad, tiene mejor procedencia (unsloth verificada + autor del fine-tune) que la conversión de netprojects y su base tiene menor KLD.
+- **Hallazgos sobre el harness en Windows:**
+  - los modelos escriben scripts de verificación en `/tmp` desde bash y luego `node` los busca en `C:\tmp` (falla en todas las configuraciones);
+  - `rg` del PATH heredado (copia empaquetada en WindowsApps) no se puede ejecutar;
+  - la base sin adaptador alucina rutas de Linux (`/home/dan/...`).
+
 ## 8. Otras versiones de los mismos modelos (investigado el 10 dic)
 
 Al escribir, la velocidad depende de los bytes leídos por token. Una versión más chica con KLD igual o menor frente a BF16 es más rápida sin perder calidad. Los bytes activos se leyeron de la cabecera GGUF (rangos HTTP, sin descargar).
