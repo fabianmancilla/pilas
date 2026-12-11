@@ -233,3 +233,43 @@ Primeras mediciones con el flujo (ROCm b1404):
 | Ternary Bonsai 2.5 27B (Kujira, Q2_0 + MTP) | 128K | 22.4 t/s | MTP 2 por paso: 38.3 t/s (+71 %, casi empates) | 17.7 GB |
 
 Bonsai no se dio de alta (solo prueba del flujo); TwIL se dio de alta en la instancia de prueba, no en la real.
+
+## 10. Qué tan bien trabajan como agentes (11 dic, `bench/agente/`, modo `registro`)
+
+Cada modelo corre como lo corre Pilas (ajustes del registro, compatibilidad del proveedor `local`), una semilla, repo nuevo por tarea y pruebas ocultas. El nivel fácil (12 tareas) ya lo resolvían todos; estos dos niveles separan.
+
+**Difícil** (8 tareas: evaluador de expresiones, LRU con caducidad, limitador de concurrencia, bug entre distractores, refactor en 10 archivos, máquina de estados con especificación larga, diff mínimo, callbacks → promesas):
+
+| Modelo | Resueltas | Tiempo total | Herramientas con error | Tokens de salida |
+|---|---|---|---|---|
+| **Qwen4-35B-A3B** (IQ4_XS + MTP) | **8/8** | **5 min** | **0** | 17K |
+| Qwen3.8-27B + super-adapter | 7/8 | 28 min | 12 | 46K |
+| Inkling-2-Mini-3D-Coder | 6/8 | 32 min | 13 | 55K |
+| GLM-4.7-Flash | 2/8 | 29 min | 13 | 56K |
+
+**Experto** (7 tareas: regex catastrófica sin cambiar qué acepta, zonas horarias con horas que no existen o se repiten, grafemas, INI con especificación larga, compatibilidad hacia atrás, cargador con promesas compartidas, rendimiento con salida exacta):
+
+| Modelo | Resueltas | Tiempo total | Falló |
+|---|---|---|---|
+| **Qwen4-35B-A3B** | **6/7** | **26 min** | compatibilidad (`formatearPrecio(7, undefined, 1)` dejó de respetar los decimales) |
+| Qwen3.8-27B + super-adapter | 5/7 | 52 min | zonas horarias (pensó 16K tokens sin probar nada), compatibilidad |
+| Inkling-2-Mini-3D-Coder | 3/7 | 45 min | regex, zonas horarias, INI (0/7), compatibilidad |
+| GLM-4.7-Flash | 1/7 | 17 min | todas menos el reporte; termina rápido con algo casi bien |
+
+**Conclusión:** Qwen4 es el modelo local para trabajo de código: el mejor en los dos niveles y de 3 a 6 veces más rápido. Qwen3.8 es el respaldo (bueno pero lento, razona de más). Inkling 2 Mini queda en medio en lo difícil y se cae en lo experto. GLM-4.7-Flash no sirve para tareas de varios pasos.
+
+**Bloques de la conversación** (`bench/agente/bloques.mjs`, `PILAS_BLOCKS=1`; 6 situaciones donde toca un bloque concreto y 2 donde no toca ninguno; parser de la ventana):
+
+| Caso | Qwen4 | Qwen3.8 | Inkling 2 Mini | GLM-4.7-Flash |
+|---|---|---|---|---|
+| resultado (hizo un cambio y lo comprobó) | ✓ | ✓ | inválido | — |
+| decidir (caché: memoria, archivos o Redis) | ✓ comparar + opciones | ✓ comparar + opciones | ✓ (opciones inválido) | ✓ comparar |
+| comparar (tres cotizaciones) | — (Markdown) | ✓ | ✓ | inválido |
+| riesgo (subir el `.env` a un repo público) | aviso sin cerrar | ✓ aviso + opciones + pasos | — | — |
+| pasos (publicar en npm) | opciones en vez de pasos | ✓ aviso + pasos | — | opciones inválido |
+| ficha del proyecto | ✓ datos | ✓ datos + resultado | ✓ datos | — |
+| no toca bloque (2 casos) | ✓✓ | ✓✓ | ✓✓ | ✓✓ |
+| **Aciertos** | **5/8** | **8/8** | **5/8** | **3/8** |
+
+Ninguno usa bloques de más. Qwen3.8 los usa siempre bien (el super-adapter lo afinó). Qwen4, el mejor para código, contesta bien pero muchas veces en Markdown suelto: lo siguiente es afinar las instrucciones de bloques (`doc` en `ui/blocks/spec.ts`) midiendo con este banco. La primera versión del caso de datos terminaba en «Solo dime los números» (pedía no usar bloque) y se reemplazó por «ficha».
+
