@@ -114,6 +114,11 @@
   font: 600 13px var(--font);
   color: var(--text);
 }
+.team-ghead .team-gtitle {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
 .team-ghead .ic {
   color: var(--text-2);
 }

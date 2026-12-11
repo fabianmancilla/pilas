@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, type IconName } from "../ui";
+import { Button, Icon, notify, type IconName, rovingKeys, tabStop } from "../ui";
 import {
   CHEAP_MODEL_KEY,
   getSetting,
@@ -72,9 +72,9 @@ export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "m
               </div>
               <div className="team-sub">Quién hace el trabajo: los agentes que el modelo principal puede llamar y los modelos que usan tus tareas.</div>
             </div>
-            <div className="team-tabs" role="tablist">
+            <div className="team-tabs" role="tablist" onKeyDown={rovingKeys}>
               {tabs.map(([k, label]) => (
-                <button key={k} type="button" className="team-tab" role="tab" aria-selected={tab === k} onClick={() => navigate({ kind: "team", tab: k })}>
+                <button key={k} type="button" className="team-tab" role="tab" aria-selected={tab === k} tabIndex={tabStop(tab === k)} onClick={() => navigate({ kind: "team", tab: k })}>
                   {label}
                 </button>
               ))}
@@ -258,7 +258,7 @@ function ModelsTab() {
             <div className="team-group" key={provider}>
               <div className="team-ghead">
                 <Icon name={p.icon} />
-                <span>{p.title}</span>
+                <h2 className="team-gtitle">{p.title}</h2>
                 <span className="rule" />
                 <span className="team-side">{off > 0 && !showHidden ? `${off} ocultos` : "conectado"}</span>
               </div>
@@ -319,7 +319,7 @@ function ModelsTab() {
         <div className="team-group">
           <div className="team-ghead">
             <Icon name="cloud" />
-            <span>Otros proveedores</span>
+            <h2 className="team-gtitle">Otros proveedores</h2>
             <span className="rule" />
             <span className="team-side">sin conectar</span>
           </div>

@@ -3,6 +3,7 @@
  * de que haya un proceso de Pi vivo). Proyecto › Notas y skills muestra lo del proyecto; Ajustes, lo
  * global. Olvidar una nota, borrar un skill (con respaldo) y aplicar un borrador de la retrospectiva.
  */
+import { rovingKeys, tabStop } from "../ui";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
@@ -76,9 +77,9 @@ export function NotesSection({ title, notes, error, empty, onChanged, footer }: 
       count={notes.length}
       extra={
         notes.length > 0 && (
-          <div className="seg small" role="tablist" aria-label="Tipo de nota">
+          <div className="seg small" role="tablist" onKeyDown={rovingKeys} aria-label="Tipo de nota">
             {KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
+              <button key={k} role="tab" aria-selected={kind === k} tabIndex={tabStop(kind === k)} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
                 {label} {counts[k] ?? 0}
               </button>
             ))}

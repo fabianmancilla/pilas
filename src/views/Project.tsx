@@ -4,6 +4,7 @@
  * crear en línea, editar, mover, fecha, "para hoy"), Ruta (F4.2: hitos), Rutinas, Notas y skills
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
+import { rovingKeys, tabStop } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
@@ -633,31 +634,31 @@ function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; 
   const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
   return (
     <div className="tabs-row">
-      <div className="tabs" role="tablist" aria-label="Secciones del proyecto">
-        <button role="tab" aria-selected={tab === "tasks"} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
+      <div className="tabs" role="tablist" onKeyDown={rovingKeys} aria-label="Secciones del proyecto">
+        <button role="tab" aria-selected={tab === "tasks"} tabIndex={tabStop(tab === "tasks")} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
           Tareas
         </button>
         {id !== GENERAL && (
-          <button role="tab" aria-selected={tab === "route"} className={tab === "route" ? "on" : ""} onClick={() => go("route")}>
+          <button role="tab" aria-selected={tab === "route"} tabIndex={tabStop(tab === "route")} className={tab === "route" ? "on" : ""} onClick={() => go("route")}>
             Ruta
           </button>
         )}
-        <button role="tab" aria-selected={tab === "routines"} className={tab === "routines" ? "on" : ""} onClick={() => go("routines")}>
+        <button role="tab" aria-selected={tab === "routines"} tabIndex={tabStop(tab === "routines")} className={tab === "routines" ? "on" : ""} onClick={() => go("routines")}>
           Rutinas
         </button>
-        <button role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
+        <button role="tab" aria-selected={tab === "notes"} tabIndex={tabStop(tab === "notes")} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
           Notas y skills
         </button>
-        <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "on" : ""} onClick={() => go("history")}>
+        <button role="tab" aria-selected={tab === "history"} tabIndex={tabStop(tab === "history")} className={tab === "history" ? "on" : ""} onClick={() => go("history")}>
           Historial
         </button>
       </div>
       {tab === "tasks" && (
-        <div className="seg" role="tablist" aria-label="Vista">
-          <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
+        <div className="seg" role="tablist" onKeyDown={rovingKeys} aria-label="Vista">
+          <button role="tab" aria-selected={mode === "list"} tabIndex={tabStop(mode === "list")} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
             Lista
           </button>
-          <button role="tab" aria-selected={mode === "board"} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
+          <button role="tab" aria-selected={mode === "board"} tabIndex={tabStop(mode === "board")} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
             Tablero
           </button>
         </div>

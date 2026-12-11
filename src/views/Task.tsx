@@ -44,7 +44,7 @@ import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Button, Icon, notify, reducedMotion, replay, type MenuOption } from "../ui";
+import { Button, Icon, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { trailingQuestion } from "../ui/blocks/spec";
@@ -707,11 +707,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       <div className="task-body is-conv">
         <section className="chat conv">
           {shown && (
-            <div className="tabs run-tabs" role="tablist">
-              <button role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}>
+            <div className="tabs run-tabs" role="tablist" onKeyDown={rovingKeys}>
+              <button role="tab" aria-selected={tab === "chat"} tabIndex={tabStop(tab === "chat")} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}>
                 Conversación
               </button>
-              <button role="tab" aria-selected={tab === "results"} className={tab === "results" ? "on" : ""} onClick={() => setTab("results")}>
+              <button role="tab" aria-selected={tab === "results"} tabIndex={tabStop(tab === "results")} className={tab === "results" ? "on" : ""} onClick={() => setTab("results")}>
                 Resultados{files?.length ? ` · ${files.length === 1 ? "1 archivo" : `${files.length} archivos`}` : ""}
               </button>
               <div className="spacer" />

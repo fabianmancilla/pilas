@@ -9,7 +9,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify } from "../ui";
+import { Button, Icon, notify, rovingKeys, tabStop } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -241,7 +241,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
         <div className="team-group">
           <div className="team-ghead">
             <Icon name="agent" />
-            <span>Tuyos</span>
+            <h2 className="team-gtitle">Tuyos</h2>
             <span className="team-n">{mine.length}</span>
             <span className="rule" />
             <span className="team-side">el modelo principal los llama cuando la tarea lo pide</span>
@@ -289,7 +289,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
         <div className="team-group">
           <div className="team-ghead">
             <Icon name="agent" />
-            <span>De serie</span>
+            <h2 className="team-gtitle">De serie</h2>
             <span className="team-n">{BUILTINS.length}</span>
             <span className="rule" />
             <span className="team-side">personalízalos para cambiar su modelo o sus instrucciones</span>
@@ -521,10 +521,10 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
           </select>
         </div>
         <div className="form-field">
-          <label>Pensamiento</label>
-          <div className="ag-seg" role="radiogroup">
+          <label id="f-think-lbl">Pensamiento</label>
+          <div className="ag-seg" role="radiogroup" aria-labelledby="f-think-lbl" onKeyDown={rovingKeys}>
             {THINK.map((t) => (
-              <button key={t} type="button" role="radio" aria-checked={(def.thinking ?? "medio") === t} onClick={() => set({ thinking: t })}>
+              <button key={t} type="button" role="radio" aria-checked={(def.thinking ?? "medio") === t} tabIndex={tabStop((def.thinking ?? "medio") === t)} onClick={() => set({ thinking: t })}>
                 {t}
               </button>
             ))}
@@ -532,10 +532,10 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         </div>
       </div>
       <div className="form-field">
-        <label>Qué puede hacer</label>
-        <div className="ag-caps">
+        <label id="f-caps">Qué puede hacer</label>
+        <div className="ag-caps" role="radiogroup" aria-labelledby="f-caps" onKeyDown={rovingKeys}>
           {(Object.keys(CAPS) as AgentCaps[]).map((k) => (
-            <button key={k} type="button" className="ag-cap" aria-pressed={def.caps === k} onClick={() => set({ caps: k, tools: [] })}>
+            <button key={k} type="button" className="ag-cap" role="radio" aria-checked={def.caps === k} tabIndex={tabStop(def.caps === k)} onClick={() => set({ caps: k, tools: [] })}>
               <span className="dot" />
               <b>{CAPS[k][0]}</b>
               <small>{CAPS[k][1]}</small>

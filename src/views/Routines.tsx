@@ -5,6 +5,7 @@
  * *Probar ahora*, historial de corridas y permisos dados con «Permitir y repetir».
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
+import { rovingKeys, tabStop } from "../ui";
 import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../nav";
 import {
@@ -183,7 +184,7 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
   const hours = Array.from({ length: 24 }, (_, i) => i);
   return (
     <div className="when-picker">
-      <div className="seg" role="radiogroup" aria-label="Frecuencia">
+      <div className="seg" role="radiogroup" onKeyDown={rovingKeys} aria-label="Frecuencia">
         {(
           [
             ["daily", "Cada día"],
@@ -192,7 +193,7 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
             ["monthly", "Cada mes"],
           ] as const
         ).map(([k, label]) => (
-          <button key={k} role="radio" aria-checked={p.kind === k} className={p.kind === k ? "on" : ""} onClick={() => set({ kind: k })}>
+          <button key={k} role="radio" aria-checked={p.kind === k} tabIndex={tabStop(p.kind === k)} className={p.kind === k ? "on" : ""} onClick={() => set({ kind: k })}>
             {label}
           </button>
         ))}
