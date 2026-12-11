@@ -170,7 +170,7 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 - **Sistema de diseño:**
   - `StateBadge` gana los tonos `run` (Trabajando) y `queued` (En cola);
   - la base (`box-sizing` y la letra de los controles) pasa de `App.css` a `src/ui`.
-- **Panel lateral:** «Trabajos» desaparece. Plan, Archivos, En paralelo y Memoria pasan a «Contexto».
+- **Panel lateral:** «Trabajos» desaparece. Plan, Archivos, En paralelo (hoy «Agentes», §13) y Memoria pasan a «Contexto».
 - **Dependencias:** ninguna nueva.
 - **Riesgo:** los modelos chicos o locales pueden escribir mal los bloques, y entonces se ven como texto. Hay que medir cuántos bloques validan y cuántos no.
 
@@ -181,12 +181,25 @@ La mayor parte del valor está en la capa 1, y no le cuesta nada al modelo: todo
 | F5.3a ✅ (9 dic) | Tarjetas del trabajo, pasos plegados, línea de estado, caja nueva, visor de la salida y «Contexto» | Saber cuándo intervenir sin leer logs (0 tokens) |
 | F5.3b ✅ (9 dic) | Catálogo de bloques (resultado, opciones, comparar, aviso, pasos, datos), el texto que lee el modelo, la pregunta como «Te necesita» y la página «Catálogo» | Preguntas con botones y resultados claros, con o sin código |
 | F5.3c (por ahora no: decisión del 9 dic) | Vista libre: HTML del modelo aislado, con los tokens de Pilas, en Resultados | Gráficas y prototipos sin salirse del diseño |
+| Conversación v2 ✅ (11 dic) | Hora en cada actualización, «Desde que te fuiste» y el avance de cada subagente (§13) | Procesos de horas sin perderse: cuándo pasó qué y en qué va cada agente |
 
 ## 12. Decisiones abiertas
 
 1. **Dónde vive el contexto.** Recomendado: **B**. Las alternativas son A (una columna) y C (resultado arriba).
 2. **Cómo pregunta el modelo.** Recomendado: un **bloque al final de su respuesta**. No agrega herramientas ni vueltas, sirve con cualquier modelo y en Inicio se ve como pregunta. La alternativa es una herramienta que pausa la ejecución, como los permisos: más fiel, pero cuesta una vuelta más y tokens de herramienta.
 3. **El razonamiento.** Recomendado: plegado en «Pensó 3 s», dentro de los pasos. La alternativa es dejarlo siempre a la vista.
+
+## 13. Conversación v2: horas y subagentes (11 dic)
+
+Pedido del usuario: «a veces los procesos duran horas y no quiero tener que andar buscando y regresando en una conversación perdido por no saber cuándo y a qué hora sucedió algo», y «le falta un poco de observabilidad del avance por subagente». Maqueta aprobada: `pilas-diseno/Conversación v2.html` («me agrada cómo luce»), **sin** pestaña ni sección de línea de tiempo («solo que cada actualización de la conversación traiga la hora a la que ocurre»).
+
+- **Hora en cada actualización.** Un riel a la izquierda con la hora (hh:mm) de cada mensaje, grupo de pasos y subagente; si cae en el mismo minuto que la anterior, un punto (la hora sale al pasar el ratón). Cada paso desplegado lleva hh:mm:ss. Tus mensajes guardan su hora (`Item.at`); los pasos, la suya desde Pi (`startedAt`; en conversaciones guardadas, fin − duración).
+- **Separadores.** El día («Hoy · jueves 11 dic»); un hueco de 15 min o más («2 h después»); y, bajo un paso largo, cuánto tardó («1 h 55 min · terminó 14:05»).
+- **Desde que te fuiste.** Si saliste de la tarea (o de Pilas, `presence.rs`) 5 min o más, al volver la conversación abre en la marca «Desde que te fuiste · 12:05», no al final, y arriba queda fijo «Mientras no estabas (12:05–14:32): …» con «Desde las 12:05», «Al final» y ×. La marca se queda hasta que tú mueves la conversación.
+- **Subagentes.** Una tarjeta por grupo de subagentes lanzados juntos, cada uno con estado (Trabajando, Listo, Falló, Detenido), qué hace ahora y hace cuánto («Leyendo admission.rs · hace 32 s»; «sin novedades hace 3 min» si está quieto), desde qué hora y cuánto lleva o tardó. «N pasos» abre sus pasos con hora, leídos de su propio archivo (`sessionFile`, que pi-subagents escribe al momento; `ui/work/subagentSteps.ts` lo lee cada 2 s solo mientras trabaja y alguien lo mira). «Corregir» abre un campo en la tarjeta (Enter manda, Esc cancela, vacío se sacude); «Detener» lo para. Nada de `window.prompt` ni modales.
+- **Contexto › Agentes** (antes «En paralelo»): una fila por subagente con estado, en qué va y su tiempo; clic lleva a su tarjeta y la resalta.
+- **El intento** muestra su hora en la cabecera («13:12–13:49 · 37 min», o «desde 13:12») y la línea de estado dice «Terminó a las 13:49».
+- **Pruebas:** `scripts/ui/conversacion-test.ts` (16 casos, incluye horas por parte y pasos leídos del archivo) y `sessions.rs › subagentes_guardados_por_id`. Probado en vivo con subagentes Explore y general-purpose: tarjetas, pasos, Corregir, Detener, «Mientras no estabas» y 1040 px sin desborde.
 
 ## Fuentes
 
