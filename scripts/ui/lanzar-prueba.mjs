@@ -92,8 +92,33 @@ const env = {
 if (opt("--salir")) {
   // Otra Pilas con la misma base le pasa «--salir» a la que corre y termina (tray.rs).
   const r = spawnSync(exe, ["--salir"], { env, windowsHide: true, timeout: 15_000 });
-  console.log(r.status === 0 ? "pedí salir a la instancia de prueba" : `no pude pedir salir (código ${r.status})`);
-  process.exit(r.status ?? 1);
+  if (r.status !== 0) {
+    console.log(`no pude pedir salir (código ${r.status})`);
+    process.exit(r.status ?? 1);
+  }
+  // Con tareas en curso o en cola, Salir pregunta primero en la ventana: decirlo en vez de dar por
+  // hecho que cerró (si no, el siguiente lanzamiento se rinde ante la vieja y pruebas otro binario).
+  const alive = () => {
+    const ps = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process pilas -ErrorAction SilentlyContinue | ? { $_.Path -eq '${exe.replaceAll("'", "''")}' }).Id`], { encoding: "utf8", windowsHide: true });
+    return (ps.stdout || "").split(/\s+/).filter(Boolean);
+  };
+  let left = alive();
+  for (let i = 0; i < 16 && left.length; i++) {
+    spawnSync("powershell", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 500"], { windowsHide: true });
+    left = alive();
+  }
+  if (!left.length) {
+    console.log("la instancia de prueba salió");
+    process.exit(0);
+  }
+  // --forzar solo con un ejecutable de prueba: target/debug/pilas.exe es también el de tu Pilas.
+  if (argv.includes("--forzar") && /[\\/]target[\\/]prueba[\\/]/i.test(exe)) {
+    for (const pid of left) spawnSync("taskkill", ["/F", "/T", "/PID", pid], { windowsHide: true });
+    console.log(`cerré a la fuerza la instancia de prueba (pid ${left.join(", ")})`);
+    process.exit(0);
+  }
+  console.log(`sigue abierta (pid ${left.join(", ")}): tiene tareas en curso o en cola y pregunta en su ventana antes de salir. Contesta ahí, o --salir --forzar con un --exe de target/prueba.`);
+  process.exit(2);
 }
 
 for (const sub of ["Pilas", "sessions", "webview"]) mkdirSync(join(dir, sub), { recursive: true });
