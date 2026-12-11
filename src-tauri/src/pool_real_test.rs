@@ -457,7 +457,7 @@ fn turnos_con_pi_real() {
 
         // 2) Matar a mano el proceso que tiene el turno: el que esperaba lo recibe y el muerto se recupera.
         let d = start(&new_task("Turno D").id, "Escribe un poema de 16 versos sobre la lluvia en Oaxaca.");
-        wait_run(&db, &d.id, "D trabajando", |r| r.state == RunState::Working && r.activity.as_deref() == Some("escribiendo"), 90).await;
+        wait_run(&db, &d.id, "D trabajando", |r| r.state == RunState::Working && matches!(r.activity.as_deref(), Some("pensando" | crate::runs::ANSWERING)), 90).await;
         let e = start(&new_task("Turno E").id, "Responde solo con la palabra: listo");
         wait_run(&db, &e.id, "E esperando turno", |r| r.state == RunState::Waiting, 90).await;
         let pid = pool.pid_of(&d.id).expect("D con proceso");

@@ -1282,6 +1282,8 @@ impl Pool {
                 env.push(("PILAS_PERMISSIONS".to_string(), "mirar".to_string()));
             }
         }
+        // Con un modelo local, antes del primer token se dice «leyendo la conversación» (runs.rs).
+        let local = worker.pi_model().is_some_and(|m| crate::pi::is_local_model(&self.cfg.agent_dir, m));
         let spec = SpawnSpec {
             engine: self.cfg.engine.clone(),
             agent_dir: self.cfg.agent_dir.clone(),
@@ -1326,7 +1328,7 @@ impl Pool {
             Live {
                 generation,
                 proc: proc.clone(),
-                tracker: Tracker::default(),
+                tracker: Tracker::for_model(local),
                 last_used: Instant::now(),
                 last_output: Instant::now(),
                 stalled: false,
@@ -1567,7 +1569,7 @@ impl Pool {
             }
             _ if run.state == RunState::Waiting => {
                 changed |= self.db.run_apply(run_id, RunEvent::Resumed).is_ok();
-                patch.activity = Some(Some(activity.unwrap_or_else(|| "pensando".into())));
+                patch.activity = Some(Some(activity.unwrap_or_else(|| crate::runs::WAITING.into())));
             }
             _ => {}
         }
