@@ -7,7 +7,8 @@ import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Bu
 import { StateBadge, Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
 import { describeTool, leaf, plain } from "./describe";
-import { editDiff, isQuiet, type Step, type ToolItem } from "./group";
+import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
+import { hm, hms, span } from "./time";
 import "./work.css";
 
 /** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
@@ -85,7 +86,16 @@ function StepDetail({ step, onView }: { step: Step; onView: (title: string, text
   );
 }
 
-/** Un paso: chevron (si se abre), ícono o círculo que gira, qué hizo, sus datos y cuánto tardó. */
+/** La hora (con segundos) a la que empezó un paso; vacía si no se sabe. */
+function StepClock({ at }: { at: number }) {
+  return (
+    <time className="st" dateTime={at ? new Date(at).toISOString() : undefined}>
+      {at ? hms(at) : ""}
+    </time>
+  );
+}
+
+/** Un paso: su hora, chevron (si se abre), ícono o círculo que gira, qué hizo, sus datos y cuánto tardó. */
 export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
   const t = step.kind === "tool" ? step.item : null;
@@ -117,6 +127,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
         }
       }}
     >
+      <StepClock at={stepTimes(step).at} />
       <span className="rc">{canOpen && <Icon name="chev" small />}</span>
       {running && !waiting ? <span className="spin" /> : <Icon name={waiting ? "lock" : icon} />}
       <div className="what">
@@ -130,6 +141,18 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
     </div>
   );
 });
+
+/** De qué hora a qué hora fueron los pasos: «11:02–11:04 · 2 min»; si siguen, «11:02 · 0:42». */
+function groupClock(steps: Step[], running: boolean, total: number): string {
+  const times = steps.map(stepTimes);
+  const known = times.map((t) => t.at).filter((x) => x > 0);
+  if (!known.length) return fmtDur(total);
+  const at = Math.min(...known);
+  if (running) return `${hm(at)} · ${clock(Date.now() - at)}`;
+  const end = Math.max(at, ...times.map((t) => t.end ?? 0));
+  const took = total || end - at;
+  return hm(end) !== hm(at) ? `${hm(at)}–${hm(end)} · ${span(took)}` : `${hm(at)} · ${fmtDur(took) || span(took)}`;
+}
 
 /**
  * Los pasos entre dos cosas que dice el modelo. Uno solo es su propio renglón; varios se pliegan en
@@ -166,7 +189,7 @@ export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: st
         </span>
         <span className="steps-n">{work.length === 1 ? "1 paso" : `${work.length} pasos`}</span>
         <span className="sum">{sum}</span>
-        <span className="t">{fmtDur(total)}</span>
+        <span className="t">{groupClock(steps, !!running, total)}</span>
       </button>
       <div className="steps-body">{open && steps.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}</div>
       {!open && running && running.kind === "tool" && (
@@ -307,7 +330,11 @@ export function StatusLine({ tone, label, since, actions, children }: { tone: St
         {label ?? text}
       </StateBadge>
       <span className="what">{children}</span>
-      {since ? <span className="t">{clock(Date.now() - since)}</span> : null}
+      {since ? (
+        <span className="t" title={`Empezó a las ${hms(since)}`}>
+          desde {hm(since)} · {clock(Date.now() - since)}
+        </span>
+      ) : null}
       {actions && <span className="acts">{actions}</span>}
     </div>
   );

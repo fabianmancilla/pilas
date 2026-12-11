@@ -1,62 +1,94 @@
 /**
  * La conversación como partes (docs/UX-CONVERSACION.md §8): lo que el modelo dice, los pasos entre dos
- * cosas que dice (plegables), los cambios a archivos (nunca se pliegan) y los avisos. Puro.
+ * cosas que dice (plegables), los cambios a archivos (nunca se pliegan), los subagentes (su propia
+ * tarjeta, §12) y los avisos. Cada parte sabe cuándo empezó y, si ya terminó, cuándo terminó. Puro.
  */
 import type { Item } from "../../pi/store";
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
 export type AssistantItem = Extract<Item, { kind: "assistant" }>;
 
-export type Step = { kind: "tool"; id: string; item: ToolItem } | { kind: "thought"; id: string; text: string; streaming: boolean };
+export type Step = { kind: "tool"; id: string; item: ToolItem } | { kind: "thought"; id: string; text: string; streaming: boolean; at: number };
 
-export type Part =
-  | { kind: "user"; id: string; text: string }
-  /** `reply`: lo que escribiste después (contesta sus opciones); `last`: la última respuesta, sin contestar. */
-  | { kind: "say"; id: string; item: AssistantItem; reply?: string; last?: boolean }
-  | { kind: "steps"; id: string; steps: Step[] }
-  | { kind: "edit"; id: string; item: ToolItem }
-  | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" }
-  | { kind: "error"; id: string; text: string };
+/** `at`: cuándo empezó (ms; 0 = no se sabe). `end`: cuándo terminó, si ya terminó y se sabe. */
+type Timed = { at: number; end?: number };
+export type Part = Timed &
+  (
+    | { kind: "user"; id: string; text: string }
+    /** `reply`: lo que escribiste después (contesta sus opciones); `last`: la última respuesta, sin contestar. */
+    | { kind: "say"; id: string; item: AssistantItem; reply?: string; last?: boolean }
+    | { kind: "steps"; id: string; steps: Step[] }
+    | { kind: "edit"; id: string; item: ToolItem }
+    /** Subagentes lanzados juntos (herramienta `Agent`): una tarjeta por cada uno. */
+    | { kind: "agents"; id: string; tools: ToolItem[] }
+    | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" }
+    | { kind: "error"; id: string; text: string }
+  );
 
 /** Un cambio a un archivo que ya se aplicó: va como tarjeta propia con su diff. */
 export const isEditCard = (t: ToolItem) => (t.name === "edit" || t.name === "write") && t.status === "done";
 
+/** Lanzar un subagente (pi-subagents): tarjeta propia con su avance. */
+export const isAgentCall = (t: ToolItem) => t.name === "Agent";
+
 /** Pasos de trámite: no cuentan como trabajo en el resumen del grupo. */
 export const isQuiet = (s: Step) => s.kind === "thought" || s.item.name === "task_plan";
+
+/** Cuándo empezó un paso y cuándo terminó (si ya terminó). */
+export function stepTimes(s: Step): { at: number; end?: number } {
+  if (s.kind === "thought") return { at: s.at, end: s.streaming ? undefined : s.at };
+  const t = s.item;
+  if (t.status === "running") return { at: t.startedAt };
+  return { at: t.startedAt, end: t.durationMs !== undefined ? t.startedAt + t.durationMs + (t.waitedMs ?? 0) : t.startedAt };
+}
+
+function stepsSpan(steps: Step[]): Timed {
+  const times = steps.map(stepTimes);
+  const known = times.map((t) => t.at).filter((x) => x > 0);
+  const at = known.length ? Math.min(...known) : 0;
+  const open = times.some((t) => t.end === undefined);
+  return { at, end: open ? undefined : Math.max(at, ...times.map((t) => t.end ?? 0)) };
+}
 
 export function groupItems(items: Item[]): Part[] {
   const out: Part[] = [];
   let steps: Step[] = [];
   const flush = () => {
-    if (steps.length) out.push({ kind: "steps", id: `g:${steps[0].id}`, steps });
+    if (steps.length) out.push({ kind: "steps", id: `g:${steps[0].id}`, steps, ...stepsSpan(steps) });
     steps = [];
   };
   for (const it of items) {
     switch (it.kind) {
       case "user":
         flush();
-        out.push({ kind: "user", id: it.id, text: it.text });
+        out.push({ kind: "user", id: it.id, text: it.text, at: it.at });
         break;
       case "notice":
         flush();
-        out.push({ kind: "notice", id: it.id, text: it.text, tone: it.tone });
+        out.push({ kind: "notice", id: it.id, text: it.text, tone: it.tone, at: it.at });
         break;
       case "tool":
         if (isEditCard(it)) {
           flush();
-          out.push({ kind: "edit", id: it.id, item: it });
+          out.push({ kind: "edit", id: it.id, item: it, at: it.startedAt, end: it.startedAt + (it.durationMs ?? 0) });
+        } else if (isAgentCall(it)) {
+          flush();
+          const prev = out[out.length - 1];
+          // Varios subagentes seguidos (en paralelo) van en la misma tarjeta.
+          if (prev?.kind === "agents") out[out.length - 1] = { ...prev, tools: [...prev.tools, it] };
+          else out.push({ kind: "agents", id: `ag:${it.id}`, tools: [it], at: it.startedAt });
         } else steps.push({ kind: "tool", id: it.id, item: it });
         break;
       case "assistant":
         // Lo que pensó va antes de lo que dice, como un paso más (tenue, se abre).
-        if (it.thinking.trim()) steps.push({ kind: "thought", id: `t:${it.id}`, text: it.thinking, streaming: it.streaming && !it.text });
+        if (it.thinking.trim()) steps.push({ kind: "thought", id: `t:${it.id}`, text: it.thinking, streaming: it.streaming && !it.text, at: it.at });
         if (it.text.trim()) {
           flush();
-          out.push({ kind: "say", id: it.id, item: it });
+          out.push({ kind: "say", id: it.id, item: it, at: it.at });
         }
         if (it.error) {
           flush();
-          out.push({ kind: "error", id: `e:${it.id}`, text: it.error });
+          out.push({ kind: "error", id: `e:${it.id}`, text: it.error, at: it.at });
         }
         break;
     }

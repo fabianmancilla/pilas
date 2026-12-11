@@ -5,6 +5,13 @@
 import assert from "node:assert/strict";
 import { commandsOf, describeCommand, describeTool, leaf, testCounts } from "../../src/ui/work/describe.ts";
 import { editDiff, groupItems } from "../../src/ui/work/group.ts";
+import { dayLabel, hm, span } from "../../src/ui/work/time.ts";
+import { registerHooks } from "node:module";
+import { resolveTs } from "./ts-resolve.mjs";
+
+// store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
+registerHooks({ resolve: resolveTs });
+const { itemsFromMessages } = await import("../../src/pi/store.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -169,6 +176,45 @@ caso("lo que escribiste después contesta la respuesta anterior", () => {
   assert.equal(says[0].kind === "say" && says[0].reply, "La A");
   assert.equal(says[1].kind === "say" && says[1].last, true);
   assert.equal(says[0].kind === "say" && says[0].last, undefined);
+});
+
+caso("horas: cada parte sabe cuándo empezó y terminó; los subagentes van juntos", () => {
+  const H = (h: number, m: number, s = 0) => new Date(2026, 11, 11, h, m, s).getTime();
+  const T = (id: string, name: string, at: number, ms?: number, status: "running" | "done" = "done", args: Record<string, unknown> = {}) =>
+    ({ kind: "tool" as const, id, callId: id, name, args, status, output: "", startedAt: at, durationMs: ms });
+  const parts = groupItems([
+    { kind: "user", id: "u1", text: "hola", at: H(11, 2) },
+    T("t1", "read", H(11, 2, 10), 3000),
+    T("t2", "bash", H(11, 3), 60_000),
+    T("ag1", "Agent", H(11, 5), 5000, "done", { description: "uno" }),
+    T("ag2", "Agent", H(11, 5, 1), undefined, "running", { description: "dos" }),
+    T("t3", "bash", H(12, 10), 115 * 60_000),
+  ] as never);
+  assert.deepEqual(parts.map((p) => p.kind), ["user", "steps", "agents", "steps"]);
+  assert.equal(parts[1].at, H(11, 2, 10));
+  assert.equal(parts[1].end, H(11, 4));
+  assert.ok(parts[2].kind === "agents" && parts[2].tools.length === 2, "dos subagentes seguidos: una tarjeta");
+  assert.equal(parts[3].end! - parts[3].at, 115 * 60_000);
+  const running = groupItems([T("t9", "bash", H(9, 0), undefined, "running")] as never);
+  assert.equal(running[0].end, undefined, "lo que corre no tiene fin");
+  assert.equal(hm(H(9, 5)), "09:05");
+  assert.equal(span(115 * 60_000), "1 h 55 min");
+  assert.ok(dayLabel(Date.now()).startsWith("Hoy · "));
+});
+
+caso("pasos leídos del archivo: hora de inicio real y lo que sigue corriendo", () => {
+  const ts = (iso: string) => Date.parse(iso);
+  const msgs = [
+    { role: "assistant", timestamp: ts("2026-12-11T19:13:26.000Z"), content: [{ type: "toolCall", id: "c1", name: "grep", arguments: { pattern: "TODO" } }, { type: "toolCall", id: "c2", name: "ls", arguments: {} }] },
+    { role: "toolResult", toolCallId: "c1", toolName: "grep", content: [{ type: "text", text: "nada" }], isError: false, durationMs: 45, timestamp: ts("2026-12-11T19:13:26.806Z"), details: { agentId: "ag-1" } },
+  ];
+  const done = itemsFromMessages(msgs);
+  const grep = done[0];
+  assert.ok(grep.kind === "tool" && grep.startedAt === ts("2026-12-11T19:13:26.761Z") && grep.durationMs === 45, "empezó = fin − lo que tardó");
+  assert.ok(grep.kind === "tool" && grep.details?.agentId === "ag-1");
+  assert.ok(done[1].kind === "tool" && done[1].status === "done", "sin resultado y sin `open`: terminado");
+  const live = itemsFromMessages(msgs, { open: true });
+  assert.ok(live[1].kind === "tool" && live[1].status === "running", "con `open`: sigue corriendo");
 });
 
 console.log(`ok: ${n} casos`);

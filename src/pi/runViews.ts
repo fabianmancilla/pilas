@@ -76,7 +76,7 @@ export function adoptStarted(run: Run, previousSession?: string | null) {
   v.dispatch({ type: "runState", state: run.state });
   if (previousSession) {
     void readSession(previousSession)
-      .then((s) => v.dispatch({ type: "hydrate", messages: s.messages }))
+      .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
       .catch(() => undefined);
   }
 }
@@ -155,7 +155,7 @@ export function useRunView(run: Run | null): State | null {
       v.dispatch({ type: "runState", state: run.state });
       if (sessionFile) {
         void readSession(sessionFile)
-          .then((s) => v.dispatch({ type: "hydrate", messages: s.messages }))
+          .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
           .catch((e) => v.dispatch({ type: "notice", text: `No pude abrir la conversación: ${e}`, tone: "error" }));
       }
     }
