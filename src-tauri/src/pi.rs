@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn modelos_locales_y_predeterminado() {
-        let tmp = std::env::temp_dir().join(format!("pilas-local-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("pilas-pi-locales-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(
             tmp.join("models.json"),
