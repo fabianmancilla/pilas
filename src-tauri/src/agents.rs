@@ -649,6 +649,10 @@ pub async fn agent_test(
         if let Some(m) = pool.local_in_use() {
             return Err(format!("una tarea está usando {m} (local): para no cargar dos modelos locales a la vez, prueba con modelos remotos o espera a que termine"));
         }
+        // El router de llama.cpp de Pilas (local.rs): la prueba lo necesita aunque no haya tareas.
+        if let Some(l) = crate::local::global() {
+            l.ensure();
+        }
     }
     let (folder, where_label) = match project_id.as_deref() {
         Some(id) => {

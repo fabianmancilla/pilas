@@ -13,6 +13,7 @@ mod ids;
 mod inbox;
 mod jobs;
 mod knowledge;
+mod local;
 mod model;
 mod pi;
 mod pi_update;
@@ -94,6 +95,9 @@ pub fn run() {
             app.manage(notifier);
             app.manage(Arc::new(presence::Presence::new()));
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
+            // Modelos locales (Equipo, fase 3): registro → models.json y presets del router, antes de
+            // que arranque cualquier proceso de Pi.
+            local::set_global(local::prepare(&cfg.agent_dir));
             // Cupos del repartidor de turnos (Ajustes › Modelos); sin ajuste, los de broker.rs.
             if let Ok(Some(caps)) = db.setting_get(broker::CAPS_KEY) {
                 cfg.limits = broker::Limits::from_json(&caps);
@@ -192,6 +196,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             pi::models_list,
+            local::local_overview,
             work::projects_list,
             work::project_create,
             work::project_folder_for,

@@ -20,6 +20,10 @@ pub async fn run_env(engine: &Path, agent_dir: &Path, name: &str, input: &Value,
         return Err(format!("falta el ayudante {}", script.display()));
     }
     let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    // Un ayudante puede usar un modelo local (el barato de Ajustes): el router tiene que estar.
+    if let Some(l) = crate::local::global() {
+        l.ensure();
+    }
     let mut cmd = Command::new(node);
     cmd.arg(&script)
         .current_dir(engine)
