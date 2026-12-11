@@ -191,3 +191,16 @@ Al escribir, la velocidad depende de los bytes leídos por token. Una versión m
   - Las fusiones de Vulkan de #34187: cambian los logits.
 - **En gfx1151:** IQ4_NL ≈ Q4_K_M en Vulkan (77.3 contra 76.9 tg, medido por terceros). Los IQ no son lentos; las UD van más lentas solo porque leen más bytes.
 - **Windows:** Qwen4 con MTP en Vulkan pide el driver 32.0.32029.2010 o posterior (#33827).
+
+### 8.1 Medición de las variantes de Qwen4 (10 dic, ROCm + MTP n=2)
+
+| Variante | KLD publicada | Escritura greedy (media de 4 prompts) | Carga 8 min: fallas / escritura / commit libre mín. | Banco del agente (1 semilla): resueltas / tiempo / tokens |
+|---|---|---|---|---|
+| UD-IQ3_XXS (actual) | 0.0760 | 64.5 tok/s, aceptación 0.70 | (antes: 0/63, 57 tok/s, 9.3 GB) | 12/12 · 336 s · 19.0 K |
+| UD-IQ3_S | 0.0664 | 66.4 tok/s, 0.68 | 0/66 · 61.3 tok/s · 8.2 GB | 12/12 · 281 s · 16.1 K |
+| **UD-IQ4_XS** | **0.0532** | 65.1 tok/s, 0.68 | 0/67 · 59.8 tok/s · **6.1 GB** | 12/12 · **210 s** · **11.1 K** |
+
+- La ganancia de velocidad que se esperaba de IQ3_S (−11 % de bytes) no apareció: +3 %. En esta GPU, a 3 B activos, el cuello no es solo el ancho de banda.
+- Con el engram en la CPU (`-ot per_layer_token_embd=CPU`), IQ4_XS da 65.5: igual. Cabe entera en la GPU con `-c 65536`.
+- Las salidas greedy difieren de la IQ3_XXS en los primeros tokens (p 0.40–0.79): es otra cuantización, se juzga por KLD, no por igualdad de texto.
+- **Decisión:** UD-IQ4_XS. Misma velocidad, 30 % menos KLD, y en el banco del agente terminó antes y escribió menos (1 semilla: indicio, no prueba). Vigilar memoria: deja 3 GB menos de commit libre bajo carga.

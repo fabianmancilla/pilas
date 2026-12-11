@@ -1,0 +1,93 @@
+== velocidad y salida (greedy, MTP n=2, ROCm)
+{"nombre":"rocm Qwen4 UD-IQ3_XXS mtp2","arranque":21.328,"tg":[70.9,56.4,72.6,58.2],"tgMedia":64.5,"aceptacion":0.703,"errores":[]}
+{"nombre":"rocm Qwen4 UD-IQ3_S mtp2","arranque":20.262,"tg":[78.8,56.8,72.8,57.2],"tgMedia":66.4,"aceptacion":0.678,"errores":[]}
+{"nombre":"rocm Qwen4 UD-IQ4_XS mtp2","arranque":21.273,"tg":[77.2,57.3,67.5,58.3],"tgMedia":65.1,"aceptacion":0.681,"errores":[]}
+== IQ4_XS con el engram en la CPU
+{"nombre":"rocm Qwen4 UD-IQ4_XS mtp2 engram-cpu","arranque":21.293,"tg":[79.4,56.6,69.4,56.8],"tgMedia":65.5,"aceptacion":0.681,"errores":[]}
+-- UD-IQ3_S contra IQ3_XXS
+prompt 0: difiere en el carácter 102 de 1331/1154 · tokens 396/373 · tg 70.9 → 78.8
+   en ese token A eligió " current" (p=0.605); alternativas: " current" p=0.605, " row" p=0.369, " i" p=0.024
+prompt 1: difiere en el carácter 73 de 1764/1853 · tokens 400/400 · tg 56.4 → 56.8
+   en ese token A eligió "Un" (p=0.792); alternativas: "Un" p=0.792, "##" p=0.122, "Im" p=0.036
+prompt 2: difiere en el carácter 56 de 1464/1392 · tokens 400/400 · tg 72.6 → 72.8
+   en ese token A eligió "para" (p=0.395); alternativas: "para" p=0.395, "pro" p=0.182, "anal" p=0.123
+prompt 3: difiere en el carácter 36 de 1692/1586 · tokens 400/400 · tg 58.2 → 57.2
+   en ese token A eligió "1" (p=0.566); alternativas: "1" p=0.566, "---" p=0.212, "**" p=0.166
+-- UD-IQ4_XS contra IQ3_XXS
+prompt 0: difiere en el carácter 102 de 1331/1170 · tokens 396/373 · tg 70.9 → 77.2
+   en ese token A eligió " current" (p=0.605); alternativas: " current" p=0.605, " row" p=0.369, " i" p=0.024
+prompt 1: difiere en el carácter 7 de 1764/1898 · tokens 400/400 · tg 56.4 → 57.3
+   en ese token A eligió " ¿" (p=0.430); alternativas: " ¿" p=0.430, " El" p=0.221, " Cómo" p=0.155
+prompt 2: difiere en el carácter 56 de 1464/1439 · tokens 400/400 · tg 72.6 → 67.5
+   en ese token A eligió "para" (p=0.395); alternativas: "para" p=0.395, "pro" p=0.182, "anal" p=0.123
+prompt 3: difiere en el carácter 7 de 1692/1551 · tokens 400/400 · tg 58.2 → 58.3
+   en ese token A eligió " D" (p=0.689); alternativas: " D" p=0.689, " " p=0.163, " TCP" p=0.140
+== estabilidad (8 min, cortes, 2 reinicios)
+ "peticiones": 66,
+ "fallas": 0,
+ "recupero": 13,
+ "arranques": [
+  "mediana": 1116.2,
+  "mediana": 61.3,
+  "mediana": 1103.1,
+  "mediana": 61.3,
+  "mediana": 6.4,
+ "commitLibreMin": 8.19664764404297,
+ "eventosDriver": []
+ "peticiones": 67,
+ "fallas": 0,
+ "recupero": 13,
+ "arranques": [
+  "mediana": 1147.7,
+  "mediana": 59.8,
+  "mediana": 1134.8,
+  "mediana": 59.8,
+  "mediana": 6.3,
+ "commitLibreMin": 6.08982086181641,
+ "eventosDriver": []
+== banco del agente
+
+== qwen4-iq3xxs: arrancando llama-server
+listo en 22 s
+✓ dias-entre s1: 22 s · 6 herramientas (0 con error) · 7 turnos · salida 821 tok
+✓ slug s1: 13 s · 5 herramientas (0 con error) · 4 turnos · salida 670 tok
+✓ renombrar s1: 9 s · 3 herramientas (0 con error) · 4 turnos · salida 415 tok
+✓ csv s1: 110 s · 7 herramientas (2 con error) · 8 turnos · salida 7236 tok
+✓ paginar s1: 9 s · 4 herramientas (0 con error) · 4 turnos · salida 414 tok
+✓ async-foreach s1: 18 s · 5 herramientas (0 con error) · 6 turnos · salida 875 tok
+✓ deep-merge s1: 16 s · 4 herramientas (0 con error) · 4 turnos · salida 893 tok
+✓ cli-palabras s1: 12 s · 4 herramientas (0 con error) · 5 turnos · salida 552 tok
+✓ carrito-bugs s1: 22 s · 8 herramientas (0 con error) · 6 turnos · salida 1061 tok
+✓ prioridad s1: 24 s · 10 herramientas (1 con error) · 6 turnos · salida 1362 tok
+✓ email s1: 27 s · 5 herramientas (1 con error) · 6 turnos · salida 1615 tok
+✓ duplicados-rapido s1: 54 s · 5 herramientas (1 con error) · 6 turnos · salida 3107 tok
+
+== qwen4-iq3s: arrancando llama-server
+listo en 19 s
+✓ dias-entre s1: 19 s · 3 herramientas (0 con error) · 4 turnos · salida 753 tok
+✓ slug s1: 13 s · 5 herramientas (0 con error) · 5 turnos · salida 656 tok
+✓ renombrar s1: 7 s · 2 herramientas (0 con error) · 3 turnos · salida 244 tok
+✓ csv s1: 37 s · 6 herramientas (0 con error) · 7 turnos · salida 2171 tok
+✓ paginar s1: 9 s · 4 herramientas (0 con error) · 4 turnos · salida 413 tok
+✓ async-foreach s1: 15 s · 4 herramientas (1 con error) · 5 turnos · salida 691 tok
+✓ deep-merge s1: 16 s · 4 herramientas (0 con error) · 4 turnos · salida 865 tok
+✓ cli-palabras s1: 14 s · 4 herramientas (0 con error) · 5 turnos · salida 742 tok
+✓ carrito-bugs s1: 14 s · 8 herramientas (0 con error) · 6 turnos · salida 661 tok
+✓ prioridad s1: 19 s · 7 herramientas (1 con error) · 6 turnos · salida 1050 tok
+✓ email s1: 30 s · 5 herramientas (1 con error) · 6 turnos · salida 1935 tok
+✓ duplicados-rapido s1: 88 s · 8 herramientas (4 con error) · 9 turnos · salida 5271 tok
+
+== qwen4-iq4xs: arrancando llama-server
+listo en 20 s
+✓ dias-entre s1: 18 s · 3 herramientas (0 con error) · 4 turnos · salida 738 tok
+✓ slug s1: 14 s · 6 herramientas (0 con error) · 6 turnos · salida 697 tok
+✓ renombrar s1: 7 s · 2 herramientas (0 con error) · 3 turnos · salida 291 tok
+✓ csv s1: 18 s · 3 herramientas (0 con error) · 4 turnos · salida 988 tok
+✓ paginar s1: 10 s · 4 herramientas (0 con error) · 4 turnos · salida 470 tok
+✓ async-foreach s1: 15 s · 5 herramientas (0 con error) · 6 turnos · salida 707 tok
+✓ deep-merge s1: 12 s · 4 herramientas (0 con error) · 4 turnos · salida 628 tok
+✓ cli-palabras s1: 17 s · 5 herramientas (0 con error) · 6 turnos · salida 821 tok
+✓ carrito-bugs s1: 15 s · 7 herramientas (0 con error) · 5 turnos · salida 756 tok
+✓ prioridad s1: 23 s · 10 herramientas (1 con error) · 6 turnos · salida 1366 tok
+✓ email s1: 27 s · 5 herramientas (1 con error) · 6 turnos · salida 1705 tok
+✓ duplicados-rapido s1: 34 s · 5 herramientas (0 con error) · 6 turnos · salida 1918 tok
