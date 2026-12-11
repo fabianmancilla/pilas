@@ -158,7 +158,12 @@ Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un 
 - «Contexto» usa el mismo lugar y la misma memoria que «Ahora» (si guardas uno, el otro también sale guardado). Los permisos pedidos antes de abrir la tarea se leen del aviso de Inicio: la herramienta que los pidió no se ve «esperando» hasta que llega su siguiente evento.
 - Las duraciones de los pasos de una conversación leída del archivo (no en vivo) se aproximan con la hora del resultado menos la del mensaje que la pidió.
 
-### Modelos locales (11 dic, `local.rs`)
+### Modelos locales (11 dic, `local.rs`, `local_bench.rs`, `local_found.rs`)
+- Dar de alta mide con el turno local tomado (el mismo de las pruebas de agentes): las tareas locales esperan unos minutos. Si Pilas se cierra a la mitad, los `llama-server` de medición mueren con ella (Job de Pilas); la medición se pierde y hay que repetirla.
+- Presupuesto de memoria: 3/4 de la memoria dedicada de la GPU (24 de 32 GB) para el contexto elegido. La memoria por token se extrapola de dos cargas (8K y 32K); el contexto elegido se carga y se mide de verdad antes de aceptarlo.
+- «Mismo texto»: tres respuestas deterministas (temperatura 0, top-k 1). `empate` = difiere solo donde la referencia tenía los dos tokens más probables a menos de 0.15 de logprob; se acepta como sin pérdida (criterio de MOTORES-LOCALES). Tres respuestas son pocas para garantizarlo en todo: es un filtro, no una prueba.
+- Quién publica y huellas: API pública de Hugging Face por `curl.exe` (sin conexión: pregunta antes de seguir). Si el repositorio no está en HF (o el archivo no aparece), la huella no se comprueba y el paso queda en aviso, no en error.
+- Descargar el motor: el zip fijo de GitHub (lemonade-sdk) por `curl.exe`; SHA-256 del zip y del ejecutable; `MpCmdRun -Scan -ScanType 3` (código 2 = amenaza → no se usa). No instala nada ni toca exclusiones.
 - Una instancia de prueba (`lanzar-prueba.mjs`) corre su propio router: con la Pilas real abierta, las dos podrían tener un modelo pesado cargado a la vez. «Uno a la vez» vale dentro de cada instancia.
 - El registro se edita a mano hasta que exista «Dar de alta» en Equipo; un error de formato deja sin modelos locales (se dice en el log y en `local_overview`).
 - El motor no se descarga solo: si falta, los modelos locales no arrancan (el plan es descargarlo con permiso desde Equipo, con URL y SHA-256 fijos).
