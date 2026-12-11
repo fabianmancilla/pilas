@@ -292,7 +292,7 @@ export function LocalGroup({
     <div className="team-group">
       <div className="team-ghead">
         <Icon name="chip" />
-        <span>En este equipo</span>
+        <h2 className="team-gtitle">En este equipo</h2>
         <span className="rule" />
         <span className={`team-side${status.estado === "listo" ? "" : " lm-err"}`}>{side}</span>
       </div>
@@ -471,7 +471,7 @@ export function LocalModelPage({ id }: { id: string }) {
           <div className="team-group">
             <div className="team-ghead">
               <Icon name="data" />
-              <span>Queda así</span>
+              <h2 className="team-gtitle">Queda así</h2>
               <span className="rule" />
               <span className="team-side">
                 {ed.ajustado ? (
@@ -510,7 +510,7 @@ export function LocalModelPage({ id }: { id: string }) {
             <div className="team-group">
               <div className="team-ghead">
                 <Icon name="table" />
-                <span>Lo que se midió</span>
+                <h2 className="team-gtitle">Lo que se midió</h2>
                 <span className="rule" />
                 <span className="team-side">el texto se compara con el de «sin acelerar»</span>
               </div>
@@ -523,7 +523,7 @@ export function LocalModelPage({ id }: { id: string }) {
           <div className="team-group">
             <div className="team-ghead">
               <Icon name="file" />
-              <span>Archivos y de dónde vienen</span>
+              <h2 className="team-gtitle">Archivos y de dónde vienen</h2>
               <span className="rule" />
             </div>
             <div className="team-card">
@@ -548,7 +548,7 @@ export function LocalModelPage({ id }: { id: string }) {
           <div className="team-group">
             <div className="team-ghead">
               <Icon name="gear" />
-              <span>Cómo lo usa</span>
+              <h2 className="team-gtitle">Cómo lo usa</h2>
               <span className="rule" />
             </div>
             <div className="team-card">
@@ -694,7 +694,7 @@ export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; 
     <div className="team-group">
       <div className="team-ghead">
         <Icon name="search" />
-        <span>En tu disco, sin dar de alta</span>
+        <h2 className="team-gtitle">En tu disco, sin dar de alta</h2>
         {list.models.length > 0 && <span className="m-fact">{list.models.length}</span>}
         <span className="rule" />
         <span className="team-side">
@@ -838,7 +838,7 @@ export function EnrollPage() {
           <div className="team-group">
             <div className="team-ghead">
               <Icon name="list" />
-              <span>{re ? "Medirlo otra vez" : "Darlo de alta"}</span>
+              <h2 className="team-gtitle">{re ? "Medirlo otra vez" : "Darlo de alta"}</h2>
               <span className="rule" />
               <span className="team-side">{running ? "puedes salir de aquí: sigue solo" : ""}</span>
             </div>
@@ -887,7 +887,7 @@ export function EnrollPage() {
             <div className="team-group">
               <div className="team-ghead">
                 <Icon name="data" />
-                <span>Queda así</span>
+                <h2 className="team-gtitle">Queda así</h2>
                 <span className="rule" />
               </div>
               <div className="team-card lm-sum">

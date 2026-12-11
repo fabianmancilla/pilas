@@ -1,7 +1,7 @@
 /** «Ajustar a mano» un modelo local: en su página, sin ventana encima; cada opción con lo que se
  * midió al lado (local_adjust.rs arma las opciones; aquí solo se elige). */
 import { useState } from "react";
-import { Button, Icon } from "../ui";
+import { Button, Icon, rovingKeys, tabStop } from "../ui";
 import { notify } from "../ui/toast";
 import { localAdjust, type LocalAdjusted, type LocalEditor } from "../work/api";
 import { ctxLabel, errText, gb, tps } from "./localFormat";
@@ -79,7 +79,7 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
     <div className="team-group">
       <div className="team-ghead">
         <Icon name="gear" />
-        <span>Ajustar a mano</span>
+        <h2 className="team-gtitle">Ajustar a mano</h2>
         <span className="rule" />
         <span className="team-side">{ed.medidoCon ? `lo medido era ${ed.medidoCon}` : "al lado de cada opción, lo que se midió"}</span>
       </div>
@@ -89,9 +89,9 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
             <label>Contexto</label>
             {ed.contextoMax && <span>aprendió con {ctxLabel(ed.contextoMax)}</span>}
           </div>
-          <div className="lm-ctx" role="radiogroup" aria-label="Contexto">
+          <div className="lm-ctx" role="radiogroup" onKeyDown={rovingKeys} aria-label="Contexto">
             {ed.contextos.map((o) => (
-              <button key={o.tokens} type="button" role="radio" aria-checked={ctx === o.tokens} className={o.estado === "no_cabe" ? "no" : ""} onClick={() => setCtx(o.tokens)}>
+              <button key={o.tokens} type="button" role="radio" aria-checked={ctx === o.tokens} tabIndex={tabStop(ctx === o.tokens)} className={o.estado === "no_cabe" ? "no" : ""} onClick={() => setCtx(o.tokens)}>
                 <b>{ctxLabel(o.tokens)}</b>
                 <small>{o.estado === "no_cabe" ? "no cabe" : o.memoriaMb ? gb(o.memoriaMb) : "sin medir"}</small>
               </button>
@@ -104,9 +104,9 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
             <label>Aceleración</label>
             <span>comparada con escribir sin acelerar</span>
           </div>
-          <div className="ag-caps lm-accs" role="radiogroup" aria-label="Aceleración">
+          <div className="ag-caps lm-accs" role="radiogroup" onKeyDown={rovingKeys} aria-label="Aceleración">
             {ed.aceleraciones.map((o) => (
-              <button key={o.clave} type="button" role="radio" className="ag-cap" aria-pressed={acc === o.clave} aria-checked={acc === o.clave} onClick={() => setAcc(o.clave)}>
+              <button key={o.clave} type="button" role="radio" className="ag-cap" aria-checked={acc === o.clave} tabIndex={tabStop(acc === o.clave)} onClick={() => setAcc(o.clave)}>
                 <span className="dot" />
                 <b>
                   {o.nombre}

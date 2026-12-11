@@ -353,10 +353,10 @@
   background: var(--well-bg);
   box-shadow: var(--sh-well);
 }
-.ag-cap[aria-pressed="true"] .dot {
+.ag-cap[aria-checked="true"] .dot {
   background: radial-gradient(circle, var(--accent) 0 4px, var(--well-bg) 4.5px);
 }
-.ag-cap[aria-pressed="true"] {
+.ag-cap[aria-checked="true"] {
   box-shadow:
     0 0 0 1.5px var(--accent),
     var(--sh-card);

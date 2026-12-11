@@ -7,3 +7,4 @@ export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePan
 export { collapse, EASE_IN, EASE_OUT, reducedMotion, replay, useBump, useFlip } from "./motion";
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";
 export { installTooltips } from "./tooltip";
+export { rovingKeys, tabStop } from "./roving";
