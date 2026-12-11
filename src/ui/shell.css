@@ -88,18 +88,23 @@
 }
 .nav-brand {
   display: flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 9px;
   min-width: 0;
-  padding: 2px 6px;
-  font: 700 18px/1 var(--display);
-  letter-spacing: -0.01em;
+  height: 24px;
+  padding: 0 6px;
   color: var(--accent);
   white-space: nowrap;
 }
-.nav-brand sup {
-  font-size: 12px;
-  font-weight: 600;
+/* El símbolo se queda en el riel (16 px de la orilla: centrado en los 56 del riel); la palabra se desvanece. */
+.nav-brand .brand-mark {
+  flex: none;
+  display: block;
+}
+.nav-brand .brand-word {
+  flex: none;
+  display: block;
+  margin-top: 1px;
 }
 .nav-brand .test-tag {
   margin-left: 8px;
@@ -204,7 +209,7 @@
   transform: translateX(calc((1 - var(--full)) * -6px));
 }
 /* Lo que solo vive en el menú completo se desvanece corriéndose hacia la orilla. */
-.nav-panel :is(.nav-brand, .newtask > span, .newtask > kbd, .nav-sec > *, .pool-meter > span, .nav-link > .label, .nav-link > .live:not(.rail-live), .nav-link > .counter:not(.rail-badge), .nav-link > .paused-tag) {
+.nav-panel :is(.nav-brand > :not(.brand-mark), .newtask > span, .newtask > kbd, .nav-sec > *, .pool-meter > span, .nav-link > .label, .nav-link > .live:not(.rail-live), .nav-link > .counter:not(.rail-badge), .nav-link > .paused-tag) {
   opacity: var(--full);
 }
 .nav-link .init {

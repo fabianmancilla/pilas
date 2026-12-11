@@ -380,7 +380,8 @@ mod win {
     /// Nombre e ícono de los avisos para una app sin instalador (Windows 10+).
     pub fn register(aumid: &str, name: &str) -> Result<(), String> {
         let icon = dirs::home_dir().ok_or("sin carpeta de usuario")?.join(".pilas").join("pilas-avisos.png");
-        if !icon.is_file() {
+        // Se reescribe si cambió (un logotipo nuevo); antes solo se escribía si faltaba y quedaba el viejo.
+        if std::fs::read(&icon).ok().as_deref() != Some(ICON_PNG) {
             if let Some(dir) = icon.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }

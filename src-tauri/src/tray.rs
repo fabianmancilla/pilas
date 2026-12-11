@@ -176,12 +176,30 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 open_by_user(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = tray_icon().or_else(|| app.default_window_icon().cloned()) {
+        tray = tray.icon(icon);
     }
     tray.build(app)?;
     schedule_tooltip(app);
     Ok(())
+}
+
+/// Ícono de la bandeja al tamaño de ícono chico del sistema (16 px al 100 %, 24 px al 150 %…), tomado del
+/// `icon.ico` del ejecutable, que trae un dibujo propio para 16, 24, 32 y 48 px. El de la ventana es el grande
+/// (32 px escalado) y Windows lo achicaba en la bandeja: se veía borroso.
+#[cfg(windows)]
+fn tray_icon() -> Option<tauri::image::Image<'static>> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    let size = match unsafe { GetSystemMetrics(SM_CXSMICON) } {
+        n if n > 0 => n as u32,
+        _ => 16,
+    };
+    tauri::image::Image::from_app_icon_resource(size).ok()
+}
+
+#[cfg(not(windows))]
+fn tray_icon() -> Option<tauri::image::Image<'static>> {
+    None
 }
 
 /// Texto del tooltip: «Pilas · 1 trabajando · 2 te necesitan».

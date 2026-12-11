@@ -11,6 +11,7 @@ import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
+import { BrandMark, BrandWord } from "../ui/Brand";
 
 type Live = { working: boolean; attention: number };
 
@@ -206,8 +207,8 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
     <aside className="panel nav-panel" id="nav-panel" aria-label="Navegación">
       <div className="nav-top">
         <div className="nav-brand">
-          <span>Pilas</span>
-          <sup>π</sup>
+          <BrandMark />
+          <BrandWord />
           {testInstance && (
             <em className="test-tag" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
               PRUEBA
