@@ -890,6 +890,9 @@ impl Pool {
             p.kill();
         }
         self.embed.stop();
+        if let Some(l) = crate::local::global() {
+            l.stop();
+        }
     }
 
     /// Retrospectiva de una ejecución ahora (botón de la Tarea): primero en la cola y aunque ya esté al día.
@@ -1181,6 +1184,11 @@ impl Pool {
         if !claude {
             if let Some(vars) = self.embed.ensure() {
                 env.extend(vars);
+            }
+            // Modelos locales (local.rs): el router de llama.cpp corre mientras haya procesos de Pi;
+            // el modelo se carga al primer pedido, sea de la tarea o de un subagente.
+            if let Some(l) = crate::local::global() {
+                l.ensure();
             }
         }
         env.extend(self.cfg.extra_env.iter().cloned());
@@ -1804,8 +1812,19 @@ impl Pool {
         // rato que un proceso inactivo.
         if self.lock().live.is_empty() {
             self.embed.reap(self.cfg.idle_timeout);
+            // Sin procesos de Pi (ni pruebas de agentes con modelo local), el router también se va.
+            if let Some(l) = crate::local::global() {
+                if crate::agents::local_test_running() {
+                    l.touch();
+                } else {
+                    l.reap(self.cfg.idle_timeout);
+                }
+            }
         } else {
             self.embed.touch();
+            if let Some(l) = crate::local::global() {
+                l.touch();
+            }
         }
         let (expired, grants) = self.lock().broker.expire(Instant::now(), TURN_TTL_MODEL, TURN_TTL_DESKTOP, TURN_TTL_FILE);
         for a in &expired {

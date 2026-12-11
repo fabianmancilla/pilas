@@ -209,6 +209,28 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     write_atomic(&agent.join("settings.json"), &text)
 }
 
+/// Pone a la vista modelos recién dados de alta (modelos locales): si `enabledModels` es una lista
+/// explícita, los agrega; sin lista, Pi ya muestra todos.
+pub(crate) fn models_show(agent_dir: &Path, models: &[String]) -> Result<(), String> {
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut json = read_settings(agent_dir)?;
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    let Some(list) = obj.get_mut("enabledModels").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let before = list.len();
+    for m in models {
+        if !list.iter().any(|v| v.as_str() == Some(m)) {
+            list.push(Value::String(m.clone()));
+        }
+    }
+    if list.len() == before {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    write_atomic(&agent_dir.join("settings.json"), &text)
+}
+
 /// «Conectar» un proveedor: abre una consola donde TÚ pegas la llave (Pi `auth login --api-key`, sin
 /// mostrarla). Pilas nunca la ve; al cerrar la consola, «Actualizar» trae sus modelos (ocultos).
 #[tauri::command]

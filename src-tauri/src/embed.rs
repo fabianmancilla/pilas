@@ -75,7 +75,7 @@ pub fn random_token() -> String {
 }
 
 /// Un puerto libre de 127.0.0.1 (el servicio lo usará toda la vida de Pilas).
-fn free_port() -> Option<u16> {
+pub(crate) fn free_port() -> Option<u16> {
     let l = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
     l.local_addr().ok().map(|a| a.port())
 }
