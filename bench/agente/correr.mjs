@@ -2,8 +2,8 @@
 // configuración y mide si las resuelve (tests ocultos), llamadas a herramientas, errores, tokens y tiempo.
 //
 //   node bench/agente/correr.mjs --verificar                 -> comprueba tareas + soluciones de referencia (sin modelo)
-//   node bench/agente/correr.mjs <configs.json> [--nivel facil|dificil] [--tareas a,b] [--semillas 2] [--configs x,y]
-//   (sin --nivel corre las dos; las difíciles están en tareas-dificiles.mjs)
+//   node bench/agente/correr.mjs <configs.json> [--nivel facil|dificil|experto] [--tareas a,b] [--semillas 2] [--configs x,y]
+//   (sin --nivel corre todas; tareas.mjs, tareas-dificiles.mjs, tareas-expertas.mjs)
 //
 // configs.json: [{ "nombre", "exe", "args": [...llama-server], "thinking": "off"|"high", "thinkingFormat": "qwen-chat-template" }]
 // o «registro»: los modelos locales de Pilas tal como corren (pi.mjs › delRegistro), p. ej.
@@ -14,12 +14,17 @@ import { join, dirname } from "node:path";
 import { TAREAS as FACILES } from "./tareas.mjs";
 import { SOLUCIONES as SOL_FACILES } from "./soluciones.mjs";
 import { TAREAS_DIFICILES, SOLUCIONES_DIFICILES } from "./tareas-dificiles.mjs";
+import { TAREAS_EXPERTAS, SOLUCIONES_EXPERTAS } from "./tareas-expertas.mjs";
 import { AQUI, SCRATCH, arg, agentDir, servidor, apagar, correrPi, leerConfigs } from "./pi.mjs";
 
 // git desde spawnSync a veces falla con EPERM según el PATH: ruta fija si existe.
 const GIT = process.env.GIT || (existsSync("C:/Program Files/Git/cmd/git.exe") ? "C:/Program Files/Git/cmd/git.exe" : "git");
-const TAREAS = [...FACILES.map((t) => ({ ...t, nivel: "facil" })), ...TAREAS_DIFICILES.map((t) => ({ ...t, nivel: "dificil" }))].filter((t) => !arg("--nivel") || t.nivel === arg("--nivel"));
-const SOLUCIONES = { ...SOL_FACILES, ...SOLUCIONES_DIFICILES };
+const TAREAS = [
+  ...FACILES.map((t) => ({ ...t, nivel: "facil" })),
+  ...TAREAS_DIFICILES.map((t) => ({ ...t, nivel: "dificil" })),
+  ...TAREAS_EXPERTAS.map((t) => ({ ...t, nivel: "experto" })),
+].filter((t) => !arg("--nivel") || t.nivel === arg("--nivel"));
+const SOLUCIONES = { ...SOL_FACILES, ...SOLUCIONES_DIFICILES, ...SOLUCIONES_EXPERTAS };
 
 function materializar(dir, archivos) {
   for (const [p, c] of Object.entries(archivos)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), c); }
