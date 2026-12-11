@@ -223,3 +223,9 @@
   .away-sep { margin-left: 50px; }
   .sa-desc { flex-basis: 100%; order: 5; white-space: normal; }
 }
+
+/* Lo que el modelo está escribiendo (un archivo, un cambio): sus últimas líneas, con un cursor. */
+.out.out--live { max-height: none; color: var(--text-2); }
+.out--live .caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 1px; vertical-align: text-bottom; background: var(--accent); opacity: 0.7; animation: caret-blink 1s steps(1) infinite; }
+@keyframes caret-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .out--live .caret { animation: none; } }

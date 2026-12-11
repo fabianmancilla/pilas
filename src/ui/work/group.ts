@@ -38,7 +38,8 @@ export const isQuiet = (s: Step) => s.kind === "thought" || s.item.name === "tas
 export function stepTimes(s: Step): { at: number; end?: number } {
   if (s.kind === "thought") return { at: s.at, end: s.streaming ? undefined : s.at };
   const t = s.item;
-  if (t.status === "running") return { at: t.startedAt };
+  // Lo que el modelo todavía escribe cuenta desde que empezó a escribirlo.
+  if (t.status === "running") return { at: t.draftAt ?? t.startedAt };
   return { at: t.startedAt, end: t.durationMs !== undefined ? t.startedAt + t.durationMs + (t.waitedMs ?? 0) : t.startedAt };
 }
 
@@ -77,7 +78,14 @@ export function groupItems(items: Item[]): Part[] {
           // Varios subagentes seguidos (en paralelo) van en la misma tarjeta.
           if (prev?.kind === "agents") out[out.length - 1] = { ...prev, tools: [...prev.tools, it] };
           else out.push({ kind: "agents", id: `ag:${it.id}`, tools: [it], at: it.startedAt });
-        } else steps.push({ kind: "tool", id: it.id, item: it });
+        } else {
+          // Si ya pasó a una herramienta, lo que pensaba antes ya terminó (aunque su mensaje siga abierto).
+          for (let i = 0; i < steps.length; i++) {
+            const s = steps[i];
+            if (s.kind === "thought" && s.streaming) steps[i] = { ...s, streaming: false };
+          }
+          steps.push({ kind: "tool", id: it.id, item: it });
+        }
         break;
       case "assistant":
         // Lo que pensó va antes de lo que dice, como un paso más (tenue, se abre).

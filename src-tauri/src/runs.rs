@@ -104,6 +104,9 @@ pub struct Tracker {
     turn_open: bool,
     /// Herramientas trabajando en este turno (`tool_execution_start` sin su `_end`).
     tools_running: usize,
+    /// Modelo local: antes del primer token procesa el contexto en esta máquina (se dice «leyendo»);
+    /// uno remoto puede generar sin mandar nada hasta el final (glm-5.4 manda la herramienta de golpe).
+    pub local: bool,
 }
 
 impl Tracker {
@@ -168,8 +171,19 @@ impl Tracker {
                 self.last_error = None;
                 self.turn_open = true;
                 self.tools_running = 0;
-                self.set_activity(Some("pensando".into()), &mut out);
+                self.set_activity(Some(self.before_first_token().into()), &mut out);
             }
+            // Lo que el modelo va mandando, por partes: razonamiento, respuesta o una herramienta que
+            // escribe (con un modelo local escribir un archivo largo dura minutos: antes no se veía).
+            "message_update" => match v.pointer("/assistantMessageEvent/type").and_then(Value::as_str) {
+                Some("thinking_start") => self.set_activity(Some("pensando".into()), &mut out),
+                Some("text_start") => self.set_activity(Some(ANSWERING.into()), &mut out),
+                Some("toolcall_start") => {
+                    let name = v.pointer("/assistantMessageEvent/toolName").and_then(Value::as_str).unwrap_or("");
+                    self.set_activity(Some(composing_tool(name)), &mut out)
+                }
+                _ => {}
+            },
             "tool_execution_start" => {
                 self.tools_running += 1;
                 let args = v.get("args").unwrap_or(&Value::Null);
@@ -193,12 +207,9 @@ impl Tracker {
                 if let Some(usd) = v.pointer("/result/details/costUsd").and_then(Value::as_f64).filter(|c| *c > 0.0) {
                     out.push(Effect::ExtraCost(usd));
                 }
-                self.set_activity(Some("pensando".into()), &mut out)
-            }
-            "message_start" if v.pointer("/message/role").and_then(Value::as_str) == Some("assistant") => {
-                if self.activity.as_deref() == Some("pensando") || self.activity.is_none() {
-                    self.set_activity(Some("escribiendo".into()), &mut out);
-                }
+                // Antes de su siguiente token el modelo lee el resultado (con uno local, si el contexto
+                // cambió, releerlo todo puede tardar casi un minuto).
+                self.set_activity(Some(self.before_first_token().into()), &mut out)
             }
             "message_end" if v.pointer("/message/role").and_then(Value::as_str) == Some("assistant") => {
                 let stop = v.pointer("/message/stopReason").and_then(Value::as_str).unwrap_or("");
@@ -249,11 +260,39 @@ impl Tracker {
         self.open_dialogs.is_empty()
     }
 
+    pub fn for_model(local: bool) -> Self {
+        Self { local, ..Self::default() }
+    }
+
+    /// Qué decir mientras el modelo todavía no manda nada.
+    fn before_first_token(&self) -> &'static str {
+        if self.local { READING } else { WAITING }
+    }
+
     fn set_activity(&mut self, a: Option<String>, out: &mut Vec<Effect>) {
         if self.activity != a {
             self.activity = a.clone();
             out.push(Effect::Activity(a));
         }
+    }
+}
+
+/// Antes del primer token de un modelo local: lo procesa aquí (cargarlo y leer el contexto puede tardar).
+pub const READING: &str = "leyendo la conversación";
+/// Antes del primer token de un modelo remoto.
+pub const WAITING: &str = "esperando al modelo";
+/// El modelo escribe su respuesta (texto).
+pub const ANSWERING: &str = "escribiendo la respuesta";
+
+/// Mientras el modelo todavía escribe la llamada a una herramienta (sus argumentos llegan por partes).
+pub fn composing_tool(name: &str) -> String {
+    match name {
+        "write" => "escribiendo un archivo".into(),
+        "edit" => "preparando un cambio".into(),
+        "bash" | "powershell" => "preparando un comando".into(),
+        "claude_code" => "preparando la tarea de Claude Code".into(),
+        n if n.to_lowercase().contains("agent") => "preparando un subagente".into(),
+        n => describe_tool(n, &Value::Null),
     }
 }
 
@@ -442,6 +481,10 @@ mod tests {
             &[
                 json!({"type": "agent_start"}),
                 json!({"type": "message_start", "message": {"role": "assistant"}}),
+                json!({"type": "message_update", "assistantMessageEvent": {"type": "thinking_start", "contentIndex": 0}}),
+                json!({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "contentIndex": 0, "delta": "a"}}),
+                json!({"type": "message_update", "assistantMessageEvent": {"type": "toolcall_start", "contentIndex": 1, "id": "c1", "toolName": "edit"}}),
+                json!({"type": "message_update", "assistantMessageEvent": {"type": "toolcall_delta", "contentIndex": 1, "delta": "{\"path\""}}),
                 json!({"type": "tool_execution_start", "toolName": "edit", "args": {"path": "C:\\repo\\engine\\lib\\policy.ts"}}),
                 json!({"type": "tool_execution_end", "toolName": "edit"}),
                 json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop"}}),
@@ -452,10 +495,11 @@ mod tests {
         assert_eq!(
             fx,
             vec![
+                Effect::Activity(Some(WAITING.into())),
                 Effect::Activity(Some("pensando".into())),
-                Effect::Activity(Some("escribiendo".into())),
+                Effect::Activity(Some("preparando un cambio".into())),
                 Effect::Activity(Some("editando policy.ts".into())),
-                Effect::Activity(Some("pensando".into())),
+                Effect::Activity(Some(WAITING.into())),
                 Effect::Activity(None),
                 Effect::TurnSettled { aborted: false, error: None },
             ]

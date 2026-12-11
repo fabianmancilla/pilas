@@ -22,7 +22,66 @@ export type StepInfo = {
 };
 
 /** Lo mínimo de una herramienta que hace falta para describirla. */
-export type ToolLike = { name: string; args: Record<string, unknown>; output: string; status: "running" | "done" | "error" };
+export type ToolLike = { name: string; args: Record<string, unknown>; output: string; status: "running" | "done" | "error"; pending?: boolean; draft?: string };
+
+/**
+ * Los argumentos de una herramienta que el modelo todavía escribe: llegan como JSON a medias
+ * (`{"path":"a.html","content":"<html>\n<bo`). Se cierra lo que quedó abierto (la cadena, los
+ * objetos y listas) y se lee; si aun así no se puede, queda vacío.
+ */
+export function partialArgs(draft: string): Record<string, unknown> {
+  const s = draft.trim();
+  if (!s) return {};
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    /* a medias: se cierra abajo */
+  }
+  const stack: string[] = [];
+  let inStr = false;
+  let esc = false;
+  for (const ch of s) {
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === "{" || ch === "[") stack.push(ch === "{" ? "}" : "]");
+    else if (ch === "}" || ch === "]") stack.pop();
+  }
+  let t = esc ? s.slice(0, -1) : s;
+  if (inStr) t += '"';
+  t = t.replace(/[,:]\s*$/, (m) => (m.trim() === ":" ? ":null" : ""));
+  const close = stack.reverse().join("");
+  // Si lo último es una clave sin valor (`,"con`), se quita: lo demás sí se puede leer.
+  for (const c of [t, t.replace(/([{,])\s*"(?:[^"\\]|\\.)*"\s*$/, (_m, p) => (p === "{" ? "{" : ""))]) {
+    try {
+      const v = JSON.parse(c + close);
+      return v && typeof v === "object" ? v : {};
+    } catch {
+      /* siguiente intento */
+    }
+  }
+  return {};
+}
+
+const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
+const lineCount = (s: string) => (s ? s.split("\n").length : 0);
+
+/** Lo que una herramienta en escritura lleva hasta ahora, para verlo crecer: el texto que escribe. */
+export function draftText(t: ToolLike): string {
+  if (!t.pending || t.draft === undefined) return "";
+  const a = partialArgs(t.draft);
+  if (t.name === "write") return str(a.content);
+  if (t.name === "edit") {
+    const edits = Array.isArray(a.edits) ? a.edits : [a];
+    const last = edits[edits.length - 1] as Record<string, unknown> | undefined;
+    return str(last?.newText ?? last?.new_string ?? "");
+  }
+  if (t.name === "bash" || t.name === "powershell") return str(a.command);
+  return "";
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const cut = (s: string, n: number) => {
@@ -293,6 +352,33 @@ const DESK: Record<string, [string, string]> = {
 };
 
 export function describeTool(t: ToolLike): StepInfo {
+  if (t.pending) return describeDraft(t);
+  return describeRun(t);
+}
+
+/** Mientras el modelo la escribe: qué prepara y cuánto lleva (crece en vivo). */
+function describeDraft(t: ToolLike): StepInfo {
+  const a = { ...t.args, ...(t.draft !== undefined ? partialArgs(t.draft) : {}) };
+  const base = describeRun({ ...t, args: a, pending: undefined });
+  const path = str(a.path ?? a.file_path);
+  const text = draftText(t);
+  switch (t.name) {
+    case "write":
+      // Algunos modelos (Inkling) mandan el contenido antes que la ruta: el nombre llega al final.
+      return { ...base, act: path ? `Escribe ${code(leaf(path))}` : text ? "Escribe un archivo" : "Empieza a escribir un archivo", tags: text ? [kb(text.length), plural(lineCount(text), "línea", "líneas")] : [] };
+    case "edit": {
+      const n = Array.isArray(a.edits) ? a.edits.length : 0;
+      return { ...base, act: path ? `Prepara un cambio en ${code(leaf(path))}` : "Prepara un cambio", tags: n > 1 ? [`${n} cambios`] : text ? [plural(lineCount(text), "línea", "líneas")] : [] };
+    }
+    case "bash":
+    case "powershell":
+      return { ...base, act: text ? `Prepara ${code(cut(text.split("\n")[0], 60))}` : "Prepara un comando", tags: [] };
+    default:
+      return { ...base, tags: [] };
+  }
+}
+
+function describeRun(t: ToolLike): StepInfo {
   const a = t.args ?? {};
   const running = t.status === "running";
   const path = str(a.path ?? a.file_path);

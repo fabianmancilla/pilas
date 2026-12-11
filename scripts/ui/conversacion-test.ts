@@ -3,7 +3,7 @@
  *   node scripts/ui/conversacion-test.ts
  */
 import assert from "node:assert/strict";
-import { commandsOf, describeCommand, describeTool, leaf, testCounts } from "../../src/ui/work/describe.ts";
+import { commandsOf, describeCommand, describeTool, draftText, leaf, partialArgs, testCounts } from "../../src/ui/work/describe.ts";
 import { editDiff, groupItems } from "../../src/ui/work/group.ts";
 import { dayLabel, hm, span } from "../../src/ui/work/time.ts";
 import { registerHooks } from "node:module";
@@ -11,7 +11,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 
 // store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
-const { itemsFromMessages } = await import("../../src/pi/store.ts");
+const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -215,6 +215,64 @@ caso("pasos leídos del archivo: hora de inicio real y lo que sigue corriendo", 
   assert.ok(done[1].kind === "tool" && done[1].status === "done", "sin resultado y sin `open`: terminado");
   const live = itemsFromMessages(msgs, { open: true });
   assert.ok(live[1].kind === "tool" && live[1].status === "running", "con `open`: sigue corriendo");
+});
+
+caso("argumentos a medias: se leen mientras el modelo los escribe", () => {
+  assert.deepEqual(partialArgs(""), {});
+  assert.deepEqual(partialArgs('{"path":"a.html","content":"<html>\\n<bo'), { path: "a.html", content: "<html>\n<bo" });
+  assert.deepEqual(partialArgs('{"path":"a.html","con'), { path: "a.html" }, "clave a medias: se ignora");
+  assert.deepEqual(partialArgs('{"path":"x.ts","edits":[{"oldText":"a","newText":"b\\'), { path: "x.ts", edits: [{ oldText: "a", newText: "b" }] }, "escape a medias");
+  assert.deepEqual(partialArgs('{"command":"cargo build"}'), { command: "cargo build" });
+});
+
+caso("una herramienta en escritura: aparece al empezar, crece, y al correr es la misma", () => {
+  const ev = (data: unknown) => ({ type: "bridge" as const, ev: { kind: "event" as const, data: data as never } });
+  const up = (ame: unknown) => ev({ type: "message_update", assistantMessageEvent: ame });
+  let st = reducer(initialState, ev({ type: "agent_start" }));
+  st = reducer(st, ev({ type: "message_start", message: { role: "assistant" } }));
+  st = reducer(st, up({ type: "toolcall_start", contentIndex: 0, id: "c1", toolName: "write" }));
+  let t = st.items.find((x) => x.kind === "tool");
+  assert.ok(t && t.kind === "tool" && t.pending && t.status === "running");
+  assert.equal(describeTool(t).act, "Empieza a escribir un archivo");
+  st = reducer(st, up({ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"C:/p/juego.html","content":"<html>\\n<body>\\n' }));
+  st = reducer(st, up({ type: "toolcall_delta", contentIndex: 0, delta: '<h1>Hola' }));
+  t = st.items.find((x) => x.kind === "tool")!;
+  assert.ok(t.kind === "tool");
+  assert.equal(describeTool(t).act, "Escribe `p/juego.html`");
+  assert.deepEqual(describeTool(t).tags, ["22 B", "3 líneas"]);
+  assert.equal(draftText(t), "<html>\n<body>\n<h1>Hola");
+  const sinRuta = { ...t, draft: '{"content":"a\\nb' };
+  assert.equal(describeTool(sinRuta).act, "Escribe un archivo", "el contenido llega antes que la ruta (Inkling)");
+  st = reducer(st, up({ type: "toolcall_end", contentIndex: 0, toolCall: { id: "c1", name: "write", arguments: { path: "C:/p/juego.html", content: "<html></html>" } } }));
+  st = reducer(st, ev({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content: [] } }));
+  st = reducer(st, ev({ type: "tool_execution_start", toolCallId: "c1", toolName: "write", args: { path: "C:/p/juego.html", content: "<html></html>" } }));
+  const tools = st.items.filter((x) => x.kind === "tool");
+  assert.equal(tools.length, 1, "la misma, no una segunda");
+  assert.ok(tools[0].kind === "tool" && !tools[0].pending && tools[0].draft === undefined && tools[0].args.path === "C:/p/juego.html");
+  assert.ok(tools[0].kind === "tool" && tools[0].draftAt! <= tools[0].startedAt, "su hora en la conversación es cuando empezó a escribirla");
+});
+
+caso("al pasar a una herramienta, lo que pensaba deja de decir «Pensando…»", () => {
+  const ev = (data: unknown) => ({ type: "bridge" as const, ev: { kind: "event" as const, data: data as never } });
+  const up = (ame: unknown) => ev({ type: "message_update", assistantMessageEvent: ame });
+  let st = reducer(initialState, ev({ type: "message_start", message: { role: "assistant" } }));
+  st = reducer(st, up({ type: "thinking_delta", contentIndex: 0, delta: "Voy a escribir el archivo." }));
+  const thought = (items: typeof st.items) => {
+    for (const p of groupItems(items)) if (p.kind === "steps") for (const s of p.steps) if (s.kind === "thought") return s.streaming;
+    return undefined;
+  };
+  assert.equal(thought(st.items), true);
+  st = reducer(st, up({ type: "toolcall_start", contentIndex: 1, id: "c2", toolName: "write" }));
+  assert.equal(thought(st.items), false);
+});
+
+caso("si el mensaje termina sin correrla (límite de salida), la herramienta en escritura queda como fallida", () => {
+  const ev = (data: unknown) => ({ type: "bridge" as const, ev: { kind: "event" as const, data: data as never } });
+  let st = reducer(initialState, ev({ type: "message_start", message: { role: "assistant" } }));
+  st = reducer(st, ev({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 1, id: "c9", toolName: "write" } }));
+  st = reducer(st, ev({ type: "message_end", message: { role: "assistant", stopReason: "length", content: [] } }));
+  const t = st.items.find((x) => x.kind === "tool")!;
+  assert.ok(t.kind === "tool" && t.status === "error" && !t.pending && /límite de salida/.test(t.output));
 });
 
 console.log(`ok: ${n} casos`);

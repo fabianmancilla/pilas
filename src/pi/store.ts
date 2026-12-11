@@ -67,6 +67,13 @@ export type Item =
       waitedMs?: number;
       /** `details` del resultado (p. ej. `agentId` de un subagente). */
       details?: Record<string, unknown>;
+      /** El modelo todavía no la ejecuta: la está escribiendo o la terminó de escribir y va a correr.
+       *  `draft` = sus argumentos tal como llegan (JSON a medias); `draftAt` = cuándo empezó a escribirla;
+       *  `ci` = su bloque en el mensaje (los pedazos llegan por bloque). */
+      pending?: boolean;
+      draft?: string;
+      draftAt?: number;
+      ci?: number;
     }
   | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error"; at: number };
 
@@ -174,6 +181,40 @@ function updateAt(items: Item[], index: number, patch: (it: Item) => Item): Item
   return next;
 }
 
+type ToolItemT = Extract<Item, { kind: "tool" }>;
+
+/** Una herramienta que el modelo escribe: aparece con `toolcall_start`, crece con cada `toolcall_delta`
+ *  y con `toolcall_end` queda con sus argumentos completos, lista para correr (`tool_execution_start`). */
+function composing(state: State, ame: any): State {
+  if (ame.type === "toolcall_start") {
+    const now = Date.now();
+    const id = toolKey((k) => state.items.some((it) => it.id === k), String(ame.id ?? uid("tc")));
+    const it: ToolItemT = { kind: "tool", id, callId: String(ame.id ?? id), name: String(ame.toolName ?? ""), args: {}, status: "running", output: "", startedAt: now, pending: true, draft: "", draftAt: now, ci: ame.contentIndex };
+    return { ...state, items: [...state.items, it] };
+  }
+  let index = -1;
+  for (let i = state.items.length - 1; i >= 0 && index < 0; i--) {
+    const it = state.items[i];
+    if (it.kind === "tool" && it.pending && it.ci === ame.contentIndex) index = i;
+  }
+  if (index < 0) return state;
+  return {
+    ...state,
+    items: updateAt(state.items, index, (it) => {
+      if (it.kind !== "tool") return it;
+      if (ame.type === "toolcall_delta") return { ...it, draft: (it.draft ?? "") + String(ame.delta ?? "") };
+      const call = ame.toolCall ?? {};
+      return { ...it, callId: call.id ? String(call.id) : it.callId, args: call.arguments && typeof call.arguments === "object" ? call.arguments : it.args, draft: undefined };
+    }),
+  };
+}
+
+/** Las que seguían escribiéndose cuando el mensaje terminó sin pedir herramientas: no van a correr. */
+function dropPending(items: Item[], why: string): Item[] {
+  if (!items.some((it) => it.kind === "tool" && it.pending)) return items;
+  return items.map((it) => (it.kind === "tool" && it.pending ? { ...it, pending: undefined, draft: undefined, ci: undefined, status: "error" as const, output: why, durationMs: 0 } : it));
+}
+
 function updateTool(items: Item[], toolCallId: string, patch: (it: Extract<Item, { kind: "tool" }>) => Item) {
   let index = -1;
   for (let i = items.length - 1; i >= 0 && index < 0; i--) {
@@ -197,8 +238,8 @@ function onPiEvent(state: State, e: PiEvent): State {
       return {
         ...go(state, "idle", "agent_settled"),
         items: e.aborted
-          ? [...state.items, { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn", at: Date.now() }]
-          : state.items,
+          ? [...dropPending(state.items, "Se detuvo mientras la escribía."), { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn", at: Date.now() }]
+          : dropPending(state.items, "No llegó a correr."),
       };
 
     case "message_start": {
@@ -220,6 +261,7 @@ function onPiEvent(state: State, e: PiEvent): State {
 
     case "message_update": {
       const ame = e.assistantMessageEvent ?? {};
+      if (ame.type === "toolcall_start" || ame.type === "toolcall_delta" || ame.type === "toolcall_end") return composing(state, ame);
       if (ame.type !== "text_delta" && ame.type !== "thinking_delta") return state;
       const index = lastStreaming(state.items);
       return {
@@ -237,6 +279,8 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "message_end": {
       const m = e.message ?? {};
       if (m.role !== "assistant") return state;
+      // Herramientas que el modelo empezó a escribir y no van a correr (se cortó, falló, llegó a su límite).
+      const dropped = m.stopReason === "toolUse" ? null : m.stopReason === "length" ? "Se cortó: el modelo llegó a su límite de salida mientras la escribía." : "Se interrumpió mientras la escribía.";
       const blocks: any[] = Array.isArray(m.content) ? m.content : [];
       const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
       const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking).join("\n");
@@ -251,7 +295,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           cost: state.usage.cost + (u.cost?.total ?? 0),
           toolCost: state.usage.toolCost,
         },
-        items: updateAt(state.items, index, (it) =>
+        items: updateAt(dropped ? dropPending(state.items, dropped) : state.items, index, (it) =>
           it.kind !== "assistant"
             ? it
             : {
@@ -268,7 +312,17 @@ function onPiEvent(state: State, e: PiEvent): State {
       };
     }
 
-    case "tool_execution_start":
+    case "tool_execution_start": {
+      // Ya la veíamos mientras el modelo la escribía: ahora corre (su tiempo cuenta desde aquí).
+      const i = state.items.findIndex((it) => it.kind === "tool" && it.pending && it.callId === e.toolCallId);
+      if (i >= 0) {
+        return {
+          ...state,
+          items: updateAt(state.items, i, (it) =>
+            it.kind !== "tool" ? it : { ...it, name: e.toolName ?? it.name, args: e.args ?? it.args, pending: undefined, draft: undefined, ci: undefined, startedAt: Date.now() },
+          ),
+        };
+      }
       return {
         ...state,
         items: [
@@ -285,6 +339,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           },
         ],
       };
+    }
 
     case "tool_execution_update":
       return {

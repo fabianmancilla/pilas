@@ -6,7 +6,7 @@ import { memo, useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Button";
 import { StateBadge, Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
-import { describeTool, leaf, plain } from "./describe";
+import { describeTool, draftText, leaf, plain } from "./describe";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { hm, hms, span } from "./time";
 import "./work.css";
@@ -55,11 +55,35 @@ export function clock(ms: number): string {
 
 const toolMs = (t: ToolItem) => t.durationMs ?? Date.now() - t.startedAt - (t.waitedMs ?? 0);
 const OUT_LINES = 12;
+const LIVE_LINES = 6;
+
+/** Las últimas líneas de lo que el modelo escribe ahora (un archivo, un cambio, un comando): se ve llegar. */
+function DraftTail({ text, lines }: { text: string; lines: number }) {
+  const all = text.replace(/\s+$/, "").split("\n");
+  return (
+    <pre className="out out--live" aria-live="off">
+      {all.length > lines ? "…\n" : ""}
+      {all.slice(-lines).join("\n")}
+      <span className="caret" aria-hidden="true" />
+    </pre>
+  );
+}
 
 /** Lo que se ve al abrir un paso: el comando, las últimas líneas y «Ver toda». */
 function StepDetail({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
   if (step.kind === "thought") return <div className="step-detail"><div className="out out--text">{step.text}</div></div>;
   const t = step.item;
+  if (t.pending) {
+    const text = draftText(t) || t.draft || "";
+    return (
+      <div className="step-detail">
+        <DraftTail text={text} lines={OUT_LINES} />
+        <div className="out-foot">
+          <span>{t.draft !== undefined ? "el modelo lo está escribiendo" : "listo para correr"}</span>
+        </div>
+      </div>
+    );
+  }
   const cmd = t.name === "bash" ? String(t.args.command ?? "") : "";
   const lines = (t.output ?? "").replace(/\s+$/, "").split("\n");
   const long = lines.length > OUT_LINES;
@@ -104,7 +128,9 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   useTick(!!t && running && !waiting);
   const info = t ? describeTool(t) : null;
   const fail = t?.status === "error";
-  const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash"));
+  const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash" || t.draft));
+  // Mientras el modelo escribe un archivo o un cambio, sus últimas líneas se ven sin abrir el paso.
+  const live = !!t?.pending && t.draft !== undefined && (t.name === "write" || t.name === "edit") ? draftText(t) : "";
   const title = step.kind === "thought" ? (running ? "Pensando…" : "Pensó") : running ? info!.act : info!.title;
   const time = waiting ? (waiting === "permiso" ? "espera tu permiso" : "espera tu respuesta") : t && !info?.quiet ? fmtDur(toolMs(t)) : "";
   const icon: IconName = step.kind === "thought" ? "think" : fail ? "fail" : info!.icon;
@@ -134,10 +160,18 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
         <span>
           <Inline text={title} />
         </span>
-        {!running && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
+        {(!running || t?.pending) && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
       </div>
       <span className={`t${waiting ? " is-wait" : ""}`}>{time}</span>
-      {open && <StepDetail step={step} onView={onView} />}
+      {open ? (
+        <StepDetail step={step} onView={onView} />
+      ) : (
+        live && (
+          <div className="step-detail">
+            <DraftTail text={live} lines={LIVE_LINES} />
+          </div>
+        )
+      )}
     </div>
   );
 });

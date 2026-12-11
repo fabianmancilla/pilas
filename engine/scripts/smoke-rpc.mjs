@@ -27,6 +27,7 @@ const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });
 // SMOKE_JSON=<archivo>: además, un resumen en JSON (lo lee scripts/pi-update.mjs al probar otra versión de Pi).
+const AME_T0 = Date.now();
 const report = { ok: false, error: null, reply: "", commands: [], widgets: [], notifies: [], dialogs: 0, stderr: "", tokens: null, counts: null };
 child.stderr.on("data", (d) => {
   report.stderr = (report.stderr + d).slice(-4000);
@@ -58,6 +59,21 @@ child.stdout.on("data", (chunk) => {
     counts[msg.type] = (counts[msg.type] ?? 0) + 1;
     if (process.env.SMOKE_VERBOSE && msg.type !== "message_update")
       console.error(`[evento] ${JSON.stringify(msg).slice(0, 300)}`);
+    // SMOKE_AME=1: cuenta cada tipo de pedazo del mensaje (text/thinking/toolcall _start/_delta/_end) y su hora,
+    // para ver qué manda en vivo cada proveedor (algunos mandan la llamada a una herramienta de golpe).
+    if (process.env.SMOKE_AME && msg.type === "message_update") {
+      const t = msg.assistantMessageEvent?.type ?? "?";
+      report.ame ??= {};
+      const ms = Date.now() - AME_T0;
+      report.ame[t] ??= { n: 0, first: ms };
+      report.ame[t].n += 1;
+      report.ame[t].last = ms;
+      // Cuánto pesa cada evento (si trae `partial`, el mensaje entero hasta ahora, crece con cada pedazo).
+      const bytes = JSON.stringify(msg).length;
+      report.ame[t].maxBytes = Math.max(report.ame[t].maxBytes ?? 0, bytes);
+      report.ame[t].totalBytes = (report.ame[t].totalBytes ?? 0) + bytes;
+      report.ame[t].sample ??= JSON.stringify(msg).slice(0, 600);
+    }
     if (msg.type === "message_update" && msg.assistantMessageEvent?.type === "text_delta") {
       report.reply += msg.assistantMessageEvent.delta;
       process.stdout.write(msg.assistantMessageEvent.delta);

@@ -2,6 +2,14 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Corregido: lo que el modelo escribe no se veía (11 dic)
+
+- Con un modelo local, escribir un archivo con `write` tardaba minutos sin nada en la conversación y la
+  línea decía «Pensando»/«Escribiendo»: los argumentos llegan por partes (`toolcall_delta`) y Pilas solo
+  miraba `tool_execution_start`. No era de estilos. Ahora el paso aparece al empezar y crece en vivo
+  (UX-CONVERSACION §14).
+- «Pensando…» seguía girando mientras el modelo ya escribía la herramienta.
+
 ## Corregido en la conversación v2 (11 dic)
 
 - «Corregir» un subagente usaba `window.prompt` (modal del sistema, bloquea la ventana): ahora es un campo dentro de su tarjeta (`ui/work/Agents.tsx`).
