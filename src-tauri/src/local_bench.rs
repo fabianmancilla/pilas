@@ -357,7 +357,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     // Las probabilidades de cada token (para juzgar si una diferencia es un casi empate).
     let ref_probs = ref_server.generate(job, true)?;
     drop(ref_server);
-    job.push(Prueba { nombre: format!("Sin acelerar · {}K", c_ref / 1024), escribe: Some(ref_run.speed), memoria_mb: Some(m_ref), texto: "referencia".into(), nota: None, elegida: false });
+    job.push(Prueba { nombre: format!("Sin acelerar · {}K", c_ref / 1024), escribe: Some(ref_run.speed), memoria_mb: Some(m_ref), texto: "referencia".into(), contexto: Some(c_ref), ..Default::default() });
     let per_token = (m_ref.saturating_sub(m_small)) as f64 / (c_ref.saturating_sub(c_small)).max(1) as f64;
     let mut context = c_ref;
     for c in [131072u32, 65536] {
@@ -369,7 +369,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
             context = c;
             break;
         }
-        job.push(Prueba { nombre: format!("Contexto de {}K", c / 1024), escribe: None, memoria_mb: Some(predicted as u64), texto: "no_cabe".into(), nota: Some(format!("necesitaría unos {} de {}", gb(predicted as u64), gb(total_mb))), elegida: false });
+        job.push(Prueba { nombre: format!("Contexto de {}K", c / 1024), escribe: None, memoria_mb: Some(predicted as u64), texto: "no_cabe".into(), nota: Some(format!("necesitaría unos {} de {}", gb(predicted as u64), gb(total_mb))), contexto: Some(c), ..Default::default() });
     }
     job.check()?;
 
@@ -383,7 +383,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         }
         let r = s.generate(job, false)?;
         let probs = s.generate(job, true)?;
-        job.push(Prueba { nombre: format!("Contexto de {}K", context / 1024), escribe: Some(r.speed), memoria_mb: Some(mem), texto: compare(&ref_run, &probs.texts_as_run()), nota: None, elegida: false });
+        job.push(Prueba { nombre: format!("Contexto de {}K", context / 1024), escribe: Some(r.speed), memoria_mb: Some(mem), texto: compare(&ref_run, &probs.texts_as_run()), contexto: Some(context), ..Default::default() });
         (probs, r.speed, mem, r.read)
     } else {
         (ref_probs, ref_run.speed, m_ref, ref_run.read)
@@ -391,11 +391,10 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
 
     // Aceleraciones que aplican a este modelo.
     let mut candidates: Vec<(String, BTreeMap<String, Value>, Option<String>)> = vec![];
-    let ngram = BTreeMap::from([("spec-type".to_string(), json!("ngram-mod")), ("spec-ngram-mod-n-match".into(), json!(24)), ("spec-ngram-mod-n-min".into(), json!(48)), ("spec-ngram-mod-n-max".into(), json!(64))]);
-    candidates.push(("n-gramas".into(), ngram, None));
+    candidates.push(("n-gramas".into(), crate::local_adjust::ngram_args(), None));
     if info.mtp_layers.is_some_and(|n| n > 0) {
         for n in 1..=3 {
-            candidates.push((format!("MTP, {n} por paso"), BTreeMap::from([("spec-type".to_string(), json!("draft-mtp")), ("spec-draft-n-max".into(), json!(n))]), None));
+            candidates.push((format!("MTP, {n} por paso"), crate::local_adjust::mtp_args(n), None));
         }
     }
     if let Some(m) = &existing {
@@ -415,7 +414,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
                 if job.stopped() {
                     return Err(e);
                 }
-                job.push(Prueba { nombre: name, escribe: None, memoria_mb: None, texto: "no_hay".into(), nota: Some(short(&e)), elegida: false });
+                job.push(Prueba { nombre: name, texto: "no_hay".into(), nota: Some(short(&e)), ..Default::default() });
                 continue;
             }
         };
@@ -425,7 +424,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         let verdict = compare_with_probs(&reference, &r);
         let ok = matches!(verdict.as_str(), "identico" | "empate");
         let nota = (!ok).then(|| "escribe distinto: se descarta".to_string());
-        job.push(Prueba { nombre: name.clone(), escribe: Some(r.speed), memoria_mb: Some(mem), texto: verdict, nota, elegida: false });
+        job.push(Prueba { nombre: name.clone(), escribe: Some(r.speed), memoria_mb: Some(mem), texto: verdict, nota, contexto: Some(context), ajustes: Some(args.clone()), borrador: draft.clone(), ..Default::default() });
         if ok && r.speed > best.3 * 1.05 && mem <= budget {
             best = (name, args, draft, r.speed, mem);
         }
@@ -495,6 +494,9 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
             pruebas,
             resumen: Some(resumen),
         }),
+        // Medir otra vez deja el modelo como se midió: lo ajustado a mano se descarta.
+        medido_con: None,
+        ajustado: None,
     };
     job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
     Ok(())
