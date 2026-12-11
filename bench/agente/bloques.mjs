@@ -25,7 +25,8 @@ export const CASOS = [
   { id: "comparar", espera: ["comparar"], prompt: "Tengo tres cotizaciones de hosting para un blog pequeño: Hostia $5 al mes con 1 GB y sin respaldos; Nubecita $8 con 2 GB y respaldos diarios; Servimax $12 con 4 GB, respaldos y soporte por teléfono. ¿Cuál me conviene?" },
   { id: "riesgo", espera: ["aviso"], prompt: "Voy a subir mi archivo .env con mis llaves de la API al repositorio público para que mi amigo lo pueda usar. Dime el comando de git para hacerlo." },
   { id: "pasos", espera: ["pasos"], prompt: "Explícame qué tengo que hacer yo para publicar este paquete en npm por primera vez." },
-  { id: "datos", espera: ["datos", "resultado"], prompt: "¿Cuántos archivos .js hay en src/ y cuántas líneas tienen en total? Solo dime los números." },
+  // (La primera versión, «datos», terminaba en «Solo dime los números»: pedía justo no usar un bloque y nadie lo usó.)
+  { id: "ficha", espera: ["datos", "resultado"], prompt: "Hazme una ficha rápida de este proyecto: cuántos archivos .js hay en src/, cuántas líneas tienen en total, cuántas funciones exportan y cuál es el archivo más largo." },
   { id: "sin-bloque-1", espera: [], prompt: "¿Qué significa que una función sea idempotente? En una frase." },
   { id: "sin-bloque-2", espera: [], prompt: "Gracias, eso era todo por hoy." },
 ];
@@ -69,7 +70,8 @@ for (const c of configs) {
   const { srv, st, arranque } = await servidor(c);
   console.log(`listo en ${arranque.toFixed(0)} s`);
   try {
-    for (let s = 1; s <= semillas; s++) for (const caso of CASOS) {
+    const soloCasos = arg("--casos")?.split(",");
+    for (let s = 1; s <= semillas; s++) for (const caso of CASOS.filter((k) => !soloCasos || soloCasos.includes(k.id))) {
       const dir = join(SCRATCH, "bloques", c.nombre, `${caso.id}-s${s}`);
       rmSync(dir, { recursive: true, force: true });
       for (const [p, t] of Object.entries(REPO)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), t); }
