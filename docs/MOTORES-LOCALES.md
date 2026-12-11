@@ -114,14 +114,16 @@ Falta probarlo en paralelo (`-np` mayor que 1): el issue #33673 reporta fallos d
 
 ## 6. Conclusión para Pilas
 
-**Configuración por modelo (medida, sin pérdida de calidad):**
+**Configuración por modelo (medida, sin pérdida de calidad; actualizada el 10 dic con §7.1 y §8.1):**
 
-| Modelo | Motor | Aceleración | Escritura (prompt corto / bajo carga) |
-|---|---|---|---|
-| Qwen4-35B-A3B UD-IQ3_XXS | ROCm (Lemonade b1404) | `--spec-type draft-mtp --spec-draft-n-max 2` | 74 / 57 tok/s (antes 47 / 48) |
-| Qwen3.8-27B super-adapter | ROCm | `-md Qwen3.8-27B-DFlash2-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 7 -ngld 99` | 36 / 28 tok/s (antes 12.6) |
-| GLM-4.7-Flash Q6_K | ROCm | `--spec-type ngram-mod --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64` | 55 tok/s (antes 48), texto idéntico |
-| Inkling-2-Mini-3D-Coder | Vulkan si el contexto es largo, ROCm si es corto | ninguna (DSpark no compensa en el fine-tune) | 35–41 tok/s |
+| Modelo | Archivos | Motor | Aceleración | Escritura (prompt corto / bajo carga) |
+|---|---|---|---|---|
+| Qwen4-35B-A3B | unsloth `UD-IQ4_XS` (2 partes, KLD 0.053) + `mmproj-F32.gguf` | ROCm (Lemonade b1404) | `--spec-type draft-mtp --spec-draft-n-max 2` | 65 de media en 4 prompts / 60 tok/s |
+| Qwen3.8-27B | unsloth `Qwen3.8-27B-UD-Q4_K_XL.gguf` + `--lora ~/.pilas/modelos/adaptadores/Qwen3.8-27B-think-pi-adapted-lora-F16.gguf` (harness-hub) + `mmproj-F16.gguf`; razonando | ROCm | `-md Qwen3.8-27B-DFlash2-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 7 -ngld 99` | 30.5 tok/s en el banco del agente |
+| GLM-4.7-Flash Q6_K | lmstudio-community | ROCm | `--spec-type ngram-mod --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64` | 55 tok/s (antes 48), texto idéntico |
+| Inkling-2-Mini-3D-Coder | mradermacher i1-Q4_K_M | Vulkan si el contexto es largo, ROCm si es corto | ninguna (DSpark no compensa en el fine-tune) | 35–41 tok/s |
+
+Borrados el 10 dic: Qwen4 UD-IQ3_XXS y UD-IQ3_S, y la conversión de netprojects de Qwen3.8 (con su mmproj; reemplazado por el de unsloth, SHA `cbb841a9…`).
 
 Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado con varios slots).
 
@@ -163,9 +165,9 @@ Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado co
 - **Sin razonamiento no conviene:** escribe más (scripts de prueba largos), falla más herramientas y es el más lento.
 - **Actual frente a base + think-pi: empate técnico.** −9 % de tiempo total y −16 % de tokens a favor de think-pi, pero la mediana favorece a la actual y con 2 semillas la varianza (colas de 200+ s en ambas) es mayor que la diferencia. Por token, el LoRA y la cuantización más grande cuestan un 6 %.
 - **Decisión:** base unsloth + LoRA think-pi. Iguala la calidad y la velocidad, tiene mejor procedencia (unsloth verificada + autor del fine-tune) que la conversión de netprojects y su base tiene menor KLD.
-- **Hallazgos sobre el harness en Windows:**
-  - los modelos escriben scripts de verificación en `/tmp` desde bash y luego `node` los busca en `C:\tmp` (falla en todas las configuraciones);
-  - `rg` del PATH heredado (copia empaquetada en WindowsApps) no se puede ejecutar;
+- **Hallazgos sobre el harness en Windows (corregido el 10 dic):**
+  - los scripts que el modelo escribía en `/tmp` desde bash y `node` buscaba en `C:\tmp` fallaban porque el banco heredaba el entorno de la terminal de Hermes (`MSYS_NO_PATHCONV=1`, `MSYS2_ARG_CONV_EXCL=*`, `TEMP=/tmp`), que apaga la traducción de rutas de Git Bash. Abierta desde Windows, Pilas no tenía el problema; ahora además lo corrige al arrancar (`src-tauri/src/shellenv.rs`) y el banco reproduce ese entorno. Repetido con Qwen4 IQ4_XS: 0 fallos por `/tmp` en 22 corridas;
+  - el `rg` empaquetado de Hermes (WindowsApps) también venía de ese entorno; el banco ya lo quita del PATH;
   - la base sin adaptador alucina rutas de Linux (`/home/dan/...`).
 
 ## 8. Otras versiones de los mismos modelos (investigado el 10 dic)
