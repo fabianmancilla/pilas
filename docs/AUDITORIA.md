@@ -165,8 +165,8 @@ Quedan (baja prioridad o para iterar contigo): «Otro intento» sigue siendo un 
 - Quién publica y huellas: API pública de Hugging Face por `curl.exe` (sin conexión: pregunta antes de seguir). Si el repositorio no está en HF (o el archivo no aparece), la huella no se comprueba y el paso queda en aviso, no en error.
 - Descargar el motor: el zip fijo de GitHub (lemonade-sdk) por `curl.exe`; SHA-256 del zip y del ejecutable; `MpCmdRun -Scan -ScanType 3` (código 2 = amenaza → no se usa). No instala nada ni toca exclusiones.
 - Una instancia de prueba (`lanzar-prueba.mjs`) corre su propio router: con la Pilas real abierta, las dos podrían tener un modelo pesado cargado a la vez. «Uno a la vez» vale dentro de cada instancia.
-- El registro se edita a mano hasta que exista «Dar de alta» en Equipo; un error de formato deja sin modelos locales (se dice en el log y en `local_overview`).
-- El motor no se descarga solo: si falta, los modelos locales no arrancan (el plan es descargarlo con permiso desde Equipo, con URL y SHA-256 fijos).
+- ✅ ~~El registro se edita a mano~~: «Dar de alta» y «Quitar de Pilas» lo escriben (11 dic). Solo «Ajustar a mano» sigue siendo editar `modelos.json`; un error de formato ahí deja sin modelos locales (se dice en el log y en `local_overview`).
+- ✅ ~~El motor no se descarga solo~~: «Falta el motor» › «Descargar» (11 dic; el clic es el permiso).
 - `motor-local.log` se vacía cada vez que arranca el router; en una sesión larga crece con cada pedido.
 - LM Studio sigue instalado y sus modelos siguen en `models.json` (proveedor `lmstudio`): se ocultan desde Equipo › Modelos.
 
