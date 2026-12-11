@@ -109,6 +109,11 @@ pub struct LocalModel {
     /// La medición con la que se eligieron sus ajustes (Equipo › el modelo › «Lo que se midió»).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub medicion: Option<Medicion>,
+    /// Si se ajustó a mano: cómo quedó al medirlo («Volver a lo medido») y cuándo se ajustó.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medido_con: Option<crate::local_adjust::Setup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ajustado: Option<String>,
 }
 
 /// Cómo corre un modelo en este equipo, medido: la configuración elegida y las que se probaron.
@@ -148,6 +153,13 @@ pub struct Prueba {
     pub nota: Option<String>,
     #[serde(default)]
     pub elegida: bool,
+    /// Con qué se corrió (para elegirla en «Ajustar a mano»): contexto, argumentos `spec-*` y borrador.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexto: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ajustes: Option<BTreeMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borrador: Option<String>,
 }
 
 fn auto() -> String {
@@ -425,6 +437,9 @@ pub struct LocalEngine {
     prepared: StdMutex<Prepared>,
     inner: StdMutex<Inner>,
     me: Weak<LocalEngine>,
+    /// Un ajuste guardado mientras una tarea usaba el modelo: el router relee sus presets (y reinicia
+    /// ese modelo) recién cuando arranca la siguiente tarea local, no en medio de la que corre.
+    reload_pending: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -473,6 +488,7 @@ pub fn prepare_with(agent_dir: &Path, registry_dir: &Path, engines: &Path) -> Ar
         }
     });
     let engine = Arc::new_cyclic(|me| LocalEngine {
+        reload_pending: std::sync::atomic::AtomicBool::new(false),
         agent_dir: agent_dir.to_path_buf(),
         registry_dir: registry_dir.to_path_buf(),
         engines: engines.to_path_buf(),
@@ -578,7 +594,16 @@ impl LocalEngine {
     /// sus presets: lo que se quitó y estaba cargado se descarga.
     pub fn refresh(&self) {
         self.refresh_files();
+        self.reload_pending.store(false, std::sync::atomic::Ordering::SeqCst);
         if self.running() {
+            let _ = http(self.port, &self.key, "GET", "/models?reload=1", None, Duration::from_secs(5));
+        }
+    }
+
+    /// Lo pendiente de un ajuste hecho con el modelo en uso. Solo lo llama el pool al arrancar una
+    /// tarea local (una a la vez: en ese momento nadie más lo usa).
+    pub fn apply_pending(&self) {
+        if self.reload_pending.swap(false, std::sync::atomic::Ordering::SeqCst) && self.running() {
             let _ = http(self.port, &self.key, "GET", "/models?reload=1", None, Duration::from_secs(5));
         }
     }
@@ -760,6 +785,29 @@ impl LocalEngine {
         Ok(removed)
     }
 
+    /// Cambia un modelo del registro («Ajustar a mano», «Volver a lo medido»).
+    /// `busy`: una tarea lo usa ahora; el router no relee sus presets hasta la siguiente tarea local
+    /// (releerlos reinicia el modelo cambiado y cortaría la que corre).
+    pub fn adjust(&self, id: &str, busy: bool, f: impl FnOnce(&mut LocalModel, Option<&GgufInfo>) -> Result<(), String>) -> Result<(), String> {
+        let info = self.prepared().infos.get(id).cloned();
+        let mut reg = load_registry(&self.registry_dir)?;
+        let m = reg.modelos.iter_mut().find(|m| m.id == id).ok_or_else(|| format!("{id} no está dado de alta"))?;
+        f(m, info.as_ref())?;
+        save_registry(&self.registry_dir, &reg)?;
+        if busy {
+            self.refresh_files();
+            self.reload_pending.store(true, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            self.refresh();
+        }
+        Ok(())
+    }
+
+    /// Si `id` está cargado en el router ahora.
+    pub fn is_loaded(&self, id: &str) -> bool {
+        self.live().models.iter().any(|m| m.id == id && m.status != "unloaded")
+    }
+
     /// Da de alta (o reemplaza, con el mismo id) un modelo en el registro.
     pub fn add(&self, model: LocalModel) -> Result<(), String> {
         if !valid_id(&model.id) {
@@ -903,9 +951,10 @@ pub fn save_registry(dir: &Path, reg: &Registry) -> Result<(), String> {
     crate::pi::write_atomic(&dir.join("modelos.json"), &(text + "\n"))
 }
 
+/// Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada).
 fn gpu_total_mb() -> Option<u64> {
     static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
-    *TOTAL.get_or_init(crate::gpumem::dedicated_total_mb)
+    *TOTAL.get_or_init(|| crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb).or_else(crate::gpumem::dedicated_total_mb))
 }
 
 // ───────────────────────────── HTTP con el router ─────────────────────────────
@@ -1033,6 +1082,8 @@ pub struct ModelView {
     /// Memoria de GPU medida (al darlo de alta o la más alta que se le vio cargado).
     pub memoria_mb: Option<u64>,
     pub alta: Option<String>,
+    /// Lo que necesita «Ajustar a mano».
+    pub editor: crate::local_adjust::Editor,
 }
 
 /// `…/.lmstudio/models/<org>/<repo>/…` o la caché de Hugging Face (`models--org--repo`).
@@ -1106,6 +1157,7 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
         memoria_mb: m.medicion.as_ref().and_then(|x| x.memoria_mb).or(seen_mb),
         medicion: m.medicion.clone(),
         alta: m.alta.clone(),
+        editor: crate::local_adjust::editor(m, info),
     }
 }
 
@@ -1209,6 +1261,57 @@ pub fn local_reveal(path: String) -> Result<(), String> {
         return Err("ese archivo no es de un modelo dado de alta".into());
     }
     std::process::Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Cuándo se nota un ajuste: `ahora` (no estaba cargado, o se descargó) o `al_terminar` (una tarea lo usa).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Adjusted {
+    pub aplica: String,
+    pub tarea: Option<String>,
+}
+
+async fn after_adjust(user: Option<crate::pool::LocalUser>, e: Arc<LocalEngine>, id: String) -> Result<Adjusted, String> {
+    if let Some(u) = user {
+        return Ok(Adjusted { aplica: "al_terminar".into(), tarea: Some(u.title) });
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if e.is_loaded(&id) {
+            e.unload_all()?;
+        }
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Adjusted { aplica: "ahora".into(), tarea: None })
+}
+
+/// «Ajustar a mano»: guarda y, si estaba cargado sin uso, lo descarga para que la próxima tarea lo use así.
+#[tauri::command]
+pub async fn local_adjust(pool: tauri::State<'_, Arc<crate::pool::Pool>>, id: String, cambio: crate::local_adjust::Change) -> Result<Adjusted, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let (e2, id2) = (e.clone(), id.clone());
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let user = user_of(&pool, &id);
+    let busy = user.is_some();
+    tauri::async_runtime::spawn_blocking(move || e2.adjust(&id2, busy, |m, info| crate::local_adjust::apply(m, info, &cambio, &today))).await.map_err(|e| e.to_string())??;
+    after_adjust(user, e, id).await
+}
+
+/// La tarea que usa `local/<id>` ahora, si hay una.
+fn user_of(pool: &crate::pool::Pool, id: &str) -> Option<crate::pool::LocalUser> {
+    let model = format!("local/{id}");
+    pool.local_users().into_iter().find(|u| u.model == model)
+}
+
+#[tauri::command]
+pub async fn local_adjust_reset(pool: tauri::State<'_, Arc<crate::pool::Pool>>, id: String) -> Result<Adjusted, String> {
+    let e = global().ok_or("el motor local no está listo")?;
+    let (e2, id2) = (e.clone(), id.clone());
+    let user = user_of(&pool, &id);
+    let busy = user.is_some();
+    tauri::async_runtime::spawn_blocking(move || e2.adjust(&id2, busy, |m, _| crate::local_adjust::reset(m))).await.map_err(|e| e.to_string())??;
+    after_adjust(user, e, id).await
 }
 
 #[tauri::command]

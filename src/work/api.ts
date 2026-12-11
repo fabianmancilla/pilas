@@ -709,7 +709,25 @@ export type LocalModelView = {
   medicion: LocalMeasure | null;
   memoriaMb: number | null;
   alta: string | null;
+  editor: LocalEditor;
 };
+/** Lo que necesita «Ajustar a mano» (local_adjust.rs): cada opción con lo medido al lado. */
+export type LocalEditor = {
+  contextoMax: number | null;
+  contextos: { tokens: number; memoriaMb: number | null; estado: "medido" | "no_cabe" | "sin_medir" }[];
+  aceleraciones: { clave: string; nombre: string; escribe: number | null; texto: string | null }[];
+  aceleracion: string;
+  muestreo: { clave: string; etiqueta: string; valor: number | null; recomendado: number | null }[];
+  pensamiento: string;
+  plantilla: string;
+  otros: string;
+  medidoCon: string | null;
+  ajustado: string | null;
+};
+export type LocalChange = { contexto: number; aceleracion: string; muestreo: Record<string, number | null>; pensamiento: string; otros: string };
+export type LocalAdjusted = { aplica: "ahora" | "al_terminar"; tarea: string | null };
+export const localAdjust = (id: string, cambio: LocalChange) => invoke<LocalAdjusted>("local_adjust", { id, cambio });
+export const localAdjustReset = (id: string) => invoke<LocalAdjusted>("local_adjust_reset", { id });
 export type LocalModels = { overview: LocalOverview; models: LocalModelView[]; lmstudioDuplicates: string[]; publishers?: Record<string, { tipo: "organizacion" | "cuenta"; modelos: number | null; desde: string | null }> };
 export type LocalUser = { runId: string; taskId: string; title: string; model: string };
 export type LocalLive = {

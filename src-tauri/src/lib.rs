@@ -16,6 +16,7 @@ mod inbox;
 mod jobs;
 mod knowledge;
 mod local;
+mod local_adjust;
 mod local_bench;
 mod local_found;
 mod model;
@@ -209,6 +210,8 @@ pub fn run() {
             local::local_reveal,
             local::local_found,
             local::local_engine_download,
+            local::local_adjust,
+            local::local_adjust_reset,
             local::local_engine_status,
             local_bench::local_enroll,
             local_bench::local_enroll_status,

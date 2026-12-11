@@ -1236,6 +1236,11 @@ impl Pool {
             // el modelo se carga al primer pedido, sea de la tarea o de un subagente.
             if let Some(l) = crate::local::global() {
                 l.ensure();
+                // Un ajuste hecho mientras otra tarea lo usaba se aplica ahora: con modelo local corre
+                // una a la vez, así que releer los presets no corta a nadie.
+                if self.lock().slots.get(&run.id).is_some_and(|s| s.local) {
+                    l.apply_pending();
+                }
             }
         }
         env.extend(self.cfg.extra_env.iter().cloned());

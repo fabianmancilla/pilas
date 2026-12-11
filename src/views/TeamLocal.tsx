@@ -11,6 +11,7 @@ import { MoreMenu } from "../ui/work/Work";
 import { navigate } from "../nav";
 import {
   localAdd,
+  localAdjustReset,
   localEnroll,
   localEnrollAccept,
   localEnrollAnswer,
@@ -37,16 +38,10 @@ import {
 } from "../work/api";
 import { reloadModels } from "../work/models";
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
-/** 65536 → «64K»; lo que ya viene con letra («200K», de `pi --list-models`) queda igual. */
-export const ctxLabel = (v: number | string | null | undefined) => {
-  const n = typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v;
-  if (typeof n === "string") return n || "—";
-  return !n ? "—" : n >= 1000 ? `${Math.round(n / 1024)}K` : String(n);
-};
-const gb = (mb: number) => `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB`;
-const size = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`);
-const tps = (n: number | null | undefined) => (n == null ? null : `${n >= 100 ? Math.round(n) : Math.round(n * 10) / 10} t/s`);
+import { ctxLabel, errText, gb, size, tps } from "./localFormat";
+import { AdjustCard, saved } from "./TeamLocalAdjust";
+
+export { ctxLabel };
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /** Registro y estado del motor (al abrir y tras cada cambio) + «Ahora» cada 3 s mientras se ve. */
@@ -386,6 +381,7 @@ const TEXT: Record<string, string> = {
 export function LocalModelPage({ id }: { id: string }) {
   const local = useLocal();
   const { data, live } = local;
+  const [editing, setEditing] = useState(false);
   const v = data?.models.find((m) => m.id === id);
   if (!data) return <p className="team-loading">Leyendo el modelo…</p>;
   if (!v)
@@ -417,6 +413,15 @@ export function LocalModelPage({ id }: { id: string }) {
       notify(needsRestart(e) ? "Reinicia Pilas para poder medir modelos" : errText(e), { tone: "error" });
     }
   }
+  async function backToMeasured() {
+    try {
+      saved(v!.nombre, await localAdjustReset(v!.id));
+      await local.reload();
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  const ed = v.editor;
   const sub = (
     <>
       {[v.publicador, v.cuantizacion, size(v.bytes)].filter(Boolean).join(" · ")}
@@ -436,6 +441,11 @@ export function LocalModelPage({ id }: { id: string }) {
         sub={sub}
         acts={
           <>
+            {!editing && (
+              <Button variant="ghost" onClick={() => setEditing(true)} title="Contexto, aceleración, muestreo y razonamiento, con lo medido al lado de cada opción">
+                Ajustar a mano
+              </Button>
+            )}
             <Button onClick={() => void remeasure()} title="Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)">
               Medir otra vez
             </Button>
@@ -446,12 +456,37 @@ export function LocalModelPage({ id }: { id: string }) {
       <div className="scroll team-scroll">
         <div className="team-inner">
           {v.problema && <p className="team-restart">No se puede usar: {v.problema}</p>}
+          {editing && (
+            <AdjustCard
+              name={v.nombre}
+              id={v.id}
+              contexto={v.contexto}
+              ed={ed}
+              onClose={async (changed) => {
+                if (changed) await local.reload();
+                setEditing(false);
+              }}
+            />
+          )}
           <div className="team-group">
             <div className="team-ghead">
               <Icon name="data" />
               <span>Queda así</span>
               <span className="rule" />
-              <span className="team-side">{me ? `medido el ${fmtDate(me.fecha)} con ${me.motor.replace(/^llama\.cpp /, "llama.cpp ")}` : "sin medición"}</span>
+              <span className="team-side">
+                {ed.ajustado ? (
+                  <>
+                    ajustado a mano el {fmtDate(ed.ajustado)} <span className="sep">·</span>
+                    <button type="button" className="linkbtn" onClick={() => void backToMeasured()} title={ed.medidoCon ? `Lo medido: ${ed.medidoCon}` : undefined}>
+                      Volver a lo medido
+                    </button>
+                  </>
+                ) : me ? (
+                  `medido el ${fmtDate(me.fecha)} con ${me.motor.replace(/^llama\.cpp /, "llama.cpp ")}`
+                ) : (
+                  "sin medición"
+                )}
+              </span>
             </div>
             <div className="team-card lm-sum">
               <div className="lm-facts">
@@ -466,6 +501,7 @@ export function LocalModelPage({ id }: { id: string }) {
                   {me?.resumen ?? v.medido}
                 </p>
               )}
+              {ed.ajustado && ed.medidoCon && <p className="lm-hint">Las cifras son de lo medido ({ed.medidoCon}); con el ajuste a mano pueden cambiar.</p>}
               {!v.memoriaMb && <p className="lm-hint">La memoria aparece la primera vez que el modelo se carga.</p>}
             </div>
           </div>
