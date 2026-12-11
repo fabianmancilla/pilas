@@ -411,6 +411,24 @@
   --t: clamp(0, calc((0.35 - var(--side-k)) / 0.35), 1);
   left: calc(var(--side-cur) - 45px);
 }
+/* Con el menú en riel, el asa cae justo sobre el logo: se ve el logo y, al pasar el ratón o llegar con el
+   teclado, el logo cede su lugar a la flecha de expandir (como en ChatGPT o Claude). Abierto, el asa ya se
+   corrió a la derecha y su ícono vuelve a verse. */
+.edge-handle.l .edge-ic {
+  opacity: calc(1 - var(--t));
+  transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out);
+}
+.edge-handle.l:is(:hover, :focus-visible, :active) .edge-ic,
+.app.dragging .edge-handle.l .edge-ic {
+  opacity: 1;
+}
+.nav-brand .brand-mark {
+  transition: opacity var(--t-quick);
+}
+.app:has(.edge-handle.l:is(:hover, :focus-visible, :active)) .nav-brand .brand-mark,
+.app.dragging .nav-brand .brand-mark {
+  opacity: var(--full);
+}
 .edge-handle.r {
   --t: clamp(0, calc((0.35 - var(--now-k)) / 0.35), 1);
   right: max(0px, calc(var(--now-w) * var(--now-k) - 42px));

@@ -4,6 +4,7 @@
 //   shot <archivo.png> [ancho alto]  → captura (con viewport forzado si se da tamaño)
 //   key "<combo>"                    → p. ej. "Enter", "Control+k", "Escape", "Control+Enter"
 //   type "<texto>"                   → inserta texto en el elemento con foco
+//   move <x> <y>                     → mueve el ratón (para probar estados :hover)
 //   reset                            → quita el viewport forzado
 const [port, cmd, ...args] = process.argv.slice(2);
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -75,6 +76,9 @@ if (cmd === "eval") {
   out = "ok";
 } else if (cmd === "type") {
   await send("Input.insertText", { text: args[0] });
+  out = "ok";
+} else if (cmd === "move") {
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: +args[0], y: +args[1] });
   out = "ok";
 }
 console.log(typeof out === "string" ? out : JSON.stringify(out, null, 1));
