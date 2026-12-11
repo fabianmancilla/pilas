@@ -1,6 +1,7 @@
 import type { SkillsSnapshot } from "./bridge";
 import { imageOf, textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 import type { RunState } from "../work/api";
+import { toMs } from "../ui/work/time";
 
 /**
  * Estado de la vista de chat de la tarea abierta.
@@ -32,11 +33,13 @@ function go(state: State, to: Status, why: string): State {
   return { ...state, status: to };
 }
 
+/** `at`: hora (ms) en que pasó; 0 si no se sabe (registros viejos). */
 export type Item =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; at: number }
   | {
       kind: "assistant";
       id: string;
+      at: number;
       text: string;
       thinking: string;
       streaming: boolean;
@@ -62,8 +65,13 @@ export type Item =
       waiting?: "permiso" | "respuesta";
       waitingSince?: number;
       waitedMs?: number;
+      /** `details` del resultado (p. ej. `agentId` de un subagente). */
+      details?: Record<string, unknown>;
     }
-  | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" };
+  | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error"; at: number };
+
+/** Lo que pi-subagents guardó de cada subagente terminado (entrada `subagents:record` de la sesión). */
+export type SubagentRecord = { id: string; type?: string; description?: string; status?: string; startedAt?: number; completedAt?: number; sessionFile?: string; result?: string };
 
 /** `cost` = modelo principal; `toolCost` = trabajadores con costo propio (p. ej. claude_code). */
 export type Usage = { input: number; output: number; cacheRead: number; cost: number; toolCost: number };
@@ -97,6 +105,8 @@ export type State = {
   items: Item[];
   usage: Usage;
   subagents: SubagentSnapshot | null;
+  /** Subagentes de conversaciones leídas del disco, por id (para ver sus pasos). */
+  records: Record<string, SubagentRecord>;
   memory: MemorySnapshot | null;
   memoryList: MemoryNoteView[] | null;
   retro: RetroSnapshot | null;
@@ -118,7 +128,7 @@ export type Action =
   | { type: "dialogDone"; id: string }
   | { type: "recovering"; attempt: number }
   | { type: "stopped" }
-  | { type: "hydrate"; messages: any[] }
+  | { type: "hydrate"; messages: any[]; subagents?: SubagentRecord[] }
   /** Estado de la ejecución abierta según Rust (null = tarea nueva, aún sin ejecución). */
   | { type: "runState"; state: RunState | null };
 
@@ -127,6 +137,7 @@ export const initialState: State = {
   items: [],
   usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
   subagents: null,
+  records: {},
   memory: null,
   memoryList: null,
   retro: null,
@@ -186,21 +197,21 @@ function onPiEvent(state: State, e: PiEvent): State {
       return {
         ...go(state, "idle", "agent_settled"),
         items: e.aborted
-          ? [...state.items, { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn" }]
+          ? [...state.items, { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn", at: Date.now() }]
           : state.items,
       };
 
     case "message_start": {
       const m = e.message ?? {};
       if (m.role === "user") {
-        return { ...state, items: [...state.items, { kind: "user", id: uid("u"), text: textOf(m.content) }] };
+        return { ...state, items: [...state.items, { kind: "user", id: uid("u"), text: textOf(m.content), at: toMs(m.timestamp) || Date.now() }] };
       }
       if (m.role === "assistant") {
         return {
           ...state,
           items: [
             ...state.items,
-            { kind: "assistant", id: uid("a"), text: "", thinking: "", streaming: true, model: m.model },
+            { kind: "assistant", id: uid("a"), at: toMs(m.timestamp) || Date.now(), text: "", thinking: "", streaming: true, model: m.model },
           ],
         };
       }
@@ -293,6 +304,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           status: e.isError ? "error" : "done",
           output: textOf(e.result) || it.output,
           image: imageOf(e.result) ?? it.image,
+          details: e.result?.details && typeof e.result.details === "object" ? e.result.details : it.details,
           durationMs: e.durationMs ?? Date.now() - it.startedAt - waitedMs(it),
           waiting: undefined,
           waitingSince: undefined,
@@ -424,7 +436,7 @@ function endWaiting(items: Item[]): Item[] {
 }
 
 function notice(state: State, text: string, tone: "info" | "warn" | "error" = "info"): State {
-  return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone }] };
+  return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone, at: Date.now() }] };
 }
 
 const MAX_UI_IMAGES = 12;
@@ -445,35 +457,42 @@ function pruneImages(state: State): State {
   return changed ? { ...state, items } : state;
 }
 
-/** Reconstruye el chat desde `get_messages` (al reabrir una sesión tras una caída). */
-export function itemsFromMessages(messages: any[]): Item[] {
+/**
+ * Reconstruye el chat desde `get_messages` o un archivo de sesión. `open`: las herramientas que aún
+ * no tienen resultado siguen corriendo (los pasos de un subagente vivo); si no, se dan por terminadas.
+ */
+export function itemsFromMessages(messages: any[], { open = false }: { open?: boolean } = {}): Item[] {
   const items: Item[] = [];
   const tools = new Map<string, number>();
   const keys = new Set<string>();
   for (const m of messages ?? []) {
     if (m.role === "user") {
       const text = textOf(m.content);
-      if (text.trim() && !text.startsWith("/pilas-")) items.push({ kind: "user", id: uid("u"), text });
+      if (text.trim() && !text.startsWith("/pilas-")) items.push({ kind: "user", id: uid("u"), text, at: toMs(m.timestamp) });
     } else if (m.role === "assistant") {
       const blocks: any[] = Array.isArray(m.content) ? m.content : [];
       const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
       const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking).join("\n");
       if (text || thinking || m.errorMessage) {
-        items.push({ kind: "assistant", id: uid("a"), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : undefined });
+        items.push({ kind: "assistant", id: uid("a"), at: toMs(m.timestamp), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : undefined });
       }
       for (const b of blocks.filter((b) => b.type === "toolCall")) {
         tools.set(b.id, items.length); // si el id se repite, el resultado va a la más reciente
         const id = toolKey((k) => keys.has(k), b.id);
         keys.add(id);
-        items.push({ kind: "tool", id, callId: b.id, name: b.name, args: b.arguments ?? {}, status: "done", output: "", startedAt: m.timestamp ?? Date.now(), durationMs: 0 });
+        items.push({ kind: "tool", id, callId: b.id, name: b.name, args: b.arguments ?? {}, status: open ? "running" : "done", output: "", startedAt: toMs(m.timestamp) || Date.now(), durationMs: open ? undefined : 0 });
       }
     } else if (m.role === "toolResult") {
       const i = tools.get(m.toolCallId);
       const it = i !== undefined ? items[i] : undefined;
       if (it && it.kind === "tool") {
-        // Sin eventos no hay duración: la aproxima la hora del resultado menos la del mensaje que la pidió.
-        const took = typeof m.timestamp === "number" && it.startedAt ? Math.max(0, m.timestamp - it.startedAt) : 0;
-        items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content), durationMs: took };
+        // El resultado trae cuándo terminó y cuánto tardó: empezó a la hora del resultado menos eso.
+        // Sin `durationMs` (registros viejos) se aproxima con la hora del mensaje que la pidió.
+        const end = toMs(m.timestamp);
+        const took = typeof m.durationMs === "number" ? m.durationMs : end && it.startedAt ? Math.max(0, end - it.startedAt) : 0;
+        const startedAt = end && typeof m.durationMs === "number" ? end - m.durationMs : it.startedAt;
+        const details = m.details && typeof m.details === "object" ? m.details : undefined;
+        items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content), startedAt, durationMs: took, details };
       }
     }
   }
@@ -510,18 +529,21 @@ export function reducer(state: State, action: Action): State {
       );
     case "stopped":
       return go(state, "stopped", "manual");
-    case "hydrate":
-      return { ...state, items: itemsFromMessages(action.messages) };
+    case "hydrate": {
+      const records: Record<string, SubagentRecord> = { ...state.records };
+      for (const r of action.subagents ?? []) if (r?.id) records[r.id] = r;
+      return { ...state, items: itemsFromMessages(action.messages), records };
+    }
     case "notice": {
       let at = -1;
       if (action.beforeWaiting) for (let i = state.items.length - 1; i >= 0 && at < 0; i--) if (state.items[i].kind === "tool" && (state.items[i] as { waiting?: string }).waiting) at = i;
       if (at < 0) return notice(state, action.text, action.tone);
       const items = [...state.items];
-      items.splice(at, 0, { kind: "notice", id: uid("notice"), text: action.text, tone: action.tone ?? "info" });
+      items.splice(at, 0, { kind: "notice", id: uid("notice"), text: action.text, tone: action.tone ?? "info", at: Date.now() });
       return { ...state, items };
     }
     case "clear":
-      return { ...state, items: [], usage: initialState.usage, subagents: null, queue: initialState.queue };
+      return { ...state, items: [], usage: initialState.usage, subagents: null, records: {}, queue: initialState.queue };
     case "dialogDone": {
       const dialogs = state.dialogs.filter((d) => d.id !== action.id);
       return { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };

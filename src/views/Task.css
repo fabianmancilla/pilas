@@ -23,7 +23,6 @@
 .ctx-plan li.is-todo > .ic { color: var(--faint); }
 .ctx-more { margin: 2px 6px 6px; font-size: 12.5px; }
 .ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: 11px; }
-.ctx-panel .subagents { display: grid; gap: 8px; padding: 0 2px 6px; }
 /* La memoria trae su propio encabezado (RecallBlock): se viste como los demás del panel. */
 .ctx-mem-sec .memory > .side-head { display: flex; align-items: center; gap: 8px; padding: 12px 4px 6px; }
 .ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 13px/1 var(--font); }
@@ -33,3 +32,20 @@
 .run-tabs > button { white-space: nowrap; }
 .run-tabs .run-meta { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 6px; font-size: 12px; }
 .run-tabs .run-meta .cwd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Contexto › Agentes (docs/UX-CONVERSACION.md §12): en qué va cada subagente; clic = su tarjeta. */
+.ag-list { display: grid; gap: 2px; }
+.ag-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: 8px; background: none; text-align: left; font: 13px var(--font); color: var(--text-2); cursor: pointer; }
+.ag-row:hover:not(:disabled) { background: rgba(31, 58, 138, 0.06); }
+.ag-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ag-row:disabled { cursor: default; }
+.ag-dot { display: grid; place-items: center; width: 14px; height: 14px; }
+.ag-dot .spin { width: 12px; height: 12px; }
+.ag-done .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.ag-fail .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
+.ag-stop .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--faint); }
+.ag-txt { min-width: 0; display: grid; }
+.ag-txt b { font-weight: 600; color: var(--text); }
+.ag-txt small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-t { font: 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.run-meta .run-when { font-size: 12px; color: var(--muted); white-space: nowrap; }

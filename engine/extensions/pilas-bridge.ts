@@ -46,6 +46,8 @@ type AgentView = {
   parentAgentId?: string;
   workflowId?: string;
   lastSteer?: string;
+  /** Su conversación en disco: la ventana lee de ahí sus pasos con hora (Pi la escribe al momento). */
+  sessionFile?: string;
   updatedAt: number;
 };
 
@@ -86,6 +88,7 @@ export default function (pi: ExtensionAPI) {
       error: data.error ?? prev?.error,
       parentAgentId: data.parentAgentId ?? prev?.parentAgentId,
       workflowId: data.workflowId ?? prev?.workflowId,
+      sessionFile: typeof data.sessionFile === "string" ? data.sessionFile : prev?.sessionFile,
       updatedAt: Date.now(),
     };
     next.costUsd = ownCost.get(data.id) ?? prev?.costUsd;

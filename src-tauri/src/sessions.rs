@@ -33,6 +33,9 @@ pub struct SessionView {
     pub model: Option<String>,
     /// Mensajes de la rama activa, en orden (mismo formato que `get_messages` de Pi).
     pub messages: Vec<Value>,
+    /// Subagentes terminados (entradas `custom` `subagents:record` de pi-subagents), uno por id:
+    /// la ventana abre los pasos de cada uno desde su `sessionFile`.
+    pub subagents: Vec<Value>,
 }
 
 /// Rama activa = desde la última entrada con `id`, subir por `parentId` hasta la raíz.
@@ -49,6 +52,13 @@ pub fn read_session(path: &Path) -> R<SessionView> {
                 view.parent_session = str_field(&e, "parentSession");
             }
             Some("session_info") => view.name = str_field(&e, "name").or(view.name.take()),
+            Some("custom") if e.get("customType").and_then(Value::as_str) == Some("subagents:record") => {
+                if let Some(d) = e.get("data").filter(|d| d.get("id").and_then(Value::as_str).is_some()) {
+                    let id = d.get("id").and_then(Value::as_str);
+                    view.subagents.retain(|o| o.get("id").and_then(Value::as_str) != id);
+                    view.subagents.push(d.clone());
+                }
+            }
             _ => {}
         }
         entries.push(e);
@@ -414,6 +424,29 @@ mod tests {
         assert_eq!(v.model.as_deref(), Some("zai/glm-5.4"));
         let texts: Vec<String> = v.messages.iter().map(|m| text_of(&m["content"])).collect();
         assert_eq!(texts, ["hola", "respuesta buena", "gracias"]);
+        assert!(v.subagents.is_empty());
+    }
+
+    #[test]
+    fn subagentes_guardados_por_id() {
+        let tmp = TempDir::new();
+        let f = tmp.0.join("s.jsonl");
+        let rec = |status: &str| json!({"type": "custom", "customType": "subagents:record", "id": "c1", "parentId": "u1",
+            "data": {"id": "ag-1", "type": "Explore", "status": status, "sessionFile": "C:\\x\\sub.jsonl"}});
+        write_session(
+            &f,
+            &[
+                json!({"type": "session", "version": 3, "id": "abc", "cwd": "C:\\x"}),
+                msg("u1", None, "user", "hola"),
+                rec("running"),
+                rec("completed"),
+                json!({"type": "custom", "customType": "otra-cosa", "id": "c2", "parentId": "u1", "data": {"id": "zz"}}),
+            ],
+        );
+        let v = read_session(&f).unwrap();
+        assert_eq!(v.subagents.len(), 1, "uno por id, el último gana");
+        assert_eq!(v.subagents[0]["status"], "completed");
+        assert_eq!(v.subagents[0]["sessionFile"], "C:\\x\\sub.jsonl");
     }
 
     #[test]

@@ -3,10 +3,14 @@
  * en el lugar de «Ahora» en Inicio. Plan, archivos que cambiaron, lo que corre en paralelo y la memoria
  * que usó. Se guarda con su asa (Ctrl+Alt+B) y entonces la conversación ocupa todo el ancho.
  */
-import { useState } from "react";
-import { Counter, Icon } from "../ui";
+import { useMemo, useState } from "react";
+import { Counter, Icon, replay } from "../ui";
 import { leaf } from "../ui/work/describe";
-import { RecallBlock, SubagentCard } from "../components/chat";
+import { agentInfos, useAgentNow, type AgentInfo } from "../ui/work/Agents";
+import { isAgentCall, type ToolItem } from "../ui/work/group";
+import { clock } from "../ui/work/Work";
+import { span } from "../ui/work/time";
+import { RecallBlock } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { toastError } from "../components/ui";
 import type { State as RunView } from "../pi/store";
@@ -36,8 +40,16 @@ export function TaskContext({
   const [showLog, setShowLog] = useState(false);
   const plan = planOf(run);
   const active = !!run && ACTIVE.has(run.state);
-  const subagents = view?.subagents?.agents ?? [];
-  const busySub = subagents.filter((a) => a.status === "running" || a.status === "queued").length;
+  const agents = useMemo(() => {
+    const live = view?.subagents?.agents ?? [];
+    const tools = (view?.items ?? []).filter((it): it is ToolItem => it.kind === "tool" && isAgentCall(it));
+    const infos = agentInfos(tools, live, view?.records ?? {});
+    // Los que no salieron de una llamada a Agent (flujos de trabajo) también cuentan.
+    const known = new Set(infos.map((a) => a.id));
+    for (const v of live) if (!known.has(v.id)) infos.push(...agentInfos([{ kind: "tool", id: `v:${v.id}`, callId: "", name: "Agent", args: { description: v.description, subagent_type: v.type }, status: "running", output: "", startedAt: v.startedAt ?? 0, details: { agentId: v.id } }], live, {}));
+    return infos;
+  }, [view?.items, view?.subagents, view?.records]);
+  const busySub = agents.filter((a) => a.state === "run").length;
   return (
     <>
       <ErrorBoundary name="Propuesta">
@@ -94,19 +106,19 @@ export function TaskContext({
 
       <section className="now-sec">
         <div className="now-head">
-          <h4>En paralelo</h4>
-          <Counter tone="run" value={busySub} />
+          <h4>Agentes</h4>
+          {busySub ? <Counter tone="run" value={busySub} /> : <Counter tone="calm" value={agents.length} />}
         </div>
-        {subagents.length ? (
-          <div className="subagents">
-            {subagents.map((a) => (
-              <ErrorBoundary key={a.id} name="subagente">
-                <SubagentCard a={a} onError={toastError} />
+        {agents.length ? (
+          <div className="ag-list">
+            {agents.map((a) => (
+              <ErrorBoundary key={a.key} name="subagente">
+                <AgentRow a={a} />
               </ErrorBoundary>
             ))}
           </div>
         ) : (
-          <div className="now-hint">Nada más corre aquí.</div>
+          <div className="now-hint">Nadie más trabaja en esta tarea.</div>
         )}
       </section>
 
@@ -133,5 +145,28 @@ export function TaskContext({
         </section>
       )}
     </>
+  );
+}
+
+/** Un subagente en Contexto: en qué va, cuánto lleva; clic = ir a su tarjeta en la conversación. */
+function AgentRow({ a }: { a: AgentInfo }) {
+  const now = useAgentNow(a);
+  const go = () => {
+    const card = a.id ? document.getElementById(`sa-${a.id}`) : null;
+    const scroller = card?.closest<HTMLElement>(".conv-scroll");
+    if (!card || !scroller) return;
+    const top = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 72;
+    scroller.scrollTo({ top, behavior: "smooth" });
+    replay(card, "is-flash");
+  };
+  return (
+    <button type="button" className={`ag-row ag-${a.state}`} onClick={go} disabled={!a.id} title={a.desc}>
+      <span className="ag-dot">{a.state === "run" && <span className="spin" />}</span>
+      <span className="ag-txt">
+        <b>{a.label}</b>
+        <small>{now}</small>
+      </span>
+      <span className="ag-t">{a.state === "run" ? clock(Date.now() - a.start) : a.end ? span(a.end - a.start) : ""}</span>
+    </button>
   );
 }

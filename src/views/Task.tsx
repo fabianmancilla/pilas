@@ -49,6 +49,7 @@ import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, 
 import { TaskContext } from "./TaskContext";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
+import { hm, span } from "../ui/work/time";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -92,11 +93,14 @@ function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
 }
 
 /** Al abrir una tarea a media marcha: el primer paso después de tu último mensaje (si ya hubo uno). */
-function turnStartOf(items: Item[]): number | null {
+function turnStartOf(items: Item[]): { user: string; at: number } | null {
   for (let i = items.length - 1; i >= 0; i--) {
-    if (items[i].kind !== "user") continue;
+    const u = items[i];
+    if (u.kind !== "user") continue;
+    // La hora de tu mensaje; en registros sin hora, la de la primera herramienta que siguió.
     const t = items.slice(i + 1).find((x) => x.kind === "tool");
-    return t && t.kind === "tool" ? t.startedAt : null;
+    const at = u.at || (t && t.kind === "tool" ? t.startedAt : 0);
+    return at ? { user: u.id, at } : null;
   }
   return null;
 }
@@ -115,8 +119,42 @@ function dialogOfInbox(i: InboxItem): Dialog | null {
   return { id: p.dialogId, method, title: r.title ?? i.title, message: r.message, options: r.options ?? [], placeholder: r.placeholder, prefill: r.prefill, timeout: r.timeout, at: i.createdAt };
 }
 
+/** Tiempo fuera a partir del cual se marca «Desde que te fuiste» (como presence.rs). */
+const AWAY_MS = 5 * 60_000;
+const seenKey = (taskId: string) => `pilas.vista.${taskId}`;
+
+/**
+ * Desde cuándo no veías esta tarea (docs/UX-CONVERSACION.md §12): la última vez que la dejaste
+ * (guardado al salir de ella) o, con la tarea abierta, desde que te fuiste de Pilas (presence.rs).
+ * Menos de 5 minutos no cuenta.
+ */
+function useAwaySince(taskId: string): number | null {
+  const returned = useWork((s) => s.returned);
+  const [since, setSince] = useState<number | null>(null);
+  useEffect(() => {
+    const v = Number(localStorage.getItem(seenKey(taskId)) || 0);
+    setSince(v && Date.now() - v >= AWAY_MS ? v : null);
+    const save = () => localStorage.setItem(seenKey(taskId), String(Date.now()));
+    window.addEventListener("beforeunload", save);
+    return () => {
+      // Un instante después: en desarrollo React desmonta y vuelve a montar al abrir, y guardar ya
+      // borraría la hora que el montaje de nuevo tiene que leer.
+      setTimeout(save, 0);
+      window.removeEventListener("beforeunload", save);
+    };
+  }, [taskId]);
+  const seenSeq = useRef(returned?.seq);
+  useEffect(() => {
+    if (!returned || returned.seq === seenSeq.current) return;
+    seenSeq.current = returned.seq;
+    if (Date.now() - returned.since >= AWAY_MS) setSince(returned.since);
+  }, [returned]);
+  return since;
+}
+
 export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const cached = useWork((s) => s.tasks[id]);
+  const awaySince = useAwaySince(id);
   // Desde Inicio («Revisar propuestas»): directo en sus propuestas, resaltadas un momento.
   useEffect(() => {
     if (focus !== "proposals") return;
@@ -276,7 +314,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const sendRef = useRef<(mode: PromptMode, text?: string) => void>(() => undefined);
   const choose = useCallback((label: string) => sendRef.current("prompt", label), []);
   /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
-  const turnRef = useRef<{ run: string; at: number } | null>(null);
+  const turnRef = useRef<{ run: string; user: string | null; at: number } | null>(null);
   // La caja crece con el texto (40 → 160 px) y vuelve a una línea al enviar.
   useLayoutEffect(() => {
     const el = composerRef.current;
@@ -429,7 +467,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const added = files?.reduce((n, f) => n + f.added, 0) ?? 0;
   const removed = files?.reduce((n, f) => n + f.removed, 0) ?? 0;
   if (working && last) {
-    if (turnRef.current?.run !== last.id) turnRef.current = { run: last.id, at: turnStartOf(view?.items ?? []) ?? Date.now() };
+    // El turno empieza con tu último mensaje: si escribes otro, el reloj vuelve a empezar.
+    const turn = turnStartOf(view?.items ?? []);
+    if (turnRef.current?.run !== last.id || (turn && turn.user !== turnRef.current.user)) turnRef.current = { run: last.id, user: turn?.user ?? null, at: turn?.at ?? Date.now() };
   } else turnRef.current = null;
   type Sline = { tone: StatusTone; label?: string; what: React.ReactNode; since?: number | null; actions?: React.ReactNode };
   let sl: Sline;
@@ -521,10 +561,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       tone: "review",
       what: files?.length ? (
         <>
+          {last.endedAt ? `Terminó a las ${hm(last.endedAt)} · ` : ""}
           <b>{files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}</b> · +{added} −{removed}
         </>
       ) : (
-        <b>Terminó. ¿Quedó como querías?</b>
+        <b>{last.endedAt ? `Terminó a las ${hm(last.endedAt)}.` : "Terminó."} ¿Quedó como querías?</b>
       ),
       actions: (
         <>
@@ -544,7 +585,12 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     sl = {
       tone: "fail",
       label: last.state === "stopped" ? "Detenida" : undefined,
-      what: <b>{last.state === "stopped" ? "La paraste." : (last.error ?? "Algo salió mal.")}</b>,
+      what: (
+        <>
+          <b>{last.state === "stopped" ? "La paraste." : (last.error ?? "Algo salió mal.")}</b>
+          {last.endedAt ? ` · ${hm(last.endedAt)}` : ""}
+        </>
+      ),
       actions: (
         <>
           <MoreMenu options={moreActions} disabled={busy} />
@@ -728,6 +774,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                 ) : (
                   <span className="muted">Intento 1</span>
                 )}
+                <RunWhen run={shown} />
                 <span className="mono cwd" title={shown.cwd}>
                   {shortPath(shown.cwd)}
                 </span>
@@ -748,6 +795,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               onOpenResults={openResults}
               onNeedVisible={setNeedVisible}
               onChoose={choose}
+              subagents={view?.subagents?.agents}
+              records={view?.records}
+              since={isLast ? awaySince : null}
+              endedAt={shown?.endedAt ?? null}
               tail={
                 isLast && dialogs.length > 0 && dialogs.map((d) => <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />)
               }
@@ -844,5 +895,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
         <DiscardDialog applied={discardApplied} busy={busy} onClose={() => setDiscardApplied(null)} onDiscard={(undo) => void act(() => doDiscard(undo))} />
       )}
     </div>
+  );
+}
+
+/** Cuándo fue el intento: «11:02–14:14 · 3 h 12 min», o «desde 11:02» si sigue. */
+function RunWhen({ run }: { run: Run }) {
+  const start = run.startedAt ?? run.createdAt;
+  if (!start) return null;
+  const end = run.endedAt;
+  const text = end ? `${hm(start)}–${hm(end)} · ${span(end - start)}` : `desde ${hm(start)}`;
+  return (
+    <span className="run-when mono" title={end ? `De ${new Date(start).toLocaleString()} a ${new Date(end).toLocaleString()}` : `Empezó ${new Date(start).toLocaleString()}`}>
+      {text}
+    </span>
   );
 }

@@ -81,6 +81,8 @@ export type SubagentView = {
   parentAgentId?: string;
   workflowId?: string;
   lastSteer?: string;
+  /** Su conversación en disco (pilas-bridge.ts); de ahí salen sus pasos con hora. */
+  sessionFile?: string;
 };
 
 export type SubagentSnapshot = {

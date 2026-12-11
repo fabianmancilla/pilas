@@ -4,19 +4,20 @@
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, StateBadge } from "../ui";
+import { Button, Icon, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
-import { EditCard, fmtDur, OutputViewer, PermissionCard, StepGroup, SysLine } from "../ui/work/Work";
+import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine } from "../ui/work/Work";
+import { AgentsPart } from "../ui/work/Agents";
+import { dayLabel, GAP_MS, hm, hms, sameDay, sameMinute, span } from "../ui/work/time";
 import { Block } from "../ui/blocks/Blocks";
 import { splitBlocks } from "../ui/blocks/spec";
 import { Markdown } from "./Markdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { navigate } from "../nav";
-import { runRetro, steerSubagent, stopSubagent, type MemorySnapshot, type RetroSnapshot, type SubagentView } from "../pi/bridge";
-import type { Dialog, Item, PermissionsSnapshot } from "../pi/store";
+import { runRetro, type MemorySnapshot, type RetroSnapshot, type SubagentView } from "../pi/bridge";
+import type { Dialog, Item, PermissionsSnapshot, SubagentRecord } from "../pi/store";
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView, type RunState } from "../work/api";
 import { useWork } from "../work/store";
-import { usePrices } from "../work/billing";
 import { fmtAgo } from "./ui";
 
 /** Una línea con la última retrospectiva guardada de una conversación (memory.db). */
@@ -217,11 +218,16 @@ const ChatPart = memo(function ChatPart({
   onView,
   onOpenResults,
   onChoose,
+  live,
+  records,
 }: {
   part: Part;
   onView: (title: string, text: string) => void;
   onOpenResults?: () => void;
   onChoose?: (label: string) => void;
+  /** Subagentes en vivo y guardados: solo los usan las tarjetas de subagentes. */
+  live: SubagentView[];
+  records: Record<string, SubagentRecord>;
 }) {
   switch (part.kind) {
     case "user":
@@ -236,6 +242,8 @@ const ChatPart = memo(function ChatPart({
       return <StepGroup steps={part.steps} onView={onView} />;
     case "edit":
       return <EditCard item={part.item} onOpen={onOpenResults} />;
+    case "agents":
+      return <AgentsPart tools={part.tools} live={live} records={records} onView={onView} />;
     case "notice":
       return <SysLine text={part.text} tone={part.tone} />;
     case "error":
@@ -248,7 +256,7 @@ const ChatPart = memo(function ChatPart({
  * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
  * la parte que creció (medido con bench/chat/largo.js).
  */
-type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown };
+type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; live: unknown; records: unknown };
 function samePart(a: PartProps, b: PartProps): boolean {
   if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose) return false;
   const x = a.part;
@@ -262,6 +270,10 @@ function samePart(a: PartProps, b: PartProps): boolean {
     }
     case "edit":
       return x.item === (y as typeof x).item;
+    case "agents": {
+      const ys = (y as typeof x).tools;
+      return a.live === b.live && a.records === b.records && x.tools.length === ys.length && x.tools.every((t, i) => t === ys[i]);
+    }
     case "steps": {
       const ys = (y as typeof x).steps;
       return x.steps.length === ys.length && x.steps.every((s, i) => (s.kind === "tool" ? s.item === (ys[i] as typeof s).item : s.kind === ys[i].kind && s.text === (ys[i] as typeof s).text && s.streaming === (ys[i] as typeof s).streaming));
@@ -305,6 +317,10 @@ export function ChatWindow({
   onOpenResults,
   onNeedVisible,
   onChoose,
+  subagents = NO_AGENTS,
+  records = NO_RECORDS,
+  since = null,
+  endedAt = null,
 }: {
   items: Item[];
   resetKey: string;
@@ -315,6 +331,13 @@ export function ChatWindow({
   onChoose?: (label: string) => void;
   /** Si lo que te necesita (`[data-need]`) quedó fuera de la vista: para el aviso «↓ Te pide…». */
   onNeedVisible?: (visible: boolean) => void;
+  /** Subagentes en vivo (pilas-bridge.ts) y los guardados en la conversación. */
+  subagents?: SubagentView[];
+  records?: Record<string, SubagentRecord>;
+  /** Desde cuándo no la veías: marca «Desde que te fuiste» y el aviso de arriba (§12). */
+  since?: number | null;
+  /** Cuándo terminó la ejecución (para el aviso: «terminó a las 14:14»). */
+  endedAt?: number | null;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<{ title: string; text: string } | null>(null);
@@ -332,6 +355,7 @@ export function ChatWindow({
   const keepFromBottom = useRef<number | null>(null);
   const openedKey = useRef<string | null>(null);
   const stick = useRef(true);
+  const [awayOff, setAwayOff] = useState<number | null>(null);
   const checkNeed = () => {
     const el = scrollRef.current;
     if (!el || !onNeedVisible) return;
@@ -341,10 +365,28 @@ export function ChatWindow({
     const b = el.getBoundingClientRect();
     onNeedVisible(a.top < b.bottom - 24 && a.bottom > b.top + 24);
   };
+  // Tras un salto de Pilas (abrir en «Desde que te fuiste») no se sigue el final hasta que tú muevas la
+  // conversación (rueda, teclado, arrastrar): en una conversación corta la marca queda cerca del final
+  // y seguirlo la taparía.
+  const pinned = useRef(false);
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+    if (el && !pinned.current) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
     checkNeed();
+  };
+  const unpin = () => {
+    pinned.current = false;
+  };
+  const toMarker = (smooth: boolean) => {
+    const el = scrollRef.current;
+    const m = el?.querySelector<HTMLElement>(".away-sep");
+    if (!el || !m) return false;
+    // Debajo del aviso de arriba (que se queda fijo), con un poco de lo de antes a la vista.
+    const top = m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 72;
+    pinned.current = true;
+    el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+    stick.current = false;
+    return true;
   };
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -355,7 +397,8 @@ export function ChatWindow({
     } else if (openedKey.current !== resetKey && items.length) {
       openedKey.current = resetKey;
       stick.current = true;
-      el.scrollTop = el.scrollHeight;
+      // Al volver, abre donde la dejaste («Desde que te fuiste»), no hasta abajo.
+      if (!toMarker(false)) el.scrollTop = el.scrollHeight;
     } else if (stick.current) {
       if (items.length - from > CHAT_WINDOW + CHAT_SLACK) setWin((w) => ({ ...w, from: start(items.length) }));
       el.scrollTop = el.scrollHeight;
@@ -369,9 +412,62 @@ export function ChatWindow({
     setWin((w) => ({ ...w, from: Math.max(0, w.from - CHAT_PAGE) }));
   };
   const parts = useMemo(() => groupItems(items.slice(hidden)), [items, hidden]);
+  // Lo de «mientras no estabas» llega hasta que volviste; lo que pasa con la conversación abierta ya lo ves.
+  const backAt = useMemo(() => (since ? Date.now() : 0), [since]);
+  const afterAway = since ? parts.filter((p) => p.at >= since && p.at <= backAt) : [];
+  const showAway = !!since && afterAway.length > 0 && awayOff !== since;
+
+  // Cada parte con su hora a la izquierda, y entre partes: el día, los huecos largos, lo que tardó un
+  // paso largo y desde dónde no la veías.
+  const rows: ReactNode[] = [];
+  let prevAt = 0;
+  let prevEnd = 0;
+  let awayPlaced = false;
+  for (const p of parts) {
+    const at = p.at;
+    if (at) {
+      if (!prevAt || !sameDay(at, prevAt)) rows.push(<DaySep key={`day:${p.id}`} at={at} />);
+      else if (prevEnd && at - prevEnd >= GAP_MS) rows.push(<GapSep key={`gap:${p.id}`} text={`${span(at - prevEnd)} después`} />);
+    }
+    if (showAway && !awayPlaced && at >= since!) {
+      awayPlaced = true;
+      rows.push(<AwaySep key="away" since={since!} />);
+    }
+    rows.push(
+      <div key={p.id} className={`tp${at && prevAt && sameMinute(at, prevAt) ? " same" : ""}`} data-t={at || undefined}>
+        <time className="tp-t" dateTime={at ? new Date(at).toISOString() : undefined} title={at ? hms(at) : "Sin hora (registro viejo)"}>
+          {at ? hm(at) : ""}
+        </time>
+        <div className="tp-b">
+          <ErrorBoundary name="mensaje">
+            <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} live={subagents} records={records} />
+          </ErrorBoundary>
+        </div>
+      </div>,
+    );
+    if (at && p.end && p.end - at >= GAP_MS) rows.push(<GapSep key={`long:${p.id}`} long text={`${span(p.end - at)} · terminó ${hm(p.end)}`} />);
+    if (at) prevAt = at;
+    prevEnd = Math.max(prevEnd, p.end ?? at);
+  }
+
   return (
     <>
-      <div className="stream conv-scroll" ref={scrollRef} onScroll={onScroll}>
+      <div className="stream conv-scroll" ref={scrollRef} onScroll={onScroll} onWheel={unpin} onPointerDown={unpin} onKeyDown={unpin}>
+        {showAway && (
+          <AwayBar
+            since={since!}
+            backAt={backAt}
+            parts={afterAway}
+            endedAt={endedAt}
+            onFrom={() => toMarker(true)}
+            onEnd={() => {
+              unpin();
+              stick.current = true;
+              scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+            }}
+            onClose={() => setAwayOff(since)}
+          />
+        )}
         <div className="conv-col">
           {children}
           {hidden > 0 && (
@@ -382,11 +478,7 @@ export function ChatWindow({
               <span className="muted">· {hidden} sin mostrar</span>
             </div>
           )}
-          {parts.map((p) => (
-            <ErrorBoundary key={p.id} name="mensaje">
-              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} />
-            </ErrorBoundary>
-          ))}
+          {rows}
           {tail}
         </div>
       </div>
@@ -395,65 +487,66 @@ export function ChatWindow({
   );
 }
 
-export const SUB_STATUS: Record<string, string> = {
-  queued: "en cola",
-  running: "trabajando",
-  completed: "listo",
-  error: "error",
-  stopped: "detenido",
-  aborted: "abortado",
-};
+const NO_AGENTS: SubagentView[] = [];
+const NO_RECORDS: Record<string, SubagentRecord> = {};
 
-export function SubagentCard({ a, onError }: { a: SubagentView; onError: (msg: string) => void }) {
-  const active = a.status === "running" || a.status === "queued";
-  useElapsed(active);
-  const elapsed = active && a.startedAt ? Date.now() - a.startedAt : a.durationMs;
-  const tone = active ? "running" : a.status === "completed" ? "done" : "error";
-  const label = a.name ?? a.type ?? "agente";
-  const { pays } = usePrices();
-
-  async function steer() {
-    const msg = window.prompt(`Corregir a «${label}»:`);
-    if (!msg?.trim()) return;
-    const r = await steerSubagent(a.id, msg.trim()).catch((e) => ({ success: false, error: String(e) }));
-    if (!r.success) onError(`No pude corregir a ${label}: ${r.error}`);
-  }
-  async function stop() {
-    const r = await stopSubagent(a.id).catch((e) => ({ success: false, error: String(e) }));
-    if (!r.success) onError(`No pude detener a ${label}: ${r.error}`);
-  }
-
+/** «Hoy · jueves 11 de diciembre» (al empezar y cada vez que cambia el día). */
+function DaySep({ at }: { at: number }) {
   return (
-    <div className={`tool tool-${tone} subagent`} style={{ marginLeft: Math.max(0, (a.depth ?? 1) - 1) * 14 }}>
-      <div className="tool-head">
-        <span className="dot" />
-        <strong>{label}</strong>
-        <span className="muted">{a.description}</span>
-        <span className="tool-time">{elapsed ? fmtDur(elapsed) : ""}</span>
-      </div>
-      <div className="sub-meta">
-        <span>{SUB_STATUS[a.status ?? ""] ?? a.status}</span>
-        {a.model && <span>{a.model}</span>}
-        <span>🔧 {a.toolUses ?? 0}</span>
-        {a.tokens?.total ? <span>{fmtTokens(a.tokens.total)} tok</span> : null}
-        {a.costUsd && pays(a.model) ? <span>${a.costUsd.toFixed(3)}</span> : null}
-        {a.workflowId && <span>workflow</span>}
-      </div>
-      {a.lastSteer && <div className="sub-steer">↪ {a.lastSteer}</div>}
-      {a.error && <pre className="tool-output">{a.error.slice(0, 1200)}</pre>}
-      {!a.error && a.result && (
-        <div className="sub-result">
-          <Markdown text={a.result.slice(0, 4000)} />
-        </div>
-      )}
-      {active && (
-        <div className="sub-actions">
-          <button onClick={() => void steer()}>↪ Corregir</button>
-          <button className="danger" onClick={() => void stop()}>
-            ■ Detener
-          </button>
-        </div>
-      )}
+    <div className="day-sep">
+      <span>{dayLabel(at)}</span>
+    </div>
+  );
+}
+
+/** «2 h después» (nada pasó en ese rato) o, bajo un paso largo, «1 h 55 min · terminó 14:05». */
+function GapSep({ text, long }: { text: string; long?: boolean }) {
+  return (
+    <div className={`gap-sep${long ? " is-dur" : ""}`}>
+      <span className="rule" />
+      <span>{text}</span>
+      <span className="rule" />
+    </div>
+  );
+}
+
+/** Dónde empieza lo que pasó mientras no estabas. */
+function AwaySep({ since }: { since: number }) {
+  return (
+    <div className="away-sep">
+      <span className="lbl">
+        <Icon name="clock" small />
+        Desde que te fuiste · {hm(since)}
+      </span>
+      <span className="rule" />
+    </div>
+  );
+}
+
+/** Arriba de la conversación al volver: qué pasó mientras no estabas, y para ir ahí o al final. */
+function AwayBar({ since, backAt, parts, endedAt, onFrom, onEnd, onClose }: { since: number; backAt: number; parts: Part[]; endedAt: number | null; onFrom: () => void; onEnd: () => void; onClose: () => void }) {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const steps = parts.reduce((a, p) => a + (p.kind === "steps" ? p.steps.filter((s) => s.kind === "tool").length : 0), 0);
+  const agents = parts.reduce((a, p) => a + (p.kind === "agents" ? p.tools.length : 0), 0);
+  const edits = parts.filter((p) => p.kind === "edit").length;
+  const what = [steps && n(steps, "paso", "pasos"), agents && n(agents, "subagente", "subagentes"), edits && n(edits, "archivo cambiado", "archivos cambiados")].filter(Boolean).join(", ");
+  const ended = endedAt && endedAt >= since && endedAt <= backAt ? ` · terminó a las ${hm(endedAt)}` : "";
+  return (
+    <div className="away-bar" role="status">
+      <Icon name="clock" small />
+      <span className="txt">
+        <b>Mientras no estabas</b> ({hm(since)}–{hm(backAt)}): {what || "siguió la conversación"}
+        {ended}
+      </span>
+      <button type="button" className="linkbtn" onClick={onFrom}>
+        Desde las {hm(since)}
+      </button>
+      <button type="button" className="linkbtn" onClick={onEnd}>
+        Al final
+      </button>
+      <button type="button" className="iconbtn" title="Entendido" aria-label="Entendido" onClick={onClose}>
+        <Icon name="x" small />
+      </button>
     </div>
   );
 }

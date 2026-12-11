@@ -596,6 +596,8 @@ export type SessionView = {
   parentSession: string | null;
   model: string | null;
   messages: any[];
+  /** Subagentes terminados de esa conversación (entradas `subagents:record`); falta en Pilas de antes. */
+  subagents?: Array<{ id: string; type?: string; description?: string; status?: string; startedAt?: number; completedAt?: number; sessionFile?: string; result?: string }>;
 };
 /** Conversación guardada, sin arrancar Pi. */
 export const readSession = (path: string) => invoke<SessionView>("session_read", { path });
