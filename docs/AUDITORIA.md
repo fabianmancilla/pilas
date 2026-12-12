@@ -6,6 +6,7 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 
 - Las páginas de una tarea corren con scripts en la ventana de Pilas. Aisladas por `sandbox` sin `allow-same-origin` (origen opaco: no llegan a la IPC de Tauri ni al DOM de Pilas) y el protocolo solo sirve la carpeta de esa ejecución. Pueden usar internet (CDN, fuentes) — decisión del 11 dic; el interruptor «Sin internet» queda pendiente.
 - Una página que se cuelga (bucle infinito) comparte proceso de render con la ventana y podría trabarla; pendiente medirlo y, si hace falta, un tope (cerrar el iframe si no responde).
+- Dependencia nueva (12 dic): `mermaid@12.4.1` exacta (MIT, org mermaid-js desde 2014, publicada por GitHub Actions con atestación; integridad `sha512-8uCLCSeo…mNnTtg==`). 109 paquetes nuevos en `node_modules`: `npm audit` 0 vulnerabilidades, firmas del registro verificadas, Defender 0 detecciones. Renderiza con `securityLevel: "strict"` (sanea con DOMPurify).
 - El espía de errores reemplaza `console.error` en la página: una página que dependa de su identidad exacta podría notarlo.
 
 ## Corregido en la conversación v3 (11 dic)

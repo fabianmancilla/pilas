@@ -62,9 +62,9 @@
 .pv-frame iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
 .pv-frame.is-device::after { content: attr(data-k); position: absolute; right: 8px; bottom: 8px; padding: 1px 6px; border-radius: 6px; background: rgba(28, 35, 53, 0.72); color: #fff; font: 11px var(--mono); }
 .pv-frame.is-device[data-k=""]::after { display: none; }
-.pv-stage.is-flow { overflow: auto; align-items: start; }
+.pv-stage.is-flow { overflow: auto; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .pv-img { display: block; max-width: 100%; height: auto; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08); }
-.pv-doc { justify-self: stretch; width: 100%; max-width: 760px; padding: 22px 26px; border-radius: 8px; background: #fff; --fs: 15px; --prose: 100%; }
+.pv-doc { justify-self: center; min-width: 0; width: 100%; max-width: 760px; padding: 22px 26px; border-radius: 8px; background: #fff; --fs: 15px; --prose: 100%; }
 .pv-stage.is-code { overflow: auto; display: block; padding: 10px 0; background: #f4f6fa; }
 .pv-code { margin: 0; font: 12.5px/1.7 var(--mono); color: var(--text-2); white-space: pre; }
 .pv-code .ln { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
