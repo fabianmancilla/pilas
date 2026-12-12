@@ -429,6 +429,16 @@
 .app.dragging .nav-brand .brand-mark {
   opacity: var(--full);
 }
+/* Con «Ahora»/«Contexto» afuera, su asa queda en la esquina de arriba a la izquierda del panel (8–42 px):
+   la PRIMERA fila del panel, sea cual sea la vista que lo llene, le deja ese lugar. Una regla aquí, junto
+   al asa, y no un relleno suelto en cada vista (la orilla de la tarea cambió de estructura y lo perdió). */
+.app {
+  --edge-gap: 50px;
+}
+.app > .now-panel > :is(.col-head, .side-tabs),
+.app > .now-panel > .side-slot > :is(.col-head, .side-tabs):first-child {
+  padding-left: var(--edge-gap);
+}
 .edge-handle.r {
   --t: clamp(0, calc((0.35 - var(--now-k)) / 0.35), 1);
   right: max(0px, calc(var(--now-w) * var(--now-k) - 42px));

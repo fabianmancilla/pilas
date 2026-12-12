@@ -253,7 +253,7 @@
 
 /* ----- «Ahora» ----- */
 .now-panel > .col-head {
-  padding: 14px 18px 6px 50px;
+  padding: 14px 18px 6px; /* el izquierdo lo pone shell.css (lugar del asa) */
 }
 .now-panel > .scroll {
   padding: 0 14px 24px;
