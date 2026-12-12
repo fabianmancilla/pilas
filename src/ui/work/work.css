@@ -80,21 +80,6 @@
 .sys.is-fail { color: var(--err); }
 .conv-dock { position: relative; padding: 10px 20px 14px; border-top: 1px solid var(--hairline); }
 .conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
-.sline { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 3px 6px 3px 8px; border-radius: 10px; background: var(--sunken); color: var(--text-2); font-size: 13px; }
-.sline .state-badge { flex: none; }
-.sline .what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sline .what b { font-weight: 600; color: var(--text); }
-.sline .t { flex: none; font: 12px var(--mono); font-variant-numeric: tabular-nums; opacity: 0.85; }
-.sline .acts { display: flex; align-items: center; gap: 14px; flex: none; padding-right: 2px; }
-.sline.s-need { background: var(--warn-soft); color: var(--warn-ink); }
-.sline.s-need .what b { color: var(--warn-ink); }
-.sline.s-review { background: var(--accent-soft); color: var(--accent); }
-.sline.s-review .what b { color: var(--accent); }
-.sline.s-fail { background: var(--err-soft); color: #8a2322; }
-.sline.s-fail .what b { color: #8a2322; }
-.sline.s-ok { background: var(--ok-soft); color: #165c35; }
-.sline.arrive { animation: flash-bg 900ms var(--ease-out); }
-.sline .linkbtn { font-size: 12.5px; }
 .plan-dots { display: inline-flex; gap: 3px; margin-left: 2px; vertical-align: 1px; }
 .plan-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(31, 58, 138, 0.18); }
 .plan-dots i.is-on { background: var(--accent); }
@@ -104,13 +89,10 @@
 .compose textarea { flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; max-height: 160px; padding: 9px 12px; resize: none; border: 0; border-radius: 10px; background: var(--well-bg); box-shadow: var(--sh-well); font: 14px/1.45 var(--font); color: var(--text); }
 .compose textarea:focus { outline: 2px solid rgba(31, 58, 138, 0.35); outline-offset: 1px; }
 .compose textarea.shake { animation: shake 320ms var(--ease-out); }
-.compose .btns { display: flex; gap: 14px; padding-bottom: 4px; }
 .compose-foot { display: flex; align-items: center; gap: 4px; min-height: 22px; font-size: 12px; color: var(--muted); }
 .pick { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
 .pick:hover { background: rgba(31, 58, 138, 0.06); color: var(--text-2); }
 .pick .ic { width: 12px; height: 12px; }
-.compose-foot .kb { margin-left: auto; color: var(--faint); }
-.compose-foot kbd { font: 11px var(--font); padding: 1px 5px; border-radius: 4px; background: var(--sunken); color: var(--text-2); }
 .jump { position: absolute; left: 50%; top: -18px; transform: translate(-50%, -100%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--warn-soft); color: var(--warn-ink); box-shadow: var(--sh-md); font: 600 12px var(--font); cursor: pointer; animation: rise-in 240ms var(--ease-out) both; }
 .viewer { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; border-radius: inherit; background: rgba(250, 251, 254, 0.97); animation: fade-in var(--t-move) var(--ease-out); }
 .viewer-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px 20px; border-bottom: 1px solid var(--hairline); }
@@ -141,12 +123,10 @@
 .say > :first-child { margin-top: 0; }
 .say > :last-child { margin-bottom: 0; }
 .conv-dock .composer-note { padding: 0; border: 0; }
-.sline .acts .btn { height: 28px; }
 .more-menu { position: relative; display: inline-flex; }
 .compose textarea { overflow-y: auto; scrollbar-width: thin; }
 .compose textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compose-foot > * { flex: none; }
-.compose-foot .kb { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .conv-col, .conv-dock-in { grid-template-columns: minmax(0, 1fr); }
 
 /* ===== Horas en la conversación (docs/UX-CONVERSACION.md §12) =====
@@ -172,7 +152,6 @@
 .away-bar .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .away-bar .linkbtn { flex: none; color: var(--warn-ink); font-weight: 600; }
 .away-bar .iconbtn { flex: none; color: var(--warn-ink); }
-.sline .t { white-space: nowrap; }
 
 /* ===== Subagentes en la conversación (§12): estado, qué hace ahora, sus pasos con hora ===== */
 .sa-group { display: grid; gap: 8px; padding: 10px; border-radius: 14px; background: var(--surface-2); box-shadow: var(--sh-card); }
@@ -318,3 +297,32 @@
 .md-mermaid svg { min-width: var(--mmd-min, 0); height: auto; }
 .md-mermaid-err { margin: -0.6em 0 1em; font-size: 12px; color: var(--muted); }
 .md .md-img { display: block; max-width: 100%; height: auto; margin: 0.6em 0 1em; border-radius: 8px; }
+
+/* Estado bajo la caja: una línea discreta (punto de color + texto pequeño) y sus acciones como íconos. */
+.sline { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: -4px; padding-left: 2px; color: var(--muted); font-size: 12px; }
+.sline .sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.sline .lbl { flex: none; font-weight: 600; color: var(--text-2); }
+.sline .what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sline .what b { font-weight: 500; color: var(--text-2); }
+.sline .t { flex: none; font: 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+.sline .acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.sline .acts .iconbtn.is-main { color: var(--accent); }
+.sline .acts .iconbtn.is-main:hover { background: var(--accent-soft); }
+.sline.s-run .sdot { background: var(--accent); animation: sdot-pulse 1.4s ease-in-out infinite; }
+.sline.s-review .sdot { background: var(--accent); }
+.sline.s-need .sdot { background: var(--warn); }
+.sline.s-need .lbl, .sline.s-need .what b { color: var(--warn-ink); }
+.sline.s-fail .sdot { background: var(--err); }
+.sline.s-fail .lbl { color: #8a2322; }
+.sline.s-ok .sdot { background: var(--ok); }
+.sline.arrive .sdot { animation: bump 600ms var(--ease-out) 2; }
+
+/* Junto a la caja, solo dos: enviar (o encolar) y detener. */
+.compose .btns { display: flex; gap: 8px; padding-bottom: 2px; }
+.compose .iconbtn.cbtn { width: 36px; height: 36px; border-radius: 10px; color: var(--text-2); background: linear-gradient(145deg, #ffffff, #eef1f6); box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), var(--groove); }
+.compose .iconbtn.cbtn:hover { color: var(--err); }
+.compose .iconbtn.cbtn--send { color: #fff; background: linear-gradient(145deg, #3253b4, #1d3889); box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.2), inset -1px -1px 1px rgba(6, 16, 48, 0.35), var(--groove); }
+.compose .iconbtn.cbtn--send:hover { color: #fff; background: linear-gradient(145deg, #3a5dc2, #213f98); }
+.compose .iconbtn.cbtn:disabled { opacity: 0.5; cursor: default; }
+@keyframes sdot-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .sline .sdot { animation: none !important; } }

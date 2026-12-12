@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, plain } from "./describe";
 import { creationKind } from "./creations";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
-import { hm, hms, span } from "./time";
+import { hms, span } from "./time";
 import "./work.css";
 
 /** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
@@ -420,12 +420,12 @@ const STATUS_BADGE: Record<StatusTone, [StateTone, string, IconName | undefined]
 };
 
 /**
- * La línea de estado (§8): si va bien, si te necesita o si falló, con la acción que toca. Va sobre la
- * caja de escribir, siempre; el encabezado ya no repite el estado.
+ * La línea de estado (§8): si va bien, si te necesita o si falló, con la acción que toca (íconos con
+ * ayuda). Discreta, bajo la caja de escribir y su selector de modelo; el encabezado no repite el estado.
  */
 export function StatusLine({ tone, label, since, actions, children }: { tone: StatusTone; label?: string; since?: number | null; actions?: ReactNode; children: ReactNode }) {
   useTick(!!since);
-  const [badge, text, icon] = STATUS_BADGE[tone];
+  const [, text] = STATUS_BADGE[tone];
   const [prev, setPrev] = useState(tone);
   const arrive = prev !== tone && (tone === "need" || tone === "fail" || tone === "review");
   useEffect(() => {
@@ -434,13 +434,12 @@ export function StatusLine({ tone, label, since, actions, children }: { tone: St
   }, [tone]);
   return (
     <div className={`sline s-${tone}${arrive ? " arrive" : ""}`} role="status">
-      <StateBadge tone={badge} icon={icon}>
-        {label ?? text}
-      </StateBadge>
+      <i className="sdot" aria-hidden="true" />
+      <span className="lbl">{label ?? text}</span>
       <span className="what">{children}</span>
       {since ? (
-        <span className="t" title={`Empezó a las ${hms(since)}`}>
-          desde {hm(since)} · {clock(Date.now() - since)}
+        <span className="t" title={`Desde las ${hms(since)}`}>
+          {clock(Date.now() - since)}
         </span>
       ) : null}
       {actions && <span className="acts">{actions}</span>}

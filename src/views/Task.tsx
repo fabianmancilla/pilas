@@ -44,7 +44,7 @@ import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Button, Icon, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
+import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { Preview } from "./Preview";
@@ -432,11 +432,15 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
 
   sendRef.current = (mode, text) => void send(mode, text);
 
+  /** Detener: corta el turno. Si hay mensajes encolados, sigue de inmediato con ellos (así se corrige el
+   *  rumbo: escribes, se encola y detienes). */
   const stop = () =>
     act(async () => {
       if (!last) return;
-      await rpc({ type: "clear_queue" }).catch(() => undefined);
+      const q = await rpc<{ steering?: string[]; followUp?: string[] }>({ type: "clear_queue" }).catch(() => null);
       await runStop(last.id);
+      const next = [...(q?.data?.steering ?? []), ...(q?.data?.followUp ?? [])].filter((t) => t.trim());
+      if (next.length) await runPrompt(last.id, next.join("\n\n"));
     });
   const accept = () =>
     act(async () => {
@@ -522,14 +526,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       tone: "idle",
       label: "Intento anterior",
       what: `Viendo el intento ${shown?.attempt} (cerrado).`,
-      actions: (
-        <button type="button" className="linkbtn" onClick={() => setPicked(null)}>
-          Ir al último
-        </button>
-      ),
+      actions: <IconButton icon="chevr" label="Ir al último intento" onClick={() => setPicked(null)} />,
     };
   } else if (task.status === "archived") {
-    sl = { tone: "idle", label: "Archivada", what: "No aparece en las listas.", actions: <Button size="sm" onClick={() => void act(() => moveTaskNoted(id, "backlog"))}>Desarchivar</Button> };
+    sl = { tone: "idle", label: "Archivada", what: "No aparece en las listas.", actions: <IconButton icon="tray" label="Desarchivar (vuelve a Backlog)" onClick={() => void act(() => moveTaskNoted(id, "backlog"))} disabled={busy} /> };
   } else if (!last) {
     sl = {
       tone: "idle",
@@ -549,11 +549,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       ),
       actions: (
         <>
-          {!needVisible && (
-            <button type="button" className="linkbtn" onClick={showNeed}>
-              Ver
-            </button>
-          )}
+          {!needVisible && <IconButton icon="arrowDown" label="Ver la pregunta" onClick={showNeed} />}
           <MoreMenu options={[{ key: "done", label: "Marcar hecha", hint: "ya no hace falta contestar", onSelect: () => void accept() }, ...moreActions]} disabled={busy} />
         </>
       ),
@@ -572,11 +568,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       ) : (
         <Inline text={last.activity ?? "Espera tu respuesta."} />
       ),
-      actions: !needVisible && (permDialog || askDialog) && (
-        <button type="button" className="linkbtn" onClick={showNeed}>
-          Ver
-        </button>
-      ),
+      actions: !needVisible && (permDialog || askDialog) && <IconButton icon="arrowDown" label={permDialog ? "Ver el permiso" : "Ver la pregunta"} onClick={showNeed} />,
     };
   } else if (working) {
     sl = {
@@ -594,11 +586,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
         </>
       ),
       since: turnRef.current?.at ?? last.startedAt ?? last.createdAt,
-      actions: (
-        <Button size="sm" variant="ghost" icon="stop" onClick={() => void stop()} disabled={busy}>
-          Parar
-        </Button>
-      ),
     };
   } else if (last.state === "review") {
     sl = {
@@ -613,15 +600,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       ),
       actions: (
         <>
-          {!!files?.length && tab !== "results" && (
-            <Button size="sm" onClick={() => setTab("results")}>
-              Revisar cambios
-            </Button>
-          )}
+          {!!files?.length && tab !== "results" && <IconButton icon="file" label="Revisar cambios" onClick={() => setTab("results")} />}
           <MoreMenu options={moreActions} disabled={busy} />
-          <Button size="sm" variant="primary" icon="check" onClick={() => void accept()} disabled={busy}>
-            Marcar hecha
-          </Button>
+          <IconButton icon="check" className="is-main" label="Marcar hecha" onClick={() => void accept()} disabled={busy} />
         </>
       ),
     };
@@ -638,24 +619,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       actions: (
         <>
           <MoreMenu options={moreActions} disabled={busy} />
-          <Button size="sm" variant="primary" icon="loop" onClick={() => void retry()} disabled={busy}>
-            {last.state === "stopped" ? "Seguir" : "Reintentar"}
-          </Button>
+          <IconButton icon="loop" className="is-main" label={last.state === "stopped" ? "Seguir donde se quedó" : "Reintentar"} onClick={() => void retry()} disabled={busy} />
         </>
       ),
     };
   } else if (task.status === "done") {
-    sl = { tone: "ok", what: "La marcaste como hecha.", actions: <Button size="sm" onClick={() => void act(() => moveTaskNoted(id, "next"))}>Reabrir</Button> };
+    sl = { tone: "ok", what: "La marcaste como hecha.", actions: <IconButton icon="loop" label="Reabrir (vuelve a Siguiente)" onClick={() => void act(() => moveTaskNoted(id, "next"))} disabled={busy} /> };
   } else {
     sl = {
       tone: "idle",
       label: "Cerrada",
       what: canContinue ? "Escribe abajo para seguir esta conversación." : "Este intento terminó.",
-      actions: (
-        <Button size="sm" icon="play" onClick={() => void execute()} disabled={busy} title="Conversación nueva con el contexto de la tarea; para seguir la anterior, escribe abajo">
-          Ejecutar de nuevo
-        </Button>
-      ),
+      actions: <IconButton icon="play" label="Ejecutar de nuevo: conversación nueva con el contexto de la tarea (para seguir la anterior, escribe arriba)" onClick={() => void execute()} disabled={busy} />,
     };
   }
 
@@ -684,9 +659,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     : !last
       ? "Instrucciones para empezar (opcional)…"
       : working
-        ? permDialog
-          ? "¿Prefieres otra cosa? Escríbela…"
-          : "Corrige el rumbo…"
+        ? "Escribe: se entrega al terminar (o detén para que lo lea ya)…"
         : queuedWhy
           ? "En cola: empieza sola en cuanto haya lugar."
           : starting
@@ -702,19 +675,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                     ? "Escribe para seguir…"
                     : "Escribe para empezar de nuevo…"
                   : "Escribe para continuar…";
-  const kbd = !last ? (
-    <>
-      <kbd>Enter</kbd> ejecuta
-    </>
-  ) : working ? (
-    <>
-      <kbd>Enter</kbd> corrige ahora · <kbd>Ctrl Enter</kbd> lo deja para después
-    </>
-  ) : (
-    <>
-      <kbd>Enter</kbd> envía · <kbd>Shift Enter</kbd> otra línea
-    </>
-  );
   /** Enter sin texto: la caja tiembla (ningún botón se ve apagado, §8 regla 6). */
   const shake = () => {
     const el = composerRef.current;
@@ -726,7 +686,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     if (!draft.trim()) return shake();
     void send(mode);
   };
-  const queued = view ? [...view.queue.steering.map((t) => ["Se lo digo al terminar el paso en curso", t]), ...view.queue.followUp.map((t) => ["Para cuando termine", t])] : [];
+  const queued = view ? [...view.queue.steering, ...view.queue.followUp] : [];
+  const sendLabel = !last ? "Ejecutar" : working ? "Encolar: se entrega al terminar" : question ? "Responder" : "Enviar";
   const today = localDate();
 
   return (
@@ -866,15 +827,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               </button>
             )}
             <div className="conv-dock-in">
-              <StatusLine tone={sl.tone} label={sl.label} since={sl.since} actions={sl.actions}>
-                {sl.what}
-              </StatusLine>
-              {queued.map(([why, t], i) => (
-                <div key={i} className="queued-note">
+              {queued.map((t, i) => (
+                <div key={i} className="queued-note" title="Se entrega cuando termine; detén para que lo lea ya">
                   <Icon name="clock" small />
-                  <span>
-                    {why}: «{t}»
-                  </span>
+                  <span>En cola: «{t}»</span>
                 </div>
               ))}
               {isLast && (
@@ -887,7 +843,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
-                          submit(working && (e.ctrlKey || e.metaKey) ? "follow_up" : "prompt");
+                          submit(working ? "follow_up" : "prompt");
                         }
                       }}
                       placeholder={placeholder}
@@ -895,33 +851,34 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                       rows={1}
                     />
                     <div className="btns">
-                      {!last ? (
-                        <Button variant="primary" icon="play" onClick={() => void execute()} disabled={composerDisabled}>
-                          Ejecutar
-                        </Button>
-                      ) : working ? (
-                        <>
-                          <Button onClick={() => submit("follow_up")} disabled={busy} title="Se entrega cuando termine">
-                            Después
-                          </Button>
-                          <Button variant="primary" icon="send" onClick={() => submit("prompt")} disabled={busy} title="Se entrega al terminar el paso en curso">
-                            Corregir
-                          </Button>
-                        </>
-                      ) : (
-                        <Button variant="primary" icon="send" onClick={() => submit("prompt")} disabled={composerDisabled}>
-                          {question ? "Responder" : last.state === "review" ? "Pedir cambios" : "Enviar"}
-                        </Button>
+                      {working && (
+                        <IconButton
+                          icon="stop"
+                          className="cbtn"
+                          label={queued.length ? "Detener y seguir con lo encolado" : "Detener"}
+                          onClick={() => void stop()}
+                          disabled={busy}
+                        />
                       )}
+                      <IconButton
+                        icon={!last ? "play" : "send"}
+                        className="cbtn cbtn--send"
+                        label={sendLabel}
+                        kbd="Enter"
+                        onClick={() => submit(working ? "follow_up" : "prompt")}
+                        disabled={working ? busy : composerDisabled}
+                      />
                     </div>
                   </div>
                   <div className="compose-foot">
                     <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
-                    <span className="kb">{kbd}</span>
                   </div>
                 </>
               )}
+              <StatusLine tone={sl.tone} label={sl.label} since={sl.since} actions={sl.actions}>
+                {sl.what}
+              </StatusLine>
             </div>
           </div>
         </section>
