@@ -58,6 +58,18 @@ pub fn resolve(root: &Path, rel: &str) -> Option<PathBuf> {
     (target.starts_with(&root) && target.is_file()).then_some(target)
 }
 
+/// `canonicalize` en Windows da rutas `\\?\C:\…`, que Office (y otros programas) no abren.
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 fn mime(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("html" | "htm") => "text/html; charset=utf-8",
@@ -115,6 +127,16 @@ fn serve(db: &crate::db::Db, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((run, rel)) = split(req.uri().path()) else {
         return reply(StatusCode::BAD_REQUEST, "text/plain", b"ruta incompleta".to_vec());
     };
+    // Las páginas que dibujó Office (preview_office) viven en la caché, no en la carpeta de la tarea.
+    if let Some(rest) = rel.strip_prefix(RENDER_PREFIX) {
+        return match resolve(&render_root().join(safe_seg(&run)), rest) {
+            Some(p) => match std::fs::read(&p) {
+                Ok(b) => reply(StatusCode::OK, mime(&p), b),
+                Err(e) => reply(StatusCode::NOT_FOUND, "text/plain", e.to_string().into_bytes()),
+            },
+            None => reply(StatusCode::NOT_FOUND, "text/plain", b"no hay esa pagina".to_vec()),
+        };
+    }
     let Some(root) = root_of(db, &run) else {
         return reply(StatusCode::NOT_FOUND, "text/plain", b"no conozco esa tarea".to_vec());
     };
@@ -147,12 +169,141 @@ pub fn register<R: tauri::Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
     })
 }
 
+// ── Archivos de Office (docs/UX-VISTA-PREVIA.md §11) ────────────────────────────────────────────
+// PowerPoint, Word y Excel no se ven en un navegador: el Office instalado los exporta a páginas PNG
+// con el mismo lanzador que usa el modelo (engine/skills/office/run.mjs office_render). Caché por
+// archivo + fecha + tamaño en <datos>/vista/<ejecución>/<huella>/; una conversión a la vez (PowerPoint
+// solo admite una instancia y Office es pesado); el proceso queda atado al Job de Pilas.
+
+const RENDER_PREFIX: &str = "__office/";
+static RENDERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// `~/.pilas/vista` (o junto a `PILAS_DB` en una Pilas de prueba).
+fn render_root() -> PathBuf {
+    let base = std::env::var_os("PILAS_DB")
+        .and_then(|db| Path::new(&db).parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".pilas"));
+    base.join("vista")
+}
+
+/// Un id de ejecución como nombre de carpeta (sin separadores ni `..`).
+fn safe_seg(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+#[derive(serde::Serialize)]
+pub struct OfficePages {
+    /// Ruta para `previewUrl` (`__office/<huella>/page-N.png`), una por página.
+    pages: Vec<String>,
+}
+
+fn pages_in(dir: &Path, key: &str) -> Vec<String> {
+    let mut n: Vec<(u32, String)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let f = e.file_name().to_string_lossy().to_string();
+                    let i = f.strip_prefix("page-")?.strip_suffix(".png")?.parse().ok()?;
+                    Some((i, format!("{RENDER_PREFIX}{key}/{f}")))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    n.sort();
+    n.into_iter().map(|(_, s)| s).collect()
+}
+
+/// Borra lo que lleva más de 7 días en la caché (se llama antes de cada conversión).
+fn prune_renders() {
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for run in std::fs::read_dir(render_root()).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(run.path()).into_iter().flatten().flatten() {
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e > week);
+            if old {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        let _ = std::fs::remove_dir(run.path()); // solo si quedó vacía
+    }
+}
+
+#[tauri::command]
+pub async fn preview_office(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<OfficePages, String> {
+    use std::hash::{Hash, Hasher};
+    let root = root_of(&db, &run_id).ok_or("no conozco esa tarea")?;
+    let path = plain(&resolve(&root, &rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?);
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (rel.to_lowercase(), meta.len(), meta.modified().ok()).hash(&mut h);
+    let key = format!("{:016x}", h.finish());
+    let dir = render_root().join(safe_seg(&run_id)).join(&key);
+    if dir.join("listo").is_file() {
+        return Ok(OfficePages { pages: pages_in(&dir, &key) });
+    }
+    let _turn = RENDERING.lock().await;
+    if dir.join("listo").is_file() {
+        return Ok(OfficePages { pages: pages_in(&dir, &key) });
+    }
+    prune_renders();
+    let tmp = dir.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let runner = crate::pi::engine_dir().join("skills").join("office").join("run.mjs");
+    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    let mut cmd = tokio::process::Command::new(node);
+    cmd.arg(&runner)
+        .args(["office_render"])
+        .arg(&path)
+        .arg("--out")
+        .arg(&tmp)
+        .args(["--width", "1280"])
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let child = cmd.spawn().map_err(|e| format!("no pude lanzar Node: {e}"))?;
+    crate::jobs::tie_tokio(&child);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(300), child.wait_with_output())
+        .await
+        .map_err(|_| "Office tardó más de 5 minutos en abrirlo".to_string())?
+        .map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{')).unwrap_or("");
+    let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap_or_default();
+    if v.get("rendered").and_then(|r| r.as_bool()) == Some(false) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err("para ver archivos de Office hace falta Microsoft Office instalado".into());
+    }
+    if !out.status.success() || v.get("ok").and_then(|r| r.as_bool()) != Some(true) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        let err = String::from_utf8_lossy(&out.stderr);
+        let msg = serde_json::from_str::<serde_json::Value>(err.lines().rev().find(|l| l.starts_with('{')).unwrap_or(""))
+            .ok()
+            .and_then(|e| e.get("error").and_then(|m| m.as_str()).map(str::to_string))
+            .unwrap_or_else(|| err.trim().chars().rev().take(300).collect::<String>().chars().rev().collect());
+        return Err(format!("Office no pudo abrirlo: {msg}"));
+    }
+    // El PDF intermedio sobra.
+    for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+        if e.path().extension().is_some_and(|x| x == "pdf") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    std::fs::write(tmp.join("listo"), b"").map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+    Ok(OfficePages { pages: pages_in(&dir, &key) })
+}
+
 /// «Abrir en el navegador»: el archivo de la tarea con el programa de Windows para ese tipo.
 #[tauri::command]
 pub fn preview_open(app: tauri::AppHandle, db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let root = root_of(&db, &run_id).ok_or("no conozco esa tarea")?;
-    let path = resolve(&root, &rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?;
+    let path = plain(&resolve(&root, &rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?);
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| format!("no pude abrirlo: {e}"))
 }
 
@@ -175,6 +326,14 @@ mod tests {
         assert!(resolve(&dir, "C:/Windows/win.ini").is_none());
         assert!(resolve(&dir, "docs").is_none(), "una carpeta no es un archivo");
         assert!(resolve(&dir, "docs/no-existe.html").is_none());
+        assert_eq!(safe_seg("r-1/../x"), "r-1____x");
+        assert_eq!(plain(Path::new(r"\\?\C:\a\b.pptx")), PathBuf::from(r"C:\a\b.pptx"));
+        assert_eq!(plain(Path::new(r"\\?\UNC\srv\c\d.docx")), PathBuf::from(r"\\srv\c\d.docx"));
+        assert!(!plain(&resolve(&dir, "docs/a.html").unwrap()).to_string_lossy().starts_with(r"\\?"));
+        std::fs::write(dir.join("page-2.png"), b"x").unwrap();
+        std::fs::write(dir.join("page-10.png"), b"x").unwrap();
+        std::fs::write(dir.join("page-1.png"), b"x").unwrap();
+        assert_eq!(pages_in(&dir, "k"), vec!["__office/k/page-1.png", "__office/k/page-2.png", "__office/k/page-10.png"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

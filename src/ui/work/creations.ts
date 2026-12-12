@@ -8,7 +8,7 @@ import { draftText, partialArgs } from "./describe";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 
-export type CreationKind = "page" | "image" | "doc";
+export type CreationKind = "page" | "image" | "doc" | "office";
 export type Creation = {
   /** Ruta dentro de la carpeta de la tarea, con `/` («docs/informe.html»). */
   rel: string;
@@ -25,7 +25,25 @@ const KIND: Record<string, CreationKind> = {
   html: "page", htm: "page",
   svg: "image", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image",
   md: "doc", markdown: "doc",
+  pptx: "office", docx: "office", xlsx: "office",
 };
+
+/** Lo que imprime un helper del skill office al crear/cambiar un archivo: `"output": "<ruta>"`. */
+const OFFICE_OUT = /"output":\s*"((?:[^"\\]|\\.)+?\.(?:pptx|docx|xlsx))"/gi;
+
+/** Archivos de Office que dejó un comando (los helpers del skill office imprimen JSON). */
+export function officeOutputs(command: string, output: string): string[] {
+  if (!/run\.mjs/.test(command) || !output) return [];
+  const out: string[] = [];
+  for (const m of output.matchAll(OFFICE_OUT)) {
+    try {
+      out.push(JSON.parse(`"${m[1]}"`) as string);
+    } catch {
+      /* comillas raras: se ignora */
+    }
+  }
+  return out;
+}
 
 export const creationKind = (path: string): CreationKind | null => KIND[(/\.([a-z0-9]+)$/i.exec(path)?.[1] ?? "").toLowerCase()] ?? null;
 
@@ -59,8 +77,18 @@ function guess(text: string): CreationKind | null {
 export function creationsOf(items: Item[], cwd: string): Creation[] {
   const by = new Map<string, Creation>();
   for (const it of items) {
-    if (it.kind !== "tool" || (it.name !== "write" && it.name !== "edit")) continue;
-    if (it.status === "error") continue;
+    if (it.kind !== "tool" || it.status === "error") continue;
+    if (it.name === "bash" && it.status === "done") {
+      // PowerPoint, Excel y Word salen de comandos (skill office), no de write/edit.
+      for (const p of officeOutputs(String(it.args.command ?? ""), it.output)) {
+        const rel = relTo(p, cwd);
+        if (!rel || creationKind(rel) !== "office") continue;
+        by.delete(rel.toLowerCase());
+        by.set(rel.toLowerCase(), { rel, kind: "office", at: it.startedAt + (it.durationMs ?? 0), toolId: it.id });
+      }
+      continue;
+    }
+    if (it.name !== "write" && it.name !== "edit") continue;
     const path = pathOf(it);
     const live = it.pending && it.name === "write" ? draftText(it) : undefined;
     // Algunos modelos (Inkling) mandan el contenido antes que la ruta: mientras tanto se reconoce por
