@@ -1021,6 +1021,9 @@ export type SystemSettings = {
   shortcutError: string | null;
 };
 export const systemSettings = () => invoke<SystemSettings>("system_settings");
+/** Para qué sistema se compiló esta app (`src-tauri/src/platform/`). */
+export type PlatformInfo = { name: string; arch: string };
+export const platformInfo = () => invoke<PlatformInfo>("platform_info");
 export const setAutostart = (enabled: boolean) => invoke<SystemSettings>("autostart_set", { enabled });
 export const setShortcut = (text: string) => invoke<SystemSettings>("shortcut_set", { text });
 

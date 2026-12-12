@@ -22,6 +22,7 @@ mod local_found;
 mod model;
 mod pi;
 mod pi_update;
+mod platform;
 mod pool;
 #[cfg(test)]
 mod pool_real_test;
@@ -326,6 +327,7 @@ pub fn run() {
             scheduler::routines_set_paused,
             scheduler::routine_open_output,
             system::system_settings,
+            platform::platform_info,
             system::autostart_set,
             system::shortcut_set,
             roadmap::milestones_list,

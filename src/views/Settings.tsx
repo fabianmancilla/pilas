@@ -16,6 +16,8 @@ import {
   setShortcut,
   systemSettings,
   type SystemSettings,
+  platformInfo,
+  type PlatformInfo,
   knowledgeGlobal,
   notifyTest,
   permissionsGlobal,
@@ -204,6 +206,20 @@ function SpendSection() {
   );
 }
 
+/** Para qué sistema es esta app: cada plataforma compila la suya (`src-tauri/src/platform/`). */
+function PlatformLine() {
+  const [info, setInfo] = useState<PlatformInfo | null>(null);
+  useEffect(() => {
+    platformInfo().then(setInfo, () => setInfo(null));
+  }, []);
+  if (!info) return null;
+  return (
+    <div className="view-sub muted" data-platform={info.name}>
+      Pilas para {info.name} · {info.arch}
+    </div>
+  );
+}
+
 /** `section`: abrir ahí (p. ej. «pi», desde el aviso de versión nueva en Inicio). */
 export function SettingsView({ section }: { section?: "pi" } = {}) {
   useEffect(() => {
@@ -284,6 +300,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
         <div className="view-title">
           <h1>Ajustes</h1>
           <div className="view-sub muted">Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su encabezado).</div>
+          <PlatformLine />
         </div>
       </header>
       <div className="knowledge-cols">
