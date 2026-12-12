@@ -796,7 +796,13 @@ export const localEnrollStop = () => invoke<void>("local_enroll_stop");
 export const localEnrollAccept = () => invoke<string>("local_enroll_accept");
 
 /** Abre una consola donde el usuario pega la llave del proveedor (Pilas no la ve). */
-export const providerLogin = (provider: string) => invoke<void>("provider_login", { provider });
+/** Conectar un proveedor con su llave (la guarda Pi; se prueba con una respuesta de una palabra y, si
+ *  falla, se quita). Sin modelo predeterminado que sirva, el probado queda para tareas nuevas. */
+export const providerKey = (provider: string, key: string) =>
+  invoke<{ model: string; models: number; becameDefault: boolean; warning?: string | null }>("provider_key", { provider, key });
+export const providerForget = (provider: string) => invoke<void>("provider_forget", { provider });
+/** Proveedores con llave de API guardada (solo nombres). */
+export const providersWithKey = () => invoke<string[]>("providers_with_key");
 
 // ── Agentes (Equipo › Agentes; src-tauri/src/agents.rs) ──
 export type AgentCaps = "mirar" | "editar" | "todo";

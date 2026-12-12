@@ -34,6 +34,7 @@ import {
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
 import { usePrices } from "../work/billing";
+import { useModels } from "../work/models";
 
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
@@ -219,6 +220,8 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
   const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
+  // El cupo de z.ai solo tiene sentido con z.ai conectado.
+  const hasZai = !!useModels()?.models.some((m) => m.provider === "zai");
   const [maxActive, setMaxActiveState] = useState(4);
   const [notify, setNotify] = useState(true);
 
@@ -293,21 +296,25 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
               </button>
               .
             </p>
-            <label className="setting-row">
-              <span>Peticiones a la vez a z.ai (por modelo)</span>
-              <input
-                className="cap-input"
-                type="number"
-                min={1}
-                max={20}
-                value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
-                onChange={(e) => void pickZaiCap(Number(e.target.value))}
-                title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
-              />
-            </label>
-            <p className="muted small">
-              El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
-            </p>
+            {hasZai && (
+              <>
+                <label className="setting-row">
+                  <span>Peticiones a la vez a z.ai (por modelo)</span>
+                  <input
+                    className="cap-input"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
+                    onChange={(e) => void pickZaiCap(Number(e.target.value))}
+                    title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
+                  />
+                </label>
+                <p className="muted small">
+                  El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
+                </p>
+              </>
+            )}
           </Section>
 
           <SpendSection />

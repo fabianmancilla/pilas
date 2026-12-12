@@ -5,8 +5,8 @@
  *
  * 1. Fricción: errores de herramientas, turnos abortados y correcciones del usuario a mitad de
  *    un turno (steer) se guardan como entradas `pilas-friction` en la sesión (no entran al contexto).
- * 2. Retrospectiva (engine/lib/retro-core.ts): un modelo barato (PILAS_RETRO_MODEL, por defecto
- *    zai/glm-5-turbo) recibe la sesión resumida + fricciones + notas usadas + lecciones parecidas
+ * 2. Retrospectiva (engine/lib/retro-core.ts): un modelo barato (PILAS_RETRO_MODEL; vacío = el de
+ *    la conversación) recibe la sesión resumida + fricciones + notas usadas + lecciones parecidas
  *    existentes, y devuelve episodio, lecciones nuevas o corregidas, veredicto sobre las notas usadas
  *    y candidatos a skill.
  * 3. Se aplica a la memoria: episodio (kind=episode), lecciones con deduplicación, utilidad de
@@ -40,7 +40,8 @@ import {
 
 export type { RetroOutcome, SkillCandidate } from "../lib/retro-core.ts";
 
-const RETRO_MODEL = process.env.PILAS_RETRO_MODEL || "zai/glm-5-turbo";
+// Vacío: el modelo de la sesión (antes caía en z.ai, que no todos tienen).
+const RETRO_MODEL = process.env.PILAS_RETRO_MODEL || "";
 const CATCHUP_MAX = 3;
 const CATCHUP_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const WIDGET_KEY = "pilas:retro";
@@ -60,7 +61,7 @@ export default function (pi: ExtensionAPI) {
 
   const publish = () => {
     try {
-      ui?.setWidget(WIDGET_KEY, [JSON.stringify({ v: 1, running, last: last ?? null, model: RETRO_MODEL })]);
+      ui?.setWidget(WIDGET_KEY, [JSON.stringify({ v: 1, running, last: last ?? null, model: RETRO_MODEL || "el de la conversación" })]);
     } catch {
       /* UI no lista */
     }
@@ -69,7 +70,7 @@ export default function (pi: ExtensionAPI) {
   /** El modelo de la retrospectiva con el registro de este proceso (o el de la sesión si no está). */
   function deps(ctx: any): RetroDeps {
     const [provider, ...rest] = RETRO_MODEL.split("/");
-    const cheap = ctx.modelRegistry.find(provider, rest.join("/"));
+    const cheap = RETRO_MODEL ? ctx.modelRegistry.find(provider, rest.join("/")) : undefined;
     // Solo con cuenta; si no, el modelo de la sesión.
     const model = cheap && ctx.modelRegistry.hasConfiguredAuth(cheap) ? cheap : ctx.model;
     if (!model) throw new Error("no hay modelo disponible para la retrospectiva");
@@ -117,7 +118,7 @@ export default function (pi: ExtensionAPI) {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        last = { sessionFile, at: Date.now(), model: RETRO_MODEL, lessons: [], feedback: [], skills: [], frictions: 0, userTurns: 0, error: msg };
+        last = { sessionFile, at: Date.now(), model: RETRO_MODEL || "el de la conversación", lessons: [], feedback: [], skills: [], frictions: 0, userTurns: 0, error: msg };
         ui?.notify(`Retrospectiva falló: ${msg}`, "error");
       } finally {
         running = null;

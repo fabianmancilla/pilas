@@ -242,30 +242,73 @@ pub(crate) fn models_show(agent_dir: &Path, models: &[String]) -> Result<(), Str
     write_atomic(&agent_dir.join("settings.json"), &text)
 }
 
-/// «Conectar» un proveedor: abre una consola donde TÚ pegas la llave (Pi `auth login --api-key`, sin
-/// mostrarla). Pilas nunca la ve; al cerrar la consola, «Actualizar» trae sus modelos (ocultos).
+fn valid_provider(provider: &str) -> Result<(), String> {
+    let ok = !provider.is_empty() && provider.len() <= 40 && provider.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err("proveedor inválido".into())
+    }
+}
+
+fn read_auth(agent: &Path) -> Value {
+    std::fs::read_to_string(agent.join("auth.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderKeyResult {
+    /// El modelo con el que se probó la llave (`proveedor/id`).
+    model: String,
+    /// Cuántos modelos trae ese proveedor.
+    models: u64,
+    /// No había un predeterminado que sirviera: el probado quedó para tareas nuevas.
+    became_default: bool,
+    /// La llave quedó pero la prueba falló por otra cosa (sin saldo, límite, caída).
+    warning: Option<String>,
+}
+
+/// «Conectar» un proveedor con su llave de API, desde Pilas (Equipo › Modelos). La guarda Pi en
+/// auth.json con su propio mecanismo (`engine/helpers/provider-key.ts`: la llave va por stdin y no se
+/// imprime ni se registra), la prueba con una respuesta de una palabra y, si falla, la quita. Si no
+/// había un predeterminado que sirva (primer proveedor), el probado queda para tareas nuevas, a la vista.
 #[tauri::command]
-pub async fn provider_login(provider: String) -> Result<(), String> {
-    if provider.is_empty() || !provider.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-        return Err("proveedor inválido".into());
-    }
-    let cli = pi_cli(&engine_dir());
+pub async fn provider_key(cache: State<'_, ModelsCache>, provider: String, key: String) -> Result<ProviderKeyResult, String> {
+    valid_provider(&provider)?;
     let agent = agent_dir()?;
-    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
-    // `start` abre una consola nueva; `/k` la deja abierta para leer el resultado.
-    let status = Command::new("cmd")
-        .args(["/c", "start", &format!("Pilas · conectar {provider}"), "cmd", "/k"])
-        .arg(node)
-        .arg(&cli)
-        .arg("--agent-dir")
-        .arg(&agent)
-        .args(["auth", "login", &provider, "--api-key"])
-        .status()
-        .map_err(|e| format!("no pude abrir la consola: {e}"))?;
-    if !status.success() {
-        return Err("no pude abrir la consola".into());
+    let v = crate::helpers::run(&engine_dir(), &agent, "provider-key", &serde_json::json!({"op": "set", "provider": provider, "key": key}), std::time::Duration::from_secs(90)).await?;
+    cache.clear();
+    let model = v.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
+    let models = v.get("models").and_then(Value::as_u64).unwrap_or(0);
+    let warning = v.get("warning").and_then(Value::as_str).map(String::from);
+    let auth = read_auth(&agent);
+    let usable = default_model(&agent).is_some_and(|m| auth.get(m.split('/').next().unwrap_or("")).is_some() || is_local_model(&agent, &m));
+    let became_default = !usable && !model.is_empty();
+    if became_default {
+        models_set_default(model.clone()).await?;
+        models_show(&agent, std::slice::from_ref(&model))?;
     }
+    Ok(ProviderKeyResult { model, models, became_default, warning })
+}
+
+/// Quitar la llave guardada de un proveedor (no la revoca en el proveedor).
+#[tauri::command]
+pub async fn provider_forget(cache: State<'_, ModelsCache>, provider: String) -> Result<(), String> {
+    valid_provider(&provider)?;
+    let agent = agent_dir()?;
+    crate::helpers::run(&engine_dir(), &agent, "provider-key", &serde_json::json!({"op": "remove", "provider": provider}), std::time::Duration::from_secs(30)).await?;
+    cache.clear();
     Ok(())
+}
+
+/// Proveedores con una llave de API guardada en auth.json (solo los nombres; la llave no se lee).
+#[tauri::command]
+pub fn providers_with_key() -> Result<Vec<String>, String> {
+    let auth = read_auth(&agent_dir()?);
+    Ok(auth
+        .as_object()
+        .map(|o| o.iter().filter(|(_, v)| v.get("type").and_then(Value::as_str) == Some("api_key")).map(|(k, _)| k.clone()).collect())
+        .unwrap_or_default())
 }
 
 /// `proveedor/id` con el que Pi arranca (`defaultProvider` + `defaultModel` de settings.json).
@@ -373,6 +416,11 @@ pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, St
     let models = parse_model_table(&text);
     if models.is_empty() {
         let err = String::from_utf8_lossy(&out.stderr);
+        // Sin ningún proveedor conectado (primera vez): lista vacía, no error — Equipo › Modelos tiene
+        // que poder abrirse para conectar uno.
+        if out.status.success() && format!("{text}{err}").contains("No models available") {
+            return Ok(Vec::new());
+        }
         return Err(format!("Pi no listó modelos: {}", err.trim().lines().last().unwrap_or("sin salida")));
     }
     Ok(models)

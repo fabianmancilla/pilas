@@ -9,6 +9,7 @@
  */
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { pickModel } from "../lib/fallback-model.ts";
 
 const SYSTEM = [
   "Pones títulos a tareas de una lista de pendientes.",
@@ -50,8 +51,7 @@ async function main() {
   const input = JSON.parse((await readStdin()) || "{}") as { text?: string; model?: string };
   const text = (input.text ?? "").trim();
   if (!text) throw new Error("sin texto");
-  const wanted = input.model || process.env.PILAS_TITLE_MODEL || "zai/glm-5-turbo";
-  const [provider, ...rest] = wanted.split("/");
+  const wanted = input.model || process.env.PILAS_TITLE_MODEL || "";
 
   const dir = getAgentDir();
   const runtime = await ModelRuntime.create({
@@ -60,8 +60,9 @@ async function main() {
     refreshOnCreate: false,
   });
   const registry = new ModelRegistry(runtime);
-  const model = registry.find(provider, rest.join("/"));
-  if (!model) throw new Error(`no encontré el modelo ${wanted}`);
+  await registry.refresh(); // sin esto no se sabe qué modelos tienen cuenta
+  const model = pickModel(registry, dir, wanted);
+  if (!model) throw new Error(wanted ? `no encontré el modelo ${wanted} ni otro con cuenta` : "no hay ningún modelo con cuenta");
 
   const reply = await registry.complete(model, {
     systemPrompt: SYSTEM,

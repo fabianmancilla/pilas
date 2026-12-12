@@ -102,6 +102,7 @@ pub fn run() {
             app.manage(notifier);
             app.manage(Arc::new(presence::Presence::new()));
             let mut cfg = pool::PoolConfig::new(pi::engine_dir(), pi::agent_dir()?);
+            titles::keep_old_cheap(&db, &cfg.agent_dir);
             // Modelos locales (Equipo, fase 3): registro → models.json y presets del router, antes de
             // que arranque cualquier proceso de Pi.
             local::set_global(local::prepare(&cfg.agent_dir));
@@ -233,7 +234,9 @@ pub fn run() {
             work::task_delete,
             pi_update::pi_status,
             pi::models_set_enabled,
-            pi::provider_login,
+            pi::provider_key,
+            pi::provider_forget,
+            pi::providers_with_key,
             work::models_usage,
             agents::agents_list,
             agents::agent_save,

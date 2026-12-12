@@ -35,6 +35,7 @@ import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/s
 import { fmtAgo, toastError } from "../components/ui";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
+import { useModels } from "../work/models";
 import "./Home.css";
 
 // ─────────────────────── Qué es cada aviso ───────────────────────
@@ -679,6 +680,22 @@ function AwayNotice() {
   );
 }
 
+/** Primera vez (o sin cuentas): sin un proveedor no corre ninguna tarea. Lleva a conectarlo. */
+function NoProviderNotice() {
+  const c = useModels();
+  if (!c || c.models.some((m) => m.provider !== "claude-code")) return null;
+  return (
+    <div className="att-notice">
+      <span>
+        <strong>Conecta un proveedor de modelos para empezar.</strong> <span className="muted">Con tu llave de Anthropic, OpenAI, Google, OpenRouter, z.ai u otro.</span>
+      </span>
+      <Button variant="primary" size="sm" onClick={() => navigate({ kind: "team", tab: "models" })}>
+        Conectar
+      </Button>
+    </div>
+  );
+}
+
 function ImportNotice() {
   const [report, setReport] = useState<ImportReportView | null>(null);
   useEffect(() => {
@@ -967,6 +984,7 @@ export function HomeView() {
           {total > 0 && <Counter value={total} />}
         </div>
         <div className="scroll" ref={scroll}>
+          <NoProviderNotice />
           <ImportNotice />
           <AwayNotice />
           {groups.length ? (

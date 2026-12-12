@@ -2,6 +2,13 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Proveedores desde Pilas (12 dic): riesgos que abre
+
+- **La llave pasa por la ventana.** Se escribe en un campo `type=password` de Equipo › Modelos, viaja por la IPC de Tauri a Rust (`provider_key`) y por stdin al ayudante `engine/helpers/provider-key.ts` (nunca en la línea de comandos, que otros procesos pueden leer). No se imprime, no se registra y no vuelve a la ventana. La guarda Pi con su propio mecanismo (`ModelRuntime.login`, con su candado de auth.json), igual que `pi auth login --api-key`.
+- **Prueba con una llamada real.** Al conectar se pide una respuesta de una palabra (`maxTokens` 16) a un modelo de ese proveedor (se evitan los «opus/pro/ultra»): cuesta fracciones de centavo en proveedores de pago por uso. 401/403 o «invalid key» = se quita; otro error (sin saldo, límite, caída) = se queda con un aviso.
+- **Instancias de prueba.** `lanzar-prueba.mjs` enlaza (enlace duro) el auth.json real; conectar o quitar llaves en una prueba normal podría tocar el real. Para probar proveedores: `--primera-vez` (agente vacío, sin enlaces; siempre rehace la carpeta).
+- **Sin proveedor.** `models_list` devuelve lista vacía (antes error) cuando Pi dice «No models available», para que Equipo › Modelos abra y deje conectar uno.
+
 ## Archivos de Office (12 dic): riesgos que abre
 
 - **Office por COM.** Excel y Word se abren en una instancia propia, invisible, con macros desactivadas a la fuerza (`AutomationSecurity = 3`), sin alertas ni vínculos; se cierran en `finally` y, si no salen en 5 s, se matan. PowerPoint solo admite una instancia: si el usuario ya lo tiene abierto se usa el suyo y solo se cierra el archivo abierto; si el usuario abre un archivo suyo en la instancia de Pilas mientras trabaja, no se cierra ni se mata. Como Office lo arranca COM (no es hijo de Pilas), el Job Object no lo alcanza: cada instancia deja un contrato en `~/.pilas/tools/office-com/` y la siguiente llamada mata la que quedó sin dueño (probado en `test_office_bridge.py`). Un diálogo modal de Office se corta con el tiempo límite (180 s) + barrido.

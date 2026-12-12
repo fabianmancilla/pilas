@@ -11,7 +11,9 @@ import {
   getSetting,
   modelsUsage,
   needsRestart,
-  providerLogin,
+  providerForget,
+  providerKey,
+  providersWithKey,
   setDefaultModel,
   setEnabledModels,
   setSetting,
@@ -19,13 +21,13 @@ import {
   type ModelUsage,
 } from "../work/api";
 import { navigate } from "../nav";
-import { currentModels, reloadModels, useModels } from "../work/models";
+import { reloadModels, useModels } from "../work/models";
 import { AgentsTab } from "./TeamAgents";
 import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import "./Team.css";
 import "./TeamAgents.css";
 
-const DEFAULT_CHEAP = "zai/glm-5-turbo";
 const DAY = 86_400_000;
 
 /** Cómo se llama cada proveedor y qué ícono lleva su grupo. */
@@ -39,17 +41,18 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
   lmstudio: { title: "LM Studio", icon: "chip", note: "Solo funcionan con LM Studio abierto." },
   ollama: { title: "Ollama", icon: "chip" },
 };
-/** Para «Conectar»: id de Pi (`auth login <id>`), nombre y para qué sirve. */
-const MORE: { id: string; name: string; sub?: string }[] = [
-  { id: "openai", name: "OpenAI", sub: "GPT y la serie o" },
-  { id: "google", name: "Google", sub: "Gemini" },
-  { id: "openrouter", name: "OpenRouter", sub: "cientos de modelos con una sola llave" },
-  { id: "anthropic", name: "Anthropic (API)", sub: "con llave de API, aparte de tu suscripción de Claude Code" },
-  { id: "deepseek", name: "DeepSeek" },
-  { id: "moonshotai", name: "Moonshot AI", sub: "Kimi" },
-  { id: "mistral", name: "Mistral" },
-  { id: "xai", name: "xAI", sub: "Grok" },
-  { id: "groq", name: "Groq" },
+/** Para «Conectar»: id de Pi, nombre, para qué sirve y dónde se saca la llave (página oficial). */
+const MORE: { id: string; name: string; sub?: string; keys?: string }[] = [
+  { id: "anthropic", name: "Anthropic", sub: "Claude, con llave de API", keys: "https://console.anthropic.com/settings/keys" },
+  { id: "openai", name: "OpenAI", sub: "GPT y la serie o", keys: "https://platform.openai.com/api-keys" },
+  { id: "google", name: "Google", sub: "Gemini", keys: "https://aistudio.google.com/apikey" },
+  { id: "openrouter", name: "OpenRouter", sub: "cientos de modelos con una sola llave", keys: "https://openrouter.ai/settings/keys" },
+  { id: "zai", name: "z.ai", sub: "GLM · Coding Plan", keys: "https://z.ai/manage-apikey/apikey-list" },
+  { id: "deepseek", name: "DeepSeek", keys: "https://platform.deepseek.com/api_keys" },
+  { id: "moonshotai", name: "Moonshot AI", sub: "Kimi", keys: "https://platform.moonshot.ai/console/api-keys" },
+  { id: "mistral", name: "Mistral", keys: "https://console.mistral.ai/api-keys" },
+  { id: "xai", name: "xAI", sub: "Grok", keys: "https://console.x.ai" },
+  { id: "groq", name: "Groq", keys: "https://console.groq.com/keys" },
 ];
 
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
@@ -94,10 +97,19 @@ function ModelsTab() {
   const [showHidden, setShowHidden] = useState(false);
   // Lo que apagaste o encendiste aquí se queda en su lugar hasta salir de la vista (nada brinca).
   const [touched, setTouched] = useState<Set<string>>(new Set());
-  const [waiting, setWaiting] = useState<string | null>(null);
+  // «Conectar»: la fila abierta, lo que se pegó, si se está probando y qué falló.
+  const [joining, setJoining] = useState<string | null>(null);
+  const [keyText, setKeyText] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [joinError, setJoinError] = useState("");
+  const [withKey, setWithKey] = useState<Set<string>>(new Set());
+  const [forgetting, setForgetting] = useState<string | null>(null);
   const [old, setOld] = useState(false);
   const local = useLocal();
 
+  useEffect(() => {
+    void providersWithKey().then((l) => setWithKey(new Set(l))).catch(() => undefined);
+  }, [c]);
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
     void modelsUsage(Date.now() - 30 * DAY)
@@ -112,8 +124,9 @@ function ModelsTab() {
   const groups = useMemo(() => {
     const g = new Map<string, ModelInfo[]>();
     for (const m of c?.models ?? []) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
-    // z.ai y Claude Code primero, luego los de la nube y al final los locales.
-    const rank = (p: string) => (p === "zai" ? 0 : p === "claude-code" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
+    // El del modelo predeterminado primero, luego Claude Code, los de la nube y al final los locales.
+    const mine = c?.defaultModel?.split("/")[0];
+    const rank = (p: string) => (p === mine ? 0 : p === "claude-code" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
     return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
   }, [c]);
   // Los locales de Pilas van en su propio grupo («En este equipo»), entre la nube y LM Studio/Ollama.
@@ -129,7 +142,8 @@ function ModelsTab() {
   }, [usage, c?.defaultModel]);
 
   if (!c) return <p className="team-loading">Leyendo los modelos…</p>;
-  const cheapModel = cheap || DEFAULT_CHEAP;
+  // Sin ajuste, el barato es el predeterminado (titles.rs › cheap_model).
+  const cheapModel = cheap || c.defaultModel || "";
   const hiddenCount = c.models.filter((m) => !shown.has(key(m))).length;
   const connected = new Set(c.models.map((m) => m.provider));
 
@@ -184,39 +198,127 @@ function ModelsTab() {
       notify(errText(e), { tone: "error" });
     }
   }
-  async function connect(id: string) {
+  function openJoin(id: string | null) {
+    setJoining(id);
+    setKeyText("");
+    setJoinError("");
+  }
+  async function connect(id: string, name: string) {
+    if (!keyText.trim() || testing) return;
+    setTesting(true);
+    setJoinError("");
     try {
-      await providerLogin(id);
-      setWaiting(id);
+      const r = await providerKey(id, keyText.trim());
+      setKeyText("");
+      setJoining(null);
+      await reloadModels(true);
+      notify(
+        (r.becameDefault
+          ? `${name} conectado. Tus tareas nuevas usarán ${r.model}; los demás modelos de ${name} quedan ocultos: enciende los que quieras.`
+          : `${name} conectado: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`) + (r.warning ? ` Ojo: ${r.warning}.` : ""),
+        r.warning ? { tone: "error" } : {},
+      );
     } catch (e) {
-      notify(needsRestart(e) ? "Reinicia Pilas para poder conectar proveedores" : errText(e), { tone: "error" });
+      setJoinError(needsRestart(e) ? "Reinicia Pilas (bandeja › Salir) para conectar proveedores desde aquí." : errText(e));
+    } finally {
+      setTesting(false);
     }
   }
-  async function refresh(id: string, name: string) {
-    await reloadModels(true);
-    setWaiting(null);
-    if (connected.has(id)) return notify(`${name} ya estaba conectado`);
-    // Lo que de verdad trajo el catálogo nuevo: si no hay modelos de ese proveedor, la llave no quedó.
-    const n = currentModels()?.models.filter((m) => m.provider === id).length ?? 0;
-    notify(
-      n > 0
-        ? `${name} conectado: ${n} modelo${n === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`
-        : `No encontré modelos de ${name}: ¿se guardó la llave? Puedes volver a «Conectar».`,
-      n > 0 ? {} : { tone: "error" },
-    );
+  async function forget(id: string, name: string) {
+    if (forgetting !== id) return setForgetting(id); // primer clic: pide confirmar en el mismo lugar
+    setForgetting(null);
+    if (c!.defaultModel?.startsWith(`${id}/`)) {
+      notify(`${name} tiene el modelo para tareas nuevas: elige otro arriba antes de quitar su llave.`);
+      return;
+    }
+    try {
+      await providerForget(id);
+      await reloadModels(true);
+      notify(`Se quitó la llave de ${name} de esta PC (sigue válida en ${name} hasta que la borres allá).`);
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
   }
 
   // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.
   const options = c.models.filter((m) => m.provider !== "claude-code" && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
   const select = (value: string, onChange: (v: string) => void, id: string) => (
     <select className="well team-select" id={id} value={value} onChange={(e) => void onChange(e.target.value)}>
-      {!options.some((m) => key(m) === value) && <option value={value}>{value}</option>}
+      {!options.some((m) => key(m) === value) && <option value={value}>{value || (options.length ? "Elige un modelo" : "Conecta un proveedor abajo")}</option>}
       {options.map((m) => (
         <option key={key(m)} value={key(m)}>
           {m.provider} / {m.id}
         </option>
       ))}
     </select>
+  );
+
+  // Sin ningún proveedor de la nube conectado (primera vez), conectar va arriba.
+  const hasCloud = [...connected].some((p) => p !== "claude-code" && !isChip(p) && p !== "local");
+  const providersBlock = (
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="cloud" />
+            <h2 className="team-gtitle">{hasCloud ? "Otros proveedores" : "Conecta un proveedor"}</h2>
+            <span className="rule" />
+            <span className="team-side">sin conectar</span>
+          </div>
+          <div className="team-card">
+            {MORE.filter((x) => !connected.has(x.id)).map((x) => (
+              <div key={x.id}>
+                <div className="prov-row">
+                  <span>
+                    <b>{x.name}</b>
+                    {x.sub && <small>{x.sub}</small>}
+                  </span>
+                  {joining !== x.id && (
+                    <Button size="sm" onClick={() => openJoin(x.id)}>
+                      Conectar
+                    </Button>
+                  )}
+                </div>
+                {joining === x.id && (
+                  <div className="prov-join" onKeyDown={(e) => e.key === "Escape" && !testing && openJoin(null)}>
+                    <input
+                      className="well"
+                      type="password"
+                      autoFocus
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label={`Llave de API de ${x.name}`}
+                      placeholder={`Pega tu llave de ${x.name}`}
+                      value={keyText}
+                      disabled={testing}
+                      onChange={(e) => {
+                        setKeyText(e.target.value);
+                        setJoinError("");
+                      }}
+                      onKeyDown={(e) => e.key === "Enter" && void connect(x.id, x.name)}
+                    />
+                    <Button size="sm" variant="primary" disabled={!keyText.trim() || testing} onClick={() => void connect(x.id, x.name)}>
+                      {testing ? "Probando…" : "Conectar"}
+                    </Button>
+                    <Button size="sm" disabled={testing} onClick={() => openJoin(null)}>
+                      Cancelar
+                    </Button>
+                    <p className={`prov-hint${joinError ? " is-err" : ""}`} role={joinError ? "alert" : undefined}>
+                      {joinError ||
+                        `Se guarda solo en esta PC (como lo hace Pi) y se prueba con una respuesta de una palabra. Sus modelos llegan ocultos: enciende los que quieras usar.`}
+                      {!joinError && x.keys && (
+                        <>
+                          {" "}
+                          <button type="button" className="linkbtn" onClick={() => void openUrl(x.keys!)}>
+                            ¿Dónde consigo la llave?
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
   );
 
   return (
@@ -242,6 +344,7 @@ function ModelsTab() {
           </div>
         </div>
 
+        {!hasCloud && providersBlock}
         {groups.map(([provider, models], gi) => {
           if (provider === "local" && localOwn) return null;
           const before =
@@ -261,6 +364,11 @@ function ModelsTab() {
                 <h2 className="team-gtitle">{p.title}</h2>
                 <span className="rule" />
                 <span className="team-side">{off > 0 && !showHidden ? `${off} ocultos` : "conectado"}</span>
+                {withKey.has(provider) && (
+                  <button type="button" className={`linkbtn team-forget${forgetting === provider ? " is-armed" : ""}`} onClick={() => void forget(provider, p.title)} onBlur={() => setForgetting(null)}>
+                    {forgetting === provider ? "¿Quitar la llave? Clic otra vez" : "Quitar llave"}
+                  </button>
+                )}
               </div>
               <div className="team-card">
                 {dups.length > 0 && (
@@ -315,42 +423,8 @@ function ModelsTab() {
         {localOwn && !groups.some(([pv]) => isChip(pv) && pv !== "local") && (
           <LocalGroup local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
         )}
+        {hasCloud && providersBlock}
 
-        <div className="team-group">
-          <div className="team-ghead">
-            <Icon name="cloud" />
-            <h2 className="team-gtitle">Otros proveedores</h2>
-            <span className="rule" />
-            <span className="team-side">sin conectar</span>
-          </div>
-          <div className="team-card">
-            {MORE.filter((x) => !connected.has(x.id)).map((x) => (
-              <div key={x.id}>
-                <div className="prov-row">
-                  <span>
-                    <b>{x.name}</b>
-                    {x.sub && <small>{x.sub}</small>}
-                  </span>
-                  {waiting === x.id ? (
-                    <Button size="sm" variant="primary" onClick={() => void refresh(x.id, x.name)}>
-                      Ya la pegué
-                    </Button>
-                  ) : (
-                    <Button size="sm" onClick={() => void connect(x.id)}>
-                      Conectar
-                    </Button>
-                  )}
-                </div>
-                {waiting === x.id && (
-                  <div className="prov-wait">
-                    Se abrió una consola: pega ahí tu llave de {x.name} (no se ve al escribirla; Pilas nunca la lee). Cuando diga que quedó, ciérrala y presiona «Ya la pegué». Sus
-                    modelos llegan ocultos: enciende los que quieras usar.
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );
