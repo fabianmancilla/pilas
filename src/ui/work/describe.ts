@@ -276,7 +276,7 @@ function describeOne(c: string, out: string, running: boolean): StepInfo {
     case "get-childitem":
     case "gci":
     case "tree":
-      return { icon: "folder", act: `Mira ${code(leaf(arg[0] ?? "."))}`, title: `Miró ${code(leaf(arg[0] ?? "."))}`, tags: [] };
+      return folderStep(arg[0] ?? "", out, running);
     case "cat":
     case "type":
     case "get-content":
@@ -332,13 +332,54 @@ function describeOne(c: string, out: string, running: boolean): StepInfo {
   return generic;
 }
 
+/** Listar una carpeta: dice cuál («la carpeta del proyecto» si es la de trabajo) y cuántas cosas hay. */
+function folderStep(path: string, out: string, running: boolean): StepInfo {
+  const p = path.trim().replace(/^["']|["']$/g, "");
+  const where = !p || p === "." || p === "./" || p === ".\\" ? "la carpeta del proyecto" : `la carpeta ${code(`${leaf(p.replace(/[\\/]+$/, ""))}/`)}`;
+  const n = running ? 0 : out.split("\n").filter((l) => l.trim()).length;
+  return { icon: "folder", act: `Revisa qué hay en ${where}`, title: `Revisó qué hay en ${where}`, tags: n ? [plural(n, "elemento", "elementos")] : [] };
+}
+
+/** Qué hizo un grupo de pasos, por clase: «Buscó «x» · leyó 3 archivos · corrió 2 comandos». */
+const KINDS: Partial<Record<StepIcon, (n: number) => string>> = {
+  term: (n) => `corrió ${plural(n, "comando", "comandos")}`,
+  file: (n) => `leyó ${plural(n, "archivo", "archivos")}`,
+  folder: (n) => `revisó ${plural(n, "carpeta", "carpetas")}`,
+  search: (n) => `buscó ${plural(n, "vez", "veces")}`,
+  edit: (n) => `hizo ${plural(n, "cambio", "cambios")}`,
+  filePlus: (n) => `escribió ${plural(n, "archivo", "archivos")}`,
+  test: (n) => `corrió las pruebas ${plural(n, "vez", "veces")}`,
+  code: (n) => `compiló ${plural(n, "vez", "veces")}`,
+  mem: (n) => `usó la memoria ${plural(n, "vez", "veces")}`,
+  desk: (n) => `${plural(n, "acción", "acciones")} en el escritorio`,
+};
+export function groupSummary(tools: ToolLike[]): string {
+  const order: string[] = [];
+  const by = new Map<string, ToolLike[]>();
+  for (const t of tools) {
+    const icon = describeTool(t).icon;
+    const k = KINDS[icon] ? icon : `t:${by.size}:${t.name}`;
+    if (!by.has(k)) {
+      by.set(k, []);
+      order.push(k);
+    }
+    by.get(k)!.push(t);
+  }
+  const parts = order.map((k) => {
+    const ts = by.get(k)!;
+    const f = KINDS[k as StepIcon];
+    return ts.length === 1 || !f ? ts.map((t) => plain(describeTool(t).title)).join(" · ") : f(ts.length);
+  });
+  return parts.map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s.charAt(0).toUpperCase() + s.slice(1))).join(" · ");
+}
+
 // ── El registro: una entrada por herramienta ──
 
 const DESK: Record<string, [string, string]> = {
   screenshot: ["Toma una captura", "Tomó una captura"],
-  get_window_state: ["Mira la ventana", "Miró la ventana"],
-  list_windows: ["Mira las ventanas abiertas", "Miró las ventanas abiertas"],
-  list_apps: ["Mira las aplicaciones", "Miró las aplicaciones"],
+  get_window_state: ["Revisa la ventana", "Revisó la ventana"],
+  list_windows: ["Revisa las ventanas abiertas", "Revisó las ventanas abiertas"],
+  list_apps: ["Revisa las aplicaciones", "Revisó las aplicaciones"],
   launch_app: ["Abre una aplicación", "Abrió una aplicación"],
   click: ["Hace clic", "Hizo clic"],
   double_click: ["Hace doble clic", "Hizo doble clic"],
@@ -405,7 +446,7 @@ function describeRun(t: ToolLike): StepInfo {
       return { icon: "search", act: `Busca archivos ${code(cut(str(a.pattern), 40))}`, title: `Buscó archivos ${code(cut(str(a.pattern), 40))}`, tags: running ? [] : [n ? plural(n, "archivo", "archivos") : "ninguno"] };
     }
     case "ls":
-      return { icon: "folder", act: `Mira ${code(leaf(path || "."))}`, title: `Miró ${code(leaf(path || "."))}`, tags: [] };
+      return folderStep(path, t.output ?? "", running);
     case "Agent": {
       const d = cut(str(a.description || a.subagent_type || "subagente"), 60);
       return { icon: "agent", act: `Un subagente trabaja: ${d}`, title: `Subagente: ${d}`, tags: a.run_in_background ? ["en paralelo"] : [] };

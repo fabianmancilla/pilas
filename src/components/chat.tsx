@@ -6,7 +6,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Icon, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
-import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine } from "../ui/work/Work";
+import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine, ThoughtFoot } from "../ui/work/Work";
 import { AgentsPart } from "../ui/work/Agents";
 import { dayLabel, GAP_MS, hm, hms, sameDay, sameMinute, span } from "../ui/work/time";
 import { Block } from "../ui/blocks/Blocks";
@@ -237,11 +237,16 @@ const ChatPart = memo(function ChatPart({
         </div>
       );
     case "say":
-      return <AssistantText text={part.item.text} streaming={part.item.streaming} reply={part.reply} onChoose={part.last ? onChoose : undefined} />;
+      return (
+        <>
+          <AssistantText text={part.item.text} streaming={part.item.streaming} reply={part.reply} onChoose={part.last ? onChoose : undefined} />
+          {part.thought && <ThoughtFoot text={part.thought} />}
+        </>
+      );
     case "steps":
       return <StepGroup steps={part.steps} onView={onView} />;
     case "edit":
-      return <EditCard item={part.item} onOpen={onOpenResults} />;
+      return <EditCard item={part.item} fails={part.fails} onOpen={onOpenResults} />;
     case "agents":
       return <AgentsPart tools={part.tools} live={live} records={records} onView={onView} />;
     case "notice":
@@ -269,7 +274,7 @@ function samePart(a: PartProps, b: PartProps): boolean {
       return x.item === z.item && x.reply === z.reply && x.last === z.last;
     }
     case "edit":
-      return x.item === (y as typeof x).item;
+      return x.item === (y as typeof x).item && x.fails === (y as typeof x).fails;
     case "agents": {
       const ys = (y as typeof x).tools;
       return a.live === b.live && a.records === b.records && x.tools.length === ys.length && x.tools.every((t, i) => t === ys[i]);
@@ -422,6 +427,10 @@ export function ChatWindow({
   const rows: ReactNode[] = [];
   let prevAt = 0;
   let prevEnd = 0;
+  // La hora en el riel: con lo que se lee (tu mensaje, la respuesta, un archivo) y solo cuando cambia
+  // el minuto; los pasos dicen cuánto tardaron. `shownAt`: la última hora que se vio en el riel.
+  let shownAt = 0;
+  let prevKind = "";
   let awayPlaced = false;
   for (const p of parts) {
     const at = p.at;
@@ -433,8 +442,13 @@ export function ChatWindow({
       awayPlaced = true;
       rows.push(<AwaySep key="away" since={since!} />);
     }
+    const quietTime = p.kind === "steps";
+    const showT = !!at && !quietTime && !(shownAt && sameMinute(at, shownAt));
+    if (showT) shownAt = at;
+    const cls = `tp k-${p.kind}${prevKind && prevKind !== p.kind ? ` after-${prevKind}` : ""}${showT ? "" : " same"}`;
+    prevKind = p.kind;
     rows.push(
-      <div key={p.id} className={`tp${at && prevAt && sameMinute(at, prevAt) ? " same" : ""}`} data-t={at || undefined}>
+      <div key={p.id} className={cls} data-t={at || undefined}>
         <time className="tp-t" dateTime={at ? new Date(at).toISOString() : undefined} title={at ? hms(at) : "Sin hora (registro viejo)"}>
           {at ? hm(at) : ""}
         </time>

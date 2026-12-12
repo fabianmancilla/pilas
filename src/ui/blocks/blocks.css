@@ -2,7 +2,8 @@
  * Bloques que escribe el modelo (F5.3b, docs/UX-CONVERSACION.md §5): resultado, opciones, comparar,
  * aviso, pasos y datos. El modelo dice qué es; esto decide cómo se ve.
  */
-.blk { position: relative; display: grid; gap: 10px; min-width: 0; padding: 12px 14px 14px; border: 1px solid rgba(30, 40, 70, 0.08); border-radius: var(--r-m); background: linear-gradient(180deg, #fff, #fcfdfe); box-shadow: var(--sh-card); }
+/* Sin marco ni sombra (Conversación v3): una superficie plana y tenue, como el visor de cambios. */
+.blk { position: relative; display: grid; gap: 10px; min-width: 0; padding: 16px 18px; border: 0; border-radius: 12px; background: #f4f6fa; box-shadow: none; }
 .blk-head { display: flex; align-items: center; gap: 8px; min-width: 0; font: 600 14px/1.35 var(--font); color: var(--text); }
 .blk-head > .ic { color: var(--muted); }
 .blk-head .grow { flex: 1 1 auto; min-width: 0; }
@@ -25,6 +26,8 @@
 .cmp-wrap { overflow-x: auto; margin: 0 -4px; }
 .cmp { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .cmp th, .cmp td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
+/* Las celdas con texto largo se acomodan en renglones en vez de obligar a desplazar de lado. */
+.cmp td { white-space: normal; min-width: 9ch; overflow-wrap: break-word; }
 .cmp thead th { font-weight: 600; color: var(--text); }
 .cmp tbody th { font-weight: 500; color: var(--muted); }
 .cmp tr:last-child > * { border-bottom: 0; }
