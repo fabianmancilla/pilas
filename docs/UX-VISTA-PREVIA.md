@@ -1,0 +1,154 @@
+# Vista previa (panel de creaciones / «artifacts»)
+
+Propuesta del 11 dic. Estado: **por aprobar**. Pedido: «necesitamos un panel de artifacts en el sistema…
+para poder previsualizar creaciones en tiempo real».
+
+## 1. En una línea
+
+Lo que el modelo crea (una página, un SVG, un documento, una imagen, una app que corre en `localhost`)
+se ve **funcionando** en un panel junto a la conversación, **mientras lo escribe**, y cada cambio
+posterior se refleja ahí mismo, con sus versiones.
+
+## 2. Cómo lo resuelven otros (dic 2026)
+
+| Herramienta | Dónde vive | Qué hace bien | Qué no nos sirve |
+|---|---|---|---|
+| Claude (artifacts) | Ventana al lado del chat; biblioteca aparte | Vista ↔ Código, se actualiza en su lugar, historial de versiones, «Edit with Claude» sobre lo marcado | El artifact vive en el mensaje, no en tus archivos |
+| ChatGPT Canvas | Pantalla dividida chat / editor | Renderiza HTML y React; editas y pides cambios en el mismo lienzo | Igual: el contenido no es un archivo de tu proyecto |
+| v0 / Bolt / Lovable | Panel de vista previa con su servidor | Tamaños de dispositivo, app de varios archivos, errores de consola al modelo | Atado a su nube y su stack |
+| Panel de vista previa de Hermes | Panel al lado del chat, con pestañas | Abre archivos locales y URLs `localhost`, se recarga | Lo abre el agente a mano; sin versiones ni avance en vivo |
+
+Fuentes: Claude Help Center «What are artifacts and how do I use them?» y guía 2026 de ai-toolbox;
+OpenAI «Prototyping with canvas in ChatGPT»; issues de Tauri sobre vistas previas en iframe (#12767,
+solomd #859, shifu #240: protocolo propio + `sandbox` sin `allow-same-origin`).
+
+**Lo que nos distingue:** en Pilas lo creado **ya es un archivo en la carpeta del proyecto** y cada
+cambio queda en el diario (`changes.rs`, con el contenido de antes y después). La vista previa no
+inventa otro almacén: muestra esos archivos, y las versiones salen del diario sin costo.
+
+## 3. Conceptos
+
+- **Creación**: un archivo que se puede ver (`.html`, `.svg`, `.md`, imágenes; después `.pdf`, video)
+  que la tarea escribió o cambió, o una dirección `http://localhost:…` que un comando de la tarea
+  anunció. Pilas las detecta solo, por las herramientas (`write`/`edit`) y la salida de los comandos:
+  **0 tokens**, el modelo no tiene que hacer nada distinto.
+- **Versión**: cada cambio del diario a esa creación (v1 = cuando se escribió, v2… = cada `edit`).
+- **En vivo**: mientras el modelo escribe el archivo (`toolcall_delta`, §14 de UX-CONVERSACION), el
+  panel pinta lo que va llegando, cada ~400 ms.
+
+| Estado | Quién lo cambia | Se ve como |
+|---|---|---|
+| Escribiéndose | el modelo | punto que late + «Escribiendo… 212 líneas»; la página se arma sola |
+| Lista | Pilas, al terminar la herramienta | la página del disco; «v3 · 13:01» |
+| Cambió por fuera | Pilas (vigila el archivo) | se recarga sola conservando el desplazamiento |
+| Con errores | la página (su consola) | «2 errores en la consola · Pedir que lo arregle» |
+| Ya no existe | el disco | «Se borró o se movió»; quedan sus versiones |
+
+## 4. Dónde vive: cuatro modelos comparados
+
+| Trabajo del usuario | A · Panel a la derecha | B · Pestaña de la tarea | C · Ventana aparte | D · Solo en la conversación |
+|---|---|---|---|---|
+| Verla armarse mientras conversas | ✅ lado a lado | ❌ o una o la otra | ✅ con dos monitores | ⚠️ chica |
+| Revisar a fondo / interactuar | ✅ ancho ajustable | ✅ pantalla completa | ✅ | ❌ |
+| Saber que hay algo que ver | ⚠️ si está cerrado | ❌ | ❌ | ✅ |
+| Volver a una creación de antes | ✅ selector | ✅ | ⚠️ | ⚠️ buscando |
+| Coherencia con Pilas hoy | ✅ es la orilla de «Contexto» | ⚠️ ya hay Conversación · Resultados | nueva | ✅ como la tarjeta de cambios |
+
+**Recomendación: A + D, con C como opción.** En la conversación, la tarjeta del archivo lleva una
+miniatura en vivo y «Abrir en la vista previa» (D, para saber que existe). El panel vive en la orilla
+derecha (A), donde hoy está «Contexto». Mientras está abierto, Contexto queda como pestaña en esa
+orilla. El ancho se ajusta arrastrando el borde y se recuerda; la conversación se angosta sola,
+porque desde la v3 se mide contra su área. «Ventana aparte» (C) despega el panel a otra ventana para
+un segundo monitor.
+
+## 5. Pantalla
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Pilas                                   Tarea: Candidatos a patente                                   Contexto > │
+├──────────────┬──────────────────────────────────────────────┬────────────────────────────────────────────────────┤
+│ Menu (riel)  │ CONVERSACION (se angosta sola)               │ VISTA PREVIA                    [x]                │
+│              │                                              │ informe.html v   Vista | Codigo                    │
+│ Inicio       │ 12:54  Genero el HTML visual:                │ Ajustar Tel Tab Esc   v3 de 5 < >                  │
+│ General      │                                              │                                                    │
+│ Proyectos    │ 12:57  Escribe docs/informe.html             │ +------------------------------------------+       │
+│   zerebro    │        [miniatura en vivo]                   │ |                                          |       │
+│   Pilas      │        Abrir en la vista previa              │ |   (la pagina, corriendo de verdad)       |       │
+│              │                                              │ |                                          |       │
+│              │        > 3 pasos  Corrio 2 comandos          │ +------------------------------------------+       │
+│              │                                              │ Escribiendo... 212 lineas                          │
+│              │ 13:01  Los flujos ya parten limpios          │ 2 errores en la consola  Pedir arreglo             │
+│              │                                              │ Abrir en el navegador   Ventana aparte             │
+│              │ [Trabajando - Escribiendo un archivo]        │                                                    │
+│              │ [ Algo que cambiar?          ]               │                                                    │
+├──────────────┴──────────────────────────────────────────────┴────────────────────────────────────────────────────┤
+│                                                                                  arrastra el borde para el ancho │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Partes del panel:
+1. **Encabezado**: selector de creaciones de la tarea (punto que late en la que se escribe ahora),
+   **Vista | Código**, cerrar (×, Esc).
+2. **Barra**: ancho del lienzo (Ajustar · Teléfono 390 · Tableta 820 · Escritorio 1280) y versiones
+   («v3 de 5 · ‹ ›», con «Comparar con la anterior» en la fase 2).
+3. **Lienzo**: la página corriendo de verdad (iframe aislado, §7); en Código, el texto con números de
+   línea y, si cambió, las líneas nuevas marcadas.
+4. **Pie**: qué pasa («Escribiendo… 212 líneas», «v3 · 13:01»), errores de su consola con
+   **«Pedir que lo arregle»** (manda el error como tu siguiente mensaje), «Abrir en el navegador»,
+   «Ventana aparte».
+
+## 6. Flujos
+
+| Flujo | Pasos | Cómo |
+|---|---|---|
+| Ver una página mientras se crea | 0 | La primera creación de la tarea abre el panel sola; se arma mientras llega |
+| Abrir una creación de antes | 1–2 | Selector del panel, o «Abrir en la vista previa» en su tarjeta |
+| Volver a una versión | 1 | «‹» en la barra (solo mirar; «Restaurar esta» usa Deshacer de Resultados) |
+| Arreglar un error de la página | 1 | «Pedir que lo arregle» |
+| Verla en otro monitor | 1 | «Ventana aparte» |
+| Ver la app de un servidor (`npm run dev`) | 1 | Aparece como creación «localhost:5173» en el selector (fase 3) |
+
+## 7. Arquitectura (honesta)
+
+- **Servir los archivos**: un protocolo propio de Rust (`pilas-vista://<tarea>/<ruta>`) que solo
+  entrega archivos dentro de la carpeta del proyecto de esa tarea (rutas normalizadas; nada de `..`
+  ni junctions hacia fuera). Así funcionan las rutas relativas (CSS, imágenes, otros `.js`).
+- **Aislamiento**: `<iframe sandbox="allow-scripts allow-forms allow-modals">` **sin**
+  `allow-same-origin`: la página corre, pero no ve a Pilas, no llega a sus comandos (IPC) ni a sus
+  datos. Lo que pidió atención en los issues de otros proyectos (`allow-same-origin` + scope abierto)
+  se evita de origen.
+- **En vivo**: `store.ts` ya tiene el texto a medias (`draft`); el panel lo pinta con
+  `srcdoc` + `<base href="pilas-vista://…/carpeta/">` cada ~400 ms. Al terminar la herramienta, cambia
+  a la URL del archivo.
+- **Recarga y versiones**: el diario de cambios ya guarda antes/después (`changes`); un comando nuevo
+  devuelve las versiones de un archivo. Para cambios hechos por fuera, revisar la fecha del archivo
+  mientras el panel lo muestra (cada ~1 s, sin dependencias nuevas; `notify` no está en el árbol y
+  sería una descarga a revisar).
+- **Errores de consola**: un script pequeño inyectado en la respuesta del protocolo manda
+  `window.onerror` y `console.error` al panel por `postMessage` (sin dar acceso a Pilas).
+- **Tokens del modelo**: 0. Nada nuevo en su prompt.
+- **localhost** (fase 3): el iframe apunta a la URL; el servidor lo arranca el modelo con su comando.
+  Para que no muera al terminar el comando hace falta un «proceso de fondo de la tarea» atado a Pilas
+  (Job Object), con su propio renglón en Contexto. Es la parte más grande; va al final.
+
+## 8. Fases (cada una sirve sola)
+
+| Fase | Qué verías | Cómo |
+|---|---|---|
+| 1 | Panel a la derecha con HTML, SVG, Markdown e imágenes de la tarea; se arma en vivo; Vista/Código; anchos; errores de consola y «Pedir que lo arregle»; miniatura en la tarjeta del archivo | protocolo + iframe aislado + `draft` del store |
+| 2 | Versiones (‹ ›, comparar con la anterior), «Ventana aparte», recarga con cambios hechos por fuera | diario de cambios + ventana Tauri + fecha del archivo |
+| 3 | Apps con servidor (`localhost`) y PDF/video | procesos de fondo de la tarea |
+| 4 | «Señalar» en la vista: haces clic en un elemento y escribes qué cambiar; va en tu mensaje con su selector | script de selección en el iframe |
+
+Nada se descarga ni se instala en ninguna fase.
+
+## 9. Decisiones abiertas
+
+1. **¿Se abre sola?** Recomendación: sí, la primera vez que la tarea crea algo que se puede ver;
+   después solo late el punto y la miniatura. Cambia: §6, el panel y la tarjeta del archivo.
+2. **¿Las páginas pueden usar internet** (Tailwind por CDN, fuentes)? Recomendación: sí, porque el
+   iframe no puede tocar Pilas ni tus archivos fuera del proyecto, con un interruptor «Sin internet»
+   por si quieres probarla sin conexión. Cambia: §7.
+3. **Contexto y vista previa a la vez.** Recomendación: no; la vista previa ocupa la orilla y
+   Contexto queda como pestaña, porque los dos a la vez dejan la conversación en ~500 px a 1366.
+   Cambia: §4 y §5.
