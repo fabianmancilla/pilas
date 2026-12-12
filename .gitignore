@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 bench/pool/.work/
+# Python de los skills (run.mjs ya pone PYTHONDONTWRITEBYTECODE)
+__pycache__/
+.pytest_cache/

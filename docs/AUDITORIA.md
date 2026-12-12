@@ -2,6 +2,13 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Archivos de Office (12 dic): riesgos que abre
+
+- **Office por COM.** Excel y Word se abren en una instancia propia, invisible, con macros desactivadas a la fuerza (`AutomationSecurity = 3`), sin alertas ni vínculos; se cierran en `finally` y, si no salen en 5 s, se matan. PowerPoint solo admite una instancia: si el usuario ya lo tiene abierto se usa el suyo y solo se cierra el archivo abierto; si el usuario abre un archivo suyo en la instancia de Pilas mientras trabaja, no se cierra ni se mata. Como Office lo arranca COM (no es hijo de Pilas), el Job Object no lo alcanza: cada instancia deja un contrato en `~/.pilas/tools/office-com/` y la siguiente llamada mata la que quedó sin dueño (probado en `test_office_bridge.py`). Un diálogo modal de Office se corta con el tiempo límite (180 s) + barrido.
+- **Python propio.** `run.mjs` arma `~/.pilas/tools/office-py-<huella>/` con `uv` (Python 3.12 gestionado por uv) e instala con `--require-hashes --only-binary :all:` (versiones exactas con SHA-256, solo ruedas: instalar no ejecuta código). Resueltas con `--exclude-newer 2026-11-15` (nada publicado en las últimas 4 semanas): python-pptx 1.0.2, openpyxl 3.1.5, python-docx 1.2.0, pypdfium2 5.15.2, lxml 6.1.3, pillow 13.0.0, xlsxwriter 3.3.1, et-xmlfile 2.0.0, typing-extensions 4.16.0 — todos de PyPI, proyectos de 2007–2021 con repositorio público; Defender sobre el entorno: 0 detecciones. Sin `uv` en la máquina el skill dice que falta (no hay otro camino todavía).
+- **Guardián.** Los scripts que trae Pilas en `engine/skills/` no se leen renglón por renglón (`policy.ts › builtinScript`): el lanzador menciona `uv pip install` y, leído suelto, en modo seguro pedía permiso de «instalar software» en cada llamada. El comando sigue pasando por las reglas y cambiar esos archivos es escribir fuera del proyecto. En «Solo mirar» cada helper pide permiso (pendiente: dejar pasar los que solo leen).
+- **Código de terceros.** Los helpers base son del skill «microsoft-office» de Nous Research (MIT; `LICENSE` y `NOTICE.md` en la carpeta), autorizado por el usuario el 12 dic.
+
 ## Vista previa, fase 1 (11 dic): riesgos que abre
 
 - Las páginas de una tarea corren con scripts en la ventana de Pilas. Aisladas por `sandbox` sin `allow-same-origin` (origen opaco: no llegan a la IPC de Tauri ni al DOM de Pilas) y el protocolo solo sirve la carpeta de esa ejecución. Pueden usar internet (CDN, fuentes) — decisión del 11 dic; el interruptor «Sin internet» queda pendiente.

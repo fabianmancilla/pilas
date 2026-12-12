@@ -85,6 +85,9 @@ impl PiProc {
         for ext in crate::pi::extension_files(&spec.engine) {
             cmd.arg("-e").arg(ext);
         }
+        for skill in crate::pi::builtin_skills(&spec.engine) {
+            cmd.arg("--skill").arg(skill);
+        }
         cmd.arg("--session-dir").arg(&spec.session_dir);
         match &spec.session {
             SessionArg::Resume(file) => {

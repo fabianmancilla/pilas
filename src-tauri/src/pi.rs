@@ -59,6 +59,17 @@ pub(crate) fn extension_files(engine: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Skills que trae Pilas (`engine/skills/<nombre>/SKILL.md`), cargados con `--skill`: van con el
+/// repositorio (scripts y pruebas versionados) y no se mezclan con los que escribe el usuario o el
+/// modelo en `~/.pilas/agent/skills`. Pi solo pone nombre + descripción en el prompt.
+pub(crate) fn builtin_skills(engine: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(engine.join("skills"))
+        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.join("SKILL.md").is_file()).collect())
+        .unwrap_or_default();
+    dirs.sort();
+    dirs
+}
+
 /// Quien reescribe `settings.json` desde Pilas lo hace de a uno (leer → cambiar → escribir).
 static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
