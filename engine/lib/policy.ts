@@ -558,6 +558,18 @@ export function scriptPaths(command: string, shell: "bash" | "powershell" = "bas
   return [...new Set(out)].slice(0, 3);
 }
 
+/**
+ * Un script que trae Pilas en sus skills (`engine/skills/…`): es parte de Pilas (versionado y probado
+ * con ella), así que su contenido no se revisa renglón por renglón — el lanzador del skill office arma
+ * su Python con `uv pip install` y eso, leído suelto, parecía «instalar software» en cada llamada.
+ * El comando mismo sigue pasando por las reglas, y cambiar esos archivos es escribir fuera del proyecto.
+ */
+export function builtinScript(path: string, builtinRoot: string): boolean {
+  const norm = (p: string) => resolve(p).replace(/\\/g, "/").toLowerCase();
+  const root = norm(builtinRoot).replace(/\/+$/, "") + "/";
+  return norm(path).startsWith(root) && !norm(path).slice(root.length).split("/").includes("..");
+}
+
 /** Renglones de un script sin comentarios (un comando comentado no se ejecuta); un comando que sigue
  *  en el renglón de abajo (`\` en bash, `` ` `` en PowerShell) queda en uno solo. */
 const codeLines = (text: string) =>

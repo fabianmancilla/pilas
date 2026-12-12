@@ -2,7 +2,7 @@
 // Uso:  node scripts/smoke-rpc.mjs                 -> get_state, modelos, comandos, herramientas
 //       node scripts/smoke-rpc.mjs lmstudio/lfm3-1.7b "di hola"   -> además manda un prompt
 import { spawn } from "node:child_process";
-import { readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,13 +16,17 @@ const agentDir = process.env.SMOKE_AGENT_DIR || join(homedir(), ".pilas", "agent
 const exts = readdirSync(join(engine, "extensions"))
   .filter((f) => /\.(ts|js)$/.test(f))
   .flatMap((f) => ["-e", join(engine, "extensions", f)]);
+// Skills que trae Pilas (engine/skills/*/SKILL.md), igual que proc.rs.
+const builtinSkills = readdirSync(join(engine, "skills"), { withFileTypes: true })
+  .filter((d) => d.isDirectory() && existsSync(join(engine, "skills", d.name, "SKILL.md")))
+  .flatMap((d) => ["--skill", join(engine, "skills", d.name)]);
 
 const [modelArg, promptArg] = process.argv.slice(2);
 // SMOKE_PERSIST=1 guarda la sesión en disco (para probar la retrospectiva de sesiones anteriores).
 const sessionArgs = process.env.SMOKE_PERSIST ? [] : ["--no-session"];
 // SMOKE_ARGS="--no-skills" (u otros): argumentos extra para Pi, p. ej. medir el prompt sin la lista de skills.
 const extraArgs = (process.env.SMOKE_ARGS ?? "").split(" ").filter(Boolean);
-const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...extraArgs, "--agent-dir", agentDir, ...exts], {
+const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...extraArgs, "--agent-dir", agentDir, ...exts, ...builtinSkills], {
   stdio: ["pipe", "pipe", "pipe"],
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });

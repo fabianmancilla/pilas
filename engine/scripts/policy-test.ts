@@ -1,5 +1,5 @@
 // Prueba de la política de permisos: node engine/scripts/policy-test.ts
-import { classify, commandKey, discardTargets, readOnlyCommand, scriptPaths, type Mode } from "../lib/policy.ts";
+import { builtinScript, classify, commandKey, discardTargets, readOnlyCommand, scriptPaths, type Mode } from "../lib/policy.ts";
 
 const P = "C:\\Users\\fabia\\dev\\pilas";
 type Case = [Mode, string, Record<string, unknown>, string | null];
@@ -281,5 +281,18 @@ for (const [mode, command, hints, want, shown] of inside) {
   if (!ok) fail++;
   console.log(`${ok ? "ok  " : "FALLA"} dentro    ${mode.padEnd(8)} ${JSON.stringify(hints.scripts[0].text).slice(0, 40).padEnd(40)} → ${risk?.key ?? null}${ok ? "" : `  (esperaba ${want}; ${JSON.stringify(risk)})`}`);
 }
-console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length + scripts.length + inside.length} casos OK`);
+// Scripts que trae Pilas (engine/skills): no se leen renglón por renglón; nada más.
+const builtin: [string, boolean][] = [
+  ["C:/Pilas/engine/skills/office/run.mjs", true],
+  ["c:\\pilas\\ENGINE\\skills\\office\\scripts\\x.py", true],
+  ["C:/Pilas/engine/skills/../lib/x.mjs", false],
+  ["C:/Pilas/engine/skillsmalo/run.mjs", false],
+  ["C:/proyecto/engine/skills/run.mjs", false],
+];
+for (const [p, want] of builtin) {
+  const ok = builtinScript(p, "C:/Pilas/engine/skills/") === want;
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} propio     ${p.padEnd(50)} → ${want}`);
+}
+console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length + scripts.length + inside.length + builtin.length} casos OK`);
 process.exit(fail ? 1 : 0);
