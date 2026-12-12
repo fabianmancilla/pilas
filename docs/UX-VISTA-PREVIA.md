@@ -1,6 +1,6 @@
 # Vista previa (panel de creaciones / «artifacts»)
 
-Propuesta del 11 dic. Estado: **por aprobar**. Pedido: «necesitamos un panel de artifacts en el sistema…
+Propuesta del 11 dic. Estado: **fase 1 hecha (11 dic)**; maqueta aprobada `pilas-diseno/Vista previa v1.html`. Decisiones de §9 tomadas como se recomendaron. Pedido: «necesitamos un panel de artifacts en el sistema…
 para poder previsualizar creaciones en tiempo real».
 
 ## 1. En una línea
@@ -152,3 +152,28 @@ Nada se descarga ni se instala en ninguna fase.
 3. **Contexto y vista previa a la vez.** Recomendación: no; la vista previa ocupa la orilla y
    Contexto queda como pestaña, porque los dos a la vez dejan la conversación en ~500 px a 1366.
    Cambia: §4 y §5.
+
+## 10. Fase 1: cómo quedó (11 dic)
+
+- **Rust** `preview.rs`: protocolo `pilas-vista` (en WebView2 se pide como `http://pilas-vista.localhost/<ejecución>/<ruta>`).
+  Solo entrega archivos dentro de `runs.cwd` (rutas resueltas con `canonicalize`; `..`, absolutas y `:` se rechazan; probado
+  con `%2e%2e`, `C:/Windows/win.ini` y otra ejecución: 400/404). A las páginas HTML les antepone el espía de errores
+  (`window.onerror`, `unhandledrejection`, `console.error` → `postMessage`); con `?raw=1` entrega el texto tal cual (pestaña
+  Código). `Cache-Control: no-store` y `Access-Control-Allow-Origin: *` (la ventana lee el texto con `fetch`). Comando
+  `preview_open` (abrir con el programa de Windows).
+- **Creaciones** `src/ui/work/creations.ts`: de los `write`/`edit` de la ejecución que se ve, una por archivo, la más reciente
+  primero; `.html .htm .svg .png .jpg .jpeg .gif .webp .md`. Si el modelo manda el contenido antes que la ruta (Inkling y también
+  glm-5-turbo, medido), se reconoce por cómo empieza (`<!DOCTYPE html`, `<html`, `<svg`) y se ve como «archivo nuevo».
+- **Panel** `src/views/Preview.tsx` + `Preview.css`; pestañas `TaskSide.tsx` en la orilla derecha (App.tsx deja `#ctx-slot`
+  como `.side-slot`). La orilla se ensancha con `panels.nowW` → `--now-w` en `.app` (automático 42 % de lo que queda junto al menú,
+  400–760 px; arrastrar el borde lo cambia y se recuerda en `pilas.vista.ancho`; doble clic: automático).
+  Iframe `sandbox="allow-scripts allow-forms allow-modals"` (sin `allow-same-origin` ni `allow-popups`). En vivo: `srcdoc`
+  con `<base>` a su carpeta, a lo más cada 400 ms. Errores: cuenta los del iframe que se ve (`e.source`), ignora los de la página a
+  medias y los repetidos; «Pedir que lo arregle» deja el texto en tu caja de mensaje.
+- **Se abre sola** la primera vez que una tarea crea algo que se puede ver mientras la miras (`pilas.vista.abierta.<tarea>`);
+  lo nuevo que se escribe se sigue solo. Las tareas viejas abren en Contexto, con la pestaña disponible.
+- **Conversación**: la tarjeta de un archivo que se puede ver dice «Abrir en la vista previa»; las páginas y SVG escritos con
+  `write` llevan miniatura (iframe `sandbox=""`, sin scripts).
+- Pruebas: `cargo test --lib preview::` (rutas, límites, espía) y `node scripts/ui/conversacion-test.ts` (creaciones, rutas,
+  `<base>`, archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: se abrió sola, la página se armó mientras se escribía,
+  el error de una función inexistente llegó al pie y «Pedir que lo arregle» llenó la caja.

@@ -47,6 +47,10 @@ import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunC
 import { Button, Icon, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
+import { Preview } from "./Preview";
+import { TaskSide, type SideTab } from "./TaskSide";
+import { creationsOf, relTo } from "../ui/work/creations";
+import { setPanel } from "../ui/panels";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
 import { hm, span } from "../ui/work/time";
@@ -313,6 +317,46 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   // Elegir una opción de un bloque «opciones» la manda como tu respuesta (estable para la conversación).
   const sendRef = useRef<(mode: PromptMode, text?: string) => void>(() => undefined);
   const choose = useCallback((label: string) => sendRef.current("prompt", label), []);
+
+  // Vista previa (docs/UX-VISTA-PREVIA.md): lo que crea la ejecución que se ve, funcionando a la derecha.
+  const creations = useMemo(() => (shown ? creationsOf(view?.items ?? [], shown.cwd) : []), [view?.items, shown?.id, shown?.cwd]);
+  const [sideTab, setSideTab] = useState<SideTab>("context");
+  const [pvSel, setPvSel] = useState<string | null>(null);
+  const mountedAt = useRef(Date.now());
+  useEffect(() => {
+    setSideTab("context");
+    setPvSel(null);
+    mountedAt.current = Date.now();
+  }, [id]);
+  const openPreview = useCallback(
+    (path: string) => {
+      setPvSel(shown ? relTo(path, shown.cwd) : null);
+      setSideTab("preview");
+      setPanel("now", true);
+    },
+    [shown?.id, shown?.cwd],
+  );
+  // Lo nuevo que se escribe se sigue solo; la primera vez que la tarea crea algo que se puede ver
+  // (mientras la miras) la vista previa se abre sola.
+  const newest = creations[0];
+  useEffect(() => {
+    if (!newest || newest.at < mountedAt.current) return;
+    if (newest.live !== undefined) setPvSel(null);
+    const key = `pilas.vista.abierta.${id}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+    setSideTab("preview");
+    setPanel("now", true);
+  }, [newest?.toolId]);
+  const askFix = useCallback(
+    (text: string) => {
+      setDraft(text);
+      setTab("chat");
+      requestAnimationFrame(() => composerRef.current?.focus());
+    },
+    [setDraft],
+  );
+  const closeSide = useCallback(() => setPanel("now", false), []);
   /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
   const turnRef = useRef<{ run: string; user: string | null; at: number } | null>(null);
   // La caja crece con el texto (40 → 160 px) y vuelve a una línea al enviar.
@@ -795,6 +839,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               onOpenResults={openResults}
               onNeedVisible={setNeedVisible}
               onChoose={choose}
+              onPreview={openPreview}
               subagents={view?.subagents?.agents}
               records={view?.records}
               since={isLast ? awaySince : null}
@@ -883,9 +928,24 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       </div>
       {ctxSlot &&
         createPortal(
-          <ErrorBoundary name="Contexto">
-            <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} onOpenResults={openResults} />
-          </ErrorBoundary>,
+          <TaskSide
+            tab={sideTab}
+            onTab={setSideTab}
+            live={creations.some((c) => c.live !== undefined)}
+            hasPreview={creations.length > 0 && !!shown}
+            preview={
+              shown && (
+                <ErrorBoundary name="Vista previa">
+                  <Preview runId={shown.id} creations={creations} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onClose={closeSide} />
+                </ErrorBoundary>
+              )
+            }
+            context={
+              <ErrorBoundary name="Contexto">
+                <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} onOpenResults={openResults} />
+              </ErrorBoundary>
+            }
+          />,
           ctxSlot,
         )}
       {attemptOpen && (

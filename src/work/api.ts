@@ -164,6 +164,8 @@ export type Deleted = { token: string; title: string; changedFiles: number };
 /** Eliminar una tarea con sus intentos y conversaciones (no mientras trabaja). */
 export const deleteTask = (id: string) => invoke<Deleted>("task_delete", { id });
 export const restoreTask = (token: string) => invoke<Task>("task_restore", { token });
+/** Vista previa: abrir un archivo de la tarea con el programa de Windows (preview.rs). */
+export const previewOpen = (runId: string, rel: string) => invoke<void>("preview_open", { runId, rel });
 /** En `folder` (una que ya tienes) o en una carpeta nueva con su nombre, dentro de `parent` o de ~/Pilas. */
 export const createProject = (name: string, goal?: string, folder?: string, parent?: string | null) =>
   invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null, parent: parent ?? null });

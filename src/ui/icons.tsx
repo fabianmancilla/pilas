@@ -249,6 +249,39 @@ const PATHS = {
       <path d="m6 13 6 6 6-6" />
     </>
   ),
+  /* Vista previa (docs/UX-VISTA-PREVIA.md) */
+  preview: (
+    <>
+      <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  browser: (
+    <>
+      <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+      <path d="M3.5 9h17" />
+    </>
+  ),
+  fit: <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />,
+  phone: (
+    <>
+      <rect x="7.5" y="3.5" width="9" height="17" rx="2" />
+      <path d="M11 17.5h2" />
+    </>
+  ),
+  tablet: (
+    <>
+      <rect x="5" y="3.5" width="14" height="17" rx="2" />
+      <path d="M11 17.5h2" />
+    </>
+  ),
+  monitor: (
+    <>
+      <rect x="3.5" y="5" width="17" height="11" rx="2" />
+      <path d="M9 20h6M12 16v4" />
+    </>
+  ),
+  ctx: <path d="M5 6.5h14M5 12h14M5 17.5h9" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

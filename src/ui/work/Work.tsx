@@ -7,6 +7,7 @@ import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Bu
 import { StateBadge, Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, plain } from "./describe";
+import { creationKind } from "./creations";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { hm, hms, span } from "./time";
 import "./work.css";
@@ -256,9 +257,11 @@ const nth = (n: number) => (n === 2 ? "2.º" : n === 3 ? "3.er" : `${n}.º`);
  * Un archivo que cambió, a la vista (nunca se pliega) y sin marco: el encabezado es un renglón y el
  * código va directo sobre un fondo tenue. El diff completo vive en Resultados.
  */
-export const EditCard = memo(function EditCard({ item, fails = 0, onOpen }: { item: ToolItem; fails?: number; onOpen?: () => void }) {
+export const EditCard = memo(function EditCard({ item, fails = 0, onOpen, onPreview }: { item: ToolItem; fails?: number; onOpen?: () => void; onPreview?: (path: string) => void }) {
   const path = String(item.args.path ?? item.args.file_path ?? "");
   const write = item.name === "write";
+  const viewable = onPreview ? creationKind(path) : null;
+  const thumb = !!viewable && write && (viewable === "page" || /\.svg$/i.test(path));
   const content = String(item.args.content ?? "");
   const d = write ? null : editDiff(item.args);
   const shown = d ? d.lines.slice(0, DIFF_MAX) : [];
@@ -284,13 +287,21 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen }: { it
           </span>
         )}
         <span className="grow" />
-        {onOpen && (
-          <button type="button" className="linkbtn" onClick={onOpen}>
-            Ver en Resultados
+        {viewable ? (
+          <button type="button" className="linkbtn" onClick={() => onPreview!(path)}>
+            Abrir en la vista previa
           </button>
+        ) : (
+          onOpen && (
+            <button type="button" className="linkbtn" onClick={onOpen}>
+              Ver en Resultados
+            </button>
+          )
         )}
       </div>
-      {d ? (
+      {thumb ? (
+        <Thumb html={viewable === "page" ? content : ""} svg={viewable === "page" ? "" : content} onClick={() => onPreview!(path)} />
+      ) : d ? (
         <div className="wdiff">
           {shown.map((l, i) => (
             <div key={i} className={`d-${l.k}`}>
@@ -313,7 +324,7 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen }: { it
           {d.lines.length - DIFF_MAX} líneas más
         </button>
       )}
-      {onOpen && !d && lines.length > CODE_MAX && (
+      {onOpen && !d && !thumb && lines.length > CODE_MAX && (
         <button type="button" className="wmore" onClick={onOpen}>
           Ver las {lines.length} líneas en Resultados
         </button>
@@ -321,6 +332,19 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen }: { it
     </div>
   );
 });
+
+/** Miniatura de lo que se escribió (sin scripts: solo cómo se ve); un clic la abre en la vista previa. */
+function Thumb({ html, svg, onClick }: { html: string; svg: string; onClick: () => void }) {
+  return (
+    <button type="button" className="pv-thumb" onClick={onClick} aria-label="Abrir en la vista previa">
+      {html ? <iframe sandbox="" tabIndex={-1} title="Miniatura" srcDoc={html} loading="lazy" /> : <img alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />}
+      <span className="pv-thumb-cta">
+        <Icon name="preview" small />
+        Abrir en la vista previa
+      </span>
+    </button>
+  );
+}
 
 /** Lo que razonó el modelo antes de decir algo: discreto debajo de lo que dijo, se abre ahí. */
 export function ThoughtFoot({ text }: { text: string }) {
