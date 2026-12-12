@@ -6,7 +6,7 @@ import { memo, useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Button";
 import { StateBadge, Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
-import { describeTool, draftText, leaf, plain } from "./describe";
+import { describeTool, draftText, groupSummary, plain } from "./describe";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { hm, hms, span } from "./time";
 import "./work.css";
@@ -110,16 +110,8 @@ function StepDetail({ step, onView }: { step: Step; onView: (title: string, text
   );
 }
 
-/** La hora (con segundos) a la que empezó un paso; vacía si no se sabe. */
-function StepClock({ at }: { at: number }) {
-  return (
-    <time className="st" dateTime={at ? new Date(at).toISOString() : undefined}>
-      {at ? hms(at) : ""}
-    </time>
-  );
-}
-
-/** Un paso: su hora, chevron (si se abre), ícono o círculo que gira, qué hizo, sus datos y cuánto tardó. */
+/** Un paso: chevron (si se abre), ícono o círculo que gira, qué hizo, sus datos y cuánto tardó. La hora
+ *  va en el riel de la conversación; la de cada paso, al pasar el ratón por lo que tardó. */
 export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
   const t = step.kind === "tool" ? step.item : null;
@@ -131,7 +123,8 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash" || t.draft));
   // Mientras el modelo escribe un archivo o un cambio, sus últimas líneas se ven sin abrir el paso.
   const live = !!t?.pending && t.draft !== undefined && (t.name === "write" || t.name === "edit") ? draftText(t) : "";
-  const title = step.kind === "thought" ? (running ? "Pensando…" : "Pensó") : running ? info!.act : info!.title;
+  const title = step.kind === "thought" ? (running ? "Razonando…" : "Razonamiento") : running ? info!.act : info!.title;
+  const at = stepTimes(step).at;
   const time = waiting ? (waiting === "permiso" ? "espera tu permiso" : "espera tu respuesta") : t && !info?.quiet ? fmtDur(toolMs(t)) : "";
   const icon: IconName = step.kind === "thought" ? "think" : fail ? "fail" : info!.icon;
   const cls = ["step", (step.kind === "thought" || info?.quiet) && "quiet", running && "is-run", fail && "is-fail", canOpen && "is-click", open && "open"].filter(Boolean).join(" ");
@@ -153,7 +146,6 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
         }
       }}
     >
-      <StepClock at={stepTimes(step).at} />
       <span className="rc">{canOpen && <Icon name="chev" small />}</span>
       {running && !waiting ? <span className="spin" /> : <Icon name={waiting ? "lock" : icon} />}
       <div className="what">
@@ -162,7 +154,9 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
         </span>
         {(!running || t?.pending) && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
       </div>
-      <span className={`t${waiting ? " is-wait" : ""}`}>{time}</span>
+      <span className={`t${waiting ? " is-wait" : ""}`} title={at ? `Empezó a las ${hms(at)}` : undefined}>
+        {time}
+      </span>
       {open ? (
         <StepDetail step={step} onView={onView} />
       ) : (
@@ -176,16 +170,16 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   );
 });
 
-/** De qué hora a qué hora fueron los pasos: «11:02–11:04 · 2 min»; si siguen, «11:02 · 0:42». */
-function groupClock(steps: Step[], running: boolean, total: number): string {
+/** Cuánto llevan los pasos: «2 min» o, si siguen, «0:42». La hora va en el riel. */
+function groupClock(steps: Step[], running: boolean, total: number): { text: string; title?: string } {
   const times = steps.map(stepTimes);
   const known = times.map((t) => t.at).filter((x) => x > 0);
-  if (!known.length) return fmtDur(total);
+  if (!known.length) return { text: fmtDur(total) };
   const at = Math.min(...known);
-  if (running) return `${hm(at)} · ${clock(Date.now() - at)}`;
+  if (running) return { text: clock(Date.now() - at), title: `Empezó a las ${hms(at)}` };
   const end = Math.max(at, ...times.map((t) => t.end ?? 0));
   const took = total || end - at;
-  return hm(end) !== hm(at) ? `${hm(at)}–${hm(end)} · ${span(took)}` : `${hm(at)} · ${fmtDur(took) || span(took)}`;
+  return { text: took >= 60_000 ? span(took) : fmtDur(took) || span(took), title: `De ${hms(at)} a ${hms(end)}` };
 }
 
 /**
@@ -210,8 +204,9 @@ export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: st
   const tools = work.filter((s): s is Extract<Step, { kind: "tool" }> => s.kind === "tool");
   const kinds = [...new Set(tools.map((s) => describeTool(s.item).icon))].slice(0, 3);
   const done = tools.filter((s) => s.item.status === "done");
-  const sum = done.length ? done.map((s) => plain(describeTool(s.item).title)).join(" · ") : running?.kind === "tool" ? plain(describeTool(running.item).act) : "";
+  const sum = done.length ? groupSummary(done.map((s) => s.item)) : running?.kind === "tool" ? plain(describeTool(running.item).act) : "";
   const total = tools.reduce((a, s) => a + Math.max(0, toolMs(s.item)), 0);
+  const gc = groupClock(steps, !!running, total);
   return (
     <div className={`steps${open ? " open" : ""}`}>
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -223,7 +218,9 @@ export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: st
         </span>
         <span className="steps-n">{work.length === 1 ? "1 paso" : `${work.length} pasos`}</span>
         <span className="sum">{sum}</span>
-        <span className="t">{groupClock(steps, !!running, total)}</span>
+        <span className="t" title={gc.title}>
+          {gc.text}
+        </span>
       </button>
       <div className="steps-body">{open && steps.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}</div>
       {!open && running && running.kind === "tool" && (
@@ -237,21 +234,41 @@ export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: st
 }
 
 const DIFF_MAX = 14;
+const CODE_MAX = 9;
 
-/** Un archivo que cambió: nunca se pliega. El diff completo vive en Resultados. */
-export const EditCard = memo(function EditCard({ item, onOpen }: { item: ToolItem; onOpen?: () => void }) {
+/** La ruta como la lee una persona: la carpeta tenue y el nombre del archivo marcado. */
+function FilePath({ path }: { path: string }) {
+  const p = path.replace(/\\/g, "/");
+  const cut = p.lastIndexOf("/", p.length - 1);
+  const dir = cut >= 0 ? p.slice(0, cut + 1) : "";
+  const shortDir = dir.split("/").filter(Boolean).slice(-2).join("/");
+  return (
+    <span className="fpath" title={path}>
+      {shortDir && <span className="fdir">{shortDir}/</span>}
+      <b>{p.slice(cut + 1)}</b>
+    </span>
+  );
+}
+
+const nth = (n: number) => (n === 2 ? "2.º" : n === 3 ? "3.er" : `${n}.º`);
+
+/**
+ * Un archivo que cambió, a la vista (nunca se pliega) y sin marco: el encabezado es un renglón y el
+ * código va directo sobre un fondo tenue. El diff completo vive en Resultados.
+ */
+export const EditCard = memo(function EditCard({ item, fails = 0, onOpen }: { item: ToolItem; fails?: number; onOpen?: () => void }) {
   const path = String(item.args.path ?? item.args.file_path ?? "");
   const write = item.name === "write";
   const content = String(item.args.content ?? "");
   const d = write ? null : editDiff(item.args);
   const shown = d ? d.lines.slice(0, DIFF_MAX) : [];
-  const lines = write ? content.split("\n") : [];
+  const lines = write ? content.replace(/\n$/, "").split("\n") : [];
   return (
-    <div className="wcard">
-      <div className="wcard-head">
+    <div className="wview">
+      <div className="wview-head">
         <Icon name={write ? "filePlus" : "edit"} />
         <span>{write ? "Escribió" : "Cambió"}</span>
-        <b title={path}>{leaf(path)}</b>
+        <FilePath path={path} />
         {d ? (
           <span className="lines-delta">
             <span className="plus">+{d.add}</span>
@@ -259,6 +276,12 @@ export const EditCard = memo(function EditCard({ item, onOpen }: { item: ToolIte
           </span>
         ) : (
           <Tag small>{lines.length === 1 ? "1 línea" : `${lines.length} líneas`}</Tag>
+        )}
+        {fails > 0 && (
+          <span className="retry" title="El texto que buscaba ya no coincidía: volvió a leer el archivo y lo aplicó.">
+            <Icon name="loop" small />
+            al {nth(fails + 1)} intento
+          </span>
         )}
         <span className="grow" />
         {onOpen && (
@@ -274,17 +297,44 @@ export const EditCard = memo(function EditCard({ item, onOpen }: { item: ToolIte
               {l.text || " "}
             </div>
           ))}
-          {d.lines.length > DIFF_MAX && <div className="d-ctx">… {d.lines.length - DIFF_MAX} líneas más</div>}
         </div>
       ) : (
-        <pre className="out">
-          {lines.slice(0, 8).join("\n")}
-          {lines.length > 8 ? "\n…" : ""}
+        <pre className={`wcode${lines.length > CODE_MAX ? " is-cut" : ""}`}>
+          {lines.slice(0, CODE_MAX).map((l, i) => (
+            <span key={i} className="ln">
+              <i>{i + 1}</i>
+              {l || " "}
+            </span>
+          ))}
         </pre>
+      )}
+      {onOpen && d && d.lines.length > DIFF_MAX && (
+        <button type="button" className="wmore" onClick={onOpen}>
+          {d.lines.length - DIFF_MAX} líneas más
+        </button>
+      )}
+      {onOpen && !d && lines.length > CODE_MAX && (
+        <button type="button" className="wmore" onClick={onOpen}>
+          Ver las {lines.length} líneas en Resultados
+        </button>
       )}
     </div>
   );
 });
+
+/** Lo que razonó el modelo antes de decir algo: discreto debajo de lo que dijo, se abre ahí. */
+export function ThoughtFoot({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`say-why${open ? " open" : ""}`}>
+      <button type="button" className="why-t" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="chev" small />
+        Razonamiento
+      </button>
+      {open && <p className="why-txt">{text.trim()}</p>}
+    </div>
+  );
+}
 
 /** Las opciones que manda el guardián (engine/extensions/permissions.ts › OPTIONS). */
 export const PERM_ONCE = "Permitir una vez";

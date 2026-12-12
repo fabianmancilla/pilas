@@ -3,20 +3,22 @@
  * permisos, la línea de estado y la caja de escribir. Solo tokens de tokens.css; nombres propios
  * (.wcard, .wdiff, .lines-delta) porque App.css ya usa .card, .diff y .delta.
  */
-/* La columna de la conversación: se desplaza sola; la línea de estado y la caja quedan fijas abajo. */
-.conv { position: relative; }
+/* La columna de la conversación: se desplaza sola; la línea de estado y la caja quedan fijas abajo.
+   Su ancho se mide contra el área de la conversación (container `conv`), no contra la ventana: crece y
+   encoge sola al abrir o cerrar el menú y el Contexto (docs/UX-CONVERSACION.md §15). */
+.conv { position: relative; container: conv / inline-size; }
 .stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: #c8d2e0 transparent; padding: 18px 20px 28px; }
-.conv-col { max-width: 760px; margin-inline: auto; display: grid; gap: 14px; }
+.conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
 .me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in 240ms var(--ease-out) both; }
-.me > div { padding: 9px 13px; border-radius: 14px 14px 5px 14px; background: var(--accent-soft); color: var(--text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.me > div { padding: 10px 15px; border-radius: 16px 16px 6px 16px; background: var(--accent-soft); color: var(--text); font-size: var(--fs, 14px); line-height: 1.5; overflow-wrap: anywhere; }
 .me > small { font-size: 11.5px; color: var(--faint); }
 .me.is-choice > div::before { content: "Elegiste: "; color: var(--accent); font-weight: 600; }
-.say { font-size: 14px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
-.say code, .blk code, .step code { padding: 1px 6px; border-radius: 5px; background: #f2f5f9; box-shadow: inset 0 0 0 1px rgba(30, 40, 70, 0.1); font: 12.5px var(--mono); color: #26324b; }
+.say { font-size: var(--fs, 14px); line-height: 1.65; color: var(--text); overflow-wrap: break-word; }
+:is(.say, .blk, .step) :not(pre) > code { padding: 0.1em 0.4em; border: 0; border-radius: 5px; background: rgba(31, 58, 138, 0.06); box-shadow: none; font: 0.86em var(--mono); color: #24314d; }
 .cv-caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; border-radius: 2px; background: var(--accent); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .steps { display: grid; gap: 2px; min-width: 0; }
-.steps-head { width: calc(100% + 16px); min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 13px/1.3 var(--font); text-align: left; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.steps-head { width: calc(100% + 16px); min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 13.5px/1.3 var(--font); text-align: left; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
 .steps-head:hover { background: rgba(31, 58, 138, 0.06); color: var(--text-2); }
 .steps-head:focus-visible, .step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .steps-head > .ic.chev { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
@@ -28,7 +30,7 @@
 .steps-head .t, .step .t { flex: none; font: 12px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .steps-body { display: none; margin: 2px 0 2px 6px; padding-left: 12px; border-left: 1px solid var(--border); }
 .steps.open > .steps-body { display: grid; gap: 1px; }
-.step { display: grid; grid-template-columns: 54px 14px 16px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 30px; padding: 4px 6px; border-radius: 8px; color: var(--text-2); font-size: 13px; }
+.step { display: grid; grid-template-columns: 14px 16px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 30px; padding: 4px 6px; border-radius: 8px; color: var(--text-2); font-size: 13.5px; }
 .step.is-click { cursor: pointer; }
 .step.is-click:hover { background: rgba(31, 58, 138, 0.05); }
 .step > .ic { color: var(--muted); }
@@ -40,7 +42,7 @@
 .step.is-run > .spin { width: 13px; height: 13px; justify-self: center; }
 .step.is-fail { color: var(--err); }
 .step.is-fail > .ic { color: var(--err); }
-.step-detail { grid-column: 4 / -1; padding: 2px 0 6px; }
+.step-detail { grid-column: 3 / -1; padding: 2px 0 6px; }
 .live-step { margin-top: -2px; }
 .out { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--well-bg); box-shadow: var(--sh-well); font: 12px/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .out .cmd { display: block; margin-bottom: 4px; color: var(--text); }
@@ -77,7 +79,7 @@
 .sys::before, .sys::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--hairline); }
 .sys.is-fail { color: var(--err); }
 .conv-dock { position: relative; padding: 10px 20px 14px; border-top: 1px solid var(--hairline); }
-.conv-dock-in { max-width: 760px; margin-inline: auto; display: grid; gap: 10px; }
+.conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
 .sline { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 3px 6px 3px 8px; border-radius: 10px; background: var(--sunken); color: var(--text-2); font-size: 13px; }
 .sline .state-badge { flex: none; }
 .sline .what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -152,13 +154,9 @@
    un punto. Entre partes: el día, los huecos largos y lo que tardó un paso largo. */
 .conv-col { gap: 0; }
 .tp { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 10px; padding: 7px 0; }
-.tp::before { content: ""; position: absolute; left: 20px; top: 0; bottom: 0; width: 1px; background: var(--border); }
-.tp-t { position: relative; z-index: 1; align-self: start; justify-self: start; margin-top: 7px; padding: 1px 4px; border-radius: 5px; background: var(--bg-plain, #fbfcfe); font: 11.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; cursor: default; }
-.tp.same .tp-t { color: transparent; }
-.tp.same .tp-t::after { content: ""; position: absolute; left: 16px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
-.tp.same:hover .tp-t { color: var(--muted); }
-.tp.same:hover .tp-t::after { display: none; }
-.tp:hover .tp-t { color: var(--text-2); }
+.tp-t { position: relative; z-index: 1; align-self: start; justify-self: start; margin-top: calc(0.32em + 1px); font: 11.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; cursor: default; }
+.tp.same .tp-t { visibility: hidden; }
+.tp:hover .tp-t { color: var(--muted); }
 .tp-b { min-width: 0; display: grid; border-radius: 12px; }
 .day-sep { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
@@ -170,11 +168,10 @@
 .away-sep { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0 2px 58px; font-size: 12.5px; font-weight: 600; color: var(--warn-ink); }
 .away-sep .lbl { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--warn-soft); }
 .away-sep .rule { height: 1px; background: var(--warn); opacity: 0.45; }
-.away-bar { position: sticky; top: -18px; z-index: 5; display: flex; align-items: center; gap: 12px; max-width: 760px; margin: -6px auto 10px; padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; box-shadow: var(--sh-xs); }
+.away-bar { position: sticky; top: -18px; z-index: 5; display: flex; align-items: center; gap: 12px; max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); margin: -6px auto 10px; padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; box-shadow: var(--sh-xs); }
 .away-bar .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .away-bar .linkbtn { flex: none; color: var(--warn-ink); font-weight: 600; }
 .away-bar .iconbtn { flex: none; color: var(--warn-ink); }
-.step > .st { font: 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; }
 .sline .t { white-space: nowrap; }
 
 /* ===== Subagentes en la conversación (§12): estado, qué hace ahora, sus pasos con hora ===== */
@@ -216,8 +213,9 @@
 
 @media (max-width: 1180px) {
   .tp { grid-template-columns: 42px minmax(0, 1fr); column-gap: 8px; }
-  .tp::before { left: 17px; }
-  .tp.same .tp-t::after { left: 13px; }
+  .conv-col { --rail: 50px; }
+  .conv-dock-in { padding-left: 50px; }
+  .day-sep { margin-left: 50px; }
   .gap-sep { grid-template-columns: 42px auto minmax(0, 1fr); }
   .gap-sep .rule:first-child { margin-left: 17px; }
   .away-sep { margin-left: 50px; }
@@ -229,3 +227,88 @@
 .out--live .caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 1px; vertical-align: text-bottom; background: var(--accent); opacity: 0.7; animation: caret-blink 1s steps(1) infinite; }
 @keyframes caret-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .out--live .caret { animation: none; } }
+
+/* ===== Conversación v3 (docs/UX-CONVERSACION.md §15): orden, ancho y tipografía =====
+   Lo que se lee respira y va a una medida cómoda (--prose); lo ancho (código, cambios, tablas) se
+   extiende hasta la columna (--col). El trabajo se compacta. */
+.tp { padding: 2px 0; }
+.tp.k-user { padding: 26px 0 12px; }
+.tp.k-say { padding: 12px 0 6px; }
+.tp:is(.k-edit, .k-agents) { padding: 10px 0 8px; }
+.tp.k-steps:is(.after-say, .after-user) { padding-top: 6px; }
+.tp.k-steps .tp-t { margin-top: 8px; }
+.day-sep { margin-left: var(--rail, 58px); }
+.tp-b > :is(.steps, .say, .say-why, .sys) { max-width: var(--prose); }
+.tp-b > .me { margin-right: max(0px, calc(100% - var(--prose))); }
+
+/* El texto del modelo: escala con intención; las palabras no se parten («Densi/dad») */
+.say .md { line-height: inherit; overflow-wrap: break-word; }
+.say .md p { margin: 0 0 0.75em; text-wrap: pretty; }
+.say .md :is(h1, h2, h3, h4) { margin: 1.5em 0 0.5em; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); }
+.say .md h1 { font-size: 1.35em; font-weight: 650; }
+.say .md h2 { font-size: 1.25em; font-weight: 650; }
+.say .md h3 { font-size: 1.1em; font-weight: 650; }
+.say .md h4 { font-size: 1em; font-weight: 650; color: var(--text-2); }
+.say .md > :first-child { margin-top: 0; }
+.say .md :is(ul, ol) { margin: 0 0 0.9em; padding-left: 1.35em; }
+.say .md li { margin: 0.35em 0; padding-left: 0.2em; }
+.say .md li::marker { color: var(--faint); }
+.say .md ol > li::marker { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted); }
+.say .md strong { font-weight: 600; color: var(--text); }
+.say .md blockquote { margin: 0 0 0.9em; padding: 0 0 0 14px; border-left: 2px solid var(--border); color: var(--text-2); }
+.say .md hr { margin: 1.4em 0; border-top-color: var(--hairline); }
+.say:has(.md-table, .md-code) { max-width: none; }
+.say:has(.md-table, .md-code) .md > :not(.md-table, .md-code) { max-width: var(--prose); }
+.say .md-table { margin: 1em 0 1.1em; overflow-x: auto; }
+.say .md table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.93em; line-height: 1.5; }
+.say .md :is(th, td) { padding: 9px 14px 9px 0; border: 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; background: none; }
+.say .md th { padding-top: 0; border-bottom: 1px solid var(--border-strong); font-size: 0.86em; font-weight: 600; color: var(--muted); letter-spacing: 0.01em; }
+.say .md tr:last-child td { border-bottom: 0; }
+.say .md tr:nth-child(even) td { background: none; }
+.say .md-code { margin: 0.4em 0 1em; border: 0; border-radius: 10px; background: #f4f6fa; }
+.say .md-code-bar { border-bottom: 1px solid var(--hairline); background: none; }
+.say .md-code pre { font-size: 12.5px; line-height: 1.65; }
+
+/* Pasos: lo que tardó, tenue; la hora va en el riel */
+.steps-head .sum { color: var(--muted); }
+.steps-head .t, .step .t { font-size: 12px; color: var(--faint); }
+
+/* Visor de cambios y archivos, sin marco: el encabezado es un renglón y el código va directo */
+.wview { display: grid; gap: 6px; min-width: 0; }
+.wview-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; font-size: 13.5px; color: var(--text-2); }
+.wview-head > .ic { flex: none; color: var(--muted); }
+.wview .fpath { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px var(--mono); }
+.wview .fdir { color: var(--muted); }
+.wview .fpath b { font-weight: 600; color: var(--text); }
+.wview .lines-delta { font-size: 12.5px; }
+.wview .grow { flex: 1 1 auto; }
+.wview .linkbtn { flex: none; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.wview .linkbtn:hover { color: var(--accent); }
+.wview .retry { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.wview .retry .ic { width: 13px; height: 13px; }
+.wview :is(.wdiff, .wcode) { margin: 0; padding: 8px 0; border-radius: 10px; background: #f4f6fa; box-shadow: none; font: 12.5px/1.7 var(--mono); color: var(--text-2); }
+.wview .wdiff > div { display: grid; grid-template-columns: 30px minmax(0, 1fr); padding: 0 16px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #4b5870; }
+.wview .wdiff > div::before { width: auto; text-align: center; opacity: 0.8; }
+.wview .wdiff > .d-add { background: rgba(26, 138, 74, 0.08); color: #14532d; }
+.wview .wdiff > .d-del { background: rgba(184, 48, 47, 0.07); color: #7f1d1d; }
+.wview .wdiff > .d-ctx { color: #67748a; }
+.wview .wcode { overflow: hidden; white-space: pre; }
+.wview .wcode.is-cut { -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent); mask-image: linear-gradient(to bottom, #000 62%, transparent); }
+.wview .wcode .ln { display: grid; grid-template-columns: 44px minmax(0, 1fr); overflow: hidden; text-overflow: ellipsis; }
+.wview .wcode .ln i { padding-right: 14px; font-style: normal; text-align: right; color: var(--faint); user-select: none; }
+.wview .wmore { justify-self: start; margin-top: -2px; padding: 2px 0; border: 0; background: none; font: 12.5px var(--font); color: var(--accent); cursor: pointer; }
+.wview .wmore:hover { text-decoration: underline; }
+
+/* Razonamiento: no es un paso; va discreto debajo del mensaje que produjo y se abre ahí */
+.say-why { margin-top: 2px; }
+.say-why .why-t { display: inline-flex; align-items: center; gap: 4px; margin-left: -4px; padding: 2px 6px 2px 4px; border: 0; border-radius: 6px; background: none; font: 12px var(--font); color: var(--faint); cursor: pointer; transition: color var(--t-quick), background var(--t-quick); }
+.say-why .why-t .ic { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
+.say-why.open .why-t .ic { transform: none; }
+.tp:hover .say-why .why-t, .say-why .why-t:focus-visible { color: var(--muted); }
+.say-why .why-t:hover { background: rgba(31, 58, 138, 0.06); color: var(--text-2); }
+.say-why .why-txt { margin: 4px 0 2px; padding-left: 12px; border-left: 2px solid var(--border); font-size: 0.9em; line-height: 1.6; color: var(--muted); font-style: italic; white-space: pre-wrap; }
+
+@container conv (max-width: 760px) {
+  .conv-dock-in { padding-left: 0; }
+  .day-sep { margin-left: 0; }
+}

@@ -15,10 +15,12 @@ type Timed = { at: number; end?: number };
 export type Part = Timed &
   (
     | { kind: "user"; id: string; text: string }
-    /** `reply`: lo que escribiste después (contesta sus opciones); `last`: la última respuesta, sin contestar. */
-    | { kind: "say"; id: string; item: AssistantItem; reply?: string; last?: boolean }
+    /** `reply`: lo que escribiste después (contesta sus opciones); `last`: la última respuesta, sin contestar.
+     *  `thought`: lo que razonó antes de decirlo (va discreto debajo, no como un paso). */
+    | { kind: "say"; id: string; item: AssistantItem; reply?: string; last?: boolean; thought?: string }
     | { kind: "steps"; id: string; steps: Step[] }
-    | { kind: "edit"; id: string; item: ToolItem }
+    /** `fails`: intentos del mismo cambio que no se aplicaron antes de este (el texto ya no coincidía). */
+    | { kind: "edit"; id: string; item: ToolItem; fails?: number }
     /** Subagentes lanzados juntos (herramienta `Agent`): una tarjeta por cada uno. */
     | { kind: "agents"; id: string; tools: ToolItem[] }
     | { kind: "notice"; id: string; text: string; tone: "info" | "warn" | "error" }
@@ -88,12 +90,12 @@ export function groupItems(items: Item[]): Part[] {
         }
         break;
       case "assistant":
-        // Lo que pensó va antes de lo que dice, como un paso más (tenue, se abre).
-        if (it.thinking.trim()) steps.push({ kind: "thought", id: `t:${it.id}`, text: it.thinking, streaming: it.streaming && !it.text, at: it.at });
+        // Lo que razonó antes de decir algo va con eso que dijo (discreto, se abre ahí). Si solo razonó
+        // y pasó a herramientas, es un paso tenue del grupo que no cuenta como trabajo.
         if (it.text.trim()) {
           flush();
-          out.push({ kind: "say", id: it.id, item: it, at: it.at });
-        }
+          out.push({ kind: "say", id: it.id, item: it, at: it.at, ...(it.thinking.trim() ? { thought: it.thinking } : {}) });
+        } else if (it.thinking.trim()) steps.push({ kind: "thought", id: `t:${it.id}`, text: it.thinking, streaming: it.streaming, at: it.at });
         if (it.error) {
           flush();
           out.push({ kind: "error", id: `e:${it.id}`, text: it.error, at: it.at });
@@ -102,6 +104,7 @@ export function groupItems(items: Item[]): Part[] {
     }
   }
   flush();
+  foldRetries(out);
   // Lo que escribiste después de una respuesta la contesta: sus opciones dicen «Elegiste …».
   let next: string | undefined;
   let seenSay = false;
@@ -116,6 +119,43 @@ export function groupItems(items: Item[]): Part[] {
     }
   }
   return out;
+}
+
+const pathOf = (t: ToolItem) => String(t.args.path ?? t.args.file_path ?? "").replace(/\\/g, "/").toLowerCase();
+
+/**
+ * Un cambio que no se aplicó (el texto que buscaba ya no coincidía) y que el modelo rehízo después no
+ * es un paso aparte en rojo: la tarjeta del cambio que sí se aplicó dice «al 2.º intento». Los que
+ * nunca se lograron se quedan como fallas. Cambia `out` en su lugar.
+ */
+function foldRetries(out: Part[]) {
+  const pending = new Map<string, { part: number; id: string }[]>();
+  const drop = new Set<string>();
+  out.forEach((p, i) => {
+    if (p.kind === "user") pending.clear();
+    else if (p.kind === "steps") {
+      for (const s of p.steps) {
+        if (s.kind !== "tool" || s.item.status !== "error" || (s.item.name !== "edit" && s.item.name !== "write")) continue;
+        const k = pathOf(s.item);
+        if (!pending.has(k)) pending.set(k, []);
+        pending.get(k)!.push({ part: i, id: s.id });
+      }
+    } else if (p.kind === "edit") {
+      const prev = pending.get(pathOf(p.item));
+      if (!prev?.length) return;
+      out[i] = { ...p, fails: prev.length };
+      for (const x of prev) drop.add(x.id);
+      pending.delete(pathOf(p.item));
+    }
+  });
+  if (!drop.size) return;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const p = out[i];
+    if (p.kind !== "steps" || !p.steps.some((s) => drop.has(s.id))) continue;
+    const steps = p.steps.filter((s) => !drop.has(s.id));
+    if (steps.length) out[i] = { ...p, steps, id: `g:${steps[0].id}`, ...stepsSpan(steps) };
+    else out.splice(i, 1);
+  }
 }
 
 /** Líneas añadidas y quitadas de un `edit` (por bloque: lo distinto entre el texto viejo y el nuevo). */

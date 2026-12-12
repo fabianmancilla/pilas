@@ -2,6 +2,14 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Corregido en la conversación v3 (11 dic)
+
+- La columna se quedaba en 760 px en pantallas anchas; ahora se mide contra el área de la conversación (UX-CONVERSACION §15).
+- Tres horas por renglón (riel, segundos de cada paso, rango del grupo) → una sola.
+- Intentos de edición que no se aplicaron salían como «Cambió … ✗» en rojo aunque el cambio se hizo después → se pliegan en la tarjeta («al 2.º intento»).
+- Tablas del modelo partían palabras («Densi/dad») por `overflow-wrap: anywhere`; las celdas largas de «comparar» obligaban a desplazar de lado.
+- Visor de cambios con marco dentro de marco; «Pensó» como paso suelto; «Miró `.`» críptico.
+
 ## Corregido: lo que el modelo escribe no se veía (11 dic)
 
 - Con un modelo local, escribir un archivo con `write` tardaba minutos sin nada en la conversación y la

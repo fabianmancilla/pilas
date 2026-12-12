@@ -3,8 +3,9 @@
  *   node scripts/ui/conversacion-test.ts
  */
 import assert from "node:assert/strict";
-import { commandsOf, describeCommand, describeTool, draftText, leaf, partialArgs, testCounts } from "../../src/ui/work/describe.ts";
+import { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, partialArgs, testCounts } from "../../src/ui/work/describe.ts";
 import { editDiff, groupItems } from "../../src/ui/work/group.ts";
+import type { Item } from "../../src/pi/store.ts";
 import { dayLabel, hm, span } from "../../src/ui/work/time.ts";
 import { registerHooks } from "node:module";
 import { resolveTs } from "./ts-resolve.mjs";
@@ -69,7 +70,7 @@ caso("líneas con varios comandos", () => {
   assert.deepEqual(commandsOf('cd C:/x && npm test 2>&1 | tail -5; git status'), ["cd C:/x", "npm test 2>&1", "git status"]);
   assert.deepEqual(commandsOf('echo "a && b" | wc -l'), ['echo "a && b"']);
   const d = describeCommand("ls -la && cat package.json 2>/dev/null", "", false);
-  assert.equal(d.title, "Miró `.`");
+  assert.equal(d.title, "Revisó qué hay en la carpeta del proyecto");
   assert.deepEqual(d.tags, ["y 1 comando más"]);
   assert.equal(describeCommand("cd web && git fetch", "", false).title, "Nada nuevo en origin");
 });
@@ -250,6 +251,45 @@ caso("una herramienta en escritura: aparece al empezar, crece, y al correr es la
   assert.equal(tools.length, 1, "la misma, no una segunda");
   assert.ok(tools[0].kind === "tool" && !tools[0].pending && tools[0].draft === undefined && tools[0].args.path === "C:/p/juego.html");
   assert.ok(tools[0].kind === "tool" && tools[0].draftAt! <= tools[0].startedAt, "su hora en la conversación es cuando empezó a escribirla");
+});
+
+caso("carpetas: dice cuál y cuántas cosas hay (sin «Miró»)", () => {
+  const ls = (path: string, output = "") => describeTool({ name: "ls", args: { path }, output, status: "done" });
+  assert.equal(ls("").title, "Revisó qué hay en la carpeta del proyecto");
+  assert.equal(ls("C:/repo/src/ui/").title, "Revisó qué hay en la carpeta `src/ui/`");
+  assert.deepEqual(ls(".", "a.ts\nb.ts\ndocs/\n").tags, ["3 elementos"]);
+  assert.equal(describeCommand("ls docs", "", false).title, "Revisó qué hay en la carpeta `docs/`");
+});
+
+caso("el resumen de un grupo cuenta por clase; lo que pasa una vez se dice tal cual", () => {
+  const t = (name: string, args: Record<string, unknown>) => ({ name, args, output: "", status: "done" as const });
+  const s = groupSummary([t("bash", { command: 'W="$TEMP/x"; msedge --headless a.html' }), t("bash", { command: 'W="$TEMP/x"; msedge --headless b.html' }), t("read", { path: "C:/x/v2.png" })]);
+  assert.equal(s, "Corrió 2 comandos · leyó x/v2.png");
+  assert.equal(groupSummary([t("grep", { pattern: "Hitos" }), t("read", { path: "a.html" }), t("read", { path: "b.html" })]), "Buscó «Hitos» sin resultados".replace(" sin resultados", "") + " · leyó 2 archivos");
+});
+
+caso("un cambio que no se aplicó y se rehízo no es un paso en rojo: la tarjeta dice el intento", () => {
+  const P = "C:/p/docs/x.html";
+  const fail = (id: string): Item => ({ kind: "tool", id, callId: id, name: "edit", args: { path: P, edits: [] }, status: "error", output: "no coincide", startedAt: 1000 });
+  const ok: Item = { kind: "tool", id: "ok", callId: "ok", name: "edit", args: { path: P, oldText: "a", newText: "b" }, status: "done", output: "", startedAt: 3000, durationMs: 5 };
+  const read: Item = { kind: "tool", id: "r", callId: "r", name: "read", args: { path: P }, status: "done", output: "", startedAt: 2000, durationMs: 5 };
+  const parts = groupItems([fail("f1"), read, fail("f2"), ok]);
+  const edit = parts.find((p) => p.kind === "edit");
+  assert.ok(edit && edit.kind === "edit" && edit.fails === 2);
+  const steps = parts.filter((p) => p.kind === "steps").flatMap((p) => (p.kind === "steps" ? p.steps : []));
+  assert.deepEqual(steps.map((s) => s.id), ["r"], "los intentos fallidos se van; lo demás se queda");
+  // Si nunca se logró, la falla se queda a la vista.
+  assert.equal(groupItems([fail("f3")]).filter((p) => p.kind === "steps").length, 1);
+});
+
+caso("lo que razonó antes de decir algo va con eso que dijo, no como un paso", () => {
+  const a: Item = { kind: "assistant", id: "a1", text: "Listo.", thinking: "Reviso y respondo.", streaming: false, at: 5 } as Item;
+  const parts = groupItems([a]);
+  assert.equal(parts.length, 1);
+  assert.ok(parts[0].kind === "say" && parts[0].thought === "Reviso y respondo.");
+  const solo: Item = { kind: "assistant", id: "a2", text: "", thinking: "Leo el archivo.", streaming: false, at: 6 } as Item;
+  const p2 = groupItems([solo]);
+  assert.ok(p2[0].kind === "steps" && p2[0].steps[0].kind === "thought");
 });
 
 caso("al pasar a una herramienta, lo que pensaba deja de decir «Pensando…»", () => {

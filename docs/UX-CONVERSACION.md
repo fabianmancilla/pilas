@@ -23,3 +23,44 @@ partes (`message_update` › `toolcall_start / toolcall_delta / toolcall_end`); 
 **Medido** (`SMOKE_AME=1 npm run smoke`, cuenta y pesa cada pedazo): glm-5-turbo e Inkling mandan la
 herramienta por partes (1100–1600 pedazos de ~260 B; el modo RPC no repite el mensaje entero); glm-5.4 la
 manda casi de golpe al final (121 pedazos en 8 ms), así que con él no hay nada que mostrar antes.
+| Conversación v3 ✅ (11 dic) | Orden, ancho y tipografía: el texto a una medida cómoda y lo ancho (código, cambios, tablas) extendido; visor sin marco; sin «Pensó» ni «Miró» (§15) | Se veía amontonada y corta en pantallas anchas |
+
+## 15. Conversación v3: orden, ancho y tipografía (11 dic)
+
+Maqueta aprobada: `pilas-diseno/Conversación v3.html`, versión **B · Lectura + desborde** (se
+compararon A · columna fluida y C · documento con la hora al margen).
+
+**Ancho.** La columna se mide contra el área de la conversación (`container: conv` en `.conv`), no
+contra la ventana: crece al cerrar el menú o el Contexto y nunca llega a las orillas.
+`--col = min(100cqi − clamp(32px, 8cqi, 112px), 1160px)`; el texto (mensajes, pasos, razonamiento)
+va a `--prose = clamp(700px, 72cqi, 860px)`; lo ancho (cambios, código, tablas, bloques, subagentes)
+usa toda la columna. La línea de estado y la caja se alinean con el texto (`padding-left` del riel).
+
+**Tipografía.** `--fs` fluida de 14 a 15.5 px; interlineado 1.65; títulos con escala (h2 1.25em,
+h3 1.1em, 650); listas con aire y viñetas tenues; tablas a lo ancho, sin rejilla y sin partir palabras
+(`overflow-wrap: break-word`; antes `anywhere` daba «Densi/dad»).
+
+**Ritmo.** Cada parte lleva su clase (`k-user`, `k-say`, `k-steps`, `k-edit`…, `after-<anterior>`):
+tu mensaje abre con aire, lo que dice el modelo respira y los pasos se compactan.
+
+**Horas.** Una sola por renglón: el riel muestra la hora con lo que se lee (mensajes, respuestas,
+archivos) y solo cuando cambia el minuto; sin línea ni puntos. Los pasos dicen cuánto tardaron (la
+hora exacta al pasar el ratón); el grupo, su duración («2 min», «0:42» si sigue).
+
+**Visor sin marco** (`Work.tsx › EditCard`, clase `.wview`): el encabezado es un renglón
+(«Cambió docs/**candidatos-patente.html** +10 −9 · Ver en Resultados», la carpeta tenue y el nombre
+marcado) y el código va directo sobre un fondo tenue: diff con columna de +/−, archivos nuevos con
+números de línea y desvanecido; «N líneas más» / «Ver las N líneas en Resultados». Los bloques del
+modelo (`.blk`) también pierden marco y sombra.
+
+**Reintentos.** Un `edit`/`write` que falló y que el modelo rehízo sobre el mismo archivo ya no es un
+renglón rojo «Cambió … ✗»: la tarjeta que sí se aplicó dice «al 2.º intento» (`group.ts ›
+foldRetries`). Los que nunca se lograron siguen a la vista como fallas.
+
+**Resúmenes de grupo** por clase (`describe.ts › groupSummary`): «Corrió 2 comandos · leyó 3
+archivos»; lo que pasó una sola vez se dice tal cual («Buscó «Hitos 3 y 10»»).
+
+**Sin «Pensó» ni «Miró».** El razonamiento de un mensaje con texto va discreto debajo de ese mensaje
+(«› Razonamiento», se abre ahí; `ThoughtFoot`); si el modelo solo razonó y pasó a herramientas, es
+un paso tenue «Razonamiento» que no cuenta. Listar una carpeta dice cuál y cuántas cosas hay
+(«Revisó qué hay en la carpeta del proyecto · 12 elementos»); en el escritorio, «Revisó la ventana».
