@@ -1,8 +1,9 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Mermaid } from "./Mermaid";
 import "highlight.js/styles/github.css";
 
 /** Texto plano de los hijos de un nodo (para copiar el contenido de un bloque de código). */
@@ -32,7 +33,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     }
   }
 
-  return (
+  const block = (
     <div className="md-code">
       <div className="md-code-bar">
         <span>{lang ?? "texto"}</span>
@@ -41,22 +42,26 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       <pre>{children}</pre>
     </div>
   );
+  // Los diagramas se dibujan; si no se puede (a medias, con errores), se ve su código.
+  return lang === "mermaid" ? <Mermaid code={text} fallback={block} /> : block;
 }
+
+const link: Components["a"] = ({ href, children }) => (
+  <a
+    href={href}
+    title={href}
+    onClick={(e) => {
+      e.preventDefault();
+      if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
+    }}
+  >
+    {children}
+  </a>
+);
 
 const components: Components = {
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      title={href}
-      onClick={(e) => {
-        e.preventDefault();
-        if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
-      }}
-    >
-      {children}
-    </a>
-  ),
+  a: link,
   table: ({ children }) => (
     <div className="md-table">
       <table>{children}</table>
@@ -76,17 +81,37 @@ const components: Components = {
   ),
 };
 
+/** Con `base` (un documento de la tarea en la vista previa): sus imágenes se ven, las relativas
+ *  resueltas contra la carpeta del archivo (`pilas-vista`, preview.rs). */
+function componentsFor(base: string): Components {
+  return {
+    ...components,
+    img: ({ src, alt }) => {
+      const s = typeof src === "string" ? src : "";
+      let url = "";
+      try {
+        url = /^(https?:|data:image\/)/i.test(s) ? s : new URL(s, base).href;
+      } catch {
+        url = "";
+      }
+      return url ? <img className="md-img" src={url} alt={alt ?? ""} loading="lazy" /> : <span>🖼 {alt || "imagen"}</span>;
+    },
+  };
+}
+
 const remarkPlugins = [remarkGfm];
 const rehypePlugins = [[rehypeHighlight, { detect: false }]] as never;
 
 /**
- * Markdown de los mensajes (GFM: tablas, listas de tareas, tachado; código con resaltado).
- * No interpreta HTML crudo (react-markdown lo escapa), así que el texto del modelo no puede inyectar HTML.
+ * Markdown de los mensajes (GFM: tablas, listas de tareas, tachado; código con resaltado; diagramas
+ * Mermaid). No interpreta HTML crudo (react-markdown lo escapa), así que el texto del modelo no puede
+ * inyectar HTML. `base`: ver Vista previa (componentsFor).
  */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, base }: { text: string; base?: string }) {
+  const comps = useMemo(() => (base ? componentsFor(base) : components), [base]);
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={comps}>
         {text}
       </ReactMarkdown>
     </div>

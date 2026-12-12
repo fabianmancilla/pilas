@@ -177,3 +177,15 @@ Nada se descarga ni se instala en ninguna fase.
 - Pruebas: `cargo test --lib preview::` (rutas, límites, espía) y `node scripts/ui/conversacion-test.ts` (creaciones, rutas,
   `<base>`, archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: se abrió sola, la página se armó mientras se escribía,
   el error de una función inexistente llegó al pie y «Pedir que lo arregle» llenó la caja.
+
+### Markdown en la vista previa (12 dic)
+
+- Los `.md` se ven con el mismo `Markdown` de la conversación. Con `base` (la carpeta del archivo en `pilas-vista`), sus
+  imágenes se muestran y las relativas (`![](img/logo.svg)`) se resuelven contra esa carpeta; en la conversación las imágenes
+  siguen siendo enlace (no se cargan solas).
+- Diagramas ` ```mermaid ` dibujados (`components/Mermaid.tsx`), también en las respuestas de la conversación. La librería
+  (mermaid 12.4.1, ~166 KB gzip) se carga solo con el primer diagrama; `securityLevel: "strict"`. Se encogen hasta 3/4 de su
+  tamaño y, si no caben, se desplazan de lado dentro de su recuadro (antes un flujo horizontal quedaba con letra de 6 px). Un
+  diagrama a medias o con errores muestra su código y una línea con el error.
+- Límite que queda: mientras se escribe, un `.md` aparece cuando llega su nombre (GLM e Inkling lo mandan al final).
+- Probado en vivo con glm-5-turbo: `guia.md` con logo relativo (cargó, 240 px), tabla y flujo de 4 pasos.

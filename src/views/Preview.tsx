@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
 import { previewOpen } from "../work/api";
-import { previewUrl, withBase, type Creation } from "../ui/work/creations";
+import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
 import { setNowWidth } from "../ui/panels";
 import { hm } from "../ui/work/time";
 import "./Preview.css";
@@ -263,7 +263,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           )
         ) : (
           <div className="pv-doc say">
-            <Markdown text={text} />
+            <Markdown text={text} base={cur.rel ? previewBase(runId, cur.rel) : undefined} />
           </div>
         )}
       </div>

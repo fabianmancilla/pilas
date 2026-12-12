@@ -83,10 +83,15 @@ export function previewUrl(runId: string, rel: string, version?: number): string
   return `http://pilas-vista.localhost/${encodeURIComponent(runId)}/${path}${version ? `?v=${Math.round(version)}` : ""}`;
 }
 
+/** La carpeta de un archivo en el protocolo: contra ella se resuelven sus rutas relativas. */
+export function previewBase(runId: string, rel: string): string {
+  const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "";
+  return `http://pilas-vista.localhost/${encodeURIComponent(runId)}/${dir.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 /** Para el texto a medias de una página: sus rutas relativas (CSS, imágenes) se resuelven en su carpeta. */
 export function withBase(html: string, runId: string, rel: string): string {
-  const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "";
-  const base = `<base href="http://pilas-vista.localhost/${encodeURIComponent(runId)}/${dir.split("/").map(encodeURIComponent).join("/")}">`;
+  const base = `<base href="${previewBase(runId, rel)}">`;
   const i = html.search(/<head[^>]*>/i);
   if (i >= 0) {
     const j = html.indexOf(">", i) + 1;
