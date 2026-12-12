@@ -292,13 +292,6 @@
   font-size: 12px;
   color: var(--muted);
 }
-.prov-wait {
-  padding: 10px 14px 12px;
-  background: var(--sunken);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--text-2);
-}
 
 @media (max-width: 1100px) {
   .m-row {
@@ -442,4 +435,36 @@
   .lm-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lm-now .mem .lm-mem { display: none; }
   .lm-table .hide-n { display: none; }
+}
+
+/* «Conectar»: la llave se pega en la misma fila (sin consola ni ventana aparte) */
+.prov-join {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 14px 12px;
+}
+.prov-join input {
+  height: 32px;
+  min-width: 0;
+  font: 13px var(--mono);
+}
+.prov-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.prov-hint.is-err {
+  color: var(--err);
+}
+.team-ghead .team-forget {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.team-ghead .team-forget.is-armed {
+  color: var(--err);
+  font-weight: 600;
 }

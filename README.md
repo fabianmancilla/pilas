@@ -85,10 +85,12 @@ src-tauri/target/debug/pilas.exe   # o el exe de desarrollo (el acceso directo):
 ```
 
 - **Modelos locales:** levanta LM Studio (`lms server start`) y carga **un solo modelo pesado a la vez**, porque la memoria es unificada. Edita `~/.pilas/agent/models.json` para agregar modelos.
-- **Modelos remotos:** `login.cmd <proveedor>` guarda la key en `~/.pilas/agent/auth.json`, sin mostrarla. **Z.AI GLM Coding Plan** ya está conectado (`login.cmd zai`). Orquestador por defecto: `zai/glm-5.4` (en `~/.pilas/agent/settings.json`). Tu plan **no** incluye los modelos `*-highspeed` (error 429 código 1311).
+- **Modelos remotos:** Equipo › Modelos › «Conectar»: pegas la llave de tu proveedor (Anthropic, OpenAI, Google, OpenRouter, z.ai, DeepSeek, Moonshot, Mistral, xAI, Groq). Pi la guarda en `~/.pilas/agent/auth.json`, se prueba con una respuesta de una palabra y, si el proveedor la rechaza, se quita. El primer proveedor queda como modelo para tareas nuevas; sin proveedor, Inicio lo pide. «Quitar llave» la borra de la PC. También sirve `login.cmd <proveedor>` (Pi `auth login --api-key`) para proveedores que piden más datos que la llave. Con z.ai: el plan **no** incluye los modelos `*-highspeed` (error 429 código 1311).
 - **Claude Code:** usa el `claude` instalado con su propio login. Pilas **no** reutiliza tokens OAuth de Claude en Pi. El modo `plan` es solo lectura; el modo `edit` acepta ediciones. Los comandos de shell que requieren aprobación se niegan, salvo los permitidos en `.claude/settings.json` del proyecto.
 
 Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
+
+Licencia: MIT (`LICENSE`). El skill `engine/skills/office` incluye código de Nous Research bajo MIT (su `LICENSE` y `NOTICE.md`).
 
 Atajos de la ventana: Ctrl+K (nueva tarea o buscar), Ctrl+B (menú completo o solo sus íconos), Ctrl+Alt+B («Ahora» en Inicio), Ctrl+Z (deshace lo último que ofreció «Deshacer»), Alt+← / Alt+→ (atrás y adelante) y, en Inicio, ↑/↓ o J/K entre avisos, Enter para abrir y Supr para quitar.
 
@@ -190,7 +192,10 @@ Pendiente:
 - [x] Vista previa de creaciones, fase 1 (11 dic): panel a la derecha con páginas, SVG, imágenes y Markdown de la tarea (con sus imágenes y diagramas Mermaid, 12 dic), en vivo mientras se escriben, errores de consola y «Pedir que lo arregle» (`docs/UX-VISTA-PREVIA.md`).
 - [x] Archivos de Office (12 dic): skill `office` que trae Pilas (`engine/skills/office`): crea, edita y revisa PowerPoint, Excel y Word; el Office instalado recalcula, llena índices, mide el texto de cada diapositiva y dibuja las páginas; la vista previa las muestra (`docs/OFFICE.md`).
 - [ ] Vista previa, fases 2–4: versiones y ventana aparte; apps con servidor (`localhost`), PDF y video; «Señalar» en la vista.
-- [ ] Empaquetar `engine/` como recurso de Tauri para el build de release.
+- [x] Fase 1 para compartir (12 dic): proveedores desde Pilas (llave en la misma fila, probada; quitar llave), primera vez sin proveedor (aviso en Inicio, «Conecta un proveedor» arriba en Equipo), sin z.ai fijo en el código (modelo barato y de borradores = el predeterminado o el primero con cuenta; a quien ya usaba z.ai se le conserva `zai/glm-5-turbo`), cupo de z.ai solo con z.ai conectado, licencia MIT. Prueba de primera vez: `lanzar-prueba.mjs --primera-vez --dir <carpeta nueva>`.
+- [ ] Compartir, fase 2: compilar y probar en macOS (cierre de procesos sin Job Object, avisos y soltar carpetas con Tauri, revisión de Office sin COM).
+- [ ] Compartir, fase 3: empaquetar `engine/` y Node como recurso de Tauri, interfaz compilada, instaladores de Windows y macOS con GitHub Actions.
+- [ ] Compartir, fases 4–5: firmado (Apple Developer, Azure Trusted Signing) y actualizaciones; Office, modelos locales (Metal) y escritorio en macOS.
 - [ ] Pilas instalada aparte de la carpeta de desarrollo y un método para actualizarla con versiones probadas (decidido el 8 dic: más adelante, cuando falte menos trabajo). Hoy el acceso directo abre `src-tauri/target/debug/pilas.exe`: carga la interfaz de Vite (:1420; si no corre, p. ej. tras reiniciar la PC, Pilas lo arranca al abrir y lo cierra al salir, `devserver.rs`; cada cambio en desarrollo se recarga en vivo) y cada tarea nueva usa `engine/` del repositorio tal como esté. Propuesta: `AppData/Local/Programs/Pilas` con el exe de `tauri build --no-bundle` (interfaz adentro) + su copia de `engine/` (`engine_dir()` buscaría `<carpeta del exe>/engine`), el acceso directo apuntando ahí y `npm run instalar` con Pilas cerrada. *Arrancar con Windows* (F3.5) registra el exe con el que se activa: hoy el de desarrollo, que arranca su Vite al abrir; al instalarla aparte, desactivarlo y activarlo desde la copia instalada.
 - [x] Proyectos, tareas en paralelo, rutinas y ruta (F1–F4 completas el 9 dic). Plan por fases con IDs de tarea y criterios de "hecho" en `docs/PLAN-PROYECTOS.md`; pantallas y flujos en `docs/UX-PROYECTOS.md`.
   - [x] F1: proyectos y tareas, una ejecución a la vez (pilas.db, pool de procesos, Inicio, Ctrl+K, bandeja de Windows). Los 7 criterios de «hecho» verificados (ver `docs/PLAN-PROYECTOS.md`).

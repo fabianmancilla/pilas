@@ -7,6 +7,8 @@
 // - La carpeta del agente se arma la primera vez (o con --copiar): copias de la memoria (VACUUM INTO),
 //   los skills y los ajustes; auth.json y models.json van como enlaces duros (las llaves no se copian).
 // - --copiar: empieza de nuevo con una copia de tu pilas.db real (o la que indiques) y de tu agente.
+// - --primera-vez: agente vacío (sin cuentas ni ajustes), como quien acaba de instalar Pilas. Usa una
+//   carpeta nueva (--dir) y nada se enlaza a tus credenciales.
 // - Retrospectiva automática y escritorio apagados; --escritorio lo enciende (lanza cua-driver).
 // - Vite (:1420, build de desarrollo): si no corre, lo arranca aparte y lo deja corriendo, para que la
 //   instancia de prueba no sea su dueña (la Pilas que arranca Vite lo cierra al salir, devserver.rs, y
@@ -60,6 +62,12 @@ async function buildAgent() {
   }
   rmSync(agent, { recursive: true, force: true });
   mkdirSync(join(agent, "memory"), { recursive: true });
+  // --primera-vez: como alguien que acaba de instalar Pilas (sin cuentas, ajustes, skills ni memoria).
+  // Sin enlaces a tus credenciales: conectar o quitar un proveedor aquí nunca toca las reales.
+  if (opt("--primera-vez")) {
+    console.log(`agente de prueba VACÍO (primera vez) en ${agent}`);
+    return;
+  }
   for (const f of ["auth.json", "models.json"]) if (existsSync(join(realAgent, f))) linkSync(join(realAgent, f), join(agent, f));
   for (const f of ["settings.json", "subagents.json", "permissions.json", "models-store.json"]) {
     if (existsSync(join(realAgent, f))) copyFileSync(join(realAgent, f), join(agent, f));
@@ -131,7 +139,8 @@ if (copy) {
   await vacuumInto(src, db);
   console.log(`copia de ${src}`);
 }
-if (copy || !existsSync(agent)) await buildAgent();
+// --primera-vez siempre rehace el agente: una carpeta armada antes tendría enlaces a tus credenciales.
+if (copy || opt("--primera-vez") || !existsSync(agent)) await buildAgent();
 buildMotores();
 
 /** `<dir>/motores`: copia del registro (si no hay uno) y uniones a los motores instalados.
@@ -139,6 +148,15 @@ buildMotores();
 function buildMotores() {
   const real = join(homedir(), ".pilas", "motores");
   const mine = join(dir, "motores");
+  if (opt("--primera-vez")) {
+    // Sin modelos locales dados de alta (los motores sí, por si das de alta uno desde Equipo).
+    rmSync(join(mine, "modelos.json"), { force: true });
+    mkdirSync(mine, { recursive: true });
+    for (const e of existsSync(real) ? readdirSync(real, { withFileTypes: true }) : []) {
+      if (e.isDirectory() && !existsSync(join(mine, e.name))) symlinkSync(join(real, e.name), join(mine, e.name), "junction");
+    }
+    return;
+  }
   mkdirSync(mine, { recursive: true });
   for (const f of ["modelos.json", "publicadores.json"]) {
     if ((copy || !existsSync(join(mine, f))) && existsSync(join(real, f))) copyFileSync(join(real, f), join(mine, f));

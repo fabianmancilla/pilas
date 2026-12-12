@@ -14,9 +14,11 @@ use crate::{
     work::Subscribers,
 };
 
-/// Ajuste con el modelo barato (títulos y retrospectivas); vacío = el predeterminado.
+/// Ajuste con el modelo barato (títulos y retrospectivas); vacío = el predeterminado (y si no hay, los
+/// ayudantes eligen el primero con cuenta: engine/lib/fallback-model.ts).
 pub const CHEAP_MODEL_KEY: &str = "model:cheap";
-pub const DEFAULT_CHEAP_MODEL: &str = "zai/glm-5-turbo";
+/// Lo que valía «sin ajuste» hasta el 12 dic; solo se conserva para quien ya usaba z.ai (`keep_old_cheap`).
+const OLD_CHEAP_DEFAULT: &str = "zai/glm-5-turbo";
 
 pub fn cheap_model(db: &Db) -> String {
     db.setting_get(CHEAP_MODEL_KEY)
@@ -24,7 +26,22 @@ pub fn cheap_model(db: &Db) -> String {
         .flatten()
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| DEFAULT_CHEAP_MODEL.into())
+        .or_else(|| crate::pi::agent_dir().ok().and_then(|a| crate::pi::default_model(&a)))
+        .unwrap_or_default()
+}
+
+/// Antes, sin ajuste, el barato era `zai/glm-5-turbo` para todos. Ahora es el predeterminado, que sirve a
+/// cualquier proveedor. Para que nada cambie a quien ya tenía z.ai conectado, su ajuste vacío se vuelve
+/// explícito una vez al abrir.
+pub fn keep_old_cheap(db: &Db, agent_dir: &std::path::Path) {
+    let unset = db.setting_get(CHEAP_MODEL_KEY).ok().flatten().is_none_or(|m| m.trim().is_empty());
+    let has_zai = std::fs::read_to_string(agent_dir.join("auth.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|a| a.get("zai").is_some());
+    if unset && has_zai {
+        let _ = db.setting_set(CHEAP_MODEL_KEY, OLD_CHEAP_DEFAULT);
+    }
 }
 
 /// Un texto corto de una sola línea ya es buen título (y no cuesta nada pedirlo).

@@ -13,6 +13,7 @@
  */
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { pickModel } from "../lib/fallback-model.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { needsRetro, retroSessionFile, textOf, type Complete } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
@@ -50,9 +51,10 @@ async function main() {
     const m = registry.find(provider, rest.join("/"));
     return m && registry.hasConfiguredAuth(m) ? m : undefined;
   };
-  const wanted = input.model || process.env.PILAS_RETRO_MODEL || "zai/glm-5-turbo";
-  const model = pick(wanted) ?? pick(input.fallbackModel);
-  if (!model) throw new Error(`no hay un modelo con cuenta para la retrospectiva (${[wanted, input.fallbackModel].filter(Boolean).join(" ni ")})`);
+  const wanted = input.model || process.env.PILAS_RETRO_MODEL || "";
+  // El barato; si no tiene cuenta, el de la ejecución; si no, el predeterminado o el primero con cuenta.
+  const model = pick(wanted) ?? pick(input.fallbackModel) ?? pickModel(registry, dir);
+  if (!model) throw new Error("no hay ningún modelo con cuenta para la retrospectiva");
   const name = `${model.provider}/${model.id}`;
   const complete: Complete = async (systemPrompt, prompt) => {
     const r = await registry.complete(model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });

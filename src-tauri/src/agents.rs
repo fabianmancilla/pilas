@@ -609,11 +609,12 @@ pub async fn agent_restore(db: DbState<'_>, removed: Removed) -> Result<(), Stri
     crate::pi::write_atomic(&p, &removed.content)
 }
 
-/// Borrador con el modelo predeterminado (GLM-5.4) a partir de una frase.
+/// Borrador con el modelo predeterminado a partir de una frase (sin predeterminado, el ayudante usa el
+/// primero con cuenta).
 #[tauri::command]
 pub async fn agent_draft(text: String) -> Result<Value, String> {
     let agent = crate::pi::agent_dir()?;
-    let model = crate::pi::default_model(&agent).unwrap_or_else(|| "zai/glm-5.4".into());
+    let model = crate::pi::default_model(&agent).unwrap_or_default();
     crate::helpers::run(&crate::pi::engine_dir(), &agent, "agent-draft", &json!({"text": text, "model": model}), Duration::from_secs(120)).await
 }
 

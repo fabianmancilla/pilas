@@ -9,6 +9,7 @@
  */
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { pickModel } from "../lib/fallback-model.ts";
 
 const SYSTEM = `Diseñas agentes (subagentes) para Pilas, un asistente que trabaja en las carpetas del usuario.
 Un agente es un modelo con instrucciones propias y herramientas limitadas; el modelo principal le pasa una tarea y recibe su informe.
@@ -65,13 +66,13 @@ async function main() {
   const input = JSON.parse((await readStdin()) || "{}") as { text?: string; model?: string };
   const text = (input.text ?? "").trim();
   if (!text) throw new Error("sin texto");
-  const wanted = input.model || "zai/glm-5.4";
-  const [provider, ...rest] = wanted.split("/");
+  const wanted = input.model || "";
   const dir = getAgentDir();
   const runtime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: join(dir, "models.json"), refreshOnCreate: false });
   const registry = new ModelRegistry(runtime);
-  const model = registry.find(provider, rest.join("/"));
-  if (!model) throw new Error(`no encontré el modelo ${wanted}`);
+  await registry.refresh();
+  const model = pickModel(registry, dir, wanted);
+  if (!model) throw new Error("no hay ningún modelo con cuenta: conecta un proveedor en Equipo › Modelos");
   const reply = await registry.complete(model, {
     systemPrompt: SYSTEM,
     messages: [{ role: "user", content: text.slice(0, 2000), timestamp: Date.now() }],
