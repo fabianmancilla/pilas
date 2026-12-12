@@ -116,7 +116,7 @@ Regla de oro: **el estado de la tarea lo decides tú; el estado de la ejecución
 │                 │                                              │                            │
 │ Rutinas         │                                              │ TRABAJOS                   │
 │                 │ [ Escribe para corregir el rumbo… ]          │   escritorio · subagentes  │
-│                 │ [↪ Corregir] [⏭ Después] [■ Parar]           │                            │
+│                 │ [■] [➤]  (ver UX-CONVERSACION §16)          │                            │
 │                 │                                              │                            │
 │ Ajustes         │                                              │                            │
 └─────────────────┴──────────────────────────────────────────────┴────────────────────────────┘

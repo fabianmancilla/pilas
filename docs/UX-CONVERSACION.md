@@ -1,5 +1,22 @@
 
 
+## 16. La caja: dos botones y el estado debajo (12 dic)
+
+Pedido del usuario: los botones junto a la caja sobraban («solo necesito un botón con un ícono de enviar
+que permita enviar y encolar… y uno con un ícono de detener que permita parar o continuar con lo
+encolado… no hacen falta tantas instrucciones»).
+
+- **Junto a la caja, solo dos íconos con ayuda.** Enviar (▶ si aún no corre): libre = envía; trabajando
+  = encola (`follow_up`, se entrega al terminar). Detener, solo mientras trabaja: sin cola = detiene; con
+  cola = `clear_queue` → detener → manda lo encolado de inmediato (corregir el rumbo = escribir, enviar,
+  detener). Se fueron «Corregir», «Después», «Pedir cambios», «Responder» y las ayudas de teclado
+  (Enter envía, Shift Enter otra línea, como cualquier chat).
+- **El estado baja**, bajo el selector de modelo y permisos: una línea discreta (punto de color que late
+  si trabaja, etiqueta, qué hace, reloj del turno) sin fondo ni pastilla. Sus acciones son íconos con
+  ayuda a la derecha: ✓ Marcar hecha (en acento), Revisar cambios, Reintentar/Seguir, Reabrir, Ver la
+  pregunta, ···.
+- Lo encolado se ve sobre la caja: «En cola: «…»».
+
 ## 14. Lo que el modelo escribe, en vivo (11 dic)
 
 **Por qué.** Con Inkling (local) pasaban minutos sin nada visible aunque la memoria subía: el modelo
