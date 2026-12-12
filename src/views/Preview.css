@@ -89,3 +89,11 @@
 .wview .pv-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) { .pv-dot { animation: none; } }
+
+/* Archivos de Office: las páginas que dibujó el Office instalado */
+.pv-pages { display: grid; gap: 14px; justify-items: center; width: 100%; }
+.pv-page { position: relative; margin: 0; width: 100%; max-width: 960px; }
+.pv-page img { display: block; width: 100%; height: auto; border-radius: 6px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08), 0 6px 18px rgba(16, 24, 40, 0.07); }
+.pv-page figcaption { position: absolute; left: 8px; bottom: 8px; min-width: 22px; padding: 1px 6px; border-radius: 6px; background: rgba(28, 35, 53, 0.72); color: #fff; font: 11px var(--mono); text-align: center; }
+.pv-office-wait { justify-self: center; align-self: center; margin: 40px 0; font-size: 13px; color: var(--muted); }
+.pv-office-wait.is-err { color: var(--err); max-width: 360px; text-align: center; }

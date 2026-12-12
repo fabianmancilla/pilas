@@ -9,7 +9,7 @@ import { IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/icons";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
-import { previewOpen } from "../work/api";
+import { previewOffice, previewOpen } from "../work/api";
 import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
 import { setNowWidth } from "../ui/panels";
 import { hm } from "../ui/work/time";
@@ -23,8 +23,15 @@ const DEVS: [Dev, string, IconName][] = [
   ["1280", "Escritorio · 1280", "monitor"],
 ];
 const WIDTH_KEY = "pilas.vista.ancho";
-const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc" };
-const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento" };
+const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc", office: "doc" };
+const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office" };
+const OFFICE: Record<string, { label: string; app: string; unit: [string, string] }> = {
+  pptx: { label: "Presentación", app: "PowerPoint", unit: ["diapositiva", "diapositivas"] },
+  xlsx: { label: "Hoja de cálculo", app: "Excel", unit: ["página", "páginas"] },
+  docx: { label: "Word", app: "Word", unit: ["página", "páginas"] },
+};
+const officeOf = (rel: string) => OFFICE[(/\.([a-z]+)$/i.exec(rel)?.[1] ?? "").toLowerCase()];
+const labelOf = (c: Creation) => (c.kind === "office" ? (officeOf(c.rel)?.label ?? "Office") : KIND_LABEL[c.kind]);
 type ConsoleError = { msg: string; line: number };
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
@@ -35,6 +42,24 @@ const dirOf = (rel: string) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf
 function autoWidth(): number {
   const rail = document.querySelector<HTMLElement>(".nav-panel")?.offsetWidth ?? 56;
   return Math.round(Math.max(400, Math.min(760, (window.innerWidth - rail) * 0.42)));
+}
+
+/** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché). */
+function useOfficePages(runId: string, cur: Creation | undefined) {
+  const [st, setSt] = useState<{ key: string; pages?: string[]; error?: string }>({ key: "" });
+  const key = cur?.kind === "office" ? `${runId}|${cur.rel}|${cur.at}` : "";
+  useEffect(() => {
+    if (!key || !cur) return;
+    let off = false;
+    setSt({ key });
+    previewOffice(runId, cur.rel)
+      .then((r) => !off && setSt({ key, pages: r.pages }))
+      .catch((e) => !off && setSt({ key, error: String(e) }));
+    return () => {
+      off = true;
+    };
+  }, [key]);
+  return st.key === key ? st : { key };
 }
 
 function FilePath({ rel }: { rel: string }) {
@@ -73,6 +98,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   const stageRef = useRef<HTMLDivElement>(null);
   const live = cur?.live;
   const url = cur?.rel ? previewUrl(runId, cur.rel, cur.at) : "";
+  const office = useOfficePages(runId, cur);
+  const app = cur?.kind === "office" ? officeOf(cur.rel) : undefined;
 
   // El ancho de la orilla: el que dejaste (se recuerda) o el automático.
   useEffect(() => {
@@ -97,7 +124,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   // El texto (pestaña Código, Markdown): lo que llega en vivo o el archivo.
   const [text, setText] = useState("");
   useEffect(() => {
-    if (!cur || cur.kind === "image") return;
+    if (!cur || cur.kind === "image" || cur.kind === "office") return;
     if (live !== undefined) return setText(live);
     if (!url) return setText("");
     let off = false;
@@ -169,7 +196,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   if (!cur) {
     return (
       <div className="pv pv--empty">
-        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen o un documento), aparece aquí funcionando, mientras se escribe.</p>
+        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen, un documento o un archivo de Office), aparece aquí funcionando, mientras se escribe.</p>
       </div>
     );
   }
@@ -197,7 +224,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
                     setMenu(false);
                   }}
                 >
-                  <span className="pv-mi-k">{KIND_LABEL[c.kind]}</span>
+                  <span className="pv-mi-k">{labelOf(c)}</span>
                   <FilePath rel={c.rel} />
                   {c.live !== undefined ? <i className="pv-dot" /> : <span />}
                   <span className="pv-mi-t">{hm(c.at)}</span>
@@ -207,7 +234,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           )}
         </span>
         <span className="grow" />
-        {cur.kind !== "image" && (
+        {cur.kind !== "image" && cur.kind !== "office" && (
           <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
             {(["vista", "codigo"] as const).map((v) => (
               <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)}>
@@ -228,10 +255,23 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
             ))}
           </span>
         ) : (
-          <span className="pv-hint">{cur.kind === "image" ? KIND_LABEL.image : `${lines.length} líneas · ${kb(text.length)}`}</span>
+          <span className="pv-hint">
+            {cur.kind === "image"
+              ? KIND_LABEL.image
+              : cur.kind === "office"
+                ? office.pages
+                  ? `${labelOf(cur)} · ${office.pages.length} ${app?.unit[office.pages.length === 1 ? 0 : 1] ?? "páginas"}`
+                  : labelOf(cur)
+                : `${lines.length} líneas · ${kb(text.length)}`}
+          </span>
         )}
         <span className="grow" />
-        <IconButton icon="browser" label="Abrir en el navegador" disabled={live !== undefined} onClick={() => void previewOpen(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))} />
+        <IconButton
+          icon="browser"
+          label={app ? `Abrir en ${app.app}` : "Abrir en el navegador"}
+          disabled={live !== undefined}
+          onClick={() => void previewOpen(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))}
+        />
       </div>
       <div className={`pv-stage${view === "codigo" ? " is-code" : ""}${cur.kind !== "page" ? " is-flow" : ""}`} ref={stageRef}>
         {view === "codigo" ? (
@@ -255,6 +295,21 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
               style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
             />
           </div>
+        ) : cur.kind === "office" ? (
+          office.pages ? (
+            <div className="pv-pages">
+              {office.pages.map((p, i) => (
+                <figure key={p} className="pv-page">
+                  <img alt={`${app?.unit[0] ?? "página"} ${i + 1}`} src={previewUrl(runId, p)} loading="lazy" />
+                  <figcaption>{i + 1}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : (
+            <p className={`pv-office-wait${office.error ? " is-err" : ""}`}>
+              {office.error ?? `Abriendo con ${app?.app ?? "Office"}…`}
+            </p>
+          )
         ) : cur.kind === "image" ? (
           live !== undefined && /\.svg$/i.test(cur.rel) ? (
             <img className="pv-img" alt={cur.rel} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(live)}`} />
@@ -272,6 +327,11 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           <span className="pv-state is-live">
             <i className="pv-dot" />
             Escribiendo… {lines.length} líneas · {kb(live.length)}
+          </span>
+        ) : cur.kind === "office" && office.error ? (
+          <span className="pv-state is-err" title={office.error}>
+            <Icon name="alert" small />
+            No se pudo abrir
           </span>
         ) : errors.length ? (
           <>

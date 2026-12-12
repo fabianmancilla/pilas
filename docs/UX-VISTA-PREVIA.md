@@ -189,3 +189,17 @@ Nada se descarga ni se instala en ninguna fase.
   diagrama a medias o con errores muestra su código y una línea con el error.
 - Límite que queda: mientras se escribe, un `.md` aparece cuando llega su nombre (GLM e Inkling lo mandan al final).
 - Probado en vivo con glm-5-turbo: `guia.md` con logo relativo (cargó, 240 px), tabla y flujo de 4 pasos.
+
+## 11. Archivos de Office (12 dic)
+
+- PowerPoint, Excel y Word no salen de `write`/`edit` sino de los helpers del skill `office`, que imprimen
+  `"output": "<ruta>"`; `creations.ts › officeOutputs` los reconoce en la salida de `bash` cuando el comando
+  usa `run.mjs` (kind `office`).
+- El panel pide `preview_office` (preview.rs): el Office instalado exporta un PDF y `pypdfium2` lo vuelve
+  PNG por página (`run.mjs office_render`, el mismo lanzador del modelo). Caché por archivo + fecha +
+  tamaño en `<datos>/vista/<ejecución>/<huella>/` (7 días), una conversión a la vez, proceso atado al Job
+  de Pilas; se sirven por `pilas-vista` bajo `__office/<huella>/page-N.png`.
+- Se ven como hojas apiladas con su número; la barra dice «Presentación · 5 diapositivas» y el botón abre
+  el archivo en PowerPoint/Excel/Word. Excel se exporta horizontal y a lo ancho de una página (solo para
+  verla; el libro se abre de solo lectura).
+- Medido: primera vez ~5–8 s (abrir Office), después 1 s (caché).

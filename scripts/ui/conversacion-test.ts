@@ -13,7 +13,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 // store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
-const { creationsOf, previewUrl, relTo, withBase } = await import("../../src/ui/work/creations.ts");
+const { creationsOf, officeOutputs, previewUrl, relTo, withBase } = await import("../../src/ui/work/creations.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -277,6 +277,22 @@ caso("vista previa: las creaciones salen de lo que escribió la tarea, una por a
   assert.equal(creationsOf([t("t8", "write", "", { status: "running", pending: true, draft: '{"content":"import x from', draftAt: 8000 } as Partial<Item>)], cwd).length, 0, "código que no se ve: nada");
   assert.equal(previewUrl("r-1", "docs/mi archivo.html", 12.4), "http://pilas-vista.localhost/r-1/docs/mi%20archivo.html?v=12");
   assert.equal(withBase("<html><head><title>x</title>", "r-1", "docs/a.html"), '<html><head><base href="http://pilas-vista.localhost/r-1/docs/"><title>x</title>');
+});
+
+caso("vista previa: los archivos de Office salen de lo que imprimen los helpers del skill office", () => {
+  const cmd = 'node "C:/x/engine/skills/office/run.mjs" pptx_create d.spec.json d.pptx';
+  assert.deepEqual(officeOutputs(cmd, '{"ok": true, "output": "d.pptx", "slides": 5}'), ["d.pptx"]);
+  assert.deepEqual(officeOutputs(cmd, '{"ok": true, "output": "C:\\\\Users\\\\x\\\\proj\\\\v.xlsx"}'), ["C:\\Users\\x\\proj\\v.xlsx"]);
+  assert.deepEqual(officeOutputs("python otro.py", '{"output": "d.pptx"}'), [], "solo comandos del lanzador");
+  assert.deepEqual(officeOutputs(cmd, '{"output": "d.pdf"}'), []);
+  const cwd = "C:\\Users\\x\\proj";
+  const bash = (id: string, command: string, output: string, extra: Partial<Item> = {}): Item => ({ kind: "tool", id, callId: id, name: "bash", args: { command }, status: "done", output, startedAt: Number(id.slice(1)) * 1000, durationMs: 5, ...extra }) as Item;
+  const cs = creationsOf([
+    bash("b1", cmd, '{"ok": true, "output": "d.pptx"}'),
+    bash("b2", cmd, '{"ok": true, "output": "C:\\\\otra\\\\e.docx"}'),
+    bash("b3", cmd, '{"ok": true, "output": "f.xlsx"}', { status: "error" } as Partial<Item>),
+  ], cwd);
+  assert.deepEqual(cs.map((c) => [c.rel, c.kind]), [["d.pptx", "office"]], "fuera de la carpeta o fallido: nada");
 });
 
 caso("carpetas: dice cuál y cuántas cosas hay (sin «Miró»)", () => {

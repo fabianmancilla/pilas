@@ -203,6 +203,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             preview::preview_open,
+            preview::preview_office,
             pi::models_list,
             local::local_overview,
             local::local_models,
