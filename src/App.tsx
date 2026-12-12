@@ -3,7 +3,7 @@
  * va la vista de la ruta: Inicio · Proyecto · Tarea · Rutinas · Ajustes. Pilas abre en Inicio; cerrar la
  * ventana la oculta en la bandeja (F1.11).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -187,7 +187,10 @@ export default function App() {
   }`;
 
   return (
-    <div className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}`}>
+    <div
+      className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}`}
+      style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--rail, 56px) - 360px))` } as CSSProperties) : undefined}
+    >
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
@@ -208,11 +211,9 @@ export default function App() {
 
       {home && <NowPanel open={nowOpen} />}
       {ctx && (
-        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Contexto" inert={!nowOpen}>
-          <div className="col-head">
-            <h1>Contexto</h1>
-          </div>
-          <div className="scroll" id="ctx-slot" />
+        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Contexto y vista previa" inert={!nowOpen}>
+          {/* La tarea pone aquí sus pestañas (Vista previa · Contexto) y lo de cada una (TaskSide.tsx). */}
+          <div className="side-slot" id="ctx-slot" />
         </aside>
       )}
       {ctx && <EdgeHandle panel="now" controls="now-panel" label="Contexto" tip={nowTip} kbd="Ctrl Alt B" />}

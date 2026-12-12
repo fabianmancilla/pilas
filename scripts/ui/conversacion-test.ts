@@ -13,6 +13,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 // store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
+const { creationsOf, previewUrl, relTo, withBase } = await import("../../src/ui/work/creations.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -251,6 +252,31 @@ caso("una herramienta en escritura: aparece al empezar, crece, y al correr es la
   assert.equal(tools.length, 1, "la misma, no una segunda");
   assert.ok(tools[0].kind === "tool" && !tools[0].pending && tools[0].draft === undefined && tools[0].args.path === "C:/p/juego.html");
   assert.ok(tools[0].kind === "tool" && tools[0].draftAt! <= tools[0].startedAt, "su hora en la conversación es cuando empezó a escribirla");
+});
+
+caso("vista previa: las creaciones salen de lo que escribió la tarea, una por archivo, la última primero", () => {
+  const cwd = "C:\\Users\\x\\proj";
+  assert.equal(relTo("C:/Users/x/proj/docs/a.html", cwd), "docs/a.html");
+  assert.equal(relTo("c:\\users\\x\\PROJ\\b.svg", cwd), "b.svg", "sin distinguir mayúsculas");
+  assert.equal(relTo("docs/c.md", cwd), "docs/c.md");
+  assert.equal(relTo("C:/otra/d.html", cwd), null, "fuera de la carpeta: no se sirve");
+  assert.equal(relTo("../e.html", cwd), null);
+  const t = (id: string, name: string, path: string, extra: Partial<Item> = {}): Item => ({ kind: "tool", id, callId: id, name, args: { path, content: "<html>" }, status: "done", output: "", startedAt: Number(id.slice(1)) * 1000, durationMs: 5, ...extra }) as Item;
+  const items = [t("t1", "write", "C:/Users/x/proj/docs/a.html"), t("t2", "write", "C:/Users/x/proj/notas.txt"), t("t3", "edit", "docs/b.svg"), t("t4", "edit", "C:/Users/x/proj/docs/a.html"), t("t5", "edit", "docs/z.html", { status: "error" } as Partial<Item>)];
+  const cs = creationsOf(items, cwd);
+  assert.deepEqual(cs.map((c) => c.rel), ["docs/a.html", "docs/b.svg"], "sin .txt ni fallidos; a.html una vez y primero (su último cambio)");
+  assert.equal(cs[0].toolId, "t4");
+  assert.equal(cs[0].kind, "page");
+  const live = creationsOf([t("t6", "write", "", { status: "running", pending: true, draft: '{"path":"C:/Users/x/proj/v.html","content":"<html><body>Ho', draftAt: 6000 } as Partial<Item>)], cwd);
+  assert.equal(live[0].rel, "v.html");
+  assert.equal(live[0].live, "<html><body>Ho");
+  const sinRuta = creationsOf([t("t7", "write", "", { status: "running", pending: true, draft: '{"content":"<!DOCTYPE html><html><body>Hola', draftAt: 7000 } as Partial<Item>)], cwd);
+  assert.equal(sinRuta.length, 1, "la ruta llega al final (Inkling): se ve igual, como archivo nuevo");
+  assert.equal(sinRuta[0].rel, "");
+  assert.equal(sinRuta[0].kind, "page");
+  assert.equal(creationsOf([t("t8", "write", "", { status: "running", pending: true, draft: '{"content":"import x from', draftAt: 8000 } as Partial<Item>)], cwd).length, 0, "código que no se ve: nada");
+  assert.equal(previewUrl("r-1", "docs/mi archivo.html", 12.4), "http://pilas-vista.localhost/r-1/docs/mi%20archivo.html?v=12");
+  assert.equal(withBase("<html><head><title>x</title>", "r-1", "docs/a.html"), '<html><head><base href="http://pilas-vista.localhost/r-1/docs/"><title>x</title>');
 });
 
 caso("carpetas: dice cuál y cuántas cosas hay (sin «Miró»)", () => {

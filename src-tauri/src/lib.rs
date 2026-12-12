@@ -26,6 +26,7 @@ mod pool;
 #[cfg(test)]
 mod pool_real_test;
 mod presence;
+mod preview;
 mod proc;
 mod retro;
 mod review;
@@ -50,7 +51,8 @@ pub fn run() {
     shellenv::apply();
     let mut context = tauri::generate_context!();
     tray::mark_test_instance(&mut context);
-    tauri::Builder::default()
+    // La vista previa de lo que crea una tarea (pilas-vista://, preview.rs).
+    preview::register(tauri::Builder::default())
         // Primero: si ya hay una Pilas abierta, esta le pasa sus argumentos y termina (F1.11).
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == tray::QUIT_ARG) {
@@ -200,6 +202,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            preview::preview_open,
             pi::models_list,
             local::local_overview,
             local::local_models,

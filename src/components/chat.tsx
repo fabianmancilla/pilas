@@ -218,12 +218,15 @@ const ChatPart = memo(function ChatPart({
   onView,
   onOpenResults,
   onChoose,
+  onPreview,
   live,
   records,
 }: {
   part: Part;
   onView: (title: string, text: string) => void;
   onOpenResults?: () => void;
+  /** Abrir una página, imagen o documento que escribió la tarea en la vista previa. */
+  onPreview?: (path: string) => void;
   onChoose?: (label: string) => void;
   /** Subagentes en vivo y guardados: solo los usan las tarjetas de subagentes. */
   live: SubagentView[];
@@ -246,7 +249,7 @@ const ChatPart = memo(function ChatPart({
     case "steps":
       return <StepGroup steps={part.steps} onView={onView} />;
     case "edit":
-      return <EditCard item={part.item} fails={part.fails} onOpen={onOpenResults} />;
+      return <EditCard item={part.item} fails={part.fails} onOpen={onOpenResults} onPreview={onPreview} />;
     case "agents":
       return <AgentsPart tools={part.tools} live={live} records={records} onView={onView} />;
     case "notice":
@@ -261,9 +264,9 @@ const ChatPart = memo(function ChatPart({
  * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
  * la parte que creció (medido con bench/chat/largo.js).
  */
-type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; live: unknown; records: unknown };
+type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; onPreview?: unknown; live: unknown; records: unknown };
 function samePart(a: PartProps, b: PartProps): boolean {
-  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose) return false;
+  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose || a.onPreview !== b.onPreview) return false;
   const x = a.part;
   const y = b.part;
   if (x === y) return true;
@@ -322,6 +325,7 @@ export function ChatWindow({
   onOpenResults,
   onNeedVisible,
   onChoose,
+  onPreview,
   subagents = NO_AGENTS,
   records = NO_RECORDS,
   since = null,
@@ -334,6 +338,8 @@ export function ChatWindow({
   onOpenResults?: () => void;
   /** Elegir una opción de la última respuesta (bloque «opciones»): se manda como tu respuesta. */
   onChoose?: (label: string) => void;
+  /** Abrir en la vista previa algo que escribió la tarea (estable: useCallback). */
+  onPreview?: (path: string) => void;
   /** Si lo que te necesita (`[data-need]`) quedó fuera de la vista: para el aviso «↓ Te pide…». */
   onNeedVisible?: (visible: boolean) => void;
   /** Subagentes en vivo (pilas-bridge.ts) y los guardados en la conversación. */
@@ -454,7 +460,7 @@ export function ChatWindow({
         </time>
         <div className="tp-b">
           <ErrorBoundary name="mensaje">
-            <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} live={subagents} records={records} />
+            <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} live={subagents} records={records} />
           </ErrorBoundary>
         </div>
       </div>,

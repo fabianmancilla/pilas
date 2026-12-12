@@ -16,6 +16,8 @@ export type PanelState = {
   overlay: boolean;
   /** La sombra de fondo se va junto con un panel que se guarda (no de golpe). */
   scrimOut: boolean;
+  /** Ancho del panel de la orilla derecha cuando muestra la vista previa (px); `null` = el de siempre. */
+  nowW: number | null;
 };
 
 const KEY = "pilas-paneles";
@@ -30,7 +32,7 @@ function load(): Dock {
   }
 }
 
-let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false };
+let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PanelState>) {
   state = { ...state, ...patch };
@@ -76,6 +78,11 @@ export function setPanel(p: PanelId, open: boolean) {
 }
 
 export const togglePanel = (p: PanelId) => setPanel(p, !isPanelOpen(p));
+
+/** La vista previa ensancha la orilla derecha (docs/UX-VISTA-PREVIA.md); `null` la regresa. */
+export function setNowWidth(px: number | null) {
+  if (state.nowW !== px) set({ nowW: px });
+}
 
 /** Ventana angosta: elegir algo, un clic afuera o Esc recogen el panel que salió encima. */
 export function closeOverlay(): PanelId | null {
