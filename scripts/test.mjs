@@ -18,6 +18,7 @@ const JS = [
   "engine/scripts/skills-test.ts",
   "engine/scripts/images-test.ts",
   "engine/scripts/provider-key-test.ts",
+  "engine/scripts/provider-oauth-test.ts",
   "engine/scripts/subagent-prompt-test.ts",
   "engine/scripts/usage-concurrency-test.ts",
   "engine/scripts/process-tree-test.ts",
