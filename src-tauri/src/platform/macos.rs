@@ -138,6 +138,292 @@ fn file_paths(pb: &NSPasteboard) -> Vec<String> {
         .collect()
 }
 
+// ── Memoria de la GPU (memoria unificada) ──────────────────────────────────────────────────────────────
+
+/// Lo que en Windows sale de los contadores de la GPU (`gpumem.rs`), en Mac. Con memoria unificada no hay
+/// memoria «dedicada» ni «compartida»: la GPU usa la misma RAM que todo lo demás, hasta el tope que macOS
+/// le pone (`recommendedMaxWorkingSetSize` de Metal, el mismo que llama.cpp toma como total). Todo va en
+/// `dedicated_mb` y la parte «compartida» es 0.
+pub mod mem {
+    use std::ffi::c_int;
+    use std::sync::OnceLock;
+
+    use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+
+    use crate::gpumem::Gpu;
+
+    #[link(name = "Metal", kind = "framework")]
+    unsafe extern "C" {
+        /// Devuelve el dispositivo ya retenido (NS_RETURNS_RETAINED) o nil (sin GPU, p. ej. una VM).
+        fn MTLCreateSystemDefaultDevice() -> *mut AnyObject;
+    }
+
+    /// Lo que la GPU puede usar, en MB. Se lee una vez: si cambias `iogpu.wired_limit_mb`, reabre Pilas.
+    fn budget_mb() -> Option<u64> {
+        static BUDGET: OnceLock<Option<u64>> = OnceLock::new();
+        *BUDGET.get_or_init(|| metal_budget_mb().or_else(|| budget_from_sysctl(sysctl_u64("hw.memsize")?, sysctl_u64("iogpu.wired_limit_mb").unwrap_or(0))))
+    }
+
+    /// El tope que Metal recomienda para la GPU (en esta M4 Pro de 48 GB: 38 338 MB, el 78 %).
+    pub(super) fn metal_budget_mb() -> Option<u64> {
+        // SAFETY: función de Metal sin argumentos; lo que devuelve ya viene retenido y `Retained` lo suelta.
+        let device: Retained<AnyObject> = unsafe { Retained::from_raw(MTLCreateSystemDefaultDevice()) }?;
+        // SAFETY: `recommendedMaxWorkingSetSize` es una propiedad `uint64_t` de MTLDevice.
+        let bytes: u64 = unsafe { msg_send![&*device, recommendedMaxWorkingSetSize] };
+        (bytes > 0).then_some(bytes >> 20)
+    }
+
+    /// Si Metal no responde: el límite que puso el usuario (`sysctl iogpu.wired_limit_mb`, si es > 0) o la
+    /// regla que se observa en las Mac (Apple no la publica): 2/3 de la RAM hasta 32 GB y 3/4 arriba. Se
+    /// queda corta a propósito: en esta Mac de 48 GB da 36 864 MB y Metal dice 38 338 (−4 %).
+    pub(super) fn budget_from_sysctl(memsize: u64, wired_limit_mb: u64) -> Option<u64> {
+        let ram_mb = memsize >> 20;
+        if ram_mb == 0 {
+            return None;
+        }
+        if wired_limit_mb > 0 {
+            return Some(wired_limit_mb.min(ram_mb));
+        }
+        Some(if ram_mb > 32 * 1024 { ram_mb * 3 / 4 } else { ram_mb * 2 / 3 })
+    }
+
+    /// Un número de `sysctlbyname` (los hay de 4 y de 8 bytes).
+    pub(super) fn sysctl_u64(name: &str) -> Option<u64> {
+        let name = std::ffi::CString::new(name).ok()?;
+        let mut buf = [0u8; 8];
+        let mut len = buf.len();
+        // SAFETY: búfer de 8 bytes y su largo; sin valor nuevo.
+        let r = unsafe { libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+        match (r, len) {
+            (0, 8) => Some(u64::from_ne_bytes(buf)),
+            (0, 4) => Some(u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64),
+            _ => None,
+        }
+    }
+
+    pub fn main_gpu() -> Option<Gpu> {
+        budget_mb().map(|mb| Gpu { luid: "metal".into(), dedicated_mb: mb, shared_mb: 0 })
+    }
+
+    pub fn dedicated_total_mb() -> Option<u64> {
+        budget_mb()
+    }
+
+    /// Lo que usan en la GPU todos los programas: «In use system memory» del acelerador (`ioreg`, ~20 ms).
+    /// Cuenta también los pesos que llama.cpp mapea del archivo (`mmap`) una vez que la GPU los usa.
+    pub fn gpu_usage_mb(_gpu: &Gpu) -> Option<(u64, u64)> {
+        let out = std::process::Command::new("/usr/sbin/ioreg").args(["-r", "-c", "IOAccelerator", "-d", "1", "-w0"]).output().ok()?;
+        out.status.success().then_some(())?;
+        parse_in_use(&String::from_utf8_lossy(&out.stdout)).map(|b| (b >> 20, 0))
+    }
+
+    /// Suma los «In use system memory» de la salida de `ioreg` (uno por acelerador; sin la clave «(driver)»).
+    pub(super) fn parse_in_use(text: &str) -> Option<u64> {
+        const KEY: &str = "\"In use system memory\"=";
+        let mut found = None;
+        for (i, _) in text.match_indices(KEY) {
+            let digits: String = text[i + KEY.len()..].chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(n) = digits.parse::<u64>() {
+                found = Some(found.unwrap_or(0) + n);
+            }
+        }
+        found
+    }
+
+    /// Los procesos cuyo padre es `pid` (los modelos que lanzó el router).
+    pub fn children(pid: u32) -> Vec<u32> {
+        let mut cap = 256usize;
+        loop {
+            let mut buf = vec![0 as libc::pid_t; cap];
+            let bytes = (cap * std::mem::size_of::<libc::pid_t>()) as c_int;
+            // SAFETY: búfer de `cap` pid_t; el tamaño va en bytes. Lo que devuelve (cuántos o cuántos bytes,
+            // según la versión) no se usa: el búfer viene en ceros y ningún hijo tiene pid 0.
+            if unsafe { libc::proc_listchildpids(pid as libc::pid_t, buf.as_mut_ptr().cast(), bytes) } < 0 {
+                return vec![];
+            }
+            let got: Vec<u32> = buf.iter().take_while(|p| **p > 0).map(|p| *p as u32).collect();
+            if got.len() < cap || cap >= 1 << 16 {
+                return got;
+            }
+            cap *= 4;
+        }
+    }
+
+    /// Lo que usan esos procesos, en MB: su huella física (`phys_footprint`, la columna «Memoria» del Monitor
+    /// de Actividad; incluye lo que reservan en Metal, como la caché de contexto) más los archivos de modelo
+    /// (`.gguf`) que tienen mapeados. Esos no entran en la huella: con `mmap` (lo normal en llama.cpp) los
+    /// pesos son páginas del archivo, y una vez en la GPU tampoco cuentan como residentes del proceso.
+    pub fn usage_mb(pids: &[u32]) -> Option<(u64, u64)> {
+        if pids.is_empty() {
+            return Some((0, 0));
+        }
+        let mut total = 0u64;
+        let mut read = false;
+        for &pid in pids {
+            if let Some(bytes) = footprint(pid) {
+                total += bytes + mapped_models(pid);
+                read = true;
+            }
+        }
+        read.then_some((total >> 20, 0))
+    }
+
+    /// `ri_phys_footprint` de `proc_pid_rusage` (RUSAGE_INFO_V2); `None` si el proceso ya no existe.
+    pub(super) fn footprint(pid: u32) -> Option<u64> {
+        // SAFETY: estructura de enteros: en ceros es válida.
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: la firma de libc pide `*mut rusage_info_t`; se pasa la estructura del sabor pedido (V2).
+        let r = unsafe { libc::proc_pid_rusage(pid as c_int, libc::RUSAGE_INFO_V2, (&mut info as *mut libc::rusage_info_v2).cast()) };
+        (r == 0).then_some(info.ri_phys_footprint)
+    }
+
+    /// `struct proc_regioninfo` + `struct vnode_info_path` de <sys/proc_info.h> (libc no las trae). Del
+    /// `vnode_info_path` solo hace falta la ruta: 152 bytes de datos del archivo y luego la ruta.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct RegionWithPath {
+        head: [u32; 4],
+        offset: u64,
+        counts: [u32; 14],
+        address: u64,
+        size: u64,
+        vnode: [u8; 152],
+        path: [u8; 1024],
+    }
+    const _: () = assert!(std::mem::size_of::<RegionWithPath>() == 1272 && std::mem::offset_of!(RegionWithPath, address) == 80);
+    const PROC_PIDREGIONPATHINFO: c_int = 8;
+
+    /// Bytes de archivos de modelo (`.gguf`) que el proceso tiene mapeados, recorriendo sus regiones.
+    pub(super) fn mapped_models(pid: u32) -> u64 {
+        let size = std::mem::size_of::<RegionWithPath>() as c_int;
+        let (mut addr, mut total) = (0u64, 0u64);
+        for _ in 0..200_000 {
+            // SAFETY: estructura de enteros y bytes: en ceros es válida.
+            let mut r: RegionWithPath = unsafe { std::mem::zeroed() };
+            // SAFETY: la región que empieza en `addr` o después, en un búfer del tamaño exacto.
+            if unsafe { libc::proc_pidinfo(pid as c_int, PROC_PIDREGIONPATHINFO, addr, (&mut r as *mut RegionWithPath).cast(), size) } < size {
+                break;
+            }
+            let path = &r.path[..r.path.iter().position(|b| *b == 0).unwrap_or(r.path.len())];
+            if is_model_file(path) {
+                total += r.size;
+            }
+            let next = r.address.saturating_add(r.size);
+            if next <= addr {
+                break;
+            }
+            addr = next;
+        }
+        total
+    }
+
+    pub(super) fn is_model_file(path: &[u8]) -> bool {
+        path.len() > 5 && path[path.len() - 5..].eq_ignore_ascii_case(b".gguf")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn presupuesto_sin_metal() {
+            let gb = |n: u64| n << 30;
+            assert_eq!(budget_from_sysctl(gb(16), 0), Some(10922));
+            assert_eq!(budget_from_sysctl(gb(32), 0), Some(21845));
+            assert_eq!(budget_from_sysctl(gb(36), 0), Some(27648));
+            assert_eq!(budget_from_sysctl(gb(48), 0), Some(36864));
+            assert_eq!(budget_from_sysctl(gb(96), 0), Some(73728));
+            // El límite del usuario manda, pero no pasa de la RAM.
+            assert_eq!(budget_from_sysctl(gb(48), 40_000), Some(40_000));
+            assert_eq!(budget_from_sysctl(gb(48), 60_000), Some(49152));
+            assert_eq!(budget_from_sysctl(0, 0), None);
+        }
+
+        #[test]
+        fn memoria_en_uso_de_ioreg() {
+            let text = r#"+-o AGXAcceleratorG16X  <class AGXAcceleratorG16X>
+    {
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=3699064832,"In use system memory"=1054965760}
+    }"#;
+            assert_eq!(parse_in_use(text), Some(1054965760));
+            assert_eq!(parse_in_use(&format!("{text}\n{text}")), Some(2 * 1054965760));
+            assert_eq!(parse_in_use("\"In use system memory (driver)\"=5"), None);
+            assert_eq!(parse_in_use(""), None);
+        }
+
+        #[test]
+        fn archivos_de_modelo() {
+            assert!(is_model_file(b"/Users/x/modelos/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"));
+            assert!(is_model_file(b"/x/mmproj-F16.GGUF"));
+            assert!(!is_model_file(b"/usr/lib/libSystem.B.dylib"));
+            assert!(!is_model_file(b".gguf"));
+            assert!(!is_model_file(b""));
+        }
+
+        /// Lo que dan las funciones en esta Mac, contra `sysctl` y Metal, y la memoria de procesos reales.
+        #[test]
+        fn memoria_real_en_esta_mac() {
+            // Las VM de la CI no tienen GPU de verdad (Metal puede no responder).
+            if std::env::var_os("CI").is_some() {
+                eprintln!("memoria_real_en_esta_mac: omitida en la CI (sin GPU)");
+                return;
+            }
+            let ram_mb = sysctl_u64("hw.memsize").unwrap() >> 20;
+            let wired = sysctl_u64("iogpu.wired_limit_mb");
+            let metal = metal_budget_mb();
+            let regla = budget_from_sysctl(ram_mb << 20, wired.unwrap_or(0));
+            let gpu = main_gpu().expect("presupuesto de la GPU");
+            eprintln!("RAM {ram_mb} MB · iogpu.wired_limit_mb {wired:?} · Metal {metal:?} MB · regla {regla:?} MB · main_gpu {gpu:?} · dedicated_total_mb {:?}", dedicated_total_mb());
+            assert_eq!(Some(gpu.dedicated_mb), dedicated_total_mb());
+            assert!(gpu.dedicated_mb >= ram_mb / 2 && gpu.dedicated_mb <= ram_mb, "{gpu:?} con {ram_mb} MB de RAM");
+            let (en_uso, _) = gpu_usage_mb(&gpu).expect("ioreg");
+            eprintln!("en la GPU, todos los programas: {en_uso} MB");
+            assert!(en_uso <= ram_mb);
+
+            // Un proceso que reserva 256 MB y otro que casi no ocupa nada.
+            let me = std::process::id();
+            let mut grande = std::process::Command::new("/usr/bin/perl")
+                .args(["-e", "$| = 1; $x = 'a' x (256 * 1024 * 1024); print qq(listo\\n); sleep 30"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut chico = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(grande.stdout.take().unwrap()), &mut line).unwrap();
+            let hijos = children(me);
+            let (g, _) = usage_mb(&[grande.id()]).unwrap();
+            let (c, _) = usage_mb(&[chico.id()]).unwrap();
+            let (ambos, _) = usage_mb(&[grande.id(), chico.id()]).unwrap();
+            let _ = (grande.kill(), chico.kill(), grande.wait(), chico.wait());
+            eprintln!("perl con 256 MB: {g} MB · sleep: {c} MB · ambos: {ambos} MB · hijos de la prueba: {hijos:?}");
+            assert!(hijos.contains(&grande.id()) && hijos.contains(&chico.id()), "{hijos:?}");
+            assert!((256..1024).contains(&g), "perl: {g} MB");
+            assert!(c < 32, "sleep: {c} MB");
+            assert_eq!(ambos, g + c);
+            assert_eq!(usage_mb(&[]), Some((0, 0)));
+            assert_eq!(usage_mb(&[grande.id()]), None, "un proceso que ya no existe");
+
+            // Un archivo de modelo mapeado (como lo hace llama.cpp) cuenta entero.
+            let file = std::env::temp_dir().join(format!("pilas-mem-{me}.gguf"));
+            let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&file).unwrap();
+            f.set_len(64 << 20).unwrap();
+            let antes = mapped_models(me);
+            // SAFETY: mapeo de solo lectura de un archivo propio de 64 MB; se suelta abajo.
+            let p = unsafe { libc::mmap(std::ptr::null_mut(), 64 << 20, libc::PROT_READ, libc::MAP_PRIVATE, std::os::fd::AsRawFd::as_raw_fd(&f), 0) };
+            assert_ne!(p, libc::MAP_FAILED);
+            let durante = mapped_models(me);
+            // SAFETY: el mismo mapeo.
+            unsafe { libc::munmap(p, 64 << 20) };
+            let despues = mapped_models(me);
+            drop(f);
+            let _ = std::fs::remove_file(&file);
+            eprintln!("modelo mapeado: antes {antes} · durante {durante} · después {despues} bytes");
+            assert_eq!(durante - antes, 64 << 20);
+            assert_eq!(despues, antes);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use objc2::runtime::ProtocolObject;
