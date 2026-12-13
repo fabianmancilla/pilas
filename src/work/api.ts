@@ -3,6 +3,7 @@
  * Los estados y sus reglas viven en Rust (model.rs); la UI solo pide cambios y pinta el resultado.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { DesktopPermissions, PermKey } from "./desktop-perms";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
@@ -1054,6 +1055,10 @@ export const systemSettings = () => invoke<SystemSettings>("system_settings");
 /** Para qué sistema se compiló esta app (`src-tauri/src/platform/`). */
 export type PlatformInfo = { name: string; arch: string };
 export const platformInfo = () => invoke<PlatformInfo>("platform_info");
+/** Permisos de macOS del control del escritorio, leídos sin diálogos (en Windows: `applies: false`). */
+export const desktopPermissions = () => invoke<DesktopPermissions>("desktop_permissions");
+/** Abre el panel exacto de Ajustes del Sistema (solo macOS). */
+export const desktopOpenSettings = (which: PermKey) => invoke<void>("desktop_open_settings", { which });
 export const setAutostart = (enabled: boolean) => invoke<SystemSettings>("autostart_set", { enabled });
 export const setShortcut = (text: string) => invoke<SystemSettings>("shortcut_set", { text });
 

@@ -28,6 +28,7 @@ const JS = [
   "scripts/ui/conversacion-test.ts",
   "scripts/ui/primera-vez-test.ts",
   "scripts/ui/atajos-test.ts",
+  "scripts/ui/escritorio-mac-test.ts",
 ];
 
 const failed = [];
