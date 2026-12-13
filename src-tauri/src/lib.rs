@@ -341,6 +341,8 @@ pub fn run() {
             scheduler::routine_open_output,
             system::system_settings,
             platform::platform_info,
+            platform::desktop_permissions,
+            platform::desktop_open_settings,
             system::autostart_set,
             system::shortcut_set,
             roadmap::milestones_list,

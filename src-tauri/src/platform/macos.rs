@@ -159,6 +159,67 @@ fn file_paths(pb: &NSPasteboard) -> Vec<String> {
         .collect()
 }
 
+// ── Permisos del control del escritorio (cua-driver) ───────────────────────────────────────────────────
+//
+// macOS atribuye Accesibilidad y Grabación de pantalla al *proceso responsable*: la app al principio de la
+// cadena de lanzamiento. cua-driver corre como hijo de Pi, que es hijo de Pilas (desktop.ts: `mcp --direct`
+// embebido, sin `open` ni «disclaim»), así que hereda lo que tenga Pilas: la app Pilas si se abrió desde
+// Finder, o la terminal si se abrió con `npm run tauri dev`. Lo que lee Pilas aquí es lo mismo que ve el driver.
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    /// Sin opciones: solo responde, nunca muestra el diálogo (eso es `AXIsProcessTrustedWithOptions` con
+    /// `kAXTrustedCheckOptionPrompt`). HIServices/AXUIElement.h. Devuelve `Boolean` (unsigned char).
+    fn AXIsProcessTrusted() -> u8;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    /// «Returns whether the current process already has permission to capture the contents of the screen,
+    /// without prompting the user» (CGWindow.h). La que pide es `CGRequestScreenCaptureAccess`, que no se usa.
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
+/// `(accesibilidad, grabación de pantalla)` sin mostrar ningún diálogo. La grabación de pantalla se queda
+/// como estaba al abrir Pilas hasta que se reabre (macOS lo pide así: «Salir y volver a abrir»).
+pub fn desktop_grants() -> Option<(bool, bool)> {
+    // SAFETY: funciones de C sin argumentos, solo consultan TCC.
+    Some(unsafe { (AXIsProcessTrusted() != 0, CGPreflightScreenCaptureAccess()) })
+}
+
+/// A quién le da macOS los permisos: el nombre de la app responsable de Pilas («Pilas», «Terminal»,
+/// «iTerm»…). `responsibility_get_pid_responsible_for_pid` es privada (la usan las herramientas del
+/// sistema); se busca en tiempo de ejecución y, si no está, `None`.
+pub fn desktop_grantee() -> Option<String> {
+    type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+    // SAFETY: dlsym con un nombre fijo; si existe, la firma es pid_t → pid_t (libquarantine, usada así por
+    // los clientes de TCC). proc_pidpath escribe como mucho `buf.len()` bytes.
+    unsafe {
+        let sym = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if sym.is_null() {
+            return None;
+        }
+        let f: Responsible = std::mem::transmute::<*mut libc::c_void, Responsible>(sym);
+        let pid = f(libc::getpid());
+        if pid <= 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let n = libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32);
+        if n <= 0 {
+            return None;
+        }
+        buf.truncate(n as usize);
+        app_name_of(&String::from_utf8_lossy(&buf))
+    }
+}
+
+/// «/Applications/iTerm.app/Contents/MacOS/iTerm2» → «iTerm»; sin `.app`, el nombre del ejecutable.
+pub(crate) fn app_name_of(exe: &str) -> Option<String> {
+    let app = exe.split('/').find_map(|part| part.strip_suffix(".app")).filter(|s| !s.is_empty());
+    app.map(str::to_string).or_else(|| exe.rsplit('/').next().filter(|s| !s.is_empty()).map(str::to_string))
+}
+
 // ── Memoria de la GPU (memoria unificada) ──────────────────────────────────────────────────────────────
 
 /// Lo que en Windows sale de los contadores de la GPU (`gpumem.rs`), en Mac. Con memoria unificada no hay
@@ -450,6 +511,23 @@ mod tests {
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSString, NSURL};
+
+    /// A quién le da macOS los permisos, por la ruta del ejecutable responsable.
+    #[test]
+    fn nombre_de_la_app_que_recibe_los_permisos() {
+        assert_eq!(super::app_name_of("/Applications/iTerm.app/Contents/MacOS/iTerm2").as_deref(), Some("iTerm"));
+        assert_eq!(super::app_name_of("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal").as_deref(), Some("Terminal"));
+        assert_eq!(
+            super::app_name_of("/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper").as_deref(),
+            Some("Visual Studio Code")
+        );
+        assert_eq!(super::app_name_of("/Users/x/Dev/pilas/src-tauri/target/debug/pilas").as_deref(), Some("pilas"));
+        assert_eq!(super::app_name_of(""), None);
+        // Lo real en esta máquina: alguna app, sin diálogos.
+        if let Some(name) = super::desktop_grantee() {
+            assert!(!name.is_empty());
+        }
+    }
 
     /// Un portapapeles propio (no el general ni el de arrastre) con lo que pondría Finder: archivos y
     /// carpetas como URL `file://`, más una web que no cuenta.
