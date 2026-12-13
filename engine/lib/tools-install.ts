@@ -1,14 +1,15 @@
 /**
  * Herramientas externas fijadas que Pilas descarga y administra sola (sin instaladores del sistema).
- * Cada una: versión exacta + URL oficial + SHA-256. Se instalan en ~/.pilas/tools/<nombre>-<versión>/.
+ * Cada una: versión exacta + URL oficial + SHA-256. Se instalan en ~/.pilas/tools/<nombre>-<versión>/
+ * (o en `PILAS_HOME`/tools).
  * Cambiar de versión = editar esta tabla (y probar) — nunca "la última".
  */
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { pilasDir } from "./pilas-home.ts";
 import { Readable } from "node:stream";
 
 export type PinnedTool = {
@@ -31,7 +32,7 @@ export const CUA_DRIVER: PinnedTool = {
   exe: "cua-driver.exe",
 };
 
-export const toolsDir = () => join(homedir(), ".pilas", "tools");
+export const toolsDir = () => join(pilasDir(), "tools");
 export const installDir = (t: PinnedTool) => join(toolsDir(), `${t.name}-${t.version}`);
 export const exePath = (t: PinnedTool) => join(installDir(t), t.exe);
 export const isInstalled = (t: PinnedTool) => existsSync(exePath(t));

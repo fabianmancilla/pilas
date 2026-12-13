@@ -12,6 +12,7 @@ mod folders;
 mod gguf;
 mod gpumem;
 mod helpers;
+mod home;
 mod ids;
 mod inbox;
 mod knowledge;
@@ -50,6 +51,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `PILAS_HOME` (carpeta de estado aparte, home.rs): antes que todo, para que lo demás ya lo vea.
+    home::apply_env();
     // Antes de crear hilos: el entorno que heredan Pi y bash (rutas /tmp en Windows; en macOS, el PATH del
     // shell del usuario si se abrió desde Finder).
     platform::prepare_env();
