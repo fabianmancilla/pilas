@@ -804,6 +804,29 @@ export const providerForget = (provider: string) => invoke<void>("provider_forge
 /** Proveedores con llave de API guardada (solo nombres). */
 export const providersWithKey = () => invoke<string[]>("providers_with_key");
 
+/** Lo que muestra la fila mientras se inicia sesión (engine/helpers/provider-oauth.ts). */
+export type OAuthEvent =
+  | { event: "auth_url"; url: string }
+  | { event: "device_code"; userCode: string; url: string; expiresInSeconds?: number }
+  | { event: "manual"; placeholder?: string }
+  | { event: "progress"; message: string };
+/** «Iniciar sesión» con la cuenta del proveedor (OAuth de Pi). Termina cuando el proveedor responde o se cancela. */
+export function providerOAuth(provider: string, onEvent: (e: OAuthEvent) => void, opts: { method?: "device"; domain?: string } = {}) {
+  const channel = new Channel<OAuthEvent>();
+  channel.onmessage = onEvent;
+  return invoke<{ account: string | null; model: string; models: number; becameDefault: boolean }>("provider_oauth", {
+    provider,
+    method: opts.method ?? null,
+    domain: opts.domain ?? null,
+    onEvent: channel,
+  });
+}
+/** Pegar la dirección final cuando el navegador no regresó a Pilas. */
+export const providerOAuthAnswer = (provider: string, text: string) => invoke<void>("provider_oauth_answer", { provider, text });
+export const providerOAuthCancel = (provider: string) => invoke<void>("provider_oauth_cancel", { provider });
+/** Proveedores con sesión iniciada y con qué cuenta (cerrar sesión = providerForget). */
+export const providersSignedIn = () => invoke<{ provider: string; account: string | null }[]>("providers_signed_in");
+
 // ── Agentes (Equipo › Agentes; src-tauri/src/agents.rs) ──
 export type AgentCaps = "mirar" | "editar" | "todo";
 export type AgentDef = {

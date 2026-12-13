@@ -1,11 +1,12 @@
 //! Qué se paga por uso. Pilas solo muestra precios de lo que se cobra por uso (una API con llave);
-//! con un plan (z.ai Coding Plan, la suscripción de Claude Code, cualquier proveedor con OAuth) o un
+//! con un plan (z.ai Coding Plan, la suscripción de Claude Code, un proveedor con OAuth salvo OpenRouter) o un
 //! modelo local el «costo» que calcula Pi es teórico y no se muestra en ningún lado. Las métricas
 //! (tokens, tiempo, pasos) se muestran siempre.
 //!
 //! Decide, en este orden: `pilasBilling` de settings.json (`{"proveedor": "plan" | "uso"}`, para
 //! corregir a mano un caso que las reglas no adivinen), Claude Code y locales = no, credencial OAuth
-//! en auth.json = plan, proveedores de plan conocidos = plan; lo demás (llave de API) = por uso.
+//! en auth.json = plan (menos `OAUTH_PAYS`), proveedores de plan conocidos = plan; lo demás (llave de
+//! API) = por uso.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -13,8 +14,12 @@ use std::path::{Path, PathBuf};
 
 use crate::worker::{self, Worker, AGENT_PREFIX, CLAUDE_PREFIX};
 
-/// Proveedores de Pi que, con llave, son un plan y no pago por uso (`zai` = Z.AI Coding Plan).
-const PLAN_PROVIDERS: &[&str] = &["zai"];
+/// Proveedores de Pi que, con llave, son un plan y no pago por uso (`zai` = Z.AI Coding Plan;
+/// `zai-coding-cn` = el mismo plan en China, open.bigmodel.cn).
+const PLAN_PROVIDERS: &[&str] = &["zai", "zai-coding-cn"];
+/// Con OAuth pero por uso: el inicio de sesión de OpenRouter crea una llave de API normal (en Pi no es
+/// suscripción, `isSubscription` vacío), así que se sigue cobrando cada petición.
+const OAUTH_PAYS: &[&str] = &["openrouter"];
 /// Corrección a mano por proveedor en `~/.pilas/agent/settings.json`.
 pub const SETTING_KEY: &str = "pilasBilling";
 
@@ -54,7 +59,8 @@ impl Billing {
         if provider.is_empty() || provider == "claude-code" || crate::pi::is_local_model(&self.agent_dir, &format!("{provider}/x")) {
             return false;
         }
-        !(self.oauth.iter().any(|p| p == provider) || PLAN_PROVIDERS.contains(&provider))
+        let oauth_plan = self.oauth.iter().any(|p| p == provider) && !OAUTH_PAYS.contains(&provider);
+        !(oauth_plan || PLAN_PROVIDERS.contains(&provider))
     }
 
     /// ¿Lo que hizo una ejecución con este «quién lo hace» (`runs.model`) se cobra por uso? Vacío =
@@ -92,7 +98,7 @@ mod tests {
     fn planes_locales_y_por_uso() {
         let d = dir(
             r#"{"defaultProvider": "zai", "defaultModel": "glm-5.4", "pilasBilling": {"anthropic": "plan"}}"#,
-            r#"{"zai": {"type": "api_key"}, "openrouter": {"type": "api_key"}, "openai-codex": {"type": "oauth"}, "anthropic": {"type": "api_key"}}"#,
+            r#"{"zai": {"type": "api_key"}, "zai-coding-cn": {"type": "api_key"}, "openrouter": {"type": "oauth"}, "openai-codex": {"type": "oauth"}, "anthropic": {"type": "api_key"}}"#,
         );
         let b = Billing::load(&d);
         assert!(!b.model_pays("zai/glm-5-turbo"), "z.ai Coding Plan");
@@ -101,7 +107,8 @@ mod tests {
         assert!(!b.model_pays("lmstudio/qwen"));
         assert!(!b.model_pays("openai-codex/gpt-5"), "OAuth = suscripción");
         assert!(!b.model_pays("anthropic/claude"), "corregido a mano a plan");
-        assert!(b.model_pays("openrouter/x"), "llave de API = por uso");
+        assert!(!b.model_pays("zai-coding-cn/glm-5.4"), "z.ai Coding Plan de China");
+        assert!(b.model_pays("openrouter/x"), "OpenRouter con OAuth sigue siendo por uso");
         assert!(!b.model_pays("agente/ya-no-existe"), "agente sin archivo: el predeterminado");
         let _ = std::fs::remove_dir_all(&d);
     }
