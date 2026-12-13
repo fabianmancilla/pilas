@@ -1,0 +1,46 @@
+# Un solo desarrollo, dos apps: cada cambio se compila y se prueba en Windows y en macOS.
+# Corre exactamente lo que dice el README (`npm run setup`, `npm test`), para que las instrucciones sigan siendo ciertas.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: ${{ matrix.os == 'windows-latest' && 'Windows' || 'macOS' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: npm run setup
+        run: npm run setup
+
+      - name: Tipos (tsc)
+        run: npx tsc --noEmit
+
+      - name: npm test
+        run: npm test
