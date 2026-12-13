@@ -176,6 +176,12 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 open_by_user(tray.app_handle());
             }
         });
+    // macOS: ícono *template* (platform/macos.rs), que el sistema pinta según la barra clara u oscura.
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray.icon_templated(crate::platform::tray_template());
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = tray_icon().or_else(|| app.default_window_icon().cloned()) {
         tray = tray.icon(icon);
     }
@@ -197,7 +203,7 @@ fn tray_icon() -> Option<tauri::image::Image<'static>> {
     tauri::image::Image::from_app_icon_resource(size).ok()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn tray_icon() -> Option<tauri::image::Image<'static>> {
     None
 }
