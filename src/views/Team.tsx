@@ -26,6 +26,7 @@ import {
 } from "../work/api";
 import { navigate } from "../nav";
 import { reloadModels, useModels } from "../work/models";
+import { CLI_PROVIDERS } from "../work/workers";
 import { AgentsTab } from "./TeamAgents";
 import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -47,6 +48,11 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
     title: "Claude Code · tu suscripción",
     icon: "cloud",
     note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. No usa la memoria ni los skills de Pilas.",
+  },
+  "codex-cli": {
+    title: "Codex · tu cuenta de ChatGPT",
+    icon: "cloud",
+    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Codex con tus permisos de Pilas y, además, su sandbox: solo escribe dentro de la carpeta del proyecto y sin internet (en «auto» con internet); en «solo mirar» no escribe nada. No usa la memoria ni los skills de Pilas. Inicia sesión una vez con `codex login` en una terminal.",
   },
   lmstudio: { title: "LM Studio", icon: "chip", note: "Solo funcionan con LM Studio abierto." },
   ollama: { title: "Ollama", icon: "chip" },
@@ -165,7 +171,7 @@ function ModelsTab() {
     for (const m of c?.models ?? []) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
     // El del modelo predeterminado primero, luego Claude Code, los de la nube y al final los locales.
     const mine = c?.defaultModel?.split("/")[0];
-    const rank = (p: string) => (p === mine ? 0 : p === "claude-code" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
+    const rank = (p: string) => (p === mine ? 0 : p === "claude-code" || p === "codex-cli" ? 0.5 : PROVIDERS[p]?.icon === "chip" ? 2 : 1);
     return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
   }, [c]);
   // Los locales de Pilas van en su propio grupo («En este equipo»), entre la nube y LM Studio/Ollama.
@@ -337,7 +343,7 @@ function ModelsTab() {
   }
 
   // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.
-  const options = c.models.filter((m) => m.provider !== "claude-code" && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
+  const options = c.models.filter((m) => !CLI_PROVIDERS.includes(m.provider) && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
   const select = (value: string, onChange: (v: string) => void, id: string) => (
     <select className="well team-select" id={id} value={value} onChange={(e) => void onChange(e.target.value)}>
       {!options.some((m) => key(m) === value) && <option value={value}>{value || (options.length ? "Elige un modelo" : "Conecta un proveedor abajo")}</option>}
@@ -350,7 +356,7 @@ function ModelsTab() {
   );
 
   // Sin ningún proveedor de la nube conectado (primera vez), conectar va arriba.
-  const hasCloud = [...connected].some((p) => p !== "claude-code" && !isChip(p) && p !== "local");
+  const hasCloud = [...connected].some((p) => !CLI_PROVIDERS.includes(p) && !isChip(p) && p !== "local");
   const providersBlock = (
         <div className="team-group">
           <div className="team-ghead">

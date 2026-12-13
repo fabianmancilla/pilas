@@ -1038,6 +1038,78 @@ fn claude_code_hace_la_tarea() {
     });
 }
 
+/// Codex CLI como QUIEN HACE la tarea (docs/PLAN-MACOS.md C5 b): el valor `codex-cli/<modelo>` lanza
+/// engine/workers/codex-rpc.ts en vez de Pi. Con un Codex falso (fixtures/fake-codex.mjs): el turno
+/// termina en revisión, el parche entra al diario con el turno del archivo, la conversación se lee como
+/// una de Pi y seguir escribiéndole retoma el hilo (`codex exec resume`).
+/// `cargo test --lib -- --ignored codex_hace_la_tarea --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Codex falso"]
+fn codex_hace_la_tarea() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-cxw-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let file = repo.join("plan.md");
+        std::fs::write(&file, "- uno\n").unwrap();
+        let script: Script = Arc::new(|_: &Value| Reply::Text("no deberías verme".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let patch = format!("*** Begin Patch\n*** Update File: {}\n@@\n-- uno\n+- UNO\n*** End Patch", file.to_string_lossy());
+        let plan = json!([{"tool": "apply_patch", "patch": patch}, {"tool": "Bash", "command": "git status"}]);
+        let fake_codex = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-codex.mjs");
+        let args_log = tmp.0.join("codex-args.jsonl");
+        let (db, _events, pool) = test_pool_env(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CODEX_BIN", fake_codex.to_string_lossy().into_owned()),
+                ("FAKE_CODEX_PLAN", plan.to_string()),
+                ("FAKE_CODEX_ARGS_LOG", args_log.to_string_lossy().into_owned()),
+            ],
+        );
+        let task = db.task_create(&NewTask { title: "La hace Codex".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let new_run = NewRun { task_id: task.id, model: Some("codex-cli/predeterminado".into()), cwd, ..Default::default() };
+        let run = pool.start(new_run, "Cambia uno por UNO", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        assert_eq!(run.model.as_deref(), Some("codex-cli/predeterminado"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "- UNO\n");
+        assert!(run.summary.as_deref().unwrap_or("").starts_with("listo"), "{:?}", run.summary);
+        let rows: Vec<String> = {
+            let conn = db.conn_for_tests();
+            let mut st = conn.prepare("SELECT tool FROM changes WHERE run_id = ?1").unwrap();
+            st.query_map([&run.id], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows, vec!["codex".to_string()]);
+        // Por el pico de cualquier `file:`: en macOS la clave del motor es la ruta real (/private/var/…) y la
+        // de `path_key` la del temporal (/var/…); comparar una clave exacta falla también en la de Claude Code.
+        assert_eq!(pool.turn_peak_max("file:"), 1, "tomó el turno del archivo");
+        let view = crate::sessions::read_session(std::path::Path::new(run.session_file.as_deref().unwrap())).unwrap();
+        assert_eq!(view.model.as_deref(), Some("codex-cli/predeterminado"));
+        let roles: Vec<&str> = view.messages.iter().filter_map(|m| m["role"].as_str()).collect();
+        assert_eq!(roles.first(), Some(&"user"));
+        assert!(roles.contains(&"toolResult") && roles.last() == Some(&"assistant"), "{roles:?}");
+        let first: Vec<String> = serde_json::from_str(std::fs::read_to_string(&args_log).unwrap().lines().next().unwrap()).unwrap();
+        assert!(first.iter().any(|a| a == "sandbox_mode=\"workspace-write\"") && !first.iter().any(|a| a.contains("danger-full-access")), "{first:?}");
+        lap("Codex hizo la tarea: diario, turno del archivo y conversación con formato de Pi");
+        // Seguir la conversación con el proceso apagado: retoma el mismo hilo de Codex.
+        pool.retire_for_tests(&run.id);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        pool.prompt(&run.id, "Otra vez", PromptMode::Prompt).await.unwrap();
+        let _ = wait_run(&db, &run.id, "revisión 2", |r| matches!(r.state, RunState::Review | RunState::Failed) && std::fs::read_to_string(&args_log).map(|t| t.lines().count() >= 2).unwrap_or(false), 90).await;
+        let second: Vec<String> = serde_json::from_str(std::fs::read_to_string(&args_log).unwrap().lines().nth(1).unwrap()).unwrap();
+        assert_eq!(second.get(1).map(String::as_str), Some("resume"), "{second:?}");
+        lap("reanudada en otro proceso: `codex exec resume` con el mismo hilo");
+        pool.shutdown();
+    });
+}
+
 /// GET /health del servicio de embeddings (sin dependencias: HTTP a mano sobre TcpStream).
 fn embed_health(url: &str, token: &str) -> Option<Value> {
     use std::io::{Read, Write};
