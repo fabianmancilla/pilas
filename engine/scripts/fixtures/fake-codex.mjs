@@ -1,0 +1,148 @@
+// Codex CLI falso (`codex exec --json …` y `codex exec resume … <hilo> -`), para probar
+// engine/workers/codex-rpc.ts sin gastar: PILAS_CODEX_BIN apunta aquí. Imita lo que hace codex-cli 0.147
+// (probado a mano contra el real, ver engine/lib/codex-policy.ts):
+// - Lee el mensaje de stdin; anota sus argumentos en FAKE_CODEX_ARGS_LOG (un JSON por renglón).
+// - Corre los hooks de `-c hooks.<Evento>=[…]` como Codex: SessionStart al empezar; PreToolUse antes de
+//   cada herramienta (un «deny» hace que NO corra y que no salga ningún evento de ella, como el real);
+//   PostToolUse después de cada parche. Con FAKE_CODEX_NO_HOOKS=1, como si los hooks no se cargaran.
+// - Pasos de FAKE_CODEX_PLAN (JSON): {tool: "Bash", command} | {tool: "apply_patch", patch} |
+//   {tool: "sleep", ms} (lanza un hijo que duerme y anota su pid en FAKE_CODEX_PIDFILE).
+//   Con `sandbox_mode="read-only"` los parches se rechazan (sin evento, como el real).
+// - Contesta «listo: <mensaje>» y `turn.completed` con el uso ACUMULADO del hilo (+100 de entrada,
+//   40 de caché y 10 de salida por turno), como el real.
+// - FAKE_CODEX_FAIL=login: sin sesión (mensaje a stderr, código 1). FAKE_CODEX_FAIL=api: error de la API.
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_CODEX_ARGS_LOG) appendFileSync(process.env.FAKE_CODEX_ARGS_LOG, `${JSON.stringify(args)}\n`);
+const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+
+if (process.env.FAKE_CODEX_FAIL === "login") {
+  process.stderr.write("Error: Not logged in. Run `codex login` to sign in.\n");
+  process.exit(1);
+}
+
+const configs = [];
+for (let i = 0; i < args.length; i++) if (args[i] === "-c") configs.push(args[++i]);
+const conf = (key) => configs.find((c) => c.startsWith(`${key}=`))?.slice(key.length + 1);
+const sandbox = JSON.parse(conf("sandbox_mode") ?? '"read-only"');
+const hooks = {};
+for (const c of configs) {
+  const m = /^hooks\.(\w+)=/.exec(c);
+  if (!m) continue;
+  const matcher = /matcher="([^"]*)"/.exec(c)?.[1] ?? "*";
+  const commands = [...c.matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map((x) => JSON.parse(x[1]));
+  hooks[m[1]] = { matcher, commands };
+}
+const resume = args[1] === "resume";
+const thread = resume ? args[args.length - 2] : `fake-thread-${process.pid}-${Date.now()}`;
+const cwd = process.cwd();
+
+let prompt = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) prompt += chunk;
+
+function runHook(event, input) {
+  if (process.env.FAKE_CODEX_NO_HOOKS === "1") return {};
+  const h = hooks[event];
+  if (!h) return {};
+  const re = new RegExp(`^(${h.matcher === "*" ? ".*" : h.matcher})$`);
+  if (input.tool_name && !re.test(input.tool_name)) return {};
+  let decision = {};
+  for (const command of h.commands) {
+    // Como Codex: `$SHELL -lc` en Unix y `cmd /C` en Windows (Node con shell: true hace lo mismo).
+    const r = spawnSync(command, { shell: true, input: JSON.stringify({ session_id: thread, cwd, hook_event_name: event, ...input }), encoding: "utf8", env: process.env, windowsHide: true });
+    if (r.status === 2) decision = { deny: r.stderr };
+    try {
+      const o = JSON.parse(r.stdout || "{}").hookSpecificOutput;
+      if (o?.permissionDecision === "deny") decision = { deny: o.permissionDecisionReason ?? "" };
+    } catch {
+      /* sin JSON = sigue */
+    }
+  }
+  return decision;
+}
+
+out({ type: "thread.started", thread_id: thread });
+out({ type: "item.completed", item: { id: "item_0", type: "error", message: "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation." } });
+out({ type: "turn.started" });
+runHook("SessionStart", { source: resume ? "resume" : "startup" });
+
+if (process.env.FAKE_CODEX_FAIL === "api") {
+  const message = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'x' model is not supported when using Codex with a ChatGPT account." } });
+  out({ type: "error", message });
+  out({ type: "turn.failed", error: { message } });
+  process.exit(1);
+}
+
+let n = 1;
+const plan = JSON.parse(process.env.FAKE_CODEX_PLAN || "[]");
+for (const step of plan) {
+  const id = `item_${n++}`;
+  const toolName = step.tool === "apply_patch" ? "apply_patch" : "Bash";
+  const command = step.tool === "apply_patch" ? step.patch : step.tool === "sleep" ? `sleep ${Math.round(step.ms / 1000)}` : step.command;
+  const tool_use_id = `exec-${id}`;
+  const d = runHook("PreToolUse", { tool_name: toolName, tool_input: { command }, tool_use_id });
+  if (d.deny !== undefined) {
+    process.stderr.write(`ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: ${d.deny}\n`);
+    continue;
+  }
+  if (toolName === "apply_patch") {
+    if (sandbox === "read-only") {
+      process.stderr.write("ERROR codex_core::tools::router: error=patch rejected: writing is blocked by read-only sandbox\n");
+      continue;
+    }
+    const changes = applyPatch(step.patch);
+    out({ type: "item.completed", item: { id, type: "file_change", changes, status: "completed" } });
+    runHook("PostToolUse", { tool_name: "apply_patch", tool_input: { command }, tool_response: "ok", tool_use_id });
+    continue;
+  }
+  const shown = `/bin/zsh -lc '${command.replace(/'/g, "'\\''")}'`;
+  out({ type: "item.started", item: { id, type: "command_execution", command: shown, aggregated_output: "", exit_code: null, status: "in_progress" } });
+  if (step.tool === "sleep") {
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
+    if (process.env.FAKE_CODEX_PIDFILE) writeFileSync(process.env.FAKE_CODEX_PIDFILE, String(child.pid));
+    await new Promise((r) => setTimeout(r, step.ms));
+  }
+  out({ type: "item.completed", item: { id, type: "command_execution", command: shown, aggregated_output: `(simulado) ${command}\n`, exit_code: 0, status: "completed" } });
+}
+
+out({ type: "item.completed", item: { id: `item_${n++}`, type: "agent_message", text: `listo: ${prompt.replace(/^<pilas>[\s\S]*?<\/pilas>\s*/, "").trim()}` } });
+const usageFile = join(tmpdir(), `fake-codex-${thread}.json`);
+const before = existsSync(usageFile) ? JSON.parse(readFileSync(usageFile, "utf8")) : { input_tokens: 0, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0 };
+const usage = { input_tokens: before.input_tokens + 100, cached_input_tokens: before.cached_input_tokens + 40, cache_write_input_tokens: 0, output_tokens: before.output_tokens + 10 };
+writeFileSync(usageFile, JSON.stringify(usage));
+out({ type: "turn.completed", usage });
+
+/** Parche mínimo: Add File (renglones +) y Update File (cada «-x» seguido de «+y» reemplaza x por y). */
+function applyPatch(text) {
+  const changes = [];
+  let file;
+  let lines = [];
+  const flush = () => {
+    if (!file) return;
+    const abs = isAbsolute(file.path) ? file.path : resolve(cwd, file.path);
+    if (file.kind === "add") writeFileSync(abs, lines.filter((l) => l.startsWith("+")).map((l) => l.slice(1)).join("\n") + "\n");
+    else if (file.kind === "update") {
+      let body = readFileSync(abs, "utf8");
+      for (let i = 0; i < lines.length; i++) if (lines[i].startsWith("-") && lines[i + 1]?.startsWith("+")) body = body.replace(lines[i].slice(1), lines[i + 1].slice(1));
+      writeFileSync(abs, body);
+    }
+    changes.push({ path: abs, kind: file.kind });
+    file = undefined;
+    lines = [];
+  };
+  for (const l of text.split("\n")) {
+    const m = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(l);
+    if (m) {
+      flush();
+      file = { kind: m[1].toLowerCase(), path: m[2].trim() };
+    } else if (l.startsWith("*** End Patch")) flush();
+    else if (file) lines.push(l);
+  }
+  flush();
+  return changes;
+}
