@@ -21,6 +21,7 @@ const JS = [
   "engine/scripts/subagent-prompt-test.ts",
   "engine/scripts/usage-concurrency-test.ts",
   "engine/scripts/claude-worker-test.mjs",
+  "engine/scripts/codex-worker-test.mjs",
   "scripts/ui/conversacion-test.ts",
 ];
 

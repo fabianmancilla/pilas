@@ -1,0 +1,250 @@
+// Pruebas de engine/workers/codex-rpc.ts (Codex CLI como quien hace la tarea) sin gastar: un Codex falso
+// (fixtures/fake-codex.mjs) en una carpeta temporal, y el mapeo de permisos de engine/lib/codex-policy.ts.
+//   node engine/scripts/codex-worker-test.mjs
+// Cubre: traducción de eventos JSONL de Codex al RPC de Pi (mensajes, comandos, parches, uso acumulado
+// del hilo), permisos con la política de Pilas (lo riesgoso pregunta con 🔐; «Rechazar» lo niega y no
+// corre), el sandbox de cada modo (y que NINGUNO pida danger-full-access ni saltarse el sandbox),
+// vigilancia (sin hooks = se detiene), retomar el hilo con `exec resume`, detener (mata el árbol), y
+// errores: Codex no instalado, sin sesión, error de la API.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { ALL_MODES, FORBIDDEN, asPiCalls, codexError, parsePatch, permissionArgs, sandboxFor, usageDelta } from "../lib/codex-policy.ts";
+import { cliCommand } from "../lib/cli-proc.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const worker = join(here, "..", "workers", "codex-rpc.ts");
+const fake = join(here, "fixtures", "fake-codex.mjs");
+let fail = 0;
+const check = (name, ok, extra) => {
+  console.log(`${ok ? "ok  " : "FALLA"}  ${name}${ok || extra === undefined ? "" : `  → ${JSON.stringify(extra).slice(0, 500)}`}`);
+  if (!ok) fail++;
+};
+
+// ─────────── 1. Mapeo de permisos (sin procesos) ───────────
+
+const hooks = { start: "h start", gate: "h gate", post: "h post" };
+const expected = { mirar: ["read-only", false], estricto: ["workspace-write", false], seguro: ["workspace-write", false], auto: ["workspace-write", true] };
+for (const mode of [...ALL_MODES, "desconocido"]) {
+  const a = permissionArgs(mode, hooks);
+  const s = sandboxFor(mode);
+  const [sb, net] = expected[mode] ?? ["read-only", false];
+  check(`modo ${mode} → sandbox ${sb}, red ${net ? "sí" : "no"}, aprobación never`, s.sandbox === sb && s.network === net && a.includes(`sandbox_mode="${sb}"`) && a.includes('approval_policy="never"') && a.includes(`sandbox_workspace_write.network_access=${net}`), a);
+  check(`modo ${mode}: nada de danger-full-access ni saltarse el sandbox`, !a.some((x) => FORBIDDEN.some((f) => x.includes(f))), a);
+  check(`modo ${mode}: hooks de Pilas, sin config de usuario ni reglas`, ["--ignore-user-config", "--ignore-rules", "--dangerously-bypass-hook-trust"].every((f) => a.includes(f)) && a.some((x) => x.startsWith("hooks.PreToolUse=") && x.includes('matcher="*"') && x.includes('"h gate"')) && a.some((x) => x.startsWith("hooks.SessionStart=")), a);
+}
+check("Windows: el sandbox que preparaste va explícito", permissionArgs("seguro", hooks, { windowsSandbox: "elevated" }).includes('windows.sandbox="elevated"'));
+check("rutas de Windows en el hook: TOML válido (barras escapadas)", permissionArgs("seguro", { ...hooks, gate: '"C:\\Program Files\\nodejs\\node.exe" "C:\\x\\codex-hook.mjs" gate' }).some((x) => x.includes('command="\\"C:\\\\Program Files\\\\nodejs\\\\node.exe\\"')));
+
+const patch = "*** Begin Patch\n*** Add File: nuevo.txt\n+hola\n+mundo\n*** Update File: a.txt\n@@\n uno\n-dos\n+DOS\n*** Delete File: viejo.txt\n*** End Patch";
+const files = parsePatch(patch);
+check("parche: add / update / delete", files.length === 3 && files[0].kind === "add" && files[0].content === "hola\nmundo" && files[1].edits[0].oldText === "uno\ndos" && files[1].edits[0].newText === "uno\nDOS" && files[2].kind === "delete", files);
+const calls = asPiCalls("apply_patch", { command: patch }, "darwin");
+check("apply_patch → write + edit + edit (cada archivo pasa por la política)", calls.map((c) => c.name).join() === "write,edit,edit", calls);
+check("Bash → bash (Unix) y powershell (Windows)", asPiCalls("Bash", { command: "ls" }, "darwin")[0].name === "bash" && asPiCalls("Bash", { command: "ls" }, "win32")[0].name === "powershell");
+check("uso acumulado del hilo → la diferencia del turno", JSON.stringify(usageDelta({ input_tokens: 300, cached_input_tokens: 120, output_tokens: 30 }, { input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 })) === JSON.stringify({ input: 120, cacheRead: 80, cacheWrite: 0, output: 20 }));
+check("error de la API sin el JSON alrededor", codexError(JSON.stringify({ type: "error", error: { message: "modelo no soportado" } })) === "modelo no soportado");
+const shim = cliCommand("C:\\npm\\codex.cmd", ["exec"], "@openai/codex", "win32");
+check("un .cmd sin paquete de npm al lado va por cmd con comillas", shim.shell === true && shim.bin === '"C:\\npm\\codex.cmd"', shim);
+
+// ─────────── 2. El trabajador con un Codex falso ───────────
+
+const dir = mkdtempSync(join(tmpdir(), "pilas-cxw-"));
+const project = join(dir, "proyecto");
+const agent = join(dir, "agent");
+const sessions = join(dir, "sesiones");
+const argsLog = join(dir, "args.jsonl");
+mkdirSync(join(project, ".git"), { recursive: true });
+mkdirSync(agent, { recursive: true });
+writeFileSync(join(project, "a.txt"), "uno dos\n");
+
+function start(extraArgs, plan, answer, env = {}) {
+  const p = spawn(process.execPath, [worker, "--mode", "rpc", "--agent-dir", agent, "--session-dir", sessions, "--codex-model", "gpt-prueba", ...extraArgs], {
+    cwd: project,
+    env: { ...process.env, PILAS_CODEX_BIN: fake, FAKE_CODEX_PLAN: JSON.stringify(plan), FAKE_CODEX_ARGS_LOG: argsLog, PILAS_PERMISSIONS: "seguro", PILAS_TURNS: "", PILAS_CHANGES_DIR: "", ...env },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const events = [];
+  const waiters = new Map();
+  let seq = 0;
+  let settled;
+  p.stderr.on("data", (d) => process.env.VERBOSE && process.stderr.write(d));
+  createInterface({ input: p.stdout }).on("line", (line) => {
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (m.type === "response" && waiters.has(m.id)) {
+      waiters.get(m.id)(m);
+      waiters.delete(m.id);
+      return;
+    }
+    events.push(m);
+    if (m.type === "extension_ui_request" && ["select", "input", "confirm"].includes(m.method)) {
+      const a = answer(m);
+      if (a) p.stdin.write(`${JSON.stringify({ type: "extension_ui_response", id: m.id, ...a })}\n`);
+    }
+    if (m.type === "agent_settled") settled?.(m);
+  });
+  const req = (cmd) =>
+    new Promise((resolve, reject) => {
+      const id = `t${++seq}`;
+      waiters.set(id, resolve);
+      p.stdin.write(`${JSON.stringify({ ...cmd, id })}\n`);
+      setTimeout(() => reject(new Error(`sin respuesta a ${cmd.type}`)), 30_000);
+    });
+  const turn = async (message) => {
+    const done = new Promise((r) => (settled = r));
+    const resp = await req({ type: "prompt", message });
+    return { resp, end: await Promise.race([done, new Promise((r) => setTimeout(() => r({ timeout: true }), 60_000))]) };
+  };
+  const stop = () => new Promise((r) => (p.stdin.end(), p.on("exit", r), setTimeout(r, 5000)));
+  return { p, events, req, turn, stop };
+}
+const lastArgs = () => JSON.parse(readFileSync(argsLog, "utf8").trim().split("\n").pop());
+const errorOf = (w) => [...w.events].reverse().find((e) => e.type === "message_end" && e.message?.stopReason === "error")?.message?.errorMessage ?? "";
+
+try {
+  // 2a. Un turno: git status pasa, el parche dentro del proyecto pasa (modo seguro), borrar pregunta y lo
+  //     rechazamos (no corre ni aparece como hecho).
+  const plan = [
+    { tool: "Bash", command: "git status" },
+    { tool: "apply_patch", patch: `*** Begin Patch\n*** Update File: ${join(project, "a.txt")}\n@@\n-uno dos\n+uno DOS\n*** End Patch` },
+    { tool: "Bash", command: "rm -rf build" },
+    { tool: "apply_patch", patch: `*** Begin Patch\n*** Add File: ${join(project, "nuevo.txt")}\n+hola\n*** End Patch` },
+  ];
+  const asked = [];
+  const w = start(["--session-id", "r-prueba", "--name", "Mi tarea"], plan, (d) => (asked.push(d.title), { value: "Rechazar" }));
+  const st = await w.req({ type: "get_state" });
+  check("get_state: modelo codex-cli/gpt-prueba y archivo de sesión", st.success && st.data.model.provider === "codex-cli" && st.data.model.id === "gpt-prueba" && existsSync(st.data.sessionFile), st);
+  const { resp, end } = await w.turn("Arregla a.txt");
+  check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
+  const a1 = lastArgs();
+  check("lanzó `codex exec --json … -m gpt-prueba -` (mensaje por stdin)", a1[0] === "exec" && a1[1] !== "resume" && a1.includes("--json") && a1[a1.indexOf("-m") + 1] === "gpt-prueba" && a1[a1.length - 1] === "-", a1);
+  check("modo seguro → workspace-write sin red", a1.includes('sandbox_mode="workspace-write"') && a1.includes("sandbox_workspace_write.network_access=false"), a1);
+  const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
+  check("herramientas con nombres de Pi (bash, edit, bash negado, write)", JSON.stringify(starts) === JSON.stringify(["bash", "edit", "bash", "write"]), starts);
+  check("borrar preguntó con 🔐 una sola vez", asked.length === 1 && asked[0].startsWith("🔐 Codex quiere") && /borrar/.test(asked[0]), asked);
+  const denied = w.events.find((e) => e.type === "tool_execution_end" && e.toolName === "bash" && e.isError);
+  check("rechazado: error con el motivo y NO corrió", !!denied && /no autorizó/.test(denied.result.content[0].text) && !w.events.some((e) => e.type === "tool_execution_end" && /simulado\) rm -rf/.test(e.result?.content?.[0]?.text ?? "")), denied);
+  check("bash muestra el comando del modelo (sin `zsh -lc`)", w.events.find((e) => e.type === "tool_execution_start" && e.toolName === "bash")?.args?.command === "git status");
+  check("edit con args de Pi (path, edits) sacados del parche", w.events.find((e) => e.type === "tool_execution_start" && e.toolName === "edit")?.args?.edits?.[0]?.newText === "uno DOS");
+  check("el parche dentro del proyecto pasó sin preguntar", readFileSync(join(project, "a.txt"), "utf8") === "uno DOS\n" && readFileSync(join(project, "nuevo.txt"), "utf8") === "hola\n");
+  check("texto final (message_update)", w.events.some((e) => e.type === "message_update" && e.assistantMessageEvent.delta === "listo: Arregla a.txt"));
+  const last = await w.req({ type: "get_last_assistant_text" });
+  check("último texto del asistente", last.data.text === "listo: Arregla a.txt", last);
+  await w.turn("Otra cosa");
+  const a2 = lastArgs();
+  check("el segundo mensaje retoma el hilo: `codex exec resume … <hilo> -`", a2[0] === "exec" && a2[1] === "resume" && /^fake-thread-/.test(a2[a2.length - 2]), a2);
+  const stats = await w.req({ type: "get_session_stats" });
+  check("tokens: la diferencia de cada turno (2 × 60 de entrada, 2 × 40 de caché, 2 × 10 de salida)", stats.data.tokens.input === 120 && stats.data.tokens.cacheRead === 80 && stats.data.tokens.output === 20 && stats.data.cost === 0, stats.data);
+  await w.req({ type: "prompt", message: "/pilas-permissions mirar --sesion" });
+  await new Promise((r) => setTimeout(r, 300));
+  const widget = [...w.events].reverse().find((e) => e.method === "setWidget" && e.widgetKey === "pilas:permissions");
+  const snap = JSON.parse(widget.widgetLines[0]);
+  check("/pilas-permissions cambia el modo y dice qué limita Codex", snap.mode === "mirar" && /solo lectura/.test(snap.codex), snap);
+  await w.turn("Y ahora en mirar");
+  check("modo mirar → el siguiente proceso es read-only", lastArgs().includes('sandbox_mode="read-only"'), lastArgs());
+  const file = st.data.sessionFile;
+  await w.stop();
+
+  const entries = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  check("cabecera y nombre", entries[0].type === "session" && entries[0].id === "r-prueba" && entries.some((e) => e.type === "session_info" && e.name === "Mi tarea"));
+  const roles = entries.filter((e) => e.type === "message").map((e) => e.message.role);
+  check("mensajes user / assistant / toolResult", roles[0] === "user" && roles.includes("toolResult") && roles.includes("assistant"), roles);
+  const ids = new Set(entries.map((e) => e.id));
+  check("parentId siempre apunta a una entrada anterior", entries.slice(1).every((e) => e.parentId === null || ids.has(e.parentId)));
+  check("el hilo de Codex queda en la sesión", entries.some((e) => e.type === "custom" && e.customType === "pilas-codex" && /^fake-thread-/.test(e.data.threadId)));
+
+  // 2b. Reabrir la conversación: retoma el mismo hilo y el uso sigue sumando bien.
+  const w2 = start(["--session", file], [], () => ({ value: "Rechazar" }), { PILAS_PERMISSIONS: "seguro" });
+  await w2.turn("¿Sigues?");
+  const a3 = lastArgs();
+  check("al reabrir: `exec resume` con el hilo guardado", a3[1] === "resume" && a3[a3.length - 2] === a2[a2.length - 2], a3);
+  const s2 = await w2.req({ type: "get_session_stats" });
+  check("al reabrir suma bien (4 turnos × 60 de entrada)", s2.data.tokens.input === 240, s2.data.tokens);
+  await w2.stop();
+
+  // 2c. Retomar una conversación que hizo otro modelo: le llega la conversación hasta ahí.
+  const piFile = join(sessions, "de-pi.jsonl");
+  writeFileSync(
+    piFile,
+    [
+      { type: "session", version: 3, id: "r-pi", cwd: project },
+      { type: "message", id: "a1", parentId: null, message: { role: "user", content: [{ type: "text", text: "Hola GLM" }] } },
+      { type: "message", id: "a2", parentId: "a1", message: { role: "assistant", content: [{ type: "text", text: "Hola, soy GLM" }], provider: "zai", model: "glm-5.4" } },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n",
+  );
+  const w3 = start(["--session", piFile], [], () => ({ value: "Rechazar" }));
+  await w3.turn("¿Qué te dije?");
+  const t3 = await w3.req({ type: "get_last_assistant_text" });
+  check("retoma de otro modelo: le pasa la conversación", t3.data.text.startsWith("listo: Esta conversación la venía haciendo otro") && t3.data.text.includes("Hola GLM"), t3.data);
+  await w3.stop();
+
+  // 3. Errores: Codex no instalado, sin sesión, error de la API.
+  const w4 = start(["--session-id", "r-4"], [], () => ({ value: "Rechazar" }), { PILAS_CODEX_BIN: join(dir, "no-existe", "codex") });
+  const r4 = await w4.turn("hola");
+  check("sin Codex instalado: el turno termina con error claro", r4.end.type === "agent_settled" && /No pude lanzar Codex/.test(errorOf(w4)), { end: r4.end, err: errorOf(w4) });
+  await w4.stop();
+  const w5 = start(["--session-id", "r-5"], [], () => ({ value: "Rechazar" }), { FAKE_CODEX_FAIL: "login" });
+  const r5 = await w5.turn("hola");
+  check("sin sesión: dice que corras `codex login`", r5.end.type === "agent_settled" && /codex login/.test(errorOf(w5)) && /no tiene sesión/.test(errorOf(w5)), errorOf(w5));
+  await w5.stop();
+  const w6 = start(["--session-id", "r-6"], [], () => ({ value: "Rechazar" }), { FAKE_CODEX_FAIL: "api" });
+  await w6.turn("hola");
+  check("error de la API: el mensaje de Codex, sin JSON", errorOf(w6).startsWith("The 'x' model is not supported"), errorOf(w6));
+  await w6.stop();
+
+  // 4. Vigilancia: hooks que no se cargaron (o una herramienta que no pasó por el hook) → se detiene.
+  const w7 = start(["--session-id", "r-7"], [{ tool: "Bash", command: "git status" }], () => ({ value: "Rechazar" }), { FAKE_CODEX_NO_HOOKS: "1" });
+  const r7 = await w7.turn("sin hooks");
+  const warn7 = w7.events.find((e) => e.method === "notify" && /sin pasar por los permisos/.test(e.message));
+  check("sin hooks: aviso, turno con error y la herramienta no se muestra como hecha", !!warn7 && r7.end.type === "agent_settled" && /permisos de Pilas/.test(errorOf(w7)) && !w7.events.some((e) => e.type === "tool_execution_end" && !e.isError), { warn7, err: errorOf(w7) });
+  await w7.stop();
+
+  // 5. «Solo mirar»: el parche pregunta; aunque lo permitas, el sandbox read-only no escribe.
+  const w8 = start(["--session-id", "r-8"], [{ tool: "apply_patch", patch: `*** Begin Patch\n*** Add File: ${join(project, "mirar.txt")}\n+x\n*** End Patch` }], () => ({ value: "Permitir una vez" }), { PILAS_PERMISSIONS: "mirar" });
+  await w8.turn("escribe");
+  check("mirar: preguntó, y el sandbox read-only no dejó escribir", w8.events.some((e) => e.method === "select") && !existsSync(join(project, "mirar.txt")) && lastArgs().includes('sandbox_mode="read-only"'));
+  check("mirar: la conversación dice que Codex no aplicó el cambio", w8.events.some((e) => e.type === "tool_execution_end" && e.isError && /no aplicó/.test(e.result.content[0].text)));
+  await w8.stop();
+
+  // 6. Detener a media herramienta: se mata el árbol (Codex y el comando que lanzó).
+  const pidFile = join(dir, "hijo.pid");
+  const w9 = start(["--session-id", "r-9"], [{ tool: "sleep", ms: 30_000 }], () => ({ value: "Rechazar" }), { FAKE_CODEX_PIDFILE: pidFile });
+  const settled9 = new Promise((r) => {
+    const iv = setInterval(() => w9.events.some((e) => e.type === "agent_settled") && (clearInterval(iv), r(true)), 50);
+    setTimeout(() => (clearInterval(iv), r(false)), 20_000);
+  });
+  await w9.req({ type: "prompt", message: "duerme" });
+  for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+  const child = Number(existsSync(pidFile) ? readFileSync(pidFile, "utf8") : 0);
+  await w9.req({ type: "abort" });
+  const ok9 = await settled9;
+  const end9 = w9.events.find((e) => e.type === "agent_settled");
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      process.kill(child, 0);
+    } catch {
+      alive = false;
+    }
+  }
+  check("detener: turno abortado y el comando hijo de Codex murió", ok9 && end9?.aborted === true && child > 0 && !alive, { ok9, end9, child, alive });
+  await w9.stop();
+} catch (e) {
+  console.log("FALLA  excepción:", e?.stack ?? e);
+  fail++;
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log(fail ? `\n${fail} fallas` : "\ntodo OK");
+process.exit(fail ? 1 : 0);
