@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// Pruebas que no gastan tokens ni necesitan modelos, red o la GPU; las mismas en Windows, macOS y la CI.
+//   npm test               las de JS/TS y las de Rust
+//   npm test -- --sin-rust solo las de JS/TS
+// Las que usan Pi real o modelos siguen aparte (README: `cargo test --lib -- --ignored …`, memory-test, embed-test).
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
+const WIN = process.platform === "win32";
+
+/** Sin red ni modelo (memory-test y embed-test bajan el modelo de embeddings: fuera). */
+const JS = [
+  "engine/scripts/policy-test.ts",
+  "engine/scripts/guard-test.ts",
+  "engine/scripts/retro-test.ts",
+  "engine/scripts/skills-test.ts",
+  "engine/scripts/images-test.ts",
+  "engine/scripts/provider-key-test.ts",
+  "engine/scripts/subagent-prompt-test.ts",
+  "engine/scripts/usage-concurrency-test.ts",
+  "engine/scripts/claude-worker-test.mjs",
+  "scripts/ui/conversacion-test.ts",
+];
+
+const failed = [];
+for (const file of JS) {
+  const t = Date.now();
+  const r = spawnSync(process.execPath, [file], { cwd: ROOT, encoding: "utf8", windowsHide: true });
+  const ok = r.status === 0;
+  console.log(`${ok ? "✔" : "✘"} ${file}  (${((Date.now() - t) / 1000).toFixed(1)} s)`);
+  if (!ok) {
+    failed.push(file);
+    console.log(`${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-25).map((l) => `    ${l}`).join("\n"));
+  }
+}
+
+if (!process.argv.includes("--sin-rust")) {
+  console.log("\n▸ cargo test --lib (src-tauri)");
+  const r = spawnSync("cargo", ["test", "--lib"], { cwd: join(ROOT, "src-tauri"), stdio: "inherit", shell: WIN });
+  if (r.status !== 0) failed.push("cargo test --lib");
+}
+
+console.log(failed.length ? `\n✘ Fallaron: ${failed.join(", ")}` : "\n✔ Todas las pruebas pasaron.");
+process.exit(failed.length ? 1 : 0);
