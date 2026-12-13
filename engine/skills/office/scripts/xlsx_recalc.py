@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Recalculate a workbook's formulas with the installed Microsoft Excel and report formula errors.
 
-openpyxl never computes formulas. Excel (COM, hidden, macros off) opens the file,
+openpyxl never computes formulas. Excel (Windows: COM; Mac: Excel for Mac via AppleScript; macros off) opens the file,
 runs a full recalculation and saves it, so cached values become readable
 (`xlsx_read.py --data-only`). Then every formula cell is checked for Excel errors.
 
@@ -23,7 +23,7 @@ import json
 import sys
 from pathlib import Path
 
-from office_bridge import office_available, run_office
+from office_bridge import missing_reason, office_available, run_office
 
 EXCEL_ERRORS = ("#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!", "#SPILL!", "#CALC!", "#GETTING_DATA")
 
@@ -65,9 +65,9 @@ def main(argv=None) -> int:
     if not src.exists():
         print(json.dumps({"ok": False, "error": f"no such file: {src}"}), file=sys.stderr)
         return 1
-    if not office_available():
+    if not office_available("excel"):
         formulas, cached, errors = check(src)
-        print(json.dumps({"ok": True, "recalculated": False, "reason": "Microsoft Excel is not installed",
+        print(json.dumps({"ok": True, "recalculated": False, "reason": missing_reason("excel").replace("Microsoft Office", "Microsoft Excel"),
                           "formula_cells": formulas, "with_cached_values": cached, "errors": errors}, ensure_ascii=False))
         return 0
     res = run_office("recalc", src, args.out, timeout=args.timeout)
