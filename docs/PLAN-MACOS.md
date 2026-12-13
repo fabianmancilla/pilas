@@ -118,7 +118,7 @@ Lo que ya hay:
 | # | Qué | Hoy | En Mac |
 |---|---|---|---|
 | D1 | **Control del escritorio** (cua-driver) | `desktop.ts:33` se apaga si no es `win32`; el paquete es el zip de Windows (`tools-install.ts:28`) | tabla por plataforma con `darwin-arm64` 0.52.0 (existe); descomprimir con `tar`; macOS pide permisos de Accesibilidad y Grabación de pantalla, que el usuario concede en Ajustes del Sistema (lo guía C1), y esos permisos van atados a la firma de la app (ver E) |
-| D2 | **Office** (skill `office`) | `office.ps1` + COM: el Office instalado recalcula, llena índices y dibuja las páginas | sin COM. Opciones: crear y editar con Python (lo que no requiere Office) sin recalcular, y dibujar las páginas con LibreOffice headless si está instalado. El README lo pone en las fases 4–5 |
+| D2 | **Office** (skill `office`) | `office.ps1` + COM: el Office instalado recalcula, llena índices y dibuja las páginas | **Decidido (Fabian, 12 dic, decisión 5)**: crear y editar con Python igual que en Windows; lo que Python no puede lo hace **Microsoft Office para Mac por AppleScript** (`scripts/office_mac.py`). **Hecho en la rama `f4-office-mac`** (detalle, sandbox, qué mide `pptx_check` y la prueba manual en `docs/OFFICE.md` › macOS): `run.mjs` arma el Python en Mac (probado), el puente AppleScript está construido y probado con un osascript falso; la prueba con Office real la hace Fabian (Excel en su Mac; Word y PowerPoint, en una Mac que los tenga) |
 | D3 | **Pruebas de UI** (`scripts/ui/`) | CDP en el puerto 9223 de WebView2, `bandeja.ps1` | WKWebView no expone CDP: **las pruebas de UI por CDP solo corren en Windows**. En Mac, la verificación visual es manual o con otra herramienta. Hay que tenerlo en cuenta al repartir el trabajo entre máquinas |
 | D4 | `login.cmd` | Windows | lo reemplaza C2; mientras tanto, un `login.sh` equivalente |
 | D5 | Shell del agente | Git Bash + PowerShell; `shellenv.rs` arregla MSYS | zsh/bash nativos; `policy.ts` ya entiende bash. Nada que hacer salvo probar «solo mirar» con zsh |
@@ -207,3 +207,8 @@ src-tauri/tauri.windows.conf.json · tauri.macos.conf.json   configuración prop
    Los dos en F2; en (b), el mapeo de permisos al sandbox de Codex es la parte delicada.
 3. **Orden**: F1 → **F2 (onboarding y proveedores)** → F3 (locales en Mac).
 4. **Escritorio y Office en Mac (F4)**: esperan hasta terminar F1–F3.
+5. **Office en Mac (D2, 12 dic)**: crear y editar con Python como en Windows; lo que Python no puede
+   (recalcular fórmulas, llenar campos e índice de Word, medir el diseño real de las diapositivas en
+   `pptx_check`, exportar PDF, dibujar páginas a PNG, convertir `.ppt/.xls/.doc`) lo hace **el Microsoft
+   Office para Mac instalado, por AppleScript** (osascript). Fabian acepta que es más frágil que COM y que
+   cada usuario dará el permiso de Automatización (y el acceso a los datos de Office) la primera vez.
