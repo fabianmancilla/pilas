@@ -1,7 +1,12 @@
 // Prueba de la política de permisos: node engine/scripts/policy-test.ts
+import { join } from "node:path";
 import { builtinScript, classify, commandKey, discardTargets, readOnlyCommand, scriptPaths, type Mode } from "../lib/policy.ts";
 
-const P = "C:\\Users\\fabia\\dev\\pilas";
+// Rutas como las de cada sistema: los casos de «fuera del proyecto» dependen de qué es una ruta absoluta.
+const WIN = process.platform === "win32";
+const P = WIN ? "C:\\Users\\fabia\\dev\\pilas" : "/Users/fabia/dev/pilas";
+const FUERA = WIN ? "C:\\Users\\fabia\\Documents\\x.txt" : "/Users/fabia/Documents/x.txt";
+const [OTRO, OTRO_KEY] = WIN ? ["C:/otro", "C:\\otro"] : ["/otro", "/otro"];
 type Case = [Mode, string, Record<string, unknown>, string | null];
 const cases: Case[] = [
   ["seguro", "read", { path: "C:/Windows/x" }, null],
@@ -32,9 +37,9 @@ const cases: Case[] = [
   ["seguro", "bash", { command: "format D: /q" }, "shell:sistema"],
   ["seguro", "powershell", { command: "Format-Volume -DriveLetter D" }, "shell:sistema"],
   ["seguro", "write", { path: "src/a.ts" }, null],
-  ["seguro", "write", { path: "C:\\Users\\fabia\\Documents\\x.txt" }, `fuera:${P}`],
-  ["seguro", "edit", { path: ".git/config" }, `archivo:${P}\\.git\\config`],
-  ["seguro", "write", { path: ".env" }, `archivo:${P}\\.env`],
+  ["seguro", "write", { path: FUERA }, `fuera:${P}`],
+  ["seguro", "edit", { path: ".git/config" }, `archivo:${join(P, ".git", "config")}`],
+  ["seguro", "write", { path: ".env" }, `archivo:${join(P, ".env")}`],
   ["seguro", "mcp__cua__click", { x: 1, y: 2 }, "mcp:cua"],
   ["seguro", "mcp__escritorio__click", { pid: 1, x: 1, y: 2 }, "mcp:escritorio"],
   ["seguro", "mcp__escritorio__type_text", { pid: 1, text: "hola" }, "mcp:escritorio"],
@@ -44,8 +49,8 @@ const cases: Case[] = [
   ["seguro", "mcp__escritorio__zoom", {}, null],
   ["estricto", "mcp__escritorio__list_windows", {}, "mcp:escritorio"],
   ["seguro", "claude_code", { task: "x", mode: "edit" }, null],
-  ["seguro", "claude_code", { task: "x", cwd: "C:/otro", mode: "edit" }, "claude:fuera:C:\\otro"],
-  ["seguro", "claude_code", { task: "x", cwd: "C:/otro", mode: "plan" }, null],
+  ["seguro", "claude_code", { task: "x", cwd: OTRO, mode: "edit" }, `claude:fuera:${OTRO_KEY}`],
+  ["seguro", "claude_code", { task: "x", cwd: OTRO, mode: "plan" }, null],
   ["seguro", "skill_manage", { action: "create", name: "x", description: "d", body: "b" }, null],
   ["seguro", "skill_manage", { action: "patch", name: "x", old: "a", new: "b" }, null],
   ["seguro", "skill_manage", { action: "write_file", name: "x", path: "references/a.md", content: "c" }, null],
@@ -69,7 +74,7 @@ const cases: Case[] = [
   ["estricto", "plan_propose", { summary: "x", tasks: [{ title: "y" }] }, null],
   ["mirar", "write", { path: "notas.md" }, "escritura:proyecto"],
   ["mirar", "edit", { path: "src/a.ts" }, "escritura:proyecto"],
-  ["mirar", "write", { path: "C:\\Users\\fabia\\Documents\\x.txt" }, `fuera:${P}`],
+  ["mirar", "write", { path: FUERA }, `fuera:${P}`],
   ["mirar", "bash", { command: "ls -la && git status && git log --oneline -5" }, null],
   ["mirar", "bash", { command: "npm outdated && npm audit --json" }, null],
   ["mirar", "bash", { command: "npm audit fix" }, "comando:npm audit"],

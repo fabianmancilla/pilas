@@ -514,14 +514,21 @@ mod tests {
         Tmp(d)
     }
     /// Fecha de modificación de un archivo o una carpeta (en Windows, abrir una carpeta pide
-    /// FILE_FLAG_BACKUP_SEMANTICS).
+    /// FILE_FLAG_BACKUP_SEMANTICS; en macOS una carpeta no se abre para escribir, pero el dueño puede
+    /// cambiarle la fecha abierta solo para leer).
     fn touch(p: &Path, t: SystemTime) {
         let mut o = std::fs::OpenOptions::new();
-        o.write(true);
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
+            o.write(true);
             o.custom_flags(0x0200_0000);
+        }
+        #[cfg(not(windows))]
+        if p.is_dir() {
+            o.read(true);
+        } else {
+            o.write(true);
         }
         o.open(p).unwrap().set_modified(t).unwrap();
     }
