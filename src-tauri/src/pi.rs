@@ -201,6 +201,7 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     let list: Vec<String> = models.into_iter().map(|m| m.trim().to_string()).filter(|m| m.contains('/') && seen.insert(m.clone())).collect();
     // Los de Claude Code no son de Pi: van aparte (Pi avisaría «No models match» en cada arranque).
     let (claude, list): (Vec<String>, Vec<String>) = list.into_iter().partition(|m| m.starts_with(crate::worker::CLAUDE_PREFIX));
+    let (codex, list): (Vec<String>, Vec<String>) = list.into_iter().partition(|m| m.starts_with(crate::worker::CODEX_PREFIX));
     if list.is_empty() {
         return Err("deja al menos un modelo a la vista".into());
     }
@@ -211,6 +212,9 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     // Sin el CLI de Claude Code la vista no los trae: no se borra lo que el usuario había elegido.
     if !claude.is_empty() || claude_bin().is_some() {
         obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
+    }
+    if !codex.is_empty() || crate::codex::codex_bin().is_some() {
+        obj.insert(CODEX_VISIBLE_KEY.into(), Value::Array(codex.into_iter().map(Value::String).collect()));
     }
     obj.insert("enabledModels".into(), Value::Array(list.into_iter().map(Value::String).collect()));
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
@@ -562,6 +566,17 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
             models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true });
         }
     }
+    // Codex CLI (si está instalado): igual que Claude Code, con los modelos de su catálogo (codex.rs).
+    if crate::codex::codex_bin().is_some() {
+        let visible = list(CODEX_VISIBLE_KEY);
+        for (id, context) in crate::codex::models() {
+            let key = format!("{}{id}", crate::worker::CODEX_PREFIX);
+            if !enabled_patterns.is_empty() && visible.as_ref().is_none_or(|v| v.contains(&key)) {
+                enabled_patterns.push(key);
+            }
+            models.push(ModelInfo { provider: "codex-cli".into(), id, context, reasoning: true, images: true });
+        }
+    }
     let billing = crate::billing::Billing::load(&agent);
     let mut pay_per_use: Vec<String> = models.iter().map(|m| m.provider.clone()).filter(|p| billing.provider_pays(p)).collect();
     pay_per_use.sort();
@@ -571,6 +586,8 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
 
 /// Modelos de Claude Code a la vista (en settings.json de Pilas; Pi no lo lee).
 const CLAUDE_VISIBLE_KEY: &str = "pilasClaudeModels";
+/// Lo mismo para Codex CLI.
+const CODEX_VISIBLE_KEY: &str = "pilasCodexModels";
 
 /// El CLI de Claude Code: `PILAS_CLAUDE_BIN` (pruebas) o `claude` en el PATH o en `~/.local/bin`.
 pub(crate) fn claude_bin() -> Option<PathBuf> {

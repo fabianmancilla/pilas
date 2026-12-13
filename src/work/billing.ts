@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import type { AgentItem, ModelCatalog } from "./api";
 import { useModels } from "./models";
-import { AGENT_PREFIX, CLAUDE_PREFIX, useAgentList } from "./workers";
+import { AGENT_PREFIX, isCliWorker, useAgentList } from "./workers";
 
 export type Prices = {
   /** ¿Hay algún proveedor por uso con credenciales? Sin ninguno, no hay precios en ningún lado. */
@@ -21,10 +21,10 @@ export function pricesOf(catalog: ModelCatalog | null, agents: AgentItem[] | nul
   const provider = (m: string | null | undefined) => (m && m.includes("/") ? m.split("/")[0] : "");
   const real = (m: string | null | undefined): string | null => {
     if (!m) return catalog?.defaultModel ?? null;
-    if (m.startsWith(CLAUDE_PREFIX)) return null;
+    if (isCliWorker(m)) return null;
     if (m.startsWith(AGENT_PREFIX)) {
       const own = agents?.find((a) => a.name === m.slice(AGENT_PREFIX.length))?.model;
-      return own && !own.startsWith(AGENT_PREFIX) && !own.startsWith(CLAUDE_PREFIX) ? own : (catalog?.defaultModel ?? null);
+      return own && !own.startsWith(AGENT_PREFIX) && !isCliWorker(own) ? own : (catalog?.defaultModel ?? null);
     }
     return m;
   };

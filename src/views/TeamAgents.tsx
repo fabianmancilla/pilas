@@ -32,7 +32,7 @@ import {
 } from "../work/api";
 import { useModels } from "../work/models";
 import { useWork } from "../work/store";
-import { agentsNeedRestart, reloadAgents, useAgentList } from "../work/workers";
+import { agentsNeedRestart, CLI_PROVIDERS, reloadAgents, useAgentList } from "../work/workers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
 
 const CAPS: Record<AgentCaps, [string, string]> = {
@@ -483,7 +483,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
   const c = useModels();
   const projects = useWork((s) => s.projects);
   // Un agente corre en Pi (pi-subagents): Claude Code no puede ser su modelo.
-  const models = c ? filterModels(c.models, c.enabledPatterns).filter((m) => m.provider !== "claude-code").map((m) => `${m.provider}/${m.id}`) : [];
+  const models = c ? filterModels(c.models, c.enabledPatterns).filter((m) => !CLI_PROVIDERS.includes(m.provider)).map((m) => `${m.provider}/${m.id}`) : [];
   if (def.model && !models.includes(def.model)) models.unshift(def.model);
   const tools = def.tools.length ? def.tools : CAP_TOOLS[def.caps];
   const append = def.promptMode === "append";
@@ -604,7 +604,7 @@ function Probe({
 }) {
   const c = useModels();
   const projects = useWork((s) => s.projects);
-  const visible = c ? filterModels(c.models, c.enabledPatterns).filter((m) => m.provider !== "claude-code").map((m) => `${m.provider}/${m.id}`) : [];
+  const visible = c ? filterModels(c.models, c.enabledPatterns).filter((m) => !CLI_PROVIDERS.includes(m.provider)).map((m) => `${m.provider}/${m.id}`) : [];
   const own = def.model ?? c?.defaultModel ?? "";
   const [picked, setPicked] = useState<string[]>(() => (own ? [own] : []));
   // El catálogo llega después: el suyo queda elegido de entrada.

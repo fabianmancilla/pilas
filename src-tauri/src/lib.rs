@@ -1,6 +1,7 @@
 mod admission;
 mod agents;
 mod billing;
+mod codex;
 mod worker;
 mod broker;
 mod changes;
@@ -237,6 +238,7 @@ pub fn run() {
             work::task_delete,
             pi_update::pi_status,
             pi::models_set_enabled,
+            codex::codex_status,
             pi::provider_key,
             pi::provider_forget,
             pi::providers_with_key,

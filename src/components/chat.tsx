@@ -146,7 +146,7 @@ export function PermissionsControl({
         className="perm-mode"
         value={mode}
         disabled={disabled}
-        title={`Permisos · ${PERM_HELP[mode]}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
+        title={`Permisos · ${PERM_HELP[mode]}${perm?.codex ? `\n${perm.codex}` : ""}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
         onChange={(e) => onChange(e.target.value as PermMode)}
       >
         <option value="seguro">🔐 seguro</option>
@@ -154,6 +154,11 @@ export function PermissionsControl({
         <option value="auto">⚠ auto</option>
         <option value="mirar">👁 solo mirar</option>
       </select>
+      {perm?.codex && (
+        <span className="local-badge" title={perm.codex}>
+          sandbox de Codex
+        </span>
+      )}
       {perm?.local.model && (
         <span className="local-badge" title="Modelo local en uso. Pilas permite uno a la vez para no saturar la memoria.">
           🖥 {perm.local.model.split("/").slice(1).join("/")}
