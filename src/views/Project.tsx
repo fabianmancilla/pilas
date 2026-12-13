@@ -5,6 +5,7 @@
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
 import { rovingKeys, tabStop } from "../ui";
+import { combo } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
@@ -210,7 +211,7 @@ function QuickAdd({ projectId }: { projectId: string }) {
     </button>
   );
   const saveBtn = (
-    <button key="save" className={general ? "" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente"}>
+    <button key="save" className={general ? "" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={combo(general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente")}>
       Al backlog
     </button>
   );
@@ -220,11 +221,11 @@ function QuickAdd({ projectId }: { projectId: string }) {
         ref={box}
         rows={1}
         className="quick-add"
-        placeholder={
+        placeholder={combo(
           general
             ? "¿Qué hacemos?   Enter: empieza ya · Ctrl+Enter: al backlog · Shift+Enter: otra línea"
-            : "+ Nueva tarea…   Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya"
-        }
+            : "+ Nueva tarea…   Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya",
+        )}
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
@@ -314,7 +315,7 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
       <button
         className="danger"
         disabled={busy || movable.length === 0}
-        title={movable.length < n ? `${n - movable.length} trabajando: se quedan` : "Con sus intentos y conversaciones; se puede deshacer unos segundos (Ctrl+Z)"}
+        title={movable.length < n ? `${n - movable.length} trabajando: se quedan` : combo("Con sus intentos y conversaciones; se puede deshacer unos segundos (Ctrl+Z)")}
         onClick={() => {
           setBusy(true);
           void deleteTasksNoted(movable).finally(() => {
@@ -381,7 +382,7 @@ function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done:
         if (!items.length && (status === "doing" || status === "review")) return null;
         return (
           <Section key={status} title={label} count={items.length}>
-            {items.length === 0 && <p className="empty-note">{status === "next" ? "Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente." : "Sin tareas."}</p>}
+            {items.length === 0 && <p className="empty-note">{status === "next" ? combo("Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente.") : "Sin tareas."}</p>}
             {items.map((t) => (
               <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
             ))}

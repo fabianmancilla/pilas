@@ -4,6 +4,8 @@
  * el `title` de siempre: al pasar encima se guarda aparte y al salir se devuelve (React sigue siendo el
  * dueño del atributo). Lo que ya se lee completo (una fila con su nombre entero) no muestra ayuda.
  */
+import { kbd as keyLabel } from "./keys";
+
 const DELAY = 450;
 
 export function installTooltips(): () => void {
@@ -50,7 +52,7 @@ export function installTooltips(): () => void {
     const kbd = (el as HTMLElement).dataset?.kbd;
     if (kbd) {
       const k = document.createElement("kbd");
-      k.textContent = kbd;
+      k.textContent = keyLabel(kbd);
       tip.appendChild(k);
     }
     const side = el.matches(".edge-handle.r") ? "left" : el.closest(".nav-panel") || el.matches(".edge-handle.l") ? "right" : "top";

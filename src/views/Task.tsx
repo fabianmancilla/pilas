@@ -43,6 +43,7 @@ import { usePrices } from "../work/billing";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
+import { combo } from "../ui/keys";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
@@ -749,7 +750,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
         </div>
         {showNotes && (
           <div className="notes">
-            <EditableText multiline value={task.notes} placeholder="Notas, enlaces, contexto (Ctrl+Enter guarda)…" onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
+            <EditableText multiline value={task.notes} placeholder={combo("Notas, enlaces, contexto (Ctrl+Enter guarda)…")} onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
           </div>
         )}
         <RoutineRunBanner task={task} run={shown ?? null} />

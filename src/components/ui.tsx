@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
 import { notify } from "../ui";
+import { modKey } from "../ui/keys";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
 
@@ -112,7 +113,7 @@ export function EditableText({
       if (e.key === "Escape") {
         setText(value);
         setEditing(false);
-      } else if (e.key === "Enter" && (!multiline || e.ctrlKey)) {
+      } else if (e.key === "Enter" && (!multiline || modKey(e))) {
         e.preventDefault();
         commit();
       }

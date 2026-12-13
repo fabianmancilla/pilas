@@ -12,6 +12,7 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
+import { kbd } from "../ui/keys";
 
 type Live = { working: boolean; attention: number };
 
@@ -218,7 +219,7 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
         <button type="button" className="newtask" title="Nueva tarea" data-kbd="Ctrl K" onClick={onNewTask}>
           <Icon name="plus" />
           <span>Nueva tarea</span>
-          <kbd>Ctrl K</kbd>
+          <kbd>{kbd("Ctrl K")}</kbd>
         </button>
       </div>
 
