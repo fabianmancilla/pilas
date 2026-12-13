@@ -468,3 +468,16 @@
   color: var(--err);
   font-weight: 600;
 }
+.prov-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.prov-wait {
+  font-size: 13px;
+  color: var(--text-2);
+}
+/* z.ai: región del Coding Plan, arriba de la llave. */
+.prov-region {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
