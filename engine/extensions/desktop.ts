@@ -104,11 +104,16 @@ export default function (pi: ExtensionAPI) {
     ui = ctx.ui as UI;
   });
 
-  // macOS: sin permisos, que el modelo sepa a dónde mandar al usuario en vez de reintentar.
+  // macOS: sin permisos, que el modelo sepa a dónde mandar al usuario en vez de reintentar (y el usuario lo vea).
   if (process.platform === "darwin") {
+    let warned = false;
     pi.on("tool_result", async (event: any) => {
       if (!String(event?.toolName ?? "").startsWith(`mcp__${SERVER}__`)) return;
       if (!missingPermission(event.content, event.structuredContent)) return;
+      if (!warned) {
+        warned = true;
+        ui?.notify("Escritorio: a macOS le falta un permiso. Dalo en Ajustes › Control del escritorio.", "warning");
+      }
       return { content: [...(event.content ?? []), { type: "text", text: SETTINGS_HINT }], structuredContent: event.structuredContent };
     });
   }
