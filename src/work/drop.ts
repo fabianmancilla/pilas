@@ -4,6 +4,9 @@
  * (folders.rs) contesta con las rutas en el evento `folderDropped`. Lo toma quien esté esperando una
  * carpeta (el proyecto al que le cambias la suya); si nadie, la ventana abre «Nuevo proyecto» con ella.
  *
+ * En macOS (Finder) la página no manda nada: Rust lee las rutas del arrastre mismo (platform/macos.rs) y
+ * contesta con el mismo `folderDropped`.
+ *
  * Sin dependencias de la interfaz: la tienda (`work/store.ts`) lo importa.
  */
 import { useSyncExternalStore } from "react";
@@ -53,6 +56,8 @@ function subscribe(l: () => void) {
 }
 
 type WebView2 = { postMessageWithAdditionalObjects?: (message: string, objects: ArrayLike<unknown>) => void };
+/** WKWebView de macOS: las rutas las pone Rust. */
+const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
 const webview2 = () => (window as unknown as { chrome?: { webview?: WebView2 } }).chrome?.webview;
 
 /**
@@ -93,7 +98,7 @@ export function installFolderDrop(): () => void {
     if (!files?.length) return;
     const wv = webview2();
     if (wv?.postMessageWithAdditionalObjects) wv.postMessageWithAdditionalObjects(MESSAGE, files);
-    else folderDropped({ folders: [], files: files.length });
+    else if (!MAC) folderDropped({ folders: [], files: files.length });
   };
   const unmute = muteTauriComplaint();
   window.addEventListener("dragenter", enter);
