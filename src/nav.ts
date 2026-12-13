@@ -1,5 +1,5 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Ruta | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Ruta | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto · Primera vez, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
@@ -16,6 +16,8 @@ export type Route =
   | { kind: "project"; id: string; tab?: ProjectTab }
   /** `focus`: dónde abrirla («proposals» = directo en sus propuestas, desde Inicio). */
   | { kind: "task"; id: string; focus?: "proposals" }
+  /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
+  | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
   | { kind: "new-project"; focus?: "open" | "new"; chosen?: string };
 

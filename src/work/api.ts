@@ -827,6 +827,13 @@ export const providerOAuthCancel = (provider: string) => invoke<void>("provider_
 /** Proveedores con sesión iniciada y con qué cuenta (cerrar sesión = providerForget). */
 export const providersSignedIn = () => invoke<{ provider: string; account: string | null }[]>("providers_signed_in");
 
+/** Codex CLI (src-tauri/src/codex.rs): instalado, versión y sesión (`codex login status`). */
+export type CodexStatus = { installed: boolean; path: string | null; version: string | null; loggedIn: boolean; login: "chatgpt" | "api-key" | null; error: string | null };
+export const codexStatus = () => invoke<CodexStatus>("codex_status");
+/** Claude Code (src-tauri/src/claude.rs): instalado, versión y sesión (`claude auth status`, sin gastar). `loggedIn: null` = no se sabe. */
+export type ClaudeStatus = { installed: boolean; path: string | null; version: string | null; loggedIn: boolean | null; method: string | null; account: string | null; plan: string | null; error: string | null };
+export const claudeStatus = () => invoke<ClaudeStatus>("claude_status");
+
 // ── Agentes (Equipo › Agentes; src-tauri/src/agents.rs) ──
 export type AgentCaps = "mirar" | "editar" | "todo";
 export type AgentDef = {

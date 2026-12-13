@@ -15,11 +15,14 @@ import { SettingsView } from "./views/Settings";
 import { TeamView } from "./views/Team";
 import { RoutinesView } from "./views/Routines";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
+import { WelcomeView } from "./views/Welcome";
 import { folderLeaf } from "./components/FolderChooser";
 import { currentRoute, goBack, goForward, navigate, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
+import { useModels } from "./work/models";
+import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { ACTIVE_STATES } from "./pi/runViews";
 import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
@@ -108,6 +111,15 @@ export default function App() {
     };
   }, []);
 
+  // Primera vez: sin ningún modelo de Pi, al arrancar se abre el asistente (una vez por arranque; work/onboarding.ts).
+  const catalog = useModels();
+  useEffect(() => {
+    if (!ready || !catalog || onboardingChecked()) return;
+    const open = shouldAutoOpen(catalog, currentRoute().kind, { dismissed: onboardingDismissed(), checked: false });
+    markOnboardingChecked();
+    if (open) navigate({ kind: "welcome" });
+  }, [ready, catalog]);
+
   // Volviste después de un buen rato (lo decide Rust con los eventos de la ventana): el resumen.
   useEffect(() => {
     if (returned) void markBack(returned.since);
@@ -194,7 +206,7 @@ export default function App() {
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
 
-      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" ? " main--flush" : ""}`}>
+      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" || route.kind === "welcome" ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
@@ -205,6 +217,7 @@ export default function App() {
             {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} />}
+            {route.kind === "welcome" && <WelcomeView />}
           </ErrorBoundary>
         )}
       </main>
