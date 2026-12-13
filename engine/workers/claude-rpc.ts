@@ -24,7 +24,7 @@
  * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku>.
  * El CLI: PILAS_CLAUDE_BIN (Rust pone la ruta que encontró; en pruebas, un `.mjs` falso) o `claude`.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +32,7 @@ import { createInterface } from "node:readline";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode } from "../lib/policy.ts";
+import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
@@ -333,12 +334,6 @@ const openTools = new Map<string, string>();
 /** Progreso de los subagentes de Claude (Task), por herramienta padre. */
 const subProgress = new Map<string, string[]>();
 
-function killTree(c: ChildProcess | undefined) {
-  if (!c || c.exitCode !== null || c.pid === undefined) return;
-  if (process.platform === "win32") spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { windowsHide: true });
-  else c.kill("SIGTERM");
-}
-
 /** El CLI y sus argumentos (un `.mjs` de pruebas va con Node; un `.cmd` por cmd, con comillas). */
 function command(args: string[]): { bin: string; argv: string[]; shell: boolean } {
   if (/\.(m?js|ts)$/i.test(CLAUDE_BIN)) return { bin: process.execPath, argv: [CLAUDE_BIN, ...args], shell: false };
@@ -372,7 +367,8 @@ function startProc(): Proc {
     let stderr = "";
     let c: ChildProcess;
     try {
-      c = spawn(bin, argv, { cwd, env: { ...process.env, ...changes.env() }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      // spawnTree: en macOS/Linux, en grupo propio para que killTree mate también lo que lance (process-tree.ts).
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, ...changes.env() }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       procEnded(p, `No pude lanzar Claude Code (${CLAUDE_BIN}): ${e instanceof Error ? e.message : e}`);
       throw e;
