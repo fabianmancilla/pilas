@@ -14,10 +14,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(windows)]
-#[allow(unused_imports)]
-use std::os::windows::process::CommandExt;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
@@ -194,8 +190,7 @@ fn script() -> PathBuf {
 
 fn node() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    crate::platform::prepare(&mut cmd);
     cmd.kill_on_drop(true);
     cmd
 }
@@ -204,7 +199,7 @@ fn node() -> tokio::process::Command {
 async fn check(db: &Db) -> Result<Value, String> {
     let current = current_version(&crate::pi::engine_dir()).unwrap_or_default();
     let child = node().arg(script()).arg("check").arg(&current).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("no pude lanzar Node: {e}"))?;
-    crate::jobs::tie_tokio(&child);
+    crate::platform::tie(&child);
     let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
         .await
         .map_err(|_| "npm no respondió".to_string())?
@@ -306,7 +301,7 @@ pub fn pi_try(db: DbState<'_>, st: State<'_, PiUpdate>, app: tauri::AppHandle, v
             .spawn();
         match child {
             Ok(mut child) => {
-                crate::jobs::tie_tokio(&child);
+                crate::platform::tie(&child);
                 if let Some(out) = child.stdout.take() {
                     let mut lines = BufReader::new(out).lines();
                     while let Ok(Some(line)) = lines.next_line().await {

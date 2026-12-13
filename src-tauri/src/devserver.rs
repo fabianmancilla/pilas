@@ -97,19 +97,13 @@ fn start_and_wait(mut cmd: Command, host: &str, port: u16, log: &Path, timeout: 
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    crate::platform::prepare_std(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return Outcome::Failed(format!("no pude lanzar Node: {e}. ¿Está `node` en el PATH?")),
     };
-    #[cfg(windows)]
-    if let Err(e) = tie_to_this_process(&child) {
-        eprintln!("[pilas] Vite sin Job Object ({e}): seguirá corriendo al salir");
-    }
+    // Muere con Pilas (Job Object en Windows; grupo de procesos y vigía en macOS).
+    crate::platform::tie_std(&child);
     let t0 = Instant::now();
     loop {
         if listening(host, port) {
@@ -123,20 +117,6 @@ fn start_and_wait(mut cmd: Command, host: &str, port: u16, log: &Path, timeout: 
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-/// Job Object con «matar al cerrar» (como `proc.rs`). Su handle se suelta a propósito: queda abierto
-/// mientras viva Pilas y Windows lo cierra al terminar el proceso, aunque sea por una caída.
-#[cfg(windows)]
-fn tie_to_this_process(child: &std::process::Child) -> Result<(), String> {
-    use std::os::windows::io::AsRawHandle;
-    let job = win32job::Job::create().map_err(|e| e.to_string())?;
-    let mut info = job.query_extended_limit_info().map_err(|e| e.to_string())?;
-    info.limit_kill_on_job_close();
-    job.set_extended_limit_info(&info).map_err(|e| e.to_string())?;
-    job.assign_process(child.as_raw_handle() as isize).map_err(|e| e.to_string())?;
-    std::mem::forget(job);
-    Ok(())
 }
 
 #[cfg(test)]

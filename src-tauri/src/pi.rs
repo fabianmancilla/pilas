@@ -7,9 +7,6 @@ use std::{
     sync::Mutex as StdMutex,
 };
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
@@ -402,15 +399,14 @@ pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, St
     let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
     let mut cmd = Command::new(node);
     cmd.arg(&cli).arg("--agent-dir").arg(agent_dir).arg("--list-models").env("PI_SKIP_VERSION_CHECK", "1");
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    crate::platform::prepare_std(&mut cmd);
     let child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
-    crate::jobs::tie_std(&child);
+    crate::platform::tie_std(&child);
     let out = child.wait_with_output().map_err(|e| format!("Pi --list-models: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let models = parse_model_table(&text);

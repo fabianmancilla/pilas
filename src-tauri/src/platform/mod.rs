@@ -2,8 +2,15 @@
 //! de la plataforma donde se construye: la interfaz, el núcleo y `engine/` son comunes, y una función
 //! nueva llega sola a las dos apps (docs/PLAN-MACOS.md, «Estructura»).
 //!
-//! Lo que hoy sigue regado en `#[cfg(windows)]` (procesos, avisos, GPU, motor local, PATH, bandeja…) se
-//! irá moviendo aquí sin cambiar su comportamiento.
+//! Interfaz común (cada archivo la implementa): `prepare`/`prepare_std` antes de lanzar un proceso, `Tree`
+//! (el árbol de un proceso que se apaga por su cuenta), `tie`/`tie_std` (que muera con Pilas),
+//! `shutdown_children`, `prepare_env` (al arrancar), `reveal` («mostrar en carpeta») y `reopened`.
+//!
+//! Lo que todavía sigue regado en `#[cfg(windows)]` (avisos, GPU, motor local, bandeja…) se irá moviendo
+//! aquí sin cambiar su comportamiento.
+
+#[cfg(unix)]
+mod unix;
 
 #[cfg(windows)]
 mod windows;

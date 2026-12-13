@@ -62,8 +62,7 @@ pub struct PiProc {
     pending: Pending,
     next_id: AtomicU64,
     kill_tx: StdMutex<Option<oneshot::Sender<()>>>,
-    #[cfg(windows)]
-    _job: StdMutex<win32job::Job>,
+    _tree: StdMutex<crate::platform::Tree>,
 }
 
 impl PiProc {
@@ -110,22 +109,11 @@ impl PiProc {
         for (k, v) in &spec.env {
             cmd.env(k, v);
         }
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        crate::platform::prepare(&mut cmd);
 
         let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar Node/Pi: {e}. ¿Está `node` en el PATH?"))?;
 
-        #[cfg(windows)]
-        let job = {
-            let job = win32job::Job::create().map_err(|e| format!("Job Object: {e}"))?;
-            let mut info = job.query_extended_limit_info().map_err(|e| format!("Job Object: {e}"))?;
-            info.limit_kill_on_job_close();
-            job.set_extended_limit_info(&info).map_err(|e| format!("Job Object: {e}"))?;
-            if let Some(handle) = child.raw_handle() {
-                job.assign_process(handle as isize).map_err(|e| format!("Job Object: {e}"))?;
-            }
-            job
-        };
+        let tree = crate::platform::Tree::new(&child)?;
 
         let pid = child.id().unwrap_or_default();
         let stdin = child.stdin.take().ok_or("Pi sin stdin")?;
@@ -202,8 +190,7 @@ impl PiProc {
             pending,
             next_id: AtomicU64::new(1),
             kill_tx: StdMutex::new(Some(kill_tx)),
-            #[cfg(windows)]
-            _job: StdMutex::new(job),
+            _tree: StdMutex::new(tree),
         }))
     }
 

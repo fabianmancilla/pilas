@@ -291,7 +291,8 @@ impl Notifier {
         }
         #[cfg(not(windows))]
         {
-            let _ = (text, tag, launch);
+            let _ = (tag, launch);
+            crate::platform::notify(&self.app, &text.title, &text.body)?;
         }
         self.unseen.store(true, Ordering::SeqCst);
         eprintln!("[avisos] {} — {}", text.title, text.body.replace('\n', " · "));

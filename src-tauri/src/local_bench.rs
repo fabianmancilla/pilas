@@ -733,13 +733,9 @@ impl Server {
         let log = std::fs::File::create(log_dir.join(format!("pilas-medir-{port}.log"))).map_err(|e| e.to_string())?;
         let log2 = log.try_clone().map_err(|e| e.to_string())?;
         cmd.current_dir(base.exe.parent().unwrap_or(Path::new("."))).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log2));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        crate::platform::prepare_std(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("no pude lanzar el motor: {e}"))?;
-        crate::jobs::tie_std(&child);
+        crate::platform::tie_std(&child);
         let mut s = Server { child, port, thinking: base.thinking };
         let t0 = Instant::now();
         loop {

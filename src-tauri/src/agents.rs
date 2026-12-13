@@ -17,10 +17,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(windows)]
-#[allow(unused_imports)]
-use std::os::windows::process::CommandExt;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
@@ -332,12 +328,11 @@ async fn run_one(tests: Arc<AgentTests>, id: String, i: usize, input: Value) {
     set(&|r| r.waiting = false);
     let mut cmd = tokio::process::Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
     cmd.arg(script()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    crate::platform::prepare(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => {
             // Si Pilas se cierra de golpe, la prueba (y el Pi que lanza) se va con ella.
-            crate::jobs::tie_tokio(&c);
+            crate::platform::tie(&c);
             c
         }
         Err(e) => {
