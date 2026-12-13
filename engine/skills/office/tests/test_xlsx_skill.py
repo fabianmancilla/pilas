@@ -576,7 +576,7 @@ def test_recalc_reports_json_both_ways(tmp_path):
 
     sys.path.insert(0, str(SCRIPTS))
     from office_bridge import office_available
-    if not office_available():
+    if not office_available("excel"):
         pytest.skip("Microsoft Office not installed; absent branch covered above")
 
     out = tmp_path / "calced.xlsx"
@@ -595,7 +595,7 @@ def test_recalc_reports_json_both_ways(tmp_path):
 def test_recalc_lists_formula_errors(tmp_path):
     sys.path.insert(0, str(SCRIPTS))
     from office_bridge import office_available
-    if not office_available():
+    if not office_available("excel"):
         pytest.skip("Microsoft Office not installed")
     spec = {"sheets": [{"name": "R", "rows": [[2], [0]],
                         "cells": {"A3": {"formula": "A1/A2"}, "A4": {"formula": "SUM(A1:A2)"}}}]}

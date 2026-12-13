@@ -5,7 +5,8 @@
   office_tool.py pdf     file.docx|xlsx|pptx [--out x.pdf]
   office_tool.py convert old.doc|.xls|.ppt [--out new.docx|.xlsx|.pptx]   legacy -> modern format
 
-Office runs hidden in its own instance with macros disabled and is always closed afterwards.
+Windows: Office runs hidden in its own instance with macros disabled and is always closed afterwards.
+Mac: Office for Mac via AppleScript on a copy (only what Pilas opened is closed; macros disabled).
 Prints the JSON from office.ps1, e.g. {"ok": true, "output": "...", "pages": 7, "tables_of_contents": 1}.
 For Excel formulas use xlsx_recalc.py; to look at the result use office_render.py.
 """
@@ -15,7 +16,7 @@ import argparse
 import json
 import sys
 
-from office_bridge import office_available, run_office
+from office_bridge import kind_of, missing_reason, office_available, run_office
 
 
 def main(argv=None) -> int:
@@ -27,8 +28,14 @@ def main(argv=None) -> int:
     ap.add_argument("--out")
     ap.add_argument("--timeout", type=int, default=180)
     args = ap.parse_args(argv)
-    if not office_available():
-        print(json.dumps({"ok": False, "error": "Microsoft Office is not installed"}), file=sys.stderr)
+    kind = kind_of(args.file)
+    if not office_available(kind):
+        err = {"ok": False, "error": missing_reason(kind)}
+        if sys.platform == "darwin" and kind:
+            from office_mac import APPS, missing_app_message
+
+            err = {"ok": False, "missing_app": APPS[kind].name, "error": missing_app_message(kind, args.op)}
+        print(json.dumps(err, ensure_ascii=False), file=sys.stderr)
         return 1
     res = run_office(args.op, args.file, args.out, timeout=args.timeout)
     print(json.dumps(res, ensure_ascii=False), file=sys.stdout if res.get("ok") else sys.stderr)

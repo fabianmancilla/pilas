@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render any Office file (.pptx .docx .xlsx, also .pdf) to PNG pages so you can LOOK at the result.
 
-Pipeline: the installed Microsoft Office (COM, via office.ps1) exports a PDF, then
+Pipeline: the installed Microsoft Office (Windows: COM via office.ps1; Mac: AppleScript) exports a PDF, then
 pypdfium2 rasterizes each page. With --grid it also writes one overview image with
 every page as a thumbnail (cheapest way to check a whole deck at once).
 
@@ -22,7 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from office_bridge import office_available, run_office
+from office_bridge import kind_of, missing_reason, office_available, run_office
 
 
 def parse_pages(spec: str | None, total: int) -> list[int]:
@@ -102,8 +102,8 @@ def main(argv=None) -> int:
     if src.suffix.lower() == ".pdf":
         pdf = src
     else:
-        if not office_available():
-            print(json.dumps({"ok": True, "rendered": False, "reason": "Microsoft Office is not installed",
+        if not office_available(kind_of(src)):
+            print(json.dumps({"ok": True, "rendered": False, "reason": missing_reason(kind_of(src)),
                               "guidance": "Check the file with the *_read.py helpers instead."}))
             return 0
         pdf = out_dir / (src.stem + ".pdf")
