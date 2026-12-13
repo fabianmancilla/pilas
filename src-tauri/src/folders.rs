@@ -423,6 +423,27 @@ fn branch_of(root: &Path) -> Option<String> {
     }
 }
 
+/// Lo que se soltó → las carpetas (con su ruta) y cuántos archivos venían (esos no abren un proyecto).
+/// Lo mismo en Windows y en macOS: la página recibe el mismo `folderDropped`.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn dropped(paths: Vec<String>) -> crate::pool::AppEvent {
+    let (folders, files): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| Path::new(p).is_dir());
+    crate::pool::AppEvent::FolderDropped { folders, files: files.len() }
+}
+
+/// Soltar carpetas de Finder sobre la ventana: platform/macos.rs lee las rutas del arrastre. A diferencia
+/// de Windows, la página no manda nada (`src/work/drop.ts`).
+#[cfg(target_os = "macos")]
+pub fn install_drop<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    crate::platform::on_file_drop(window, move |paths| {
+        if let Some(pool) = app.try_state::<Arc<crate::pool::Pool>>() {
+            pool.announce(dropped(paths));
+        }
+    });
+}
+
 /// Lo que la página manda al soltar algo del Explorador (`src/work/drop.ts`). Va como cadena JSON: Tauri
 /// también recibe el mensaje, no lo entiende y lo reporta con su texto, que la página reconoce y calla.
 #[cfg(windows)]
@@ -447,9 +468,8 @@ pub fn install_drop<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
             if unsafe { args.TryGetWebMessageAsString(&mut msg) }.is_err() || take_pwstr(msg) != DROP_MESSAGE {
                 return Ok(());
             }
-            let (folders, files): (Vec<String>, Vec<String>) = dropped_paths(&args).into_iter().partition(|p| Path::new(p).is_dir());
             if let Some(pool) = app.try_state::<Arc<crate::pool::Pool>>() {
-                pool.announce(crate::pool::AppEvent::FolderDropped { folders, files: files.len() });
+                pool.announce(dropped(dropped_paths(&args)));
             }
             Ok(())
         }));
@@ -601,5 +621,22 @@ mod tests {
         std::fs::write(t.0.join(".git").join("HEAD"), "3f89fca7a704cee10dcb3654c1dbb8941d178313\n").unwrap();
         assert_eq!(branch_of(&t.0).as_deref(), Some("3f89fca"));
         assert_eq!(branch_of(&t.0.join("nada")), None);
+    }
+
+    /// Lo soltado (Windows y macOS) → carpetas con su ruta y cuántos archivos; lo que ya no existe
+    /// cuenta como archivo, como antes.
+    #[test]
+    fn soltar_separa_carpetas_y_archivos() {
+        let t = tmp("soltar");
+        std::fs::create_dir_all(t.0.join("Proyecto con espacios")).unwrap();
+        std::fs::write(t.0.join("notas.txt"), "x").unwrap();
+        let p = |n: &str| t.0.join(n).to_string_lossy().into_owned();
+        let crate::pool::AppEvent::FolderDropped { folders, files } = dropped(vec![p("notas.txt"), p("Proyecto con espacios"), p("no-existe")]) else {
+            panic!("otro evento")
+        };
+        assert_eq!(folders, [p("Proyecto con espacios")]);
+        assert_eq!(files, 2);
+        let crate::pool::AppEvent::FolderDropped { folders, files } = dropped(vec![]) else { panic!("otro evento") };
+        assert!(folders.is_empty() && files == 0);
     }
 }
