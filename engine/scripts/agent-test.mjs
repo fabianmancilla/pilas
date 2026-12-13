@@ -9,11 +9,12 @@
 // sistema (`--system-prompt`, sin AGENTS.md: `-nc`), solo sus herramientas (`--tools`) y su pensamiento.
 // Sin las extensiones `-e` de Pilas (los subagentes tampoco las reciben); el guardián sí carga (settings).
 // Lo que pida permiso se NIEGA y se reporta (en la prueba nadie contesta); «Solo mirar» corre en modo mirar.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killTree, spawnTree } from "../lib/process-tree.ts";
 
 const engine = join(dirname(fileURLToPath(import.meta.url)), "..");
 const say = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -210,7 +211,8 @@ try {
   const args = [cli, "--mode", "rpc", "--agent-dir", agentDir, "--session-dir", out, "--system-prompt", promptFile, "-nc"];
   if (def.tools?.length) args.push("--tools", def.tools.join(","));
   if (def.thinking) args.push("--thinking", def.thinking);
-  child = spawn(process.execPath, args, {
+  // spawnTree: en macOS/Linux, Pi en grupo propio para matarlo con lo que lancen sus herramientas.
+  child = spawnTree(process.execPath, args, {
     cwd: copy.cwd,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -330,7 +332,7 @@ try {
       } catch {
         /* ya salió */
       }
-    } else child.kill();
+    } else killTree(child);
   }
   await new Promise((r) => setTimeout(r, 300));
   try {
