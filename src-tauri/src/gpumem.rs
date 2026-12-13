@@ -2,6 +2,12 @@
 //! tiene la tarjeta. Los mismos contadores que muestra el Administrador de tareas («Memoria de GPU
 //! dedicada / compartida»), leídos con PDH; en la Radeon 8060S la dedicada es la parte de la RAM que
 //! Windows le reservó a la GPU.
+//!
+//! En macOS (memoria unificada) las mismas funciones salen de `platform::mem` (platform/macos.rs): el
+//! tope de Metal para la GPU y la huella de cada proceso.
+
+#[cfg(not(windows))]
+pub use crate::platform::mem::{children, dedicated_total_mb, gpu_usage_mb, main_gpu, usage_mb};
 
 /// Los procesos cuyo padre es `pid` (los modelos que lanzó el router).
 #[cfg(windows)]
@@ -26,11 +32,6 @@ pub fn children(pid: u32) -> Vec<u32> {
     out
 }
 
-#[cfg(not(windows))]
-pub fn children(_pid: u32) -> Vec<u32> {
-    vec![]
-}
-
 /// Memoria de GPU (dedicada, compartida) en MB que suman esos procesos; `None` si no se pudo leer.
 #[cfg(windows)]
 pub fn usage_mb(pids: &[u32]) -> Option<(u64, u64)> {
@@ -38,11 +39,6 @@ pub fn usage_mb(pids: &[u32]) -> Option<(u64, u64)> {
         return Some((0, 0));
     }
     Some((counter_sum(r"\GPU Process Memory(*)\Dedicated Usage", pids)? >> 20, counter_sum(r"\GPU Process Memory(*)\Shared Usage", pids)? >> 20))
-}
-
-#[cfg(not(windows))]
-pub fn usage_mb(_pids: &[u32]) -> Option<(u64, u64)> {
-    None
 }
 
 #[cfg(windows)]
@@ -98,10 +94,12 @@ fn counter_filtered(path: &str, keep: impl Fn(&str) -> bool) -> Option<u64> {
 /// otro adaptador que también aparece en los contadores, así que no se puede sumar todo.
 #[derive(Debug, Clone)]
 pub struct Gpu {
-    /// Prefijo de sus instancias en los contadores: `luid_0x00000000_0x00010bbb`.
+    /// Prefijo de sus instancias en los contadores: `luid_0x00000000_0x00010bbb` (en Mac, «metal»: no se usa).
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub luid: String,
     pub dedicated_mb: u64,
     /// Memoria del sistema que Windows le deja usar (en memoria unificada, el resto del modelo va aquí).
+    /// En Mac es 0: todo lo que la GPU puede usar va en `dedicated_mb`.
     pub shared_mb: u64,
 }
 
@@ -132,11 +130,6 @@ pub fn main_gpu() -> Option<Gpu> {
     .clone()
 }
 
-#[cfg(not(windows))]
-pub fn main_gpu() -> Option<Gpu> {
-    None
-}
-
 /// Memoria (dedicada, compartida) en MB que usan TODOS los programas en esa GPU.
 #[cfg(windows)]
 pub fn gpu_usage_mb(gpu: &Gpu) -> Option<(u64, u64)> {
@@ -145,11 +138,6 @@ pub fn gpu_usage_mb(gpu: &Gpu) -> Option<(u64, u64)> {
         counter_filtered(r"\GPU Adapter Memory(*)\Dedicated Usage", mine)? >> 20,
         counter_filtered(r"\GPU Adapter Memory(*)\Shared Usage", mine)? >> 20,
     ))
-}
-
-#[cfg(not(windows))]
-pub fn gpu_usage_mb(_gpu: &Gpu) -> Option<(u64, u64)> {
-    None
 }
 
 /// Memoria dedicada de la GPU más grande del equipo, en MB (lo que Windows anota del adaptador:
@@ -170,13 +158,9 @@ pub fn dedicated_total_mb() -> Option<u64> {
         .filter(|mb| *mb > 0)
 }
 
-#[cfg(not(windows))]
-pub fn dedicated_total_mb() -> Option<u64> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
 
     /// Lee los contadores de este mismo proceso (no usa la GPU: 0) y el total de la tarjeta.

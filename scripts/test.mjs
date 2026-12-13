@@ -26,6 +26,7 @@ const JS = [
   "engine/scripts/codex-worker-test.mjs",
   "scripts/ui/conversacion-test.ts",
   "scripts/ui/primera-vez-test.ts",
+  "scripts/ui/atajos-test.ts",
 ];
 
 const failed = [];

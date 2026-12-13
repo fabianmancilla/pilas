@@ -83,7 +83,13 @@ const CRASH_WINDOW: Duration = Duration::from_secs(120);
 const MODEL_IDLE_SECS: u32 = 600;
 /// Lo que se deja libre al decidir si un modelo cabe: la memoria compartida sale de la RAM, y Windows
 /// y el escritorio crecen.
+#[cfg(not(target_os = "macos"))]
 const GPU_MARGIN_MB: u64 = 2048;
+/// En Mac, el doble: con memoria unificada todo lo que la GPU puede usar sale de la misma RAM que el
+/// sistema y las apps. Metal ya deja fuera ~1/4 de la RAM, pero lo que crecen a la par las apps (el
+/// navegador, los agentes, Node) también sale de ahí, y pasarse no da error: macOS comprime y manda a disco.
+#[cfg(target_os = "macos")]
+const GPU_MARGIN_MB: u64 = 4096;
 
 // ───────────────────────────── Registro ─────────────────────────────
 
@@ -731,8 +737,7 @@ impl LocalEngine {
         let gpu = crate::gpumem::main_gpu()?;
         let (d, s) = crate::gpumem::gpu_usage_mb(&gpu)?;
         let mine = self.lock().running.as_ref().map(|r| r.pid).and_then(|pid| crate::gpumem::usage_mb(&crate::gpumem::children(pid))).map(|(d, s)| d + s).unwrap_or(0);
-        let others = (d + s).saturating_sub(mine);
-        Some((gpu.dedicated_mb + gpu.shared_mb).saturating_sub(others).saturating_sub(GPU_MARGIN_MB))
+        Some(free_mb(gpu.dedicated_mb + gpu.shared_mb, d + s, mine))
     }
 
     /// Cuánta memoria de GPU necesita `model` (`local/<id>`): lo medido, o el tamaño de sus archivos.
@@ -961,7 +966,14 @@ pub fn save_registry(dir: &Path, reg: &Registry) -> Result<(), String> {
     crate::pi::write_atomic(&dir.join("modelos.json"), &(text + "\n"))
 }
 
-/// Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada).
+/// Libre para un modelo de Pilas: lo que la GPU puede usar, menos lo que usan los demás programas (todo lo
+/// que está en la GPU menos lo del router) y el margen.
+fn free_mb(total: u64, in_use: u64, mine: u64) -> u64 {
+    total.saturating_sub(in_use.saturating_sub(mine)).saturating_sub(GPU_MARGIN_MB)
+}
+
+/// Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada); en Mac, el
+/// tope de Metal.
 fn gpu_total_mb() -> Option<u64> {
     static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
     *TOTAL.get_or_init(|| crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb).or_else(crate::gpumem::dedicated_total_mb))
@@ -1756,5 +1768,17 @@ pub(crate) mod tests {
             assert!(!eng.running());
         });
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Libre = total − lo que usan los demás − el margen (2 GB en Windows; 4 GB en Mac, memoria unificada).
+    #[test]
+    fn memoria_libre_para_un_modelo() {
+        let margen = if cfg!(target_os = "macos") { 4096 } else { 2048 };
+        assert_eq!(GPU_MARGIN_MB, margen);
+        // Lo que tiene cargado el router no cuenta: lo descarga antes de cargar otro.
+        assert_eq!(free_mb(38_338, 21_000, 20_000), 38_338 - 1_000 - margen);
+        assert_eq!(free_mb(38_338, 1_000, 0), 38_338 - 1_000 - margen);
+        assert_eq!(free_mb(4_000, 3_000, 0), 0);
+        assert_eq!(free_mb(38_338, 500, 900), 38_338 - margen, "lo del router medido de más no suma");
     }
 }
