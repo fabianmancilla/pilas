@@ -20,6 +20,7 @@ const JS = [
   "engine/scripts/provider-key-test.ts",
   "engine/scripts/subagent-prompt-test.ts",
   "engine/scripts/usage-concurrency-test.ts",
+  "engine/scripts/process-tree-test.ts",
   "engine/scripts/claude-worker-test.mjs",
   "scripts/ui/conversacion-test.ts",
 ];
