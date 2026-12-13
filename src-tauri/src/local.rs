@@ -39,13 +39,18 @@ pub struct EngineBuild {
     pub name: &'static str,
     /// Carpeta bajo `~/.pilas/motores`.
     pub dir: &'static str,
+    /// Del ejecutable (`ENGINE_EXE`).
     pub exe_sha256: &'static str,
+    /// El archivo que se baja (zip en Windows, tar.gz en macOS). Vacío: no hay motor para este equipo.
     pub zip_url: &'static str,
     pub zip_sha256: &'static str,
 }
 
+// Un motor por plataforma (solo organizaciones oficiales: docs/MOTORES-LOCALES.md §4).
+
 /// ROCm para gfx1151 de Lemonade (proyecto de AMD): el más rápido aquí en los modelos medidos
 /// (docs/MOTORES-LOCALES.md §6). Digest del zip confirmado con la API de GitHub.
+#[cfg(windows)]
 pub const ENGINE: EngineBuild = EngineBuild {
     name: "llama.cpp ROCm gfx1151 (Lemonade b1404)",
     dir: "llamacpp-rocm-lemonade/b1404",
@@ -53,6 +58,24 @@ pub const ENGINE: EngineBuild = EngineBuild {
     zip_url: "https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1404/llama-b1404-windows-rocm-gfx1151-x64.zip",
     zip_sha256: "4d17d5c9dd34b2b74135a7b485cb543c66b758a51c923c22a2b985dc4530cce0",
 };
+
+/// macOS con Apple Silicon: el build oficial de ggml-org con Metal (el mismo b13146 auditado en §4).
+/// Digest del tar.gz confirmado con la API de GitHub y descargándolo; el de `llama-server`, extraído.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const ENGINE: EngineBuild = EngineBuild {
+    name: "llama.cpp Metal (ggml-org b13146)",
+    dir: "llamacpp-metal/b13146",
+    exe_sha256: "4f93ed7028b726f0df2db407d81621d939c7afff92625abd48ae1bba8f74bed6",
+    zip_url: "https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-arm64.tar.gz",
+    zip_sha256: "e00958feecabd205a904fe6a3bab7083ec39bd47ee2915cb926d810cda1f8c32",
+};
+
+/// Mac con Intel y Linux: sin motor. El build x64 de ggml-org para Mac corre solo en CPU (sin Metal).
+#[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+pub const ENGINE: EngineBuild = EngineBuild { name: "sin motor para este equipo", dir: "sin-motor", exe_sha256: "", zip_url: "", zip_sha256: "" };
+
+/// El ejecutable del motor dentro de `ENGINE.dir`.
+pub const ENGINE_EXE: &str = crate::platform::ENGINE_EXE;
 
 const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(120);
@@ -388,7 +411,7 @@ pub enum EngineStatus {
 
 pub fn engine_status(motores: &Path) -> EngineStatus {
     let dir = motores.join(ENGINE.dir);
-    let exe = dir.join("llama-server.exe");
+    let exe = dir.join(ENGINE_EXE);
     let Ok(bytes) = std::fs::read(&exe) else {
         return EngineStatus::Falta { carpeta: dir.to_string_lossy().into_owned() };
     };
@@ -475,7 +498,7 @@ pub fn prepare(agent_dir: &Path) -> Arc<LocalEngine> {
     prepare_with(agent_dir, &motores, &motores)
 }
 
-/// `registry_dir` tiene `modelos.json`; `engines` tiene los builds (`<ENGINE.dir>/llama-server.exe`).
+/// `registry_dir` tiene `modelos.json`; `engines` tiene los builds (`<ENGINE.dir>/<ENGINE_EXE>`).
 pub fn prepare_with(agent_dir: &Path, registry_dir: &Path, engines: &Path) -> Arc<LocalEngine> {
     let state_path = agent_dir.join("motor-local.json");
     let state = update_state(&state_path, |s| {
@@ -1334,9 +1357,18 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
     cmd
 }
 
-/// Baja el zip fijo de `ENGINE` (GitHub de lemonade-sdk), comprueba su SHA-256, lo revisa con
-/// Defender, lo descomprime y comprueba el del ejecutable. Nada se instala en Windows.
+/// La organización de GitHub que publica el motor (`lemonade-sdk`, `ggml-org`).
+fn engine_org() -> &'static str {
+    ENGINE.zip_url.split('/').nth(3).unwrap_or("GitHub")
+}
+
+/// Baja el archivo fijo de `ENGINE` (GitHub de la organización oficial), comprueba su SHA-256, lo
+/// revisa como lo pida el sistema (Defender en Windows), lo descomprime, comprueba el del ejecutable
+/// y deja que el sistema confíe solo en lo verificado (en macOS, sin cuarentena). Nada se instala.
 fn download_engine(e: &LocalEngine) -> Result<(), String> {
+    if ENGINE.zip_url.is_empty() {
+        return Err("Pilas todavía no tiene motor para esta computadora: en Mac, los modelos locales necesitan Apple Silicon".into());
+    }
     let dl = e.engines.join("_descargas");
     std::fs::create_dir_all(&dl).map_err(|e| e.to_string())?;
     let zip = dl.join(ENGINE.zip_url.rsplit('/').next().unwrap_or("motor.zip"));
@@ -1353,18 +1385,19 @@ fn download_engine(e: &LocalEngine) -> Result<(), String> {
         }
         Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
     };
+    let curl = crate::platform::CURL;
     if !zip.is_file() || sha_of(&zip)? != ENGINE.zip_sha256 {
         let _ = std::fs::remove_file(&zip);
         // Tamaño para mostrar el avance (sigue las redirecciones de GitHub).
-        let head = hidden(std::process::Command::new("curl.exe").args(["-sIL", "--max-time", "20", ENGINE.zip_url])).output().map_err(|e| e.to_string())?;
+        let head = hidden(std::process::Command::new(curl).args(["-sIL", "--max-time", "20", ENGINE.zip_url])).output().map_err(|e| e.to_string())?;
         let total = String::from_utf8_lossy(&head.stdout).lines().filter_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<u64>().unwrap_or(0))).filter(|n| *n > 0).last();
-        let mut cmd = std::process::Command::new("curl.exe");
+        let mut cmd = std::process::Command::new(curl);
         hidden(cmd.args(["-sL", "--fail", "--max-time", "1800", "-o"]).arg(&zip).arg(ENGINE.zip_url)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar curl: {e}"))?;
         crate::platform::tie_std(&child);
         loop {
             let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
-            set_download("bajando", "Descargando de GitHub (lemonade-sdk)…".into(), got >> 20, total.map(|t| t >> 20));
+            set_download("bajando", format!("Descargando de GitHub ({})…", engine_org()), got >> 20, total.map(|t| t >> 20));
             if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
                 if !st.success() {
                     let mut err = String::new();
@@ -1384,28 +1417,18 @@ fn download_engine(e: &LocalEngine) -> Result<(), String> {
             return Err("lo descargado no es el archivo esperado (la huella SHA-256 no coincide): se borró".into());
         }
     }
-    set_download("verificando", "Revisándolo con Microsoft Defender…".into(), 0, None);
-    let mp = std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("Windows Defender").join("MpCmdRun.exe");
-    if mp.is_file() {
-        let st = hidden(std::process::Command::new(&mp).args(["-Scan", "-ScanType", "3", "-File"]).arg(&zip)).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?;
-        if st.code() == Some(2) {
-            return Err("Defender encontró una amenaza en lo descargado: no se usa".into());
-        }
-    }
+    crate::platform::engine_scan(&zip, &|step| set_download("verificando", step.into(), 0, None))?;
     set_download("verificando", "Descomprimiendo…".into(), 0, None);
     let target = e.engines.join(ENGINE.dir);
     let tmp = e.engines.join("_descargas").join("extraer");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let st = hidden(std::process::Command::new(r"C:\Windows\System32\tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&tmp)).status().map_err(|e| format!("no pude descomprimir: {e}"))?;
-    if !st.success() {
-        return Err("no pude descomprimir el motor".into());
-    }
-    // El ejecutable puede venir en una subcarpeta del zip.
+    crate::platform::engine_extract(&zip, &tmp)?;
+    // El ejecutable puede venir en una subcarpeta del archivo.
     let mut stack = vec![tmp.clone()];
     let mut root = None;
     while let Some(d) = stack.pop() {
-        if d.join("llama-server.exe").is_file() {
+        if d.join(ENGINE_EXE).is_file() {
             root = Some(d);
             break;
         }
@@ -1415,14 +1438,17 @@ fn download_engine(e: &LocalEngine) -> Result<(), String> {
             }
         }
     }
-    let root = root.ok_or("el zip no trae llama-server.exe")?;
-    if sha_of(&root.join("llama-server.exe"))? != ENGINE.exe_sha256 {
-        return Err("el llama-server.exe del zip no es el esperado".into());
+    let kind = if ENGINE.zip_url.ends_with(".zip") { "zip" } else { "archivo" };
+    let root = root.ok_or_else(|| format!("el {kind} no trae {ENGINE_EXE}"))?;
+    if sha_of(&root.join(ENGINE_EXE))? != ENGINE.exe_sha256 {
+        return Err(format!("el {ENGINE_EXE} del {kind} no es el esperado"));
     }
     let _ = std::fs::remove_dir_all(&target);
     std::fs::create_dir_all(target.parent().unwrap_or(&e.engines)).map_err(|e| e.to_string())?;
     std::fs::rename(&root, &target).map_err(|e| format!("no pude mover el motor a {}: {e}", target.display()))?;
     let _ = std::fs::remove_dir_all(&tmp);
+    // Solo después de comprobar las dos huellas: lo que el sistema necesite para dejarlo correr.
+    crate::platform::engine_trust(&target, &target.join(ENGINE_EXE));
     e.refresh();
     Ok(())
 }
@@ -1439,7 +1465,7 @@ pub fn local_engine_download() -> Result<(), String> {
     }
     set_download("bajando", "Empezando…".into(), 0, None);
     std::thread::spawn(move || match download_engine(&e) {
-        Ok(()) => set_download("listo", "Motor listo: huella correcta y Defender sin amenazas.".into(), 0, None),
+        Ok(()) => set_download("listo", crate::platform::ENGINE_READY.into(), 0, None),
         Err(err) => set_download("error", err, 0, None),
     });
     Ok(())
@@ -1462,7 +1488,7 @@ pub async fn local_reload() -> Result<Overview, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1570,9 +1596,39 @@ mod tests {
         assert!(r.modelos[0].ajustes.is_empty());
     }
 
-    fn llama_servers() -> usize {
-        let out = std::process::Command::new("tasklist").args(["/FI", "IMAGENAME eq llama-server.exe", "/NH"]).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).matches("llama-server.exe").count()
+    pub(crate) fn llama_servers() -> usize {
+        if cfg!(windows) {
+            let out = std::process::Command::new("tasklist").args(["/FI", "IMAGENAME eq llama-server.exe", "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).matches("llama-server.exe").count()
+        } else {
+            let out = std::process::Command::new("/usr/bin/pgrep").args(["-x", "llama-server"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().count()
+        }
+    }
+
+    #[test]
+    fn motor_de_esta_plataforma() {
+        let exe = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        assert_eq!(ENGINE_EXE, exe);
+        if cfg!(windows) {
+            assert!(ENGINE.zip_url.contains("/lemonade-sdk/") && ENGINE.zip_url.ends_with(".zip"));
+        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert!(ENGINE.zip_url.starts_with("https://github.com/ggml-org/llama.cpp/releases/download/") && ENGINE.zip_url.ends_with("-bin-macos-arm64.tar.gz"));
+            assert_eq!(engine_org(), "ggml-org");
+        } else {
+            assert!(ENGINE.zip_url.is_empty(), "sin motor para este equipo");
+            return;
+        }
+        for h in [ENGINE.exe_sha256, ENGINE.zip_sha256] {
+            assert!(h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{h}");
+        }
+        // Sin el ejecutable, falta; con otro, «distinto» (nunca usa uno que no sea el fijado).
+        let dir = std::env::temp_dir().join(format!("pilas-motor-plat-{}", std::process::id()));
+        assert!(matches!(engine_status(&dir), EngineStatus::Falta { .. }));
+        std::fs::create_dir_all(dir.join(ENGINE.dir)).unwrap();
+        std::fs::write(dir.join(ENGINE.dir).join(ENGINE_EXE), b"otro").unwrap();
+        assert!(matches!(engine_status(&dir), EngineStatus::Distinto { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn curl(args: &[&str]) -> String {
@@ -1580,15 +1636,19 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// Con el motor real y el modelo chico (LFM3 1.7B): registro → presets y models.json; el router
-    /// arranca, carga el modelo al primer pedido, exige la llave y al pararlo no queda ningún
-    /// llama-server (el del modelo es hijo del router y muere con su Job).
+    /// Con el motor real y un modelo chico (LFM3 1.7B, u otro con `PILAS_PRUEBA_GGUF`): registro →
+    /// presets y models.json; el router arranca, carga el modelo al primer pedido, exige la llave y al
+    /// pararlo no queda ningún llama-server (el del modelo es hijo del router y muere con su Job o su grupo).
+    /// El motor sale de `PILAS_MOTORES_DIR` (o `~/.pilas/motores`); con `PILAS_PRUEBA_DESCARGAR=1`, si
+    /// falta, lo baja el código de Pilas (huellas y todo).
     /// `cargo test --lib -- --ignored motor_local_real --nocapture`
     #[test]
     #[ignore]
     fn motor_local_real() {
         let home = dirs::home_dir().unwrap();
-        let gguf = home.join(".lmstudio/models/Mungert/LFM3-1.7B-GGUF/LFM3-1.7B-q4_k_m.gguf");
+        let custom = std::env::var_os("PILAS_PRUEBA_GGUF").map(PathBuf::from);
+        let lfm = custom.is_none();
+        let gguf = custom.unwrap_or_else(|| home.join(".lmstudio/models/Mungert/LFM3-1.7B-GGUF/LFM3-1.7B-q4_k_m.gguf"));
         assert!(gguf.is_file(), "falta {}", gguf.display());
         assert_eq!(llama_servers(), 0, "cierra los llama-server que estén corriendo antes de la prueba");
         let tmp = std::env::temp_dir().join(format!("pilas-motor-{}", std::process::id()));
@@ -1596,22 +1656,36 @@ mod tests {
         std::fs::create_dir_all(&agent).unwrap();
         std::fs::create_dir_all(&registry).unwrap();
         std::fs::write(agent.join("settings.json"), r#"{"enabledModels":["zai/glm-5.4"]}"#).unwrap();
-        let reg = json!({ "modelos": [{ "id": "lfm3-1.7b", "nombre": "LFM3 1.7B", "archivo": gguf.to_string_lossy(), "contexto": 8192, "ajustes": { "temp": 0 } },
+        let id = if lfm { "lfm3-1.7b" } else { "prueba" };
+        let reg = json!({ "modelos": [{ "id": id, "nombre": "Modelo de prueba", "archivo": gguf.to_string_lossy(), "contexto": 8192, "ajustes": { "temp": 0 } },
                                       { "id": "falta", "nombre": "Falta", "archivo": "C:/no/existe.gguf", "contexto": 4096 }] });
         std::fs::write(registry.join("modelos.json"), reg.to_string()).unwrap();
-        let engines = home.join(".pilas").join("motores");
+        let engines = motores_dir().unwrap();
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let eng = prepare_with(&agent, &registry, &engines);
+            if !matches!(eng.overview().status, EngineStatus::Listo { .. }) && std::env::var_os("PILAS_PRUEBA_DESCARGAR").is_some() {
+                let t0 = Instant::now();
+                download_engine(&eng).unwrap();
+                eprintln!("motor descargado y verificado por Pilas en {:.1} s: {}", t0.elapsed().as_secs_f64(), ENGINE.name);
+            }
             let o = eng.overview();
             assert!(matches!(o.status, EngineStatus::Listo { .. }), "{:?}", o.status);
-            assert_eq!(o.models, ["lfm3-1.7b"]);
+            assert_eq!(o.models, [id]);
             assert_eq!(o.skipped.len(), 1, "el que no existe se salta y se dice por qué");
             let models: Value = serde_json::from_str(&std::fs::read_to_string(agent.join("models.json")).unwrap()).unwrap();
-            assert_eq!(models["providers"]["local"]["models"][0]["compat"]["thinkingFormat"], "qwen-chat-template", "deducido de su plantilla");
+            let expected = match thinking_from_template(read_gguf(&gguf).unwrap().chat_template.as_deref().unwrap_or("")) {
+                Thinking::Qwen => json!("qwen-chat-template"),
+                Thinking::None => Value::Null,
+                _ => json!("chat-template"),
+            };
+            assert_eq!(models["providers"]["local"]["models"][0]["compat"]["thinkingFormat"], expected, "deducido de su plantilla");
+            if lfm {
+                assert_eq!(expected, "qwen-chat-template");
+            }
             let settings = std::fs::read_to_string(agent.join("settings.json")).unwrap();
-            assert!(settings.contains("local/lfm3-1.7b"), "dado de alta = a la vista: {settings}");
+            assert!(settings.contains(&format!("local/{id}")), "dado de alta = a la vista: {settings}");
 
             assert!(eng.ensure());
             let url = eng.url();
@@ -1622,23 +1696,50 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             assert!(curl(&[&format!("{url}/v1/models")]).contains("error"), "sin llave no responde");
-            let body = r#"{"model":"lfm3-1.7b","messages":[{"role":"user","content":"Responde solo: hola"}],"max_tokens":30,"chat_template_kwargs":{"enable_thinking":false}}"#;
-            let reply = curl(&["-H", &key, "-H", "Content-Type: application/json", "-d", body, &format!("{url}/v1/chat/completions")]);
+            let body = json!({ "model": id, "messages": [{ "role": "user", "content": "Responde solo: hola" }], "max_tokens": 30, "chat_template_kwargs": { "enable_thinking": false } }).to_string();
+            let t1 = Instant::now();
+            let reply = curl(&["-H", &key, "-H", "Content-Type: application/json", "-d", &body, &format!("{url}/v1/chat/completions")]);
             assert!(reply.contains("\"choices\""), "{reply}");
+            let v: Value = serde_json::from_str(&reply).unwrap_or_default();
+            eprintln!(
+                "respuesta en {:.1} s (con la carga): {:?} · escribe {:?} t/s · lee {:?} t/s",
+                t1.elapsed().as_secs_f64(),
+                v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or(""),
+                v.pointer("/timings/predicted_per_second").and_then(Value::as_f64),
+                v.pointer("/timings/prompt_per_second").and_then(Value::as_f64)
+            );
             assert_eq!(llama_servers(), 2, "router + el proceso del modelo");
 
             // «Ahora»: el modelo cargado y su memoria de GPU; luego «Descargar ahora».
             let live = eng.live();
-            assert!(live.models.iter().any(|m| m.id == "lfm3-1.7b" && m.status == "loaded"), "{live:?}");
-            assert!(live.used_mb.is_some_and(|mb| mb > 500), "{live:?}");
-            assert!(live.total_mb.is_some_and(|mb| mb > 1024), "{live:?}");
+            assert!(live.models.iter().any(|m| m.id == id && m.status == "loaded"), "{live:?}");
+            // La memoria por proceso todavía solo se lee en Windows (gpumem.rs; en Mac, B3).
+            if cfg!(windows) {
+                assert!(live.used_mb.is_some_and(|mb| mb > 500), "{live:?}");
+                assert!(live.total_mb.is_some_and(|mb| mb > 1024), "{live:?}");
+            } else {
+                eprintln!("memoria (B3, gpumem.rs): usada {:?} MB de {:?} MB", live.used_mb, live.total_mb);
+            }
             let views = eng.views();
             assert_eq!(views.len(), 2);
             assert!(views[1].problema.as_deref().is_some_and(|p| p.contains("no encuentro")), "{:?}", views[1].problema);
-            assert_eq!(views[0].cuantizacion.as_deref(), Some("Q4_K_M"));
-            assert_eq!(views[0].publicador.as_deref(), Some("Mungert"));
-            assert!(views[0].memoria_mb.is_some(), "aprendió cuánto ocupa cargado");
-            assert_eq!(eng.unload_all().unwrap(), ["lfm3-1.7b"]);
+            if lfm {
+                assert_eq!(views[0].cuantizacion.as_deref(), Some("Q4_K_M"));
+                assert_eq!(views[0].publicador.as_deref(), Some("Mungert"));
+            } else {
+                assert!(views[0].cuantizacion.is_some(), "{:?}", views[0].cuantizacion);
+                assert_eq!(views[0].publicador, origin_of(&gguf).map(|o| o.0));
+            }
+            if cfg!(windows) {
+                assert!(views[0].memoria_mb.is_some(), "aprendió cuánto ocupa cargado");
+            }
+            // Lo que dijo llama.cpp al cargarlo (backend y flash attention).
+            let log = std::fs::read_to_string(agent.join("motor-local.log")).unwrap_or_default();
+            eprintln!("motor-local.log: {} líneas", log.lines().count());
+            for l in log.lines().filter(|l| ["metal", "mtl0", "rocm", "flash", "offloaded", "error"].iter().any(|w| l.to_lowercase().contains(w))).take(16) {
+                eprintln!("  log: {}", l.chars().take(160).collect::<String>());
+            }
+            assert_eq!(eng.unload_all().unwrap(), [id]);
             let t0 = Instant::now();
             while llama_servers() > 1 {
                 assert!(t0.elapsed() < Duration::from_secs(20), "el modelo no se descargó");

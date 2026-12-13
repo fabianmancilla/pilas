@@ -24,3 +24,8 @@ pub fn reveal(p: &Path) -> Result<(), String> {
 pub fn reopened(_event: &tauri::RunEvent) -> bool {
     false
 }
+
+/// No hay motor para este sistema (`ENGINE` vacío): nunca se llega a descargar.
+pub const ENGINE_READY: &str = "Motor listo.";
+
+pub fn engine_trust(_dir: &Path, _exe: &Path) {}

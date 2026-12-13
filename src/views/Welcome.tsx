@@ -29,7 +29,6 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import "./Team.css";
 import "./Welcome.css";
 
-const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
@@ -52,8 +51,8 @@ function FoundAction({ row }: { row: FoundRow }) {
       );
     case "installed":
       return <Tag>Instalado</Tag>;
-    case "soon":
-      return <Tag>Pronto en Mac</Tag>;
+    case "unavailable":
+      return <Tag>No disponible aquí</Tag>;
     case "missing":
       return row.link ? (
         <Button size="sm" onClick={() => void openUrl(row.link!.url)}>
@@ -99,7 +98,7 @@ export function WelcomeView() {
   useEffect(scan, [scan]);
 
   const rows = useMemo(() => {
-    const l = local ? localRow(local.data, local.found, MAC) : null;
+    const l = local ? localRow(local.data, local.found) : null;
     return [claudeRow(claude), codexRow(codex), ...(l ? [l] : [])];
   }, [claude, codex, local]);
   const scanning = claude === undefined || codex === undefined || local === null;
