@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { filterModels } from "../pi/bridge";
 import { listModels, type ModelCatalog, type ModelInfo } from "./api";
-import { AGENT_PREFIX, CLAUDE_PREFIX, isAgent, isClaude, useAgentList, workerLabel } from "./workers";
+import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, useAgentList, workerLabel } from "./workers";
 
 let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
@@ -50,7 +50,7 @@ export function visibleModels(c: ModelCatalog | null, current?: string | null): 
   if (!c) return [];
   const list = filterModels(c.models, c.enabledPatterns);
   // Un agente o Claude Code no es un modelo: tienen su propio grupo en el selector.
-  if (current && !isAgent(current) && !isClaude(current) && !list.some((m) => `${m.provider}/${m.id}` === current)) {
+  if (current && !isAgent(current) && !isCliWorker(current) && !list.some((m) => `${m.provider}/${m.id}` === current)) {
     const [provider, ...rest] = current.split("/");
     list.unshift({ provider, id: rest.join("/"), context: "", reasoning: false, images: false });
   }
@@ -92,8 +92,9 @@ export function ModelSelect({
     if (!prev || (a.projectId && !prev.projectId)) byName.set(a.name, a);
   }
   const mine = [...byName.values()];
-  const models = list.filter((m) => m.provider !== "claude-code");
+  const models = list.filter((m) => !CLI_PROVIDERS.includes(m.provider));
   const claude = list.filter((m) => m.provider === "claude-code");
+  const codex = list.filter((m) => m.provider === "codex-cli");
   // El elegido aunque ya no exista (o sea de otro proyecto): se ve qué tiene la tarea. Mientras la
   // lista carga no se sabe: se muestra sin «ya no existe».
   const missing = isAgent(value) && !mine.some((a) => AGENT_PREFIX + a.name === value);
@@ -118,6 +119,17 @@ export function ModelSelect({
             </option>
           ))}
           {isClaude(value) && !claude.some((m) => CLAUDE_PREFIX + m.id === value) && <option value={value}>{workerLabel(value)}</option>}
+        </optgroup>
+      )}
+      {/* Codex CLI hace la tarea entera (engine/workers/codex-rpc.ts), dentro de su sandbox. */}
+      {(codex.length > 0 || isCodex(value)) && (
+        <optgroup label="Codex (en su sandbox)">
+          {codex.map((m) => (
+            <option key={m.id} value={CODEX_PREFIX + m.id} title="Tus permisos de Pilas, y además el sandbox de Codex: solo escribe en la carpeta del proyecto y sin internet (salvo en «auto»).">
+              {workerLabel(CODEX_PREFIX + m.id)}
+            </option>
+          ))}
+          {isCodex(value) && !codex.some((m) => CODEX_PREFIX + m.id === value) && <option value={value}>{workerLabel(value)}</option>}
         </optgroup>
       )}
       {(mine.length > 0 || missing) && (
