@@ -75,12 +75,15 @@ Documentación de Pi (protocolo RPC, eventos, extensiones): `engine/node_modules
 
 ## Uso
 
+Requisitos: Node 22.18+, Rust 1.92+ (rustup) y, en macOS, `xcode-select --install`; en Windows, Visual Studio
+Build Tools (C++) y Git for Windows. `npm run doctor` revisa todo y dice cómo instalar lo que falte.
+
 ```sh
-npm install
-npm run engine:install      # instala Pi fijado en engine/
+npm run setup               # revisa requisitos e instala la interfaz y Pi fijado en engine/ (Windows y macOS)
+npm run tauri dev           # app en modo desarrollo
+npm test                    # pruebas sin modelos ni red (JS/TS + cargo test --lib); las mismas que corre la CI
 npm run smoke               # get_state + modelos (sin UI)
 npm run smoke -- lmstudio/lfm3-1.7b "di hola"   # prueba un prompt (LM Studio con servidor activo)
-npm run tauri dev           # app en modo desarrollo
 src-tauri/target/debug/pilas.exe   # o el exe de desarrollo (el acceso directo): si Vite no corre, lo arranca él
 ```
 

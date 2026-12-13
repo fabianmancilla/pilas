@@ -7,5 +7,8 @@
     "@huggingface/transformers": "4.3.2",
     "@tintinweb/pi-subagents": "0.26.3"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  }
 }
