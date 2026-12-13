@@ -183,6 +183,11 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn contadores_de_gpu() {
+        // Necesita una GPU de verdad: los runners de la CI son máquinas virtuales sin tarjeta.
+        if std::env::var_os("CI").is_some() {
+            eprintln!("contadores_de_gpu: omitida en la CI (sin GPU); corre en una PC con tarjeta");
+            return;
+        }
         let me = std::process::id();
         assert!(usage_mb(&[me]).is_some(), "PDH no respondió");
         let total = dedicated_total_mb();
