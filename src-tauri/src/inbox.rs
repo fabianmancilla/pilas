@@ -176,7 +176,7 @@ fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
 impl Notifier {
     pub fn new(db: Arc<Db>, app: AppHandle, sink: Sink) -> Arc<Notifier> {
         let test = crate::tray::is_test_instance();
-        let base = app.config().identifier.split(".prueba").next().unwrap_or("com.fabia.pilas").to_string();
+        let base = app.config().identifier.split(".prueba").next().unwrap_or("com.efeemece.pilas").to_string();
         let (aumid, display_name) = if test { (format!("{base}.prueba"), "Pilas (prueba)".to_string()) } else { (base, "Pilas".to_string()) };
         Arc::new_cyclic(|me| Notifier {
             db,
