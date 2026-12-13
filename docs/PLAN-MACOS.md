@@ -117,7 +117,7 @@ Lo que ya hay:
 
 | # | Qué | Hoy | En Mac |
 |---|---|---|---|
-| D1 | **Control del escritorio** (cua-driver) | `desktop.ts:33` se apaga si no es `win32`; el paquete es el zip de Windows (`tools-install.ts:28`) | tabla por plataforma con `darwin-arm64` 0.52.0 (existe); descomprimir con `tar`; macOS pide permisos de Accesibilidad y Grabación de pantalla, que el usuario concede en Ajustes del Sistema (lo guía C1), y esos permisos van atados a la firma de la app (ver E) |
+| D1 | **Control del escritorio** (cua-driver) | `desktop.ts:33` se apaga si no es `win32`; el paquete es el zip de Windows (`tools-install.ts:28`) | **Hecho en la rama `f4-escritorio-mac`** (decisión 6): `tools-install.ts` tiene una fila por plataforma; la de Windows conserva sus bytes y la de macOS es `cua-driver-rs-0.52.0-darwin-universal-binary.tar.gz` (SHA-256 `592fdba2…d38b` de checksums.txt, comprobado al bajarlo; binario universal arm64+x86_64 firmado por Cua AI, Developer ID YCK386LBJ7), extraído con `/usr/bin/tar` y sin cuarentena después de la huella. En Mac el servidor corre `cua-driver mcp --direct` con `CUA_DRIVER_EMBEDDED=1`: sin eso, `mcp` lanza `/Applications/CuaDriver.app` (ruta fija en su `bundle.rs`) y comparte su socket con cualquier otra copia; embebido, nunca abre diálogos y los permisos los recibe el **proceso responsable** (Pilas, o la terminal desde la que se abrió en desarrollo; fuente: `Skills/cua-driver/EMBEDDING.md` del release). `desktop_permissions` (platform/mod.rs) los lee sin diálogo con `AXIsProcessTrusted()` y `CGPreflightScreenCaptureAccess()` y dice a qué app se los da macOS; Ajustes › Control del escritorio abre el panel exacto. Si una herramienta falla por permisos, el modelo recibe un aviso que apunta a Ajustes. Pruebas: `engine/scripts/escritorio-test.ts` (`--red` baja el real) y `scripts/ui/escritorio-mac-test.ts` |
 | D2 | **Office** (skill `office`) | `office.ps1` + COM: el Office instalado recalcula, llena índices y dibuja las páginas | **Decidido (Fabian, 12 dic, decisión 5)**: crear y editar con Python igual que en Windows; lo que Python no puede lo hace **Microsoft Office para Mac por AppleScript** (`scripts/office_mac.py`). **Hecho en la rama `f4-office-mac`** (detalle, sandbox, qué mide `pptx_check` y la prueba manual en `docs/OFFICE.md` › macOS): `run.mjs` arma el Python en Mac (probado), el puente AppleScript está construido y probado con un osascript falso; la prueba con Office real la hace Fabian (Excel en su Mac; Word y PowerPoint, en una Mac que los tenga) |
 | D3 | **Pruebas de UI** (`scripts/ui/`) | CDP en el puerto 9223 de WebView2, `bandeja.ps1` | WKWebView no expone CDP: **las pruebas de UI por CDP solo corren en Windows**. En Mac, la verificación visual es manual o con otra herramienta. Hay que tenerlo en cuenta al repartir el trabajo entre máquinas |
 | D4 | `login.cmd` | Windows | lo reemplaza C2; mientras tanto, un `login.sh` equivalente |
@@ -207,8 +207,13 @@ src-tauri/tauri.windows.conf.json · tauri.macos.conf.json   configuración prop
    Los dos en F2; en (b), el mapeo de permisos al sandbox de Codex es la parte delicada.
 3. **Orden**: F1 → **F2 (onboarding y proveedores)** → F3 (locales en Mac).
 4. **Escritorio y Office en Mac (F4)**: esperan hasta terminar F1–F3.
+<<<<<<< HEAD
 5. **Office en Mac (D2, 12 dic)**: crear y editar con Python como en Windows; lo que Python no puede
    (recalcular fórmulas, llenar campos e índice de Word, medir el diseño real de las diapositivas en
    `pptx_check`, exportar PDF, dibujar páginas a PNG, convertir `.ppt/.xls/.doc`) lo hace **el Microsoft
    Office para Mac instalado, por AppleScript** (osascript). Fabian acepta que es más frágil que COM y que
    cada usuario dará el permiso de Automatización (y el acceso a los datos de Office) la primera vez.
+6. **Escritorio en Mac ya** (12 dic): construir el control del escritorio con una guía de permisos (Accesibilidad y
+   Grabación de pantalla) y probarlo en su Mac, sabiendo que, hasta tener la app firmada (F5), macOS pierde esos
+   permisos en cada compilación y hay que volver a darlos. En desarrollo (`npm run tauri dev`) el permiso es de la
+   terminal desde la que se abre Pilas, que no cambia al recompilar.
