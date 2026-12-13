@@ -747,16 +747,20 @@ impl Pool {
             }
             None => (None, None),
         };
-        let special = |m: Option<&str>| m.is_some_and(|m| m.starts_with(crate::worker::AGENT_PREFIX) || m.starts_with(crate::worker::CLAUDE_PREFIX));
+        let special = |m: Option<&str>| m.is_some_and(crate::worker::not_pi_model);
         let before = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
         // Lo que no se podrá lanzar se dice ya (no al reanudar, a veces en una rutina desatendida).
         if model.is_some() && model != before.model {
             let mut probe = before.clone();
             probe.model = model.clone();
-            if let crate::worker::Worker::Claude { .. } = self.worker_of(&probe)? {
-                if crate::pi::claude_bin().is_none() {
+            match self.worker_of(&probe)? {
+                crate::worker::Worker::Claude { .. } if crate::pi::claude_bin().is_none() => {
                     return Err("no encontré Claude Code (el comando `claude`) en esta PC".into());
                 }
+                crate::worker::Worker::Codex { .. } if crate::codex::codex_bin().is_none() => {
+                    return Err("no encontré Codex (el comando `codex`) en esta PC".into());
+                }
+                _ => {}
             }
         }
         // Cambiar a (o desde) un agente o Claude Code cambia el proceso entero, no solo el modelo: el
@@ -1227,7 +1231,7 @@ impl Pool {
         env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
         // Un solo modelo de embeddings para todos (F2.3); sin servicio, el proceso carga el suyo. Claude
         // Code no carga la memoria de Pilas: no lo necesita.
-        let claude = matches!(worker, crate::worker::Worker::Claude { .. });
+        let claude = matches!(worker, crate::worker::Worker::Claude { .. } | crate::worker::Worker::Codex { .. });
         if !claude {
             if let Some(vars) = self.embed.ensure() {
                 env.extend(vars);
@@ -1258,6 +1262,16 @@ impl Pool {
             }
             program = Some(self.cfg.engine.join("workers").join("claude-rpc.ts"));
             args = vec!["--claude-model".to_string(), model.clone()];
+        }
+        if let crate::worker::Worker::Codex { model } = &worker {
+            // Codex CLI hace la tarea entera (engine/workers/codex-rpc.ts); el trabajador lanza `codex exec`
+            // por mensaje y lo mata como árbol al detenerlo. La ruta la pone Pilas (o la prueba).
+            if !env.iter().any(|(k, _)| k == "PILAS_CODEX_BIN") {
+                let bin = crate::codex::codex_bin().ok_or("no encontré Codex (el comando `codex`): instálalo o elige otro modelo")?;
+                env.push(("PILAS_CODEX_BIN".to_string(), bin.to_string_lossy().into_owned()));
+            }
+            program = Some(self.cfg.engine.join("workers").join("codex-rpc.ts"));
+            args = vec!["--codex-model".to_string(), model.clone()];
         }
         if let crate::worker::Worker::Pi { agent: Some(def), .. } = &worker {
             let dir = std::env::temp_dir().join("pilas-agentes");
@@ -2103,7 +2117,7 @@ impl Pool {
         let fallback = match run.model.as_deref() {
             // El modelo de un agente sin modelo propio: el del proyecto si es un modelo, si no el predeterminado.
             Some(m) if m.starts_with(crate::worker::AGENT_PREFIX) => fallback
-                .filter(|f| !f.starts_with(crate::worker::AGENT_PREFIX) && !f.starts_with(crate::worker::CLAUDE_PREFIX))
+                .filter(|f| !crate::worker::not_pi_model(f))
                 .or_else(|| crate::pi::default_model(&self.cfg.agent_dir)),
             _ => fallback,
         };

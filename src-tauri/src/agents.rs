@@ -722,9 +722,9 @@ pub async fn agent_test(
     Ok(run)
 }
 
-/// `agente/…` o `claude-code/…`: valores de «quién lo hace» que no son modelos de Pi (worker.rs).
+/// `agente/…`, `claude-code/…` o `codex-cli/…`: valores de «quién lo hace» que no son modelos de Pi (worker.rs).
 fn not_pi_model(m: &str) -> bool {
-    m.starts_with(crate::worker::AGENT_PREFIX) || m.starts_with(crate::worker::CLAUDE_PREFIX)
+    crate::worker::not_pi_model(m)
 }
 
 /// `20261210-1430`: ordena las carpetas de pruebas por fecha.
