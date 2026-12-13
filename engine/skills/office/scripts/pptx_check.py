@@ -3,6 +3,8 @@
 
 Works for every model (no need to see images): PowerPoint opens the deck hidden and measures
 where each text really lands. Fix every issue, re-run until "issues" is empty.
+Mac (PowerPoint for Mac via AppleScript): same checks; any text PowerPoint could not measure is
+listed in "unmeasured" (unknown, not OK: render it and look, or shorten it).
 
 Usage:
   pptx_check.py deck.pptx
@@ -22,7 +24,7 @@ import json
 import sys
 from pathlib import Path
 
-from office_bridge import office_available, run_office
+from office_bridge import missing_reason, office_available, run_office
 
 
 def main(argv=None) -> int:
@@ -37,8 +39,23 @@ def main(argv=None) -> int:
     if not src.exists():
         print(json.dumps({"ok": False, "error": f"no such file: {src}"}), file=sys.stderr)
         return 1
-    if not office_available():
-        print(json.dumps({"ok": True, "checked": False, "reason": "Microsoft PowerPoint is not installed"}))
+    if not office_available("powerpoint"):
+        out = {"ok": True, "checked": False, "reason": missing_reason("powerpoint").replace("Microsoft Office", "Microsoft PowerPoint")}
+        if sys.platform == "darwin":
+            from office_mac import missing_app_message
+
+            out["guidance"] = missing_app_message("powerpoint", "inspect")
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    if sys.platform == "darwin":
+        from office_mac import inspect_deck
+
+        res = inspect_deck(src, timeout=args.timeout)
+        if not res.get("ok"):
+            print(json.dumps(res, ensure_ascii=False), file=sys.stderr)
+            return 1
+        print(json.dumps({"ok": True, "checked": True, "engine": res["engine"], "slides": res.get("slides"),
+                          "issues": res["issues"], "unmeasured": res["unmeasured"]}, ensure_ascii=False))
         return 0
     res = run_office("inspect", src, timeout=args.timeout)
     if not res.get("ok"):

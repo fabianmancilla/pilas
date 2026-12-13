@@ -3,6 +3,9 @@
 What must always hold: Word fields/TOC get updated, every format renders, legacy files convert,
 and no hidden Excel/Word is ever left running — not after success, not after an error, and an
 orphan left by a killed caller is swept on the next call.
+
+Windows: runs whenever Office is installed. Mac: these drive the real Office for Mac (AppleScript,
+permission prompts), so they only run on request: PILAS_OFFICE_MAC_LIVE=1 (docs/OFFICE.md).
 """
 from __future__ import annotations
 
@@ -19,7 +22,16 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from office_bridge import PS1, _powershell, office_available, run_office  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not office_available(), reason="Microsoft Office not installed")
+WIN = os.name == "nt"
+MAC_LIVE = sys.platform == "darwin" and os.environ.get("PILAS_OFFICE_MAC_LIVE") == "1"
+pytestmark = pytest.mark.skipif(not ((WIN or MAC_LIVE) and office_available()),
+                                reason="Microsoft Office not installed (Mac: set PILAS_OFFICE_MAC_LIVE=1)")
+windows_only = pytest.mark.skipif(not WIN, reason="Windows: COM instances and leases")
+
+
+def needs(*kinds):
+    # Windows: any Office (as before). Mac: the Office for Mac apps the test drives.
+    return pytest.mark.skipif(not all(office_available(k) for k in kinds), reason=f"needs {', '.join(kinds)}")
 
 
 def run(script, *args):
@@ -33,6 +45,11 @@ def run(script, *args):
 
 
 def pids(name):
+    if not WIN:
+        app = {"EXCEL": "Microsoft Excel", "WINWORD": "Microsoft Word"}[name]
+        out = subprocess.run(["/usr/bin/pgrep", "-f", f"/Contents/MacOS/{app}$"], capture_output=True, text=True,
+                             check=False).stdout
+        return {int(p) for p in out.split()}
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}.EXE", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True, errors="replace", check=False).stdout
     return {int(l.split('","')[1]) for l in out.splitlines() if l.startswith('"')}
@@ -59,6 +76,7 @@ def make_docx(path, toc=True):
     run("docx_create.py", sp, path)
 
 
+@needs("word")
 def test_word_fields_fill_the_toc(tmp_path, no_leftovers):
     doc = tmp_path / "informe.docx"
     make_docx(doc)
@@ -69,6 +87,7 @@ def test_word_fields_fill_the_toc(tmp_path, no_leftovers):
     assert "Introducción" in body and "Resultados" in body
 
 
+@needs("word", "excel")
 def test_render_word_and_excel(tmp_path, no_leftovers):
     doc = tmp_path / "a.docx"
     make_docx(doc, toc=False)
@@ -81,6 +100,7 @@ def test_render_word_and_excel(tmp_path, no_leftovers):
     assert r["rendered"] and len(r["pages"]) >= 1
 
 
+@needs("word", "excel")
 def test_convert_and_error_leave_nothing(tmp_path, no_leftovers):
     doc = tmp_path / "b.docx"
     make_docx(doc, toc=False)
@@ -92,6 +112,7 @@ def test_convert_and_error_leave_nothing(tmp_path, no_leftovers):
     assert res["ok"] is False and res["error"]
 
 
+@needs("powerpoint")
 def test_pptx_check_finds_overlap_and_16x9_is_centered(tmp_path):
     spec = {"slides": [
         {"layout": "title", "title": "Café", "subtitle": "Donde tu energía se recarga",
@@ -125,6 +146,7 @@ def test_xlsx_chart_keeps_its_axes(tmp_path):
     assert re.findall(r'<(?:c:)?delete val="(\d)"', xml) == ["0", "0"], xml[:300]
 
 
+@windows_only
 def test_sweep_kills_an_orphan_of_a_dead_caller(tmp_path):
     lease_dir = Path(os.environ["USERPROFILE"]) / ".pilas" / "tools" / "office-com"
     lease_dir.mkdir(parents=True, exist_ok=True)
