@@ -43,8 +43,8 @@ Codex corre con tres capas, y ninguna le da más de lo que Pilas daría:
 | Modo de Pilas | `sandbox_mode` | Red | Aprobación | Qué cambia con Codex |
 |---|---|---|---|---|
 | mirar («Solo mirar») | `read-only` | no | `never` | aunque permitas un cambio en la tarjeta, no se escribe |
-| estricto | `workspace-write` | no | `never` | sin internet; solo escribe en la carpeta del proyecto |
-| seguro (por defecto) | `workspace-write` | no | `never` | sin internet; solo escribe en la carpeta del proyecto |
+| estricto | `workspace-write` | sí | `never` | solo escribe en la carpeta del proyecto |
+| seguro (por defecto) | `workspace-write` | sí | `never` | solo escribe en la carpeta del proyecto (con internet por decisión de Fabian, 12 dic) |
 | auto («Sin preguntar») | `workspace-write` | sí | `never` | **no sale de la carpeta del proyecto**, aunque Pilas lo permitiría |
 | cualquier otro | `read-only` | no | `never` | lo más restrictivo |
 

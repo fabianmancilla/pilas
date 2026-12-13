@@ -29,7 +29,7 @@ const check = (name, ok, extra) => {
 // ─────────── 1. Mapeo de permisos (sin procesos) ───────────
 
 const hooks = { start: "h start", gate: "h gate", post: "h post" };
-const expected = { mirar: ["read-only", false], estricto: ["workspace-write", false], seguro: ["workspace-write", false], auto: ["workspace-write", true] };
+const expected = { mirar: ["read-only", false], estricto: ["workspace-write", true], seguro: ["workspace-write", true], auto: ["workspace-write", true] };
 for (const mode of [...ALL_MODES, "desconocido"]) {
   const a = permissionArgs(mode, hooks);
   const s = sandboxFor(mode);
@@ -128,7 +128,7 @@ try {
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
   const a1 = lastArgs();
   check("lanzó `codex exec --json … -m gpt-prueba -` (mensaje por stdin)", a1[0] === "exec" && a1[1] !== "resume" && a1.includes("--json") && a1[a1.indexOf("-m") + 1] === "gpt-prueba" && a1[a1.length - 1] === "-", a1);
-  check("modo seguro → workspace-write sin red", a1.includes('sandbox_mode="workspace-write"') && a1.includes("sandbox_workspace_write.network_access=false"), a1);
+  check("modo seguro → workspace-write con red", a1.includes('sandbox_mode="workspace-write"') && a1.includes("sandbox_workspace_write.network_access=true"), a1);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
   check(`herramientas con nombres de Pi (${SHELL}, edit, ${SHELL} negado, write)`, JSON.stringify(starts) === JSON.stringify([SHELL, "edit", SHELL, "write"]), starts);
   check("borrar preguntó con 🔐 una sola vez", asked.length === 1 && asked[0].startsWith("🔐 Codex quiere") && /borrar/.test(asked[0]), asked);

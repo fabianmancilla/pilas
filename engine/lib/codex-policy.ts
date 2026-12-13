@@ -48,10 +48,11 @@ export type Sandbox = { sandbox: "read-only" | "workspace-write"; network: boole
 export function sandboxFor(mode: Mode | string): Sandbox {
   switch (mode) {
     case "auto":
-      return { sandbox: "workspace-write", network: true, approval: "never" };
     case "seguro":
     case "estricto":
-      return { sandbox: "workspace-write", network: false, approval: "never" };
+      // Con internet (decisión de Fabian, 12 dic: `npm install`, `git pull`, etc.); los comandos siguen
+      // pasando por el guardián de Pilas y solo escriben dentro de la carpeta del proyecto.
+      return { sandbox: "workspace-write", network: true, approval: "never" };
     default:
       // «mirar» y cualquier modo que no conozcamos: lo más restrictivo.
       return { sandbox: "read-only", network: false, approval: "never" };
@@ -62,7 +63,7 @@ export function sandboxFor(mode: Mode | string): Sandbox {
 export function sandboxNote(mode: Mode | string): string | null {
   if (mode === "mirar") return "Con Codex, «Solo mirar» no escribe nada, aunque lo permitas en la tarjeta (sandbox de solo lectura).";
   if (mode === "auto") return "Con Codex, «Sin preguntar» trabaja solo dentro de la carpeta del proyecto (sandbox de Codex).";
-  return "Con Codex, los comandos corren sin internet y solo escriben dentro de la carpeta del proyecto (sandbox de Codex).";
+  return "Con Codex, los comandos solo escriben dentro de la carpeta del proyecto (sandbox de Codex).";
 }
 
 /** Valor TOML de una cadena (JSON es un subconjunto válido de las cadenas básicas de TOML). */
