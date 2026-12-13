@@ -212,14 +212,10 @@ fn valid_name(n: &str) -> bool {
 pub(crate) fn curl_json(url: &str) -> Option<(u16, Value)> {
     let mut cmd = std::process::Command::new("curl.exe");
     cmd.args(["-s", "--max-time", "10", "-w", "\n%{http_code}", url]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::prepare_std(&mut cmd);
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null());
     let child = cmd.spawn().ok()?;
-    crate::jobs::tie_std(&child);
+    crate::platform::tie_std(&child);
     let out = child.wait_with_output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (body, code) = text.rsplit_once('\n')?;

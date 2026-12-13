@@ -54,6 +54,14 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# Avisos del sistema en macOS (en Windows, los toasts de WinRT de inbox.rs).
+[target."cfg(target_os = \"macos\")".dependencies]
+tauri-plugin-notification = "2"
+
+# Señales para apagar grupos de procesos (platform/unix.rs). Ya venía en el árbol de dependencias.
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
 [target."cfg(windows)".dependencies]
 win32job = "2.1.0"
 # F2.5: avisos de Windows nativos (WinRT) con nombre «Pilas» y clic → Inicio. Las mismas versiones que

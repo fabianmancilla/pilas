@@ -156,6 +156,13 @@ Lo que ya hay:
 | **F4** | Escritorio (D1) y Office (D2) en Mac | según lo que se decida | Mac |
 | **F5** | Empaquetado, firma, notarización e instaladores (E) | `.dmg` firmado que abre en otra Mac | CI + Mac |
 
+## Estado (rama `plataformas`)
+
+| Fase | Estado |
+|---|---|
+| F0 | Hecha (12 dic): `.gitattributes`, `npm run setup/doctor/test`, mínimos Node 22.18 / Rust 1.92, CI Windows + macOS en verde; Fabian compiló y abrió el `.exe` en su PC sin cambios |
+| F1 | En curso. Hecho: A1 procesos (Job Objects movidos a `platform/windows.rs`; en macOS grupos de procesos + vigía, probado con salida normal y `kill -9`), A2 PATH del shell de login al abrir desde Finder, A3 reabrir desde el Dock, A4 avisos con `tauri-plugin-notification` (solo macOS), A8 «mostrar en carpeta» (`open -R`). Falta: probar A3/A4 a mano, A6 arrancar con el sistema, A7 soltar carpetas (en Windows usa WebView2; en macOS no hay equivalente todavía), ícono *template* de la barra de menús |
+
 ## Estructura: núcleo común + una carpeta por plataforma (decisión de Fabian, 12 dic)
 
 «Dos apps distintas» que cada quien compila según su sistema, con las funciones escritas una sola vez:

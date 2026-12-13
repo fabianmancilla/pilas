@@ -13,7 +13,6 @@ mod gpumem;
 mod helpers;
 mod ids;
 mod inbox;
-mod jobs;
 mod knowledge;
 mod local;
 mod local_adjust;
@@ -36,6 +35,8 @@ mod runs;
 mod schedule;
 mod scheduler;
 mod sessions;
+// Solo lo usa Windows (platform/windows.rs); sus pruebas son puras y corren en las dos.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod shellenv;
 mod system;
 mod titles;
@@ -48,12 +49,13 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Antes de crear hilos: el entorno que heredan Pi y bash (rutas /tmp en Windows).
-    shellenv::apply();
+    // Antes de crear hilos: el entorno que heredan Pi y bash (rutas /tmp en Windows; en macOS, el PATH del
+    // shell del usuario si se abrió desde Finder).
+    platform::prepare_env();
     let mut context = tauri::generate_context!();
     tray::mark_test_instance(&mut context);
     // La vista previa de lo que crea una tarea (pilas-vista://, preview.rs).
-    preview::register(tauri::Builder::default())
+    platform::with_plugins(preview::register(tauri::Builder::default()))
         // Primero: si ya hay una Pilas abierta, esta le pasa sus argumentos y termina (F1.11).
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == tray::QUIT_ARG) {
@@ -343,11 +345,17 @@ pub fn run() {
         .build(context)
         .expect("error al iniciar Pilas")
         .run(|app, event| {
-            // Al salir: apagar los procesos Pi (el Job Object de cada uno mata su árbol).
+            // Al salir: apagar los procesos Pi y, después, lo que quede (en Windows lo hacen los Job Objects;
+            // en macOS, matar sus grupos de procesos).
             if let tauri::RunEvent::Exit = event {
                 if let Some(pool) = app.try_state::<Arc<pool::Pool>>() {
                     pool.shutdown();
                 }
+                platform::shutdown_children();
+            }
+            // macOS: clic en el Dock con la ventana oculta.
+            if platform::reopened(&event) {
+                tray::open_by_user(app);
             }
         });
 }

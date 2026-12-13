@@ -454,8 +454,7 @@ struct Running {
     generation: u64,
     pid: u32,
     kill: Option<oneshot::Sender<()>>,
-    #[cfg(windows)]
-    _job: win32job::Job,
+    _tree: crate::platform::Tree,
 }
 
 static GLOBAL: OnceLock<Arc<LocalEngine>> = OnceLock::new();
@@ -868,21 +867,10 @@ impl LocalEngine {
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log2))
             .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        crate::platform::prepare(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar {}: {e}", exe.display()))?;
         // Los modelos corren en procesos hijos del router: heredan este Job y mueren con Pilas.
-        #[cfg(windows)]
-        let job = {
-            let job = win32job::Job::create().map_err(|e| format!("Job Object: {e}"))?;
-            let mut info = job.query_extended_limit_info().map_err(|e| format!("Job Object: {e}"))?;
-            info.limit_kill_on_job_close();
-            job.set_extended_limit_info(&info).map_err(|e| format!("Job Object: {e}"))?;
-            if let Some(handle) = child.raw_handle() {
-                job.assign_process(handle as isize).map_err(|e| format!("Job Object: {e}"))?;
-            }
-            job
-        };
+        let tree = crate::platform::Tree::new(&child)?;
         i.generation += 1;
         let generation = i.generation;
         let pid = child.id().unwrap_or_default();
@@ -905,8 +893,7 @@ impl LocalEngine {
             generation,
             pid,
             kill: Some(kill_tx),
-            #[cfg(windows)]
-            _job: job,
+            _tree: tree,
         });
         Ok(())
     }
@@ -1260,7 +1247,7 @@ pub fn local_reveal(path: String) -> Result<(), String> {
     if !e.owns_file(&p) {
         return Err("ese archivo no es de un modelo dado de alta".into());
     }
-    std::process::Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::platform::reveal(&p)
 }
 
 /// Cuándo se nota un ajuste: `ahora` (no estaba cargado, o se descargó) o `al_terminar` (una tarea lo usa).
@@ -1343,11 +1330,7 @@ fn set_download(estado: &str, detalle: String, hecho_mb: u64, total_mb: Option<u
 }
 
 fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::prepare_std(cmd);
     cmd
 }
 
@@ -1378,7 +1361,7 @@ fn download_engine(e: &LocalEngine) -> Result<(), String> {
         let mut cmd = std::process::Command::new("curl.exe");
         hidden(cmd.args(["-sL", "--fail", "--max-time", "1800", "-o"]).arg(&zip).arg(ENGINE.zip_url)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar curl: {e}"))?;
-        crate::jobs::tie_std(&child);
+        crate::platform::tie_std(&child);
         loop {
             let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
             set_download("bajando", "Descargando de GitHub (lemonade-sdk)…".into(), got >> 20, total.map(|t| t >> 20));

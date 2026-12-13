@@ -262,10 +262,9 @@ pub async fn preview_office(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: St
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    crate::platform::prepare(&mut cmd);
     let child = cmd.spawn().map_err(|e| format!("no pude lanzar Node: {e}"))?;
-    crate::jobs::tie_tokio(&child);
+    crate::platform::tie(&child);
     let out = tokio::time::timeout(std::time::Duration::from_secs(300), child.wait_with_output())
         .await
         .map_err(|_| "Office tardó más de 5 minutos en abrirlo".to_string())?

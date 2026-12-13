@@ -57,8 +57,7 @@ struct Running {
     kill: Option<oneshot::Sender<()>>,
     /// Mientras esté abierto el servicio sigue; si Pilas muere, se cierra y el servicio termina.
     _stdin: Option<ChildStdin>,
-    #[cfg(windows)]
-    _job: win32job::Job,
+    _tree: crate::platform::Tree,
 }
 
 /// 128 bits al azar (las llaves de `RandomState` vienen del sistema operativo).
@@ -173,21 +172,10 @@ impl EmbedService {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        crate::platform::prepare(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("no pude lanzar el servicio de embeddings: {e}"))?;
 
-        #[cfg(windows)]
-        let job = {
-            let job = win32job::Job::create().map_err(|e| format!("Job Object: {e}"))?;
-            let mut info = job.query_extended_limit_info().map_err(|e| format!("Job Object: {e}"))?;
-            info.limit_kill_on_job_close();
-            job.set_extended_limit_info(&info).map_err(|e| format!("Job Object: {e}"))?;
-            if let Some(handle) = child.raw_handle() {
-                job.assign_process(handle as isize).map_err(|e| format!("Job Object: {e}"))?;
-            }
-            job
-        };
+        let tree = crate::platform::Tree::new(&child)?;
 
         i.generation += 1;
         let generation = i.generation;
@@ -229,8 +217,7 @@ impl EmbedService {
             pid,
             kill: Some(kill_tx),
             _stdin: stdin,
-            #[cfg(windows)]
-            _job: job,
+            _tree: tree,
         });
         Ok(())
     }
