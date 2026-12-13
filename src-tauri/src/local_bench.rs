@@ -912,4 +912,68 @@ mod tests {
         assert_eq!(thousands(75395), "75,395");
         assert_eq!(thousands(444), "444");
     }
+
+    /// «Dar de alta» completo con el motor real y un GGUF chico (`PILAS_PRUEBA_GGUF`, idealmente en una
+    /// carpeta `models--<org>--<repo>` para que compruebe su origen y su huella en Hugging Face). El motor
+    /// sale de `PILAS_MOTORES_DIR`; el registro y el agente, de una carpeta temporal. Al final no queda
+    /// ningún llama-server.
+    /// `PILAS_PRUEBA_GGUF=… PILAS_MOTORES_DIR=… cargo test --lib -- --ignored dar_de_alta_real --nocapture`
+    #[test]
+    #[ignore = "usa el motor real y un modelo (PILAS_PRUEBA_GGUF)"]
+    fn dar_de_alta_real() {
+        use crate::db::{Db, Paths};
+        use crate::pool::{Pool, PoolConfig, Sink};
+        let gguf = PathBuf::from(std::env::var_os("PILAS_PRUEBA_GGUF").expect("falta PILAS_PRUEBA_GGUF"));
+        assert!(gguf.is_file(), "falta {}", gguf.display());
+        assert_eq!(crate::local::tests::llama_servers(), 0, "cierra los llama-server que estén corriendo antes de la prueba");
+        let tmp = std::env::temp_dir().join(format!("pilas-alta-{}", std::process::id()));
+        let (agent, registry) = (tmp.join("agent"), tmp.join("registro"));
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(&registry).unwrap();
+        let engines = crate::local::motores_dir().unwrap();
+        tauri::async_runtime::block_on(async {
+            let eng = crate::local::prepare_with(&agent, &registry, &engines);
+            assert!(eng.exe().is_some(), "falta el motor en {}: corre antes motor_local_real con PILAS_PRUEBA_DESCARGAR=1", engines.display());
+            crate::local::set_global(eng.clone());
+            let db = Arc::new(Db::open_in_memory(Paths { projects_dir: tmp.join("Pilas"), backups_dir: None }).unwrap());
+            let sink: Sink = Arc::new(|_| {});
+            let pool = Pool::new(db, PoolConfig::new(crate::pi::engine_dir(), agent.clone()), sink);
+            let job = Arc::new(Job {
+                view: Mutex::new(JobView {
+                    ruta: gguf.to_string_lossy().into_owned(),
+                    nombre: crate::local_found::model_name(&gguf, read_gguf(&gguf).ok().as_ref()),
+                    remide: None,
+                    estado: "corriendo".into(),
+                    pasos: TITLES.iter().map(|t| Step { titulo: (*t).into(), estado: "espera".into(), detalle: None }).collect(),
+                    pruebas: vec![],
+                    propuesta: None,
+                    inicio: 0,
+                }),
+                stop: AtomicBool::new(false),
+                answer: Mutex::new(None),
+            });
+            let t0 = Instant::now();
+            let (j, p, g) = (job.clone(), pool.clone(), gguf.clone());
+            let result = tokio::task::spawn_blocking(move || super::run(&j, &p, &g, None)).await.unwrap();
+            let v = job.view.lock().unwrap().clone();
+            for s in &v.pasos {
+                eprintln!("[{}] {}: {}", s.estado, s.titulo, s.detalle.as_deref().unwrap_or(""));
+            }
+            for t in &v.pruebas {
+                eprintln!("  prueba: {} · {:?} t/s · {:?} MB · {}{}", t.nombre, t.escribe.map(|x| (x * 10.0).round() / 10.0), t.memoria_mb, t.texto, if t.elegida { " (elegida)" } else { "" });
+            }
+            eprintln!("midió en {:.0} s", t0.elapsed().as_secs_f64());
+            result.unwrap();
+            assert!(v.pasos[..4].iter().all(|s| s.estado == "ok"), "los cuatro primeros pasos, bien");
+            assert!(matches!(v.pasos[4].estado.as_str(), "ok" | "aviso"), "la tarea corta: {:?}", v.pasos[4]);
+            let model = v.propuesta.clone().expect("propuesta");
+            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(ENGINE.name));
+            eprintln!("propuesta: {} · {}K · {:?}", model.id, model.contexto / 1024, model.medicion.as_ref().and_then(|m| m.resumen.clone()));
+            eng.add(model.clone()).unwrap();
+            assert!(eng.registry().modelos.iter().any(|m| m.id == model.id), "quedó dado de alta");
+            assert_eq!(crate::local::tests::llama_servers(), 0, "no quedó ningún llama-server midiendo");
+            eng.stop();
+        });
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

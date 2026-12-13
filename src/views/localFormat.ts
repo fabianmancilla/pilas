@@ -9,3 +9,7 @@ export const ctxLabel = (v: number | string | null | undefined) => {
 export const gb = (mb: number) => `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB`;
 export const size = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`);
 export const tps = (n: number | null | undefined) => (n == null ? null : `${n >= 100 ? Math.round(n) : Math.round(n * 10) / 10} t/s`);
+/** Quién publica el motor (`https://github.com/<org>/…`): `lemonade-sdk` en Windows, `ggml-org` en Mac; `null` sin motor. */
+export const engineOrg = (url: string) => /^https:\/\/github\.com\/([^/]+)\//.exec(url)?.[1] ?? null;
+/** El build del motor por su nombre: «llama.cpp Metal (ggml-org b13146)» → «b13146». */
+export const engineBuild = (name: string) => /\bb\d+\b/.exec(name)?.[0] ?? null;

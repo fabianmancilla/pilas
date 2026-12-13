@@ -208,9 +208,9 @@ fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 96 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// `curl` de Windows (viene con el sistema): sin dependencias HTTPS nuevas en Pilas.
+/// El `curl` del sistema (Windows y macOS lo traen): sin dependencias HTTPS nuevas en Pilas.
 pub(crate) fn curl_json(url: &str) -> Option<(u16, Value)> {
-    let mut cmd = std::process::Command::new("curl.exe");
+    let mut cmd = std::process::Command::new(crate::platform::CURL);
     cmd.args(["-s", "--max-time", "10", "-w", "\n%{http_code}", url]);
     crate::platform::prepare_std(&mut cmd);
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null());

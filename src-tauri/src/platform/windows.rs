@@ -109,3 +109,45 @@ pub fn reveal(p: &Path) -> Result<(), String> {
 pub fn reopened(_event: &tauri::RunEvent) -> bool {
     false
 }
+
+// ── Motor local (local.rs: «Falta el motor» → Descargar) ───────────────────────────────────────────────
+//
+// Movido tal cual de local.rs: curl y tar de Windows 10+, y Microsoft Defender sobre el zip.
+
+/// `curl` que trae Windows (sin dependencias HTTPS nuevas en Pilas).
+pub const CURL: &str = "curl.exe";
+
+/// El ejecutable del motor.
+pub const ENGINE_EXE: &str = "llama-server.exe";
+
+/// Lo que dice al terminar bien.
+pub const ENGINE_READY: &str = "Motor listo: huella correcta y Defender sin amenazas.";
+
+/// Con la huella ya comprobada: lo revisa con Defender. `step` muestra el paso en la UI.
+pub fn engine_scan(archive: &Path, step: &dyn Fn(&str)) -> Result<(), String> {
+    step("Revisándolo con Microsoft Defender…");
+    let mp = std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("Windows Defender").join("MpCmdRun.exe");
+    if mp.is_file() {
+        let mut cmd = std::process::Command::new(&mp);
+        prepare_std(&mut cmd);
+        let st = cmd.args(["-Scan", "-ScanType", "3", "-File"]).arg(archive).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|e| e.to_string())?;
+        if st.code() == Some(2) {
+            return Err("Defender encontró una amenaza en lo descargado: no se usa".into());
+        }
+    }
+    Ok(())
+}
+
+/// Descomprime el zip con el `tar` de Windows.
+pub fn engine_extract(archive: &Path, into: &Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(r"C:\Windows\System32\tar.exe");
+    prepare_std(&mut cmd);
+    let st = cmd.arg("-xf").arg(archive).arg("-C").arg(into).status().map_err(|e| format!("no pude descomprimir: {e}"))?;
+    if !st.success() {
+        return Err("no pude descomprimir el motor".into());
+    }
+    Ok(())
+}
+
+/// Nada que hacer: Windows no marca lo que baja curl.
+pub fn engine_trust(_dir: &Path, _exe: &Path) {}

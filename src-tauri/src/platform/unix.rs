@@ -232,6 +232,30 @@ pub(crate) fn merge_path(login: &str, current: &str) -> String {
     login.split(':').chain(current.split(':')).filter(|p| !p.is_empty() && seen.insert(*p)).collect::<Vec<_>>().join(":")
 }
 
+// ── Motor local (local.rs: «Falta el motor» → Descargar) ───────────────────────────────────────────────
+
+/// `curl` del sistema, por ruta absoluta (abierta desde Finder, la app no ve el PATH del usuario).
+pub const CURL: &str = "/usr/bin/curl";
+
+/// El ejecutable del motor (las bibliotecas `.dylib` van a su lado: lo busca en `@loader_path`).
+pub const ENGINE_EXE: &str = "llama-server";
+
+/// Con la huella ya comprobada no hay otra revisión: en lugar de Defender, la huella fija.
+pub fn engine_scan(_archive: &std::path::Path, _step: &dyn Fn(&str)) -> Result<(), String> {
+    Ok(())
+}
+
+/// Descomprime el tar.gz con el `tar` del sistema (conserva los enlaces de las bibliotecas).
+pub fn engine_extract(archive: &std::path::Path, into: &std::path::Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("/usr/bin/tar");
+    prepare_std(&mut cmd);
+    let st = cmd.arg("-xf").arg(archive).arg("-C").arg(into).stdin(std::process::Stdio::null()).status().map_err(|e| format!("no pude descomprimir: {e}"))?;
+    if !st.success() {
+        return Err("no pude descomprimir el motor".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
