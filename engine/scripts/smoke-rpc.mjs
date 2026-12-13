@@ -6,6 +6,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killTree, spawnTree } from "../lib/process-tree.ts";
 
 const engine = join(dirname(fileURLToPath(import.meta.url)), "..");
 // SMOKE_PI_DIR=<carpeta con node_modules/@earendil-works/pi-coding-agent>: otra versión de Pi (las extensiones siguen siendo las del repo).
@@ -26,7 +27,8 @@ const [modelArg, promptArg] = process.argv.slice(2);
 const sessionArgs = process.env.SMOKE_PERSIST ? [] : ["--no-session"];
 // SMOKE_ARGS="--no-skills" (u otros): argumentos extra para Pi, p. ej. medir el prompt sin la lista de skills.
 const extraArgs = (process.env.SMOKE_ARGS ?? "").split(" ").filter(Boolean);
-const child = spawn(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...extraArgs, "--agent-dir", agentDir, ...exts, ...builtinSkills], {
+// spawnTree: en macOS/Linux, Pi en grupo propio para matarlo con todo lo que lance (servidores MCP).
+const child = spawnTree(process.execPath, [cli, "--mode", "rpc", ...sessionArgs, ...extraArgs, "--agent-dir", agentDir, ...exts, ...builtinSkills], {
   stdio: ["pipe", "pipe", "pipe"],
   env: { ...process.env, PI_SKIP_VERSION_CHECK: "1" },
 });
@@ -224,7 +226,7 @@ try {
     killer.on("exit", () => process.exit());
     setTimeout(() => process.exit(), 5000);
   } else {
-    child.kill();
+    killTree(child);
     process.exit();
   }
 }
