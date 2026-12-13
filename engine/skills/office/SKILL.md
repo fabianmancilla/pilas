@@ -1,13 +1,17 @@
 ---
 name: office
-description: Create, edit and check PowerPoint (.pptx), Excel (.xlsx/.csv) and Word (.docx) files; the installed Microsoft Office recalculates, renders pages to PNG and converts .ppt/.xls/.doc.
+description: Create, edit and check PowerPoint (.pptx), Excel (.xlsx/.csv) and Word (.docx) files; the installed Microsoft Office (Windows or Mac) recalculates, renders pages to PNG and converts .ppt/.xls/.doc.
 ---
 
 # Office files
 
 Small CLIs (python-pptx, openpyxl, python-docx) build and edit the files; the user's
-installed Microsoft Office (hidden, macros off, always closed afterwards) does what those
-libraries cannot: recalculate formulas, fill Word fields/TOC, export PDF, render pages.
+installed Microsoft Office (macros off) does what those libraries cannot: recalculate
+formulas, fill Word fields/TOC, export PDF, render pages, measure slide layout.
+- Windows: Office by COM, hidden, always closed afterwards.
+- Mac: Microsoft Excel/Word/PowerPoint for Mac by AppleScript, on a copy; only what Pilas opened
+  is closed. Each step needs its own app (`xlsx_recalc` → Excel, `office_tool fields` → Word,
+  `pptx_check` → PowerPoint). The first use asks the user to allow Pilas to control that app.
 
 ## Run
 
@@ -37,6 +41,12 @@ The first call prepares a private Python (~1 min, once). Helpers print JSON; exi
 
 - Never unzip and edit the XML, never `write` over an Office file: always the helpers.
 - A file open in the user's Office can't be saved: ask them to close it, then retry.
+- No Office, or (Mac) not the app that step needs: create/edit still work; the helper says what is
+  missing (`checked`/`recalculated`/`rendered: false`, or an `error`). Tell the user, don't retry.
+- `"permission": "automation"` in an error: macOS blocked control of Office. Give the user the steps
+  in `error` (System Settings › Privacy & Security › Automation) and retry after they allow it.
+- Mac `pptx_check`: shapes in `unmeasured` were not measured (unknown, not OK): render and look,
+  or keep that text short.
 - python-pptx cannot create SmartArt or animations (existing ones are kept untouched).
 - Text in Word/PowerPoint is split into runs: replace helpers merge equal-format runs first.
 - Spec files are UTF-8 JSON; sizes in inches, colors `RRGGBB`.
