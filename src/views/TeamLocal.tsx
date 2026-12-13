@@ -38,7 +38,7 @@ import {
 } from "../work/api";
 import { reloadModels } from "../work/models";
 
-import { ctxLabel, errText, gb, size, tps } from "./localFormat";
+import { ctxLabel, engineBuild, engineOrg, errText, gb, size, tps } from "./localFormat";
 import { AdjustCard, saved } from "./TeamLocalAdjust";
 
 export { ctxLabel };
@@ -194,6 +194,7 @@ function personal(p: LocalPublisher | undefined) {
 function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; onReady: () => void }) {
   const [dl, setDl] = useState<EngineDownload | null>(null);
   const status = overview.status;
+  const org = engineOrg(overview.engineUrl);
   useEffect(() => {
     if (!dl || dl.estado === "listo" || dl.estado === "error") return;
     const t = window.setInterval(() => {
@@ -220,7 +221,7 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
     <div className="lm-engine">
       {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="alert" />}
       <b>{status.estado === "falta" ? "Falta el motor para correr estos modelos" : "El motor que hay no es el esperado: Pilas no lo usa"}</b>
-      {busy ? (
+      {busy || !org ? (
         <span />
       ) : (
         <Button size="sm" variant="primary" icon="arrowDown" onClick={() => void start()}>
@@ -233,10 +234,20 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
             {dl.detalle}
             {dl.estado === "bajando" && dl.hechoMb > 0 ? ` ${dl.hechoMb}${dl.totalMb ? ` de ${dl.totalMb}` : ""} MB` : ""}
           </>
-        ) : (
+        ) : org === "lemonade-sdk" ? (
           <>
             {overview.engine}, de <b>lemonade-sdk</b> (proyecto de AMD en GitHub). Pilas comprueba su huella SHA-256 fija y lo revisa con Defender antes de usarlo; no instala nada en Windows.
           </>
+        ) : org === "ggml-org" ? (
+          <>
+            {overview.engine}, de <b>ggml-org</b> (la organización oficial de llama.cpp en GitHub), con Metal. Pilas comprueba su huella SHA-256 fija antes de usarlo y solo le quita la cuarentena de macOS a lo verificado; no instala nada en tu Mac.
+          </>
+        ) : org ? (
+          <>
+            {overview.engine}, de <b>{org}</b> en GitHub. Pilas comprueba su huella SHA-256 fija antes de usarlo.
+          </>
+        ) : (
+          <>Pilas todavía no tiene motor para esta computadora: en Mac, los modelos locales necesitan Apple Silicon.</>
         )}
       </small>
       {dl?.estado === "bajando" && dl.totalMb ? (
@@ -286,7 +297,7 @@ export function LocalGroup({
   const status = data.overview.status;
   const cur = current(live);
   const side =
-    status.estado === "listo" ? "llama.cpp b1404 · listo · uno cargado a la vez" : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
+    status.estado === "listo" ? `llama.cpp ${engineBuild(data.overview.engine) ?? ""} · listo · uno cargado a la vez` : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
   return (
     <>
     <div className="team-group">

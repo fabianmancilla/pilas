@@ -15,6 +15,7 @@ import { pilasDir } from "../../engine/lib/pilas-home.ts";
 // onboarding.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
 const o = await import("../../src/work/onboarding.ts");
+const lf = await import("../../src/views/localFormat.ts");
 
 let n = 0;
 function caso(nombre: string, fn: () => void) {
@@ -33,7 +34,7 @@ const claude = (p: Partial<ClaudeStatus>): ClaudeStatus => ({ installed: true, p
 const codex = (p: Partial<CodexStatus>): CodexStatus => ({ installed: true, path: "/x/codex", version: "0.147.0", loggedIn: false, login: null, error: null, ...p });
 const local = (models: number, estado: "listo" | "falta"): LocalModels =>
   ({
-    overview: { engine: "llama.cpp", engineUrl: "", engineSha256: "", status: estado === "listo" ? { estado, exe: "x" } : { estado, carpeta: "x" }, models: [], skipped: [], port: 0, running: false },
+    overview: { engine: "llama.cpp", engineUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b13146/x.tar.gz", engineSha256: "", status: estado === "listo" ? { estado, exe: "x" } : { estado, carpeta: "x" }, models: [], skipped: [], port: 0, running: false },
     models: Array.from({ length: models }, (_, i) => ({ id: `m${i}` })),
     lmstudioDuplicates: [],
   }) as unknown as LocalModels;
@@ -90,13 +91,25 @@ caso("Codex: instalado, sesión de ChatGPT o de llave, o cómo instalarlo", () =
   assert.match(o.codexRow(codex({ loggedIn: false })).hint ?? "", /codex login/);
 });
 
-caso("modelos locales: sin ninguno no hay fila; en Mac, «pronto»; en Windows, el flujo de Equipo", () => {
-  assert.equal(o.localRow(null, 0, false), null);
-  assert.equal(o.localRow(local(0, "falta"), 0, true), null);
-  assert.equal(o.localRow(local(1, "listo"), 2, true)?.state, "soon");
-  assert.equal(o.localRow(local(2, "listo"), 0, false)?.state, "ready");
-  assert.equal(o.localRow(local(2, "falta"), 0, false)?.state, "engine");
-  assert.equal(o.localRow(local(0, "falta"), 3, false)?.state, "enroll");
+caso("modelos locales: sin ninguno no hay fila; el flujo de Equipo en Windows y en Mac; sin motor, no disponible", () => {
+  assert.equal(o.localRow(null, 0), null);
+  assert.equal(o.localRow(local(0, "falta"), 0), null);
+  assert.equal(o.localRow(local(2, "listo"), 0)?.state, "ready");
+  assert.equal(o.localRow(local(2, "falta"), 0)?.state, "engine");
+  assert.equal(o.localRow(local(0, "falta"), 3)?.state, "enroll");
+  assert.equal(o.localRow(null, 3)?.state, "enroll", "sin respuesta del motor, igual se ofrece dar de alta");
+  const sinMotor = local(1, "falta");
+  sinMotor.overview.engineUrl = "";
+  assert.equal(o.localRow(sinMotor, 2)?.state, "unavailable", "Mac con Intel: no hay motor");
+});
+
+caso("el motor por plataforma: quién lo publica y su build", () => {
+  assert.equal(lf.engineOrg("https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1404/llama-b1404-windows-rocm-gfx1151-x64.zip"), "lemonade-sdk");
+  assert.equal(lf.engineOrg("https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-arm64.tar.gz"), "ggml-org");
+  assert.equal(lf.engineOrg(""), null);
+  assert.equal(lf.engineBuild("llama.cpp ROCm gfx1151 (Lemonade b1404)"), "b1404");
+  assert.equal(lf.engineBuild("llama.cpp Metal (ggml-org b13146)"), "b13146");
+  assert.equal(lf.engineBuild("sin motor para este equipo"), null);
 });
 
 caso("el pie: con solo un CLI no se puede empezar y lo dice", () => {

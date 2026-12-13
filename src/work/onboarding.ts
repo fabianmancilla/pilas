@@ -35,10 +35,10 @@ export function shouldAutoOpen(c: ModelCatalog | null, routeKind: string, state:
 
 /**
  * `checking`: buscando · `ready`: listo para usarse · `login`: instalado sin sesión · `installed`: instalado,
- * sin saber si hay sesión · `missing`: no está · `unknown`: no se pudo revisar · `soon`: en Mac todavía no ·
- * `engine`: falta el motor (Windows) · `enroll`: hay GGUF sin dar de alta (Windows).
+ * sin saber si hay sesión · `missing`: no está · `unknown`: no se pudo revisar · `engine`: falta el motor ·
+ * `enroll`: hay GGUF sin dar de alta · `unavailable`: no hay motor para esta computadora (Mac con Intel).
  */
-export type FoundState = "checking" | "ready" | "login" | "installed" | "missing" | "unknown" | "soon" | "engine" | "enroll";
+export type FoundState = "checking" | "ready" | "login" | "installed" | "missing" | "unknown" | "engine" | "enroll" | "unavailable";
 export type FoundRow = {
   id: "claude-code" | "codex-cli" | "local";
   name: string;
@@ -98,13 +98,14 @@ const modelos = (n: number) => `${n} modelo${n === 1 ? "" : "s"}`;
 
 /**
  * Modelos en esta computadora: los dados de alta (`localModels`) y los GGUF del disco sin dar de alta.
- * Sin ninguno, no hay fila. En Mac los modelos locales aún no corren (docs/PLAN-MACOS.md, F3).
+ * Sin ninguno, no hay fila. Mismo flujo en Windows y en Mac con Apple Silicon (el motor es por plataforma).
  */
-export function localRow(data: LocalModels | null, found: number, mac: boolean): FoundRow | null {
+export function localRow(data: LocalModels | null, found: number): FoundRow | null {
   const enrolled = data?.models.length ?? 0;
   if (enrolled + found === 0) return null;
   const base = { id: "local" as const, name: "Modelos en esta computadora" };
-  if (mac) return { ...base, sub: `${modelos(enrolled + found)} en tu disco`, state: "soon" };
+  if (data && !data.overview.engineUrl)
+    return { ...base, sub: `${modelos(enrolled + found)} en tu disco · Pilas no tiene motor para esta computadora`, state: "unavailable" };
   if (enrolled > 0) {
     const status = data!.overview.status.estado;
     if (status === "listo") return { ...base, sub: `${modelos(enrolled)} dados de alta, con el motor de Pilas`, state: "ready" };

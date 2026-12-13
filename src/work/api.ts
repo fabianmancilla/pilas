@@ -772,7 +772,7 @@ export type LocalFound = {
 export type LocalFoundList = { folders: { ruta: string; existe: boolean }[]; models: LocalFound[]; publishers: Record<string, LocalPublisher> };
 export const localFound = () => invoke<LocalFoundList>("local_found");
 export type EngineDownload = { estado: "bajando" | "verificando" | "listo" | "error"; detalle: string; hechoMb: number; totalMb: number | null };
-/** Descarga el motor fijo (lemonade-sdk), comprueba su huella y lo revisa con Defender. */
+/** Descarga el motor fijo de esta plataforma (lemonade-sdk en Windows, ggml-org en Mac) y comprueba sus huellas. */
 export const localEngineDownload = () => invoke<void>("local_engine_download");
 export const localEngineStatus = () => invoke<EngineDownload | null>("local_engine_status");
 export type EnrollStep = { titulo: string; estado: "espera" | "corriendo" | "ok" | "aviso" | "error" | "pregunta"; detalle: string | null };
