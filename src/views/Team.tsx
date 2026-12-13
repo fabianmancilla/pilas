@@ -6,16 +6,13 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
 import { Button, Icon, notify, type IconName, rovingKeys, tabStop } from "../ui";
+import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
   getSetting,
   modelsUsage,
   needsRestart,
   providerForget,
-  providerKey,
-  providerOAuth,
-  providerOAuthAnswer,
-  providerOAuthCancel,
   providersSignedIn,
   providersWithKey,
   setDefaultModel,
@@ -27,16 +24,14 @@ import {
 import { navigate } from "../nav";
 import { reloadModels, useModels } from "../work/models";
 import { CLI_PROVIDERS } from "../work/workers";
+import { CONNECTABLE as MORE, HIGHSPEED, isConnected } from "../work/providers";
 import { AgentsTab } from "./TeamAgents";
 import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import "./Team.css";
 import "./TeamAgents.css";
 
 const DAY = 86_400_000;
 
-/** README: el Coding Plan no incluye los `*-highspeed` (z.ai responde 429, código 1311). */
-const HIGHSPEED = "Los modelos *-highspeed no entran en el Coding Plan: z.ai los rechaza (error 429, código 1311). Déjalos ocultos.";
 /** Cómo se llama cada proveedor y qué ícono lleva su grupo. */
 const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }> = {
   zai: { title: "z.ai · Coding Plan", icon: "cloud", note: HIGHSPEED },
@@ -57,41 +52,6 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
   lmstudio: { title: "LM Studio", icon: "chip", note: "Solo funcionan con LM Studio abierto." },
   ollama: { title: "Ollama", icon: "chip" },
 };
-/**
- * Para «Conectar»: id de Pi, nombre, para qué sirve y dónde se saca la llave (página oficial). `oauth`:
- * Pi trae inicio de sesión con la cuenta (engine/lib/provider-oauth.ts › OAUTH_PROVIDERS); `only` = sin llave.
- */
-const MORE: { id: string; name: string; sub?: string; keys?: string; oauth?: "also" | "only"; note?: string }[] = [
-  {
-    id: "anthropic",
-    name: "Anthropic",
-    sub: "Claude, con llave de API · con Pro o Max, usa Claude Code",
-    keys: "https://console.anthropic.com/settings/keys",
-    note: "¿Tienes Claude Pro o Max? Elige Claude Code como quien hace la tarea: usa su propio login. Pilas no inicia sesión de Claude dentro de Pi.",
-  },
-  { id: "openai-codex", name: "ChatGPT · Codex", sub: "GPT con tu plan de ChatGPT Plus o Pro", oauth: "only" },
-  { id: "openai", name: "OpenAI", sub: "GPT y la serie o", keys: "https://platform.openai.com/api-keys", oauth: "also" },
-  { id: "google", name: "Google", sub: "Gemini", keys: "https://aistudio.google.com/apikey" },
-  { id: "github-copilot", name: "GitHub Copilot", sub: "con tu suscripción de Copilot", oauth: "only" },
-  { id: "openrouter", name: "OpenRouter", sub: "cientos de modelos con una sola llave", keys: "https://openrouter.ai/settings/keys", oauth: "also" },
-  { id: "zai", name: "z.ai", sub: "GLM · Coding Plan", keys: "https://z.ai/manage-apikey/apikey-list" },
-  { id: "kimi-coding", name: "Kimi Code", sub: "con tu suscripción de Kimi", oauth: "only" },
-  { id: "deepseek", name: "DeepSeek", keys: "https://platform.deepseek.com/api_keys" },
-  { id: "moonshotai", name: "Moonshot AI", sub: "Kimi, con llave de API", keys: "https://platform.moonshot.ai/console/api-keys" },
-  { id: "mistral", name: "Mistral", keys: "https://console.mistral.ai/api-keys" },
-  { id: "xai", name: "xAI", sub: "Grok, con llave o con SuperGrok / X Premium", keys: "https://console.x.ai", oauth: "also" },
-  { id: "meta", name: "Meta", sub: "con tu suscripción de Muse", oauth: "only" },
-  { id: "groq", name: "Groq", keys: "https://console.groq.com/keys" },
-];
-/** z.ai: el mismo Coding Plan con dos endpoints; el de China es otro proveedor de Pi. */
-const ZAI_REGIONS = [
-  { id: "zai", label: "Internacional · z.ai", keys: "https://z.ai/manage-apikey/apikey-list" },
-  { id: "zai-coding-cn", label: "China · bigmodel.cn", keys: "https://docs.bigmodel.cn/cn/coding-plan/quick-start" },
-] as const;
-
-/** Inicio de sesión en curso en una fila de «Conectar». */
-type Signing = { id: string; name: string; url?: string; code?: string; manual?: boolean; paste?: boolean; finishing?: boolean; error?: string };
-
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
@@ -134,16 +94,9 @@ function ModelsTab() {
   const [showHidden, setShowHidden] = useState(false);
   // Lo que apagaste o encendiste aquí se queda en su lugar hasta salir de la vista (nada brinca).
   const [touched, setTouched] = useState<Set<string>>(new Set());
-  // «Conectar»: la fila abierta, lo que se pegó, si se está probando y qué falló.
-  const [joining, setJoining] = useState<string | null>(null);
-  const [keyText, setKeyText] = useState("");
-  const [testing, setTesting] = useState(false);
-  const [joinError, setJoinError] = useState("");
   const [withKey, setWithKey] = useState<Set<string>>(new Set());
-  const [zaiRegion, setZaiRegion] = useState<(typeof ZAI_REGIONS)[number]["id"]>("zai");
-  // «Iniciar sesión»: la fila con el navegador abierto, lo que mostró el proveedor y con qué cuenta quedó cada uno.
-  const [signing, setSigning] = useState<Signing | null>(null);
-  const [pasteText, setPasteText] = useState("");
+  // «Conectar» (components/ProviderConnect.tsx) y con qué cuenta quedó cada uno.
+  const pc = useProviderConnect();
   const [signed, setSigned] = useState<Map<string, string | null>>(new Map());
   const [forgetting, setForgetting] = useState<string | null>(null);
   const [old, setOld] = useState(false);
@@ -243,83 +196,6 @@ function ModelsTab() {
       notify(errText(e), { tone: "error" });
     }
   }
-  function openJoin(id: string | null) {
-    setJoining(id);
-    setKeyText("");
-    setJoinError("");
-    if (id) setSigning((s) => (s?.error ? null : s));
-  }
-  const signingLive = !!signing && !signing.error;
-  async function signIn(id: string, name: string) {
-    if (signingLive) return;
-    openJoin(null);
-    setPasteText("");
-    setSigning({ id, name });
-    const patch = (p: Partial<Signing>) => setSigning((s) => (s?.id === id ? { ...s, ...p } : s));
-    try {
-      // El navegador lo abre la UI (opener de Tauri), no el ayudante: así sirve igual en Windows y macOS.
-      const r = await providerOAuth(id, (e) => {
-        if (e.event === "auth_url") {
-          patch({ url: e.url });
-          void openUrl(e.url).catch(() => undefined);
-        } else if (e.event === "device_code") {
-          patch({ url: e.url, code: e.userCode });
-          void openUrl(e.url).catch(() => undefined);
-        } else if (e.event === "manual") patch({ manual: true });
-        // Un aviso antes de la página (OpenRouter: «escuchando en…») no es «terminando».
-        else setSigning((s) => (s?.id === id && (s.url || s.code) ? { ...s, finishing: true } : s));
-      });
-      setSigning(null);
-      await reloadModels(true);
-      const who = r.account ? ` como ${r.account}` : "";
-      notify(
-        r.becameDefault
-          ? `Sesión iniciada en ${name}${who}. Tus tareas nuevas usarán ${r.model}; los demás modelos quedan ocultos: enciende los que quieras.`
-          : `Sesión iniciada en ${name}${who}: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`,
-      );
-    } catch (e) {
-      const msg = needsRestart(e) ? "Reinicia Pilas (bandeja › Salir) para iniciar sesión desde aquí." : errText(e);
-      // Cancelar (botón o Esc) no es un error que mostrar.
-      if (/^Se canceló/.test(msg)) setSigning((s) => (s?.id === id ? null : s));
-      else patch({ error: msg, finishing: false });
-    }
-  }
-  function cancelSignIn() {
-    if (!signing) return;
-    if (signing.error) setSigning(null);
-    else void providerOAuthCancel(signing.id).catch(() => setSigning(null));
-  }
-  async function sendPaste() {
-    if (!signing || !pasteText.trim()) return;
-    try {
-      await providerOAuthAnswer(signing.id, pasteText.trim());
-      setPasteText("");
-      setSigning((s) => (s ? { ...s, paste: false, finishing: true } : s));
-    } catch (e) {
-      setSigning((s) => (s ? { ...s, error: errText(e) } : s));
-    }
-  }
-  async function connect(id: string, name: string) {
-    if (!keyText.trim() || testing) return;
-    setTesting(true);
-    setJoinError("");
-    try {
-      const r = await providerKey(id, keyText.trim());
-      setKeyText("");
-      setJoining(null);
-      await reloadModels(true);
-      notify(
-        (r.becameDefault
-          ? `${name} conectado. Tus tareas nuevas usarán ${r.model}; los demás modelos de ${name} quedan ocultos: enciende los que quieras.`
-          : `${name} conectado: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`) + (r.warning ? ` Ojo: ${r.warning}.` : ""),
-        r.warning ? { tone: "error" } : {},
-      );
-    } catch (e) {
-      setJoinError(needsRestart(e) ? "Reinicia Pilas (bandeja › Salir) para conectar proveedores desde aquí." : errText(e));
-    } finally {
-      setTesting(false);
-    }
-  }
   async function forget(id: string, name: string) {
     if (forgetting !== id) return setForgetting(id); // primer clic: pide confirmar en el mismo lugar
     setForgetting(null);
@@ -366,172 +242,9 @@ function ModelsTab() {
             <span className="team-side">sin conectar</span>
           </div>
           <div className="team-card">
-            {MORE.filter((x) => !connected.has(x.id) && !(x.id === "zai" && connected.has("zai-coding-cn"))).map((x) => {
-              // z.ai: la llave va al proveedor de la región elegida (`zai` o `zai-coding-cn`).
-              const region = x.id === "zai" ? ZAI_REGIONS.find((r) => r.id === zaiRegion)! : null;
-              const target = region?.id ?? x.id;
-              const keysUrl = region?.keys ?? x.keys;
-              const sign = signing?.id === x.id ? signing : null;
-              return (
-              <div key={x.id}>
-                <div className="prov-row">
-                  <span>
-                    <b>{x.name}</b>
-                    {x.sub && <small>{x.sub}</small>}
-                  </span>
-                  {joining !== x.id && !sign && (
-                    <span className="prov-actions">
-                      {x.oauth && (
-                        <Button size="sm" disabled={signingLive} onClick={() => void signIn(x.id, x.name)}>
-                          Iniciar sesión
-                        </Button>
-                      )}
-                      {x.oauth !== "only" && (
-                        <Button size="sm" onClick={() => openJoin(x.id)}>
-                          {x.oauth ? "Pegar llave" : "Conectar"}
-                        </Button>
-                      )}
-                    </span>
-                  )}
-                </div>
-                {sign && (
-                  <div className="prov-join" onKeyDown={(e) => e.key === "Escape" && cancelSignIn()}>
-                    {sign.code && !sign.finishing && !sign.error ? (
-                      <input
-                        className="well"
-                        readOnly
-                        autoFocus
-                        aria-label={`Código para ${x.name}`}
-                        value={sign.code}
-                        onFocus={(e) => e.currentTarget.select()}
-                      />
-                    ) : sign.paste && !sign.finishing && !sign.error ? (
-                      <input
-                        className="well"
-                        autoFocus
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label="Dirección final del navegador"
-                        placeholder="Pega la dirección que quedó en el navegador"
-                        value={pasteText}
-                        onChange={(e) => setPasteText(e.target.value)}
-                        onKeyDown={(e) => e.key === "Enter" && void sendPaste()}
-                      />
-                    ) : (
-                      <span className="prov-wait">
-                        {sign.error ? "No se pudo iniciar sesión" : sign.finishing ? "Terminando de conectar…" : sign.url ? "Termina en tu navegador" : "Abriendo tu navegador…"}
-                      </span>
-                    )}
-                    {sign.error ? (
-                      <Button size="sm" variant="primary" onClick={() => void signIn(x.id, x.name)}>
-                        Reintentar
-                      </Button>
-                    ) : sign.finishing ? (
-                      <span />
-                    ) : sign.code ? (
-                      <Button size="sm" onClick={() => void navigator.clipboard.writeText(sign.code!).then(() => notify("Código copiado"), () => undefined)}>
-                        Copiar código
-                      </Button>
-                    ) : sign.paste ? (
-                      <Button size="sm" variant="primary" disabled={!pasteText.trim()} onClick={() => void sendPaste()}>
-                        Enviar
-                      </Button>
-                    ) : (
-                      <span />
-                    )}
-                    <Button size="sm" onClick={cancelSignIn}>
-                      {sign.error ? "Cerrar" : "Cancelar"}
-                    </Button>
-                    <p className={`prov-hint${sign.error ? " is-err" : ""}`} role={sign.error ? "alert" : undefined}>
-                      {sign.error ??
-                        (sign.code
-                          ? "Escribe este código en la página que se abrió en tu navegador y autoriza a Pilas."
-                          : sign.url
-                            ? "Inicia sesión y autoriza en la página que se abrió; Pilas sigue solo cuando termines."
-                            : "La sesión se guarda solo en esta PC, como lo hace Pi.")}
-                      {!sign.error && sign.url && (
-                        <>
-                          {" "}
-                          <button type="button" className="linkbtn" onClick={() => void openUrl(sign.url!)}>
-                            Abrir la página otra vez
-                          </button>
-                        </>
-                      )}
-                      {!sign.error && sign.manual && !sign.paste && !sign.code && (
-                        <>
-                          {" · "}
-                          <button type="button" className="linkbtn" onClick={() => setSigning((s) => (s ? { ...s, paste: true } : s))}>
-                            ¿El navegador no regresó a Pilas?
-                          </button>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                )}
-                {joining === x.id && (
-                  <div className="prov-join" onKeyDown={(e) => e.key === "Escape" && !testing && openJoin(null)}>
-                    {region && (
-                      <div className="seg small prov-region" role="radiogroup" onKeyDown={rovingKeys} aria-label="Dónde contrataste el plan">
-                        {ZAI_REGIONS.map((r) => (
-                          <button
-                            key={r.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={zaiRegion === r.id}
-                            tabIndex={tabStop(zaiRegion === r.id)}
-                            className={zaiRegion === r.id ? "on" : ""}
-                            disabled={testing}
-                            onClick={() => setZaiRegion(r.id)}
-                          >
-                            {r.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <input
-                      className="well"
-                      type="password"
-                      autoFocus
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-label={`Llave de API de ${x.name}`}
-                      placeholder={region ? "Pega la llave de tu Coding Plan" : `Pega tu llave de ${x.name}`}
-                      value={keyText}
-                      disabled={testing}
-                      onChange={(e) => {
-                        setKeyText(e.target.value);
-                        setJoinError("");
-                      }}
-                      onKeyDown={(e) => e.key === "Enter" && void connect(target, x.name)}
-                    />
-                    <Button size="sm" variant="primary" disabled={!keyText.trim() || testing} onClick={() => void connect(target, x.name)}>
-                      {testing ? "Probando…" : "Conectar"}
-                    </Button>
-                    <Button size="sm" disabled={testing} onClick={() => openJoin(null)}>
-                      Cancelar
-                    </Button>
-                    <p className={`prov-hint${joinError ? " is-err" : ""}`} role={joinError ? "alert" : undefined}>
-                      {joinError ||
-                        (region
-                          ? `Pega la llave de tu Coding Plan, no la de pago por uso. ${HIGHSPEED} `
-                          : x.note
-                            ? `${x.note} `
-                            : "") +
-                          `Se guarda solo en esta PC (como lo hace Pi) y se prueba con una respuesta de una palabra. Sus modelos llegan ocultos: enciende los que quieras usar.`}
-                      {!joinError && keysUrl && (
-                        <>
-                          {" "}
-                          <button type="button" className="linkbtn" onClick={() => void openUrl(keysUrl)}>
-                            ¿Dónde consigo la llave?
-                          </button>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                )}
-              </div>
-              );
-            })}
+            {MORE.filter((x) => !isConnected(x.id, connected)).map((x) => (
+              <ProviderRow key={x.id} x={x} pc={pc} />
+            ))}
           </div>
         </div>
   );
