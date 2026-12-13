@@ -41,7 +41,16 @@ import { useModels } from "../work/models";
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;
 
-/** «control+alt+Space» (como lo guarda Rust) → «Ctrl + Alt + Espacio». */
+/** Ajustes › Pilas habla del sistema donde corre (system.rs hace lo mismo en macOS con un LaunchAgent). */
+const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
+const SYSTEM = MAC ? "macOS" : "Windows";
+const TRAY = MAC ? "la barra de menús" : "la bandeja";
+/** Cómo se llaman las teclas: en Mac, Control, Opción y Cmd. */
+const KEY_NAMES: Record<string, string> = MAC
+  ? { ctrl: "Control", alt: "Opción", "mayús": "Mayús", win: "Cmd" }
+  : { ctrl: "Ctrl", alt: "Alt", "mayús": "Mayús", win: "Win" };
+
+/** «control+alt+Space» (como lo guarda Rust) → «Ctrl + Alt + Espacio» (en Mac, «Cmd + Mayús + Espacio»). */
 export function showShortcut(s: string): string {
   if (!s.trim()) return "";
   const order = ["ctrl", "alt", "mayús", "win"];
@@ -52,7 +61,7 @@ export function showShortcut(s: string): string {
     if (l === "super" || l === "meta" || l === "win") return "win";
     return l === "alt" ? "alt" : p.trim();
   });
-  const mods = order.filter((m) => parts.includes(m)).map((m) => ({ ctrl: "Ctrl", alt: "Alt", "mayús": "Mayús", win: "Win" })[m]!);
+  const mods = order.filter((m) => parts.includes(m)).map((m) => KEY_NAMES[m]!);
   const key = parts.filter((p) => !order.includes(p)).map((k) => (/^space$/i.test(k) ? "Espacio" : k.replace(/^(Key|Digit)/, "")));
   return [...mods, ...key].join(" + ");
 }
@@ -64,7 +73,7 @@ function comboOf(e: React.KeyboardEvent): { text: string; done: boolean } {
   return { text: [...mods, ...(isMod ? [] : [e.code])].join("+"), done: !isMod };
 }
 
-/** Ajustes › Pilas en Windows (F3.5, F3.6): arrancar con Windows y el atajo de la captura rápida. */
+/** Ajustes › Pilas en Windows (F3.5, F3.6): arrancar con Windows y el atajo de la captura rápida. En macOS, lo mismo. */
 function WindowsSection() {
   const [s, setS] = useState<SystemSettings | null>(null);
   const [missing, setMissing] = useState(false);
@@ -86,15 +95,15 @@ function WindowsSection() {
   }
   if (missing)
     return (
-      <Section title="Pilas en Windows">
-        <p className="muted small">Disponible al reiniciar Pilas (bandeja › Salir y ábrela otra vez).</p>
+      <Section title={`Pilas en ${SYSTEM}`}>
+        <p className="muted small">Disponible al reiniciar Pilas ({MAC ? "barra de menús" : "bandeja"} › Salir y ábrela otra vez).</p>
       </Section>
     );
   if (!s) return null;
   return (
-    <Section title="Pilas en Windows">
+    <Section title={`Pilas en ${SYSTEM}`}>
       <label className="setting-row">
-        <span>Arrancar con Windows</span>
+        <span>Arrancar con {SYSTEM}</span>
         <input
           type="checkbox"
           checked={s.autostart}
@@ -102,14 +111,14 @@ function WindowsSection() {
             void setAutostart(e.target.checked)
               .then((r) => {
                 setS(r);
-                toast(r.autostart ? "Pilas arrancará con Windows, oculta en la bandeja" : "Pilas ya no arranca con Windows");
+                toast(r.autostart ? `Pilas arrancará con ${SYSTEM}, oculta en ${TRAY}` : `Pilas ya no arranca con ${SYSTEM}`);
               })
               .catch(toastError)
           }
         />
       </label>
       <p className="muted small">
-        Arranca oculta en la bandeja al iniciar sesión, para que las rutinas corran a su hora sin que la abras. Al abrirla, «Mientras no estabas» cuenta lo
+        Arranca oculta en {TRAY} al iniciar sesión, para que las rutinas corran a su hora sin que la abras. Al abrirla, «Mientras no estabas» cuenta lo
         que hicieron.
         {s.devBuild && " Esta es la Pilas de desarrollo: su ventana necesita Vite (npm run dev); las rutinas corren aunque no esté."}
       </p>
@@ -149,7 +158,7 @@ function WindowsSection() {
       {s.shortcutError ? (
         <p className="small err-text">{s.shortcutError}</p>
       ) : (
-        <p className="muted small">Abre la captura rápida desde cualquier app, aunque Pilas esté oculta en la bandeja. Dentro de Pilas sigue siendo Ctrl+K.</p>
+        <p className="muted small">Abre la captura rápida desde cualquier app, aunque Pilas esté oculta en {TRAY}. Dentro de Pilas sigue siendo {MAC ? "Cmd+K" : "Ctrl+K"}.</p>
       )}
     </Section>
   );

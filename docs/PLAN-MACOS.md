@@ -161,7 +161,7 @@ Lo que ya hay:
 | Fase | Estado |
 |---|---|
 | F0 | Hecha (12 dic): `.gitattributes`, `npm run setup/doctor/test`, mínimos Node 22.18 / Rust 1.92, CI Windows + macOS en verde; Fabian compiló y abrió el `.exe` en su PC sin cambios |
-| F1 | En curso. Hecho: A1 procesos (Job Objects movidos a `platform/windows.rs`; en macOS grupos de procesos + vigía, probado con salida normal y `kill -9`), A2 PATH del shell de login al abrir desde Finder, A3 reabrir desde el Dock, A4 avisos con `tauri-plugin-notification` (solo macOS), A8 «mostrar en carpeta» (`open -R`). Falta: probar A3/A4 a mano, A6 arrancar con el sistema, A7 soltar carpetas (en Windows usa WebView2; en macOS no hay equivalente todavía), ícono *template* de la barra de menús |
+| F1 | En curso. Hecho: A1 procesos (Job Objects movidos a `platform/windows.rs`; en macOS grupos de procesos + vigía, probado con salida normal y `kill -9`), A2 PATH del shell de login al abrir desde Finder, A3 reabrir desde el Dock, A4 avisos con `tauri-plugin-notification` (solo macOS), A8 «mostrar en carpeta» (`open -R`), ícono *template* de la barra de menús (`icons/tray-template.png`), A6 arrancar con macOS (LaunchAgent `com.fabia.pilas` con `--bandeja`; probado con HOME temporal, nunca en `~/Library`), atajo ⌘⇧Espacio por defecto (⌃⌥Espacio ya es de macOS), A7 soltar de Finder (`dragDropEnabled` sigue apagado: encendido, wry se queda con todo arrastre y rompe el de tareas; se envuelve `performDragOperation:` de la vista, `platform/macos.rs`). Falta: probar a mano A3/A4/A6/A7 y el ícono |
 
 ## Estructura: núcleo común + una carpeta por plataforma (decisión de Fabian, 12 dic)
 

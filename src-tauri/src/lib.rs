@@ -175,8 +175,8 @@ pub fn run() {
                 }
             });
             tray::create(app.handle())?;
-            // Soltar una carpeta del Explorador sobre la ventana abre «Nuevo proyecto» con ella (F5).
-            #[cfg(windows)]
+            // Soltar una carpeta del Explorador o de Finder sobre la ventana abre «Nuevo proyecto» con ella (F5).
+            #[cfg(any(windows, target_os = "macos"))]
             if let Some(window) = app.get_webview_window("main") {
                 folders::install_drop(&window);
             }
