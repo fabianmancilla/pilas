@@ -170,7 +170,8 @@ pub fn register<R: tauri::Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
 }
 
 // ── Archivos de Office (docs/UX-VISTA-PREVIA.md §11) ────────────────────────────────────────────
-// PowerPoint, Word y Excel no se ven en un navegador: el Office instalado los exporta a páginas PNG
+// PowerPoint, Word y Excel no se ven en un navegador: el Office instalado (Windows: COM; Mac: Office
+// para Mac por AppleScript, docs/OFFICE.md) los exporta a páginas PNG
 // con el mismo lanzador que usa el modelo (engine/skills/office/run.mjs office_render). Caché por
 // archivo + fecha + tamaño en <datos>/vista/<ejecución>/<huella>/; una conversión a la vez (PowerPoint
 // solo admite una instancia y Office es pesado); el proceso queda atado al Job de Pilas.
@@ -274,7 +275,7 @@ pub async fn preview_office(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: St
     let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap_or_default();
     if v.get("rendered").and_then(|r| r.as_bool()) == Some(false) {
         let _ = std::fs::remove_dir_all(&tmp);
-        return Err("para ver archivos de Office hace falta Microsoft Office instalado".into());
+        return Err(missing_office(v.get("reason").and_then(|r| r.as_str())));
     }
     if !out.status.success() || v.get("ok").and_then(|r| r.as_bool()) != Some(true) {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -295,6 +296,15 @@ pub async fn preview_office(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: St
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
     Ok(OfficePages { pages: pages_in(&dir, &key) })
+}
+
+/// Sin Office para este archivo. En Mac, office_render dice qué app falta («Microsoft PowerPoint is not
+/// installed»); en Windows dice «Microsoft Office…» y el mensaje queda como siempre.
+fn missing_office(reason: Option<&str>) -> String {
+    match reason.and_then(|r| r.strip_suffix(" is not installed")) {
+        Some(app) if app != "Microsoft Office" && app.starts_with("Microsoft ") => format!("para ver este archivo hace falta {app} instalado"),
+        _ => "para ver archivos de Office hace falta Microsoft Office instalado".into(),
+    }
 }
 
 /// «Abrir en el navegador»: el archivo de la tarea con el programa de Windows para ese tipo.
@@ -326,6 +336,9 @@ mod tests {
         assert!(resolve(&dir, "docs").is_none(), "una carpeta no es un archivo");
         assert!(resolve(&dir, "docs/no-existe.html").is_none());
         assert_eq!(safe_seg("r-1/../x"), "r-1____x");
+        assert_eq!(missing_office(Some("Microsoft Office is not installed")), "para ver archivos de Office hace falta Microsoft Office instalado");
+        assert_eq!(missing_office(None), "para ver archivos de Office hace falta Microsoft Office instalado");
+        assert_eq!(missing_office(Some("Microsoft PowerPoint is not installed")), "para ver este archivo hace falta Microsoft PowerPoint instalado");
         assert_eq!(plain(Path::new(r"\\?\C:\a\b.pptx")), PathBuf::from(r"C:\a\b.pptx"));
         assert_eq!(plain(Path::new(r"\\?\UNC\srv\c\d.docx")), PathBuf::from(r"\\srv\c\d.docx"));
         assert!(!plain(&resolve(&dir, "docs/a.html").unwrap()).to_string_lossy().starts_with(r"\\?"));
