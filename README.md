@@ -93,6 +93,25 @@ src-tauri/target/debug/pilas.exe   # o el exe de desarrollo (el acceso directo):
 
 Variables opcionales: `PILAS_ENGINE_DIR`, `PILAS_NODE`, `PILAS_CLAUDE_BIN`.
 
+**Probar la primera vez sin tocar tu `~/.pilas`** (Windows y macOS): `PILAS_HOME=<carpeta>` le da a Pilas una
+carpeta de estado aparte (base, agente con cuentas y ajustes, proyectos, versiones de Pi y motores locales:
+`src-tauri/src/home.rs`) y la marca PRUEBA, con su propia «una sola instancia». Sin la variable nada cambia. No
+aparta la sesión de Claude Code ni la de Codex (son las de tu usuario) ni el modelo de embeddings
+(`~/.pilas/models/hf`, una descarga que se comparte). `PILAS_CLAUDE_BIN=ninguno` y `PILAS_CODEX_BIN=ninguno`
+hacen como si no estuvieran instalados.
+
+```sh
+# macOS (zsh), sin otra Pilas en modo desarrollo (usa el puerto 1420)
+rm -rf ~/.pilas-prueba && PILAS_HOME=~/.pilas-prueba npm run tauri dev
+# macOS, con tu Pilas de desarrollo ya abierta (Vite ya atiende): solo el binario, compilado de esta rama
+PILAS_HOME=~/.pilas-prueba "${CARGO_TARGET_DIR:-src-tauri/target}/debug/pilas"
+# … y como alguien sin Claude Code ni Codex
+PILAS_HOME=~/.pilas-prueba PILAS_CLAUDE_BIN=ninguno PILAS_CODEX_BIN=ninguno "${CARGO_TARGET_DIR:-src-tauri/target}/debug/pilas"
+```
+
+En Windows, `node scripts/ui/lanzar-prueba.mjs --primera-vez --dir <carpeta nueva>` (abajo) hace lo mismo con
+CDP; a mano en PowerShell: `$env:PILAS_HOME = "$env:TEMP\pilas-prueba"; npm run tauri dev`.
+
 Licencia: MIT (`LICENSE`). El skill `engine/skills/office` incluye código de Nous Research bajo MIT (su `LICENSE` y `NOTICE.md`).
 
 Atajos de la ventana: Ctrl+K (nueva tarea o buscar), Ctrl+B (menú completo o solo sus íconos), Ctrl+Alt+B («Ahora» en Inicio), Ctrl+Z (deshace lo último que ofreció «Deshacer»), Alt+← / Alt+→ (atrás y adelante) y, en Inicio, ↑/↓ o J/K entre avisos, Enter para abrir y Supr para quitar.

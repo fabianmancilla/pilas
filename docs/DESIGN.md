@@ -120,6 +120,7 @@ Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el mo
 
 Piezas que usan dos pantallas o más pero hablan con Rust, así que viven en `src/components/` y no en `src/ui/` (el sistema no importa `work/api`):
 
+- `ProviderConnect` (`components/ProviderConnect.tsx` y `.css`): «Conectar» un proveedor en su misma fila. `useProviderConnect()` guarda la fila abierta y hace el inicio de sesión (OAuth de Pi; el navegador lo abre la UI) y la llave (se prueba con una respuesta de una palabra); `ProviderRow` pinta la fila con sus botones, el código o la llave abajo y, con `connected`, «Conectado». La lista de proveedores es una sola, `work/providers.ts`. Lo usan Equipo › Modelos y la primera vez (`views/Welcome.tsx`).
 - `FolderChooser` (`components/FolderChooser.tsx` y `.css`): elegir una carpeta sin salir de Pilas. Las sugeridas y un explorador en línea (`exploreOnly` va directo al explorador; `here` marca la carpeta del proyecto como «la de ahora»). Avisa la ruta con `onPick` y no decide nada. Con él: `FolderFacts` (las etiquetas «ya es «X»» y «git»), `FolderDropZone` (soltar una del Explorador), `folderLeaf` y `sameFolder`. Lo usan «Nuevo proyecto» y Proyecto › «Trabaja en».
 
 ## La conversación
