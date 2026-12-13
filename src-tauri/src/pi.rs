@@ -278,14 +278,111 @@ pub async fn provider_key(cache: State<'_, ModelsCache>, provider: String, key: 
     let model = v.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
     let models = v.get("models").and_then(Value::as_u64).unwrap_or(0);
     let warning = v.get("warning").and_then(Value::as_str).map(String::from);
-    let auth = read_auth(&agent);
-    let usable = default_model(&agent).is_some_and(|m| auth.get(m.split('/').next().unwrap_or("")).is_some() || is_local_model(&agent, &m));
-    let became_default = !usable && !model.is_empty();
-    if became_default {
-        models_set_default(model.clone()).await?;
-        models_show(&agent, std::slice::from_ref(&model))?;
-    }
+    let became_default = adopt_if_no_default(&agent, &model).await?;
     Ok(ProviderKeyResult { model, models, became_default, warning })
+}
+
+/// Si no había un predeterminado que sirva (primer proveedor), el recién conectado queda para tareas
+/// nuevas y a la vista en los selectores.
+async fn adopt_if_no_default(agent: &Path, model: &str) -> Result<bool, String> {
+    let auth = read_auth(agent);
+    let usable = default_model(agent).is_some_and(|m| auth.get(m.split('/').next().unwrap_or("")).is_some() || is_local_model(agent, &m));
+    let adopt = !usable && !model.is_empty();
+    if adopt {
+        models_set_default(model.to_string()).await?;
+        models_show(agent, &[model.to_string()])?;
+    }
+    Ok(adopt)
+}
+
+/// Inicios de sesión en curso: proveedor → canal hacia el stdin del ayudante (pegar la dirección final).
+/// Soltar el canal (Cancelar) cierra stdin y el ayudante cancela.
+static OAUTH_LIVE: StdMutex<Option<std::collections::HashMap<String, tokio::sync::mpsc::UnboundedSender<Value>>>> = StdMutex::new(None);
+
+fn oauth_live<R>(f: impl FnOnce(&mut std::collections::HashMap<String, tokio::sync::mpsc::UnboundedSender<Value>>) -> R) -> R {
+    let mut g = OAUTH_LIVE.lock().unwrap_or_else(|p| p.into_inner());
+    f(g.get_or_insert_with(Default::default))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderOAuthResult {
+    /// Con qué cuenta se entró (correo), si la credencial lo dice.
+    account: Option<String>,
+    model: String,
+    models: u64,
+    became_default: bool,
+}
+
+/// «Iniciar sesión» con la cuenta del proveedor (OAuth de Pi), en Windows y macOS
+/// (`engine/helpers/provider-oauth.ts`). Lo que la UI tiene que mostrar antes de terminar (la página para
+/// abrir en el navegador, el código de dispositivo, «pega la dirección final») llega por `on_event`;
+/// el navegador lo abre la UI con el opener de Tauri (no el ayudante: en Windows sus hijos van en el Job
+/// Object de Pilas). Termina cuando el proveedor responde, se cancela o pasan 16 min.
+#[tauri::command]
+pub async fn provider_oauth(
+    cache: State<'_, ModelsCache>,
+    provider: String,
+    method: Option<String>,
+    domain: Option<String>,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<ProviderOAuthResult, String> {
+    valid_provider(&provider)?;
+    let agent = agent_dir()?;
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // Un segundo clic sobre el mismo proveedor reemplaza al anterior (que así se cancela).
+    oauth_live(|m| m.insert(provider.clone(), tx));
+    let input = serde_json::json!({"op": "login", "provider": provider, "method": method, "domain": domain});
+    let r = crate::helpers::run_stream(&engine_dir(), &agent, "provider-oauth", &input, std::time::Duration::from_secs(16 * 60), rx, |e| {
+        let _ = on_event.send(e);
+    })
+    .await;
+    oauth_live(|m| {
+        if m.get(&provider).is_some_and(|t| t.is_closed()) {
+            m.remove(&provider);
+        }
+    });
+    let v = r?;
+    cache.clear();
+    let model = v.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
+    let models = v.get("models").and_then(Value::as_u64).unwrap_or(0);
+    let account = v.get("account").and_then(Value::as_str).map(String::from);
+    let became_default = adopt_if_no_default(&agent, &model).await?;
+    Ok(ProviderOAuthResult { account, model, models, became_default })
+}
+
+/// Lo que pegó el usuario cuando el navegador no regresó a Pilas (la dirección final o el código).
+#[tauri::command]
+pub fn provider_oauth_answer(provider: String, text: String) -> Result<(), String> {
+    let tx = oauth_live(|m| m.get(&provider).cloned()).ok_or("no hay un inicio de sesión abierto con ese proveedor")?;
+    tx.send(serde_json::json!({"answer": text.trim()})).map_err(|_| "el inicio de sesión ya terminó".to_string())
+}
+
+/// Cancelar el inicio de sesión en curso (cierra el servidor local del callback y deja de esperar).
+#[tauri::command]
+pub fn provider_oauth_cancel(provider: String) {
+    oauth_live(|m| m.remove(&provider));
+}
+
+#[derive(Serialize)]
+pub struct SignedIn {
+    provider: String,
+    account: Option<String>,
+}
+
+/// Proveedores con sesión iniciada (credencial OAuth en auth.json) y con qué cuenta. Los tokens no salen
+/// del ayudante.
+#[tauri::command]
+pub async fn providers_signed_in() -> Result<Vec<SignedIn>, String> {
+    let v = crate::helpers::run(&engine_dir(), &agent_dir()?, "provider-oauth", &serde_json::json!({"op": "status"}), std::time::Duration::from_secs(20)).await?;
+    Ok(v.get("signedIn")
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(|x| Some(SignedIn { provider: x.get("provider")?.as_str()?.to_string(), account: x.get("account").and_then(Value::as_str).map(String::from) }))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Quitar la llave guardada de un proveedor (no la revoca en el proveedor).
