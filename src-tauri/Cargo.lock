@@ -2691,6 +2691,7 @@ dependencies = [
 name = "pilas"
 version = "0.1.0"
 dependencies = [
+ "auto-launch",
  "chrono",
  "croner",
  "dirs 7.0.0",
