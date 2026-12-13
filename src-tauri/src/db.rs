@@ -2953,8 +2953,10 @@ mod tests {
         let db = db(&tmp);
         let repo = tmp.0.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let p = db.project_create("Repo", "", Some(&format!("{}\\", repo.display()))).unwrap();
-        assert!(!p.folder.ends_with('\\'));
+        // Con el separador final del sistema (en macOS, `\` es un carácter válido de un nombre).
+        let sep = std::path::MAIN_SEPARATOR;
+        let p = db.project_create("Repo", "", Some(&format!("{}{sep}", repo.display()))).unwrap();
+        assert!(!p.folder.ends_with(sep));
         // Misma carpeta con otras mayúsculas y barras: rechazada.
         let other = path_string(&repo).to_uppercase().replace('\\', "/");
         let e = db.project_create("Otro", "", Some(&other)).unwrap_err();

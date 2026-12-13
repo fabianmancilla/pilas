@@ -91,6 +91,8 @@ check(store.claimRetro(real, "otro"), "otro proceso toma el reclamo");
 check((await retroSessionFile(deps, real, "b")).status === "ocupada", "con el reclamo de otro: ocupada");
 check(!store.claimRetro(real, "b"), "no se puede tomar el reclamo de otro");
 check(store.claimRetro(real, "otro"), "el dueño puede volver a tomarlo");
+// Con TTL 0 caduca lo anterior a «ahora»: en una máquina rápida los dos reclamos caen en el mismo milisegundo.
+await new Promise((r) => setTimeout(r, 5));
 check(store.claimRetro(real, "b", 0), "un reclamo viejo (de un proceso que murió) se puede retomar");
 store.releaseRetro(real, "b");
 const again = await retroSessionFile(deps, real, "b");

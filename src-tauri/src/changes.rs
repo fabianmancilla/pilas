@@ -837,17 +837,20 @@ mod tests {
         let b = run(&db, "Tarea B", "review", 0);
         let c = run(&db, "Tarea C", "closed", 0);
         let yo = run(&db, "Yo", "working", 0);
-        db.change_record(&a, &change(r"C:\dev\pilas\a.ts", Some("1"), "2", 1, 0)).unwrap();
-        db.change_record(&a, &change(r"C:\dev\pilas\a.ts", Some("2"), "3", 1, 0)).unwrap();
-        db.change_record(&b, &change(r"C:\dev\pilas\docs\b.md", Some("1"), "2", 1, 0)).unwrap();
-        db.change_record(&c, &change(r"C:\dev\pilas\c.ts", Some("1"), "2", 1, 0)).unwrap();
-        db.change_record(&a, &change(r"C:\dev\pilas2\fuera.ts", Some("1"), "2", 1, 0)).unwrap();
-        db.change_record(&yo, &change(r"C:\dev\pilas\mio.ts", Some("1"), "2", 1, 0)).unwrap();
-        let root = format!("{}{}", path_key(r"C:\dev\pilas"), std::path::MAIN_SEPARATOR);
+        // Rutas como las de cada sistema: `C:\dev\pilas\…` en Windows, `/dev/pilas/…` en macOS.
+        let dev = if cfg!(windows) { r"C:\dev" } else { "/dev" };
+        let p = |rel: &str| format!("{dev}{s}{}", rel.replace('/', &std::path::MAIN_SEPARATOR.to_string()), s = std::path::MAIN_SEPARATOR);
+        db.change_record(&a, &change(&p("pilas/a.ts"), Some("1"), "2", 1, 0)).unwrap();
+        db.change_record(&a, &change(&p("pilas/a.ts"), Some("2"), "3", 1, 0)).unwrap();
+        db.change_record(&b, &change(&p("pilas/docs/b.md"), Some("1"), "2", 1, 0)).unwrap();
+        db.change_record(&c, &change(&p("pilas/c.ts"), Some("1"), "2", 1, 0)).unwrap();
+        db.change_record(&a, &change(&p("pilas2/fuera.ts"), Some("1"), "2", 1, 0)).unwrap();
+        db.change_record(&yo, &change(&p("pilas/mio.ts"), Some("1"), "2", 1, 0)).unwrap();
+        let root = format!("{}{}", path_key(&p("pilas")), std::path::MAIN_SEPARATOR);
         let open = db.changes_open_in(&root, &yo).unwrap();
         assert_eq!(
             open,
-            [("Tarea A".to_string(), vec![r"C:\dev\pilas\a.ts".to_string()]), ("Tarea B".to_string(), vec![r"C:\dev\pilas\docs\b.md".to_string()])],
+            [("Tarea A".to_string(), vec![p("pilas/a.ts")]), ("Tarea B".to_string(), vec![p("pilas/docs/b.md")])],
             "sin la cerrada, sin otro repositorio con nombre parecido y sin las propias"
         );
     }
