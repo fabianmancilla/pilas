@@ -30,7 +30,6 @@
  * El CLI: PILAS_CODEX_BIN (Rust pone la ruta que encontró; en pruebas, un `.mjs` falso) o `codex`.
  */
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -40,7 +39,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { cliCommand, killTree } from "../lib/cli-proc.ts";
+import { cliCommand } from "../lib/cli-proc.ts";
+// Igual que Claude Code: en Unix, grupo propio + vigía si el engine muere (process-tree.ts).
+import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
@@ -702,7 +703,7 @@ async function runProc(t: Turn, text: string): Promise<void> {
       resolve();
     };
     try {
-      c = spawn(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       p.failed = `No pude lanzar Codex (${CODEX_BIN}): ${e instanceof Error ? e.message : e}. ¿Está instalado?`;
       done(null);

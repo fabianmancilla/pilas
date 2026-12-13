@@ -296,7 +296,9 @@ mod tests {
         use std::io::Write;
         std::io::stdout().flush().unwrap();
         if modo == "caida" {
-            std::process::abort();
+            // SIGKILL y no `abort()`: con abort, macOS arma un informe de fallo (~4 s) antes de soltar el
+            // proceso y en la CI se pasaba de la ventana de la prueba.
+            unsafe { libc::kill(std::process::id() as i32, libc::SIGKILL) };
         }
         shutdown_children();
         std::process::exit(0);
