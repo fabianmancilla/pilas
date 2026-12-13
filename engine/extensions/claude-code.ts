@@ -13,12 +13,12 @@
  * que avisan aquí antes y después de cada Edit/Write; antes se toma el turno del archivo (nada se
  * empalma con otras tareas) y después el cambio va al diario con sus copias (Resultados, deshacer).
  */
-import { spawn, type ChildProcess } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { ClaudeChanges } from "../lib/claude-changes.ts";
 import { lessonsFor } from "../lib/lessons.ts";
+import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { changesEnabled } from "../lib/turns.ts";
 
 /** `claude`, o (pruebas) un script de Node que hace de Claude Code. */
@@ -49,15 +49,6 @@ function describeToolUse(block: Record<string, any>): string {
   const hint =
     input.file_path ?? input.path ?? input.command ?? input.pattern ?? input.description ?? input.url ?? "";
   return `→ ${block.name}${hint ? ` ${brief(hint, 80)}` : ""}`;
-}
-
-function killTree(child: ChildProcess) {
-  if (child.exitCode !== null || child.pid === undefined) return;
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-  } else {
-    child.kill("SIGTERM");
-  }
 }
 
 export default function (pi: ExtensionAPI) {
@@ -132,7 +123,8 @@ export default function (pi: ExtensionAPI) {
       const [bin, pre] = /\.(m?js|ts)$/i.test(CLAUDE_BIN) ? [process.execPath, [CLAUDE_BIN]] : [CLAUDE_BIN, []];
       const env = { ...process.env, ...changes?.env() };
       const exitCode = await new Promise<number | null>((resolve, reject) => {
-        const child = spawn(bin, [...pre, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        // Cancelar mata todo el árbol de Claude Code (en macOS/Linux, por grupo de procesos: process-tree.ts).
+        const child = spawnTree(bin, [...pre, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
         const onAbort = () => killTree(child);
         signal?.addEventListener("abort", onAbort, { once: true });
 
