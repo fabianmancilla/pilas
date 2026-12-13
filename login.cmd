@@ -1,5 +1,6 @@
 @echo off
 rem Registra credenciales de un proveedor SOLO para Pilas (~\.pilas\agent\auth.json).
+rem Preferible: Equipo > Modelos > "Iniciar sesion" o "Pegar llave" en Pilas (Windows y macOS).
 rem Uso:   login.cmd zai            (GLM Coding Plan, pide la API key sin mostrarla)
 rem        login.cmd anthropic      (u otro proveedor que use API key)
 rem        login.cmd openai-codex account   (proveedores con inicio de sesion en navegador)
