@@ -207,7 +207,6 @@ src-tauri/tauri.windows.conf.json · tauri.macos.conf.json   configuración prop
    Los dos en F2; en (b), el mapeo de permisos al sandbox de Codex es la parte delicada.
 3. **Orden**: F1 → **F2 (onboarding y proveedores)** → F3 (locales en Mac).
 4. **Escritorio y Office en Mac (F4)**: esperan hasta terminar F1–F3.
-<<<<<<< HEAD
 5. **Office en Mac (D2, 12 dic)**: crear y editar con Python como en Windows; lo que Python no puede
    (recalcular fórmulas, llenar campos e índice de Word, medir el diseño real de las diapositivas en
    `pptx_check`, exportar PDF, dibujar páginas a PNG, convertir `.ppt/.xls/.doc`) lo hace **el Microsoft
