@@ -36,7 +36,7 @@ import { fmtAgo, toastError } from "../components/ui";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/models";
-import { CLI_PROVIDERS } from "../work/workers";
+import { needsPiModel } from "../work/onboarding";
 import "./Home.css";
 
 // ─────────────────────── Qué es cada aviso ───────────────────────
@@ -681,16 +681,16 @@ function AwayNotice() {
   );
 }
 
-/** Primera vez (o sin cuentas): sin un proveedor no corre ninguna tarea. Lleva a conectarlo. */
+/** Primera vez (o sin cuentas): sin un modelo de Pi no corre ninguna tarea. Abre el asistente de primera vez. */
 function NoProviderNotice() {
   const c = useModels();
-  if (!c || c.models.some((m) => !CLI_PROVIDERS.includes(m.provider))) return null;
+  if (!needsPiModel(c)) return null;
   return (
     <div className="att-notice">
       <span>
-        <strong>Conecta un proveedor de modelos para empezar.</strong> <span className="muted">Con tu llave de Anthropic, OpenAI, Google, OpenRouter, z.ai u otro.</span>
+        <strong>Conecta un proveedor de modelos para empezar.</strong> <span className="muted">Con tu suscripción (ChatGPT, z.ai, Copilot, Kimi) o una llave de API.</span>
       </span>
-      <Button variant="primary" size="sm" onClick={() => navigate({ kind: "team", tab: "models" })}>
+      <Button variant="primary" size="sm" onClick={() => navigate({ kind: "welcome" })}>
         Conectar
       </Button>
     </div>

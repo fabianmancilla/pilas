@@ -1,0 +1,94 @@
+/* Primera vez (views/Welcome.tsx): las filas y los grupos son los de Equipo (Team.css, ProviderConnect.css). */
+.welcome-panel {
+  min-width: 0;
+}
+.welcome-scroll {
+  padding: 24px 24px 32px;
+  scrollbar-gutter: stable both-edges;
+}
+.welcome-inner {
+  max-width: 760px;
+  margin-inline: auto;
+  display: grid;
+  gap: 24px;
+  animation: rise-in var(--t-emph) var(--ease-out);
+}
+.welcome-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.welcome-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.welcome-head h1 {
+  margin: 0;
+  font: 600 20px/1.25 var(--display);
+  letter-spacing: -0.01em;
+}
+.welcome-lead {
+  margin: 8px 0 0;
+  max-width: 600px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.welcome-scan {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.welcome-rescan {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.prov-row small.welcome-hint {
+  margin-top: 2px;
+  color: var(--text-2);
+}
+.welcome-need {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  border-radius: 0 0 var(--r-m) var(--r-m);
+}
+.welcome-more {
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+}
+/* El pie se queda abajo: cuántos van, el predeterminado y empezar. */
+.welcome-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px max(24px, calc((100% - 760px) / 2));
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.welcome-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.welcome-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.welcome-default .team-select {
+  max-width: 260px;
+}
+@media (max-width: 860px) {
+  .welcome-foot {
+    flex-wrap: wrap;
+  }
+  .welcome-count {
+    flex-basis: 100%;
+  }
+}
