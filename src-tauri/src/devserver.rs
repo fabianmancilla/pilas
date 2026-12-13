@@ -145,7 +145,13 @@ mod tests {
         assert!(listening("localhost", port), "localhost también es 127.0.0.1");
         assert!(listening("127.0.0.1", port));
         drop(l);
-        assert!(!listening("localhost", port));
+        // Un proceso que otra prueba lanza justo ahora hereda el socket un instante (entre fork y exec) y lo
+        // mantiene escuchando: se espera a que lo suelte (en la CI de macOS fallaba 2 de cada 3 veces).
+        let t0 = Instant::now();
+        while listening("localhost", port) {
+            assert!(t0.elapsed() < Duration::from_secs(2), "el puerto {port} sigue atendiendo tras cerrarlo");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
