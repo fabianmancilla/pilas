@@ -33,6 +33,7 @@ import {
 import { dialogAnswered } from "../pi/runViews";
 import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
 import { fmtAgo, toastError } from "../components/ui";
+import { kbd } from "../ui/keys";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/models";
@@ -1013,7 +1014,7 @@ export function HomeView() {
               ))}
               <p className="kb-hint">
                 <kbd>↑</kbd>
-                <kbd>↓</kbd> para moverte · <kbd>Enter</kbd> abre · <kbd>Supr</kbd> quita · <kbd>Ctrl Z</kbd> deshace · <kbd>Ctrl B</kbd> menú · <kbd>Ctrl Alt B</kbd> Ahora
+                <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl B")}</kbd> menú · <kbd>{kbd("Ctrl Alt B")}</kbd> Ahora
               </p>
             </>
           ) : (

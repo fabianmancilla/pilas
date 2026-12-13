@@ -26,6 +26,7 @@ import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAu
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { ACTIVE_STATES } from "./pi/runViews";
 import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { MAC } from "./ui/keys";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog" } | null;
@@ -138,8 +139,9 @@ export default function App() {
       if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => (p ? null : { mode: "now" }));
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
-        // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: «Ahora» (en Inicio).
+      } else if (mod && !e.shiftKey && (e.key.toLowerCase() === "b" || (MAC && e.code === "KeyB"))) {
+        // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: «Ahora» (en Inicio). En Mac, Opción cambia
+        // la letra (⌥B = «∫»): ahí cuenta la tecla.
         e.preventDefault();
         if (!e.altKey) togglePanel("side");
         else if (document.getElementById("now-panel")) togglePanel("now");

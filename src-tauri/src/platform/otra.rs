@@ -29,3 +29,28 @@ pub fn reopened(_event: &tauri::RunEvent) -> bool {
 pub const ENGINE_READY: &str = "Motor listo.";
 
 pub fn engine_trust(_dir: &Path, _exe: &Path) {}
+
+/// Memoria de la GPU: sin medir aquí (como antes en todo lo que no era Windows).
+pub mod mem {
+    use crate::gpumem::Gpu;
+
+    pub fn children(_pid: u32) -> Vec<u32> {
+        vec![]
+    }
+
+    pub fn usage_mb(_pids: &[u32]) -> Option<(u64, u64)> {
+        None
+    }
+
+    pub fn main_gpu() -> Option<Gpu> {
+        None
+    }
+
+    pub fn gpu_usage_mb(_gpu: &Gpu) -> Option<(u64, u64)> {
+        None
+    }
+
+    pub fn dedicated_total_mb() -> Option<u64> {
+        None
+    }
+}

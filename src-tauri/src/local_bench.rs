@@ -327,9 +327,10 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     };
     MEASURING.store(true, Ordering::SeqCst);
     let _ = engine.unload_all();
-    // Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada).
+    // Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada); en Mac,
+    // el tope de Metal (platform/macos.rs). Los 16 GB solo si el sistema no lo dice.
     let total_mb = crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb).or_else(crate::gpumem::dedicated_total_mb).unwrap_or(16 * 1024);
-    // Lo que se le deja a un modelo: 3/4 de la memoria de la GPU (el resto, para Windows y lo que
+    // Lo que se le deja a un modelo: 3/4 de la memoria de la GPU (el resto, para el sistema y lo que
     // corra a la par; con memoria unificada, pasarse congela el equipo).
     let budget = total_mb * 3 / 4;
     let base = Base {
@@ -379,7 +380,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         let s = Server::start(&base, context, &BTreeMap::new(), None, &log_dir, job)?;
         let mem = s.memory_mb();
         if mem > budget {
-            return Err(format!("con {}K de contexto ocupa {}: no deja memoria para Windows", context / 1024, gb(mem)));
+            return Err(format!("con {}K de contexto ocupa {}: no deja memoria para {}", context / 1024, gb(mem), crate::platform::NAME));
         }
         let r = s.generate(job, false)?;
         let probs = s.generate(job, true)?;
