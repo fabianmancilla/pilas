@@ -305,7 +305,7 @@ def test_render_all_slides(workdir):
     sys.path.insert(0, SCRIPTS)
     from office_bridge import office_available
     result = run("office_render.py", str(deck3), "--out", str(out_dir), "--grid")
-    if office_available():
+    if office_available("powerpoint"):
         assert result["rendered"] is True
         assert len(result["pages"]) == 3
         for png in result["pages"] + [result["grid"]]:
