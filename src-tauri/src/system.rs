@@ -54,9 +54,9 @@ pub fn autostart_name(test: bool) -> &'static str {
 #[cfg(target_os = "macos")]
 pub fn autostart_name(test: bool) -> &'static str {
     if test {
-        "com.fabia.pilas.prueba"
+        "com.efeemece.pilas.prueba"
     } else {
-        "com.fabia.pilas"
+        "com.efeemece.pilas"
     }
 }
 
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(parse_shortcut(&sc.into_string()).unwrap(), Some(sc));
         // Etiquetas de launchd: sin espacios ni paréntesis.
         for name in [autostart_name(false), autostart_name(true)] {
-            assert!(name.starts_with("com.fabia.pilas") && !name.contains([' ', '(', ')']));
+            assert!(name.starts_with("com.efeemece.pilas") && !name.contains([' ', '(', ')']));
         }
     }
 
@@ -311,7 +311,7 @@ mod tests {
         assert!(al.is_enabled().unwrap());
         let plist = std::path::Path::new(&home).join("Library/LaunchAgents").join(format!("{}.plist", autostart_name(false)));
         let text = std::fs::read_to_string(&plist).unwrap();
-        assert!(text.contains("<key>Label</key>\n  <string>com.fabia.pilas</string>"), "{text}");
+        assert!(text.contains("<key>Label</key>\n  <string>com.efeemece.pilas</string>"), "{text}");
         assert!(text.contains(&format!("<array><string>{exe}</string><string>--bandeja</string></array>")), "{text}");
         assert!(text.contains("<key>RunAtLoad</key>\n  <true/>"), "{text}");
         // `plutil` (de macOS) lo acepta como plist válida.
