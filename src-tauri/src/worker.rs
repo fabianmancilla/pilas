@@ -7,6 +7,8 @@
 //!   modo mirar); su modelo, o el del proyecto, o el predeterminado.
 //! - `claude-code/<modelo>` → el CLI oficial de Claude Code hace la tarea entera
 //!   (`engine/workers/claude-rpc.ts` habla el mismo RPC que Pi).
+//! - `codex-cli/<modelo>` → el CLI oficial de Codex hace la tarea entera (`engine/workers/codex-rpc.ts`;
+//!   permisos: engine/lib/codex-policy.ts). `codex-cli/predeterminado` = el modelo que Codex elija.
 //!
 //! Así el valor viaja por todo lo que ya sabe de modelos (tareas, intentos, rutinas, proyectos) sin
 //! columnas nuevas; lo que necesita el modelo REAL (turnos, modelo local) pasa por `resolve`.
@@ -19,11 +21,24 @@ pub const AGENT_PREFIX: &str = "agente/";
 pub const CLAUDE_PREFIX: &str = "claude-code/";
 /// Modelos de Claude Code (alias que entiende `claude --model`).
 pub const CLAUDE_MODELS: [(&str, &str); 3] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+/// Distinto de `openai-codex/…` (los modelos de ChatGPT dentro de Pi, C5 camino a).
+pub const CODEX_PREFIX: &str = "codex-cli/";
+
+/// `agente/…`, `claude-code/…` o `codex-cli/…`: valores de «quién lo hace» que no son modelos de Pi.
+pub fn not_pi_model(m: &str) -> bool {
+    m.starts_with(AGENT_PREFIX) || m.starts_with(CLAUDE_PREFIX) || m.starts_with(CODEX_PREFIX)
+}
+
+/// Un CLI externo (Claude Code o Codex) hace la tarea entera: no es un modelo de Pi ni un agente.
+pub fn is_cli_worker(m: &str) -> bool {
+    m.starts_with(CLAUDE_PREFIX) || m.starts_with(CODEX_PREFIX)
+}
 
 #[derive(Clone, Debug)]
 pub enum Worker {
     Pi { model: Option<String>, agent: Option<AgentDef> },
     Claude { model: String },
+    Codex { model: String },
 }
 
 impl Worker {
@@ -31,7 +46,7 @@ impl Worker {
     pub fn pi_model(&self) -> Option<&str> {
         match self {
             Worker::Pi { model, .. } => model.as_deref(),
-            Worker::Claude { .. } => None,
+            Worker::Claude { .. } | Worker::Codex { .. } => None,
         }
     }
 }
@@ -55,8 +70,15 @@ pub fn find_agent(agent_dir: &Path, folder: Option<&str>, name: &str) -> Option<
 
 /// `fallback`: el modelo cuando el agente no trae uno (el del proyecto o el predeterminado).
 pub fn resolve(agent_dir: &Path, folder: Option<&str>, value: Option<&str>, fallback: Option<String>) -> Result<Worker, String> {
-    let plain = |m: Option<String>| m.filter(|m| !m.starts_with(AGENT_PREFIX) && !m.starts_with(CLAUDE_PREFIX));
+    let plain = |m: Option<String>| m.filter(|m| !not_pi_model(m));
     match value {
+        Some(v) if v.starts_with(CODEX_PREFIX) => {
+            let model = v[CODEX_PREFIX.len()..].to_string();
+            if model.is_empty() {
+                return Err("falta el modelo de Codex".into());
+            }
+            Ok(Worker::Codex { model })
+        }
         Some(v) if v.starts_with(CLAUDE_PREFIX) => {
             let model = v[CLAUDE_PREFIX.len()..].to_string();
             if model.is_empty() {
@@ -163,6 +185,14 @@ mod tests {
         assert!(matches!(resolve(&dir, None, Some("claude-code/sonnet"), None).unwrap(), Worker::Claude { model } if model == "sonnet"));
         assert!(resolve(&dir, None, Some("agente/nadie"), None).is_err());
         assert!(matches!(resolve(&dir, None, None, Some("claude-code/opus".into())).unwrap(), Worker::Claude { .. }));
+        assert!(matches!(resolve(&dir, None, Some("codex-cli/gpt-5.6-luna"), None).unwrap(), Worker::Codex { model } if model == "gpt-5.6-luna"));
+        assert!(matches!(resolve(&dir, None, None, Some("codex-cli/predeterminado".into())).unwrap(), Worker::Codex { .. }));
+        assert!(resolve(&dir, None, Some("codex-cli/"), None).is_err());
+        // Un agente sin modelo propio nunca hereda Codex como «modelo» de Pi.
+        assert_eq!(resolve(&dir, None, Some("agente/libre"), Some("codex-cli/predeterminado".into())).unwrap().pi_model(), None);
+        // `openai-codex/…` (Pi con tu plan de ChatGPT) sigue siendo un modelo de Pi.
+        assert_eq!(resolve(&dir, None, Some("openai-codex/gpt-5"), None).unwrap().pi_model(), Some("openai-codex/gpt-5"));
+        assert!(not_pi_model("codex-cli/x") && !not_pi_model("openai-codex/x") && is_cli_worker("claude-code/opus") && !is_cli_worker("agente/x"));
         assert_eq!(resolve(&dir, None, None, None).unwrap().pi_model(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

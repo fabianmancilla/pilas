@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::worker::{self, Worker, AGENT_PREFIX, CLAUDE_PREFIX};
+use crate::worker::{self, Worker, AGENT_PREFIX};
 
 /// Proveedores de Pi que, con llave, son un plan y no pago por uso (`zai` = Z.AI Coding Plan).
 const PLAN_PROVIDERS: &[&str] = &["zai"];
@@ -51,7 +51,8 @@ impl Billing {
         if let Some(&pays) = self.overrides.get(provider) {
             return pays;
         }
-        if provider.is_empty() || provider == "claude-code" || crate::pi::is_local_model(&self.agent_dir, &format!("{provider}/x")) {
+        // Claude Code y Codex CLI van por su propia cuenta (Codex no dice cuánto costó): no se cuentan aquí.
+        if provider.is_empty() || provider == "claude-code" || provider == "codex-cli" || crate::pi::is_local_model(&self.agent_dir, &format!("{provider}/x")) {
             return false;
         }
         !(self.oauth.iter().any(|p| p == provider) || PLAN_PROVIDERS.contains(&provider))
@@ -60,7 +61,7 @@ impl Billing {
     /// ¿Lo que hizo una ejecución con este «quién lo hace» (`runs.model`) se cobra por uso? Vacío =
     /// el predeterminado; un agente cuenta con su modelo; Claude Code va por su suscripción.
     pub fn model_pays(&self, model: &str) -> bool {
-        let real = if model.starts_with(CLAUDE_PREFIX) {
+        let real = if worker::is_cli_worker(model) {
             return false;
         } else if model.starts_with(AGENT_PREFIX) {
             match worker::resolve(&self.agent_dir, None, Some(model), self.default_model.clone()) {
@@ -98,6 +99,7 @@ mod tests {
         assert!(!b.model_pays("zai/glm-5-turbo"), "z.ai Coding Plan");
         assert!(!b.model_pays(""), "el predeterminado es zai");
         assert!(!b.model_pays("claude-code/sonnet"));
+        assert!(!b.model_pays("codex-cli/predeterminado") && !b.provider_pays("codex-cli"));
         assert!(!b.model_pays("lmstudio/qwen"));
         assert!(!b.model_pays("openai-codex/gpt-5"), "OAuth = suscripción");
         assert!(!b.model_pays("anthropic/claude"), "corregido a mano a plan");
