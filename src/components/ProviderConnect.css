@@ -1,0 +1,57 @@
+/* «Conectar» un proveedor (components/ProviderConnect.tsx): Equipo › Modelos y el asistente de primera vez. */
+.prov-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border-top: 1px solid var(--hairline);
+}
+.team-card > div:first-child > .prov-row {
+  border-top: 0;
+}
+.prov-row b {
+  font-size: 13px;
+}
+.prov-row small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* «Conectar»: la llave se pega en la misma fila (sin consola ni ventana aparte) */
+.prov-join {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 14px 12px;
+}
+.prov-join input {
+  height: 32px;
+  min-width: 0;
+  font: 13px var(--mono);
+}
+.prov-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.prov-hint.is-err {
+  color: var(--err);
+}
+.prov-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.prov-wait {
+  font-size: 13px;
+  color: var(--text-2);
+}
+/* z.ai: región del Coding Plan, arriba de la llave. */
+.prov-region {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
