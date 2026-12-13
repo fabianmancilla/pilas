@@ -27,6 +27,27 @@ pub fn reopened(event: &tauri::RunEvent) -> bool {
     matches!(event, tauri::RunEvent::Reopen { .. })
 }
 
+// ── Motor local ────────────────────────────────────────────────────────────────────────────────────────
+
+/// Lo que dice al terminar bien.
+pub const ENGINE_READY: &str = "Motor listo: llama.cpp oficial con Metal y huella SHA-256 correcta.";
+
+/// Ya con las dos huellas comprobadas: le quita la cuarentena (si la tiene) a esa carpeta y nada más, para
+/// que Gatekeeper no lo bloquee. La firma (`codesign -v`, ad hoc en los builds de ggml-org) solo se anota.
+pub fn engine_trust(dir: &Path, exe: &Path) {
+    let quiet = |cmd: &mut std::process::Command| cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).output();
+    match quiet(std::process::Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(dir)) {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => eprintln!("[motor local] xattr: {}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => eprintln!("[motor local] xattr: {e}"),
+    }
+    match quiet(std::process::Command::new("/usr/bin/codesign").arg("-v").arg(exe)) {
+        Ok(o) if o.status.success() => eprintln!("[motor local] codesign -v: firma válida (ad hoc) en {}", exe.display()),
+        Ok(o) => eprintln!("[motor local] codesign -v (solo informativo): {}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => eprintln!("[motor local] codesign -v (solo informativo): {e}"),
+    }
+}
+
 // ── Barra de menús ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Ícono de la barra de menús: la silueta del logo en negro con transparencia (`icons/tray-template.png`,
