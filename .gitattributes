@@ -1,0 +1,15 @@
+# En el repositorio todo el texto va con LF; en tu carpeta, cada máquina usa su ajuste (core.autocrlf).
+* text=auto
+
+# Los que dependen del fin de línea, igual en las dos plataformas.
+*.sh  text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binarios (que git no intente convertirlos ni mostrar su diferencia como texto).
+*.png  binary
+*.ico  binary
+*.icns binary
+*.gguf binary
+*.onnx binary
