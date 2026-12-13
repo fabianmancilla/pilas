@@ -5,10 +5,13 @@
 //! Interfaz común (cada archivo la implementa): `prepare`/`prepare_std` antes de lanzar un proceso, `Tree`
 //! (el árbol de un proceso que se apaga por su cuenta), `tie`/`tie_std` (que muera con Pilas),
 //! `shutdown_children`, `prepare_env` (al arrancar), `reveal` («mostrar en carpeta») y `reopened`.
+//! Motor local (local.rs): `CURL`, `ENGINE_EXE`, `ENGINE_READY`, `engine_scan` (Defender en Windows; en
+//! macOS basta la huella), `engine_extract` y `engine_trust` (en macOS, quitar la cuarentena de lo verificado).
+//! La tabla de builds (URL y SHA-256 por plataforma) sigue en local.rs, junta para auditarla.
 //! Solo macOS: `tray_template` (ícono de la barra de menús) y `on_file_drop` (soltar de Finder); en Windows
 //! eso sigue en tray.rs y folders.rs.
 //!
-//! Lo que todavía sigue regado en `#[cfg(windows)]` (avisos, GPU, motor local, bandeja…) se irá moviendo
+//! Lo que todavía sigue regado en `#[cfg(windows)]` (avisos, GPU, bandeja…) se irá moviendo
 //! aquí sin cambiar su comportamiento.
 
 #[cfg(unix)]
