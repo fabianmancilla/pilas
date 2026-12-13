@@ -589,10 +589,21 @@ const CLAUDE_VISIBLE_KEY: &str = "pilasClaudeModels";
 /// Lo mismo para Codex CLI.
 const CODEX_VISIBLE_KEY: &str = "pilasCodexModels";
 
+/// `PILAS_CLAUDE_BIN` / `PILAS_CODEX_BIN`: la ruta de un CLI que existe (pruebas con uno falso) o
+/// `ninguno` (como si no estuviera instalado: probar el asistente de primera vez). `None` = buscarlo.
+pub(crate) fn bin_override(v: Option<std::ffi::OsString>) -> Option<Option<PathBuf>> {
+    let v = v?;
+    if v == "ninguno" {
+        return Some(None);
+    }
+    let p = PathBuf::from(v);
+    p.is_file().then_some(Some(p))
+}
+
 /// El CLI de Claude Code: `PILAS_CLAUDE_BIN` (pruebas) o `claude` en el PATH o en `~/.local/bin`.
 pub(crate) fn claude_bin() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("PILAS_CLAUDE_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
+    if let Some(p) = bin_override(std::env::var_os("PILAS_CLAUDE_BIN")) {
+        return p;
     }
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
@@ -605,6 +616,16 @@ pub(crate) fn claude_bin() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_fijado_o_ninguno() {
+        assert_eq!(bin_override(None), None);
+        assert_eq!(bin_override(Some("ninguno".into())), Some(None));
+        // Una ruta que no existe no manda: se busca como siempre.
+        assert_eq!(bin_override(Some("/no/existe/claude".into())), None);
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(bin_override(Some(exe.clone().into_os_string())), Some(Some(exe)));
+    }
 
     #[test]
     fn tabla_de_modelos() {

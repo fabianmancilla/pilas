@@ -20,11 +20,11 @@ use serde_json::Value;
 /// El modelo que no pasa `-m`: Codex usa el suyo.
 pub const DEFAULT_MODEL: &str = "predeterminado";
 
-/// El CLI de Codex: `PILAS_CODEX_BIN` (pruebas) o `codex` en el PATH y en las carpetas donde lo dejan
+/// El CLI de Codex: `PILAS_CODEX_BIN` (pruebas; `ninguno` = como si no estuviera) o `codex` en el PATH y en las carpetas donde lo dejan
 /// los instaladores.
 pub fn codex_bin() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("PILAS_CODEX_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
+    if let Some(p) = crate::pi::bin_override(std::env::var_os("PILAS_CODEX_BIN")) {
+        return p;
     }
     let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
@@ -58,8 +58,9 @@ pub struct CodexStatus {
     pub error: Option<String>,
 }
 
-/// Corre el CLI con `args` (sin ventana, con límite de tiempo). `(código, stdout, stderr)`.
-fn run(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<(Option<i32>, String, String), String> {
+/// Corre el CLI con `args` (sin ventana, con límite de tiempo). `(código, stdout, stderr)`. También lo
+/// usa claude.rs.
+pub(crate) fn run(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<(Option<i32>, String, String), String> {
     let mut cmd = Command::new(bin);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::platform::prepare_std(&mut cmd);
@@ -85,7 +86,7 @@ fn run(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<(Option<i32>, 
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("`codex {}` no respondió en {} s", args.join(" "), timeout.as_secs()));
+            return Err(format!("`{} {}` no respondió en {} s", bin.file_stem().unwrap_or_default().to_string_lossy(), args.join(" "), timeout.as_secs()));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
