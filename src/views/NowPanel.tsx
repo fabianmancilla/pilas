@@ -10,6 +10,7 @@ import { listTasks, localDate, planOf, TASK_STATUS_LABEL, type Project, type Tas
 import { ACTIVE_STATES } from "../pi/runViews";
 import { openRunOfTask, updateTaskNoted, useWork, type RunEntry } from "../work/store";
 import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
+import { combo } from "../ui/keys";
 import { Button, Counter, Icon, notify, PopMenu, useFlip, type IconName, type MenuOption } from "../ui";
 
 type St = "working" | "waiting" | "queued" | "done" | "review" | "todo" | "next" | "doing" | "fail";
@@ -159,7 +160,7 @@ export function NowPanel({ open }: { open: boolean }) {
             <h4>Trabajando</h4>
             <Counter tone="run" value={working.length} />
           </div>
-          {working.length === 0 && <div className="now-hint">Nada trabajando. Ctrl+K para empezar algo.</div>}
+          {working.length === 0 && <div className="now-hint">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</div>}
           {working.map((e) => (
             <RunRow key={e.task.id} e={e} project={projectOf[e.task.projectId]} asks={asks[e.run.id]} />
           ))}

@@ -28,6 +28,7 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
+import { combo, modKey } from "../ui/keys";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
 import { enableReview, fmtWhen, useReview } from "./Routines";
@@ -474,10 +475,10 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
         rows={3}
         autoFocus={!!onClose}
         value={text}
-        placeholder="Ideas sueltas: qué quieres lograr, para cuándo, qué ya sabes… (Ctrl+Enter empieza)"
+        placeholder={combo("Ideas sueltas: qué quieres lograr, para cuándo, qué ya sabes… (Ctrl+Enter empieza)")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && e.ctrlKey) {
+          if (e.key === "Enter" && modKey(e)) {
             e.preventDefault();
             void start();
           }
@@ -660,7 +661,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
             <option value="baja">baja</option>
           </select>
         </div>
-        <EditableText multiline value={m.notes} placeholder="Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)" onSave={(v) => changeMilestone(m.id, { notes: v })} />
+        <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => changeMilestone(m.id, { notes: v })} />
       </div>
       <div className="ms-actions">
         <button className="ghost" onClick={() => void changeMilestone(m.id, { done: true })}>
