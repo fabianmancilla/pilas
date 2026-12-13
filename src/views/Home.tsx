@@ -36,6 +36,7 @@ import { fmtAgo, toastError } from "../components/ui";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/models";
+import { CLI_PROVIDERS } from "../work/workers";
 import "./Home.css";
 
 // ─────────────────────── Qué es cada aviso ───────────────────────
@@ -683,7 +684,7 @@ function AwayNotice() {
 /** Primera vez (o sin cuentas): sin un proveedor no corre ninguna tarea. Lleva a conectarlo. */
 function NoProviderNotice() {
   const c = useModels();
-  if (!c || c.models.some((m) => m.provider !== "claude-code")) return null;
+  if (!c || c.models.some((m) => !CLI_PROVIDERS.includes(m.provider))) return null;
   return (
     <div className="att-notice">
       <span>

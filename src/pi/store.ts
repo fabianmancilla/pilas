@@ -105,6 +105,8 @@ export type PermissionsSnapshot = {
   allows: string[];
   asking: number;
   local: { model: string | null; waiting: number };
+  /** Solo con Codex CLI: lo que su sandbox limita además del modo (engine/lib/codex-policy.ts). */
+  codex?: string | null;
 };
 
 export type State = {
