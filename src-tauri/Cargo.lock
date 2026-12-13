@@ -2691,11 +2691,15 @@ dependencies = [
 name = "pilas"
 version = "0.1.0"
 dependencies = [
+ "auto-launch",
  "chrono",
  "croner",
  "dirs 7.0.0",
  "flate2",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "rusqlite",
  "serde",
  "serde_json",

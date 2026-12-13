@@ -57,6 +57,15 @@ strip = true
 # Avisos del sistema en macOS (en Windows, los toasts de WinRT de inbox.rs).
 [target."cfg(target_os = \"macos\")".dependencies]
 tauri-plugin-notification = "2"
+# Soltar archivos de Finder sobre la ventana (platform/macos.rs): las mismas versiones que ya usa wry
+# (Cargo.lock), sin las funciones por defecto: no se descarga ni se compila nada nuevo.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+
+# La prueba del LaunchAgent (system.rs) usa el mismo auto-launch que tauri-plugin-autostart (Cargo.lock).
+[target."cfg(target_os = \"macos\")".dev-dependencies]
+auto-launch = "0.6"
 
 # Señales para apagar grupos de procesos (platform/unix.rs). Ya venía en el árbol de dependencias.
 [target."cfg(unix)".dependencies]

@@ -6,6 +6,10 @@
 //!   `--bandeja`. La instancia de prueba usa otro nombre en el registro: nunca toca el de tu Pilas.
 //! - El atajo (Ctrl+Alt+Espacio por defecto; vacío = sin atajo) muestra la ventana y abre la captura
 //!   rápida (evento `quickCapture`). Si otra app ya lo usa, Windows no lo deja registrar: Ajustes lo dice.
+//!
+//! En macOS, lo mismo con un LaunchAgent (`~/Library/LaunchAgents/<autostart_name>.plist`, que launchd
+//! abre al iniciar sesión con `--bandeja`) y el atajo ⌘⇧Espacio por defecto: ⌃⌥Espacio ya es de macOS
+//! (cambiar de fuente de entrada).
 
 use std::sync::{Arc, Mutex};
 
@@ -24,12 +28,19 @@ use crate::{
 pub const TRAY_ARG: &str = "--bandeja";
 /// Ajuste con el atajo de la captura rápida (`""` = sin atajo).
 pub const SHORTCUT_KEY: &str = "shortcut.capture";
+#[cfg(not(target_os = "macos"))]
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+/// macOS: ⌘⇧Espacio. ⌃⌥Espacio es «siguiente fuente de entrada» y ⌘⌥Espacio, la búsqueda de Finder.
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SHORTCUT: &str = "Super+Shift+Space";
+
+const MAC: bool = cfg!(target_os = "macos");
 
 /// Por qué el atajo guardado no está activo (otra app lo usa, no se entiende…).
 static SHORTCUT_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Nombre en `HKCU\…\Run`: la instancia de prueba nunca toca el de tu Pilas.
+#[cfg(not(target_os = "macos"))]
 pub fn autostart_name(test: bool) -> &'static str {
     if test {
         "Pilas (prueba)"
@@ -38,8 +49,23 @@ pub fn autostart_name(test: bool) -> &'static str {
     }
 }
 
+/// macOS: la etiqueta del LaunchAgent y el nombre de su archivo en `~/Library/LaunchAgents`. Para launchd,
+/// un nombre DNS inverso como el identificador de la app (tauri.conf.json).
+#[cfg(target_os = "macos")]
+pub fn autostart_name(test: bool) -> &'static str {
+    if test {
+        "com.fabia.pilas.prueba"
+    } else {
+        "com.fabia.pilas"
+    }
+}
+
 pub fn autostart_plugin<R: Runtime>(test: bool) -> TauriPlugin<R> {
-    tauri_plugin_autostart::Builder::new().app_name(autostart_name(test)).arg(TRAY_ARG).build()
+    let builder = tauri_plugin_autostart::Builder::new().app_name(autostart_name(test)).arg(TRAY_ARG);
+    // macOS: LaunchAgent (el de siempre del plugin; con AppleScript pediría permiso sobre System Events).
+    #[cfg(target_os = "macos")]
+    let builder = builder.macos_launcher(tauri_plugin_autostart::MacosLauncher::LaunchAgent);
+    builder.build()
 }
 
 pub fn shortcut_plugin<R: Runtime>() -> TauriPlugin<R> {
@@ -97,12 +123,21 @@ pub fn parse_shortcut(text: &str) -> Result<Option<Shortcut>, String> {
             "ctrl" | "control" => "Ctrl".to_string(),
             "alt" => "Alt".to_string(),
             "win" | "windows" | "super" => "Super".to_string(),
+            // macOS: como se llaman sus teclas.
+            "cmd" | "command" | "comando" | "⌘" if MAC => "Super".to_string(),
+            "opción" | "opcion" | "option" | "⌥" if MAC => "Alt".to_string(),
+            "⌃" if MAC => "Ctrl".to_string(),
+            "⇧" if MAC => "Shift".to_string(),
             other => other.to_string(),
         })
         .collect();
     let has_modifier = norm.iter().any(|p| matches!(p.as_str(), "Ctrl" | "Alt" | "Shift" | "Super"));
     if !has_modifier {
-        return Err("el atajo necesita Ctrl, Alt, Mayús o Win (si no, quitaría esa tecla a las demás apps)".into());
+        return Err(if MAC {
+            "el atajo necesita ⌘, ⌥, ⌃ o Mayús (si no, quitaría esa tecla a las demás apps)".into()
+        } else {
+            "el atajo necesita Ctrl, Alt, Mayús o Win (si no, quitaría esa tecla a las demás apps)".into()
+        });
     }
     norm.join("+").parse::<Shortcut>().map(Some).map_err(|e| format!("no entiendo el atajo «{t}»: {e}"))
 }
@@ -113,7 +148,7 @@ pub fn apply_shortcut<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<(), 
     let _ = gs.unregister_all();
     let result = match parse_shortcut(text) {
         Ok(None) => Ok(()),
-        Ok(Some(sc)) => gs.register(sc).map_err(|e| format!("Windows no dejó usar {text}: {e} (¿otra app ya lo usa?)")),
+        Ok(Some(sc)) => gs.register(sc).map_err(|e| format!("{} no dejó usar {text}: {e} (¿otra app ya lo usa?)", crate::platform::NAME)),
         Err(e) => Err(e),
     };
     *SHORTCUT_ERROR.lock().unwrap() = result.as_ref().err().cloned();
@@ -154,7 +189,7 @@ pub fn system_settings(app: AppHandle, db: State<'_, Arc<Db>>) -> SystemSettings
 #[tauri::command]
 pub fn autostart_set(app: AppHandle, db: State<'_, Arc<Db>>, enabled: bool) -> Result<SystemSettings, String> {
     let al = app.autolaunch();
-    if enabled { al.enable() } else { al.disable() }.map_err(|e| format!("no pude cambiar el arranque con Windows: {e}"))?;
+    if enabled { al.enable() } else { al.disable() }.map_err(|e| format!("no pude cambiar el arranque con {}: {e}", crate::platform::NAME))?;
     if !enabled {
         forget_startup_approval(autostart_name(tray::is_test_instance()));
     }
@@ -200,11 +235,88 @@ mod tests {
         assert_eq!(parse_shortcut("ctrl + alt + espacio").unwrap(), parse_shortcut("Ctrl+Alt+Space").unwrap());
         assert_eq!(parse_shortcut("Mayús+Win+K").unwrap(), parse_shortcut("Shift+Super+K").unwrap());
         assert_eq!(parse_shortcut("  ").unwrap(), None);
-        assert!(parse_shortcut("K").unwrap_err().contains("necesita Ctrl"));
+        assert!(parse_shortcut("K").unwrap_err().contains("el atajo necesita"));
         assert!(parse_shortcut("Ctrl+Patata").is_err());
         // Lo que se guarda se vuelve a entender igual.
         let sc = parse_shortcut("ctrl+alt+space").unwrap().unwrap();
         assert_eq!(parse_shortcut(&sc.into_string()).unwrap(), Some(sc));
         assert_ne!(autostart_name(true), autostart_name(false));
+    }
+
+    /// Windows conserva su atajo y su nombre en el registro.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn atajo_y_arranque_de_windows() {
+        assert_eq!(DEFAULT_SHORTCUT, "Ctrl+Alt+Space");
+        assert_eq!((autostart_name(false), autostart_name(true)), ("Pilas", "Pilas (prueba)"));
+        assert!(parse_shortcut("K").unwrap_err().contains("Ctrl, Alt, Mayús o Win"));
+        assert!(parse_shortcut("cmd+K").is_err());
+    }
+
+    /// macOS: ⌘⇧Espacio por defecto y las teclas con su nombre de Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn atajos_en_mac() {
+        let default = parse_shortcut(DEFAULT_SHORTCUT).unwrap();
+        assert_eq!(parse_shortcut("cmd + mayús + espacio").unwrap(), default);
+        assert_eq!(parse_shortcut("⌘+⇧+Space").unwrap(), default);
+        assert_eq!(parse_shortcut("Opción+Comando+K").unwrap(), parse_shortcut("Alt+Super+K").unwrap());
+        assert_eq!(parse_shortcut("⌃+⌥+K").unwrap(), parse_shortcut("Ctrl+Alt+K").unwrap());
+        assert!(parse_shortcut("K").unwrap_err().contains("⌘"));
+        // Lo que guarda Rust (y Ajustes muestra) se vuelve a entender igual.
+        let sc = default.unwrap();
+        assert_eq!(parse_shortcut(&sc.into_string()).unwrap(), Some(sc));
+        // Etiquetas de launchd: sin espacios ni paréntesis.
+        for name in [autostart_name(false), autostart_name(true)] {
+            assert!(name.starts_with("com.fabia.pilas") && !name.contains([' ', '(', ')']));
+        }
+    }
+
+    /// macOS: lo que escribe el plugin de autostart al activarlo (un LaunchAgent que abre Pilas con
+    /// `--bandeja`), con el mismo `auto-launch` y las mismas opciones que `autostart_plugin`. Corre en un
+    /// proceso aparte con HOME en una carpeta temporal: nunca toca `~/Library/LaunchAgents`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn arranque_con_macos_escribe_un_launch_agent() {
+        const CHILD: &str = "PILAS_PRUEBA_LAUNCH_AGENT";
+        let Some(home) = std::env::var_os(CHILD) else {
+            let home = std::env::temp_dir().join(format!("pilas-launchagent-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            // Como en una cuenta real, `~/Library` ya existe (auto-launch solo crea LaunchAgents).
+            std::fs::create_dir_all(home.join("Library")).unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "system::tests::arranque_con_macos_escribe_un_launch_agent", "--nocapture"])
+                .env(CHILD, &home)
+                .env("HOME", &home)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&home);
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+            assert!(text.contains("1 passed"), "{text}");
+            return;
+        };
+        // Solo en el proceso hijo (HOME temporal).
+        assert_eq!(std::env::var_os("HOME").as_deref(), Some(home.as_os_str()));
+        let exe = std::env::current_exe().unwrap().canonicalize().unwrap().display().to_string();
+        let al = auto_launch::AutoLaunchBuilder::new()
+            .set_app_name(autostart_name(false))
+            .set_app_path(&exe)
+            .set_args(&[TRAY_ARG])
+            .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+            .build()
+            .unwrap();
+        assert!(!al.is_enabled().unwrap());
+        al.enable().unwrap();
+        assert!(al.is_enabled().unwrap());
+        let plist = std::path::Path::new(&home).join("Library/LaunchAgents").join(format!("{}.plist", autostart_name(false)));
+        let text = std::fs::read_to_string(&plist).unwrap();
+        assert!(text.contains("<key>Label</key>\n  <string>com.fabia.pilas</string>"), "{text}");
+        assert!(text.contains(&format!("<array><string>{exe}</string><string>--bandeja</string></array>")), "{text}");
+        assert!(text.contains("<key>RunAtLoad</key>\n  <true/>"), "{text}");
+        // `plutil` (de macOS) lo acepta como plist válida.
+        assert!(std::process::Command::new("plutil").arg("-lint").arg(&plist).status().unwrap().success());
+        al.disable().unwrap();
+        assert!(!al.is_enabled().unwrap() && !plist.exists());
     }
 }
