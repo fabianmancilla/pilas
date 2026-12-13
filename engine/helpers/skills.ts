@@ -10,9 +10,9 @@
  * Lo lanza Rust (src-tauri/src/knowledge.rs) con PI_CODING_AGENT_DIR = carpeta del agente de Pilas.
  */
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseSkill, SkillStore } from "../lib/skills-store.ts";
+import { pilasDir } from "../lib/pilas-home.ts";
 
 type Candidate = { action?: "create" | "patch"; name?: string; description?: string; body?: string; scope?: "global" | "project" };
 
@@ -26,7 +26,7 @@ async function main() {
   const input = JSON.parse((await readStdin()) || "{}") as { candidate?: Candidate; project?: string | null; source?: string | null };
   const c = input.candidate;
   if (!c?.name || !c?.body) throw new Error("borrador incompleto");
-  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pilas", "agent");
+  const agentDir = process.env.PI_CODING_AGENT_DIR || join(pilasDir(), "agent");
   const store = new SkillStore(join(agentDir, "skills"));
   const project = input.project ?? null;
 
