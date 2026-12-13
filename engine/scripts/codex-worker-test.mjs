@@ -16,6 +16,8 @@ import { ALL_MODES, FORBIDDEN, asPiCalls, codexError, parsePatch, permissionArgs
 import { cliCommand } from "../lib/cli-proc.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** En Windows Codex corre los comandos con PowerShell: en Pi se ven como `powershell`. */
+const SHELL = process.platform === "win32" ? "powershell" : "bash";
 const worker = join(here, "..", "workers", "codex-rpc.ts");
 const fake = join(here, "fixtures", "fake-codex.mjs");
 let fail = 0;
@@ -128,11 +130,11 @@ try {
   check("lanzó `codex exec --json … -m gpt-prueba -` (mensaje por stdin)", a1[0] === "exec" && a1[1] !== "resume" && a1.includes("--json") && a1[a1.indexOf("-m") + 1] === "gpt-prueba" && a1[a1.length - 1] === "-", a1);
   check("modo seguro → workspace-write sin red", a1.includes('sandbox_mode="workspace-write"') && a1.includes("sandbox_workspace_write.network_access=false"), a1);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
-  check("herramientas con nombres de Pi (bash, edit, bash negado, write)", JSON.stringify(starts) === JSON.stringify(["bash", "edit", "bash", "write"]), starts);
+  check(`herramientas con nombres de Pi (${SHELL}, edit, ${SHELL} negado, write)`, JSON.stringify(starts) === JSON.stringify([SHELL, "edit", SHELL, "write"]), starts);
   check("borrar preguntó con 🔐 una sola vez", asked.length === 1 && asked[0].startsWith("🔐 Codex quiere") && /borrar/.test(asked[0]), asked);
-  const denied = w.events.find((e) => e.type === "tool_execution_end" && e.toolName === "bash" && e.isError);
+  const denied = w.events.find((e) => e.type === "tool_execution_end" && e.toolName === SHELL && e.isError);
   check("rechazado: error con el motivo y NO corrió", !!denied && /no autorizó/.test(denied.result.content[0].text) && !w.events.some((e) => e.type === "tool_execution_end" && /simulado\) rm -rf/.test(e.result?.content?.[0]?.text ?? "")), denied);
-  check("bash muestra el comando del modelo (sin `zsh -lc`)", w.events.find((e) => e.type === "tool_execution_start" && e.toolName === "bash")?.args?.command === "git status");
+  check("el comando se muestra como lo escribió el modelo (sin `zsh -lc`)", w.events.find((e) => e.type === "tool_execution_start" && e.toolName === SHELL)?.args?.command === "git status");
   check("edit con args de Pi (path, edits) sacados del parche", w.events.find((e) => e.type === "tool_execution_start" && e.toolName === "edit")?.args?.edits?.[0]?.newText === "uno DOS");
   check("el parche dentro del proyecto pasó sin preguntar", readFileSync(join(project, "a.txt"), "utf8") === "uno DOS\n" && readFileSync(join(project, "nuevo.txt"), "utf8") === "hola\n");
   check("texto final (message_update)", w.events.some((e) => e.type === "message_update" && e.assistantMessageEvent.delta === "listo: Arregla a.txt"));
