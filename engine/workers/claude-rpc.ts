@@ -676,10 +676,13 @@ function startProc(): Proc {
   return p;
 }
 
-/** Escribe a Claude Code (arrancándolo si hace falta), en orden. `false` si no se pudo. */
-function deliver(line: Record<string, unknown>, t: Turn): Promise<boolean> {
+/** Escribe a Claude Code (arrancándolo si hace falta), en orden. `false` si no se pudo.
+ *  `control`: una orden de control (interrumpir) para el proceso que ya corre: llega aunque el turno ya
+ *  esté detenido (Detener marca el turno antes de interrumpir) y nunca arranca un proceso nuevo. */
+function deliver(line: Record<string, unknown>, t: Turn, control = false): Promise<boolean> {
   const job = writes.then(async () => {
-    if (t.aborted || turn !== t) return false;
+    if ((t.aborted && !control) || turn !== t) return false;
+    if (control && (!proc || proc.ended)) return false;
     if (!proc || proc.ended) proc = startProc();
     const p = proc;
     t.proc = p;
@@ -688,7 +691,7 @@ function deliver(line: Record<string, unknown>, t: Turn): Promise<boolean> {
     } catch {
       return false;
     }
-    if (p.ended || !p.c?.stdin?.writable || t.aborted || turn !== t) return false;
+    if (p.ended || !p.c?.stdin?.writable || (t.aborted && !control) || turn !== t) return false;
     if (!p.initialized) {
       // Lo primero que recibe: Pilas pinta un «Detener» por tarea de fondo (`stop_task`). Con eso,
       // corregir el rumbo (interrumpir) ya no se lleva los subagentes de fondo; detener la tarea los
@@ -982,7 +985,7 @@ function interrupt(t: Turn) {
   t.interrupts++;
   t.asks.abort();
   t.asks = new AbortController();
-  void deliver({ type: "control_request", request_id: `int-${Date.now()}`, request: { subtype: "interrupt" } }, t).then((ok) => {
+  void deliver({ type: "control_request", request_id: `int-${Date.now()}`, request: { subtype: "interrupt" } }, t, true).then((ok) => {
     if (!ok) t.interrupts = Math.max(0, t.interrupts - 1);
   });
 }
