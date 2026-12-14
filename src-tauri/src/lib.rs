@@ -47,6 +47,7 @@ mod shellenv;
 mod system;
 mod titles;
 mod tray;
+mod visor;
 mod work;
 
 use std::sync::Arc;
@@ -218,6 +219,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             preview::preview_open,
             preview::preview_office,
+            preview::preview_reveal,
+            visor::visor_file,
             pi::models_list,
             local::local_overview,
             local::local_models,

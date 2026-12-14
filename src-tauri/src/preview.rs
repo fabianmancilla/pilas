@@ -70,7 +70,7 @@ fn plain(p: &Path) -> PathBuf {
     }
 }
 
-fn mime(p: &Path) -> &'static str {
+pub(crate) fn mime(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("html" | "htm") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -123,10 +123,29 @@ fn root_of(db: &crate::db::Db, run: &str) -> Option<PathBuf> {
     db.run_get(run).ok().flatten().map(|r| PathBuf::from(r.cwd)).filter(|p| !p.as_os_str().is_empty())
 }
 
+/// El archivo de `rel` y la carpeta desde la que se trabaja con él: dentro de la carpeta de la tarea,
+/// o uno de fuera ya aprobado para esa ejecución (`__ver/…`, visor.rs).
+fn file_of(db: &crate::db::Db, run: &str, rel: &str) -> Result<(PathBuf, PathBuf), String> {
+    if let Some(rest) = rel.strip_prefix(crate::visor::PREFIX) {
+        let p = crate::visor::locate(run, rest).ok_or("ese archivo ya no existe o no apareció en esta conversación")?;
+        let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+        return Ok((dir, p));
+    }
+    let root = root_of(db, run).ok_or("no conozco esa tarea")?;
+    let p = resolve(&root, rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?;
+    Ok((root, p))
+}
+
 fn serve(db: &crate::db::Db, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((run, rel)) = split(req.uri().path()) else {
         return reply(StatusCode::BAD_REQUEST, "text/plain", b"ruta incompleta".to_vec());
     };
+    // Un archivo de fuera de la carpeta que apareció en la conversación (visor.rs: permiso por ejecución).
+    if let Some(rest) = rel.strip_prefix(crate::visor::PREFIX) {
+        let raw = req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "raw=1"));
+        let origin = req.headers().get("Origin").and_then(|o| o.to_str().ok());
+        return crate::visor::respond(&run, rest, raw, origin);
+    }
     // Las páginas que dibujó Office (preview_office) viven en la caché, no en la carpeta de la tarea.
     if let Some(rest) = rel.strip_prefix(RENDER_PREFIX) {
         return match resolve(&render_root().join(safe_seg(&run)), rest) {
@@ -231,8 +250,8 @@ fn prune_renders() {
 #[tauri::command]
 pub async fn preview_office(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<OfficePages, String> {
     use std::hash::{Hash, Hasher};
-    let root = root_of(&db, &run_id).ok_or("no conozco esa tarea")?;
-    let path = plain(&resolve(&root, &rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?);
+    let (root, path) = file_of(&db, &run_id, &rel)?;
+    let path = plain(&path);
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (rel.to_lowercase(), meta.len(), meta.modified().ok()).hash(&mut h);
@@ -311,9 +330,16 @@ fn missing_office(reason: Option<&str>) -> String {
 #[tauri::command]
 pub fn preview_open(app: tauri::AppHandle, db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let root = root_of(&db, &run_id).ok_or("no conozco esa tarea")?;
-    let path = plain(&resolve(&root, &rel).ok_or("ese archivo ya no existe o queda fuera de la carpeta de la tarea")?);
+    let path = plain(&file_of(&db, &run_id, &rel)?.1);
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| format!("no pude abrirlo: {e}"))
+}
+
+/// «Mostrar en Finder / en el Explorador»: la carpeta del archivo, con él seleccionado.
+#[tauri::command]
+pub fn preview_reveal(app: tauri::AppHandle, db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = plain(&file_of(&db, &run_id, &rel)?.1);
+    app.opener().reveal_item_in_dir(&path).map_err(|e| format!("no pude mostrarlo: {e}"))
 }
 
 #[cfg(test)]
