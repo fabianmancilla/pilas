@@ -11,12 +11,20 @@ export const AGENT_PREFIX = "agente/";
 export const CLAUDE_PREFIX = "claude-code/";
 /** Codex CLI hace la tarea entera (engine/workers/codex-rpc.ts). No es `openai-codex/…` (ChatGPT dentro de Pi). */
 export const CODEX_PREFIX = "codex-cli/";
-/** Alias que entiende `claude --model`. */
+/** Alias que entiende `claude --model` (cada uno apunta al más nuevo de su familia). */
 export const CLAUDE_MODELS: [string, string][] = [
   ["opus", "Opus"],
   ["sonnet", "Sonnet"],
   ["haiku", "Haiku"],
+  ["fable", "Fable"],
 ];
+/** Nombre con versión de cada alias («Opus 5.5»): llega con el catálogo de modelos (worker.rs `claude_names`). */
+let claudeNames: Record<string, string> = {};
+export function setClaudeNames(names: Record<string, string> | undefined) {
+  if (names) claudeNames = names;
+}
+/** «Opus 5.5» (o «Opus» con un Rust de antes, que no manda versiones). */
+export const claudeModelName = (alias: string) => claudeNames[alias] ?? CLAUDE_MODELS.find(([k]) => k === alias)?.[1] ?? alias;
 
 let list: AgentItem[] | null = null;
 let loading: Promise<AgentItem[]> | null = null;
@@ -69,7 +77,7 @@ export const CLI_PROVIDERS = ["claude-code", "codex-cli"];
 export function workerLabel(value: string, agents: AgentItem[] | null = list, short = false): string {
   if (isClaude(value)) {
     const id = value.slice(CLAUDE_PREFIX.length);
-    const name = CLAUDE_MODELS.find(([k]) => k === id)?.[1] ?? id;
+    const name = claudeModelName(id);
     return short ? `Claude Code · ${name}` : `Claude Code · ${name}`;
   }
   if (isCodex(value)) return `Codex · ${value.slice(CODEX_PREFIX.length)}`;

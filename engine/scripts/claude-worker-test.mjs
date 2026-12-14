@@ -98,6 +98,9 @@ try {
   const ss = la.indexOf("--setting-sources");
   check("config: ninguna fuente de ajustes (ni ~/.claude ni el repo)", ss >= 0 && la[ss + 1] === "" && la.indexOf("--setting-sources", ss + 1) < 0, la);
   check("config: el CLAUDE.md del proyecto sí (--add-dir de la raíz + variable)", la[la.indexOf("--add-dir") + 1] === realpathSync(project) && launched.claudeMdEnv === "1", launched);
+  // A qué modelo apuntó el alias (su `init`): Pilas lo muestra con versión («Sonnet 5.5»; worker.rs claude_names).
+  const resolved = existsSync(join(agent, "claude-models.json")) ? JSON.parse(readFileSync(join(agent, "claude-models.json"), "utf8")) : {};
+  check("modelo: anota a qué modelo apuntó el alias", resolved.sonnet === "claude-falso", resolved);
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
   check("herramientas con nombres de Pi (bash, write, bash, edit)", JSON.stringify(starts) === JSON.stringify(["bash", "write", "bash", "edit"]), starts);

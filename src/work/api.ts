@@ -670,6 +670,8 @@ export type ModelCatalog = {
   enabledPatterns: string[];
   /** Proveedores que se pagan por uso (billing.rs): solo de ellos se muestran precios. Falta con un Rust de antes. */
   payPerUse?: string[];
+  /** Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.5»). Falta con un Rust de antes. */
+  claudeNames?: Record<string, string>;
 };
 /** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
 export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list", { refresh });

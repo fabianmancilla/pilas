@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { filterModels } from "../pi/bridge";
 import { listModels, type ModelCatalog, type ModelInfo } from "./api";
-import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, useAgentList, workerLabel } from "./workers";
+import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, setClaudeNames, useAgentList, workerLabel } from "./workers";
 
 let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
@@ -21,6 +21,7 @@ export const currentModels = () => catalog;
 function load(refresh = false) {
   loading ??= listModels(refresh)
     .then((c) => {
+      setClaudeNames(c.claudeNames);
       catalog = c;
       listeners.forEach((l) => l());
     })
