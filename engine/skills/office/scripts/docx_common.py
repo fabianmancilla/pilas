@@ -57,36 +57,33 @@ def replace_in_paragraph(para, old: str, new: str) -> int:
     """
     if not old or old not in para.text:
         return 0
-    count = 0
-    # Pass 1: within-run replacements.
-    for run in para.runs:
-        if old in run.text:
-            count += run.text.count(old)
-            run.text = run.text.replace(old, new)
-    # Pass 2: cross-run occurrences.
-    while old in para.text:
-        runs = para.runs
-        # Map paragraph text offsets to (run_index, offset_in_run).
-        full = "".join(r.text for r in runs)
-        start = full.find(old)
-        if start < 0:
-            break
+    runs = para.runs
+    texts = [r.text for r in runs]
+    full = "".join(texts)
+    # Occurrences in the ORIGINAL text (non-overlapping, left to right, like
+    # str.replace). Searching once means text that `new` brings in is never
+    # matched again (e.g. "Mundo" -> "Mundo editado" used to loop forever).
+    matches = []
+    pos = full.find(old)
+    while pos >= 0:
+        matches.append(pos)
+        pos = full.find(old, pos + len(old))
+    if not matches:
+        return 0  # the paragraph text has parts outside its runs
+    bounds = []  # (start, end) of each run in `full`
+    pos = 0
+    for t in texts:
+        bounds.append((pos, pos + len(t)))
+        pos += len(t)
+    # Apply right to left so the offsets of earlier matches stay valid.
+    for start in reversed(matches):
         end = start + len(old)
-        pos = 0
-        spans = []  # (run_idx, cut_start, cut_end) portions inside the match
-        for i, r in enumerate(runs):
-            r_start, r_end = pos, pos + len(r.text)
-            if r_end > start and r_start < end:
-                spans.append((i, max(start, r_start) - r_start,
-                              min(end, r_end) - r_start))
-            pos = r_end
-        first = True
-        for i, cs, ce in spans:
-            t = runs[i].text
-            if first:
-                runs[i].text = t[:cs] + new + t[ce:]
-                first = False
-            else:
-                runs[i].text = t[:cs] + t[ce:]
-        count += 1
-    return count
+        spans = [(i, max(start, rs) - rs, min(end, re_) - rs)
+                 for i, (rs, re_) in enumerate(bounds) if re_ > start and rs < end]
+        for n, (i, cs, ce) in enumerate(spans):
+            t = texts[i]
+            texts[i] = t[:cs] + (new if n == 0 else "") + t[ce:]
+    for r, t in zip(runs, texts):
+        if r.text != t:
+            r.text = t
+    return len(matches)
