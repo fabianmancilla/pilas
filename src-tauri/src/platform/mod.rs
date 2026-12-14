@@ -32,6 +32,11 @@ mod otra;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use self::otra::*;
 
+/// Lo de la ventana guardado con un identificador anterior de la app: solo Windows lo guarda por
+/// identificador en `%LOCALAPPDATA%` (windows.rs › adopt_webview_data).
+#[cfg(not(windows))]
+pub fn adopt_webview_data(_identifier: &str) {}
+
 /// Para qué sistema se compiló esta app.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

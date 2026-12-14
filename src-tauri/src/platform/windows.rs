@@ -95,6 +95,55 @@ pub fn prepare_env() {
     crate::shellenv::apply();
 }
 
+/// Identificadores que tuvo la app antes del actual (`tauri.conf.json`).
+const OLD_IDENTIFIERS: &[&str] = &["com.fabia.pilas"];
+
+/// WebView2 guarda lo de la ventana (paneles, vista de cada proyecto, lo ya visto en cada tarea) en
+/// `%LOCALAPPDATA%\<identificador>\EBWebView`. Al cambiar el identificador (12 dic: `com.fabia.pilas` →
+/// `com.efeemece.pilas`) esa carpeta quedaría atrás; la primera vez con el nuevo se adopta la del anterior.
+/// Antes de crear la ventana. Las instancias de prueba (`.prueba…`) tienen la suya y no se tocan.
+pub fn adopt_webview_data(identifier: &str) {
+    if identifier.contains(".prueba") {
+        return;
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        adopt_from(Path::new(&local), identifier, OLD_IDENTIFIERS);
+    }
+}
+
+fn adopt_from(local: &Path, identifier: &str, old: &[&str]) {
+    let to = local.join(identifier).join("EBWebView");
+    if to.exists() {
+        return;
+    }
+    let Some(from) = old.iter().map(|o| local.join(o).join("EBWebView")).find(|p| p.is_dir()) else { return };
+    if let Err(e) = std::fs::create_dir_all(local.join(identifier)) {
+        return eprintln!("[webview] no pude crear {}: {e}", local.join(identifier).display());
+    }
+    // Mover es instantáneo y deja una sola copia; si algo la tiene abierta (una Pilas vieja), se copia.
+    if std::fs::rename(&from, &to).is_ok() {
+        return;
+    }
+    if let Err(e) = copy_dir(&from, &to) {
+        eprintln!("[webview] no pude traer {} a {}: {e}", from.display(), to.display());
+        let _ = std::fs::remove_dir_all(&to); // a medias no sirve: WebView2 empieza limpio
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let dest = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &dest)?;
+        } else {
+            std::fs::copy(e.path(), dest)?;
+        }
+    }
+    Ok(())
+}
+
 /// Plugins que solo usa Windows: ninguno (los avisos son toasts de WinRT, en inbox.rs).
 pub fn with_plugins<R: tauri::Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
     b
@@ -159,4 +208,48 @@ pub fn desktop_grants() -> Option<(bool, bool)> {
 
 pub fn desktop_grantee() -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adopt_from;
+    use std::fs;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("pilas-webview-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn adopta_la_carpeta_del_identificador_anterior() {
+        let local = tmp("adopta");
+        fs::create_dir_all(local.join("viejo/EBWebView/Default")).unwrap();
+        fs::write(local.join("viejo/EBWebView/Default/prefs"), "paneles").unwrap();
+        adopt_from(&local, "nuevo", &["viejo"]);
+        assert_eq!(fs::read_to_string(local.join("nuevo/EBWebView/Default/prefs")).unwrap(), "paneles");
+        let _ = fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn no_pisa_la_del_identificador_actual() {
+        let local = tmp("no-pisa");
+        fs::create_dir_all(local.join("viejo/EBWebView")).unwrap();
+        fs::write(local.join("viejo/EBWebView/prefs"), "vieja").unwrap();
+        fs::create_dir_all(local.join("nuevo/EBWebView")).unwrap();
+        fs::write(local.join("nuevo/EBWebView/prefs"), "actual").unwrap();
+        adopt_from(&local, "nuevo", &["viejo"]);
+        assert_eq!(fs::read_to_string(local.join("nuevo/EBWebView/prefs")).unwrap(), "actual");
+        assert!(local.join("viejo/EBWebView/prefs").exists());
+        let _ = fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn sin_anterior_no_hace_nada() {
+        let local = tmp("sin");
+        adopt_from(&local, "nuevo", &["viejo"]);
+        assert!(!local.join("nuevo").exists());
+        let _ = fs::remove_dir_all(&local);
+    }
 }
