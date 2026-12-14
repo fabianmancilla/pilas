@@ -19,6 +19,11 @@
  *   (engine/lib/policy.ts) y te pregunta con la misma tarjeta 🔐; si Pilas no responde, se niega. Si
  *   aun así una herramienta corre sin pasar por gate, se detiene todo y se avisa.
  * - Cola de cambios: sus Edit/Write toman el turno del archivo y van al diario (como `claude_code`).
+ * - Trabajo de fondo: Claude Code sigue después de su `result` (comandos y subagentes en segundo plano,
+ *   turnos que abre solo al terminar algo). Lo de fondo se publica como los subagentes de Pi (widget
+ *   `pilas:subagents`, con sus pasos en `<sesión>.tareas/`); cada turno que abre solo es un turno más
+ *   (`agent_start` … `agent_settled`); sus herramientas pasan por la misma política. Solo si la
+ *   detuviste se niega todo (y se detiene lo de fondo con `stop_task`) hasta que le vuelvas a escribir.
  *
  * Argumentos (los de Pi que no usa se ignoran): --agent-dir, --session-dir, --session <archivo> |
  * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku>.
@@ -196,10 +201,18 @@ async function discardsOthers(command: string, signal?: AbortSignal): Promise<st
 /** Herramientas que gate dejó pasar: una que corra sin estar aquí se saltó a Pilas. */
 const gated = new Set<string>();
 
-/** Decide sobre una herramienta de Claude Code (hook `gate`). */
+/** La detuviste (Stop) y aún no le escribes otra cosa: nada más corre, ni lo que Claude haga por su
+ *  cuenta (subagentes y comandos de fondo, turnos que abre solo). */
+let stoppedByUser = false;
+/** Detenida: el turno en curso se abortó o, sin turno, la detuviste y no le has vuelto a escribir. */
+const halted = () => (turn ? turn.aborted : stoppedByUser);
+
+/** Decide sobre una herramienta de Claude Code (hook `gate`). Fuera de un turno (un subagente o un
+ *  comando de fondo que sigue tras el `result`) decide igual que dentro: la política y, si hace falta,
+ *  te pregunta. Solo se niega todo si la detuviste. */
 async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; reason: string }> {
-  // Detenida (o sin turno): nada más corre, aunque Claude aún no haya visto la interrupción.
-  if (!turn || turn.aborted) return { allow: false, reason: "La tarea se detuvo." };
+  // Detenida: nada más corre, aunque Claude aún no haya visto la interrupción.
+  if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   const { name, args } = asPiTool(ev.tool_name, ev.tool_input ?? {});
   const where = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : cwd;
   if (name === "bash" || name === "powershell") {
@@ -209,10 +222,10 @@ async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; re
   const risk = classify(rt.mode, name, args, where, projectRoot(where));
   if (risk) {
     const d = await rt.ask({ who: "Claude Code", reason: risk.reason, detail: risk.detail, key: risk.key, tool: name });
-    if (d === "deny" || !turn || turn.aborted) {
+    if (d === "deny" || halted()) {
       return {
         allow: false,
-        reason: !turn || turn.aborted
+        reason: halted()
           ? "La tarea se detuvo."
           : rt.unattended
             ? `Esta tarea corre sin supervisión y no tiene permiso para ${risk.reason}. Quedó pendiente para el usuario. No lo intentes de otra forma: termina con lo que sí puedas y di qué faltó.`
@@ -220,6 +233,7 @@ async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; re
       };
     }
   }
+  if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   if (ev.tool_use_id) gated.add(String(ev.tool_use_id));
   else gateWithoutIds = true;
   return { allow: true };
@@ -304,7 +318,7 @@ function totals() {
 // ─────────────────────────── Claude Code ───────────────────────────
 
 /** Un proceso de Claude Code (uno por conversación; otro al cambiar de modelo o tras detenerlo). */
-type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string };
+type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean };
 type Turn = {
   abort: AbortController;
   /** Permisos que esperan respuesta; se abandonan al interrumpir (Claude Code ya rechazó esas herramientas). */
@@ -334,6 +348,255 @@ const openTools = new Map<string, string>();
 /** Progreso de los subagentes de Claude (Task), por herramienta padre. */
 const subProgress = new Map<string, string[]>();
 
+// ─────────────────────────── Trabajo de fondo de Claude Code ───────────────────────────
+//
+// Claude Code sigue trabajando DESPUÉS de su `result`: comandos `Bash` con run_in_background, subagentes
+// (`Agent`) con run_in_background y los turnos que abre solo cuando algo de eso termina. Lo avisa con
+// eventos `system` (task_started / task_progress / task_updated / task_notification /
+// background_tasks_changed). Aquí se lleva la foto y se publica con el MISMO widget que los subagentes
+// de Pi (`pilas:subagents`, engine/extensions/pilas-bridge.ts): la ventana pinta una tarjeta por cada
+// uno (src/ui/work/Agents.tsx) y Rust cuenta los vivos para no apagar el proceso (runs.rs).
+
+/** Una tarea de fondo de Claude Code, con los campos de `AgentView` de pilas-bridge.ts. */
+type BgTask = {
+  id: string;
+  toolUseId?: string;
+  kind: "agent" | "command";
+  type: string;
+  description: string;
+  status: string;
+  backgrounded: boolean;
+  startedAt: number;
+  completedAt?: number;
+  durationMs?: number;
+  toolUses?: number;
+  tokens?: { total?: number };
+  result?: string;
+  error?: string;
+  sessionFile?: string;
+  updatedAt: number;
+};
+const SUBAGENTS_KEY = "pilas:subagents";
+const COMMAND_LABEL = "Comando en segundo plano";
+const ACTIVE_BG = new Set(["running", "queued"]);
+const bg = new Map<string, BgTask>();
+/** tool_use_id de la llamada que la lanzó → id de la tarea. */
+const bgByToolUse = new Map<string, string>();
+const liveBg = () => [...bg.values()].filter((t) => ACTIVE_BG.has(t.status));
+const clipText = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Estado de Claude Code → el de la tarjeta (`error` es el de una falla en Agents.tsx). */
+function bgStatus(s: unknown): string | undefined {
+  switch (s) {
+    case "pending":
+    case "running":
+      return "running";
+    case "completed":
+      return "completed";
+    case "failed":
+    case "error":
+      return "error";
+    case "killed":
+    case "stopped":
+    case "cancelled":
+      return "stopped";
+    default:
+      return undefined;
+  }
+}
+
+let bgTimer: ReturnType<typeof setTimeout> | undefined;
+function flushBg() {
+  if (bgTimer) clearTimeout(bgTimer);
+  bgTimer = undefined;
+  const agents = [...bg.values()]
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .map(({ toolUseId: _t, backgrounded: _b, ...v }) => ({ ...v, canSteer: false }));
+  // `totalCostUsd` en 0: lo que gastan los subagentes de Claude Code ya va en el `total_cost_usd` del
+  // proceso (lo suma el siguiente `result`); contarlo aquí lo duplicaría (runs.rs › ExtraCost).
+  setWidget(SUBAGENTS_KEY, [JSON.stringify({ v: 1, at: Date.now(), totalCostUsd: 0, agents, workflows: [] })]);
+}
+const publishBg = () => {
+  if (!bgTimer) bgTimer = setTimeout(flushBg, 150);
+};
+
+/** Pasos de un subagente: su conversación en un archivo con el formato de Pi, junto al de la sesión
+ *  (`<sesión>.tareas/<llamada>.jsonl`, fuera de lo que importa sessions.rs), que la ventana lee igual
+ *  que los de pi-subagents (src/ui/work/subagentSteps.ts). */
+const subFiles = new Map<string, { file: string; last: string | null }>();
+function subFile(toolUseId: string): { file: string; last: string | null } {
+  let f = subFiles.get(toolUseId);
+  if (!f) {
+    const dir = `${sessionFile.replace(/\.jsonl$/i, "")}.tareas`;
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${toolUseId.replace(/[^\w.-]/g, "_")}.jsonl`);
+    if (!existsSync(file)) appendFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: toolUseId, timestamp: new Date().toISOString(), cwd, parentSession: sessionFile })}\n`);
+    f = { file, last: null };
+    subFiles.set(toolUseId, f);
+  }
+  return f;
+}
+function subEntry(toolUseId: string, message: Record<string, unknown>) {
+  const f = subFile(toolUseId);
+  const id = newEntryId();
+  appendFileSync(f.file, `${JSON.stringify({ type: "message", id, parentId: f.last, timestamp: new Date().toISOString(), message })}\n`);
+  f.last = id;
+}
+/** Nombre de Pi de las herramientas de los subagentes (para su resultado). */
+const subTools = new Map<string, string>();
+
+function upsertBg(id: string, ev: any): BgTask {
+  let t = bg.get(id);
+  if (!t) {
+    const command = ev.task_type === "local_bash";
+    t = {
+      id,
+      kind: command ? "command" : "agent",
+      type: command ? COMMAND_LABEL : String(ev.subagent_type || "Subagente"),
+      description: String(ev.description ?? ""),
+      status: "running",
+      backgrounded: ev.is_backgrounded !== false,
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    bg.set(id, t);
+  }
+  // `background_tasks_changed` puede llegar antes que `task_started` (con menos campos).
+  if (t.kind === "agent" && ev.subagent_type && t.type === "Subagente") t.type = String(ev.subagent_type);
+  if (!t.description && ev.description) t.description = String(ev.description);
+  if (typeof ev.tool_use_id === "string" && ev.tool_use_id && !t.toolUseId) {
+    t.toolUseId = ev.tool_use_id;
+    bgByToolUse.set(ev.tool_use_id, id);
+    if (t.kind === "agent") t.sessionFile = subFile(ev.tool_use_id).file;
+  }
+  t.updatedAt = Date.now();
+  return t;
+}
+
+/** Lo último que escribió un comando de fondo (su archivo de salida), para la tarjeta. */
+function outputTail(file: unknown): string | undefined {
+  if (typeof file !== "string" || !file) return undefined;
+  try {
+    const text = readFileSync(file, "utf8").trim();
+    return text ? (text.length > 1500 ? `…${text.slice(-1500)}` : text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Terminó una tarea de fondo: queda en la conversación (`subagents:record`, como pi-subagents) para
+ *  verla al reabrirla. */
+function bgEnded(t: BgTask) {
+  t.completedAt ??= Date.now();
+  t.durationMs ??= t.completedAt - t.startedAt;
+  writeEntry({
+    type: "custom",
+    customType: "subagents:record",
+    data: { id: t.id, type: t.type, description: t.description, status: t.status, startedAt: t.startedAt, completedAt: t.completedAt, sessionFile: t.sessionFile, result: t.result, error: t.error },
+  });
+}
+
+function onSystem(p: Proc, ev: any) {
+  const id = typeof ev.task_id === "string" && ev.task_id ? ev.task_id : undefined;
+  switch (ev.subtype) {
+    case "init":
+      autoTurn(p, true);
+      return;
+    case "task_started":
+      if (id) upsertBg(id, ev);
+      break;
+    case "task_progress": {
+      if (!id) return;
+      const t = upsertBg(id, ev);
+      const u = ev.usage ?? {};
+      if (Number.isFinite(u.tool_uses)) t.toolUses = u.tool_uses;
+      if (Number.isFinite(u.total_tokens)) t.tokens = { total: u.total_tokens };
+      if (Number.isFinite(u.duration_ms)) t.durationMs = u.duration_ms;
+      break;
+    }
+    case "task_updated":
+    case "task_notification": {
+      if (!id) return;
+      const t = upsertBg(id, ev);
+      const was = t.status;
+      const st = bgStatus(ev.subtype === "task_updated" ? ev.patch?.status : ev.status);
+      if (st) t.status = st;
+      if (ev.subtype === "task_updated" && Number.isFinite(ev.patch?.end_time)) t.completedAt = ev.patch.end_time;
+      if (typeof ev.patch?.error === "string" && ev.patch.error) t.error = clipText(ev.patch.error, 600);
+      if (t.kind === "command" && ev.output_file) t.result = outputTail(ev.output_file) ?? t.result;
+      if (ACTIVE_BG.has(was) && !ACTIVE_BG.has(t.status)) bgEnded(t);
+      break;
+    }
+    case "background_tasks_changed": {
+      // La lista de las que siguen vivas: una de fondo que ya no está, terminó (aunque no llegara su aviso).
+      const alive = new Set<string>();
+      for (const x of Array.isArray(ev.tasks) ? ev.tasks : []) {
+        if (typeof x?.task_id !== "string") continue;
+        alive.add(x.task_id);
+        upsertBg(x.task_id, x);
+      }
+      for (const t of bg.values()) {
+        if (t.backgrounded && ACTIVE_BG.has(t.status) && !alive.has(t.id)) {
+          t.status = "completed";
+          bgEnded(t);
+        }
+      }
+      break;
+    }
+    default:
+      return;
+  }
+  publishBg();
+}
+
+/** Claude Code abrió un turno por su cuenta (terminó algo de fondo): para Pilas es un turno más —con
+ *  `agent_start`, sus mensajes, herramientas con la política normal y `agent_settled` con su `result`—
+ *  y la tarea vuelve a «trabajando». Si la detuviste, no retoma: se le interrumpe. */
+function autoTurn(p: Proc, init = false) {
+  if (turn || p !== proc || p.ended) return;
+  if (stoppedByUser) {
+    if (init) void control(p, { subtype: "interrupt" });
+    return;
+  }
+  turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 1, interrupts: 0, aborted: false, proc: p };
+  send({ type: "agent_start" });
+}
+
+/** Pedidos de control a Claude Code (`control_request`) que esperan su `control_response`. */
+const pendingCtl = new Map<string, (r: any) => void>();
+let ctlSeq = 0;
+function control(p: Proc, request: Record<string, unknown>, timeoutMs = 10_000): Promise<{ ok: boolean; error?: string }> {
+  if (p.ended || !p.c?.stdin?.writable) return Promise.resolve({ ok: false, error: "Claude Code no está corriendo" });
+  const request_id = `pilas-${++ctlSeq}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingCtl.delete(request_id);
+      resolve({ ok: false, error: "Claude Code no contestó" });
+    }, timeoutMs);
+    pendingCtl.set(request_id, (r) => {
+      clearTimeout(timer);
+      pendingCtl.delete(request_id);
+      resolve(r?.subtype === "success" ? { ok: true } : { ok: false, error: String(r?.error ?? "Claude Code no pudo") });
+    });
+    p.c!.stdin!.write(`${JSON.stringify({ type: "control_request", request_id, request })}\n`);
+  });
+}
+
+/** Detiene una tarea de fondo (`stop_task`; Claude Code avisa con task_updated/task_notification). */
+function stopBg(p: Proc, id: string) {
+  return control(p, { subtype: "stop_task", task_id: id });
+}
+
+/** La detuviste: también lo de fondo (si no, seguiría corriendo sin que nadie lo vea). */
+async function stopAllBg(p: Proc | undefined) {
+  const live = liveBg();
+  if (!p || p.ended || live.length === 0) return;
+  const done = await Promise.all(live.map((t) => stopBg(p, t.id)));
+  const n = done.filter((r) => r.ok).length;
+  if (n) notify(`Se ${n === 1 ? "detuvo" : "detuvieron"} ${plural(n, "proceso", "procesos")} en segundo plano.`, "warning");
+}
+
 /** El CLI y sus argumentos (un `.mjs` de pruebas va con Node; un `.cmd` por cmd, con comillas). */
 function command(args: string[]): { bin: string; argv: string[]; shell: boolean } {
   if (/\.(m?js|ts)$/i.test(CLAUDE_BIN)) return { bin: process.execPath, argv: [CLAUDE_BIN, ...args], shell: false };
@@ -352,6 +615,17 @@ function procEnded(p: Proc, why?: string) {
   p.stop.abort();
   void p.changes.stop();
   if (proc === p) proc = undefined;
+  // Lo de fondo muere con el proceso: se dice (y la tarjeta queda «detenida»).
+  const live = liveBg();
+  if (live.length) {
+    for (const t of live) {
+      t.status = "stopped";
+      t.error = "Claude Code se cerró.";
+      bgEnded(t);
+    }
+    flushBg();
+    notify(`Se ${live.length === 1 ? "detuvo" : "detuvieron"} ${plural(live.length, "proceso", "procesos")} en segundo plano: Claude Code se cerró.`, "warning");
+  }
   if (turn && turn.proc === p) endTurn(turn.aborted ? undefined : why);
 }
 
@@ -415,6 +689,13 @@ function deliver(line: Record<string, unknown>, t: Turn): Promise<boolean> {
       return false;
     }
     if (p.ended || !p.c?.stdin?.writable || t.aborted || turn !== t) return false;
+    if (!p.initialized) {
+      // Lo primero que recibe: Pilas pinta un «Detener» por tarea de fondo (`stop_task`). Con eso,
+      // corregir el rumbo (interrumpir) ya no se lleva los subagentes de fondo; detener la tarea los
+      // detiene a propósito (stopAllBg).
+      p.initialized = true;
+      p.c.stdin.write(`${JSON.stringify({ type: "control_request", request_id: "pilas-init", request: { subtype: "initialize", perTaskStopAffordance: true } })}\n`);
+    }
     p.c.stdin.write(`${JSON.stringify(line)}\n`);
     return true;
   });
@@ -488,28 +769,54 @@ function onClaude(p: Proc, ev: any) {
   if (ev.session_id && ev.session_id !== claudeSession) claudeSession = ev.session_id;
   const parent = ev.parent_tool_use_id;
   if (parent) {
-    // Por dentro de un subagente de Claude (Task): solo como avance de esa herramienta.
+    // Por dentro de un subagente de Claude (Agent): avance de esa herramienta mientras está abierta y,
+    // aunque ya haya cerrado (los de fondo siguen tras «Async agent launched»), sus pasos en su archivo.
+    const steps = bgByToolUse.has(parent) || openTools.get(parent) === "Agent";
     if (ev.type === "assistant") {
       const lines = subProgress.get(parent) ?? [];
+      const blocks: any[] = [];
       for (const b of ev.message?.content ?? []) {
         if (b.type === "tool_use") {
           const { name, args } = asPiTool(b.name, b.input ?? {});
           lines.push(`→ ${name} ${String(args.path ?? args.command ?? args.pattern ?? "").slice(0, 80)}`);
-        } else if (b.type === "text" && b.text?.trim()) lines.push(`💬 ${b.text.trim().slice(0, 140)}`);
+          blocks.push({ type: "toolCall", id: b.id, name, arguments: args });
+          subTools.set(b.id, name);
+        } else if (b.type === "text" && b.text?.trim()) {
+          lines.push(`💬 ${b.text.trim().slice(0, 140)}`);
+          blocks.push({ type: "text", text: b.text });
+          const t = bg.get(bgByToolUse.get(parent) ?? "");
+          if (t) t.result = clipText(b.text.trim(), 4000);
+        } else if (b.type === "thinking" && b.thinking?.trim()) blocks.push({ type: "thinking", thinking: b.thinking });
       }
-      subProgress.set(parent, lines.slice(-20));
-      send({ type: "tool_execution_update", toolCallId: parent, toolName: openTools.get(parent) ?? "Agent", partialResult: { content: [{ type: "text", text: lines.slice(-20).join("\n") }] } });
+      if (openTools.has(parent)) {
+        subProgress.set(parent, lines.slice(-20));
+        send({ type: "tool_execution_update", toolCallId: parent, toolName: openTools.get(parent) ?? "Agent", partialResult: { content: [{ type: "text", text: lines.slice(-20).join("\n") }] } });
+      }
+      if (steps && blocks.length) subEntry(parent, piMessage(blocks, ev.message?.usage, blocks.some((b) => b.type === "toolCall") ? "toolUse" : "stop"));
     } else if (ev.type === "user") {
       for (const b of ev.message?.content ?? []) {
-        if (b?.type === "tool_result" && b.is_error !== true && b.tool_use_id && !gated.has(String(b.tool_use_id))) bypassed(p, "herramienta de un subagente");
+        if (b?.type !== "tool_result") continue;
+        if (steps && b.tool_use_id) {
+          const text = textOfResult(b.content).replace(/^PreToolUse:\w+ hook (?:error|blocking error)[^:]*:\s*/i, "");
+          subEntry(parent, { role: "toolResult", toolCallId: b.tool_use_id, toolName: subTools.get(b.tool_use_id) ?? "tool", content: [{ type: "text", text }], isError: b.is_error === true, timestamp: Date.now() });
+          subTools.delete(b.tool_use_id);
+        }
+        if (b.is_error !== true && b.tool_use_id && !gated.has(String(b.tool_use_id))) bypassed(p, "herramienta de un subagente");
       }
     }
     return;
   }
   switch (ev.type) {
+    case "system":
+      onSystem(p, ev);
+      break;
+    case "control_response":
+      pendingCtl.get(String(ev.response?.request_id ?? ""))?.(ev.response);
+      break;
     case "stream_event": {
       const e = ev.event ?? {};
       if (e.type === "message_start") {
+        autoTurn(p);
         startMessage(e.message?.id ?? `m${Date.now()}`);
         if (e.message?.usage) current!.usage = { ...e.message.usage };
       } else if (e.type === "content_block_delta" && current) {
@@ -527,6 +834,7 @@ function onClaude(p: Proc, ev: any) {
     case "assistant": {
       // El bloque completo de un mensaje (antes o después de su message_stop).
       const id = ev.message?.id ?? `m${Date.now()}`;
+      autoTurn(p);
       startMessage(id);
       const c = current!;
       if (ev.message?.usage) c.usage = { ...(c.usage ?? {}), ...ev.message.usage };
@@ -556,9 +864,12 @@ function onClaude(p: Proc, ev: any) {
         let text = textOfResult(b.content);
         // El hook niega con «PreToolUse:<herramienta> hook error: <motivo>»: se deja el motivo.
         text = text.replace(/^PreToolUse:\w+ hook (?:error|blocking error)[^:]*:\s*/i, "");
-        const result = { content: [{ type: "text", text }], details: {} };
+        // Lanzó algo de fondo (o un subagente): la tarjeta de la ventana la empata por `agentId`.
+        const task = bg.get(bgByToolUse.get(b.tool_use_id) ?? "");
+        const details = task ? { agentId: task.id, ...(task.kind === "command" ? { background: "command", displayName: COMMAND_LABEL } : {}) } : {};
+        const result = { content: [{ type: "text", text }], details };
         send({ type: "tool_execution_end", toolCallId: b.tool_use_id, toolName: name, result, isError: b.is_error === true });
-        writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, isError: b.is_error === true, timestamp: Date.now() } });
+        writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, ...(task ? { details } : {}), isError: b.is_error === true, timestamp: Date.now() } });
         if (b.is_error !== true && !gated.has(String(b.tool_use_id))) bypassed(p, name);
       }
       break;
@@ -615,6 +926,8 @@ function endTurn(error?: string) {
   openTools.clear();
   subProgress.clear();
   t.abort.abort();
+  // La foto de lo de fondo, antes del fin del turno: Rust cuenta con ella al asentarlo (runs.rs).
+  if (bgTimer) flushBg();
   send({ type: "agent_end", messages: [] });
   send({ type: "agent_settled", aborted: t.aborted });
 }
@@ -676,8 +989,9 @@ function interrupt(t: Turn) {
 
 // ─────────────────────────── Comandos de Pilas ───────────────────────────
 
-/** `/pilas-…` que entiende el trabajador; los demás son de extensiones de Pi que aquí no hay. */
-function slash(message: string) {
+/** `/pilas-…` que entiende el trabajador; los demás son de extensiones de Pi que aquí no hay. Devuelve
+ *  un error si el comando no se pudo hacer (la ventana lo dice). */
+async function slash(message: string): Promise<string | undefined> {
   const [cmd, ...rest] = message.trim().slice(1).split(/\s+/);
   if (cmd === "pilas-permissions") {
     const [mode, flag] = rest as [Mode, string | undefined];
@@ -690,6 +1004,14 @@ function slash(message: string) {
     rt.sessionAllows.clear();
     rt.changed();
     return;
+  }
+  if (cmd === "pilas-stop") {
+    // «Detener» en la tarjeta de un subagente o comando de fondo de Claude Code.
+    const t = bg.get(rest[0] ?? "");
+    if (!t || !ACTIVE_BG.has(t.status)) return "ya no está corriendo";
+    if (!proc) return "Claude Code no está corriendo";
+    const r = await stopBg(proc, t.id);
+    return r.ok ? undefined : r.error;
   }
   notify(`/${cmd} no está disponible cuando la tarea la hace Claude Code.`, "warning");
 }
@@ -727,9 +1049,11 @@ async function onCommand(c: any) {
     case "prompt": {
       const message = String(c.message ?? "");
       if (message.startsWith("/")) {
-        slash(message);
-        return respond(id, type, { disposition: "handled" });
+        const error = await slash(message);
+        return error ? respond(id, type, undefined, error) : respond(id, type, { disposition: "handled" });
       }
+      // Le escribes: vuelve a poder hacer cosas (también por su cuenta) tras haberla detenido.
+      stoppedByUser = false;
       if (!turn) {
         respond(id, type, { disposition: "started" });
         startTurn(message);
@@ -743,6 +1067,9 @@ async function onCommand(c: any) {
       return respond(id, type, { disposition: c.streamingBehavior === "steer" ? "steered" : "queued" });
     }
     case "abort": {
+      // Detenerla detiene también lo de fondo, y nada más corre hasta que le escribas.
+      stoppedByUser = true;
+      void stopAllBg(proc);
       const t = turn;
       if (t) {
         t.aborted = true;

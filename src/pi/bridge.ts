@@ -83,6 +83,10 @@ export type SubagentView = {
   lastSteer?: string;
   /** Su conversación en disco (pilas-bridge.ts); de ahí salen sus pasos con hora. */
   sessionFile?: string;
+  /** `false`: no se le puede corregir el rumbo (los de Claude Code; claude-rpc.ts). */
+  canSteer?: boolean;
+  /** `command`: un comando de fondo de Claude Code (no tiene pasos ni se corrige). */
+  kind?: "agent" | "command";
 };
 
 export type SubagentSnapshot = {
