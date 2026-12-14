@@ -348,3 +348,21 @@
 .compose-tools { display: flex; gap: 8px; }
 .compose .iconbtn.cbtn.cbtn--tool:hover { color: var(--accent); }
 .compose.is-drop textarea, .quick-add-box.is-drop .quick-add { outline: 2px dashed var(--accent); outline-offset: 2px; }
+
+/* Visor (src/ui/work/Visor.tsx): los archivos que menciona o entrega el agente, como tarjetas; un clic
+   los abre en el panel de vista previa. */
+.vf-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 2px; }
+.vf-card { display: inline-flex; align-items: center; gap: 10px; max-width: 300px; min-width: 0; padding: 6px 12px 6px 6px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--surface-2); box-shadow: var(--sh-xs); font: 12.5px var(--font); color: var(--text-2); text-align: left; cursor: pointer; }
+.vf-card:hover { border-color: var(--border-strong); color: var(--accent); }
+.vf-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vf-thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); }
+.vf-card.is-image { flex-direction: column; align-items: stretch; gap: 6px; width: 200px; padding: 4px 4px 8px; }
+.vf-card.is-image .vf-thumb { width: 100%; height: 132px; }
+.vf-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.vf-meta { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.vf-card.is-image .vf-meta { padding: 0 6px; }
+.vf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.vf-kind { color: var(--faint); font-variant-numeric: tabular-nums; }
+.md a.md-file, .md code.md-file { cursor: pointer; }
+.md code.md-file { text-decoration: underline dotted; text-underline-offset: 3px; }
+.md code.md-file:hover { color: var(--accent); }

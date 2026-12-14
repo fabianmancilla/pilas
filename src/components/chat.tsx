@@ -4,6 +4,8 @@
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
 import { SentAttachments } from "./Attachments";
+import { FileCards, useVisor } from "../ui/work/Visor";
+import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Icon, StateBadge } from "../ui";
@@ -216,6 +218,28 @@ export function AssistantText({ text, streaming, reply, onChoose }: { text: stri
   );
 }
 
+/** Los archivos que se pueden ver que menciona una respuesta: tarjetas debajo (visor, solo en una tarea). */
+function SaidFiles({ text, ready }: { text: string; ready: boolean }) {
+  const visor = useVisor();
+  const mentions = useMemo(() => (visor && ready ? mentionsInText(text) : []), [visor, ready, text]);
+  return <FileCards mentions={mentions} ready={ready} />;
+}
+
+/** Lo que crearon los comandos de unos pasos (`cp`, python, `say -o`…), aunque los pasos estén plegados. */
+function CommandFiles({ steps }: { steps: Extract<Part, { kind: "steps" }>["steps"] }) {
+  const visor = useVisor();
+  const mentions = useMemo(() => {
+    if (!visor) return [];
+    const out: string[] = [];
+    for (const s of steps) {
+      if (s.kind !== "tool" || s.item.status !== "done" || (s.item.name !== "bash" && s.item.name !== "powershell")) continue;
+      for (const m of mentionsInCommand(String(s.item.args.command ?? ""))) if (!out.includes(m)) out.push(m);
+    }
+    return out;
+  }, [visor, steps]);
+  return <FileCards mentions={mentions} ready />;
+}
+
 /**
  * Una parte de la conversación (F5.3a, docs/UX-CONVERSACION.md §8). `memo`: mientras el asistente
  * escribe solo cambia su parte (store.ts conserva los demás objetos).
@@ -254,11 +278,17 @@ const ChatPart = memo(function ChatPart({
       return (
         <>
           <AssistantText text={part.item.text} streaming={part.item.streaming} reply={part.reply} onChoose={part.last ? onChoose : undefined} />
+          <SaidFiles text={part.item.text} ready={!part.item.streaming} />
           {part.thought && <ThoughtFoot text={part.thought} />}
         </>
       );
     case "steps":
-      return <StepGroup steps={part.steps} onView={onView} />;
+      return (
+        <>
+          <StepGroup steps={part.steps} onView={onView} />
+          <CommandFiles steps={part.steps} />
+        </>
+      );
     case "edit":
       return <EditCard item={part.item} fails={part.fails} onOpen={onOpenResults} onPreview={onPreview} />;
     case "agents":

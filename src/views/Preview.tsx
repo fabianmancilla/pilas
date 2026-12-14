@@ -9,7 +9,8 @@ import { IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/icons";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
-import { previewOffice, previewOpen } from "../work/api";
+import { previewOffice, previewOpen, previewReveal } from "../work/api";
+import { MAC } from "../ui/keys";
 import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
 import { setNowWidth } from "../ui/panels";
 import { hm } from "../ui/work/time";
@@ -23,8 +24,11 @@ const DEVS: [Dev, string, IconName][] = [
   ["1280", "Escritorio · 1280", "monitor"],
 ];
 const WIDTH_KEY = "pilas.vista.ancho";
-const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc", office: "doc" };
-const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office" };
+const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc", office: "doc", pdf: "doc" };
+const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office", pdf: "PDF" };
+/** Lo que se muestra de un archivo: su ruta completa si vino de la conversación (visor), o la de la tarea. */
+const shownPath = (c: Creation) => (c.path ?? c.rel).replace(/\\/g, "/");
+const REVEAL = MAC ? "Mostrar en Finder" : "Mostrar en el Explorador";
 const OFFICE: Record<string, { label: string; app: string; unit: [string, string] }> = {
   pptx: { label: "Presentación", app: "PowerPoint", unit: ["diapositiva", "diapositivas"] },
   xlsx: { label: "Hoja de cálculo", app: "Excel", unit: ["página", "páginas"] },
@@ -124,7 +128,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   // El texto (pestaña Código, Markdown): lo que llega en vivo o el archivo.
   const [text, setText] = useState("");
   useEffect(() => {
-    if (!cur || cur.kind === "image" || cur.kind === "office") return;
+    if (!cur || cur.kind === "image" || cur.kind === "office" || cur.kind === "pdf") return;
     if (live !== undefined) return setText(live);
     if (!url) return setText("");
     let off = false;
@@ -196,7 +200,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   if (!cur) {
     return (
       <div className="pv pv--empty">
-        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen, un documento o un archivo de Office), aparece aquí funcionando, mientras se escribe.</p>
+        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen, un documento o un archivo de Office), aparece aquí funcionando, mientras se escribe. Lo que menciona en la conversación se abre aquí con un clic en su miniatura.</p>
       </div>
     );
   }
@@ -206,9 +210,9 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
       <div className="pv-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={resetWidth} title="Arrastra para cambiar el ancho · doble clic: automático" aria-hidden="true" />
       <div className="pv-head">
         <span className="pv-pick-wrap">
-          <button type="button" className="pv-pick" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={creations.length < 2} title={creations.length < 2 ? cur.rel : "Otra creación de la tarea"}>
+          <button type="button" className="pv-pick" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={creations.length < 2} title={creations.length < 2 ? shownPath(cur) : "Otro archivo de la tarea"}>
             <Icon name={KIND_ICON[cur.kind]} small />
-            <FilePath rel={cur.rel} />
+            <FilePath rel={shownPath(cur)} />
             {creations.length > 1 && <Icon name="chev" small className="chev" />}
           </button>
           {menu && (
@@ -225,7 +229,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
                   }}
                 >
                   <span className="pv-mi-k">{labelOf(c)}</span>
-                  <FilePath rel={c.rel} />
+                  <FilePath rel={shownPath(c)} />
                   {c.live !== undefined ? <i className="pv-dot" /> : <span />}
                   <span className="pv-mi-t">{hm(c.at)}</span>
                 </button>
@@ -234,7 +238,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           )}
         </span>
         <span className="grow" />
-        {cur.kind !== "image" && cur.kind !== "office" && (
+        {cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
           <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
             {(["vista", "codigo"] as const).map((v) => (
               <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)}>
@@ -256,8 +260,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           </span>
         ) : (
           <span className="pv-hint">
-            {cur.kind === "image"
-              ? KIND_LABEL.image
+            {cur.kind === "image" || cur.kind === "pdf"
+              ? KIND_LABEL[cur.kind]
               : cur.kind === "office"
                 ? office.pages
                   ? `${labelOf(cur)} · ${office.pages.length} ${app?.unit[office.pages.length === 1 ? 0 : 1] ?? "páginas"}`
@@ -268,12 +272,13 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
         <span className="grow" />
         <IconButton
           icon="browser"
-          label={app ? `Abrir en ${app.app}` : "Abrir en el navegador"}
+          label={app ? `Abrir en ${app.app}` : cur.kind === "page" ? "Abrir en el navegador" : "Abrir con la app del sistema"}
           disabled={live !== undefined}
           onClick={() => void previewOpen(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))}
         />
+        <IconButton icon="folderOpen" label={REVEAL} disabled={live !== undefined || !cur.rel} onClick={() => void previewReveal(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))} />
       </div>
-      <div className={`pv-stage${view === "codigo" ? " is-code" : ""}${cur.kind !== "page" ? " is-flow" : ""}`} ref={stageRef}>
+      <div className={`pv-stage${view === "codigo" ? " is-code" : ""}${cur.kind !== "page" && cur.kind !== "pdf" ? " is-flow" : ""}`} ref={stageRef}>
         {view === "codigo" ? (
           <pre className="pv-code">
             {lines.map((l, i) => (
@@ -295,6 +300,10 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
               style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
             />
           </div>
+        ) : cur.kind === "pdf" ? (
+          // El visor de PDF del propio webview (WebView2 / WebKit): sin `sandbox`, que lo bloquea. El
+          // protocolo lo entrega como application/pdf con nosniff (no se interpreta como página).
+          <iframe className="pv-pdf" title={`PDF ${cur.rel}`} src={url} />
         ) : cur.kind === "office" ? (
           office.pages ? (
             <div className="pv-pages">
