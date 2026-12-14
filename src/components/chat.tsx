@@ -3,6 +3,8 @@
  * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
  * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
  */
+import { SentAttachments } from "./Attachments";
+import { splitAttachments } from "../work/attachments";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Icon, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
@@ -238,12 +240,16 @@ const ChatPart = memo(function ChatPart({
   records: Record<string, SubagentRecord>;
 }) {
   switch (part.kind) {
-    case "user":
+    case "user": {
+      // Lo que adjuntaste va al final del mensaje como rutas (src/work/attachments.ts): se ve como chips.
+      const { text, files } = splitAttachments(part.text);
       return (
         <div className="me">
-          <div>{part.text}</div>
+          {text && <div>{text}</div>}
+          <SentAttachments files={files} />
         </div>
       );
+    }
     case "say":
       return (
         <>

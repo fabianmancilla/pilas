@@ -38,6 +38,7 @@ import { folderDropped } from "./drop";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
 // ayuda no vuelve a ejecutar esta tienda en caliente.
 import { notify } from "../ui/toast";
+import type { AttachmentPayload } from "./attachments";
 
 /** Peticiones esperando turno (de modelo, modelo local o escritorio) en todo Pilas. */
 export const waitingTurns = (turns: TurnUse[]) => turns.reduce((n, t) => n + t.waiting, 0);
@@ -255,8 +256,8 @@ export function noteRun(run: Run, task: Task) {
   noteTask(task);
 }
 
-export async function createTaskNoted(t: NewTask) {
-  const task = await createTask(t);
+export async function createTaskNoted(t: NewTask, attachments?: AttachmentPayload[]) {
+  const task = await createTask(t, attachments);
   noteTask(task);
   return task;
 }
