@@ -1,0 +1,123 @@
+/* Dictado (src/ui/Dictado.tsx): el micrófono de las cajas, lo que se oye mientras graba y el aviso. */
+.dictado {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.dictado-btn.iconbtn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-m);
+}
+.compose .dictado-btn.iconbtn.cbtn {
+  width: 36px;
+  height: 36px;
+}
+.dictado-btn.is-on,
+.compose .dictado-btn.iconbtn.cbtn.is-on {
+  color: #fff;
+  background: var(--err);
+  animation: dictado-pulso 1.4s var(--ease-out) infinite;
+}
+.dictado-btn.is-on:hover,
+.compose .dictado-btn.iconbtn.cbtn.is-on:hover {
+  color: #fff;
+}
+@keyframes dictado-pulso {
+  0% {
+    box-shadow: 0 0 0 0 rgba(184, 48, 47, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(184, 48, 47, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dictado-btn.is-on {
+    animation: none;
+  }
+}
+
+/* Mientras graba: nivel y reloj; mientras transcribe: el círculo que gira. */
+.dictado-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dictado-nivel {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--err);
+  transform-origin: 0 50%;
+  transition: transform 80ms linear;
+}
+
+/* El aviso: sale arriba del botón, alineado a su derecha. */
+.dictado-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  width: 320px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  box-shadow: var(--sh-md);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  animation: menu-in var(--t-quick) var(--ease-out);
+}
+.dictado-pop p {
+  margin: 0 0 8px;
+}
+.dictado-pop .dictado-err {
+  color: var(--err);
+}
+.dictado-acc {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dictado-acc .muted {
+  margin-right: auto;
+}
+.dictado-barra {
+  height: 4px;
+  margin: 0 0 8px;
+  border-radius: 2px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.dictado-barra span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  transition: transform var(--t-move) var(--ease-out);
+}
+
+/* En la captura rápida (Ctrl+K): en la fila del proyecto, a la derecha; el aviso sale hacia abajo. */
+.palette-project .dictado {
+  margin-left: auto;
+}
+.palette:has(.dictado-pop) {
+  overflow: visible;
+}
+.dictado--abajo .dictado-pop {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+/* Nueva tarea rápida (Proyecto): de la altura de la caja y sus botones. */
+.quick-add-box .dictado-btn.iconbtn {
+  width: 40px;
+  height: 40px;
+}
