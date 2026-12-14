@@ -10,6 +10,7 @@ mod broker;
 mod changes;
 mod db;
 mod devserver;
+mod dictado;
 mod embed;
 mod folders;
 mod gguf;
@@ -234,6 +235,10 @@ pub fn run() {
             local_bench::local_enroll_stop,
             local_bench::local_enroll_accept,
             local::local_reload,
+            dictado::dictado_estado,
+            dictado::dictado_descargar,
+            dictado::dictado_cancelar,
+            dictado::dictado_transcribir,
             work::projects_list,
             work::project_create,
             work::project_folder_for,

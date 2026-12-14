@@ -46,6 +46,7 @@ import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { combo } from "../ui/keys";
+import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
@@ -872,6 +873,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                     />
                     <div className="btns">
                       <ComposeTools attachments={att} disabled={composerDisabled} className="cbtn cbtn--tool" />
+                      <DictadoBoton target={composerRef} value={draft} onChange={setDraft} disabled={composerDisabled} />
                       {working && (
                         <IconButton
                           icon="stop"
