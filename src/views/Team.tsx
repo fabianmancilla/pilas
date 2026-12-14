@@ -23,7 +23,9 @@ import {
 } from "../work/api";
 import { navigate } from "../nav";
 import { reloadModels, useModels } from "../work/models";
-import { CLI_PROVIDERS } from "../work/workers";
+import { claudeModelName, CLI_PROVIDERS } from "../work/workers";
+import { runClaudeUpdate, useClaudeUpdate } from "../work/claude-update";
+import { claudeUpdateNotice } from "../work/claude-update-text";
 import { CONNECTABLE as MORE, HIGHSPEED, isConnected } from "../work/providers";
 import { AgentsTab } from "./TeamAgents";
 import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
@@ -309,6 +311,7 @@ function ModelsTab() {
                 )}
               </div>
               <div className="team-card">
+                {provider === "claude-code" && <ClaudeUpdateRow />}
                 {dups.length > 0 && (
                   <div className="lm-now quiet">
                     <Icon name="info" small />
@@ -338,7 +341,7 @@ function ModelsTab() {
                       />
                       <span className="m-name">
                         <b>
-                          <span>{m.id}</span>
+                          <span>{provider === "claude-code" ? claudeModelName(m.id) : m.id}</span>
                           {role && <span className="m-role">{role}</span>}
                           {m.images && <span className="m-fact">imágenes</span>}
                         </b>
@@ -364,6 +367,27 @@ function ModelsTab() {
         {hasCloud && providersBlock}
 
       </div>
+    </div>
+  );
+}
+
+/** Claude Code: hay versión nueva → «Actualizar Claude Code» (solo al pulsarlo; claude_update.rs). */
+function ClaudeUpdateRow() {
+  const { info, run } = useClaudeUpdate();
+  const n = claudeUpdateNotice(info, run);
+  if (!n) return null;
+  return (
+    <div className={`lm-now cc-update is-${n.tone}`} role={n.tone === "error" ? "alert" : "status"}>
+      <Icon name={n.tone === "error" ? "alert" : n.tone === "ok" ? "check" : "info"} small />
+      <span className="txt">
+        {n.text}
+        {n.detail && <small className="cc-detail">{n.detail}</small>}
+      </span>
+      {n.button && (
+        <Button size="sm" variant={n.tone === "info" ? "primary" : "secondary"} sending={n.busy} disabled={n.busy} onClick={() => void runClaudeUpdate()}>
+          {n.button}
+        </Button>
+      )}
     </div>
   );
 }

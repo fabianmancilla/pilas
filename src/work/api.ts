@@ -836,6 +836,13 @@ export const codexStatus = () => invoke<CodexStatus>("codex_status");
 /** Claude Code (src-tauri/src/claude.rs): instalado, versión y sesión (`claude auth status`, sin gastar). `loggedIn: null` = no se sabe. */
 export type ClaudeStatus = { installed: boolean; path: string | null; version: string | null; loggedIn: boolean | null; method: string | null; account: string | null; plan: string | null; error: string | null };
 export const claudeStatus = () => invoke<ClaudeStatus>("claude_status");
+/** Claude Code al día (src-tauri/src/claude_update.rs): versión instalada, la última publicada (una consulta al
+ *  día; `null` sin red), si hay una más nueva y el nombre con versión de cada modelo según el CLI instalado. */
+export type ClaudeUpdateInfo = { installed: boolean; version: string | null; latest: string | null; available: boolean; claudeNames: Record<string, string> };
+export const claudeUpdateCheck = () => invoke<ClaudeUpdateInfo>("claude_update_check");
+/** «Actualizar Claude Code»: corre `claude update` (solo al pulsarlo). Falla con un texto legible. */
+export type ClaudeUpdateResult = { before: string | null; after: string | null; output: string; info: ClaudeUpdateInfo };
+export const claudeUpdate = () => invoke<ClaudeUpdateResult>("claude_update");
 
 // ── Agentes (Equipo › Agentes; src-tauri/src/agents.rs) ──
 export type AgentCaps = "mirar" | "editar" | "todo";

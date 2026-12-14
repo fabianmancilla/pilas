@@ -7,6 +7,8 @@
 //   `--permission-mode dontAsk`, sin «allow» explícito la herramienta NO corre. Bash no ejecuta nada:
 //   responde «(simulado) <comando>».
 // - contesta «listo: <mensaje>» y un `result` con costo acumulado (como el CLI real).
+// `initialize` contesta como el CLI real: su versión (FAKE_CLAUDE_VERSION, 2.1.999 si no) y a qué modelo
+// apunta cada alias (`models`); el `init` de cada turno trae `claude_code_version`.
 // Un `control_request` de interrupción corta el turno en curso. Simula también el trabajo de fondo
 // (pasos con `background: true`; ver «Trabajo de fondo» abajo) y `stop_task`.
 import { spawnSync } from "node:child_process";
@@ -16,6 +18,15 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+const VERSION = process.env.FAKE_CLAUDE_VERSION || "2.1.999";
+const MODELS = [
+  { value: "default", resolvedModel: "claude-opus-5-5" },
+  { value: "opus", resolvedModel: "claude-opus-5-5" },
+  { value: "claude-fable-5-2", resolvedModel: "claude-fable-5-2" },
+  { value: "sonnet", resolvedModel: "claude-sonnet-5-5" },
+  { value: "haiku", resolvedModel: "claude-haiku-5-5" },
+  { value: "fable", resolvedModel: "claude-fable-5-2" },
+];
 // Con qué se lanzó (para las pruebas: qué configuración de Claude Code carga Pilas).
 if (process.env.FAKE_CLAUDE_ARGS_LOG) appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, `${JSON.stringify({ args, claudeMdEnv: process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD ?? null })}\n`);
 const at = args.indexOf("--settings");
@@ -105,7 +116,7 @@ function reply(text, mid) {
 function turn(text) {
   n++;
   interrupted = false;
-  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso" });
+  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso", claude_code_version: VERSION });
   const plan = JSON.parse(process.env.FAKE_CLAUDE_PLAN || "[]");
   for (const [i, step] of plan.entries()) {
     if (interrupted) break;
@@ -158,7 +169,7 @@ function finishTask(id, status) {
   if (status !== "completed" || process.env.FAKE_CLAUDE_AUTO === "0") return;
   // El CLI abre un turno solo para contar que terminó (con las herramientas de `then`).
   const k = ++autoSeq;
-  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso" });
+  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso", claude_code_version: VERSION });
   for (const [i, s] of (t.step.then ?? []).entries()) tool(s, `toolu_auto${k}_${i + 1}`, `msg_auto${k}_${i + 1}`);
   reply(`terminó: ${t.description}`, `msg_auto${k}_fin`);
 }
@@ -171,7 +182,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const ok = (response = {}) => out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
     const fail = (error) => out({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error } });
     const sub = m.request?.subtype;
-    if (sub === "initialize") return ok({ commands: [] });
+    if (sub === "initialize") return ok({ commands: [], claude_code_version: VERSION, models: MODELS });
     if (sub === "stop_task") {
       if (process.env.FAKE_CLAUDE_IGNORE_STOP === "1") return fail("StopTask: no se pudo");
       if (!tasks.has(m.request.task_id)) return fail(`StopTask: no existe ${m.request.task_id}`);

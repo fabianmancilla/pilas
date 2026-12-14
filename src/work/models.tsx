@@ -2,6 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { filterModels } from "../pi/bridge";
 import { listModels, type ModelCatalog, type ModelInfo } from "./api";
+import { checkClaudeUpdate } from "./claude-update";
 import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, setClaudeNames, useAgentList, workerLabel } from "./workers";
 
 let catalog: ModelCatalog | null = null;
@@ -24,6 +25,8 @@ function load(refresh = false) {
       setClaudeNames(c.claudeNames);
       catalog = c;
       listeners.forEach((l) => l());
+      // Una vez por sesión: ¿hay Claude Code nuevo? y, si cambió el CLI, a qué modelo apunta cada alias.
+      void checkClaudeUpdate();
     })
     .catch(() => {
       loading = null; // se reintenta en el siguiente uso
