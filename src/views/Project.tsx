@@ -7,6 +7,7 @@
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { rovingKeys, tabStop } from "../ui";
 import { combo } from "../ui/keys";
+import { DictadoBoton } from "../ui/Dictado";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
@@ -251,6 +252,7 @@ function QuickAdd({ projectId }: { projectId: string }) {
         }}
       />
       <ComposeTools attachments={att} disabled={busy} />
+      <DictadoBoton target={box} value={text} onChange={setText} disabled={busy} />
       {hasText && <div className="quick-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
     </div>
     </>

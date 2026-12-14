@@ -11,6 +11,7 @@ import { listTasks, quickStart, searchConversations, GENERAL, TASK_STATUS_LABEL,
 import { adoptStarted } from "../pi/runViews";
 import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
 import { toast, toastError } from "./ui";
+import { DictadoBoton } from "../ui/Dictado";
 
 const norm = (s: string) =>
   s
@@ -71,6 +72,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const [convs, setConvs] = useState<ConversationHit[]>([]);
   const [busy, setBusy] = useState(false);
   const ctx = useRef(contextProject());
+  const input = useRef<HTMLInputElement>(null);
 
   const suggested = useMemo(() => suggestProject(text, projects), [text, projects]);
   const projectId = chosen ?? suggested?.id ?? ctx.current ?? GENERAL;
@@ -182,6 +184,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
           }}
         >
           <Command.Input
+            ref={input}
             autoFocus
             value={text}
             onValueChange={setText}
@@ -203,6 +206,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
             </select>
             {!chosen && suggested && suggested.id === projectId && <span className="muted small">sugerido por el texto</span>}
             {!chosen && !suggested && ctx.current && ctx.current === projectId && projectId !== GENERAL && <span className="muted small">donde estás</span>}
+            <DictadoBoton target={input} value={text} onChange={setText} disabled={busy} className="dictado--abajo" />
           </div>
           <Command.List>
             {create.length > 0 && <Command.Group heading="Crear">{create}</Command.Group>}
