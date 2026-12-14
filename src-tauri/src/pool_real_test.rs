@@ -1038,6 +1038,60 @@ fn claude_code_hace_la_tarea() {
     });
 }
 
+/// «Subagente de Pilas» por el pool: Claude Code (falso) llama `mcp__pilas__subagente` con un modelo de
+/// Pi (el servidor falso); Rust le pasó al trabajador cómo lanzar Pi y los modelos (pi.rs › subagent_env),
+/// el Pi del subagente pide su turno al repartidor, contesta, Claude recibe el texto y lo que costó el
+/// subagente se suma a la ejecución (`totalCostUsd` → extra_cost) sin contar doble.
+/// `cargo test --lib -- --ignored claude_code_subagente_de_pilas --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Claude Code falso y Pi real"]
+fn claude_code_subagente_de_pilas() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ccsub-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|_: &Value| Reply::Text("hola desde el subagente".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        // El modelo a la vista en Pilas (enabledModels): es el que se le ofrece a Claude.
+        let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(agent.join("settings.json")).unwrap()).unwrap();
+        settings["enabledModels"] = json!(["falso-remoto/m1", "claude-code/sonnet"]);
+        std::fs::write(agent.join("settings.json"), settings.to_string()).unwrap();
+        let plan = json!([{"tool": "mcp__pilas__subagente", "input": {"description": "Saludar", "task": "Di hola", "model": "falso-remoto/m1"}}]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+        let mcp_log = tmp.0.join("mcp.log");
+        let (db, _events, pool) = test_pool_env(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", plan.to_string()),
+                ("FAKE_CLAUDE_MCP_LOG", mcp_log.to_string_lossy().into_owned()),
+            ],
+        );
+        let task = db.task_create(&NewTask { title: "Claude con subagente".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let new_run = NewRun { task_id: task.id, model: Some("claude-code/sonnet".into()), cwd, ..Default::default() };
+        let run = pool.start(new_run, "Pídele a otro modelo que salude", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed) && r.extra_cost > 0.0, 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        // Claude recibió la herramienta con el modelo de la vista (no el de Claude Code).
+        let listed = std::fs::read_to_string(&mcp_log).unwrap();
+        assert!(listed.contains("falso-remoto/m1") && !listed.contains("claude-code/sonnet"), "{listed}");
+        // El subagente le habló al modelo y su costo se sumó aparte del de Claude Code (0.01).
+        assert!(fake.model.total() >= 1, "el subagente no llamó al modelo");
+        assert!((run.extra_cost - fake_reply_cost()).abs() < 1e-9, "extra {} vs {}", run.extra_cost, fake_reply_cost());
+        assert!((run.own_cost() - (0.01 + fake_reply_cost())).abs() < 1e-9, "costo {}", run.own_cost());
+        // La conversación guarda la llamada (Agent) con el texto del subagente y su tarjeta.
+        let view = crate::sessions::read_session(std::path::Path::new(run.session_file.as_deref().unwrap())).unwrap();
+        let text = serde_json::to_string(&view.messages).unwrap();
+        assert!(text.contains("hola desde el subagente") && text.contains("\"agentId\":\"pilas-"), "{text}");
+        pool.shutdown();
+    });
+}
+
 /// Claude Code con trabajo de fondo (Claude Code falso): el turno se asienta aunque el comando de fondo
 /// siga (la ejecución dice «1 proceso en segundo plano» y el reaper no apaga su proceso); cuando termina,
 /// Claude abre un turno solo y la ejecución vuelve a «trabajando» y otra vez a revisión, con su tarea;

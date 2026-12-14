@@ -1260,6 +1260,17 @@ impl Pool {
                 let bin = crate::pi::claude_bin().ok_or("no encontré Claude Code (el comando `claude`): instálalo o elige otro modelo")?;
                 env.push(("PILAS_CLAUDE_BIN".to_string(), bin.to_string_lossy().into_owned()));
             }
+            // «Subagente de Pilas» (engine/lib/pi-subagent.ts): cómo lanzar Pi y con qué modelos (los de la
+            // vista). Si alguno es local, el router de llama.cpp arriba (el modelo se carga al pedirlo).
+            if !env.iter().any(|(k, _)| k == "PILAS_SUBAGENT_PI") {
+                let (vars, local) = crate::pi::subagent_env(&self.cfg.engine, &self.cfg.agent_dir);
+                if local {
+                    if let Some(l) = crate::local::global() {
+                        l.ensure();
+                    }
+                }
+                env.extend(vars);
+            }
             program = Some(self.cfg.engine.join("workers").join("claude-rpc.ts"));
             args = vec!["--claude-model".to_string(), model.clone()];
         }

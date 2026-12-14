@@ -438,6 +438,63 @@ pub(crate) fn is_local_model(agent_dir: &Path, model: &str) -> bool {
         })
 }
 
+/// Extensiones (`-e`) del Pi que corre un «Subagente de Pilas» de Claude Code (engine/lib/pi-subagent.ts).
+/// Como los subagentes de Pi, nada de lo de la sesión principal salvo `permissions.ts`, que es quien te
+/// pregunta los permisos 🔐 (el guardián entra por settings.json, como en todo Pi). Sin `subagents.ts`: el
+/// subagente no lanza otros (profundidad 1); sin memoria, retrospectivas ni bloques: su texto es para Claude.
+const SUBAGENT_EXTENSIONS: &[&str] = &["permissions.ts"];
+
+/// Lo que necesita Claude Code como quien hace la tarea para lanzar «Subagentes de Pilas»:
+/// `PILAS_SUBAGENT_PI` (el CLI de Pi, las `-e` de arriba y los skills de Pilas; el trabajador agrega
+/// `--mode rpc`, carpetas y sesión) y `PILAS_SUBAGENT_MODELS` (los modelos del catálogo de Pilas que se le
+/// ofrecen). El `bool`: alguno es local (el router de llama.cpp tiene que estar arriba).
+pub(crate) fn subagent_env(engine: &Path, agent_dir: &Path) -> (Vec<(String, String)>, bool) {
+    let mut args = vec![pi_cli(engine).to_string_lossy().into_owned()];
+    for ext in extension_files(engine) {
+        if ext.file_name().and_then(|n| n.to_str()).is_some_and(|n| SUBAGENT_EXTENSIONS.contains(&n)) {
+            args.push("-e".into());
+            args.push(ext.to_string_lossy().into_owned());
+        }
+    }
+    for skill in builtin_skills(engine) {
+        args.push("--skill".into());
+        args.push(skill.to_string_lossy().into_owned());
+    }
+    let models = subagent_models(agent_dir);
+    let local = models.iter().any(|m| m.get("local").and_then(Value::as_bool) == Some(true));
+    let env = vec![
+        ("PILAS_SUBAGENT_PI".to_string(), Value::from(args).to_string()),
+        ("PILAS_SUBAGENT_MODELS".to_string(), Value::from(models).to_string()),
+    ];
+    (env, local)
+}
+
+/// Los modelos de Pi que están a la vista en Pilas (`enabledModels`, lista explícita `proveedor/id`), sin
+/// los de Claude Code ni Codex (no son de Pi). `{"id", "local"?}`. Sin lista, vacío: el trabajador acepta
+/// cualquier `proveedor/id` y Pi dice si no existe.
+fn subagent_models(agent_dir: &Path) -> Vec<Value> {
+    let settings = read_settings(agent_dir).unwrap_or(Value::Null);
+    let mut seen = std::collections::HashSet::new();
+    settings
+        .get("enabledModels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|m| m.contains('/') && !m.contains('*'))
+        .filter(|m| !m.starts_with(crate::worker::CLAUDE_PREFIX) && !m.starts_with(crate::worker::CODEX_PREFIX))
+        .filter(|m| seen.insert(m.to_string()))
+        .map(|m| {
+            if is_local_model(agent_dir, m) {
+                serde_json::json!({ "id": m, "local": true })
+            } else {
+                serde_json::json!({ "id": m })
+            }
+        })
+        .collect()
+}
+
 /// `~/.pilas/agent/settings.json` (vacío si no existe).
 fn read_settings(agent_dir: &Path) -> Result<Value, String> {
     let path = agent_dir.join("settings.json");
@@ -696,6 +753,44 @@ mod tests {
         assert!(is_local_model(&tmp, "mi-llama/x"));
         assert!(!is_local_model(&tmp, "nube/x") && !is_local_model(&tmp, "zai/glm-5.4"));
         assert_eq!(default_model(&tmp).as_deref(), Some("zai/glm-5.4"));
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn subagentes_de_pilas_para_claude_code() {
+        let tmp = std::env::temp_dir().join(format!("pilas-pi-subagentes-{}", std::process::id()));
+        let engine = tmp.join("engine");
+        std::fs::create_dir_all(engine.join("extensions")).unwrap();
+        std::fs::create_dir_all(engine.join("skills").join("office")).unwrap();
+        std::fs::write(engine.join("skills").join("office").join("SKILL.md"), "x").unwrap();
+        for ext in ["permissions.ts", "subagents.ts", "memory.ts", "claude-code.ts"] {
+            std::fs::write(engine.join("extensions").join(ext), "").unwrap();
+        }
+        let agent = tmp.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("models.json"), r#"{"providers": {"mi-llama": {"baseUrl": "http://127.0.0.1:8080/v1"}}}"#).unwrap();
+        std::fs::write(
+            agent.join("settings.json"),
+            r#"{"enabledModels": ["zai/glm-5.3", "claude-code/opus", "codex-cli/gpt-5", "mi-llama/qwen", "*glm*", "zai/glm-5.3"]}"#,
+        )
+        .unwrap();
+        let (env, local) = subagent_env(&engine, &agent);
+        let get = |k: &str| serde_json::from_str::<Value>(&env.iter().find(|(n, _)| n == k).unwrap().1).unwrap();
+        // Solo modelos de Pi a la vista, sin repetir; el local va marcado.
+        assert_eq!(get("PILAS_SUBAGENT_MODELS"), serde_json::json!([{"id": "zai/glm-5.3"}, {"id": "mi-llama/qwen", "local": true}]));
+        assert!(local);
+        // El CLI primero; de las extensiones, solo permisos (sin subagentes: profundidad 1); los skills sí.
+        let args: Vec<String> = serde_json::from_value(get("PILAS_SUBAGENT_PI")).unwrap();
+        assert_eq!(args[0], pi_cli(&engine).to_string_lossy());
+        let exts: Vec<&String> = args.windows(2).filter(|w| w[0] == "-e").map(|w| &w[1]).collect();
+        assert_eq!(exts.len(), 1);
+        assert!(exts[0].ends_with("permissions.ts"));
+        assert!(args.windows(2).any(|w| w[0] == "--skill" && w[1].ends_with("office")));
+        // Sin lista explícita: ninguno (el trabajador acepta proveedor/id y Pi dice si no existe).
+        std::fs::write(agent.join("settings.json"), "{}").unwrap();
+        let (env, local) = subagent_env(&engine, &agent);
+        assert_eq!(env[1].1, "[]");
+        assert!(!local);
         std::fs::remove_dir_all(&tmp).ok();
     }
 
