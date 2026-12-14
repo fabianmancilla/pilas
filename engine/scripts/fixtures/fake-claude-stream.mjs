@@ -153,7 +153,9 @@ async function mcpTool(step, id, mid, tool_input) {
     isError = true;
   } else {
     await server.ready;
-    const call = server.call("tools/call", { name: toolName, arguments: tool_input, _meta: { "claudecode/toolUseId": id } });
+    // FAKE_CLAUDE_MCP_NO_META=1: sin `_meta` (el trabajador lo empata por lo que pasó por el hook).
+    const meta = process.env.FAKE_CLAUDE_MCP_NO_META === "1" ? {} : { _meta: { "claudecode/toolUseId": id } };
+    const call = server.call("tools/call", { name: toolName, arguments: tool_input, ...meta });
     const requestId = server.last;
     const r = await new Promise((resolve) => {
       mcpCall = () => {
