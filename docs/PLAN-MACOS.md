@@ -154,7 +154,7 @@ Lo que ya hay:
 | **F2** | Onboarding y proveedores: C1, C2, C4, C5 (a) y (b), D4 | Con un `~/.pilas` nuevo (`lanzar-prueba.mjs --primera-vez` en Windows; en Mac, `PILAS_HOME` aparte o un usuario de prueba), conectar z.ai, ChatGPT/Codex por OAuth y Claude Code desde el asistente, y correr una tarea con cada uno | las dos |
 | **F3** | Locales en Mac: B1–B4 | En Mac: «Falta el motor» → descargar → dar de alta un GGUF ya presente → tarea con `local/<id>`; al salir, 0 `llama-server`. En Windows: `motor_local_real` sigue verde | Mac + tu PC |
 | **F4** | Escritorio (D1) y Office (D2) en Mac | según lo que se decida | Mac |
-| **F5** | Empaquetado, firma, notarización e instaladores (E) | `.dmg` firmado que abre en otra Mac | CI + Mac |
+| **F5** | Empaquetado, firma, notarización e instaladores (E). **En pausa (14 dic): sin cuenta de Apple Developer no se empaqueta para distribución (decisión 7)** | `.dmg` firmado que abre en otra Mac | CI + Mac |
 
 ## Estado (rama `plataformas`)
 
@@ -216,3 +216,10 @@ src-tauri/tauri.windows.conf.json · tauri.macos.conf.json   configuración prop
    Grabación de pantalla) y probarlo en su Mac, sabiendo que, hasta tener la app firmada (F5), macOS pierde esos
    permisos en cada compilación y hay que volver a darlos. En desarrollo (`npm run tauri dev`) el permiso es de la
    terminal desde la que se abre Pilas, que no cambia al recompilar.
+7. **F5 en pausa (14 dic)**: Fabian aún no tiene cuenta de Apple Developer, así que no se empaqueta para
+   distribución (ni `.dmg` firmado y notarizado ni instaladores). En Mac, Pilas se usa desde el repo
+   (`npm run tauri dev`). Se retoma cuando exista la cuenta; lo de la sección E sigue siendo el plan.
+8. **Claude Code sin la configuración personal (14 dic)**: cuando Pilas lanza Claude Code (el trabajador y la
+   herramienta `claude_code`), no carga nada de `~/.claude` (hooks, permisos, skills, MCP, plugins) ni un
+   `CLAUDE.md` de la carpeta personal o de carpetas arriba del proyecto; sí el `CLAUDE.md` del proyecto.
+   Cómo: `engine/lib/claude-config.ts`.
