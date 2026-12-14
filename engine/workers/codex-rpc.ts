@@ -31,11 +31,11 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -437,10 +437,42 @@ type Proc = {
   failed?: string;
   stderr: string;
 };
+/** Imagen del RPC de Pi (`prompt.images`), la que pegaste o adjuntaste en Pilas. */
+type PiImage = { type: "image"; data: string; mimeType: string };
+type Queued = { text: string; images: PiImage[] };
+const imagesOf = (c: any): PiImage[] =>
+  (Array.isArray(c?.images) ? c.images : []).filter((i: any) => i?.type === "image" && typeof i.data === "string" && i.data && typeof i.mimeType === "string");
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+
+/** `codex exec` recibe imágenes como archivos (`--image <ruta>`): se escriben aparte y se borran al terminar. */
+function writeImages(images: PiImage[]): { dir?: string; paths: string[] } {
+  if (!images.length) return { paths: [] };
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "pilas-codex-img-"));
+    const paths = images.map((img, i) => {
+      const file = join(dir, `imagen-${i + 1}.${IMAGE_EXT[img.mimeType] ?? "png"}`);
+      writeFileSync(file, Buffer.from(img.data, "base64"));
+      return file;
+    });
+    return { dir, paths };
+  } catch (e) {
+    // Sin la imagen dentro, el mensaje sigue llevando su ruta (bloque de adjuntos de Pilas).
+    process.stderr.write(`[codex-rpc] no pude preparar las imágenes: ${e instanceof Error ? e.message : e}\n`);
+    return { paths: [] };
+  }
+}
+
+/** Argumentos de `codex exec [resume <hilo>]`: las imágenes DESPUÉS del `-` (stdin): `--image` toma varios
+ *  valores y, puesto antes, se comería el `-` (probado con codex-cli 0.147). */
+export function execArgs(base: string[], thread: string | undefined, images: string[]): string[] {
+  const head = thread ? ["exec", "resume", ...base, thread, "-"] : ["exec", ...base, "-"];
+  return [...head, ...images.flatMap((p) => ["--image", p])];
+}
+
 type Turn = {
   abort: AbortController;
   /** Mensajes del usuario que esperan su proceso (en orden). */
-  queue: string[];
+  queue: Queued[];
   aborted: boolean;
   error?: string;
   proc?: Proc;
@@ -671,7 +703,9 @@ function procError(p: Proc, code: number | null): string | undefined {
 }
 
 /** Lanza `codex exec` con un mensaje. */
-async function runProc(t: Turn, text: string): Promise<void> {
+async function runProc(t: Turn, item: Queued): Promise<void> {
+  const text = item.text;
+  const pics = writeImages(item.images);
   const stop = new AbortController();
   const p: Proc = { server: undefined as unknown as HookServer, changes: new PatchChanges(stop.signal), stop, ended: false, canary: false, allowed: { command: 0, patch: 0, mcp: 0 }, patches: [], completed: false, stderr: "" };
   p.server = new HookServer(p);
@@ -682,7 +716,7 @@ async function runProc(t: Turn, text: string): Promise<void> {
   const hooks = { start: hookCommand(node, HOOK, "start"), gate: hookCommand(node, HOOK, "gate"), post: hookCommand(node, HOOK, "post") };
   const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox() })];
   if (model && model !== "predeterminado") base.push("-m", model);
-  const args = codexThread ? ["exec", "resume", ...base, codexThread, "-"] : ["exec", ...base, "-"];
+  const args = execArgs(base, codexThread, pics.paths);
   const { bin, argv, shell } = cliCommand(CODEX_BIN, args, "@openai/codex");
   await new Promise<void>((resolve) => {
     let c: ChildProcess;
@@ -697,6 +731,7 @@ async function runProc(t: Turn, text: string): Promise<void> {
       }
       p.stop.abort();
       p.server.stop();
+      if (pics.dir) rmSync(pics.dir, { recursive: true, force: true });
       void p.changes.settleAll();
       if (proc === p) proc = undefined;
       if (!t.aborted && !t.error && !(p.interrupted && !p.failed)) t.error = procError(p, code);
@@ -758,8 +793,7 @@ function windowsSandbox(): string | undefined {
 /** Corre los mensajes del turno uno tras otro (cada uno retoma el hilo) y lo cierra. */
 async function drive(t: Turn) {
   while (turn === t && !t.aborted && !t.error && t.queue.length) {
-    const text = t.queue.shift()!;
-    await runProc(t, text);
+    await runProc(t, t.queue.shift()!);
   }
   if (turn === t) endTurn(t.aborted ? undefined : t.error);
 }
@@ -799,23 +833,23 @@ function transcript(): string {
   return out;
 }
 
-function recordUser(text: string) {
+function recordUser(text: string, images: PiImage[] = []) {
   flushHeld();
-  const user = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
+  const user = { role: "user", content: [{ type: "text", text }, ...images], timestamp: Date.now() };
   send({ type: "message_start", message: user });
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
 }
 
-function startTurn(text: string) {
+function startTurn(text: string, images: PiImage[] = []) {
   const history = !codexThread && messages.some((m) => m.role === "assistant") ? transcript() : "";
   // El contexto de Pilas va al principio del primer mensaje del hilo (Codex exec no tiene «system prompt» de más).
   const first = !codexThread ? `<pilas>\n${CONTEXT}\n</pilas>\n\n` : "";
   const body = history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text;
-  const t: Turn = { abort: new AbortController(), queue: [first + body], aborted: false };
+  const t: Turn = { abort: new AbortController(), queue: [{ text: first + body, images }], aborted: false };
   turn = t;
   send({ type: "agent_start" });
-  recordUser(text);
+  recordUser(text, images);
   void drive(t);
 }
 
@@ -843,7 +877,8 @@ async function onCommand(c: any) {
   switch (type) {
     case "get_state":
       return respond(id, type, {
-        model: { provider: PROVIDER, id: model, name: `Codex · ${model}` },
+        // `input`: Codex ve imágenes (`--image`; Pilas las manda dentro del mensaje, src-tauri/src/attachments.rs).
+        model: { provider: PROVIDER, id: model, name: `Codex · ${model}`, input: ["text", "image"] },
         thinkingLevel: "off",
         isStreaming: !!turn,
         sessionFile,
@@ -867,15 +902,16 @@ async function onCommand(c: any) {
         slash(message);
         return respond(id, type, { disposition: "handled" });
       }
+      const images = imagesOf(c);
       if (!turn) {
         respond(id, type, { disposition: "started" });
-        startTurn(message);
+        startTurn(message, images);
         return;
       }
       // Trabajando: «steer» corta lo que hace y sigue con esto (retomando el hilo); si no, va en cola.
       const t = turn;
-      recordUser(message);
-      t.queue.push(message);
+      recordUser(message, images);
+      t.queue.push({ text: message, images });
       if (c.streamingBehavior === "steer" && t.proc && !t.proc.ended) {
         t.proc.interrupted = true;
         killTree(t.proc.c);
@@ -917,7 +953,7 @@ async function onCommand(c: any) {
     case "get_messages":
       return respond(id, type, { messages });
     case "clear_queue": {
-      const followUp = turn ? turn.queue.splice(0) : [];
+      const followUp = turn ? turn.queue.splice(0).map((q) => q.text) : [];
       return respond(id, type, { steering: [], followUp });
     }
     case "extension_ui_response": {

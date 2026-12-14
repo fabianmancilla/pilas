@@ -10,6 +10,7 @@
 //   Con `sandbox_mode="read-only"` los parches se rechazan (sin evento, como el real).
 // - Contesta «listo: <mensaje>» y `turn.completed` con el uso ACUMULADO del hilo (+100 de entrada,
 //   40 de caché y 10 de salida por turno), como el real.
+// - `--image`: como el real (ver abajo); FAKE_CODEX_IMAGES_LOG anota lo que recibió.
 // - FAKE_CODEX_FAIL=login: sin sesión (mensaje a stderr, código 1). FAKE_CODEX_FAIL=api: error de la API.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,6 +39,21 @@ for (const c of configs) {
   hooks[m[1]] = { matcher, commands };
 }
 const resume = args[1] === "resume";
+// `--image <archivo>...` como el real (clap, varios valores): se come lo que siga hasta la siguiente
+// opción, también el `-` del stdin. FAKE_CODEX_IMAGES_LOG: qué imágenes recibió y si existían al correr.
+const images = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] !== "--image" && args[i] !== "-i") continue;
+  while (i + 1 < args.length && !(args[i + 1].startsWith("-") && args[i + 1] !== "-")) images.push(args[++i]);
+}
+if (images.includes("-")) {
+  process.stderr.write("Error: image not found: -\n");
+  process.exit(1);
+}
+if (process.env.FAKE_CODEX_IMAGES_LOG) {
+  const seen = images.map((p) => ({ path: p, data: existsSync(p) ? readFileSync(p).toString("base64") : null }));
+  appendFileSync(process.env.FAKE_CODEX_IMAGES_LOG, `${JSON.stringify(seen)}\n`);
+}
 const thread = resume ? args[args.length - 2] : `fake-thread-${process.pid}-${Date.now()}`;
 const cwd = process.cwd();
 

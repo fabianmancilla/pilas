@@ -282,6 +282,8 @@ const PATHS = {
     </>
   ),
   ctx: <path d="M5 6.5h14M5 12h14M5 17.5h9" />,
+  /** Adjuntar (clip). */
+  clip: <path d="m15.5 7.5-6.8 6.8a1.6 1.6 0 0 0 2.3 2.3l7-7a3.4 3.4 0 0 0-4.8-4.8l-7.1 7.1a5.2 5.2 0 0 0 7.4 7.4l5.7-5.7" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

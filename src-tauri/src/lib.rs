@@ -1,5 +1,6 @@
 mod admission;
 mod agents;
+mod attachments;
 mod billing;
 mod claude;
 mod claude_update;
@@ -288,6 +289,8 @@ pub fn run() {
             work::permissions_global,
             work::project_open_folder,
             work::run_prompt,
+            work::attachment_preview,
+            work::attachment_open,
             work::run_stop,
             work::run_rpc,
             work::run_dialog_reply,

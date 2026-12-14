@@ -37,7 +37,9 @@ import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { MilestoneSelect } from "./Roadmap";
-import { ModelSelect } from "../work/models";
+import { ModelSelect, useModels } from "../work/models";
+import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
+import { seesImages, shortWithAttachments } from "../work/attachments";
 import { workerLabel } from "../work/workers";
 import { usePrices } from "../work/billing";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
@@ -368,6 +370,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`;
   }, [draft]);
 
+  // Adjuntos de la caja (pegar, soltar o el clip): src/components/Attachments.tsx. Antes de los `return`.
+  const att = useAttachments();
+  const catalog = useModels();
+
   if (missing) return <div className="view-empty">Esta tarea no existe.</div>;
   if (!task || runs === null) return <div className="view-empty">Cargando…</div>;
 
@@ -386,6 +392,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const openRunForOptions = last && last.state !== "closed" ? last : null;
   // Al continuar sin elegir otro, sigue el modelo de la conversación (task_run hace lo mismo).
   const modelValue = openRunForOptions ? (openRunForOptions.model ?? "") : draftModel || (canContinue ? (last?.model ?? "") : "");
+  const blind = !seesImages(modelValue || project?.defaultModel, catalog);
 
   async function act(fn: () => Promise<unknown>) {
     if (busy) return;
@@ -412,22 +419,32 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     await reloadRuns();
   }
 
-  const execute = () => act(async () => started(await taskRun({ taskId: id, message: draft.trim() || undefined, ...options() })));
+  const execute = () =>
+    act(async () => {
+      const files = await att.payload();
+      await started(await taskRun({ taskId: id, message: draft.trim() || undefined, ...options(), ...(files.length ? { attachments: files } : {}) }));
+      if (files.length) att.clear();
+    });
 
-  /** `text`: lo que se manda en lugar de la caja (una opción elegida de un bloque «opciones»). */
+  /** `text`: lo que se manda en lugar de la caja (una opción elegida de un bloque «opciones»); sin
+   *  `text`, la caja con sus adjuntos. */
   function send(mode: PromptMode, given?: string) {
     const text = (given ?? draft).trim();
-    if (!text) return;
+    const withFiles = given === undefined && att.items.length > 0;
+    if (!text && !withFiles) return;
     return act(async () => {
+      const files = withFiles ? await att.payload() : [];
+      const extra = files.length ? { attachments: files } : {};
       if (!last) {
-        await started(await taskRun({ taskId: id, message: text, ...options() }));
+        await started(await taskRun({ taskId: id, message: text || undefined, ...options(), ...extra }));
       } else if (last.state === "closed") {
         const prevSession = [...runs!].reverse().find((r) => r.sessionFile)?.sessionFile;
-        await started(await taskRun({ taskId: id, message: text, continueLast: true, model: draftModel || undefined, permissionMode: draftPerm ?? undefined }), prevSession);
+        await started(await taskRun({ taskId: id, message: text, continueLast: true, model: draftModel || undefined, permissionMode: draftPerm ?? undefined, ...extra }), prevSession);
       } else {
-        await runPrompt(last.id, text, working && mode === "prompt" ? "steer" : mode);
+        await runPrompt(last.id, text, working && mode === "prompt" ? "steer" : mode, files.length ? files : undefined);
         if (given === undefined) setDraft("");
       }
+      if (withFiles) att.clear();
     });
   }
 
@@ -684,7 +701,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   };
   const submit = (mode: PromptMode) => {
     if (!last) return void execute();
-    if (!draft.trim()) return shake();
+    if (!draft.trim() && !att.items.length) return shake();
     void send(mode);
   };
   const queued = view ? [...view.queue.steering, ...view.queue.followUp] : [];
@@ -831,16 +848,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               {queued.map((t, i) => (
                 <div key={i} className="queued-note" title="Se entrega cuando termine; detén para que lo lea ya">
                   <Icon name="clock" small />
-                  <span>En cola: «{t}»</span>
+                  <span>En cola: «{shortWithAttachments(t)}»</span>
                 </div>
               ))}
               {isLast && (
                 <>
-                  <div className="compose">
+                  <AttachChips attachments={att} blind={blind} />
+                  <div className={`compose${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
                     <textarea
                       ref={composerRef}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
+                      onPaste={att.onPaste}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
@@ -852,6 +871,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                       rows={1}
                     />
                     <div className="btns">
+                      <ComposeTools attachments={att} disabled={composerDisabled} className="cbtn cbtn--tool" />
                       {working && (
                         <IconButton
                           icon="stop"
