@@ -8,10 +8,13 @@ import { draftText, partialArgs } from "./describe";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 
-export type CreationKind = "page" | "image" | "doc" | "office";
+export type CreationKind = "page" | "image" | "doc" | "office" | "pdf";
 export type Creation = {
-  /** Ruta dentro de la carpeta de la tarea, con `/` («docs/informe.html»). */
+  /** Ruta dentro de la carpeta de la tarea, con `/` («docs/informe.html»); o, para un archivo de fuera
+   *  que abriste desde la conversación (visor.rs), `__ver/<id>/<nombre>`. */
   rel: string;
+  /** La ruta completa, para mostrarla (archivos abiertos desde la conversación). */
+  path?: string;
   kind: CreationKind;
   /** Cuándo cambió por última vez (ms): versión para volver a cargarla. */
   at: number;

@@ -36,6 +36,7 @@ const JS = [
   "scripts/ui/claude-actualizar-test.ts",
   "scripts/ui/adjuntos-test.ts",
   "scripts/ui/dictado-test.ts",
+  "scripts/ui/visor-test.ts",
 ];
 
 const failed = [];

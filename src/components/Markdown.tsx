@@ -4,6 +4,8 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Mermaid } from "./Mermaid";
+import { isViewablePath, useVisor } from "../ui/work/Visor";
+import { leafOf, linkPath } from "../ui/work/mentions";
 import "highlight.js/styles/github.css";
 
 /** Texto plano de los hijos de un nodo (para copiar el contenido de un bloque de código). */
@@ -46,39 +48,84 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return lang === "mermaid" ? <Mermaid code={text} fallback={block} /> : block;
 }
 
-const link: Components["a"] = ({ href, children }) => (
-  <a
-    href={href}
-    title={href}
-    onClick={(e) => {
-      e.preventDefault();
-      if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
-    }}
-  >
-    {children}
-  </a>
-);
+const link: Components["a"] = ({ href, children }) => {
+  // Un archivo que se puede ver (en una tarea): se abre en el visor, no fuera.
+  const visor = useVisor();
+  const file = visor && href ? linkPath(href) : null;
+  return (
+    <a
+      href={href}
+      title={file ? `Abrir en el visor · ${file}` : href}
+      className={file ? "md-file" : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        if (file) visor!.openMention(file);
+        else if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+};
+
+/** Código en línea que es la ruta de un archivo que se puede ver: un clic lo abre en el visor. */
+const code: Components["code"] = ({ className, children }) => {
+  const visor = useVisor();
+  const text = typeof children === "string" ? children : "";
+  if (!visor || className || !isViewablePath(text)) return <code className={className}>{children}</code>;
+  return (
+    <code
+      className="md-file"
+      role="link"
+      tabIndex={0}
+      title={`Abrir en el visor · ${text}`}
+      onClick={() => visor.openMention(text.trim())}
+      onKeyDown={(e) => e.key === "Enter" && visor.openMention(text.trim())}
+    >
+      {children}
+    </code>
+  );
+};
+
+/** Una imagen local en un mensaje (`![](~/…/x.png)`): un enlace al visor (su miniatura va debajo del
+ *  mensaje, con los demás archivos que menciona). */
+const localImg = (src: string, alt: string, open: (p: string) => void) => {
+  const p = linkPath(src);
+  return p ? (
+    <a href={src} className="md-file" title={`Abrir en el visor · ${p}`} onClick={(e) => (e.preventDefault(), open(p))}>
+      🖼 {alt || leafOf(p)}
+    </a>
+  ) : (
+    <span>🖼 {alt || "imagen"}</span>
+  );
+};
 
 const components: Components = {
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   a: link,
+  code,
   table: ({ children }) => (
     <div className="md-table">
       <table>{children}</table>
     </div>
   ),
-  // Imágenes remotas: no se cargan solas (privacidad); se muestran como enlace.
-  img: ({ src, alt }) => (
-    <a
-      href={typeof src === "string" ? src : undefined}
-      onClick={(e) => {
-        e.preventDefault();
-        if (typeof src === "string" && /^https?:/i.test(src)) void openUrl(src);
-      }}
-    >
-      🖼 {alt || "imagen"}
-    </a>
-  ),
+  // Imágenes remotas: no se cargan solas (privacidad); se muestran como enlace. Las locales, en una
+  // tarea: su miniatura (visor).
+  img: function Img({ src, alt }) {
+    const visor = useVisor();
+    if (visor && typeof src === "string" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(src)) return localImg(src, alt ?? "", visor.openMention);
+    return (
+      <a
+        href={typeof src === "string" ? src : undefined}
+        onClick={(e) => {
+          e.preventDefault();
+          if (typeof src === "string" && /^https?:/i.test(src)) void openUrl(src);
+        }}
+      >
+        🖼 {alt || "imagen"}
+      </a>
+    );
+  },
 };
 
 /** Con `base` (un documento de la tarea en la vista previa): sus imágenes se ven, las relativas

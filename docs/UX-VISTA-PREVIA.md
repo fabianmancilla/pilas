@@ -203,3 +203,30 @@ Nada se descarga ni se instala en ninguna fase.
   el archivo en PowerPoint/Excel/Word. Excel se exporta horizontal y a lo ancho de una página (solo para
   verla; el libro se abre de solo lectura).
 - Medido: primera vez ~5–8 s (abrir Office), después 1 s (caché).
+
+## 12. Visor: lo que la conversación entrega o menciona (14 dic)
+
+El panel de vista previa también es el **visor** de los archivos que el agente entrega o menciona, aunque
+estén fuera de la carpeta de la tarea (su convención es `~/Desktop/outputs/<proyecto>/`). Antes había que
+pedirle que los abriera y se abrían por fuera.
+
+- **En la conversación**: debajo de cada respuesta, una tarjeta por archivo que se puede ver (imagen con
+  miniatura; página, Markdown, PDF y Office con su tipo y tamaño). Salen del texto (rutas absolutas de Mac
+  y Windows, `~/…`, relativas a la carpeta, enlaces e imágenes de Markdown, código en línea; no de los
+  bloques de código ni de las direcciones web) y de los comandos (`cp`, python, `say -o`…), aunque los
+  pasos estén plegados. Las rutas en código en línea y los enlaces del texto también se abren de un clic.
+  Los adjuntos tuyos que se pueden ver se abren igual. Extracción pura: `src/ui/work/mentions.ts`.
+- **Un clic** abre el panel en ese archivo (se suma a las creaciones en el mismo menú). El panel solo se
+  abre cuando lo pides; se cierra con ✕ o Esc. La apertura automática de la primera creación (§10) no cambió.
+- En el panel: imágenes, SVG, HTML (aislado como siempre, sus CSS/JS/imágenes relativos desde SU carpeta),
+  Markdown renderizado (sin HTML crudo), PDF con el visor del propio webview, y Office (§11). Botones
+  «Abrir con la app del sistema» (en páginas: «Abrir en el navegador») y «Mostrar en Finder / en el Explorador».
+- **Permiso de lectura** (`src-tauri/src/visor.rs`): la ventana pide `visor_file(ejecución, mención)` y
+  Rust solo lo aprueba si la mención aparece, como ruta completa, en la sesión de ESA ejecución (tu texto
+  con adjuntos, el texto del agente o los argumentos de sus herramientas; no la salida de los comandos ni el
+  razonamiento), resuelta a ruta canónica (un enlace simbólico se juzga por su destino), existente, con
+  extensión de la lista que se ve y de hasta 50 MB. Aprobado, queda un permiso en memoria
+  `__ver/<id>/<nombre>` atado a esa ejecución; `pilas-vista` solo entrega por ahí ese archivo y, para
+  páginas y Markdown, recursos de su carpeta (CSS, JS, imágenes, fuentes, hasta 25 MB; nunca de la raíz ni
+  de toda tu carpeta personal). La página aislada (origen `null`) recibe CORS solo para CSS/JS/fuentes: no
+  puede leer imágenes ni documentos con `fetch`. Todo con `nosniff`.

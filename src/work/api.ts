@@ -170,6 +170,13 @@ export const restoreTask = (token: string) => invoke<Task>("task_restore", { tok
 export const previewOpen = (runId: string, rel: string) => invoke<void>("preview_open", { runId, rel });
 /** Un archivo de Office dibujado en páginas PNG por el Office instalado (preview.rs, con caché). */
 export const previewOffice = (runId: string, rel: string) => invoke<{ pages: string[] }>("preview_office", { runId, rel });
+/** «Mostrar en Finder / en el Explorador»: la carpeta del archivo, con él seleccionado (preview.rs). */
+export const previewReveal = (runId: string, rel: string) => invoke<void>("preview_reveal", { runId, rel });
+/** Un archivo que apareció en la conversación de una ejecución, listo para el visor (visor.rs). `rel` va
+ *  a `previewUrl`: dentro de la carpeta de la tarea, la ruta de siempre; fuera, `__ver/<id>/<nombre>`. */
+export type VisorFile = { rel: string; path: string; name: string; kind: "page" | "image" | "doc" | "office" | "pdf"; bytes: number; inside: boolean };
+/** Rust solo lo aprueba si la mención está en la conversación, existe, es de un tipo que se ve y no es enorme. */
+export const visorFile = (runId: string, mention: string) => invoke<VisorFile>("visor_file", { runId, mention });
 /** En `folder` (una que ya tienes) o en una carpeta nueva con su nombre, dentro de `parent` o de ~/Pilas. */
 export const createProject = (name: string, goal?: string, folder?: string, parent?: string | null) =>
   invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null, parent: parent ?? null });

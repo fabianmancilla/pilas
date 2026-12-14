@@ -11,6 +11,8 @@ import { attachmentOpen, attachmentPreview } from "../work/api";
 import { addDrafts, draggingFiles, pastedFiles, sizeLabel, toPayload, type AttachmentPayload, type Draft, type SentFile } from "../work/attachments";
 import { onFolderDrop } from "../work/drop";
 import { Icon, IconButton } from "../ui";
+import { useVisor } from "../ui/work/Visor";
+import { visibleKind } from "../ui/work/mentions";
 import { toast, toastError } from "./ui";
 
 /** Una captura pegada muy grande se reduce (lado mayor 2000 px): los modelos la reducen igual y así cabe
@@ -213,13 +215,16 @@ function SentThumb({ f }: { f: SentFile }) {
   return src ? <img src={src} alt={f.name} /> : <Icon name="file" small />;
 }
 
-/** Lo que adjuntaste en un mensaje ya mandado: clic para abrirlo con su programa. */
+/** Lo que adjuntaste en un mensaje ya mandado: clic para verlo en el visor (en una tarea, si es de un
+ *  tipo que se ve) o abrirlo con su programa. */
 export function SentAttachments({ files }: { files: SentFile[] }) {
+  const visor = useVisor();
   if (!files.length) return null;
+  const open = (f: SentFile) => (visor && visibleKind(f.path) ? visor.openMention(f.path) : void attachmentOpen(f.path).catch(toastError));
   return (
     <div className="att-sent">
       {files.map((f) => (
-        <button key={f.path} type="button" className={`att-chip${f.image ? " is-image" : ""}`} title={`Abrir ${f.path}`} onClick={() => void attachmentOpen(f.path).catch(toastError)}>
+        <button key={f.path} type="button" className={`att-chip${f.image ? " is-image" : ""}`} title={visor && visibleKind(f.path) ? `Abrir en el visor · ${f.path}` : `Abrir ${f.path}`} onClick={() => open(f)}>
           {f.image ? <SentThumb f={f} /> : <Icon name="file" small />}
           <span className="att-name">{f.name}</span>
         </button>

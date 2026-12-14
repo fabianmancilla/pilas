@@ -21,6 +21,8 @@ import {
   runStop,
   runsOfTask,
   taskRun,
+  visorFile,
+  type VisorFile,
   GENERAL,
   planOf,
   RETRY_MESSAGE,
@@ -53,7 +55,8 @@ import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, 
 import { TaskContext } from "./TaskContext";
 import { Preview } from "./Preview";
 import { TaskSide, type SideTab } from "./TaskSide";
-import { creationsOf, relTo } from "../ui/work/creations";
+import { creationsOf, relTo, type Creation } from "../ui/work/creations";
+import { VisorContext, type Visor } from "../ui/work/Visor";
 import { setPanel } from "../ui/panels";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
@@ -332,14 +335,47 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
     setPvSel(null);
     mountedAt.current = Date.now();
   }, [id]);
-  const openPreview = useCallback(
-    (path: string) => {
-      setPvSel(shown ? relTo(path, shown.cwd) : null);
+  // Visor (docs/UX-VISTA-PREVIA.md §12): lo que abres desde la conversación (una miniatura, un enlace, un
+  // adjunto) se suma a las creaciones en el mismo panel, aunque esté fuera de la carpeta de la tarea.
+  const [opened, setOpened] = useState<Creation[]>([]);
+  useEffect(() => setOpened([]), [id, shown?.id]);
+  // Estable mientras se escribe (las creaciones cambian en cada fragmento; el visor de la conversación no).
+  const creationsRef = useRef(creations);
+  creationsRef.current = creations;
+  const showFile = useCallback(
+    (f: VisorFile) => {
+      if (!creationsRef.current.some((c) => c.rel === f.rel)) {
+        const c: Creation = { rel: f.rel, path: f.path, kind: f.kind, at: Date.now(), toolId: `visor:${f.rel}` };
+        setOpened((xs) => [c, ...xs.filter((x) => x.rel !== f.rel)]);
+      }
+      setPvSel(f.rel);
       setSideTab("preview");
       setPanel("now", true);
     },
-    [shown?.id, shown?.cwd],
+    [],
   );
+  const openMention = useCallback(
+    (mention: string) => {
+      if (!shown) return;
+      void visorFile(shown.id, mention)
+        .then(showFile)
+        .catch((e) => notify(`No se puede abrir en el visor: ${String(e)}`, { tone: "error" }));
+    },
+    [shown?.id, showFile],
+  );
+  const visor = useMemo<Visor | null>(() => (shown ? { runId: shown.id, open: showFile, openMention } : null), [shown?.id, showFile, openMention]);
+  const openPreview = useCallback(
+    (path: string) => {
+      const rel = shown ? relTo(path, shown.cwd) : null;
+      // Escrito fuera de la carpeta de la tarea: por el visor.
+      if (shown && rel === null) return openMention(path);
+      setPvSel(rel);
+      setSideTab("preview");
+      setPanel("now", true);
+    },
+    [shown?.id, shown?.cwd, openMention],
+  );
+  const viewable = useMemo(() => [...creations, ...opened.filter((o) => !creations.some((c) => c.rel === o.rel))], [creations, opened]);
   // Lo nuevo que se escribe se sigue solo; la primera vez que la tarea crea algo que se puede ver
   // (mientras la miras) la vista previa se abre sola.
   const newest = creations[0];
@@ -813,6 +849,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               </ErrorBoundary>
             </div>
           ) : (
+            <VisorContext.Provider value={visor}>
             <ChatWindow
               items={view?.items ?? []}
               resetKey={shown?.id ?? task.id}
@@ -836,6 +873,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               )}
               {last && view && view.items.length === 0 && <div className="empty muted">{starting ? "Arrancando…" : queuedWhy ? "En cola." : "Sin mensajes todavía."}</div>}
             </ChatWindow>
+            </VisorContext.Provider>
           )}
 
           <div className="conv-dock">
@@ -912,11 +950,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
             tab={sideTab}
             onTab={setSideTab}
             live={creations.some((c) => c.live !== undefined)}
-            hasPreview={creations.length > 0 && !!shown}
+            hasPreview={viewable.length > 0 && !!shown}
             preview={
               shown && (
                 <ErrorBoundary name="Vista previa">
-                  <Preview runId={shown.id} creations={creations} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onClose={closeSide} />
+                  <Preview runId={shown.id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onClose={closeSide} />
                 </ErrorBoundary>
               )
             }
