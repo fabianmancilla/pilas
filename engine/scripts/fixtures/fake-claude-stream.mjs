@@ -9,7 +9,10 @@
 // - contesta «listo: <mensaje>» y un `result` con costo acumulado (como el CLI real).
 // Un `control_request` de interrupción corta el turno en curso. Simula también el trabajo de fondo
 // (pasos con `background: true`; ver «Trabajo de fondo» abajo) y `stop_task`.
-import { spawnSync } from "node:child_process";
+// MCP: arranca los servidores de `--mcp-config` (stdio) como el CLI y un paso `{tool: "mcp__<servidor>__
+// <herramienta>", input}` pasa por el hook y llama `tools/call` (con `_meta["claudecode/toolUseId"]`);
+// interrumpir cancela la llamada (`notifications/cancelled`). FAKE_CLAUDE_MCP_LOG: lo que listó cada servidor.
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +30,45 @@ const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 let cost = 0;
 let n = 0;
 let interrupted = false;
+
+// ─── MCP (stdio, JSON-RPC por renglón) ───
+const mcp = new Map();
+const mcpAt = args.indexOf("--mcp-config");
+if (mcpAt >= 0) {
+  const raw = args[mcpAt + 1];
+  const conf = JSON.parse(raw.trim().startsWith("{") ? raw : readFileSync(raw, "utf8"));
+  for (const [name, def] of Object.entries(conf.mcpServers ?? {})) {
+    const c = spawn(def.command, def.args ?? [], { env: { ...process.env, ...(def.env ?? {}) }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    const server = { c, seq: 0, waiting: new Map(), ready: null };
+    createInterface({ input: c.stdout }).on("line", (l) => {
+      let m;
+      try {
+        m = JSON.parse(l);
+      } catch {
+        return;
+      }
+      server.waiting.get(m.id)?.(m);
+      server.waiting.delete(m.id);
+    });
+    server.call = (method, params) =>
+      new Promise((resolve) => {
+        const id = ++server.seq;
+        server.waiting.set(id, resolve);
+        c.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        server.last = id;
+      });
+    server.notify = (method, params) => c.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+    server.ready = (async () => {
+      await server.call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } });
+      server.notify("notifications/initialized", {});
+      const list = await server.call("tools/list", {});
+      if (process.env.FAKE_CLAUDE_MCP_LOG) appendFileSync(process.env.FAKE_CLAUDE_MCP_LOG, `${JSON.stringify({ server: name, tools: list.result?.tools ?? [] })}\n`);
+    })();
+    mcp.set(name, server);
+  }
+}
+/** La llamada MCP en curso (para cancelarla al interrumpir). */
+let mcpCall = null;
 
 function hook(event, input) {
   let decision = null;
@@ -54,14 +96,16 @@ function hook(event, input) {
 /** Una herramienta como el CLI: el bloque `tool_use`, el hook PreToolUse y, si pasa, la ejecución
  *  simulada. `parent`: la llamada `Agent` de un subagente (sus eventos llevan `parent_tool_use_id`). */
 function tool(step, id, mid, parent = null) {
-  const tool_input =
-    step.tool === "Bash"
+  const tool_input = step.tool.startsWith("mcp__")
+    ? step.input
+    : step.tool === "Bash"
       ? { command: step.command, ...(step.background ? { description: step.description ?? step.command, run_in_background: true } : {}) }
       : step.tool === "Agent"
         ? { description: step.description, prompt: step.prompt ?? step.description, subagent_type: "general-purpose", ...(step.background ? { run_in_background: true } : {}) }
         : step.tool === "Edit"
           ? { file_path: step.file_path, old_string: step.old_string, new_string: step.new_string }
           : { file_path: step.file_path, content: step.content };
+  if (step.tool.startsWith("mcp__") && !parent) return mcpTool(step, id, mid, tool_input);
   if (!parent) out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid } } });
   out({ type: "assistant", session_id: session, parent_tool_use_id: parent, message: { id: mid, content: [{ type: "tool_use", id, name: step.tool, input: tool_input }] } });
   if (!parent) out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_stop" } });
@@ -91,6 +135,46 @@ function tool(step, id, mid, parent = null) {
   out({ type: "user", session_id: session, parent_tool_use_id: parent, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: result, is_error: isError }] } });
 }
 
+/** Una herramienta MCP: el bloque `tool_use`, el hook y, si pasa, `tools/call` al servidor (espera). */
+async function mcpTool(step, id, mid, tool_input) {
+  const [, serverName, toolName] = step.tool.split("__");
+  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid } } });
+  out({ type: "assistant", session_id: session, parent_tool_use_id: null, message: { id: mid, content: [{ type: "tool_use", id, name: step.tool, input: tool_input }] } });
+  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_stop" } });
+  const pre = hook("PreToolUse", { session_id: session, cwd: process.cwd(), tool_name: step.tool, tool_input, tool_use_id: id, hook_event_name: "PreToolUse" });
+  let result;
+  let isError = false;
+  const server = mcp.get(serverName);
+  if (pre.decision === "deny" || (dontAsk && pre.decision !== "allow")) {
+    result = `PreToolUse:${step.tool} hook error: ${pre.reason || "denegado"}`;
+    isError = true;
+  } else if (!server) {
+    result = `No such tool available: ${step.tool}`;
+    isError = true;
+  } else {
+    await server.ready;
+    const call = server.call("tools/call", { name: toolName, arguments: tool_input, _meta: { "claudecode/toolUseId": id } });
+    const requestId = server.last;
+    const r = await new Promise((resolve) => {
+      mcpCall = () => {
+        server.notify("notifications/cancelled", { requestId, reason: "interrupted" });
+        resolve({ cancelled: true });
+      };
+      call.then(resolve);
+    });
+    mcpCall = null;
+    if (r.cancelled) {
+      result = "[Request interrupted by user for tool use]";
+      isError = true;
+    } else {
+      result = (r.result?.content ?? []).map((b) => b.text ?? "").join("");
+      isError = r.result?.isError === true || !!r.error;
+      if (r.error) result = r.error.message;
+    }
+  }
+  out({ type: "user", session_id: session, parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: result, is_error: isError }] } });
+}
+
 /** Texto final y `result` (con el costo acumulado del proceso, como el CLI real). */
 function reply(text, mid) {
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid, usage: { input_tokens: 100, cache_read_input_tokens: 50 } } } });
@@ -102,17 +186,19 @@ function reply(text, mid) {
   out({ type: "result", subtype: "success", is_error: false, result: text, session_id: session, num_turns: 1, total_cost_usd: cost, usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 0, output_tokens: 7 } });
 }
 
-function turn(text) {
+async function turn(text) {
   n++;
   interrupted = false;
   out({ type: "system", subtype: "init", session_id: session, model: "claude-falso" });
   const plan = JSON.parse(process.env.FAKE_CLAUDE_PLAN || "[]");
   for (const [i, step] of plan.entries()) {
     if (interrupted) break;
-    tool(step, `toolu_${n}_${i + 1}`, `msg_${n}_${i + 1}`);
+    await tool(step, `toolu_${n}_${i + 1}`, `msg_${n}_${i + 1}`);
   }
   reply(`listo: ${text.slice(0, 60)}`, `msg_${n}_fin`);
 }
+/** Los mensajes se atienden de uno en uno (un turno con MCP espera su respuesta). */
+let turns = Promise.resolve();
 
 // ─── Trabajo de fondo (Bash/Agent con run_in_background), como Claude Code 2.1.3xx ───
 // Al lanzarlo: background_tasks_changed + task_started; el subagente corre sus `steps` (con
@@ -163,6 +249,11 @@ function finishTask(id, status) {
   reply(`terminó: ${t.description}`, `msg_auto${k}_fin`);
 }
 
+// Como el CLI: sin stdin, cierra sus servidores MCP y sale.
+process.stdin.on("end", () => {
+  for (const sv of mcp.values()) sv.c.stdin.end();
+  if (mcp.size) setTimeout(() => process.exit(0), 300);
+});
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
@@ -179,7 +270,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return ok();
     }
     interrupted = true;
+    mcpCall?.();
     return ok();
   }
-  if (m.type === "user") turn(typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content));
+  if (m.type === "user") {
+    const text = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
+    turns = turns.then(() => turn(text));
+  }
 });

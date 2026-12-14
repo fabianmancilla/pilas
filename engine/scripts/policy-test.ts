@@ -103,6 +103,13 @@ const cases: Case[] = [
   ["mirar", "claude_code", { task: "arregla" }, "claude:editar"],
   ["mirar", "mcp__escritorio__get_windows", {}, null],
   ["mirar", "mcp__escritorio__click", {}, "mcp:escritorio"],
+  // «Subagente de Pilas» de Claude Code: como `Agent` (lanzarlo no pregunta; sus herramientas pasan por
+  // la política dentro del subagente). Solo esa herramienta: otra del mismo servidor sigue siendo externa.
+  ["seguro", "Agent", { description: "x", prompt: "y" }, null],
+  ["seguro", "mcp__pilas__subagente", { description: "x", task: "y", model: "zai/glm-5.3" }, null],
+  ["estricto", "mcp__pilas__subagente", { description: "x", task: "y", model: "zai/glm-5.3" }, null],
+  ["mirar", "mcp__pilas__subagente", { description: "x", task: "y", model: "zai/glm-5.3" }, null],
+  ["seguro", "mcp__pilas__otra", { x: 1 }, "mcp:pilas"],
 ];
 
 let fail = 0;

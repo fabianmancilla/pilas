@@ -4,8 +4,11 @@
 // Cubre: el protocolo RPC de Pi (get_state, prompt, stats, último texto), eventos traducidos (bash,
 // write, edit), permisos con la política de Pilas (lo riesgoso pregunta con 🔐; «Rechazar» lo niega y
 // Claude ve el motivo), dontAsk sin respuesta = no corre, archivo de sesión con formato de Pi,
-// reanudar la conversación (--resume y costo acumulado) y /pilas-permissions.
-import { spawn } from "node:child_process";
+// reanudar la conversación (--resume y costo acumulado) y /pilas-permissions; el trabajo de fondo; y el
+// «Subagente de Pilas» (Claude lanza un Pi real con un modelo falso en localhost: permisos, turnos,
+// tarjeta, costo, detenerlo y modelo no disponible).
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -350,6 +353,136 @@ try {
   check("/pilas-stop: una que ya no corre da error (la ventana lo dice)", again13.success === false && /ya no está corriendo/.test(again13.error), again13);
   check("/pilas-stop: no abre turnos ni dice «no está disponible»", count(w13, "agent_start") === 1 && !w13.events.some((e) => e.method === "notify" && /no está disponible/.test(e.message)));
   await w13.stop();
+
+  // ─── «Subagente de Pilas»: Claude Code lanza un Pi con otro modelo (engine/lib/pi-subagent.ts) ───
+  // Un proveedor OpenAI-compatible falso en localhost («faux/m», con precio para medir el costo): si la
+  // tarea dice ENV, primero pide escribir `.env` (archivo sensible: 🔐 en modo seguro) y luego contesta;
+  // si dice LENTO, no contesta nunca (para detenerlo).
+  const llm = { requests: 0, closed: 0, open: 0 };
+  const server = createServer(async (rq, rs) => {
+    let body = "";
+    for await (const c of rq) body += c;
+    llm.requests++;
+    const msgs = JSON.parse(body).messages ?? [];
+    const textOf = (m) => (typeof m?.content === "string" ? m.content : (m?.content ?? []).map((b) => b.text ?? "").join(""));
+    const userText = textOf([...msgs].reverse().find((m) => m.role === "user"));
+    const last = msgs[msgs.length - 1];
+    rs.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (choice, extra = {}) => rs.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m", choices: [choice], ...extra })}\n\n`);
+    if (userText.includes("LENTO")) {
+      llm.open++;
+      rs.on("close", () => (llm.open--, llm.closed++));
+      return;
+    }
+    const usage = { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 };
+    if (userText.includes("ENV") && last?.role !== "tool") {
+      chunk({ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_env", type: "function", function: { name: "write", arguments: JSON.stringify({ path: ".env", content: "X=1\n" }) } }] }, finish_reason: null });
+      chunk({ index: 0, delta: {}, finish_reason: "tool_calls" }, { usage });
+    } else {
+      chunk({ index: 0, delta: { role: "assistant", content: "listo-subagente: escribí .env" }, finish_reason: null });
+      chunk({ index: 0, delta: {}, finish_reason: "stop" }, { usage });
+    }
+    rs.end("data: [DONE]\n\n");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const llmUrl = `http://127.0.0.1:${server.address().port}/v1`;
+  writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { faux: { baseUrl: llmUrl, api: "openai-completions", apiKey: "x", models: [{ id: "m", name: "m", cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }] } } }));
+  writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [join(here, "..", "guard", "index.ts")], retry: { enabled: false }, compaction: { enabled: false } }));
+  const piCli = join(here, "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
+  const subEnv = {
+    PILAS_SUBAGENT_PI: JSON.stringify([piCli, "-e", join(here, "..", "extensions", "permissions.ts")]),
+    PILAS_SUBAGENT_MODELS: JSON.stringify([{ id: "faux/m" }]),
+    PILAS_TURNS: "1",
+    FAKE_CLAUDE_TMP: dir,
+  };
+  const subCall = (description, task, model = "faux/m") => ({ tool: "mcp__pilas__subagente", input: { description, task, model } });
+  const subOf = (w) => widgetOf(w)?.agents?.find((a) => a.type === "Subagente de Pilas");
+  // Los Pi hijos del trabajador (Pi se pone «pi» de nombre de proceso). En Windows no se mira (sin ps).
+  const piAlive = (w) =>
+    process.platform !== "win32" &&
+    spawnSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8" })
+      .stdout.split("\n")
+      .some((l) => {
+        const [, ppid, ...rest] = l.trim().split(/\s+/);
+        return ppid === String(w.p.pid) && rest.join(" ") === "pi";
+      });
+
+  // 14. Claude llama la herramienta con faux/m: Pi corre, su permiso 🔐 llega a Pilas y la respuesta
+  //     vuelve; la tarjeta pasa de corriendo a terminado con pasos y costo; Claude recibe el texto final.
+  const mcpLog = join(dir, "mcp14.log");
+  const args14 = join(dir, "args14.log");
+  const asked14 = [];
+  const w14 = start(
+    ["--session-id", "r-14"],
+    [subCall("Crear .env", "Escribe ENV en el proyecto")],
+    (m) => {
+      if (m.method === "input" && m.title === "pilas:turno") return { value: "ok" };
+      asked14.push(m.title);
+      return { value: "Permitir una vez" };
+    },
+    { ...subEnv, FAKE_CLAUDE_MCP_LOG: mcpLog, FAKE_CLAUDE_ARGS_LOG: args14 },
+  );
+  const st14 = await w14.req({ type: "get_state" });
+  const r14 = await w14.turn("hazlo con GLM");
+  await waitFor(() => subOf(w14)?.status === "completed", 5000);
+  const listed = readLines(mcpLog)[0]?.tools?.[0];
+  check("subagente: Claude Code recibe la herramienta (--mcp-config) con los modelos de Pilas", listed?.name === "subagente" && /faux\/m/.test(listed.description) && JSON.stringify(listed.inputSchema?.properties?.model?.enum) === '["faux/m"]', listed);
+  check("subagente: sin PILAS_SUBAGENT_PI no se le da (args de antes sin --mcp-config)", !readLines(argsLog).some((l) => l.args.includes("--mcp-config")) && readLines(args14)[0]?.args.includes("--mcp-config"));
+  const select14 = w14.events.find((e) => e.method === "select");
+  check("subagente: lanzarlo no pregunta; el 🔐 que llega es el de su herramienta (.env), con su nombre", asked14.length === 1 && asked14[0].startsWith("🔐 El subagente «Crear .env» (faux/m)") && /sensible/.test(asked14[0]) && String(select14?.id).startsWith("cc-sub-"), asked14);
+  check("subagente: la respuesta volvió a Pi (escribió .env)", existsSync(join(project, ".env")) && readFileSync(join(project, ".env"), "utf8") === "X=1\n");
+  const turnAsk = w14.events.find((e) => e.method === "input" && e.title === "pilas:turno");
+  const lease14 = turnAsk ? JSON.parse(turnAsk.placeholder).lease : null;
+  check("subagente: su turno de modelo pasa por Pilas (pedido y soltado)", !!lease14 && /^(model|local):faux\/m$/.test(JSON.parse(turnAsk.placeholder).resource) && JSON.parse(turnAsk.placeholder).who === "El subagente «Crear .env»" && w14.events.some((e) => e.widgetKey === "pilas:turno" && JSON.parse(e.widgetLines[0]).release === lease14), turnAsk);
+  const snaps14 = w14.events.filter((e) => e.method === "setWidget" && e.widgetKey === "pilas:subagents").map((e) => JSON.parse(e.widgetLines[0]));
+  const sub14 = subOf(w14);
+  check("subagente: la tarjeta pasó de corriendo a terminado", snaps14.some((x) => x.agents.some((a) => a.id === sub14?.id && a.status === "running")) && sub14?.status === "completed" && sub14.model === "faux/m", snaps14.map((x) => x.agents.map((a) => a.status)));
+  check("subagente: con herramientas usadas, resultado y costo (en totalCostUsd, que Pilas suma)", sub14?.toolUses === 1 && /listo-subagente/.test(sub14.result ?? "") && sub14.costUsd > 0 && Math.abs(widgetOf(w14).totalCostUsd - sub14.costUsd) < 1e-12, sub14);
+  const steps14 = readLines(sub14?.sessionFile ?? "");
+  check("subagente: sus pasos quedan en su archivo de Pi (en <sesión>.tareas)", String(sub14?.sessionFile).includes(".tareas") && steps14.some((e) => e.message?.content?.some?.((b) => b.type === "toolCall" && b.name === "write")) && steps14.some((e) => e.message?.role === "toolResult" && e.message.isError === false), sub14?.sessionFile);
+  const end14 = w14.events.find((e) => e.type === "tool_execution_end" && e.toolName === "Agent");
+  check("subagente: Claude recibe el texto final; la llamada (Agent) trae el id de la tarjeta", r14.end.type === "agent_settled" && end14?.isError === false && /listo-subagente: escribí \.env/.test(end14.result.content[0].text) && end14.result.details?.agentId === sub14?.id, end14);
+  check("subagente: la ventana la ve como Agent con su descripción", w14.events.some((e) => e.type === "tool_execution_start" && e.toolName === "Agent" && e.args?.description === "Crear .env"));
+  const rec14 = readLines(st14.data.sessionFile).filter((e) => e.customType === "subagents:record" && e.data.id === sub14?.id);
+  check("subagente: queda en la conversación (subagents:record)", rec14.length === 1 && rec14[0].data.status === "completed", rec14);
+  await waitFor(() => !piAlive(w14), 5000);
+  check("subagente: su Pi ya no corre", !piAlive(w14));
+  await w14.stop();
+
+  // 15. «Detener» en su tarjeta (/pilas-stop <id>) mata a su Pi; Claude recibe el error y sigue.
+  const w15 = start(["--session-id", "r-15"], [subCall("Lento", "LENTO: espera")], (m) => (m.method === "input" ? { value: "ok" } : { value: "Rechazar" }), subEnv);
+  await w15.req({ type: "prompt", message: "lanza el lento" });
+  await waitFor(() => subOf(w15)?.status === "running" && llm.open === 1, 20_000);
+  const id15 = subOf(w15)?.id;
+  check("detener: mientras espera al modelo, su Pi corre", !!id15 && llm.open === 1 && (process.platform === "win32" || piAlive(w15)), { id15, llm });
+  const s15 = await w15.req({ type: "prompt", message: `/pilas-stop ${id15}` });
+  await waitFor(() => w15.events.some((e) => e.type === "agent_settled"), 15_000);
+  const end15 = w15.events.find((e) => e.type === "tool_execution_end" && e.toolName === "Agent");
+  check("detener: /pilas-stop responde bien, la tarjeta queda detenida y Claude ve el error", s15.success === true && subOf(w15)?.status === "stopped" && end15?.isError === true && /se detuvo/.test(end15.result.content[0].text), { s15, end15, sub: subOf(w15) });
+  await waitFor(() => llm.open === 0 && !piAlive(w15), 5000);
+  check("detener: su Pi murió (se cortó su pedido al modelo y ya no está)", llm.open === 0 && llm.closed >= 1 && !piAlive(w15), llm);
+  await w15.stop();
+
+  // 16. Detener la TAREA con un subagente de Pilas corriendo: también se detiene (y se avisa).
+  const closed16 = llm.closed;
+  const w16 = start(["--session-id", "r-16"], [subCall("Lento 2", "LENTO otra vez")], (m) => (m.method === "input" ? { value: "ok" } : { value: "Rechazar" }), subEnv);
+  await w16.req({ type: "prompt", message: "lanza el lento" });
+  await waitFor(() => subOf(w16)?.status === "running" && llm.open === 1, 20_000);
+  const alive16 = process.platform === "win32" || piAlive(w16);
+  await w16.req({ type: "abort" });
+  await waitFor(() => w16.events.some((e) => e.type === "agent_settled") && subOf(w16)?.status === "stopped" && llm.open === 0 && !piAlive(w16), 15_000);
+  const warn16 = w16.events.find((e) => e.method === "notify" && /subagente de Pilas/.test(e.message));
+  check("detener la tarea: el subagente se detiene, su Pi muere y se avisa", alive16 && subOf(w16)?.status === "stopped" && llm.closed > closed16 && !piAlive(w16) && warn16?.message === "Se detuvo 1 subagente de Pilas.", { sub: subOf(w16), llm, warn16 });
+  await w16.stop();
+
+  // 17. Un modelo que no está en Pilas: error claro para Claude (con los que sí hay) y no se lanza nada.
+  const before17 = llm.requests;
+  const w17 = start(["--session-id", "r-17"], [subCall("Otro", "haz algo", "nada/modelo")], () => ({ value: "Rechazar" }), subEnv);
+  await w17.turn("con otro modelo");
+  const end17 = w17.events.find((e) => e.type === "tool_execution_end" && e.toolName === "Agent");
+  check("modelo no disponible: error claro con los disponibles; sin Pi ni tarjeta", end17?.isError === true && /«nada\/modelo» no está disponible/.test(end17.result.content[0].text) && /faux\/m/.test(end17.result.content[0].text) && llm.requests === before17 && !subOf(w17), end17);
+  await w17.stop();
+  server.close();
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;
