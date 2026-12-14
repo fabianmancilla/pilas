@@ -13,8 +13,9 @@
  *   sesión con el formato de Pi (la conversación se ve igual al reabrirla; se busca y se repasa igual).
  *   El costo va en `usage.cost.total` de cada mensaje (como Pi): la cuenta de la conversación es la
  *   misma la haga Pi o Claude Code, aunque se cambie de uno a otro.
- * - Permisos: Claude Code corre con `--permission-mode dontAsk`, `--setting-sources user` (los
- *   `.claude/settings*.json` del repositorio no aportan hooks ni reglas) y un hook PreToolUse en TODAS
+ * - Permisos: Claude Code corre con `--permission-mode dontAsk`, sin la configuración personal del usuario
+ *   ni la del repositorio (`--setting-sources ""`; solo el `CLAUDE.md` del proyecto: engine/lib/claude-config.ts)
+ *   y un hook PreToolUse en TODAS
  *   las herramientas (engine/lib/claude-changes.ts › gate) que decide con la política de Pilas
  *   (engine/lib/policy.ts) y te pregunta con la misma tarjeta 🔐; si Pilas no responde, se niega. Si
  *   aun así una herramienta corre sin pasar por gate, se detiene todo y se avisa.
@@ -39,6 +40,7 @@ import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode } from "../lib/policy.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
+import { claudeIsolation } from "../lib/claude-config.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 
@@ -635,14 +637,15 @@ function startProc(): Proc {
   const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve() };
   p.ready = (async () => {
     const extra = await changes.start();
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", "--setting-sources", "user", "--model", model, "--append-system-prompt", CONTEXT, ...extra];
+    const iso = claudeIsolation(cwd);
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, "--append-system-prompt", CONTEXT, ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
     const { bin, argv, shell } = command(args);
     let stderr = "";
     let c: ChildProcess;
     try {
       // spawnTree: en macOS/Linux, en grupo propio para que killTree mate también lo que lance (process-tree.ts).
-      c = spawnTree(bin, argv, { cwd, env: { ...process.env, ...changes.env() }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, ...iso.env, ...changes.env() }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       procEnded(p, `No pude lanzar Claude Code (${CLAUDE_BIN}): ${e instanceof Error ? e.message : e}`);
       throw e;

@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+// Con qué se lanzó (para las pruebas: qué configuración de Claude Code carga Pilas).
+if (process.env.FAKE_CLAUDE_ARGS_LOG) appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, `${JSON.stringify({ args, claudeMdEnv: process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD ?? null })}\n`);
 const at = args.indexOf("--settings");
 const settings = at >= 0 ? JSON.parse(readFileSync(args[at + 1], "utf8")) : {};
 const dontAsk = args[args.indexOf("--permission-mode") + 1] === "dontAsk";
