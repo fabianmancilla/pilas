@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS: Tauri lo une al Info.plist de la app (y en `tauri dev` lo embebe en el binario). Sin la razón del
+     micrófono, macOS cierra la app la primera vez que la página pide el micrófono (dictado, docs/DICTADO.md). -->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pilas usa el micrófono solo mientras dictas: tu voz se convierte en texto en esta computadora, con un modelo local, y no sale de ella.</string>
+</dict>
+</plist>
