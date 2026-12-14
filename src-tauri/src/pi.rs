@@ -469,7 +469,7 @@ pub struct ModelCatalog {
     pub enabled_patterns: Vec<String>,
     /// Proveedores del catálogo que se pagan por uso (billing.rs): solo de ellos se muestran precios.
     pub pay_per_use: Vec<String>,
-    /// Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.5»; worker.rs `claude_names`).
+    /// Nombre con versión de cada modelo de Claude Code según el CLI instalado (`opus` → «Opus 5.5»; worker.rs `claude_names`).
     pub claude_names: std::collections::BTreeMap<String, String>,
 }
 
@@ -587,7 +587,9 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     let mut pay_per_use: Vec<String> = models.iter().map(|m| m.provider.clone()).filter(|p| billing.provider_pays(p)).collect();
     pay_per_use.sort();
     pay_per_use.dedup();
-    let claude_names = crate::worker::claude_names(&agent).into_iter().collect();
+    // Con la versión del CLI instalado (recordada mientras el binario no cambie): nunca la de otro CLI.
+    let cli = tauri::async_runtime::spawn_blocking(|| claude_bin().and_then(|b| crate::claude_update::installed_version(&b))).await.ok().flatten();
+    let claude_names = crate::worker::claude_names(&agent, cli.as_deref()).into_iter().collect();
     Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns, pay_per_use, claude_names })
 }
 

@@ -2,6 +2,7 @@ mod admission;
 mod agents;
 mod billing;
 mod claude;
+mod claude_update;
 mod codex;
 mod worker;
 mod broker;
@@ -244,6 +245,8 @@ pub fn run() {
             pi::models_set_enabled,
             codex::codex_status,
             claude::claude_status,
+            claude_update::claude_update_check,
+            claude_update::claude_update,
             pi::provider_key,
             pi::provider_forget,
             pi::providers_with_key,

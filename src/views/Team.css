@@ -314,6 +314,10 @@
 .lm-mem { width: 72px; height: 6px; border-radius: 3px; background: var(--well-bg); box-shadow: var(--sh-well); overflow: hidden; }
 .lm-mem i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .team-card > .lm-now + .m-row { border-top: 0; }
+/* Claude Code: hay versión nueva (Equipo › Modelos, claude_update.rs) */
+.lm-now.cc-update.is-error { background: var(--warn-soft); color: var(--warn-ink); }
+.lm-now.cc-update.is-ok { background: var(--ok-soft); }
+.lm-now.cc-update .cc-detail { display: block; margin-top: 2px; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
 .lm-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 10px 9px 14px; background: var(--warn-soft); border-bottom: 1px solid var(--hairline); font-size: 12.5px; color: var(--warn-ink); }
 .lm-confirm span { flex: 1 1 260px; }
 

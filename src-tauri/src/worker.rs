@@ -21,12 +21,16 @@ pub const AGENT_PREFIX: &str = "agente/";
 pub const CLAUDE_PREFIX: &str = "claude-code/";
 /// Modelos de Claude Code (alias que entiende `claude --model`; cada uno apunta al más nuevo de su familia).
 pub const CLAUDE_MODELS: [(&str, &str); 4] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
-/// A qué modelo apunta cada alias en Claude Code 2.1.319 (su tabla `opus:{default:"claude-opus-5-5"…}`).
-/// Solo mientras no se ha usado: cuando Claude Code arranca con un alias, el trabajador anota el modelo
-/// real (su evento `init`) en `<agente>/claude-models.json` y eso manda (`claude_names`).
-pub const CLAUDE_DEFAULT_IDS: [(&str, &str); 4] =
-    [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-1")];
-/// Archivo (en la carpeta del agente) donde el trabajador anota a qué modelo apuntó cada alias.
+/// A qué modelo apunta cada alias, medido en cada versión del CLI (`initialize` de `claude -p`; claude_update.rs
+/// `resolve_aliases`). Solo vale para ESA versión del CLI: con otra, el alias puede apuntar a otro modelo
+/// (2.1.319: `fable` → claude-fable-5-1; 2.1.346: claude-fable-5-2). Lo que Pilas anota al abrir o al usar
+/// Claude Code (`<agente>/claude-models.json`, con la versión del CLI) gana a esta tabla.
+pub const CLAUDE_MEASURED_IDS: [(&str, [(&str, &str); 4]); 2] = [
+    ("2.1.319", [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-1")]),
+    ("2.1.346", [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")]),
+];
+/// Archivo (en la carpeta del agente) donde se anota a qué modelo apunta cada alias, por versión del CLI:
+/// `{"cli": "2.1.346", "models": {"opus": "claude-opus-5-5", …}}`.
 pub const CLAUDE_RESOLVED_FILE: &str = "claude-models.json";
 
 /// «5.5» de `claude-opus-5-5`, «4.5» de `claude-haiku-4-5-20251001` (sin la fecha), «4» de `claude-opus-4`.
@@ -40,17 +44,40 @@ pub fn claude_version(id: &str) -> Option<String> {
     (!nums.is_empty()).then(|| nums.join("."))
 }
 
-/// Nombre con versión de cada alias: «Opus 5.5». Lo anotado por el trabajador gana a la tabla fija.
-pub fn claude_names(agent_dir: &Path) -> Vec<(String, String)> {
-    let seen: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(agent_dir.join(CLAUDE_RESOLVED_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+/// Lo anotado en `claude-models.json`: versión del CLI y alias → modelo. Un archivo del formato de antes
+/// (sin versión) o dañado no cuenta: no se sabe con qué CLI se midió.
+pub fn read_resolved(agent_dir: &Path) -> Option<(String, std::collections::BTreeMap<String, String>)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(agent_dir.join(CLAUDE_RESOLVED_FILE)).ok()?).ok()?;
+    let cli = v.get("cli")?.as_str()?.to_string();
+    let models = v
+        .get("models")?
+        .as_object()?
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+        .collect();
+    Some((cli, models))
+}
+
+/// Anota lo medido para la versión `cli` del CLI (reemplaza lo de otra versión).
+pub fn write_resolved(agent_dir: &Path, cli: &str, models: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "cli": cli, "models": models })).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(agent_dir).map_err(|e| e.to_string())?;
+    let tmp = agent_dir.join(format!("{CLAUDE_RESOLVED_FILE}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, format!("{text}\n")).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, agent_dir.join(CLAUDE_RESOLVED_FILE)).map_err(|e| e.to_string())
+}
+
+/// Nombre con versión de cada alias («Opus 5.5») según el CLI instalado (`cli`, de `claude --version`):
+/// lo anotado para esa misma versión, si no la tabla medida para esa versión, y si no el nombre a secas
+/// («Fable»): nunca la versión de otro CLI.
+pub fn claude_names(agent_dir: &Path, cli: Option<&str>) -> Vec<(String, String)> {
+    let seen = read_resolved(agent_dir).filter(|(v, _)| Some(v.as_str()) == cli).map(|(_, m)| m).unwrap_or_default();
+    let measured = CLAUDE_MEASURED_IDS.iter().find(|(v, _)| Some(*v) == cli).map(|(_, t)| t);
     CLAUDE_MODELS
         .iter()
         .map(|(alias, name)| {
-            let fixed = CLAUDE_DEFAULT_IDS.iter().find(|(a, _)| a == alias).map(|(_, id)| *id);
-            let id = seen.get(*alias).and_then(|v| v.as_str()).or(fixed);
+            let fixed = measured.and_then(|t| t.iter().find(|(a, _)| a == alias)).map(|(_, id)| *id);
+            let id = seen.get(*alias).map(String::as_str).or(fixed);
             let label = match id.and_then(claude_version) {
                 Some(v) => format!("{name} {v}"),
                 None => name.to_string(),
@@ -191,21 +218,37 @@ mod tests {
     }
 
     #[test]
-    fn nombres_de_claude_con_lo_que_anoto_el_trabajador() {
+    fn nombres_de_claude_por_version_del_cli() {
         let dir = std::env::temp_dir().join(format!("pilas-cnames-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join(CLAUDE_RESOLVED_FILE));
-        let names: std::collections::HashMap<_, _> = claude_names(&dir).into_iter().collect();
-        assert_eq!(names["opus"], "Opus 5.5");
-        assert_eq!(names["fable"], "Fable 5.1");
-        assert_eq!(names.len(), CLAUDE_MODELS.len());
-        // Lo que Claude Code reportó al usarlo gana a la tabla fija; un valor raro no rompe.
-        std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), r#"{"opus":"claude-opus-6","sonnet":42}"#).unwrap();
-        let names: std::collections::HashMap<_, _> = claude_names(&dir).into_iter().collect();
-        assert_eq!(names["opus"], "Opus 6");
-        assert_eq!(names["sonnet"], "Sonnet 5.5");
+        let names = |cli: Option<&str>| -> std::collections::HashMap<String, String> { claude_names(&dir, cli).into_iter().collect() };
+        // Sin nada anotado: la tabla medida de ESA versión del CLI.
+        assert_eq!(names(Some("2.1.319"))["fable"], "Fable 5.1");
+        assert_eq!(names(Some("2.1.346"))["fable"], "Fable 5.2");
+        assert_eq!(names(Some("2.1.346"))["opus"], "Opus 5.5");
+        // Otra versión (o no se sabe cuál): sin versión, nunca la de otro CLI.
+        assert_eq!(names(Some("2.1.400"))["fable"], "Fable");
+        assert_eq!(names(None)["opus"], "Opus");
+        assert_eq!(names(None).len(), CLAUDE_MODELS.len());
+        // Lo anotado para la versión instalada gana a la tabla; un valor raro no rompe.
+        let m: std::collections::BTreeMap<String, String> = [("opus".to_string(), "claude-opus-6".to_string())].into();
+        write_resolved(&dir, "2.1.400", &m).unwrap();
+        assert_eq!(names(Some("2.1.400"))["opus"], "Opus 6");
+        assert_eq!(names(Some("2.1.400"))["sonnet"], "Sonnet");
+        // Anotado con otro CLI: ya no vale (se actualizó): la tabla de la versión instalada.
+        assert_eq!(names(Some("2.1.319"))["opus"], "Opus 5.5");
+        assert_eq!(names(Some("2.1.319"))["fable"], "Fable 5.1");
+        // El formato de antes (sin versión del CLI) no cuenta.
+        std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), r#"{"opus":"claude-opus-6","fable":"claude-fable-5-1"}"#).unwrap();
+        assert!(read_resolved(&dir).is_none());
+        assert_eq!(names(Some("2.1.346"))["fable"], "Fable 5.2");
+        assert_eq!(names(Some("2.1.400"))["fable"], "Fable");
+        std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), r#"{"cli":"2.1.400","models":{"opus":42,"sonnet":"claude-sonnet-6"}}"#).unwrap();
+        assert_eq!(names(Some("2.1.400"))["sonnet"], "Sonnet 6");
+        assert_eq!(names(Some("2.1.400"))["opus"], "Opus");
         std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), "no es json").unwrap();
-        assert_eq!(claude_names(&dir).len(), CLAUDE_MODELS.len());
+        assert_eq!(claude_names(&dir, Some("2.1.346")).len(), CLAUDE_MODELS.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
