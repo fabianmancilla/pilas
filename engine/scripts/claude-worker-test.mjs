@@ -298,6 +298,9 @@ try {
   check("stop: la herramienta del subagente tras detenerla se negó y no corrió", !existsSync(late11) && sub11.some((e) => e.message?.role === "toolResult" && e.message.isError && /La tarea se detuvo/.test(e.message.content?.[0]?.text ?? "")), sub11);
   check("stop: Claude no retoma solo tras detenerla (1 agent_start)", count(w11, "agent_start") === 1, count(w11, "agent_start"));
   check("stop: se pidió stop_task de la tarea de fondo", readLines(log11).some((l) => l.request?.subtype === "stop_task" && l.request.task_id === a11?.id), readLines(log11));
+  // Detener a mitad de turno le llega a Claude como interrupción (antes se quedaba en el camino y Claude
+  // seguía hasta que, a los 10 s, se cerraba el proceso).
+  check("stop: Claude recibió la interrupción", readLines(log11).some((l) => l.type === "control_request" && l.request?.subtype === "interrupt" && String(l.request_id).startsWith("int-")), readLines(log11).map((l) => `${l.request?.subtype ?? l.type}:${l.request_id ?? ""}`));
   await w11.stop();
 
   // 12. La detienes con un comando de fondo: se detiene con `stop_task` y se avisa.
