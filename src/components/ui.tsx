@@ -8,7 +8,8 @@ const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "w
 
 /**
  * Lo que dice una ejecución en una línea (Inicio, Proyecto): con plan y trabajando, el paso actual
- * («2/5 Correr las pruebas · editando policy.ts»); si no, lo que hace o su estado.
+ * («2/5 Correr las pruebas · editando policy.ts»); si no, lo que hace o su estado (terminada pero con
+ * algo de fondo vivo: «Para revisar · 1 proceso en segundo plano»).
  */
 export function runLine(run: Run): string {
   const active = ACTIVE.has(run.state);
@@ -18,7 +19,8 @@ export function runLine(run: Run): string {
     const step = `${plan.done + 1}/${plan.steps.length} ${plan.steps[plan.done]}`;
     return run.activity && run.activity !== "actualizando el plan" ? `${step} · ${run.activity}` : step;
   }
-  return doing;
+  // Sin turno, la única actividad que queda es lo de fondo vivo («1 proceso en segundo plano»; runs.rs).
+  return !active && run.activity ? `${doing} · ${run.activity}` : doing;
 }
 
 /** Tarea › Plan (F2.8): los pasos que publicó el agente, con el actual marcado mientras trabaja. */

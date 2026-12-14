@@ -301,6 +301,10 @@ pub enum RunEvent {
     Reopen,
     /// El proceso murió sin que se lo pidieran; `recoverable` = quedan intentos de recuperación.
     Crashed { recoverable: bool },
+    /// El agente retomó por su cuenta (sin mensaje tuyo) en una ejecución ya terminada: Claude Code
+    /// cuando acaba un subagente o un comando de fondo, o Pi cuando una extensión abre un turno. Desde
+    /// detenida o cerrada, no: la detuviste o ya la diste por buena.
+    SelfStarted,
 }
 
 impl fmt::Display for RunEvent {
@@ -319,6 +323,7 @@ impl fmt::Display for RunEvent {
             RunEvent::Close => "cerrar",
             RunEvent::Reopen => "reabrir",
             RunEvent::Crashed { .. } => "recuperarse de una caída",
+            RunEvent::SelfStarted => "retomar por su cuenta",
         };
         f.write_str(s)
     }
@@ -340,6 +345,7 @@ pub fn run_transition(from: RunState, ev: RunEvent) -> Result<RunState, Transiti
         (S::Review | S::Failed | S::Stopped, E::Continue) => S::Queued,
         (S::Review | S::Failed | S::Stopped, E::Close) => S::Closed,
         (S::Closed, E::Reopen) => S::Review,
+        (S::Review | S::Failed, E::SelfStarted) => S::Working,
         (S::Starting | S::Working | S::Waiting | S::NeedsYou, E::Crashed { recoverable: true }) => S::Starting,
         (S::Starting | S::Working | S::Waiting | S::NeedsYou, E::Crashed { recoverable: false }) => S::Failed,
         // El proceso de una ejecución sin trabajo murió: la ejecución sigue igual (se reanuda al usarla).
@@ -364,13 +370,13 @@ mod tests {
         working:   wait=waiting dialog=needs_you turn_end=review failed=failed stop=stopped crash+=starting crash-=failed
         waiting:   resumed=working dialog=needs_you turn_end=review failed=failed stop=stopped crash+=starting crash-=failed
         needs_you: dialog=needs_you resolved=working turn_end=review failed=failed stop=stopped crash+=starting crash-=failed
-        review:    continue=queued close=closed crash+=review crash-=review
-        failed:    continue=queued close=closed crash+=failed crash-=failed
+        review:    continue=queued close=closed crash+=review crash-=review self=working
+        failed:    continue=queued close=closed crash+=failed crash-=failed self=working
         stopped:   continue=queued close=closed crash+=stopped crash-=stopped
         closed:    reopen=review
     ";
 
-    const RUN_EVENTS: [(&str, RunEvent); 14] = [
+    const RUN_EVENTS: [(&str, RunEvent); 15] = [
         ("admitted", RunEvent::Admitted),
         ("ready", RunEvent::Ready),
         ("wait", RunEvent::Wait),
@@ -385,6 +391,7 @@ mod tests {
         ("reopen", RunEvent::Reopen),
         ("crash+", RunEvent::Crashed { recoverable: true }),
         ("crash-", RunEvent::Crashed { recoverable: false }),
+        ("self", RunEvent::SelfStarted),
     ];
 
     fn parse_spec(spec: &str) -> HashMap<(String, String), String> {
@@ -418,7 +425,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 9 * 14);
+        assert_eq!(checked, 9 * 15);
         // Todo lo de la tabla existe como estado.
         for (state, _) in spec.keys() {
             assert!(RunState::parse(state).is_some(), "estado desconocido en la tabla: {state}");

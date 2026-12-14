@@ -1472,6 +1472,8 @@ impl Db {
         .map_err(err)?;
         let task_event = match ev {
             RunEvent::TurnEnded => Some(TaskEvent::RunReachedReview),
+            // Retomó por su cuenta: la tarea vuelve a «haciendo» (como al empezar una ejecución).
+            RunEvent::SelfStarted => Some(TaskEvent::RunStarted),
             // Escribirle a una ejecución en revisión = pedir cambios (misma conversación).
             RunEvent::Continue => match get_task(&tx, &run.task_id)?.map(|t| t.status) {
                 Some(TaskStatus::Review) => Some(TaskEvent::RequestChanges),

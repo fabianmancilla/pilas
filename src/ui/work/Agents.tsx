@@ -41,6 +41,10 @@ export type AgentInfo = {
   error?: string;
   sessionFile?: string;
   lastSteer?: string;
+  /** Un comando de fondo (Claude Code): sin pasos ni «Corregir». */
+  command: boolean;
+  /** Se le puede corregir el rumbo (los de Claude Code no). */
+  canSteer: boolean;
 };
 
 const ACTIVE = new Set(["running", "queued"]);
@@ -90,6 +94,8 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
       error: v?.error ?? (t.status === "error" ? t.output : undefined),
       sessionFile: v?.sessionFile ?? rec?.sessionFile,
       lastSteer: v?.lastSteer,
+      command: v?.kind === "command" || t.details?.background === "command",
+      canSteer: v?.canSteer !== false && t.details?.background !== "command",
     };
   });
 }
@@ -158,7 +164,8 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   const stop = async () => {
     if (!a.id) return;
     const r = await stopSubagent(a.id).catch((e) => ({ success: false, error: String(e) }));
-      notify(r.success ? `Detuviste a ${a.label}: queda lo que alcanzó a hacer.` : `No pude detener a ${a.label}: ${r.error}`, r.success ? {} : { tone: "error" });
+    const who = a.command ? `el comando «${a.desc}»` : a.label;
+    notify(r.success ? `Detuviste ${a.command ? who : `a ${who}`}: queda lo que alcanzó a hacer.` : `No pude detener ${a.command ? who : `a ${who}`}: ${r.error}`, r.success ? {} : { tone: "error" });
   };
 
   return (
@@ -187,7 +194,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
         ) : (
           <div className="sa-now">
             <span className="spin" />
-            <span className="txt">Empezando…</span>
+            <span className="txt">{a.command ? "Corriendo…" : "Empezando…"}</span>
           </div>
         )
       ) : a.error ? (
@@ -231,14 +238,16 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
         </div>
       )}
       <div className="sa-foot">
-        <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.sessionFile} onClick={() => setOpen((v) => !v)} title={a.sessionFile ? undefined : "Sus pasos no quedaron guardados"}>
-          <Icon name="chev" small className="chev" />
-          {a.sessionFile ? (steps.length === 1 ? "1 paso" : `${steps.length} pasos`) : "sin pasos guardados"}
-        </button>
+        {a.command ? null : (
+          <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.sessionFile} onClick={() => setOpen((v) => !v)} title={a.sessionFile ? undefined : "Sus pasos no quedaron guardados"}>
+            <Icon name="chev" small className="chev" />
+            {a.sessionFile ? (steps.length === 1 ? "1 paso" : `${steps.length} pasos`) : "sin pasos guardados"}
+          </button>
+        )}
         <span className="sa-meta">{a.model ?? ""}</span>
         {live && a.id && (
           <span className="sa-acts">
-            {!steering && (
+            {!steering && a.canSteer && (
               <button type="button" className="linkbtn" onClick={() => setSteering(true)}>
                 Corregir
               </button>
@@ -269,12 +278,15 @@ export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]
   const start = Math.min(...infos.map((a) => a.start));
   const end = running ? 0 : Math.max(...ended);
   const many = infos.length > 1;
+  const word = infos.every((a) => a.command) ? "comandos de fondo" : infos.some((a) => a.command) ? "tareas de fondo" : "subagentes";
   return (
     <div className={`sa-group${many ? "" : " is-one"}`}>
       {many && (
         <div className="sa-ghead">
           <Icon name="agent" />
-          <b>{infos.length} subagentes en paralelo</b>
+          <b>
+            {infos.length} {word} en paralelo
+          </b>
           <span className="sa-gsub">
             {running
               ? `${running} trabajando${infos.length - running ? ` · ${infos.length - running} ${infos.length - running === 1 ? "listo" : "listos"}` : ""}`
@@ -300,5 +312,5 @@ export function useAgentNow(a: AgentInfo): string {
   const word = a.state === "stop" ? "detenido" : a.state === "fail" ? "falló" : "listo";
   if (!live) return a.end ? `${word} · ${fromTo(a.start, a.end).split(" · ")[0]}` : word;
   const line = nowLine(steps, Date.now());
-  return line ? plain(line.text) : "empezando…";
+  return line ? plain(line.text) : a.command ? "corriendo…" : "empezando…";
 }

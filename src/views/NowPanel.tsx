@@ -54,7 +54,13 @@ function RunRow({ e, project, asks }: { e: RunEntry; project?: Project; asks?: "
   );
 }
 
-function TaskRow({ t, project, failed, time }: { t: Task; project?: Project; failed?: boolean; time: string }) {
+/** Terminada pero con algo de fondo vivo: lo que dice su ejecución («1 proceso en segundo plano»). */
+function backgroundOf(runs: Record<string, RunEntry>, taskId: string): string | null {
+  const run = openRunOfTask(runs, taskId);
+  return run && !ACTIVE_STATES.has(run.state) ? (run.activity ?? null) : null;
+}
+
+function TaskRow({ t, project, failed, time, background }: { t: Task; project?: Project; failed?: boolean; time: string; background?: string | null }) {
   const st: St = failed ? "fail" : t.status === "done" ? "done" : t.status === "review" ? "review" : t.status === "next" ? "next" : t.status === "doing" ? "doing" : "todo";
   return (
     <button type="button" className="now-row" data-flip={t.id} data-st={st} title={t.title} onClick={() => navigate({ kind: "task", id: t.id })}>
@@ -63,6 +69,7 @@ function TaskRow({ t, project, failed, time }: { t: Task; project?: Project; fai
       <span className="now-tm">{time}</span>
       <span className="now-s">
         {project?.name ?? "General"} · {failed ? "falló" : TASK_STATUS_LABEL[t.status].toLowerCase()}
+        {background ? ` · ${background}` : ""}
       </span>
     </button>
   );
@@ -178,7 +185,7 @@ export function NowPanel({ open }: { open: boolean }) {
           )}
           {todayList.map((t) => {
             const due = t.dueDate ? fmtDue(t.dueDate, day) : null;
-            return <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={due ? (due.isToday ? "hoy" : due.text) : ""} failed={openRunOfTask(runs, t.id)?.state === "failed"} />;
+            return <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={due ? (due.isToday ? "hoy" : due.text) : ""} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />;
           })}
         </div>
         <div className="now-sec">
@@ -188,7 +195,7 @@ export function NowPanel({ open }: { open: boolean }) {
           </div>
           {recent && recentList.length === 0 && <div className="now-hint">Todavía no hay tareas.</div>}
           {shownRecent.map((t) => (
-            <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={fmtAgo(t.updatedAt)} failed={openRunOfTask(runs, t.id)?.state === "failed"} />
+            <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={fmtAgo(t.updatedAt)} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />
           ))}
           {recentList.length > 5 && (
             <button type="button" className="see-all" onClick={() => setAll((v) => !v)}>

@@ -214,6 +214,126 @@ try {
   const e3 = w3.events.find((e) => e.type === "tool_execution_end");
   check("permiso cancelado = negado", e3?.isError === true, e3);
   await w3.stop();
+
+  // ─── Trabajo de fondo de Claude Code (sigue después de su `result`) ───
+  const waitFor = (fn, ms = 15_000) =>
+    new Promise((r) => {
+      const t0 = Date.now();
+      const iv = setInterval(() => (fn() || Date.now() - t0 > ms) && (clearInterval(iv), r(fn())), 50);
+    });
+  const widgetOf = (w) => {
+    const e = [...w.events].reverse().find((x) => x.method === "setWidget" && x.widgetKey === "pilas:subagents");
+    return e ? JSON.parse(e.widgetLines[0]) : null;
+  };
+  const count = (w, type) => w.events.filter((e) => e.type === type).length;
+  const stoppedDenials = (w) => w.events.filter((e) => e.type === "tool_execution_end" && /se detuvo/.test(e.result?.content?.[0]?.text ?? "")).length;
+  const readLines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+
+  // 10. Comando y subagente de fondo: el turno se asienta igual; el subagente usa una herramienta fuera
+  //     del turno (pasa por la política, no se niega); cada vez que algo termina, Claude abre un turno
+  //     solo y Pilas lo ve como turno (agent_start … agent_settled); todo sale en el widget.
+  const log10 = join(dir, "fake10.log");
+  const sub10 = join(project, "sub.txt");
+  const plan10 = [
+    { tool: "Bash", command: "git log", background: true, description: "historial", ms: 2500, output: "commit abc" },
+    { tool: "Agent", description: "Crear sub.txt", background: true, ms: 900, steps: [{ tool: "Write", file_path: sub10, content: "sub" }], then: [{ tool: "Bash", command: "git status" }] },
+  ];
+  const w10 = start(["--session-id", "r-10"], plan10, () => ({ value: "Rechazar" }), { FAKE_CLAUDE_LOG: log10, FAKE_CLAUDE_TMP: dir });
+  const st10 = await w10.req({ type: "get_state" });
+  const r10 = await w10.turn("lanza cosas de fondo");
+  check("fondo: el turno principal se asienta sin esperar lo de fondo", r10.end.type === "agent_settled" && r10.end.aborted === false && !existsSync(sub10), r10.end);
+  const live10 = widgetOf(w10);
+  check("fondo: el widget muestra el comando y el subagente corriendo", live10?.agents?.length === 2 && live10.agents.every((a) => a.status === "running"), live10);
+  await waitFor(() => count(w10, "agent_settled") >= 3);
+  check("fondo: cada turno que Claude abre solo llega como turno (3 agent_start y 3 agent_settled)", count(w10, "agent_start") === 3 && count(w10, "agent_settled") === 3, { start: count(w10, "agent_start"), settled: count(w10, "agent_settled") });
+  check("fondo: la herramienta del subagente fuera del turno pasó por la política y corrió", existsSync(sub10) && readFileSync(sub10, "utf8") === "sub");
+  const autoBash = w10.events.findIndex((e) => e.type === "tool_execution_start" && e.args?.command === "git status");
+  const secondStart = w10.events.findIndex((e, i) => e.type === "agent_start" && i > w10.events.findIndex((x) => x.type === "agent_settled"));
+  check("fondo: las herramientas del turno autónomo van dentro de ese turno", autoBash > secondStart && secondStart > 0, { autoBash, secondStart });
+  const fin10 = widgetOf(w10);
+  const cmd = fin10?.agents?.find((a) => a.type === "Comando en segundo plano");
+  const agent10 = fin10?.agents?.find((a) => a.type === "general-purpose");
+  check("fondo: comando terminado con su salida en la tarjeta", cmd?.status === "completed" && /commit abc/.test(cmd.result ?? "") && cmd.canSteer === false, cmd);
+  check("fondo: subagente terminado, con herramientas usadas y su resultado", agent10?.status === "completed" && agent10.toolUses === 1 && /hecho: Crear sub.txt/.test(agent10.result ?? ""), agent10);
+  check("fondo: totalCostUsd en 0 (el costo ya va en el result del proceso)", fin10?.totalCostUsd === 0, fin10);
+  const subLines = readLines(agent10?.sessionFile ?? "");
+  check(
+    "fondo: los pasos del subagente quedan en su archivo con formato de Pi",
+    subLines[0]?.type === "session" && subLines.some((e) => e.message?.content?.some?.((b) => b.type === "toolCall" && b.name === "write")) && subLines.some((e) => e.message?.role === "toolResult" && e.message.isError === false),
+    subLines,
+  );
+  const agentEnd = w10.events.find((e) => e.type === "tool_execution_end" && e.toolName === "Agent");
+  const bashEnd = w10.events.find((e) => e.type === "tool_execution_end" && /running in background/.test(e.result?.content?.[0]?.text ?? ""));
+  check("fondo: la llamada a Agent y la del comando traen el id de su tarea (la tarjeta las empata)", agentEnd?.result?.details?.agentId === agent10?.id && bashEnd?.result?.details?.agentId === cmd?.id && bashEnd?.result?.details?.background === "command", { agentEnd, bashEnd });
+  check("fondo: ninguna herramienta negada con «La tarea se detuvo» sin Stop", stoppedDenials(w10) === 0 && !subLines.some((e) => /se detuvo/.test(JSON.stringify(e.message ?? {}))));
+  const sent10 = readLines(log10);
+  check("fondo: lo primero que recibe Claude Code es initialize con perTaskStopAffordance", sent10[0]?.request?.subtype === "initialize" && sent10[0].request.perTaskStopAffordance === true, sent10[0]);
+  const records10 = readLines(st10.data.sessionFile).filter((e) => e.customType === "subagents:record");
+  check("fondo: lo terminado queda en la conversación (subagents:record)", records10.length === 2 && records10.every((r) => r.data.status === "completed"), records10);
+  await w10.stop();
+
+  // 11. La detienes con un subagente de fondo que no se deja detener: lo que haga después se niega
+  //     («La tarea se detuvo») y Claude no retoma solo; se le pidió `stop_task`.
+  const log11 = join(dir, "fake11.log");
+  const late11 = join(project, "tras-stop.txt");
+  let w11;
+  w11 = start(
+    ["--session-id", "r-11"],
+    [
+      { tool: "Agent", description: "lento", background: true, ms: 1500, steps: [{ tool: "Write", file_path: late11, content: "no" }] },
+      { tool: "Bash", command: "rm -rf build4" },
+    ],
+    (m) => {
+      if (String(m.title).startsWith("🔐")) setTimeout(() => void w11.req({ type: "abort" }).catch(() => undefined), 200);
+      return null;
+    },
+    { FAKE_CLAUDE_LOG: log11, FAKE_CLAUDE_TMP: dir, FAKE_CLAUDE_IGNORE_STOP: "1" },
+  );
+  const r11 = await w11.turn("haz algo");
+  check("stop: el turno termina abortado", r11.end.type === "agent_settled" && r11.end.aborted === true, r11.end);
+  await waitFor(() => widgetOf(w11)?.agents?.[0]?.status === "completed", 8000);
+  await new Promise((r) => setTimeout(r, 400));
+  const a11 = widgetOf(w11)?.agents?.[0];
+  const sub11 = readLines(a11?.sessionFile ?? "");
+  check("stop: la herramienta del subagente tras detenerla se negó y no corrió", !existsSync(late11) && sub11.some((e) => e.message?.role === "toolResult" && e.message.isError && /La tarea se detuvo/.test(e.message.content?.[0]?.text ?? "")), sub11);
+  check("stop: Claude no retoma solo tras detenerla (1 agent_start)", count(w11, "agent_start") === 1, count(w11, "agent_start"));
+  check("stop: se pidió stop_task de la tarea de fondo", readLines(log11).some((l) => l.request?.subtype === "stop_task" && l.request.task_id === a11?.id), readLines(log11));
+  await w11.stop();
+
+  // 12. La detienes con un comando de fondo: se detiene con `stop_task` y se avisa.
+  let w12;
+  w12 = start(
+    ["--session-id", "r-12"],
+    [
+      { tool: "Bash", command: "npm run dev", background: true, description: "servidor", ms: 30_000 },
+      { tool: "Bash", command: "rm -rf build5" },
+    ],
+    (m) => {
+      if (String(m.title).startsWith("🔐")) setTimeout(() => void w12.req({ type: "abort" }).catch(() => undefined), 200);
+      return null;
+    },
+    { FAKE_CLAUDE_TMP: dir },
+  );
+  await w12.turn("arranca el servidor");
+  await waitFor(() => w12.events.some((e) => e.method === "notify" && /en segundo plano/.test(e.message)), 8000);
+  await new Promise((r) => setTimeout(r, 300));
+  const warn12 = w12.events.find((e) => e.method === "notify" && /en segundo plano/.test(e.message));
+  check("stop: aviso «Se detuvo 1 proceso en segundo plano.»", warn12?.message === "Se detuvo 1 proceso en segundo plano.", warn12);
+  check("stop: la tarjeta del comando queda detenida", widgetOf(w12)?.agents?.[0]?.status === "stopped", widgetOf(w12));
+  await w12.stop();
+
+  // 13. «Detener» en la tarjeta (/pilas-stop <id>) detiene esa tarea de fondo; una que ya no corre da error.
+  const w13 = start(["--session-id", "r-13"], [{ tool: "Bash", command: "npm run dev", background: true, description: "servidor", ms: 30_000 }], () => ({ value: "Rechazar" }), { FAKE_CLAUDE_TMP: dir });
+  await w13.turn("arranca el servidor");
+  await waitFor(() => widgetOf(w13)?.agents?.length === 1, 3000);
+  const id13 = widgetOf(w13)?.agents?.[0]?.id;
+  const s13 = await w13.req({ type: "prompt", message: `/pilas-stop ${id13}` });
+  await waitFor(() => widgetOf(w13)?.agents?.[0]?.status === "stopped", 3000);
+  check("/pilas-stop: responde bien y la tarea queda detenida", s13.success === true && widgetOf(w13)?.agents?.[0]?.status === "stopped", { s13, w: widgetOf(w13) });
+  const again13 = await w13.req({ type: "prompt", message: `/pilas-stop ${id13}` });
+  check("/pilas-stop: una que ya no corre da error (la ventana lo dice)", again13.success === false && /ya no está corriendo/.test(again13.error), again13);
+  check("/pilas-stop: no abre turnos ni dice «no está disponible»", count(w13, "agent_start") === 1 && !w13.events.some((e) => e.method === "notify" && /no está disponible/.test(e.message)));
+  await w13.stop();
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;
