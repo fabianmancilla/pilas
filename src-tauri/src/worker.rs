@@ -19,8 +19,46 @@ use crate::agents::{self, AgentDef};
 
 pub const AGENT_PREFIX: &str = "agente/";
 pub const CLAUDE_PREFIX: &str = "claude-code/";
-/// Modelos de Claude Code (alias que entiende `claude --model`).
-pub const CLAUDE_MODELS: [(&str, &str); 3] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+/// Modelos de Claude Code (alias que entiende `claude --model`; cada uno apunta al más nuevo de su familia).
+pub const CLAUDE_MODELS: [(&str, &str); 4] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
+/// A qué modelo apunta cada alias en Claude Code 2.1.319 (su tabla `opus:{default:"claude-opus-5-5"…}`).
+/// Solo mientras no se ha usado: cuando Claude Code arranca con un alias, el trabajador anota el modelo
+/// real (su evento `init`) en `<agente>/claude-models.json` y eso manda (`claude_names`).
+pub const CLAUDE_DEFAULT_IDS: [(&str, &str); 4] =
+    [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-1")];
+/// Archivo (en la carpeta del agente) donde el trabajador anota a qué modelo apuntó cada alias.
+pub const CLAUDE_RESOLVED_FILE: &str = "claude-models.json";
+
+/// «5.5» de `claude-opus-5-5`, «4.5» de `claude-haiku-4-5-20251001` (sin la fecha), «4» de `claude-opus-4`.
+pub fn claude_version(id: &str) -> Option<String> {
+    let rest = id.strip_prefix("claude-")?;
+    let nums: Vec<&str> = rest
+        .split('-')
+        .skip_while(|p| !p.chars().all(|c| c.is_ascii_digit()))
+        .take_while(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    (!nums.is_empty()).then(|| nums.join("."))
+}
+
+/// Nombre con versión de cada alias: «Opus 5.5». Lo anotado por el trabajador gana a la tabla fija.
+pub fn claude_names(agent_dir: &Path) -> Vec<(String, String)> {
+    let seen: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(agent_dir.join(CLAUDE_RESOLVED_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    CLAUDE_MODELS
+        .iter()
+        .map(|(alias, name)| {
+            let fixed = CLAUDE_DEFAULT_IDS.iter().find(|(a, _)| a == alias).map(|(_, id)| *id);
+            let id = seen.get(*alias).and_then(|v| v.as_str()).or(fixed);
+            let label = match id.and_then(claude_version) {
+                Some(v) => format!("{name} {v}"),
+                None => name.to_string(),
+            };
+            (alias.to_string(), label)
+        })
+        .collect()
+}
 /// Distinto de `openai-codex/…` (los modelos de ChatGPT dentro de Pi, C5 camino a).
 pub const CODEX_PREFIX: &str = "codex-cli/";
 
@@ -140,6 +178,36 @@ pub fn agent_prompt(def: &AgentDef) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_de_los_modelos_de_claude() {
+        assert_eq!(claude_version("claude-opus-5-5").as_deref(), Some("5.5"));
+        assert_eq!(claude_version("claude-fable-5-1").as_deref(), Some("5.1"));
+        assert_eq!(claude_version("claude-haiku-4-5-20251001").as_deref(), Some("4.5"));
+        assert_eq!(claude_version("claude-opus-4").as_deref(), Some("4"));
+        assert_eq!(claude_version("claude-3-5-sonnet-20241022").as_deref(), Some("3.5"));
+        assert_eq!(claude_version("sonnet"), None);
+        assert_eq!(claude_version("claude-fable"), None);
+    }
+
+    #[test]
+    fn nombres_de_claude_con_lo_que_anoto_el_trabajador() {
+        let dir = std::env::temp_dir().join(format!("pilas-cnames-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join(CLAUDE_RESOLVED_FILE));
+        let names: std::collections::HashMap<_, _> = claude_names(&dir).into_iter().collect();
+        assert_eq!(names["opus"], "Opus 5.5");
+        assert_eq!(names["fable"], "Fable 5.1");
+        assert_eq!(names.len(), CLAUDE_MODELS.len());
+        // Lo que Claude Code reportó al usarlo gana a la tabla fija; un valor raro no rompe.
+        std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), r#"{"opus":"claude-opus-6","sonnet":42}"#).unwrap();
+        let names: std::collections::HashMap<_, _> = claude_names(&dir).into_iter().collect();
+        assert_eq!(names["opus"], "Opus 6");
+        assert_eq!(names["sonnet"], "Sonnet 5.5");
+        std::fs::write(dir.join(CLAUDE_RESOLVED_FILE), "no es json").unwrap();
+        assert_eq!(claude_names(&dir).len(), CLAUDE_MODELS.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn agent(tools: &[&str], caps: &str) -> AgentDef {
         AgentDef {

@@ -212,6 +212,9 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     // Sin el CLI de Claude Code la vista no los trae: no se borra lo que el usuario había elegido.
     if !claude.is_empty() || claude_bin().is_some() {
         obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
+        // Los que existían al elegir: uno que llegue después (otro modelo de Claude) sale a la vista.
+        let known = crate::worker::CLAUDE_MODELS.iter().map(|(id, _)| Value::String(format!("{}{id}", crate::worker::CLAUDE_PREFIX))).collect();
+        obj.insert(CLAUDE_KNOWN_KEY.into(), Value::Array(known));
     }
     if !codex.is_empty() || crate::codex::codex_bin().is_some() {
         obj.insert(CODEX_VISIBLE_KEY.into(), Value::Array(codex.into_iter().map(Value::String).collect()));
@@ -466,6 +469,8 @@ pub struct ModelCatalog {
     pub enabled_patterns: Vec<String>,
     /// Proveedores del catálogo que se pagan por uso (billing.rs): solo de ellos se muestran precios.
     pub pay_per_use: Vec<String>,
+    /// Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.5»; worker.rs `claude_names`).
+    pub claude_names: std::collections::BTreeMap<String, String>,
 }
 
 /// La tabla de `pi --list-models`: `provider  model  context  max-out  thinking  images`.
@@ -558,9 +563,10 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     // guardaste en `pilasClaudeModels` (todos mientras no elijas).
     if claude_bin().is_some() {
         let visible = list(CLAUDE_VISIBLE_KEY);
+        let known = list(CLAUDE_KNOWN_KEY);
         for (id, _) in crate::worker::CLAUDE_MODELS {
             let key = format!("{}{id}", crate::worker::CLAUDE_PREFIX);
-            if !enabled_patterns.is_empty() && visible.as_ref().is_none_or(|v| v.contains(&key)) {
+            if !enabled_patterns.is_empty() && claude_visible(&key, visible.as_deref(), known.as_deref()) {
                 enabled_patterns.push(key);
             }
             models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true });
@@ -581,11 +587,29 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     let mut pay_per_use: Vec<String> = models.iter().map(|m| m.provider.clone()).filter(|p| billing.provider_pays(p)).collect();
     pay_per_use.sort();
     pay_per_use.dedup();
-    Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns, pay_per_use })
+    let claude_names = crate::worker::claude_names(&agent).into_iter().collect();
+    Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns, pay_per_use, claude_names })
 }
 
 /// Modelos de Claude Code a la vista (en settings.json de Pilas; Pi no lo lee).
 const CLAUDE_VISIBLE_KEY: &str = "pilasClaudeModels";
+/// Modelos de Claude Code que existían cuando se guardó `pilasClaudeModels`.
+const CLAUDE_KNOWN_KEY: &str = "pilasClaudeModelsKnown";
+/// Los que había antes de que se anotara `pilasClaudeModelsKnown` (14 dic, al llegar Fable).
+const CLAUDE_KNOWN_BEFORE: [&str; 3] = ["claude-code/opus", "claude-code/sonnet", "claude-code/haiku"];
+
+/// ¿Va a la vista este modelo de Claude Code? Sin lista elegida, todos. Con lista, los elegidos y los
+/// que no existían cuando se eligió (un modelo nuevo no queda oculto porque nadie lo pudo elegir).
+fn claude_visible(key: &str, visible: Option<&[String]>, known: Option<&[String]>) -> bool {
+    let Some(visible) = visible else { return true };
+    if visible.iter().any(|v| v == key) {
+        return true;
+    }
+    match known {
+        Some(k) => !k.iter().any(|v| v == key),
+        None => !CLAUDE_KNOWN_BEFORE.contains(&key),
+    }
+}
 /// Lo mismo para Codex CLI.
 const CODEX_VISIBLE_KEY: &str = "pilasCodexModels";
 
@@ -616,6 +640,22 @@ pub(crate) fn claude_bin() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modelos_de_claude_a_la_vista() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Sin lista: todos.
+        assert!(claude_visible("claude-code/fable", None, None));
+        // Lista de antes (sin «conocidos»): Fable no existía, sale; Haiku sí existía y no se eligió, no sale.
+        let before = v(&["claude-code/opus", "claude-code/sonnet"]);
+        assert!(claude_visible("claude-code/fable", Some(&before), None));
+        assert!(!claude_visible("claude-code/haiku", Some(&before), None));
+        assert!(claude_visible("claude-code/opus", Some(&before), None));
+        // Lista con «conocidos»: ocultar Fable a propósito se respeta; uno más nuevo sale.
+        let known = v(&["claude-code/opus", "claude-code/sonnet", "claude-code/haiku", "claude-code/fable"]);
+        assert!(!claude_visible("claude-code/fable", Some(&before), Some(&known)));
+        assert!(claude_visible("claude-code/otro", Some(&before), Some(&known)));
+    }
 
     #[test]
     fn cli_fijado_o_ninguno() {

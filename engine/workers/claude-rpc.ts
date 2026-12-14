@@ -27,12 +27,12 @@
  *   detuviste se niega todo (y se detiene lo de fondo con `stop_task`) hasta que le vuelvas a escribir.
  *
  * Argumentos (los de Pi que no usa se ignoran): --agent-dir, --session-dir, --session <archivo> |
- * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku>.
+ * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku|fable>.
  * El CLI: PILAS_CLAUDE_BIN (Rust pone la ruta que encontró; en pruebas, un `.mjs` falso) o `claude`.
  */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
@@ -499,10 +499,33 @@ function bgEnded(t: BgTask) {
   });
 }
 
+/** Anota a qué modelo apuntó el alias (`opus` → `claude-opus-5-5`) en `<agente>/claude-models.json`: con
+ *  eso Pilas muestra la versión que de verdad se usa («Opus 5.5»; src-tauri/src/worker.rs `claude_names`). */
+function noteResolvedModel(alias: string, resolved: string) {
+  if (!agentDir || !/^[a-z]+$/.test(alias) || !/^claude-[a-z0-9-]+$/.test(resolved)) return;
+  const file = join(agentDir, "claude-models.json");
+  try {
+    let seen: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) seen = parsed;
+    } catch {
+      /* no existe o está dañado: se rehace */
+    }
+    if (seen[alias] === resolved) return;
+    seen[alias] = resolved;
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(seen, null, 2)}\n`);
+  } catch (e) {
+    process.stderr.write(`[claude-rpc] no pude anotar el modelo: ${e instanceof Error ? e.message : e}\n`);
+  }
+}
+
 function onSystem(p: Proc, ev: any) {
   const id = typeof ev.task_id === "string" && ev.task_id ? ev.task_id : undefined;
   switch (ev.subtype) {
     case "init":
+      if (typeof ev.model === "string") noteResolvedModel(model, ev.model);
       autoTurn(p, true);
       return;
     case "task_started":
@@ -1037,7 +1060,7 @@ async function onCommand(c: any) {
         pendingMessageCount: 0,
       });
     case "set_model": {
-      if (c.provider !== PROVIDER) return respond(id, type, undefined, "Esta conversación la hace Claude Code: elige Opus, Sonnet o Haiku (o cambia quién lo hace).");
+      if (c.provider !== PROVIDER) return respond(id, type, undefined, "Esta conversación la hace Claude Code: elige Opus, Sonnet, Haiku o Fable (o cambia quién lo hace).");
       if (c.modelId !== model) {
         if (turn) return respond(id, type, undefined, "cambia el modelo cuando termine lo que está haciendo");
         model = String(c.modelId);
