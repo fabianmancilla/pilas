@@ -204,6 +204,14 @@ caso("horas: cada parte sabe cuándo empezó y terminó; los subagentes van junt
   assert.ok(dayLabel(Date.now()).startsWith("Hoy · "));
 });
 
+caso("Claude Code: un comando de fondo es tarjeta (como un subagente); uno normal, paso", () => {
+  const T = (id: string, name: string, details?: Record<string, unknown>) => ({ kind: "tool" as const, id, callId: id, name, args: { command: "npm run dev" }, status: "done" as const, output: "", startedAt: 1, details });
+  const parts = groupItems([T("b1", "bash", { agentId: "b1_9", background: "command", displayName: "Comando en segundo plano" }), T("b2", "bash"), T("b3", "bash", {})] as never);
+  assert.deepEqual(parts.map((p) => p.kind), ["agents", "steps"]);
+  assert.ok(parts[0].kind === "agents" && parts[0].tools[0].id === "b1");
+  assert.ok(parts[1].kind === "steps" && parts[1].steps.length === 2, "los otros comandos siguen como pasos");
+});
+
 caso("pasos leídos del archivo: hora de inicio real y lo que sigue corriendo", () => {
   const ts = (iso: string) => Date.parse(iso);
   const msgs = [
