@@ -129,7 +129,7 @@ Lo que ya hay:
 - `.dmg` para Mac. **Firma de Apple Developer + notarización**: sin ella, Gatekeeper bloquea la app y los permisos
   de Accesibilidad y Grabación de pantalla (D1) se pierden con cada build.
 - GitHub Actions con instaladores de las dos plataformas (el README ya lo prevé).
-- El `identifier` es `com.efeemece.pilas` (antes `com.fabia.pilas`, cambiado el 12 dic); en Mac define el `~/Library/Application Support/<id>`, la caché
+- El `identifier` es `com.efeemece.pilas` (antes `com.fabia.pilas`, cambiado el 12 dic). En Windows, WebView2 guarda lo de la ventana en `%LOCALAPPDATA%\<id>\EBWebView`: al arrancar, si la del id actual no existe, se adopta la del anterior (`platform/windows.rs › adopt_webview_data`; agregar a `OLD_IDENTIFIERS` si vuelve a cambiar); en Mac define el `~/Library/Application Support/<id>`, la caché
   de WebView y los permisos. Cambiarlo después hace que se pierdan, así que conviene decidirlo antes de la
   primera build firmada.
 
