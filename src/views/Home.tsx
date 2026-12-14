@@ -34,6 +34,7 @@ import { dialogAnswered } from "../pi/runViews";
 import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
 import { fmtAgo, toastError } from "../components/ui";
 import { kbd } from "../ui/keys";
+import { DictadoBoton } from "../ui/Dictado";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/models";
@@ -428,6 +429,11 @@ function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; o
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const grow = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, big ? 64 : 32), 132)}px`;
+  };
   const send = async () => {
     if (sending) return;
     if (!text.trim()) {
@@ -448,9 +454,7 @@ function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; o
         style={big ? { height: 64 } : undefined}
         onChange={(e) => {
           setText(e.target.value);
-          const el = e.target;
-          el.style.height = "auto";
-          el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, big ? 64 : 32), 132)}px`;
+          grow(e.target);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -458,6 +462,15 @@ function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; o
             void send();
           }
         }}
+      />
+      <DictadoBoton
+        target={ta}
+        value={text}
+        onChange={(v) => {
+          setText(v);
+          requestAnimationFrame(() => grow(ta.current));
+        }}
+        disabled={sending}
       />
       {onOpen && (
         <Button variant="ghost" icon="open" onClick={onOpen}>
