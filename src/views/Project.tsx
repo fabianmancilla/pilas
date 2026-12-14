@@ -29,6 +29,7 @@ import {
   type Task,
   type TaskStatus,
 } from "../work/api";
+import { byLastTouched } from "../work/order";
 import { ModelSelect } from "../work/models";
 import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
@@ -371,7 +372,7 @@ type MsName = (t: Task) => string | undefined;
 
 function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [showDone, setShowDone] = useState(false);
-  const groups = LIST_GROUPS.map(([status, label]) => [status, label, tasks.filter((t) => t.status === status)] as const);
+  const groups = LIST_GROUPS.map(([status, label]) => [status, label, byLastTouched(tasks.filter((t) => t.status === status), runFor)] as const);
   const order = [...groups.flatMap(([, , items]) => items), ...(showDone ? done : [])].map((t) => t.id);
   const { sel, toggle, clear } = useSelection(order);
   const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
