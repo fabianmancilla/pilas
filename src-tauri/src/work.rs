@@ -527,8 +527,9 @@ pub async fn attachment_preview(pool: PoolState<'_>, path: String) -> Result<Opt
 #[tauri::command]
 pub async fn attachment_open(app: tauri::AppHandle, pool: PoolState<'_>, path: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let real = crate::attachments::inside(&pool.attachments_dir(), Path::new(&path))?;
-    app.opener().open_path(real.to_string_lossy(), None::<&str>).map_err(|e| format!("no pude abrir {}: {e}", real.display()))
+    crate::attachments::inside(&pool.attachments_dir(), Path::new(&path))?;
+    // La ruta tal cual (no la canónica: en Windows lleva `\\?\` y el Explorador no siempre la abre).
+    app.opener().open_path(&path, None::<&str>).map_err(|e| format!("no pude abrir {path}: {e}"))
 }
 
 #[tauri::command]
