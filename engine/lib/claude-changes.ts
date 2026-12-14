@@ -7,6 +7,9 @@
  *   otras tareas) y después el cambio va al diario con sus copias (Resultados, deshacer).
  * - Permisos (solo el trabajador, `gate`): CADA herramienta pasa antes por `gate`, que decide como el
  *   guardián de Pi (permitir, negar con motivo o preguntarte). Si Pilas no responde, el hook niega.
+ * - «Subagente de Pilas» (solo el trabajador, `subagent`): Claude Code lanza el servidor MCP
+ *   engine/workers/pilas-subagent-mcp.mjs (`--mcp-config`), que pide aquí cada subagente y espera su
+ *   resultado; si la petición se corta (Claude lo canceló o se cerró), se avisa con `signal`.
  */
 import { randomUUID } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
@@ -19,6 +22,7 @@ import { fileKey, lineDelta, saveCopy, sha } from "../guard/files.ts";
 import { acquireTurn, releaseTurn } from "./turns.ts";
 
 export const HOOK = fileURLToPath(new URL("../guard/claude-hook.mjs", import.meta.url));
+export const SUBAGENT_MCP = fileURLToPath(new URL("../workers/pilas-subagent-mcp.mjs", import.meta.url));
 /** Herramientas de Claude Code que cambian archivos. */
 export const WRITE_TOOLS = "Edit|Write|MultiEdit|NotebookEdit";
 const isWrite = (tool: string) => WRITE_TOOLS.split("|").includes(tool);
@@ -27,6 +31,10 @@ type Pending = { abs: string; key: string; lease?: string; before: Buffer | null
 /** Lo que decide `gate` sobre una herramienta (hook PreToolUse de Claude Code, tal cual). */
 export type GateEvent = { tool_name: string; tool_input: Record<string, any>; tool_use_id?: string; cwd?: string };
 export type Gate = (ev: GateEvent) => Promise<{ allow: true } | { allow: false; reason: string }>;
+/** Un pedido de subagente (servidor MCP) → su resultado para Claude. */
+export type SubagentRequest = { description?: unknown; task?: unknown; model?: unknown; toolUseId?: unknown };
+export type SubagentHandler = (req: SubagentRequest, signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
+type Opts = { changes?: boolean; gate?: Gate; subagent?: { handler: SubagentHandler; models: unknown[] } };
 
 /** Cambios (y, con `gate`, permisos) de un proceso de Claude Code. */
 export class ClaudeChanges {
@@ -34,15 +42,16 @@ export class ClaudeChanges {
   private readonly token = randomUUID();
   private readonly pending = new Map<string, Pending>();
   private settingsFile?: string;
+  private mcpFile?: string;
   private url?: string;
   /** Cambios que anotó (para el reporte). */
   count = 0;
   private readonly cwd: string;
   private readonly signal?: AbortSignal;
-  private readonly opts: { changes?: boolean; gate?: Gate };
+  private readonly opts: Opts;
 
   // Sin «parameter properties»: este archivo también corre con Node directo (TS que solo se borra).
-  constructor(cwd: string, signal?: AbortSignal, opts: { changes?: boolean; gate?: Gate } = { changes: true }) {
+  constructor(cwd: string, signal?: AbortSignal, opts: Opts = { changes: true }) {
     this.cwd = cwd;
     this.signal = signal;
     this.opts = opts;
@@ -65,7 +74,21 @@ export class ClaudeChanges {
     };
     this.settingsFile = join(tmpdir(), `pilas-claude-${process.pid}-${this.token.slice(0, 8)}.json`);
     await writeFile(this.settingsFile, JSON.stringify(settings));
-    return ["--settings", this.settingsFile];
+    if (!this.opts.subagent) return ["--settings", this.settingsFile];
+    // El servidor MCP del «Subagente de Pilas»: sin shell (rutas con espacios en Windows y macOS).
+    const mcp = {
+      mcpServers: {
+        pilas: {
+          type: "stdio",
+          command: process.execPath,
+          args: [SUBAGENT_MCP],
+          env: { PILAS_CC_URL: this.url, PILAS_SUBAGENT_MODELS: JSON.stringify(this.opts.subagent.models) },
+        },
+      },
+    };
+    this.mcpFile = join(tmpdir(), `pilas-claude-mcp-${process.pid}-${this.token.slice(0, 8)}.json`);
+    await writeFile(this.mcpFile, JSON.stringify(mcp));
+    return ["--settings", this.settingsFile, "--mcp-config", this.mcpFile];
   }
 
   env(): Record<string, string> {
@@ -82,6 +105,10 @@ export class ClaudeChanges {
     for await (const chunk of req) body += chunk;
     let out: Record<string, unknown> = {};
     const phase = req.url.slice(prefix.length);
+    if (phase === "subagente") {
+      await this.subagent(body, res);
+      return;
+    }
     try {
       const ev = JSON.parse(body);
       out = phase === "gate" ? await this.gate(ev) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
@@ -90,6 +117,22 @@ export class ClaudeChanges {
       if (phase === "gate") out = { decision: "deny", reason: `Pilas no pudo revisar esta acción (${e instanceof Error ? e.message : e}).` };
     }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
+  }
+
+  /** «Subagente de Pilas»: corre mientras la petición siga abierta (si se corta, se detiene). */
+  private async subagent(body: string, res: ServerResponse) {
+    const stop = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) stop.abort();
+    });
+    let out: { text: string; isError: boolean };
+    try {
+      if (!this.opts.subagent) throw new Error("este proceso no lanza subagentes");
+      out = await this.opts.subagent.handler(JSON.parse(body), stop.signal);
+    } catch (e) {
+      out = { text: `Pilas no pudo lanzar el subagente (${e instanceof Error ? e.message : e}).`, isError: true };
+    }
+    if (!res.destroyed) res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
   }
 
   /** Trabajador: permiso de CUALQUIER herramienta y, si escribe, el turno del archivo. */
@@ -177,5 +220,6 @@ export class ClaudeChanges {
     await this.settleAll();
     this.server?.close();
     if (this.settingsFile) await unlink(this.settingsFile).catch(() => undefined);
+    if (this.mcpFile) await unlink(this.mcpFile).catch(() => undefined);
   }
 }

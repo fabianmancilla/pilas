@@ -591,6 +591,11 @@ function scriptsShown(scripts: { path: string; text: string }[] | undefined): st
 /** Herramientas que solo leen: nunca preguntan. */
 const READ_ONLY = new Set(["read", "grep", "find", "ls", "memory_search", "get_subagent_result", "tool_search"]);
 
+/** «Subagente de Pilas» que Pilas le da a Claude Code (engine/workers/pilas-subagent-mcp.mjs): llega como
+ *  herramienta MCP, pero es como el `Agent` de Pi o de Claude Code (lanzarlo no pregunta; cada herramienta
+ *  del subagente pasa por esta política dentro de su propio proceso), no una herramienta externa. */
+export const PILAS_SUBAGENT_TOOL = "mcp__pilas__subagente";
+
 /**
  * `null` = se permite sin preguntar. `project` = raíz del proyecto (escrituras dentro: libres en modo seguro).
  */
@@ -603,6 +608,7 @@ export function classify(
   hints?: { readOnly?: boolean; scripts?: { path: string; text: string }[] },
 ): Risk | null {
   if (mode === "auto" || READ_ONLY.has(toolName)) return null;
+  if (toolName === PILAS_SUBAGENT_TOOL) return classify(mode, "Agent", input, cwd, project, hints);
   const look = mode === "mirar";
 
   if (toolName.startsWith("mcp__")) {
