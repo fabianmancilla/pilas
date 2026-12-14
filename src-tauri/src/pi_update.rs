@@ -219,10 +219,32 @@ fn newer(a: &str, b: &str) -> bool {
     p(a) > p(b)
 }
 
+/// Versión que anuncia un aviso «Pi X disponible» de Inicio (`payload.version`; en los de antes, el título).
+fn notice_version(item: &crate::db::InboxItem) -> Option<String> {
+    if item.kind != "info" || item.task_id.is_some() {
+        return None;
+    }
+    let payload: Value = serde_json::from_str(item.payload.as_deref()?).ok()?;
+    if payload["open"] != "settings" || payload["section"] != "pi" {
+        return None;
+    }
+    payload["version"].as_str().map(String::from).or_else(|| item.title.strip_prefix("Pi ")?.strip_suffix(" disponible").map(String::from))
+}
+
+/// Los avisos «Pi X disponible» que ya no aplican porque se usa la X o una más nueva: se quitan de Inicio
+/// (si no, el aviso se queda aunque ya la hayas instalado). `resolve` cierra uno y dice si lo cerró.
+fn close_stale_notices(db: &Db, current: &str, resolve: impl Fn(&str) -> bool) -> usize {
+    let Ok(open) = db.inbox_list(true, Some(500)) else { return 0 };
+    open.iter().filter(|i| notice_version(i).is_some_and(|v| !newer(&v, current))).filter(|i| resolve(&i.id)).count()
+}
+
 /// Al abrir Pilas: una vez al día, ver si hay versión nueva; si la hay, un aviso en Inicio (una vez
-/// por versión) que lleva a Ajustes › Pi.
+/// por versión) que lleva a Ajustes › Pi. Antes, se quitan los avisos de versiones que ya se usan.
 pub fn start(db: Arc<Db>, pool: Arc<Pool>) {
     tauri::async_runtime::spawn(async move {
+        if let Some(current) = current_version(&crate::pi::engine_dir()) {
+            close_stale_notices(&db, &current, |id| pool.resolve_inbox(id, "ya instalada").unwrap_or(false));
+        }
         tokio::time::sleep(Duration::from_secs(30)).await;
         let last = db.setting_get(CHECKED_KEY).ok().flatten().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
         if crate::db::now_ms() - last < 20 * 3_600_000 {
@@ -240,7 +262,7 @@ pub fn start(db: Arc<Db>, pool: Arc<Pool>) {
         pool.notice(
             &format!("Pi {latest} disponible"),
             &format!("Usas la {current}. En Ajustes › Pi la pruebas aparte antes de usarla; puedes volver a la {current} cuando quieras."),
-            json!({"open": "settings", "section": "pi"}),
+            json!({"open": "settings", "section": "pi", "version": latest}),
         );
     });
 }
@@ -323,7 +345,7 @@ pub fn pi_try(db: DbState<'_>, st: State<'_, PiUpdate>, app: tauri::AppHandle, v
 
 /// Usar `version` en las tareas nuevas: la de Pilas, la anterior o una instalada que pasó la prueba.
 #[tauri::command]
-pub fn pi_use(db: DbState<'_>, st: State<'_, PiUpdate>, models: State<'_, crate::pi::ModelsCache>, version: String) -> Result<PiStatus, String> {
+pub fn pi_use(db: DbState<'_>, st: State<'_, PiUpdate>, models: State<'_, crate::pi::ModelsCache>, pool: State<'_, Arc<Pool>>, version: String) -> Result<PiStatus, String> {
     let engine = crate::pi::engine_dir();
     let root = root();
     let old = read_active(&root);
@@ -352,12 +374,34 @@ pub fn pi_use(db: DbState<'_>, st: State<'_, PiUpdate>, models: State<'_, crate:
     let previous = now.filter(|v| Some(v) != next.as_ref());
     write_active(&root, &Active { version: next, previous })?;
     models.clear();
+    // Ya se usa esta: su aviso «Pi X disponible» (y los de antes) sobra en Inicio.
+    close_stale_notices(&db, &version, |id| pool.resolve_inbox(id, "ya instalada").unwrap_or(false));
     Ok(status(&db, &st))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_aviso_de_pi_se_quita_cuando_ya_se_usa_esa_version() {
+        let dir = std::env::temp_dir().join(format!("pilas-aviso-pi-{}", std::process::id()));
+        let db = Db::open_in_memory(crate::db::Paths { projects_dir: dir.join("Pilas"), backups_dir: None }).unwrap();
+        let add = |title: &str, payload: Value| db.inbox_add(&crate::db::NewInbox { kind: "info".into(), run_id: None, title: title.into(), body: String::new(), payload: Some(payload) }).unwrap().id;
+        // Uno de antes (sin `version`: se lee del título), uno nuevo y uno de una versión que aún no se usa.
+        let viejo = add("Pi 1.10.0 disponible", json!({"open": "settings", "section": "pi"}));
+        let previo = add("Pi 1.9.0 disponible", json!({"open": "settings", "section": "pi", "version": "1.9.0"}));
+        let futuro = add("Pi 1.11.0 disponible", json!({"open": "settings", "section": "pi", "version": "1.11.0"}));
+        // Otro aviso sin tarea que no es de Pi: no se toca.
+        let otro = add("Algo más", json!({"open": "settings", "section": "otra"}));
+        let n = close_stale_notices(&db, "1.10.0", |id| db.inbox_resolve(id, "ya instalada").unwrap());
+        assert_eq!(n, 2);
+        let open: Vec<String> = db.inbox_list(true, None).unwrap().into_iter().map(|i| i.id).collect();
+        assert!(!open.contains(&viejo) && !open.contains(&previo), "los de la 1.10.0 o antes se quitan");
+        assert!(open.contains(&futuro) && open.contains(&otro), "la 1.11.0 y lo que no es de Pi siguen");
+        // Otra vez: nada más que cerrar.
+        assert_eq!(close_stale_notices(&db, "1.10.0", |id| db.inbox_resolve(id, "ya instalada").unwrap()), 0);
+    }
 
     #[test]
     fn comparar_versiones() {
