@@ -818,7 +818,21 @@ function deliver(line: Record<string, unknown>, t: Turn, control = false): Promi
   return job.catch(() => false);
 }
 
-const userLine = (text: string) => ({ type: "user", message: { role: "user", content: text } });
+/** Imagen del RPC de Pi (`prompt.images`: base64 + mimeType), la que pegaste o adjuntaste en Pilas. */
+type PiImage = { type: "image"; data: string; mimeType: string };
+const imagesOf = (c: any): PiImage[] =>
+  (Array.isArray(c?.images) ? c.images : []).filter((i: any) => i?.type === "image" && typeof i.data === "string" && i.data && typeof i.mimeType === "string");
+
+/** Mensaje del usuario para el stream-json de Claude Code: con imágenes, bloques de la API de Anthropic. */
+const userLine = (text: string, images: PiImage[] = []) => ({
+  type: "user",
+  message: {
+    role: "user",
+    content: images.length
+      ? [{ type: "text", text }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } }))]
+      : text,
+  },
+});
 
 function piMessage(blocks: any[], usage: any, stopReason: string, error?: string) {
   const u = usage ?? {};
@@ -1067,31 +1081,31 @@ function transcript(): string {
   return out;
 }
 
-function recordUser(text: string) {
+function recordUser(text: string, images: PiImage[] = []) {
   flushHeld();
-  const user = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
+  const user = { role: "user", content: [{ type: "text", text }, ...images], timestamp: Date.now() };
   send({ type: "message_start", message: user });
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
 }
 
 /** Manda un mensaje dentro del turno `t`; si no se pudo escribir, el turno no lo espera. */
-async function push(t: Turn, text: string) {
+async function push(t: Turn, text: string, images: PiImage[] = []) {
   t.outstanding++;
-  const ok = await deliver(userLine(text), t);
+  const ok = await deliver(userLine(text, images), t);
   if (ok || turn !== t) return;
   t.outstanding = Math.max(0, t.outstanding - 1);
   if (t.outstanding === 0) endTurn(t.aborted ? undefined : (t.proc?.why ?? "No pude hablar con Claude Code."));
 }
 
-function startTurn(text: string) {
+function startTurn(text: string, images: PiImage[] = []) {
   // Retoma una conversación de otro modelo: Claude Code no la vio (no hay sesión suya que reanudar).
   const history = !claudeSession && messages.some((m) => m.role === "assistant") ? transcript() : "";
   const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
   turn = t;
   send({ type: "agent_start" });
-  recordUser(text);
-  void push(t, history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text);
+  recordUser(text, images);
+  void push(t, history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text, images);
 }
 
 /** Interrumpe lo que hace Claude Code (si hay algo corriendo). */
@@ -1139,7 +1153,8 @@ async function onCommand(c: any) {
   switch (type) {
     case "get_state":
       return respond(id, type, {
-        model: { provider: PROVIDER, id: model, name: `Claude Code · ${model}` },
+        // `input`: Claude Code ve imágenes (Pilas las manda dentro del mensaje; src-tauri/src/attachments.rs).
+        model: { provider: PROVIDER, id: model, name: `Claude Code · ${model}`, input: ["text", "image"] },
         thinkingLevel: "off",
         isStreaming: !!turn,
         sessionFile,
@@ -1172,16 +1187,17 @@ async function onCommand(c: any) {
       }
       // Le escribes: vuelve a poder hacer cosas (también por su cuenta) tras haberla detenido.
       stoppedByUser = false;
+      const images = imagesOf(c);
       if (!turn) {
         respond(id, type, { disposition: "started" });
-        startTurn(message);
+        startTurn(message, images);
         return;
       }
       // Trabajando: «steer» corrige ya (interrumpe y sigue con esto); si no, va en cola.
       const t = turn;
-      recordUser(message);
+      recordUser(message, images);
       if (c.streamingBehavior === "steer" && (current || openTools.size > 0 || t.outstanding > 0)) interrupt(t);
-      void push(t, message);
+      void push(t, message, images);
       return respond(id, type, { disposition: c.streamingBehavior === "steer" ? "steered" : "queued" });
     }
     case "abort": {

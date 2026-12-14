@@ -326,3 +326,25 @@
 .compose .iconbtn.cbtn:disabled { opacity: 0.5; cursor: default; }
 @keyframes sdot-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .sline .sdot { animation: none !important; } }
+
+/* Adjuntos (src/components/Attachments.tsx): chips antes de mandar y en el mensaje ya mandado. */
+.att-chips, .att-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.att-chips { margin-bottom: 8px; }
+.att-sent { justify-content: flex-end; }
+.me > .att-sent { padding: 0; border-radius: 0; background: none; }
+.att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--surface-2); box-shadow: var(--sh-xs); font: 12.5px var(--font); color: var(--text-2); }
+.att-chip.is-image { padding-left: 3px; }
+.att-chip img { width: 24px; height: 24px; flex: none; border-radius: var(--r-s); object-fit: cover; }
+.att-chip > .ic { flex: none; color: var(--muted); }
+.att-chip .att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-chip .att-size { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.att-chip .att-x { display: grid; place-items: center; width: 22px; height: 22px; flex: none; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); cursor: pointer; }
+.att-chip .att-x:hover { background: var(--err-soft); color: var(--err); }
+.att-sent .att-chip { padding-right: 8px; cursor: pointer; }
+.att-sent .att-chip:hover { border-color: var(--border-strong); color: var(--accent); }
+.att-sent .att-chip.is-image img { width: 56px; height: 40px; }
+.att-sent .att-chip.is-image { height: 46px; }
+.att-warn { font-size: 12px; color: var(--warn-ink); }
+.compose-tools { display: flex; gap: 8px; }
+.compose .iconbtn.cbtn.cbtn--tool:hover { color: var(--accent); }
+.compose.is-drop textarea, .quick-add-box.is-drop .quick-add { outline: 2px dashed var(--accent); outline-offset: 2px; }
