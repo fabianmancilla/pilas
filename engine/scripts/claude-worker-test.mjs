@@ -494,6 +494,34 @@ try {
   check("modelo no disponible: error claro con los disponibles; sin Pi ni tarjeta", end17?.isError === true && /«nada\/modelo» no está disponible/.test(end17.result.content[0].text) && /faux\/m/.test(end17.result.content[0].text) && llm.requests === before17 && !subOf(w17), end17);
   await w17.stop();
   server.close();
+
+  // 18. Adjuntos (src-tauri/src/attachments.rs): la imagen que pegaste llega a Claude Code como bloque
+  //     `image` (base64) en el mismo mensaje del usuario; get_state dice que ve imágenes y la conversación guarda la imagen en el formato de Pi.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+  const log18 = join(dir, "stdin18.log");
+  const w18 = start(["--session-id", "r-18"], [], () => ({ value: "Rechazar" }), { FAKE_CLAUDE_LOG: log18 });
+  const st18 = await w18.req({ type: "get_state" });
+  check("adjuntos: get_state dice que Claude Code ve imágenes", JSON.stringify(st18.data?.model?.input) === JSON.stringify(["text", "image"]), st18.data?.model);
+  const img = { type: "image", data: PNG, mimeType: "image/png" };
+  await w18.turn("x"); // un turno normal antes (sin imágenes): texto plano
+  const done18 = new Promise((r) => {
+    const iv = setInterval(() => w18.events.filter((e) => e.type === "agent_settled").length >= 2 && (clearInterval(iv), r()), 50);
+  });
+  await w18.req({ type: "prompt", message: "¿Qué dice la captura?", images: [img, { type: "image", data: "", mimeType: "image/png" }] });
+  await Promise.race([done18, new Promise((r) => setTimeout(r, 20_000))]);
+  const users18 = readLines(log18).filter((l) => l.type === "user");
+  const plain = users18[0]?.message?.content;
+  const withImg = users18[1]?.message?.content;
+  check("adjuntos: sin imágenes, el mensaje sigue siendo texto plano", plain === "x", plain);
+  check(
+    "adjuntos: la imagen llega a Claude Code como bloque image base64 (y la vacía no)",
+    Array.isArray(withImg) && withImg.length === 2 && withImg[0].type === "text" && withImg[0].text === "¿Qué dice la captura?" && withImg[1].type === "image" && withImg[1].source?.type === "base64" && withImg[1].source.media_type === "image/png" && withImg[1].source.data === PNG,
+    withImg,
+  );
+  const file18 = st18.data.sessionFile;
+  await w18.stop();
+  const saved18 = readLines(file18).filter((e) => e.type === "message" && e.message.role === "user").map((e) => e.message.content);
+  check("adjuntos: la conversación guarda la imagen como la guarda Pi", saved18.some((c) => c.length === 2 && c[1].type === "image" && c[1].data === PNG && c[1].mimeType === "image/png"), saved18);
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;
