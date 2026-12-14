@@ -42,7 +42,7 @@ import { createInterface } from "node:readline";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
-import { PiSubagents, SUBAGENT_LABEL } from "../lib/pi-subagent.ts";
+import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../lib/pi-subagent.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
@@ -81,6 +81,12 @@ const CONTEXT = [
       ]
     : []),
   ...pilasRules().map((r) => `- ${r}`),
+  // Claude Code difiere las herramientas MCP (ToolSearch): sin esta línea no sabría que existe.
+  ...(subagentPiArgs()
+    ? [
+        `Pilas gives you the tool mcp__pilas__subagente (load it with ToolSearch): a subagent that runs on another model available in Pilas${subagentModels().length ? ` (${subagentModels().map((m) => m.id).join(", ")})` : ""}. Use it when the user asks for one of those models, or for self-contained work a cheaper model can do.`,
+      ]
+    : []),
 ].join("\n\n");
 
 // ─────────────────────────── Salida RPC ───────────────────────────
@@ -550,7 +556,12 @@ async function runSubagent(req: { description?: unknown; task?: unknown; model?:
   if (halted()) return { text: "La tarea se detuvo.", isError: true };
   let toolUseId = typeof req.toolUseId === "string" && req.toolUseId ? req.toolUseId : undefined;
   const at = subCalls.findIndex((x) => (toolUseId ? x.toolUseId === toolUseId : x.key === subKey(req)));
-  if (at >= 0) toolUseId ??= subCalls.splice(at, 1)[0].toolUseId;
+  if (at >= 0) {
+    const [hit] = subCalls.splice(at, 1);
+    toolUseId ??= hit.toolUseId;
+  }
+  // Las que nunca llegaron (Claude las canceló antes) no se acumulan.
+  if (subCalls.length > 20) subCalls.splice(0, subCalls.length - 20);
   return subs.run({ ...req, toolUseId }, signal);
 }
 

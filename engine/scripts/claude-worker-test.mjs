@@ -428,6 +428,11 @@ try {
   const listed = readLines(mcpLog)[0]?.tools?.[0];
   check("subagente: Claude Code recibe la herramienta (--mcp-config) con los modelos de Pilas", listed?.name === "subagente" && /faux\/m/.test(listed.description) && JSON.stringify(listed.inputSchema?.properties?.model?.enum) === '["faux/m"]', listed);
   check("subagente: sin PILAS_SUBAGENT_PI no se le da (args de antes sin --mcp-config)", !readLines(argsLog).some((l) => l.args.includes("--mcp-config")) && readLines(args14)[0]?.args.includes("--mcp-config"));
+  const prompt14 = (a) => a[a.indexOf("--append-system-prompt") + 1] ?? "";
+  check(
+    "subagente: el prompt de Claude dice que existe (ToolSearch la esconde) y con qué modelos; sin subagentes, no",
+    /mcp__pilas__subagente/.test(prompt14(readLines(args14)[0]?.args ?? [])) && /\(faux\/m\)/.test(prompt14(readLines(args14)[0]?.args ?? [])) && !/mcp__pilas__subagente/.test(prompt14(readLines(argsLog)[0]?.args ?? [])),
+  );
   const select14 = w14.events.find((e) => e.method === "select");
   check("subagente: lanzarlo no pregunta; el 🔐 que llega es el de su herramienta (.env), con su nombre", asked14.length === 1 && asked14[0].startsWith("🔐 El subagente «Crear .env» (faux/m)") && /sensible/.test(asked14[0]) && String(select14?.id).startsWith("cc-sub-"), asked14);
   check("subagente: la respuesta volvió a Pi (escribió .env)", existsSync(join(project, ".env")) && readFileSync(join(project, ".env"), "utf8") === "X=1\n");
@@ -450,7 +455,7 @@ try {
   await w14.stop();
 
   // 15. «Detener» en su tarjeta (/pilas-stop <id>) mata a su Pi; Claude recibe el error y sigue.
-  const w15 = start(["--session-id", "r-15"], [subCall("Lento", "LENTO: espera")], (m) => (m.method === "input" ? { value: "ok" } : { value: "Rechazar" }), subEnv);
+  const w15 = start(["--session-id", "r-15"], [subCall("Lento", "LENTO: espera")], (m) => (m.method === "input" ? { value: "ok" } : { value: "Rechazar" }), { ...subEnv, FAKE_CLAUDE_MCP_NO_META: "1" });
   await w15.req({ type: "prompt", message: "lanza el lento" });
   await waitFor(() => subOf(w15)?.status === "running" && llm.open === 1, 20_000);
   const id15 = subOf(w15)?.id;
@@ -459,6 +464,7 @@ try {
   await waitFor(() => w15.events.some((e) => e.type === "agent_settled"), 15_000);
   const end15 = w15.events.find((e) => e.type === "tool_execution_end" && e.toolName === "Agent");
   check("detener: /pilas-stop responde bien, la tarjeta queda detenida y Claude ve el error", s15.success === true && subOf(w15)?.status === "stopped" && end15?.isError === true && /se detuvo/.test(end15.result.content[0].text), { s15, end15, sub: subOf(w15) });
+  check("detener: sin `_meta` de Claude, la llamada se empata igual con su tarjeta (por lo que pasó por el hook)", end15?.result?.details?.agentId === id15, end15?.result?.details);
   await waitFor(() => llm.open === 0 && !piAlive(w15), 5000);
   check("detener: su Pi murió (se cortó su pedido al modelo y ya no está)", llm.open === 0 && llm.closed >= 1 && !piAlive(w15), llm);
   await w15.stop();
