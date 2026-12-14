@@ -242,6 +242,36 @@ try {
   }
   check("detener: turno abortado y el comando hijo de Codex murió", ok9 && end9?.aborted === true && child > 0 && !alive, { ok9, end9, child, alive });
   await w9.stop();
+
+  // 10. Adjuntos (src-tauri/src/attachments.rs): la imagen que pegaste le llega a Codex con `--image`
+  //     (después del `-` del stdin, si no `--image` se lo come), al abrir el hilo y al retomarlo; el archivo
+  //     temporal existe mientras corre y se borra al terminar. get_state dice que ve imágenes.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+  const imgLog = join(dir, "images10.jsonl");
+  const w10 = start(["--session-id", "r-10"], [], () => ({ value: "Rechazar" }), { FAKE_CODEX_IMAGES_LOG: imgLog });
+  const st10 = await w10.req({ type: "get_state" });
+  check("adjuntos: get_state dice que Codex ve imágenes", JSON.stringify(st10.data?.model?.input) === JSON.stringify(["text", "image"]), st10.data?.model);
+  const turnImg = async (message) => {
+    const done = new Promise((r) => {
+      const n = w10.events.filter((e) => e.type === "agent_settled").length;
+      const iv = setInterval(() => w10.events.filter((e) => e.type === "agent_settled").length > n && (clearInterval(iv), r()), 50);
+      setTimeout(() => (clearInterval(iv), r()), 30_000);
+    });
+    const resp = await w10.req({ type: "prompt", message, images: [{ type: "image", data: PNG, mimeType: "image/png" }] });
+    await done;
+    return resp;
+  };
+  await turnImg("¿Qué dice la captura?");
+  await turnImg("¿Y ahora?");
+  const seen10 = existsSync(imgLog) ? readFileSync(imgLog, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  const a10 = readFileSync(argsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l)).slice(-2);
+  check("adjuntos: la imagen le llega a Codex al abrir el hilo y al retomarlo (--image, con su contenido)", seen10.length === 2 && seen10.every((s) => s.length === 1 && s[0].data === PNG && /\.png$/.test(s[0].path)), seen10);
+  check("adjuntos: --image va después del `-` (no se come el stdin) y `resume` también la lleva", a10.length === 2 && a10.every((a) => a.indexOf("--image") > a.indexOf("-")) && a10[1][1] === "resume", a10);
+  check("adjuntos: el archivo temporal de la imagen se borra al terminar", seen10.length === 2 && seen10.every((s) => !existsSync(s[0].path)), seen10.map((s) => s[0]?.path));
+  const file10 = st10.data.sessionFile;
+  await w10.stop();
+  const users10 = readFileSync(file10, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "message" && e.message.role === "user");
+  check("adjuntos: la conversación guarda la imagen como la guarda Pi", users10.length === 2 && users10.every((e) => e.message.content[1]?.type === "image" && e.message.content[1].data === PNG), users10.map((e) => e.message.content.map((b) => b.type)));
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;

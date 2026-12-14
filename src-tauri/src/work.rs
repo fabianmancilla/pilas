@@ -14,6 +14,7 @@ use serde_json::Value;
 use tauri::{ipc::Channel, State};
 
 use crate::{
+    attachments::Attachment,
     changes,
     db::{folder_key, AwaySummary, Db, InboxItem, NewFolder, NewRun, NewTask, Project, ProjectCost, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
@@ -223,7 +224,7 @@ pub async fn task_get(db: DbState<'_>, id: String) -> Result<Option<Task>, Strin
 }
 
 #[tauri::command]
-pub async fn task_create(db: DbState<'_>, subs: State<'_, Subscribers>, task: NewTask) -> Result<Task, String> {
+pub async fn task_create(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, Subscribers>, task: NewTask, attachments: Option<Vec<Attachment>>) -> Result<Task, String> {
     let mut task = task;
     // Captura rápida con texto largo (Ctrl+K «Al backlog»): el texto completo va a las notas (y de ahí
     // al primer mensaje cuando se ejecute) y el título lo pone el modelo barato (F1.12).
@@ -234,7 +235,14 @@ pub async fn task_create(db: DbState<'_>, subs: State<'_, Subscribers>, task: Ne
             task.notes = text.clone();
         }
     }
-    let created = db.task_create(&task)?;
+    let mut created = db.task_create(&task)?;
+    // Adjuntos de una tarea que no se ejecuta todavía (Al backlog): se guardan con ella y sus rutas van a
+    // las notas, que viajan en el primer mensaje cuando se ejecute (compose_first_message).
+    if let Some(items) = attachments.filter(|a| !a.is_empty()) {
+        let saved = crate::attachments::save(&pool.attachments_dir(), &created.id, &items)?;
+        let notes = crate::attachments::compose(&created.notes, &saved).text;
+        created = db.task_update(&created.id, &TaskPatch { notes: Some(notes), ..Default::default() })?;
+    }
     if let Some(text) = long_text {
         titles::spawn(db.inner().clone(), subs.inner().clone(), created.id.clone(), created.title.clone(), text);
     }
@@ -296,13 +304,16 @@ pub struct QuickStart {
     pub permission_mode: Option<String>,
     /// La UI la abre en cuanto se crea (por defecto, sí).
     pub attach: Option<bool>,
+    /// Lo que pegaste o adjuntaste (attachments.rs).
+    pub attachments: Option<Vec<Attachment>>,
 }
 
 /// Tarea nueva y su primera ejecución en un paso (el chat; Ctrl+K «Hazlo ahora» en el punto C).
 #[tauri::command]
 pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, Subscribers>, input: QuickStart) -> Result<RunAndTask, String> {
     let message = input.message.trim();
-    if message.is_empty() {
+    let files = input.attachments.unwrap_or_default();
+    if message.is_empty() && files.is_empty() {
         return Err("escribe qué hay que hacer".into());
     }
     let cwd = input.cwd.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
@@ -320,7 +331,9 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
     };
     let given = input.title.filter(|t| !t.trim().is_empty());
     let auto_title = given.is_none() && titles::needs_title(message);
-    let title = given.unwrap_or_else(|| titles::provisional(message));
+    // Solo adjuntos, sin texto: el título son sus nombres.
+    let names = files.iter().map(|a| crate::attachments::safe_name(&a.name)).collect::<Vec<_>>().join(", ");
+    let title = given.unwrap_or_else(|| titles::provisional(if message.is_empty() { &names } else { message }));
     let project = db.project_get(&project_id)?.ok_or("el proyecto no existe")?;
     let task = db.task_create(&NewTask { project_id: Some(project_id), title, source: Some("quick".into()), ..Default::default() })?;
     if auto_title {
@@ -332,8 +345,9 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
         Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
         _ => message.to_string(),
     };
+    let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, Some(&files))?;
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, permission_mode: input.permission_mode, ..Default::default() };
-    let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
+    let run = pool.start_with(new_run, message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task, reverted: None })
 }
@@ -433,6 +447,8 @@ pub struct TaskRun {
     /// Seguir la conversación del último intento (tarea hecha o importada) en vez de empezar otra.
     pub continue_last: bool,
     pub attach: Option<bool>,
+    /// Lo que pegaste o adjuntaste (attachments.rs).
+    pub attachments: Option<Vec<Attachment>>,
 }
 
 /// Ejecutar una tarea que ya existe (▶ Ejecutar) o continuar su última conversación.
@@ -454,7 +470,8 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
     let (session_file, cwd, message, model) = if input.continue_last {
         let last = runs.iter().rev().find(|r| r.session_file.as_deref().is_some_and(|f| Path::new(f).is_file()));
         let last = last.ok_or("esta tarea no tiene una conversación que continuar")?;
-        let message = input.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("escribe cómo seguimos")?;
+        let has_files = input.attachments.as_ref().is_some_and(|a| !a.is_empty());
+        let message = input.message.as_deref().map(str::trim).filter(|m| !m.is_empty() || has_files).ok_or("escribe cómo seguimos")?;
         // Si la carpeta de entonces ya no existe, la del proyecto.
         let cwd = Some(last.cwd.clone()).filter(|c| Path::new(c).is_dir());
         // Sin elegir otro, la conversación sigue con su modelo (p. ej. el barato de una rutina).
@@ -472,7 +489,8 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
         from_scratch: pool.task_is_clean(&task.id),
         ..Default::default()
     };
-    let run = pool.start(new_run, &message, input.attach.unwrap_or(true))?;
+    let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, input.attachments.as_deref())?;
+    let run = pool.start_with(new_run, message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task, reverted: None })
 }
@@ -486,8 +504,31 @@ pub async fn project_open_folder(app: tauri::AppHandle, db: DbState<'_>, id: Str
 }
 
 #[tauri::command]
-pub async fn run_prompt(pool: PoolState<'_>, run_id: String, message: String, mode: Option<PromptMode>) -> Result<Run, String> {
-    pool.prompt(&run_id, &message, mode.unwrap_or_default()).await
+pub async fn run_prompt(db: DbState<'_>, pool: PoolState<'_>, run_id: String, message: String, mode: Option<PromptMode>, attachments: Option<Vec<Attachment>>) -> Result<Run, String> {
+    let Some(items) = attachments.filter(|a| !a.is_empty()) else {
+        return pool.prompt(&run_id, &message, mode.unwrap_or_default()).await;
+    };
+    let run = db.run_get(&run_id)?.ok_or("la ejecución no existe")?;
+    if run.state == RunState::Closed {
+        return Err("esta ejecución ya se cerró; empieza otra".into());
+    }
+    let message = crate::attachments::prepare(&pool.attachments_dir(), &run.task_id, &message, Some(&items))?;
+    pool.prompt_with(&run_id, message, mode.unwrap_or_default()).await
+}
+
+/// Miniatura de un adjunto de imagen (`data:` URL), solo de la carpeta de adjuntos.
+#[tauri::command]
+pub async fn attachment_preview(pool: PoolState<'_>, path: String) -> Result<Option<String>, String> {
+    let root = pool.attachments_dir();
+    tauri::async_runtime::spawn_blocking(move || crate::attachments::preview(&root, Path::new(&path))).await.map_err(|e| e.to_string())?
+}
+
+/// Abre un adjunto con su programa (Vista previa, Excel…), solo de la carpeta de adjuntos.
+#[tauri::command]
+pub async fn attachment_open(app: tauri::AppHandle, pool: PoolState<'_>, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let real = crate::attachments::inside(&pool.attachments_dir(), Path::new(&path))?;
+    app.opener().open_path(real.to_string_lossy(), None::<&str>).map_err(|e| format!("no pude abrir {}: {e}", real.display()))
 }
 
 #[tauri::command]

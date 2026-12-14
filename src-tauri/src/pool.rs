@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use crate::{
     admission::{self, Slot},
+    attachments::{self, Outgoing},
     changes,
     broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
     db::{Db, Denied, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
@@ -191,7 +192,7 @@ struct Live {
 struct Inner {
     live: HashMap<String, Live>,
     queue: VecDeque<String>,
-    messages: HashMap<String, String>,
+    messages: HashMap<String, Outgoing>,
     /// Ejecuciones que ocupan un lugar (arrancando, trabajando, esperando, te necesita).
     admitted: HashSet<String>,
     attached: HashSet<String>,
@@ -267,8 +268,14 @@ impl Pool {
     /// Crea la ejecución de una tarea con su primer mensaje y la pone en la cola.
     /// `attach`: la UI la tiene abierta (recibe sus eventos crudos desde el primero).
     pub fn start(&self, input: NewRun, message: &str, attach: bool) -> R<Run> {
-        let message = message.trim();
-        if message.is_empty() {
+        self.start_with(input, Outgoing::from(message), attach)
+    }
+
+    /// `start` con adjuntos (attachments.rs): el texto ya trae su bloque de rutas y las imágenes van
+    /// dentro del primer mensaje si el modelo las ve.
+    pub fn start_with(&self, input: NewRun, message: Outgoing, attach: bool) -> R<Run> {
+        let message = Outgoing { text: message.text.trim().to_string(), ..message };
+        if message.text.is_empty() {
             return Err("escribe qué debe hacer la ejecución".into());
         }
         let (run, task) = self.db.run_create(&input)?;
@@ -304,20 +311,23 @@ impl Pool {
 
     /// Escribirle a una ejecución: corrige o encola si está trabajando; si terminó, la continúa.
     pub async fn prompt(&self, run_id: &str, message: &str, mode: PromptMode) -> R<Run> {
-        let message = message.trim();
-        if message.is_empty() {
+        self.prompt_with(run_id, Outgoing::from(message), mode).await
+    }
+
+    /// `prompt` con adjuntos (attachments.rs).
+    pub async fn prompt_with(&self, run_id: &str, message: Outgoing, mode: PromptMode) -> R<Run> {
+        let text = message.text.trim();
+        if text.is_empty() {
             return Err("el mensaje está vacío".into());
         }
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
-        let routed = self.with_route_update(&run, message);
-        let message = routed.as_str();
+        let message = Outgoing { text: self.with_route_update(&run, text), images: message.images };
         match run.state {
             RunState::Working | RunState::Waiting | RunState::NeedsYou => {
                 let proc = self.proc_of(run_id).ok_or("el proceso de esta ejecución no está vivo")?;
                 let behavior = if mode == PromptMode::Steer { "steer" } else { "followUp" };
-                let resp = proc
-                    .request(json!({"type": "prompt", "message": message, "streamingBehavior": behavior}), Duration::from_secs(30))
-                    .await?;
+                let vision = self.vision_of(&proc, &message).await;
+                let resp = proc.request(attachments::prompt_command(&message, vision, Some(behavior)), Duration::from_secs(30)).await?;
                 ok_or_error(&resp)?;
                 self.touch(run_id);
                 Ok(run)
@@ -582,6 +592,11 @@ impl Pool {
 
     pub fn changes_dir(&self) -> &Path {
         &self.cfg.changes_dir
+    }
+
+    /// Adjuntos de las tareas (attachments.rs): `<carpeta de Pilas>/adjuntos`, junto a `agent/`.
+    pub fn attachments_dir(&self) -> PathBuf {
+        attachments::root(&self.cfg.agent_dir)
     }
 
     /// Deshace (o vuelve a aplicar, si `redo`) lo que una ejecución cambió en sus archivos (o solo en
@@ -964,13 +979,13 @@ impl Pool {
 
     // ─────────────────────── Cola ───────────────────────
 
-    fn enqueue(&self, run_id: &str, message: &str) {
+    fn enqueue(&self, run_id: &str, message: Outgoing) {
         let slot = self.slot_for(run_id);
         let mut i = self.lock();
         if !i.queue.iter().any(|id| id == run_id) {
             i.queue.push_back(run_id.to_string());
         }
-        i.messages.insert(run_id.to_string(), message.to_string());
+        i.messages.insert(run_id.to_string(), message);
         i.slots.insert(run_id.to_string(), slot);
     }
 
@@ -1089,7 +1104,7 @@ impl Pool {
 
     // ─────────────────────── Arranque ───────────────────────
 
-    async fn launch(self: Arc<Self>, run_id: String, message: String) {
+    async fn launch(self: Arc<Self>, run_id: String, message: Outgoing) {
         let mut tries = 0u64;
         loop {
             tries += 1;
@@ -1134,7 +1149,7 @@ impl Pool {
         }
     }
 
-    async fn launch_inner(&self, run_id: &str, message: &str) -> R<()> {
+    async fn launch_inner(&self, run_id: &str, message: &Outgoing) -> R<()> {
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
         if run.state != RunState::Starting {
             return Ok(()); // la detuvieron mientras esperaba
@@ -1179,7 +1194,8 @@ impl Pool {
         // Trabajando ANTES de mandar el mensaje: un turno muy rápido no debe adelantarse al estado.
         let (run, _) = self.db.run_apply(run_id, RunEvent::Ready)?;
         self.emit(AppEvent::RunChanged { run });
-        let resp = proc.request(json!({"type": "prompt", "message": message}), Duration::from_secs(60)).await?;
+        let vision = self.vision_of(&proc, message).await;
+        let resp = proc.request(attachments::prompt_command(message, vision, None), Duration::from_secs(60)).await?;
         let data = ok_or_error(&resp)?;
         if data.get("disposition").and_then(Value::as_str) == Some("handled") {
             // Comando de extensión (/algo): no hay turno del agente.
@@ -1894,7 +1910,7 @@ impl Pool {
                     self.emit(AppEvent::RunChanged { run });
                     let me = self.arc();
                     let rid = run_id.to_string();
-                    tauri::async_runtime::spawn(async move { me.launch(rid, RECOVERY_PROMPT.to_string()).await });
+                    tauri::async_runtime::spawn(async move { me.launch(rid, Outgoing::from(RECOVERY_PROMPT)).await });
                 }
                 Err(e) => eprintln!("[pool] recuperar {run_id}: {e}"),
             }
@@ -2202,6 +2218,17 @@ impl Pool {
         };
         if let Some(p) = proc {
             p.kill();
+        }
+    }
+
+    /// ¿El modelo del proceso ve imágenes? Solo se pregunta si el mensaje lleva alguna (attachments.rs).
+    async fn vision_of(&self, proc: &PiProc, message: &Outgoing) -> bool {
+        if message.images.is_empty() {
+            return false;
+        }
+        match proc.request(json!({"type": "get_state"}), Duration::from_secs(15)).await.as_ref().map(ok_or_error) {
+            Ok(Ok(state)) => attachments::sees_images(state),
+            _ => true,
         }
     }
 

@@ -2139,3 +2139,77 @@ fn revision_semanal() {
         pool.shutdown();
     });
 }
+
+/// Adjuntos (attachments.rs) de punta a punta con Pi real: la captura que pegaste se guarda con la tarea y
+/// llega AL MODELO dentro del mensaje (un modelo falso que ve imágenes la recibe como `image_url`), con el
+/// bloque de rutas en el texto; a un modelo que no ve imágenes no se le manda (solo la ruta, y lo dice).
+/// Seguir la conversación con otra imagen (`prompt_with`) también la lleva.
+/// `cargo test --lib -- --ignored adjuntos_llegan_al_modelo --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn adjuntos_llegan_al_modelo() {
+    use crate::attachments::{self, Attachment};
+    tauri::async_runtime::block_on(async {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==";
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-adj-{}", new_id("d"))));
+        let seen: Arc<StdMutex<Vec<Value>>> = Arc::default();
+        let log = seen.clone();
+        let script: Script = Arc::new(move |body: &Value| {
+            log.lock().unwrap().push(body.clone());
+            Reply::Text("ok".into())
+        });
+        let fake = fake_server_with(Duration::from_millis(20), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        // Dos modelos: `mv` ve imágenes, `m1` no.
+        let cost = json!({"input": FAKE_PRICE_IN, "output": FAKE_PRICE_OUT, "cacheRead": 0, "cacheWrite": 0});
+        let models = json!({"providers": {"falso-remoto": {"baseUrl": format!("http://127.1:{}/v1", fake.port), "api": "openai-completions", "apiKey": "falso", "models": [
+            {"id": "m1", "name": "Falso", "cost": cost, "input": ["text"]},
+            {"id": "mv", "name": "Falso con vista", "cost": cost, "input": ["text", "image"]}
+        ]}}});
+        std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
+        let (db, _events, pool) = test_pool_env(&tmp, agent.clone(), 4, &[("PILAS_PERMISSIONS", "seguro".to_string())]);
+        // Con PILAS_HOME, `agent` es <PILAS_HOME>/agent: los adjuntos quedan junto a él, no en ~/.pilas.
+        assert_eq!(pool.attachments_dir(), tmp.0.join("adjuntos"));
+        let files = || vec![Attachment { name: "Captura de pantalla.png".into(), data: PNG.into() }, Attachment { name: "ventas:2026.pdf".into(), data: "JVBERi0xLjcgaG9sYQ==".into() }];
+        let user_of = |body: &Value| body["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").last().cloned().unwrap_or(Value::Null);
+
+        // 1. Modelo que ve imágenes: la imagen va dentro; el PDF, por su ruta.
+        let task = db.task_create(&NewTask { title: "Con captura".into(), ..Default::default() }).unwrap();
+        let msg = attachments::prepare(&pool.attachments_dir(), &task.id, "¿Qué dice la captura?", Some(&files())).unwrap();
+        let run = pool.start_with(NewRun { task_id: task.id.clone(), model: Some("falso-remoto/mv".into()), ..Default::default() }, msg, false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión", |r| matches!(r.state, RunState::Review | RunState::Failed), 90).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        let dir = tmp.0.join("adjuntos").join(&task.id);
+        let png = dir.join("Captura de pantalla.png");
+        let pdf = dir.join("ventas_2026.pdf");
+        assert!(png.is_file() && pdf.is_file(), "guardados con la tarea: {:?}", std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()));
+        let user = user_of(seen.lock().unwrap().last().unwrap());
+        let raw = user.to_string();
+        assert!(raw.contains(&format!("data:image/png;base64,{PNG}")), "la imagen llegó al modelo: {raw:.600}");
+        let text = text_of(&user);
+        assert!(text.starts_with("¿Qué dice la captura?") && text.contains(attachments::HEAD) && text.contains(&pdf.display().to_string()) && text.contains(attachments::NOTE_SEEN), "{text}");
+        println!("modelo con vista: imagen dentro + rutas ({} bytes de mensaje)", raw.len());
+
+        // 2. Seguir la conversación con otra captura (prompt_with): también llega.
+        let before = seen.lock().unwrap().len();
+        let more = attachments::prepare(&pool.attachments_dir(), &task.id, "", Some(&files()[..1])).unwrap();
+        pool.prompt_with(&run.id, more, PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &run.id, "revisión 2", |r| r.state == RunState::Review && seen.lock().unwrap().len() > before, 90).await;
+        let user = user_of(seen.lock().unwrap().last().unwrap());
+        let text = text_of(&user);
+        assert!(user.to_string().contains(PNG) && text.contains(&dir.join("Captura de pantalla (2).png").display().to_string()), "{text}");
+
+        // 3. Modelo que no ve imágenes: no se le manda la imagen; sí la ruta y el aviso.
+        let task2 = db.task_create(&NewTask { title: "Sin vista".into(), ..Default::default() }).unwrap();
+        let msg = attachments::prepare(&pool.attachments_dir(), &task2.id, "¿Qué dice?", Some(&files())).unwrap();
+        let before = seen.lock().unwrap().len();
+        let run2 = pool.start_with(NewRun { task_id: task2.id.clone(), model: Some("falso-remoto/m1".into()), ..Default::default() }, msg, false).unwrap();
+        wait_run(&db, &run2.id, "revisión", |r| r.state == RunState::Review && seen.lock().unwrap().len() > before, 90).await;
+        let user = user_of(seen.lock().unwrap().last().unwrap());
+        let text = text_of(&user);
+        assert!(!user.to_string().contains(PNG), "no se le mandó la imagen: {user:.400}");
+        assert!(text.contains(attachments::NOTE_BLIND) && text.contains(&tmp.0.join("adjuntos").join(&task2.id).join("Captura de pantalla.png").display().to_string()), "{text}");
+        println!("modelo sin vista: solo rutas y el aviso");
+        pool.shutdown();
+    });
+}
