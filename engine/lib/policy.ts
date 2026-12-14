@@ -34,6 +34,11 @@ const SHELL_RULES: Rule[] = [
   { id: "git-destructivo", re: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|rebase\b|stash\s+(drop|clear)|checkout\s+--\s|checkout\s+\.(\s*$|\s*[;&|])|restore\s+(?!--staged)\S)/i, reason: "descartar cambios o reescribir la historia de git" },
   // `git stash` a secas aparta TODOS los cambios sin commit, también los de otras tareas que trabajan ahí.
   { id: "git-stash", re: /\bgit\s+stash(?=\s*($|[;&|)])|\s+(push|save)\b|\s+-)/i, reason: "apartar con git stash los cambios sin commit (también los de otras tareas)" },
+  // Reescribe el último commit, que quizá ya se subió (pedir antes de cambiar historia compartida).
+  { id: "git-amend", re: /\bgit\s+commit\b[^|;&\n]*\s--amend\b/i, reason: "reescribir el último commit (git commit --amend), que quizá ya se subió" },
+  { id: "git-no-verify", re: /\bgit\s+(commit|push|merge|rebase|am)\b[^|;&\n]*\s--no-verify\b/i, reason: "saltarse las revisiones del repositorio (--no-verify)" },
+  // `audit fix --force` sube versiones mayores sin preguntar y puede romper el proyecto.
+  { id: "forzar-dependencias", re: /\b(npm|pnpm)\s+audit\s+fix\b[^|;&\n]*\s--force\b/i, reason: "cambiar dependencias a la fuerza (audit fix --force puede subir versiones mayores)" },
   { id: "publicar-paquete", re: /\b(npm|pnpm|yarn)\s+(publish|unpublish)\b|\bcargo\s+publish\b|\btwine\s+upload\b/i, reason: "publicar un paquete" },
   { id: "instalar-sistema", re: /\b(npm|pnpm|yarn)\s+(i|install|add)\b[^|;&\n]*\s(-g|--global)\b|\b(winget|choco|scoop)\s+(install|uninstall|upgrade)\b|\bpip3?\s+install\b|\buv\s+tool\s+install\b|\bcargo\s+install\b|\bmsiexec\b|\bAdd-AppxPackage\b/i, reason: "instalar o desinstalar software" },
   { id: "script-remoto", re: /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sh|bash|zsh|iex|Invoke-Expression|powershell|pwsh|python)\b/i, reason: "descargar y ejecutar un script" },
