@@ -43,7 +43,7 @@ def run(script: str, *args: str) -> dict:
     env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         [sys.executable, str(SCRIPTS / script), *map(str, args)],
-        capture_output=True, env=env, check=False)
+        capture_output=True, env=env, check=False, timeout=120)
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
     return json.loads(proc.stdout.decode("utf-8"))
 
@@ -177,6 +177,39 @@ class TestEdit:
         para = next(p for p in doc.paragraphs if "REPLACED" in p.text)
         run_ = next(r for r in para.runs if "REPLACED" in r.text)
         assert run_.bold is True  # formatting survived
+
+    def test_replace_with_text_that_contains_the_needle(self, workdir: Path):
+        # "Mundo" -> "Mundo editado" used to loop forever (the new text matched again).
+        path = workdir / "needle.docx"
+        doc = Document()
+        doc.add_paragraph("Hola Mundo y Mundo")      # one run, twice
+        p = doc.add_paragraph()
+        p.add_run("Adiós Mu")
+        p.add_run("ndo").bold = True               # across runs
+        p.add_run(" cruel")
+        doc.save(path)
+        out = workdir / "needle-out.docx"
+        res = run("docx_edit.py", "replace", path, "--find", "Mundo",
+                  "--replace", "Mundo editado", "-o", out)
+        assert res["replacements"] == 3
+        texts = [q.text for q in Document(str(out)).paragraphs]
+        assert texts[0] == "Hola Mundo editado y Mundo editado"
+        assert texts[1] == "Adiós Mundo editado cruel"
+
+    def test_replace_reports_every_occurrence(self, workdir: Path):
+        path = workdir / "many.docx"
+        doc = Document()
+        p = doc.add_paragraph()
+        p.add_run("aXa")
+        p.add_run("Xa").italic = True
+        doc.save(path)
+        out = workdir / "many-out.docx"
+        res = run("docx_edit.py", "replace", path, "--find", "a",
+                  "--replace", "aa", "-o", out)
+        assert res["replacements"] == 3
+        para = Document(str(out)).paragraphs[0]
+        assert para.text == "aaXaaXaa"
+        assert para.runs[1].italic is True and para.runs[1].text == "Xaa"
 
     def test_set_cell(self, created: Path, workdir: Path):
         out = workdir / "cell.docx"
