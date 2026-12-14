@@ -25,6 +25,10 @@
  *   `pilas:subagents`, con sus pasos en `<sesión>.tareas/`); cada turno que abre solo es un turno más
  *   (`agent_start` … `agent_settled`); sus herramientas pasan por la misma política. Solo si la
  *   detuviste se niega todo (y se detiene lo de fondo con `stop_task`) hasta que le vuelvas a escribir.
+ * - «Subagente de Pilas»: además de sus subagentes propios, Claude Code tiene la herramienta MCP
+ *   `mcp__pilas__subagente` para lanzar uno que corre con otro modelo de Pilas (GLM, uno local…). Lo corre
+ *   un Pi aparte (engine/lib/pi-subagent.ts) con los permisos y turnos de Pilas y su tarjeta en el mismo
+ *   widget; para la ventana y la política es un `Agent`.
  *
  * Argumentos (los de Pi que no usa se ignoran): --agent-dir, --session-dir, --session <archivo> |
  * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku|fable>.
@@ -37,7 +41,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
-import { classify, discardTargets, MODES, type Mode } from "../lib/policy.ts";
+import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
+import { PiSubagents, SUBAGENT_LABEL } from "../lib/pi-subagent.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
@@ -182,6 +187,9 @@ export function asPiTool(name: string, input: Record<string, any>): { name: stri
     case "Task":
     case "Agent":
       return { name: "Agent", args: { description: input?.description, prompt: input?.prompt, subagent_type: input?.subagent_type } };
+    case PILAS_SUBAGENT_TOOL:
+      // «Subagente de Pilas»: para la ventana (tarjeta de subagente) y la política, un `Agent` más.
+      return { name: "Agent", args: { description: input?.description, prompt: input?.task, subagent_type: SUBAGENT_LABEL, model: input?.model } };
     default:
       return { name, args: input ?? {} };
   }
@@ -250,6 +258,7 @@ async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; re
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   if (ev.tool_use_id) gated.add(String(ev.tool_use_id));
   else gateWithoutIds = true;
+  if (ev.tool_name === PILAS_SUBAGENT_TOOL && ev.tool_use_id) subCalls.push({ key: subKey(ev.tool_input), toolUseId: String(ev.tool_use_id) });
   return { allow: true };
 }
 /** Si el CLI no manda `tool_use_id` al hook, no se puede saber qué pasó por gate: no se vigila. */
@@ -424,12 +433,11 @@ let bgTimer: ReturnType<typeof setTimeout> | undefined;
 function flushBg() {
   if (bgTimer) clearTimeout(bgTimer);
   bgTimer = undefined;
-  const agents = [...bg.values()]
-    .sort((a, b) => a.startedAt - b.startedAt)
-    .map(({ toolUseId: _t, backgrounded: _b, ...v }) => ({ ...v, canSteer: false }));
-  // `totalCostUsd` en 0: lo que gastan los subagentes de Claude Code ya va en el `total_cost_usd` del
-  // proceso (lo suma el siguiente `result`); contarlo aquí lo duplicaría (runs.rs › ExtraCost).
-  setWidget(SUBAGENTS_KEY, [JSON.stringify({ v: 1, at: Date.now(), totalCostUsd: 0, agents, workflows: [] })]);
+  const agents = [...[...bg.values()].map(({ toolUseId: _t, backgrounded: _b, ...v }) => ({ ...v, canSteer: false })), ...subs.views()].sort((a, b) => a.startedAt - b.startedAt);
+  // `totalCostUsd`: solo lo de los subagentes de Pilas (otro modelo, otra cuenta). Lo que gastan los
+  // subagentes propios de Claude Code ya va en el `total_cost_usd` del proceso (lo suma el siguiente
+  // `result`); contarlo aquí lo duplicaría (runs.rs › ExtraCost).
+  setWidget(SUBAGENTS_KEY, [JSON.stringify({ v: 1, at: Date.now(), totalCostUsd: subs.totalCost(), agents, workflows: [] })]);
 }
 const publishBg = () => {
   if (!bgTimer) bgTimer = setTimeout(flushBg, 150);
@@ -509,6 +517,41 @@ function bgEnded(t: BgTask) {
     customType: "subagents:record",
     data: { id: t.id, type: t.type, description: t.description, status: t.status, startedAt: t.startedAt, completedAt: t.completedAt, sessionFile: t.sessionFile, result: t.result, error: t.error },
   });
+}
+
+// ─────────────────────────── «Subagente de Pilas» ───────────────────────────
+//
+// Claude Code llama `mcp__pilas__subagente` (su servidor MCP le pasa el pedido a ClaudeChanges, que lo
+// trae aquí) y un Pi aparte lo hace con el modelo elegido (engine/lib/pi-subagent.ts). Su tarjeta va en la
+// misma foto que lo de fondo de Claude Code; sus diálogos y turnos se reenvían a Pilas.
+
+const subs = new PiSubagents({
+  send,
+  mode: () => rt.mode,
+  agentDir,
+  cwd,
+  dir: () => `${sessionFile.replace(/\.jsonl$/i, "")}.tareas`,
+  changed: () => publishBg(),
+  ended: (v) =>
+    writeEntry({
+      type: "custom",
+      customType: "subagents:record",
+      data: { id: v.id, type: v.type, description: v.description, status: v.status, startedAt: v.startedAt, completedAt: v.completedAt, sessionFile: v.sessionFile, result: v.result, error: v.error },
+    }),
+});
+
+/** Llamadas a la herramienta que gate dejó pasar y aún no llegan al servidor MCP (para saber de qué
+ *  `tool_use_id` es cada pedido si Claude Code no lo manda en `_meta`). */
+const subCalls: { key: string; toolUseId: string }[] = [];
+const subKey = (input: any) => JSON.stringify([String(input?.description ?? ""), String(input?.task ?? ""), String(input?.model ?? "")]);
+
+/** Un pedido del servidor MCP: corre el subagente y devuelve lo que verá Claude. */
+async function runSubagent(req: { description?: unknown; task?: unknown; model?: unknown; toolUseId?: unknown }, signal: AbortSignal) {
+  if (halted()) return { text: "La tarea se detuvo.", isError: true };
+  let toolUseId = typeof req.toolUseId === "string" && req.toolUseId ? req.toolUseId : undefined;
+  const at = subCalls.findIndex((x) => (toolUseId ? x.toolUseId === toolUseId : x.key === subKey(req)));
+  if (at >= 0) toolUseId ??= subCalls.splice(at, 1)[0].toolUseId;
+  return subs.run({ ...req, toolUseId }, signal);
 }
 
 /** Anota a qué modelo apuntó el alias (`opus` → `claude-opus-5-5`) en `<agente>/claude-models.json`: con
@@ -652,6 +695,8 @@ function procEnded(p: Proc, why?: string) {
   p.stop.abort();
   void p.changes.stop();
   if (proc === p) proc = undefined;
+  // Sus subagentes de Pilas tampoco siguen (nadie recibiría su resultado).
+  subs.stopAll("Claude Code se cerró.");
   // Lo de fondo muere con el proceso: se dice (y la tarjeta queda «detenida»).
   const live = liveBg();
   if (live.length) {
@@ -668,7 +713,7 @@ function procEnded(p: Proc, why?: string) {
 
 function startProc(): Proc {
   const stop = new AbortController();
-  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate });
+  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
   const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve() };
   p.ready = (async () => {
     const extra = await changes.start();
@@ -907,10 +952,11 @@ function onClaude(p: Proc, ev: any) {
         text = text.replace(/^PreToolUse:\w+ hook (?:error|blocking error)[^:]*:\s*/i, "");
         // Lanzó algo de fondo (o un subagente): la tarjeta de la ventana la empata por `agentId`.
         const task = bg.get(bgByToolUse.get(b.tool_use_id) ?? "");
-        const details = task ? { agentId: task.id, ...(task.kind === "command" ? { background: "command", displayName: COMMAND_LABEL } : {}) } : {};
+        const sub = subs.byToolUse(String(b.tool_use_id));
+        const details = task ? { agentId: task.id, ...(task.kind === "command" ? { background: "command", displayName: COMMAND_LABEL } : {}) } : sub ? { agentId: sub.id, modelName: sub.model } : {};
         const result = { content: [{ type: "text", text }], details };
         send({ type: "tool_execution_end", toolCallId: b.tool_use_id, toolName: name, result, isError: b.is_error === true });
-        writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, ...(task ? { details } : {}), isError: b.is_error === true, timestamp: Date.now() } });
+        writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, ...(task || sub ? { details } : {}), isError: b.is_error === true, timestamp: Date.now() } });
         if (b.is_error !== true && !gated.has(String(b.tool_use_id))) bypassed(p, name);
       }
       break;
@@ -1048,6 +1094,7 @@ async function slash(message: string): Promise<string | undefined> {
   }
   if (cmd === "pilas-stop") {
     // «Detener» en la tarjeta de un subagente o comando de fondo de Claude Code.
+    if (subs.has(rest[0] ?? "")) return subs.stop(rest[0]);
     const t = bg.get(rest[0] ?? "");
     if (!t || !ACTIVE_BG.has(t.status)) return "ya no está corriendo";
     if (!proc) return "Claude Code no está corriendo";
@@ -1111,6 +1158,8 @@ async function onCommand(c: any) {
       // Detenerla detiene también lo de fondo, y nada más corre hasta que le escribas.
       stoppedByUser = true;
       void stopAllBg(proc);
+      const n = subs.stopAll("Detuviste la tarea.");
+      if (n) notify(`Se ${n === 1 ? "detuvo" : "detuvieron"} ${plural(n, "subagente de Pilas", "subagentes de Pilas")}.`, "warning");
       const t = turn;
       if (t) {
         t.aborted = true;
@@ -1153,6 +1202,7 @@ async function onCommand(c: any) {
     case "clear_queue":
       return respond(id, type, { steering: [], followUp: [] });
     case "extension_ui_response": {
+      if (subs.answer(c)) return; // de un subagente de Pilas: va a su Pi
       const fn = pendingUI.get(String(c.id));
       fn?.(c);
       return;
@@ -1179,6 +1229,7 @@ stdin.on("line", (line) => {
 });
 stdin.on("close", () => {
   flushHeld();
+  subs.killAll();
   const p = proc;
   p?.c?.stdin?.end();
   killTree(p?.c);
