@@ -41,6 +41,9 @@ import { classify, discardTargets, MODES, type Mode } from "../lib/policy.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
+import { blocksEnabled } from "../extensions/blocks.ts";
+import { pilasRules } from "../extensions/rules.ts";
+import { promptText } from "../../src/ui/blocks/spec.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 
@@ -60,11 +63,20 @@ let model = arg("--claude-model") ?? "sonnet";
 const CLAUDE_BIN = process.env.PILAS_CLAUDE_BIN || "claude";
 const PROVIDER = "claude-code";
 const cwd = process.cwd();
-/** Lo único que Claude Code necesita saber de Pilas (va al final de su prompt). */
-const CONTEXT =
+/** Lo que Claude Code necesita saber de Pilas (va al final de su prompt): permisos, idioma y, en
+ *  conversaciones de Pilas, los mismos bloques y reglas que ve Pi (blocks.ts y rules.ts: una sola fuente). */
+const CONTEXT = [
   "Trabajas dentro de Pilas, el asistente del usuario. Pilas decide los permisos de cada herramienta: si te niega una, " +
-  "el usuario no la autorizó; no la intentes de otra forma ni hables de hooks: di qué necesitabas y sigue con lo que puedas. " +
-  "Responde en el idioma del usuario.";
+    "el usuario no la autorizó; no la intentes de otra forma ni hables de hooks: di qué necesitabas y sigue con lo que puedas. " +
+    "Responde en el idioma del usuario.",
+  ...(blocksEnabled()
+    ? [
+        promptText(),
+        "To offer the user choices, write a :::opciones block (Pilas shows it as buttons); do not use the AskUserQuestion tool.",
+      ]
+    : []),
+  ...pilasRules().map((r) => `- ${r}`),
+].join("\n\n");
 
 // ─────────────────────────── Salida RPC ───────────────────────────
 

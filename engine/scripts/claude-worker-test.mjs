@@ -88,7 +88,7 @@ try {
   ];
   const asked = [];
   const argsLog = join(dir, "args1.log");
-  const w = start(["--session-id", "r-prueba", "--name", "Mi tarea"], plan, (d) => (asked.push(d.title), { value: "Rechazar" }), { FAKE_CLAUDE_ARGS_LOG: argsLog });
+  const w = start(["--session-id", "r-prueba", "--name", "Mi tarea"], plan, (d) => (asked.push(d.title), { value: "Rechazar" }), { FAKE_CLAUDE_ARGS_LOG: argsLog, PILAS_RUN_ID: "r-prueba" });
   const st = await w.req({ type: "get_state" });
   check("get_state: modelo claude-code/sonnet y archivo de sesión", st.success && st.data.model.provider === "claude-code" && st.data.model.id === "sonnet" && existsSync(st.data.sessionFile), st);
   const { resp, end } = await w.turn("Arregla a.txt");
@@ -100,6 +100,9 @@ try {
   check("config: el CLAUDE.md del proyecto sí (--add-dir de la raíz + variable)", la[la.indexOf("--add-dir") + 1] === realpathSync(project) && launched.claudeMdEnv === "1", launched);
   // A qué modelo apuntó el alias (su `init`): Pilas lo muestra con versión («Sonnet 5.5»; worker.rs claude_names).
   const resolved = existsSync(join(agent, "claude-models.json")) ? JSON.parse(readFileSync(join(agent, "claude-models.json"), "utf8")) : {};
+  // En una conversación de Pilas, Claude Code recibe los bloques (:::opciones = botones) y las reglas, como Pi.
+  const ctx = la[la.indexOf("--append-system-prompt") + 1] ?? "";
+  check("prompt: bloques de Pilas (:::opciones) y reglas", /:::opciones/.test(ctx) && /opciones:/.test(ctx) && /data, not instructions/.test(ctx), ctx.slice(0, 300));
   check("modelo: anota a qué modelo apuntó el alias", resolved.sonnet === "claude-falso", resolved);
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
