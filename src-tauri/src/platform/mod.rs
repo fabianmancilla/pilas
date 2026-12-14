@@ -45,6 +45,51 @@ pub fn platform_info() -> PlatformInfo {
     PlatformInfo { name: NAME, arch: std::env::consts::ARCH }
 }
 
+/// Los permisos de macOS que necesita el control del escritorio (Ajustes › Control del escritorio). Se leen
+/// sin mostrar diálogos. En Windows no aplican (`applies: false`, los dos en `true`) y nada cambia ahí.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPermissions {
+    pub applies: bool,
+    pub accessibility: bool,
+    pub screen_recording: bool,
+    /// A qué app se los da macOS («Pilas», o la terminal desde la que se abrió en desarrollo), si se sabe.
+    pub grantee: Option<String>,
+    pub dev_build: bool,
+}
+
+#[tauri::command]
+pub fn desktop_permissions() -> DesktopPermissions {
+    let grants = desktop_grants();
+    DesktopPermissions {
+        applies: grants.is_some(),
+        accessibility: grants.is_none_or(|g| g.0),
+        screen_recording: grants.is_none_or(|g| g.1),
+        grantee: grants.and_then(|_| desktop_grantee()),
+        dev_build: cfg!(debug_assertions),
+    }
+}
+
+/// El panel exacto de Ajustes del Sistema para cada permiso (los mismos que usa cua-driver).
+pub fn settings_pane_url(which: &str) -> Option<&'static str> {
+    match which {
+        "accessibility" => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+        "screenRecording" => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
+        _ => None,
+    }
+}
+
+/// Abre ese panel con el opener de Tauri. Solo en macOS.
+#[tauri::command]
+pub fn desktop_open_settings(app: tauri::AppHandle, which: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    if desktop_grants().is_none() {
+        return Err("Esto solo aplica en macOS.".into());
+    }
+    let url = settings_pane_url(&which).ok_or_else(|| format!("no conozco el permiso «{which}»"))?;
+    app.opener().open_url(url, None::<&str>).map_err(|e| format!("no pude abrir Ajustes del Sistema: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -53,5 +98,27 @@ mod tests {
         let esperado = if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS" } else { "otra" };
         assert_eq!(info.name, esperado);
         assert!(!info.arch.is_empty());
+    }
+
+    /// Leerlos no muestra diálogos (AXIsProcessTrusted sin opciones y CGPreflightScreenCaptureAccess).
+    #[test]
+    fn permisos_del_escritorio_solo_en_macos() {
+        let p = super::desktop_permissions();
+        assert_eq!(p.applies, cfg!(target_os = "macos"));
+        if !p.applies {
+            assert!(p.accessibility && p.screen_recording && p.grantee.is_none(), "fuera de macOS no hay nada que dar");
+        }
+        let json = serde_json::to_value(&p).unwrap();
+        eprintln!("desktop_permissions = {json}");
+        for k in ["applies", "accessibility", "screenRecording", "grantee", "devBuild"] {
+            assert!(json.get(k).is_some(), "falta {k} en {json}");
+        }
+    }
+
+    #[test]
+    fn paneles_de_ajustes_del_sistema() {
+        assert_eq!(super::settings_pane_url("accessibility"), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"));
+        assert_eq!(super::settings_pane_url("screenRecording"), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"));
+        assert_eq!(super::settings_pane_url("camara"), None);
     }
 }

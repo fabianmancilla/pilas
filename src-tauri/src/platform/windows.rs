@@ -151,3 +151,12 @@ pub fn engine_extract(archive: &Path, into: &Path) -> Result<(), String> {
 
 /// Nada que hacer: Windows no marca lo que baja curl.
 pub fn engine_trust(_dir: &Path, _exe: &Path) {}
+
+/// Control del escritorio: Windows no pide permisos de Accesibilidad ni de Grabación de pantalla.
+pub fn desktop_grants() -> Option<(bool, bool)> {
+    None
+}
+
+pub fn desktop_grantee() -> Option<String> {
+    None
+}

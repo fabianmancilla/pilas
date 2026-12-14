@@ -30,6 +30,15 @@ pub const ENGINE_READY: &str = "Motor listo.";
 
 pub fn engine_trust(_dir: &Path, _exe: &Path) {}
 
+/// Control del escritorio: sin permisos de macOS que dar (el escritorio está apagado aquí).
+pub fn desktop_grants() -> Option<(bool, bool)> {
+    None
+}
+
+pub fn desktop_grantee() -> Option<String> {
+    None
+}
+
 /// Memoria de la GPU: sin medir aquí (como antes en todo lo que no era Windows).
 pub mod mem {
     use crate::gpumem::Gpu;
