@@ -6,7 +6,7 @@
 // Claude ve el motivo), dontAsk sin respuesta = no corre, archivo de sesión con formato de Pi,
 // reanudar la conversación (--resume y costo acumulado) y /pilas-permissions.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -21,6 +21,7 @@ const check = (name, ok, extra) => {
   if (!ok) fail++;
 };
 
+const readLines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 const dir = mkdtempSync(join(tmpdir(), "pilas-ccw-"));
 const project = join(dir, "proyecto");
 const agent = join(dir, "agent");
@@ -86,10 +87,17 @@ try {
     { tool: "Edit", file_path: join(project, "a.txt"), old_string: "dos", new_string: "DOS" },
   ];
   const asked = [];
-  const w = start(["--session-id", "r-prueba", "--name", "Mi tarea"], plan, (d) => (asked.push(d.title), { value: "Rechazar" }));
+  const argsLog = join(dir, "args1.log");
+  const w = start(["--session-id", "r-prueba", "--name", "Mi tarea"], plan, (d) => (asked.push(d.title), { value: "Rechazar" }), { FAKE_CLAUDE_ARGS_LOG: argsLog });
   const st = await w.req({ type: "get_state" });
   check("get_state: modelo claude-code/sonnet y archivo de sesión", st.success && st.data.model.provider === "claude-code" && st.data.model.id === "sonnet" && existsSync(st.data.sessionFile), st);
   const { resp, end } = await w.turn("Arregla a.txt");
+  // Sin la configuración personal ni la del repo; sí el CLAUDE.md del proyecto (engine/lib/claude-config.ts).
+  const launched = readLines(argsLog)[0] ?? {};
+  const la = launched.args ?? [];
+  const ss = la.indexOf("--setting-sources");
+  check("config: ninguna fuente de ajustes (ni ~/.claude ni el repo)", ss >= 0 && la[ss + 1] === "" && la.indexOf("--setting-sources", ss + 1) < 0, la);
+  check("config: el CLAUDE.md del proyecto sí (--add-dir de la raíz + variable)", la[la.indexOf("--add-dir") + 1] === realpathSync(project) && launched.claudeMdEnv === "1", launched);
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
   check("herramientas con nombres de Pi (bash, write, bash, edit)", JSON.stringify(starts) === JSON.stringify(["bash", "write", "bash", "edit"]), starts);
@@ -227,7 +235,6 @@ try {
   };
   const count = (w, type) => w.events.filter((e) => e.type === type).length;
   const stoppedDenials = (w) => w.events.filter((e) => e.type === "tool_execution_end" && /se detuvo/.test(e.result?.content?.[0]?.text ?? "")).length;
-  const readLines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 
   // 10. Comando y subagente de fondo: el turno se asienta igual; el subagente usa una herramienta fuera
   //     del turno (pasa por la política, no se niega); cada vez que algo termina, Claude abre un turno

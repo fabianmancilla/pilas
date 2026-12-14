@@ -17,6 +17,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { ClaudeChanges } from "../lib/claude-changes.ts";
+import { claudeIsolation } from "../lib/claude-config.ts";
 import { lessonsFor } from "../lib/lessons.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { changesEnabled } from "../lib/turns.ts";
@@ -85,6 +86,9 @@ export default function (pi: ExtensionAPI) {
         params.mode === "plan" ? "plan" : "acceptEdits",
       ];
       if (params.resumeSessionId) args.push("--resume", params.resumeSessionId);
+      // Sin la configuración personal del usuario ni la del repo; sí el CLAUDE.md del proyecto (claude-config.ts).
+      const iso = claudeIsolation(cwd);
+      args.push(...iso.args);
       // Con Pilas, sus cambios en archivos van a la cola de cambios (turno por archivo y diario).
       const changes = changesEnabled() && params.mode !== "plan" ? new ClaudeChanges(cwd, signal) : undefined;
       if (changes) args.push(...(await changes.start()));
@@ -121,7 +125,7 @@ export default function (pi: ExtensionAPI) {
       };
 
       const [bin, pre] = /\.(m?js|ts)$/i.test(CLAUDE_BIN) ? [process.execPath, [CLAUDE_BIN]] : [CLAUDE_BIN, []];
-      const env = { ...process.env, ...changes?.env() };
+      const env = { ...process.env, ...iso.env, ...changes?.env() };
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         // Cancelar mata todo el árbol de Claude Code (en macOS/Linux, por grupo de procesos: process-tree.ts).
         const child = spawnTree(bin, [...pre, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
