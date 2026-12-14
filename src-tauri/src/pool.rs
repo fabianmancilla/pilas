@@ -1423,6 +1423,7 @@ impl Pool {
             Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
             Effect::DialogAbandoned(dialog_id) => self.close_dialog(run_id, &dialog_id, "se canceló"),
             Effect::TurnSettled { aborted, error } => self.settle(run_id, aborted, error),
+            Effect::TurnStarted => self.self_started(run_id),
             Effect::ExtraCost(usd) => {
                 if let Ok(run) = self.db.run_add_extra_cost(run_id, usd) {
                     self.emit(AppEvent::RunChanged { run });
@@ -1691,6 +1692,40 @@ impl Pool {
         }
     }
 
+    /// El agente abrió un turno por su cuenta en una ejecución ya terminada (revisión o falla): Claude
+    /// Code al acabar un subagente o un comando de fondo, una extensión de Pi (p. ej. pi-subagents al
+    /// terminar uno en segundo plano). Vuelve a «trabajando» —y su tarea a «haciendo»— como si le
+    /// hubieras escrito, y se asienta igual con su `agent_settled`. Ocupa lugar en el pool aunque pase
+    /// del límite de ejecuciones a la vez: el proceso ya está vivo y trabajando (no se le puede hacer
+    /// esperar), y contarla evita que el reaper la apague. Desde detenida o cerrada no aplica.
+    fn self_started(&self, run_id: &str) {
+        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
+        if !matches!(run.state, RunState::Review | RunState::Failed) {
+            return; // la arrancó el pool (ya trabaja) o la detuviste/cerraste
+        }
+        let (run, task) = match self.db.run_apply(run_id, RunEvent::SelfStarted) {
+            Ok(r) => r,
+            Err(e) => return eprintln!("[pool] {run_id} retomó solo: {e}"),
+        };
+        let run = self.db.run_update(run_id, &RunPatch { error: Some(None), ..Default::default() }).unwrap_or(run);
+        // Su aviso de «para revisar» (o la falla) ya no vale: al asentarse deja otro.
+        let n = self.db.inbox_resolve_for_run(run_id, &["review", "question", "failure"], None, "siguió por su cuenta").unwrap_or(0);
+        let slot = self.slot_for(run_id);
+        {
+            let mut i = self.lock();
+            i.admitted.insert(run_id.to_string());
+            i.slots.insert(run_id.to_string(), slot);
+        }
+        if let Some(task) = task {
+            self.emit(AppEvent::TaskChanged { task });
+        }
+        if n > 0 {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        self.emit(AppEvent::RunChanged { run });
+        self.emit_pool();
+    }
+
     /// Fin de turno: revisión, falla o detenida. Después trae resumen y costo.
     fn settle(&self, run_id: &str, aborted: bool, error: Option<String>) {
         self.expire_dialogs(run_id, "caducó");
@@ -1781,11 +1816,11 @@ impl Pool {
     }
 
     fn on_exit(&self, run_id: &str, generation: u64, code: Option<i32>) {
-        let (was_stopping, pid) = {
+        let (was_stopping, pid, background) = {
             let mut i = self.lock();
             match i.live.get(run_id) {
                 Some(l) if l.generation == generation => {
-                    let r = (l.stopping, l.proc.pid);
+                    let r = (l.stopping, l.proc.pid, l.tracker.background());
                     if let Some(l) = i.live.remove(run_id) {
                         i.last_exit.insert(run_id.to_string(), (code, l.stderr_tail));
                     }
@@ -1799,6 +1834,17 @@ impl Pool {
         self.send_grants(grants);
         self.emit(AppEvent::RunProcess { run_id: run_id.to_string(), pid, alive: false, code });
         self.emit_pool();
+        if background > 0 {
+            // Lo de fondo (subagentes, comandos) murió con el proceso: nada muere en silencio.
+            self.add_inbox("info", run_id, &background_lost(background, was_stopping));
+            if let Ok(Some(r)) = self.db.run_get(run_id) {
+                if !r.state.is_active() && r.activity.is_some() {
+                    if let Ok(run) = self.db.run_update(run_id, &RunPatch { activity: Some(None), ..Default::default() }) {
+                        self.emit(AppEvent::RunChanged { run });
+                    }
+                }
+            }
+        }
         let run = self.db.run_get(run_id).ok().flatten();
         // Terminó (aceptada, descartada, detenida, fallida o en revisión y sin uso): su retrospectiva.
         if let Some(r) = run.as_ref().filter(|r| !r.state.is_active()) {
@@ -1857,6 +1903,12 @@ impl Pool {
 
     /// Al abrir Pilas: lo que quedó activo de la vez anterior ya no tiene proceso.
     fn recover_after_restart(&self) {
+        // «N procesos en segundo plano» de la vez anterior: esos procesos ya no existen.
+        if let Ok(done) = self.db.runs_in_states(&[RunState::Review, RunState::Failed, RunState::Stopped]) {
+            for run in done.iter().filter(|r| r.activity.is_some()) {
+                let _ = self.db.run_update(&run.id, &RunPatch { activity: Some(None), ..Default::default() });
+            }
+        }
         let Ok(stale) = self.db.runs_in_states(&RunState::ALL.into_iter().filter(|s| s.is_active()).collect::<Vec<_>>()) else {
             return;
         };
@@ -1911,10 +1963,14 @@ impl Pool {
             i.live
                 .iter()
                 .filter(|(id, l)| {
-                    !l.stopping
-                        && l.tracker.open_dialogs.is_empty()
-                        && l.last_used.elapsed() >= self.cfg.idle_timeout
-                        && !i.admitted.contains(*id)
+                    idle_reapable(
+                        l.stopping,
+                        !l.tracker.open_dialogs.is_empty(),
+                        l.tracker.background(),
+                        l.last_used.elapsed(),
+                        self.cfg.idle_timeout,
+                        i.admitted.contains(*id),
+                    )
                 })
                 .map(|(id, _)| id.clone())
                 .collect()
@@ -2170,6 +2226,20 @@ impl Pool {
 }
 
 /// Tokens (entrada + caché, salida) y costo de toda la conversación, de `get_session_stats`.
+/// ¿Se puede apagar por inactividad el proceso de una ejecución? No si lo estamos apagando ya, si te
+/// pregunta algo, si tiene subagentes o comandos de fondo vivos (morirían sin avisar; un servidor de
+/// desarrollo puede pasar horas sin escribir nada), si no lleva `idle_timeout` sin actividad o si ocupa
+/// lugar en el pool (trabaja).
+fn idle_reapable(stopping: bool, asking: bool, background: usize, idle: Duration, idle_timeout: Duration, admitted: bool) -> bool {
+    !stopping && !asking && background == 0 && idle >= idle_timeout && !admitted
+}
+
+/// Aviso de Inicio cuando el proceso de una tarea se cierra con trabajo de fondo vivo.
+fn background_lost(n: usize, we_stopped: bool) -> String {
+    let what = if n == 1 { "Se detuvo 1 proceso en segundo plano".to_string() } else { format!("Se detuvieron {n} procesos en segundo plano") };
+    if we_stopped { format!("{what} al apagar el proceso de esta tarea.") } else { format!("{what}: el proceso de esta tarea se cerró.") }
+}
+
 fn session_totals(s: &Value) -> (i64, i64, Option<f64>) {
     let n = |p: &str| s.pointer(p).and_then(Value::as_i64).unwrap_or(0);
     (n("/tokens/input") + n("/tokens/cacheRead"), n("/tokens/output"), s.get("cost").and_then(Value::as_f64))
@@ -2207,4 +2277,26 @@ fn text_hash(text: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// El reaper no apaga un proceso con subagentes o comandos de fondo vivos (morirían sin avisar),
+    /// aunque lleve mucho sin escribir nada; sin ellos, sí, pasado el tiempo de inactividad.
+    #[test]
+    fn apagar_por_inactividad() {
+        let limit = Duration::from_secs(600);
+        let long = Duration::from_secs(3600);
+        assert!(idle_reapable(false, false, 0, long, limit, false), "inactivo y sin nada vivo: se apaga");
+        assert!(!idle_reapable(false, false, 1, long, limit, false), "un comando de fondo vivo");
+        assert!(!idle_reapable(false, false, 3, long, limit, false), "subagentes de fondo vivos");
+        assert!(!idle_reapable(false, false, 0, Duration::from_secs(5), limit, false), "aún no pasa el tiempo");
+        assert!(!idle_reapable(false, true, 0, long, limit, false), "te pregunta algo");
+        assert!(!idle_reapable(false, false, 0, long, limit, true), "ocupa lugar (trabaja)");
+        assert!(!idle_reapable(true, false, 0, long, limit, false), "ya se está apagando");
+        assert_eq!(background_lost(1, true), "Se detuvo 1 proceso en segundo plano al apagar el proceso de esta tarea.");
+        assert_eq!(background_lost(2, false), "Se detuvieron 2 procesos en segundo plano: el proceso de esta tarea se cerró.");
+    }
 }
