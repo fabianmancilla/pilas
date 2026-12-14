@@ -1038,6 +1038,153 @@ fn claude_code_hace_la_tarea() {
     });
 }
 
+/// Claude Code con trabajo de fondo (Claude Code falso): el turno se asienta aunque el comando de fondo
+/// siga (la ejecución dice «1 proceso en segundo plano» y el reaper no apaga su proceso); cuando termina,
+/// Claude abre un turno solo y la ejecución vuelve a «trabajando» y otra vez a revisión, con su tarea;
+/// sin nada vivo, el reaper sí la apaga. Cerrar una tarea con algo de fondo vivo deja un aviso.
+/// `cargo test --lib -- --ignored claude_code_trabajo_de_fondo --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Claude Code falso"]
+fn claude_code_trabajo_de_fondo() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ccbg-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|_: &Value| Reply::Text("no deberías verme".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+        let plan = json!([{"tool": "Bash", "command": "git log", "background": true, "description": "historial", "ms": 4000}]);
+        let (db, events, pool) = test_pool_cfg(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", plan.to_string()),
+                ("FAKE_CLAUDE_TMP", tmp.0.to_string_lossy().into_owned()),
+            ],
+            |cfg| {
+                cfg.idle_timeout = Duration::from_millis(600);
+                cfg.reap_every = Duration::from_millis(100);
+            },
+        );
+        let task = db.task_create(&NewTask { title: "De fondo".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let new_run = NewRun { task_id: task.id.clone(), model: Some("claude-code/sonnet".into()), cwd: cwd.clone(), ..Default::default() };
+        let run = pool.start(new_run, "Corre algo de fondo", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión con algo de fondo", |r| r.state == RunState::Review && r.activity.is_some(), 60).await;
+        assert_eq!(run.activity.as_deref(), Some(crate::runs::BACKGROUND_ONE), "{run:?}");
+        lap("el turno se asentó y dice «1 proceso en segundo plano»");
+        // Más del tiempo de inactividad con el comando vivo: el proceso sigue.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(pool.pid_of(&run.id).is_some(), "el reaper no apaga una ejecución con trabajo de fondo vivo");
+        lap("el reaper no la apagó");
+        // Termina el comando: Claude abre un turno solo → trabajando → revisión, sin «segundo plano».
+        let back = wait_run(&db, &run.id, "revisión tras el turno autónomo", |r| r.state == RunState::Review && r.activity.is_none() && r.cost > 0.015, 60).await;
+        let states: Vec<RunState> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunChanged { run } if run.id == back.id => Some(run.state),
+                _ => None,
+            })
+            .collect();
+        let first_review = states.iter().position(|s| *s == RunState::Review).unwrap();
+        assert!(states[first_review..].contains(&RunState::Working), "volvió a trabajando por su cuenta: {states:?}");
+        let task_states: Vec<TaskStatus> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::TaskChanged { task: t } if t.id == task.id => Some(t.status),
+                _ => None,
+            })
+            .collect();
+        let tr = task_states.iter().position(|s| *s == TaskStatus::Review).unwrap();
+        assert!(task_states[tr..].contains(&TaskStatus::Doing) && task_states.last() == Some(&TaskStatus::Review), "{task_states:?}");
+        let reviews = db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_deref() == Some(back.id.as_str()) && i.kind == "review").count();
+        assert_eq!(reviews, 1, "un solo aviso de revisión abierto (el viejo se resolvió)");
+        lap("retomó solo: trabajando → revisión, su tarea haciendo → revisión");
+        // Sin nada vivo, el reaper sí la apaga.
+        let t1 = Instant::now();
+        while pool.pid_of(&back.id).is_some() {
+            assert!(t1.elapsed() < Duration::from_secs(10), "el reaper no la apagó sin trabajo de fondo");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        lap("sin trabajo de fondo, el reaper la apagó");
+        // Cerrar una tarea con un comando de fondo vivo: aviso en Inicio.
+        let task2 = db.task_create(&NewTask { title: "Servidor".into(), ..Default::default() }).unwrap();
+        let new_run = NewRun { task_id: task2.id.clone(), model: Some("claude-code/sonnet".into()), cwd, ..Default::default() };
+        let run2 = pool.start(new_run, "Arranca el servidor", false).unwrap();
+        let run2 = wait_run(&db, &run2.id, "revisión 2", |r| r.state == RunState::Review && r.activity.is_some(), 60).await;
+        pool.close(&run2.id, false).unwrap();
+        let t2 = Instant::now();
+        loop {
+            let notes: Vec<String> = db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_deref() == Some(run2.id.as_str()) && i.kind == "info").map(|i| i.body).collect();
+            if !notes.is_empty() {
+                assert_eq!(notes, vec!["Se detuvo 1 proceso en segundo plano al apagar el proceso de esta tarea.".to_string()]);
+                break;
+            }
+            assert!(t2.elapsed() < Duration::from_secs(10), "sin aviso al cerrar con trabajo de fondo vivo");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        lap("cerrar con algo de fondo vivo: aviso «Se detuvo 1 proceso en segundo plano…»");
+        pool.shutdown();
+    });
+}
+
+/// Pi abre un turno por su cuenta (una extensión con `pi.sendMessage(…, {triggerTurn: true})` ya en
+/// revisión, como pi-subagents al terminar uno de fondo): la ejecución vuelve a «trabajando» y otra vez
+/// a revisión (antes se quedaba en revisión mientras Pi trabajaba, sin que se viera).
+/// `cargo test --lib -- --ignored pi_retoma_por_extension --nocapture` (modelo falso, sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn pi_retoma_por_extension() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-piself-{}", new_id("d"))));
+        std::fs::create_dir_all(&tmp.0).unwrap();
+        let ext = tmp.0.join("retoma.js");
+        std::fs::write(
+            &ext,
+            r#"export default function (pi) {
+  let done = false;
+  pi.on("agent_settled", async () => {
+    if (done) return;
+    done = true;
+    setTimeout(() => pi.sendMessage({ customType: "prueba-pilas", content: "sigue", display: true }, { triggerTurn: true }), 1500);
+  });
+}
+"#,
+        )
+        .unwrap();
+        let fake = fake_server(Duration::from_millis(30), None);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[ext]);
+        let (db, events, pool) = test_pool(&tmp, agent, 2);
+        let task = db.task_create(&NewTask { title: "Pi retoma".into(), ..Default::default() }).unwrap();
+        let run = pool.start(NewRun { task_id: task.id.clone(), ..Default::default() }, "hola", false).unwrap();
+        let run = wait_run(&db, &run.id, "revisión 2 (tras el turno de la extensión)", |r| r.state == RunState::Review && fake.model.total() >= 2, 90).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let states: Vec<RunState> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::RunChanged { run: r } if r.id == run.id => Some(r.state),
+                _ => None,
+            })
+            .collect();
+        let first_review = states.iter().position(|s| *s == RunState::Review).expect("llegó a revisión");
+        assert!(states[first_review..].contains(&RunState::Working), "el turno que abrió la extensión se ve como trabajando: {states:?}");
+        assert_eq!(db.run_get(&run.id).unwrap().unwrap().state, RunState::Review);
+        pool.shutdown();
+    });
+}
+
 /// Codex CLI como QUIEN HACE la tarea (docs/PLAN-MACOS.md C5 b): el valor `codex-cli/<modelo>` lanza
 /// engine/workers/codex-rpc.ts en vez de Pi. Con un Codex falso (fixtures/fake-codex.mjs): el turno
 /// termina en revisión, el parche entra al diario con el turno del archivo, la conversación se lee como

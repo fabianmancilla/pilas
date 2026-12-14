@@ -62,6 +62,10 @@ pub enum Effect {
     /// Propuso una ruta con `plan_propose` (F4.3): lo que devolvió la herramienta (ya normalizado por
     /// ella; roadmap.rs lo vuelve a acotar) y el id del llamado.
     Proposal { call_id: String, body: Value },
+    /// Empezó un turno (`agent_start`). Si la ejecución ya había terminado (revisión o falla), el agente
+    /// retomó por su cuenta —Claude Code al acabar algo de fondo, una extensión de Pi— y el pool la
+    /// vuelve a «trabajando»; si no (la arrancó el pool), no cambia nada.
+    TurnStarted,
 }
 
 /// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
@@ -102,6 +106,8 @@ pub struct Tracker {
     subagents_cost: f64,
     /// Hay un turno en curso (`agent_start` … `agent_settled`).
     turn_open: bool,
+    /// Subagentes o comandos de fondo que siguen vivos según la última foto (`running`/`queued`).
+    background: usize,
     /// Herramientas trabajando en este turno (`tool_execution_start` sin su `_end`).
     tools_running: usize,
     /// Modelo local: antes del primer token procesa el contexto en esta máquina (se dice «leyendo»);
@@ -152,6 +158,18 @@ impl Tracker {
                         out.push(Effect::ExtraCost(total - self.subagents_cost));
                         self.subagents_cost = total;
                     }
+                    let alive = info
+                        .get("agents")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter(|x| matches!(x.get("status").and_then(Value::as_str), Some("running" | "queued"))).count())
+                        .unwrap_or(0);
+                    if alive != self.background {
+                        self.background = alive;
+                        // Sin turno, lo que dice la ejecución es que algo sigue corriendo de fondo.
+                        if !self.turn_open {
+                            self.set_activity(background_activity(alive), &mut out);
+                        }
+                    }
                 } else if matches!(method, "select" | "confirm" | "input" | "editor") {
                     let id = str_of("id").to_string();
                     let title = str_of("title").to_string();
@@ -168,6 +186,7 @@ impl Tracker {
                 }
             }
             "agent_start" => {
+                out.push(Effect::TurnStarted);
                 self.last_error = None;
                 self.turn_open = true;
                 self.tools_running = 0;
@@ -235,7 +254,9 @@ impl Tracker {
                 self.tools_running = 0;
                 let aborted = v.get("aborted").and_then(Value::as_bool).unwrap_or(false);
                 let error = self.last_error.take();
-                self.set_activity(None, &mut out);
+                // Lo de fondo no mantiene el turno abierto (un servidor de desarrollo nunca acaba): la
+                // ejecución se asienta y dice que algo sigue corriendo.
+                self.set_activity(background_activity(self.background), &mut out);
                 out.push(Effect::TurnSettled { aborted, error });
             }
             _ => {}
@@ -247,6 +268,11 @@ impl Tracker {
     /// este estado el proceso no manda nada por mucho tiempo, el proveedor se colgó (vigilante, pool.rs).
     pub fn waiting_for_model(&self) -> bool {
         self.turn_open && self.tools_running == 0 && self.open_dialogs.is_empty()
+    }
+
+    /// Subagentes o comandos de fondo vivos: mientras haya, el proceso no se apaga por inactividad.
+    pub fn background(&self) -> usize {
+        self.background
     }
 
     /// Lo que está haciendo según los eventos (para volver a mostrarlo al dejar de esperar turno).
@@ -276,6 +302,17 @@ impl Tracker {
         }
     }
 }
+
+/// Lo que dice una ejecución sin turno con trabajo de fondo vivo (Inicio, la lista de tareas).
+pub fn background_activity(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(BACKGROUND_ONE.to_string()),
+        n => Some(format!("{n} procesos en segundo plano")),
+    }
+}
+/// Con un solo proceso de fondo vivo.
+pub const BACKGROUND_ONE: &str = "1 proceso en segundo plano";
 
 /// Antes del primer token de un modelo local: lo procesa aquí (cargarlo y leer el contexto puede tardar).
 pub const READING: &str = "leyendo la conversación";
@@ -436,6 +473,41 @@ mod tests {
         assert_eq!(extra, vec![0.25, 0.01, 0.025, 0.02], "Claude Code una vez; subagentes solo lo que subió el total, y tras volver a 0 cuenta desde ahí");
     }
 
+    /// Trabajo de fondo (subagentes o comandos que siguen tras el turno, foto `pilas:subagents`): no
+    /// mantiene el turno abierto; sin turno, la ejecución dice cuántos siguen; un turno que el agente
+    /// abre solo empieza con `TurnStarted` y mientras dura no dice «en segundo plano».
+    #[test]
+    fn trabajo_de_fondo_y_turnos_que_abre_solo() {
+        let mut t = Tracker::default();
+        let widget = |statuses: &[&str]| {
+            let agents: Vec<Value> = statuses.iter().enumerate().map(|(i, s)| json!({"id": format!("a{i}"), "status": s})).collect();
+            json!({"type": "extension_ui_request", "method": "setWidget", "widgetKey": SUBAGENTS_KEY,
+                   "widgetLines": [json!({"v": 1, "totalCostUsd": 0, "agents": agents}).to_string()]})
+        };
+        let start = json!({"type": "agent_start"});
+        let settled = json!({"type": "agent_settled", "aborted": false});
+        // Lanza dos de fondo y el turno termina: se asienta igual, diciendo que siguen dos.
+        let fx = feed(&mut t, &[start.clone(), widget(&["running", "queued"]), settled.clone()]);
+        assert_eq!(
+            fx,
+            vec![
+                Effect::TurnStarted,
+                Effect::Activity(Some(WAITING.into())),
+                Effect::Activity(Some("2 procesos en segundo plano".into())),
+                Effect::TurnSettled { aborted: false, error: None },
+            ]
+        );
+        assert_eq!(t.background(), 2);
+        // Uno termina sin turno: lo dice al momento.
+        assert_eq!(feed(&mut t, &[widget(&["completed", "running"])]), vec![Effect::Activity(Some(BACKGROUND_ONE.into()))]);
+        // El agente retoma solo: turno nuevo; lo de fondo que acaba dentro del turno no toca lo que dice.
+        assert_eq!(feed(&mut t, &[start.clone()]), vec![Effect::TurnStarted, Effect::Activity(Some(WAITING.into()))]);
+        assert!(feed(&mut t, &[widget(&["completed", "stopped"])]).is_empty());
+        assert_eq!(feed(&mut t, &[settled]), vec![Effect::Activity(None), Effect::TurnSettled { aborted: false, error: None }]);
+        assert_eq!(t.background(), 0);
+        assert_eq!(background_activity(0), None);
+    }
+
     #[test]
     fn propuesta_de_ruta() {
         let mut t = Tracker::default();
@@ -495,6 +567,7 @@ mod tests {
         assert_eq!(
             fx,
             vec![
+                Effect::TurnStarted,
                 Effect::Activity(Some(WAITING.into())),
                 Effect::Activity(Some("pensando".into())),
                 Effect::Activity(Some("preparando un cambio".into())),
