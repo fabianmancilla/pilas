@@ -69,6 +69,8 @@ pub struct PoolConfig {
     pub limits: Limits,
     /// Copias del contenido de antes y de después de cada cambio (changes.rs; `PILAS_CHANGES_DIR`).
     pub changes_dir: PathBuf,
+    /// Adjuntos de las tareas (attachments.rs): `<carpeta de Pilas>/adjuntos`, junto a `agent/` y `cambios/`.
+    pub attachments_dir: PathBuf,
     /// Un solo modelo de embeddings para todos los procesos (embed.rs, F2.3). `PILAS_EMBED_SHARED=0`
     /// lo apaga: cada proceso carga el suyo, como antes.
     pub shared_embeddings: bool,
@@ -88,6 +90,7 @@ impl PoolConfig {
         PoolConfig {
             sessions_root: agent_dir.join("sessions"),
             changes_dir: agent_dir.parent().unwrap_or(&agent_dir).join("cambios"),
+            attachments_dir: crate::attachments::root(&agent_dir),
             engine,
             agent_dir,
             // UX-PROYECTOS: límite global 4 (cada proceso pesa ~0.7 GB). Ajustable en Ajustes.
@@ -596,7 +599,7 @@ impl Pool {
 
     /// Adjuntos de las tareas (attachments.rs): `<carpeta de Pilas>/adjuntos`, junto a `agent/`.
     pub fn attachments_dir(&self) -> PathBuf {
-        attachments::root(&self.cfg.agent_dir)
+        self.cfg.attachments_dir.clone()
     }
 
     /// Deshace (o vuelve a aplicar, si `redo`) lo que una ejecución cambió en sus archivos (o solo en

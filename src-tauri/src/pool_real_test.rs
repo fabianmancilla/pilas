@@ -232,6 +232,7 @@ fn test_pool_cfg(
     let mut cfg = PoolConfig::new(crate::pi::engine_dir(), agent_dir);
     cfg.sessions_root = tmp.0.join("sessions");
     cfg.changes_dir = tmp.0.join("cambios");
+    cfg.attachments_dir = tmp.0.join("adjuntos");
     cfg.extra_env = vec![
         ("PILAS_RETRO_CATCHUP".into(), "0".into()),
         ("PILAS_RETRO_MIN_TURNS".into(), "99".into()),
@@ -2168,7 +2169,8 @@ fn adjuntos_llegan_al_modelo() {
         ]}}});
         std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
         let (db, _events, pool) = test_pool_env(&tmp, agent.clone(), 4, &[("PILAS_PERMISSIONS", "seguro".to_string())]);
-        // Con PILAS_HOME, `agent` es <PILAS_HOME>/agent: los adjuntos quedan junto a él, no en ~/.pilas.
+        // Por omisión, junto a `agent/` (con PILAS_HOME, dentro de esa carpeta: attachments.rs › root).
+        assert_eq!(PoolConfig::new(crate::pi::engine_dir(), agent.clone()).attachments_dir, tmp.0.join("adjuntos"));
         assert_eq!(pool.attachments_dir(), tmp.0.join("adjuntos"));
         let files = || vec![Attachment { name: "Captura de pantalla.png".into(), data: PNG.into() }, Attachment { name: "ventas:2026.pdf".into(), data: "JVBERi0xLjcgaG9sYQ==".into() }];
         let user_of = |body: &Value| body["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").last().cloned().unwrap_or(Value::Null);
@@ -2210,6 +2212,63 @@ fn adjuntos_llegan_al_modelo() {
         assert!(!user.to_string().contains(PNG), "no se le mandó la imagen: {user:.400}");
         assert!(text.contains(attachments::NOTE_BLIND) && text.contains(&tmp.0.join("adjuntos").join(&task2.id).join("Captura de pantalla.png").display().to_string()), "{text}");
         println!("modelo sin vista: solo rutas y el aviso");
+        pool.shutdown();
+    });
+}
+
+/// Corrida REAL con adjuntos (gasta tokens): una captura, un PDF y un Excel en el primer mensaje, con
+/// Claude Code (`claude-code/haiku`), Codex (`codex-cli/…`) o un modelo de Pi que ve imágenes. Imprime lo
+/// que contestó y las herramientas que usó. Base, sesiones y adjuntos en una carpeta temporal.
+/// `PILAS_ADJ_REAL=claude-code/haiku PILAS_ADJ_DIR=<carpeta con captura.png, factura.pdf y ventas.xlsx>
+///  cargo test --lib -- --ignored adjuntos_reales --nocapture`. Con un modelo de Pi usa ~/.pilas/agent.
+#[test]
+#[ignore = "gasta tokens: modelo real"]
+fn adjuntos_reales() {
+    use crate::attachments::{self, Attachment};
+    use base64::Engine;
+    let Ok(model) = std::env::var("PILAS_ADJ_REAL") else { return };
+    let dir = PathBuf::from(std::env::var("PILAS_ADJ_DIR").expect("PILAS_ADJ_DIR"));
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-adjreal-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let cli = model.starts_with("claude-code/") || model.starts_with("codex-cli/");
+        let agent = if cli { fake_agent(&tmp, "falso-remoto", "http://127.1:9/v1", &[]) } else { crate::pi::agent_dir().unwrap() };
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 2, &[("PILAS_PERMISSIONS", "seguro".to_string())]);
+        let files: Vec<Attachment> = ["captura.png", "factura.pdf", "ventas.xlsx"]
+            .iter()
+            .filter(|n| dir.join(n).is_file())
+            .map(|n| Attachment { name: n.to_string(), data: base64::engine::general_purpose::STANDARD.encode(std::fs::read(dir.join(n)).unwrap()) })
+            .collect();
+        let task = db.task_create(&NewTask { title: "Adjuntos reales".into(), ..Default::default() }).unwrap();
+        let ask = std::env::var("PILAS_ADJ_ASK").unwrap_or_else(|_| {
+            "Contesta en tres renglones, sin nada más: 1) el texto exacto de la imagen adjunta; 2) el total que dice factura.pdf; \
+             3) las ventas de Febrero según ventas.xlsx. Abre los archivos desde su ruta."
+                .into()
+        });
+        let msg = attachments::prepare(&pool.attachments_dir(), &task.id, &ask, Some(&files)).unwrap();
+        println!("── mensaje que va al modelo ──\n{}\n── imágenes dentro: {} ──", msg.text, msg.images.len());
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let run = pool.start_with(NewRun { task_id: task.id, model: Some(model.clone()), cwd, ..Default::default() }, msg, false).unwrap();
+        let run = wait_run(&db, &run.id, "fin", |r| matches!(r.state, RunState::Review | RunState::Failed | RunState::NeedsYou), 300).await;
+        println!("estado: {:?} · error: {:?} · costo: {}", run.state, run.error, run.cost);
+        if let Some(f) = run.session_file.as_deref() {
+            let view = crate::sessions::read_session(std::path::Path::new(f)).unwrap();
+            for m in &view.messages {
+                let role = m["role"].as_str().unwrap_or("");
+                for b in m["content"].as_array().cloned().unwrap_or_default() {
+                    match b["type"].as_str() {
+                        Some("text") if role == "assistant" => println!("[asistente] {}", b["text"].as_str().unwrap_or("")),
+                        Some("toolCall") => println!("[herramienta] {} {}", b["name"].as_str().unwrap_or(""), b["arguments"].to_string().chars().take(220).collect::<String>()),
+                        Some("image") if role == "user" => println!("[usuario] imagen {} ({} caracteres base64)", b["mimeType"], b["data"].as_str().map_or(0, str::len)),
+                        _ => {}
+                    }
+                }
+                if role == "toolResult" {
+                    println!("[resultado{}] {}", if m["isError"] == true { " ERROR" } else { "" }, text_of(m).chars().take(200).collect::<String>().replace('\n', " ⏎ "));
+                }
+            }
+        }
         pool.shutdown();
     });
 }
