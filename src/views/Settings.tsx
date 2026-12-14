@@ -18,6 +18,8 @@ import {
   type SystemSettings,
   platformInfo,
   type PlatformInfo,
+  desktopPermissions,
+  desktopOpenSettings,
   knowledgeGlobal,
   notifyTest,
   permissionsGlobal,
@@ -35,6 +37,7 @@ import {
   TURN_CAPS_KEY,
 } from "../work/api";
 import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
+import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/models";
 
@@ -211,6 +214,58 @@ function SpendSection() {
       <p className="muted small">
         Solo lo que pagas por uso (llaves de API), con el precio de cada modelo. Los planes (z.ai, la suscripción de Claude Code) y los modelos locales no cuentan.
       </p>
+    </Section>
+  );
+}
+
+/** Ajustes › Control del escritorio (solo macOS): los permisos de Accesibilidad y Grabación de pantalla,
+ *  leídos sin diálogos, con el panel exacto de Ajustes del Sistema. En Windows no aparece. */
+function DesktopSection() {
+  const [p, setP] = useState<DesktopPermissions | null>(null);
+  const check = (manual = false) =>
+    desktopPermissions().then(
+      (r) => {
+        setP(r);
+        if (manual) toast(desktopGuide(r).ready ? "Los dos permisos están activados" : "Todavía falta un permiso");
+      },
+      () => setP(null), // backend de antes: hasta reiniciar Pilas
+    );
+  useEffect(() => {
+    void check();
+    // Al volver de Ajustes del Sistema, se revisa solo.
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+  const g = desktopGuide(p);
+  if (!g.show) return null;
+  return (
+    <Section title="Control del escritorio" extra={<span className="muted small">{g.ready ? "listo" : "faltan permisos"}</span>}>
+      <p className="muted small">{g.lines[0]}</p>
+      {g.rows.map((r) => (
+        <div className="setting-row" key={r.key} data-perm={r.key} data-ok={r.ok}>
+          <span>
+            {r.ok ? "✓" : "✗"} {r.label} <span className="muted small">· {r.what}</span>
+          </span>
+          {r.ok ? (
+            <span className="muted small">activado</span>
+          ) : (
+            <button className="link attn" onClick={() => void desktopOpenSettings(r.key).catch(toastError)}>
+              Abrir Ajustes del Sistema
+            </button>
+          )}
+        </div>
+      ))}
+      {g.lines.slice(1).map((l) => (
+        <p className="muted small" key={l}>
+          {l}
+        </p>
+      ))}
+      <div>
+        <button className="link" onClick={() => void check(true)}>
+          Revisar otra vez
+        </button>
+      </div>
     </Section>
   );
 }
@@ -429,6 +484,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
           </Section>
           <PiSection />
           <WindowsSection />
+          <DesktopSection />
         </div>
         <div>
           <SkillsSection

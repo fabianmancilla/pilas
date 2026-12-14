@@ -3,7 +3,8 @@
  * Lanzador de los helpers de Office:  node run.mjs <helper> [args…]   (helper = scripts/<helper>.py)
  *                                     node run.mjs --list
  *
- * La primera vez prepara un Python propio en ~/.pilas/tools/office-py-<huella>/ (no toca el sistema):
+ * La primera vez prepara un Python propio en ~/.pilas/tools/office-py-<huella>/ (o en $PILAS_HOME/tools;
+ * no toca el sistema). Windows: Scripts/python.exe; macOS/Linux: bin/python3.
  * - `uv venv` con Python 3.12 + `uv pip install --require-hashes --only-binary :all:` de requirements.txt
  *   (versiones exactas con SHA-256; solo ruedas ya compiladas: instalar no ejecuta código de nadie);
  * - la huella es el SHA-256 de requirements.txt: cambiar una versión arma un entorno nuevo y borra el viejo;
@@ -13,32 +14,43 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "scripts");
 const REQS = join(HERE, "requirements.txt");
-const TOOLS = join(homedir(), ".pilas", "tools");
+const WIN = process.platform === "win32";
+// Igual que engine/lib/pilas-home.ts: PILAS_HOME es una Pilas aparte (pruebas); sin ella, ~/.pilas.
+const TOOLS = join(process.env.PILAS_HOME?.trim() ? resolve(process.env.PILAS_HOME.trim()) : join(homedir(), ".pilas"), "tools");
 const say = (m) => process.stderr.write(`${m}\n`);
 
 function helpers() {
   return readdirSync(SCRIPTS)
-    .filter((f) => f.endsWith(".py") && !f.startsWith("_") && !["office_bridge.py", "docx_common.py"].includes(f))
+    .filter((f) => f.endsWith(".py") && !f.startsWith("_") && !["office_bridge.py", "office_mac.py", "docx_common.py"].includes(f))
     .map((f) => f.slice(0, -3))
     .sort();
 }
 
 function findUv() {
   const cands = [process.env.PILAS_UV];
-  const where = spawnSync("where", ["uv"], { encoding: "utf8", windowsHide: true });
-  if (where.status === 0) cands.push(...where.stdout.split(/\r?\n/));
-  const la = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
-  cands.push(join(la, "Microsoft", "WinGet", "Links", "uv.exe"), join(homedir(), ".local", "bin", "uv.exe"), join(homedir(), ".cargo", "bin", "uv.exe"));
-  const pk = join(la, "Microsoft", "WinGet", "Packages");
-  if (existsSync(pk)) for (const d of readdirSync(pk)) if (d.startsWith("astral-sh.uv_")) cands.push(join(pk, d, "uv.exe"));
+  if (WIN) {
+    const where = spawnSync("where", ["uv"], { encoding: "utf8", windowsHide: true });
+    if (where.status === 0) cands.push(...where.stdout.split(/\r?\n/));
+    const la = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+    cands.push(join(la, "Microsoft", "WinGet", "Links", "uv.exe"), join(homedir(), ".local", "bin", "uv.exe"), join(homedir(), ".cargo", "bin", "uv.exe"));
+    const pk = join(la, "Microsoft", "WinGet", "Packages");
+    if (existsSync(pk)) for (const d of readdirSync(pk)) if (d.startsWith("astral-sh.uv_")) cands.push(join(pk, d, "uv.exe"));
+  } else {
+    // La app abierta desde Finder no hereda el PATH de la terminal: también las rutas típicas.
+    for (const d of (process.env.PATH ?? "").split(":")) if (d) cands.push(join(d, "uv"));
+    cands.push(join(homedir(), ".local", "bin", "uv"), join(homedir(), ".cargo", "bin", "uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv");
+  }
   return cands.map((c) => c?.trim()).find((c) => c && existsSync(c));
 }
+
+/** El python del entorno: Scripts/python.exe en Windows, bin/python3 en macOS/Linux. */
+const venvPython = (dir) => (WIN ? join(dir, "Scripts", "python.exe") : join(dir, "bin", "python3"));
 
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, env: { ...process.env, UV_NO_CONFIG: "1" } });
@@ -51,7 +63,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function ensureEnv() {
   const tag = createHash("sha256").update(readFileSync(REQS)).digest("hex").slice(0, 12);
   const dir = join(TOOLS, `office-py-${tag}`);
-  const py = join(dir, "Scripts", "python.exe");
+  const py = venvPython(dir);
   if (existsSync(join(dir, "listo"))) return py;
   mkdirSync(TOOLS, { recursive: true });
   const lock = `${dir}.candado`;
@@ -76,7 +88,7 @@ async function ensureEnv() {
     const tmp = `${dir}.armando-${process.pid}`;
     rmSync(tmp, { recursive: true, force: true });
     run(uv, ["venv", "--quiet", "--relocatable", "--no-project", "--python", "3.12", tmp]);
-    const tpy = join(tmp, "Scripts", "python.exe");
+    const tpy = venvPython(tmp);
     run(uv, ["pip", "install", "--quiet", "--python", tpy, "--require-hashes", "--only-binary", ":all:", "--no-deps", "-r", REQS]);
     run(tpy, ["-c", "import pptx, openpyxl, docx, pypdfium2, PIL, lxml"]);
     writeFileSync(join(tmp, "listo"), `${new Date().toISOString()}\n`);
