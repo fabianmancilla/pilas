@@ -62,6 +62,8 @@ pub fn run() {
     platform::prepare_env();
     let mut context = tauri::generate_context!();
     tray::mark_test_instance(&mut context);
+    // Antes de crear la ventana: si el identificador cambió, lo de la ventana se trae del anterior.
+    platform::adopt_webview_data(&context.config().identifier);
     // La vista previa de lo que crea una tarea (pilas-vista://, preview.rs).
     platform::with_plugins(preview::register(tauri::Builder::default()))
         // Primero: si ya hay una Pilas abierta, esta le pasa sus argumentos y termina (F1.11).
