@@ -3,6 +3,7 @@
  * Los estados y sus reglas viven en Rust (model.rs); la UI solo pide cambios y pinta el resultado.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AttachmentPayload } from "./attachments";
 import type { DesktopPermissions, PermKey } from "./desktop-perms";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
@@ -187,7 +188,9 @@ export const archiveProject = (id: string, archived = true) => invoke<Project>("
 
 export const listTasks = (filter: TaskFilter = {}) => invoke<Task[]>("tasks_list", { filter });
 export const getTask = (id: string) => invoke<Task | null>("task_get", { id });
-export const createTask = (task: NewTask) => invoke<Task>("task_create", { task });
+/** `attachments`: lo que pegaste o adjuntaste (src-tauri/src/attachments.rs); sus rutas van a las notas. */
+export const createTask = (task: NewTask, attachments?: AttachmentPayload[]) =>
+  invoke<Task>("task_create", attachments?.length ? { task, attachments } : { task });
 export const updateTask = (id: string, patch: TaskPatch) => invoke<Task>("task_update", { id, patch });
 /** Mover a otra columna (reglas en Rust) o reordenar dentro de la misma con `position`. */
 export const moveTask = (id: string, to: TaskStatus, position?: number) =>
@@ -464,6 +467,8 @@ export type QuickStart = {
   model?: string;
   permissionMode?: string;
   attach?: boolean;
+  /** Lo que pegaste o adjuntaste (src-tauri/src/attachments.rs). */
+  attachments?: AttachmentPayload[];
 };
 
 /** La ventana se suscribe una vez; la suscripción más reciente reemplaza a la anterior. */
@@ -477,8 +482,12 @@ export const quickStart = (input: QuickStart) => invoke<RunAndTask>("task_quick_
 /** Una tarea cuyo chat dice lo buscado (Ctrl+K › En conversaciones): el pedazo y quién lo dijo. */
 export type ConversationHit = { taskId: string; title: string; projectId: string; role: "user" | "assistant"; at: number | null; snippet: string };
 export const searchConversations = (query: string, limit = 6) => invoke<ConversationHit[]>("conversations_search", { query, limit });
-export const runPrompt = (runId: string, message: string, mode: PromptMode = "prompt") =>
-  invoke<Run>("run_prompt", { runId, message, mode });
+export const runPrompt = (runId: string, message: string, mode: PromptMode = "prompt", attachments?: AttachmentPayload[]) =>
+  invoke<Run>("run_prompt", attachments?.length ? { runId, message, mode, attachments } : { runId, message, mode });
+/** Miniatura (`data:` URL) de un adjunto de imagen que ya se mandó; solo de la carpeta de adjuntos. */
+export const attachmentPreview = (path: string) => invoke<string | null>("attachment_preview", { path });
+/** Abre un adjunto que ya se mandó con su programa (Vista previa, Excel…). */
+export const attachmentOpen = (path: string) => invoke<void>("attachment_open", { path });
 export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
 
 /** Un archivo que cambió una ejecución (cola de cambios por archivo, src-tauri/src/changes.rs). */
@@ -575,6 +584,8 @@ export type TaskRunInput = {
   /** Seguir la conversación del último intento (tarea hecha o importada). */
   continueLast?: boolean;
   attach?: boolean;
+  /** Lo que pegaste o adjuntaste (src-tauri/src/attachments.rs). */
+  attachments?: AttachmentPayload[];
 };
 /** ▶ Ejecutar una tarea existente (su contexto va en el primer mensaje) o continuar su conversación. */
 export const taskRun = (input: TaskRunInput) => invoke<RunAndTask>("task_run", { input });

@@ -4,6 +4,7 @@
  * crear en línea, editar, mover, fecha, "para hoy"), Ruta (F4.2: hitos), Rutinas, Notas y skills
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
+import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { rovingKeys, tabStop } from "../ui";
 import { combo } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -167,6 +168,8 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
 function QuickAdd({ projectId }: { projectId: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  // Adjuntos (pegar, soltar o el clip): con «Empezar» van en el primer mensaje; al Backlog, a las notas.
+  const att = useAttachments();
   const box = useRef<HTMLTextAreaElement>(null);
   const general = projectId === GENERAL;
   useEffect(() => {
@@ -176,12 +179,15 @@ function QuickAdd({ projectId }: { projectId: string }) {
     el.style.height = `${Math.min(el.scrollHeight + 2, 168)}px`;
   }, [text]);
   async function add(status: "backlog" | "next") {
-    const title = text.trim();
+    // Solo adjuntos, sin texto: el título son sus nombres.
+    const title = text.trim() || att.items.map((d) => d.name).join(", ");
     if (!title || busy) return;
     setBusy(true);
     try {
-      await createTaskNoted({ projectId, title, status, source: "quick" });
+      const files = await att.payload();
+      await createTaskNoted({ projectId, title, status, source: "quick" }, files.length ? files : undefined);
       setText("");
+      att.clear();
       toast(status === "next" ? "Tarea agregada a Siguiente" : "Tarea agregada al Backlog");
     } catch (e) {
       toastError(e);
@@ -191,13 +197,15 @@ function QuickAdd({ projectId }: { projectId: string }) {
   }
   async function start() {
     const message = text.trim();
-    if (!message || busy) return;
+    if ((!message && !att.items.length) || busy) return;
     setBusy(true);
     try {
-      const r = await quickStart({ message, projectId });
+      const files = await att.payload();
+      const r = await quickStart({ message, projectId, ...(files.length ? { attachments: files } : {}) });
       adoptStarted(r.run);
       noteRun(r.run, r.task);
       setText("");
+      att.clear();
       navigate({ kind: "task", id: r.task.id });
     } catch (e) {
       toastError(e);
@@ -205,7 +213,7 @@ function QuickAdd({ projectId }: { projectId: string }) {
       setBusy(false);
     }
   }
-  const hasText = text.trim() !== "";
+  const hasText = text.trim() !== "" || att.items.length > 0;
   const startBtn = (
     <button key="start" className={general ? "primary" : ""} disabled={busy} onClick={() => void start()} title={general ? "Empezar ya (Enter)" : "Empezar ya (Alt+Enter)"}>
       ▶ Empezar
@@ -217,7 +225,9 @@ function QuickAdd({ projectId }: { projectId: string }) {
     </button>
   );
   return (
-    <div className="quick-add-box">
+    <>
+    <AttachChips attachments={att} />
+    <div className={`quick-add-box${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
       <textarea
         ref={box}
         rows={1}
@@ -230,6 +240,7 @@ function QuickAdd({ projectId }: { projectId: string }) {
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
+        onPaste={att.onPaste}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
           e.preventDefault();
@@ -239,8 +250,10 @@ function QuickAdd({ projectId }: { projectId: string }) {
           else void add(ctrl ? "next" : "backlog");
         }}
       />
+      <ComposeTools attachments={att} disabled={busy} />
       {hasText && <div className="quick-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
     </div>
+    </>
   );
 }
 

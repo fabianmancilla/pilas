@@ -546,6 +546,7 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .quick-add-box { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 18px; }
 .quick-add-box .quick-add { flex: 1; width: auto; margin-bottom: 0; resize: none; line-height: 1.45; min-height: 40px; max-height: 168px; overflow-y: auto; box-sizing: border-box; }
 .quick-add-actions { display: flex; gap: 6px; }
+.quick-add-box .compose-tools { align-self: center; }
 .quick-add-actions button { white-space: nowrap; height: 40px; }
 
 .board { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
