@@ -48,16 +48,17 @@ function autoWidth(): number {
   return Math.round(Math.max(400, Math.min(760, (window.innerWidth - rail) * 0.42)));
 }
 
-/** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché). */
+/** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché).
+ *  En macOS sin Office (o si falla), Quick Look: `html` con todo el documento o una página, y `note`. */
 function useOfficePages(runId: string, cur: Creation | undefined) {
-  const [st, setSt] = useState<{ key: string; pages?: string[]; error?: string }>({ key: "" });
+  const [st, setSt] = useState<{ key: string; pages?: string[]; html?: string; note?: string; error?: string }>({ key: "" });
   const key = cur?.kind === "office" ? `${runId}|${cur.rel}|${cur.at}` : "";
   useEffect(() => {
     if (!key || !cur) return;
     let off = false;
     setSt({ key });
     previewOffice(runId, cur.rel)
-      .then((r) => !off && setSt({ key, pages: r.pages }))
+      .then((r) => !off && setSt({ key, pages: r.pages, html: r.html ?? undefined, note: r.note ?? undefined }))
       .catch((e) => !off && setSt({ key, error: String(e) }));
     return () => {
       off = true;
@@ -263,9 +264,11 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
             {cur.kind === "image" || cur.kind === "pdf"
               ? KIND_LABEL[cur.kind]
               : cur.kind === "office"
-                ? office.pages
-                  ? `${labelOf(cur)} · ${office.pages.length} ${app?.unit[office.pages.length === 1 ? 0 : 1] ?? "páginas"}`
-                  : labelOf(cur)
+                ? office.html
+                  ? `${labelOf(cur)} · vista de macOS`
+                  : office.pages
+                    ? `${labelOf(cur)} · ${office.pages.length} ${app?.unit[office.pages.length === 1 ? 0 : 1] ?? "páginas"}`
+                    : labelOf(cur)
                 : `${lines.length} líneas · ${kb(text.length)}`}
           </span>
         )}
@@ -305,8 +308,15 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           // protocolo lo entrega como application/pdf con nosniff (no se interpreta como página).
           <iframe className="pv-pdf" title={`PDF ${cur.rel}`} src={url} />
         ) : cur.kind === "office" ? (
-          office.pages ? (
+          office.html ? (
+            // Quick Look (macOS sin Office): su HTML, con su propio JS (las pestañas de las hojas de Excel).
+            <div className="pv-ql">
+              {office.note && <p className="pv-ql-note">{office.note}</p>}
+              <iframe title={`Vista de macOS de ${cur.rel}`} sandbox="allow-scripts" src={previewUrl(runId, office.html)} />
+            </div>
+          ) : office.pages ? (
             <div className="pv-pages">
+              {office.note && <p className="pv-ql-note">{office.note}</p>}
               {office.pages.map((p, i) => (
                 <figure key={p} className="pv-page">
                   <img alt={`${app?.unit[0] ?? "página"} ${i + 1}`} src={previewUrl(runId, p)} loading="lazy" />

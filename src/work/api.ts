@@ -168,8 +168,10 @@ export const deleteTask = (id: string) => invoke<Deleted>("task_delete", { id })
 export const restoreTask = (token: string) => invoke<Task>("task_restore", { token });
 /** Vista previa: abrir un archivo de la tarea con el programa de Windows (preview.rs). */
 export const previewOpen = (runId: string, rel: string) => invoke<void>("preview_open", { runId, rel });
-/** Un archivo de Office dibujado en páginas PNG por el Office instalado (preview.rs, con caché). */
-export const previewOffice = (runId: string, rel: string) => invoke<{ pages: string[] }>("preview_office", { runId, rel });
+/** Un archivo de Office dibujado en páginas PNG por el Office instalado (preview.rs, con caché). En macOS,
+ *  si Office no puede, lo dibuja Quick Look: `html` (todo el documento) o una sola página, con `note`. */
+export type OfficePages = { pages: string[]; html?: string | null; note?: string | null };
+export const previewOffice = (runId: string, rel: string) => invoke<OfficePages>("preview_office", { runId, rel });
 /** «Mostrar en Finder / en el Explorador»: la carpeta del archivo, con él seleccionado (preview.rs). */
 export const previewReveal = (runId: string, rel: string) => invoke<void>("preview_reveal", { runId, rel });
 /** Un archivo que apareció en la conversación de una ejecución, listo para el visor (visor.rs). `rel` va

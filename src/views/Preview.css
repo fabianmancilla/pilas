@@ -97,6 +97,10 @@
 .pv-page figcaption { position: absolute; left: 8px; bottom: 8px; min-width: 22px; padding: 1px 6px; border-radius: 6px; background: rgba(28, 35, 53, 0.72); color: #fff; font: 11px var(--mono); text-align: center; }
 .pv-office-wait { justify-self: center; align-self: center; margin: 40px 0; font-size: 13px; color: var(--muted); }
 .pv-office-wait.is-err { color: var(--err); max-width: 360px; text-align: center; }
+/* Quick Look (macOS sin Office): el aviso y su HTML a todo el lienzo. */
+.pv-ql { position: absolute; inset: 14px; display: flex; flex-direction: column; gap: 8px; }
+.pv-ql iframe { flex: 1; min-height: 0; width: 100%; border: 0; border-radius: var(--r-s); background: #fff; }
+.pv-ql-note { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
 
 /* PDF (visor): el visor del propio webview, a todo el lienzo. */
 .pv-pdf { position: absolute; inset: 14px; width: calc(100% - 28px); height: calc(100% - 28px); border: 0; border-radius: var(--r-s); background: var(--surface-2); }

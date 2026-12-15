@@ -203,6 +203,18 @@ Nada se descarga ni se instala en ninguna fase.
   el archivo en PowerPoint/Excel/Word. Excel se exporta horizontal y a lo ancho de una página (solo para
   verla; el libro se abre de solo lectura).
 - Medido: primera vez ~5–8 s (abrir Office), después 1 s (caché).
+- **macOS sin Office (15 dic).** Si falta la app que abre el archivo (se mira `/Applications` y
+  `~/Applications`, como `office_mac.py`; ni se lanza Office) o Office falla (permiso de Automatización,
+  error, tiempo), lo dibuja Quick Look (`/usr/bin/qlmanage`, viene con el sistema, no es AppleScript):
+  `qlmanage -p -o` deja `<nombre>.qlpreview/Preview.html` con **todo** el documento (páginas de Word,
+  hojas de Excel con pestañas, diapositivas) en formato simplificado; se guarda en la misma caché como
+  `__office/<huella>/ql/` y el panel lo muestra en un iframe con el aviso «Vista simplificada de macOS…».
+  Si no sale, `qlmanage -t` (solo la primera página, `page-1.png`). Si tampoco, el error de siempre.
+  Máximo 30 s (la miniatura 10 s: cuando la vista falla, `-t` se queda colgado) y se mata al pasarse.
+  - Quick Look no abre las presentaciones con notas del orador hechas con python-pptx (OfficeImport da -1;
+    las del skill `office` las llevan): se reintenta con una copia sin `ppt/notesSlides/*` (`zip -d`).
+  - La caché de Quick Look vale mientras falte la app (al instalarla se vuelve a intentar con Office), o
+    10 min si fue Office el que falló. Windows no cambia: todo esto es `#[cfg(target_os = "macos")]`.
 
 ## 12. Visor: lo que la conversación entrega o menciona (14 dic)
 
