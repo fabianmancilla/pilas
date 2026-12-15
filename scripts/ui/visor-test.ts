@@ -71,4 +71,12 @@ caso("tipo por la extensión (la misma lista que visor.rs)", () => {
   assert.equal(M.leafOf("C:\\a\\b.png"), "b.png");
 });
 
+caso("la imagen de un paso que leyó un archivo abre ese archivo (Pi `path`, Claude Code `file_path`)", () => {
+  assert.equal(M.shotFile({ path: "/Users/fabian/Desktop/outputs/maclean/boceto-mapa-project.png" }), "/Users/fabian/Desktop/outputs/maclean/boceto-mapa-project.png");
+  assert.equal(M.shotFile({ file_path: "C:\\Users\\yo\\a.JPG" }), "C:\\Users\\yo\\a.JPG");
+  assert.equal(M.shotFile({ path: "notas.md" }), null, "solo imágenes");
+  assert.equal(M.shotFile({}), null, "una captura de pantalla no tiene archivo");
+  assert.equal(M.shotFile(undefined), null);
+});
+
 console.log(`\n${n} casos del visor pasaron.`);

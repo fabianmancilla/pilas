@@ -112,3 +112,10 @@ export function mentionsInCommand(command: string): string[] {
 
 /** El nombre del archivo de una ruta (con `/` o `\`). */
 export const leafOf = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+
+/** El archivo de imagen que leyó un paso (`read` de Pi: `path`; `Read` de Claude Code: `file_path`): su
+ *  miniatura abre ese archivo en el visor. `null` si no salió de un archivo (una captura de pantalla). */
+export function shotFile(args: Record<string, unknown> | undefined): string | null {
+  const p = args?.path ?? args?.file_path;
+  return typeof p === "string" && visibleKind(p) === "image" ? p : null;
+}

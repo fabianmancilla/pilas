@@ -117,6 +117,7 @@
 .out--text { font: 13px/1.5 var(--font); }
 .step .t.is-wait { font: 600 12px var(--font); color: var(--warn); }
 .step-detail .tool-shot { margin-top: 6px; }
+.step-detail .tool-shot.is-big { max-height: none; cursor: zoom-out; }
 .conv-col > .chat-more { justify-self: center; }
 .conv-col > .empty { text-align: center; }
 .wcard .dlg-text { width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--well-bg); box-shadow: var(--sh-well); font: 14px/1.45 var(--font); resize: vertical; }

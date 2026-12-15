@@ -208,10 +208,51 @@ fn plain(p: &Path) -> PathBuf {
     }
 }
 
+/// Una mención que es solo un nombre o una ruta relativa y no está en la carpeta de la tarea: el archivo
+/// cuya ruta completa SÍ se dijo (`/a/b/x.png` para `x.png`), o el de una carpeta que se dijo completa
+/// (`~/Desktop/outputs/maclean/` y luego `x.png`, como entregan los agentes). Solo si hay exactamente uno.
+pub fn by_name(said: &str, mention: &str, home: &Path) -> Option<String> {
+    let m = mention.trim().trim_start_matches("./");
+    if m.is_empty() || m.starts_with('~') || Path::new(m).is_absolute() || m.split(['/', '\\']).any(|s| s == "..") {
+        return None;
+    }
+    let tail = |t: &str| t.ends_with(&format!("/{m}")) || t.ends_with(&format!("\\{m}"));
+    let mut found: Vec<String> = Vec::new();
+    for tok in path_tokens(said) {
+        let full = if tok.ends_with(['/', '\\']) {
+            format!("{tok}{m}")
+        } else if tail(tok) {
+            tok.to_string()
+        } else {
+            continue;
+        };
+        if !found.contains(&full) && expand(&full, Path::new("/"), home).is_file() {
+            found.push(full);
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Las rutas completas (absolutas o `~/…`) que aparecen en un texto.
+fn path_tokens(said: &str) -> impl Iterator<Item = &str> {
+    said.split(|c: char| c.is_whitespace() || "`\"'()<>[]{},;|*=".contains(c)).map(|t| t.trim_end_matches(['.', ':'])).filter(|t| {
+        let b = t.as_bytes();
+        t.starts_with('/') || t.starts_with("~/") || t.starts_with("~\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+    })
+}
+
 /// Decide si la ejecución `run` puede ver la mención y, si sí, deja el permiso. `said` = lo que dijo
 /// la conversación (`None` si aún no hay sesión: solo lo de la carpeta de la tarea).
 pub fn grant(run: &str, cwd: &Path, home: &Path, said: Option<&str>, mention: &str) -> Result<VisorFile, String> {
-    let asked = expand(mention, cwd, home);
+    let mut asked = expand(mention, cwd, home);
+    // Solo el nombre (y no está en la carpeta de la tarea): el que la conversación dijo completo.
+    let mut vouched = false;
+    if !asked.exists() {
+        if let Some(full) = said.and_then(|s| by_name(s, mention, home)) {
+            asked = expand(&full, cwd, home);
+            vouched = true;
+        }
+    }
     let real = std::fs::canonicalize(&asked).map_err(|_| "ese archivo no existe".to_string())?;
     let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
     if !meta.is_file() {
@@ -228,7 +269,7 @@ pub fn grant(run: &str, cwd: &Path, home: &Path, said: Option<&str>, mention: &s
         let rel = rel.to_string_lossy().replace('\\', "/");
         return Ok(VisorFile { rel, path: plain(&real).to_string_lossy().into_owned(), name, kind, bytes: meta.len(), inside: true });
     }
-    if !said.is_some_and(|s| mentioned(s, mention)) {
+    if !vouched && !said.is_some_and(|s| mentioned(s, mention)) {
         return Err("esa ruta no apareció en esta conversación".into());
     }
     let dir = real.parent().map(Path::to_path_buf);
@@ -384,6 +425,39 @@ mod tests {
         assert_eq!(expand("~/Desktop/a.png", cwd, &home), home.join("Desktop/a.png"));
         assert_eq!(expand(" informe.md ", cwd, &home), cwd.join("informe.md"));
         assert_eq!(expand("/etc/passwd", cwd, &home), PathBuf::from("/etc/passwd"));
+    }
+
+    #[test]
+    fn solo_el_nombre_vale_si_la_conversacion_dijo_su_ruta_o_su_carpeta() {
+        let base = tmp("nombre");
+        let home = base.join("home");
+        let cwd = base.join("tarea");
+        let out = home.join("Desktop").join("outputs").join("maclean");
+        let otra = home.join("otra");
+        for d in [&out, &cwd, &otra] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(out.join("boceto.png"), PNG).unwrap();
+        std::fs::write(out.join("notas.md"), "# n").unwrap();
+        std::fs::write(otra.join("boceto.png"), PNG).unwrap();
+        std::fs::write(home.join("secreto.png"), PNG).unwrap();
+        // Como entregan los agentes: la carpeta completa y luego los nombres.
+        let s = "Entregables en `~/Desktop/outputs/maclean/`:\n- `boceto.png`\n- `notas.md`";
+        let ok = grant("r1", &cwd, &home, Some(s), "boceto.png").unwrap();
+        assert_eq!(ok.path, std::fs::canonicalize(out.join("boceto.png")).unwrap().to_string_lossy());
+        assert!(grant("r1", &cwd, &home, Some(s), "notas.md").is_ok());
+        // La ruta completa dicha en otra parte (p. ej. al leerla) también vale.
+        let leida = format!("read {}", out.join("boceto.png").display());
+        assert!(grant("r1", &cwd, &home, Some(&leida), "boceto.png").is_ok());
+        // Lo que NO: un nombre sin ruta ni carpeta dichas, uno ambiguo (dos carpetas) y `..`.
+        assert!(grant("r1", &cwd, &home, Some("mira `secreto.png`"), "secreto.png").is_err());
+        let dos = format!("{}/ y {}/", out.display(), otra.display());
+        assert!(grant("r1", &cwd, &home, Some(&dos), "boceto.png").is_err(), "ambiguo: no adivina");
+        assert!(grant("r1", &cwd, &home, Some(s), "../secreto.png").is_err());
+        // Lo que sí está en la carpeta de la tarea gana (no se busca fuera).
+        std::fs::write(cwd.join("boceto.png"), PNG).unwrap();
+        assert!(grant("r1", &cwd, &home, Some(s), "boceto.png").unwrap().inside);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
