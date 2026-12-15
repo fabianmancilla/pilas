@@ -756,7 +756,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
         <div className="task-title-row">
           <Glyph task={task} run={last && last.state !== "closed" ? last : null} />
           <h1>
-            <EditableText value={task.title} placeholder="Título" onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
+            <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
           </h1>
           <div className="spacer" />
           <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
@@ -766,6 +766,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
           <EditableText
             className="done-when"
             value={task.doneWhen}
+            title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
             placeholder="¿Cómo sabremos que está hecha?"
             onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
           />

@@ -91,6 +91,7 @@
 }
 .att-cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -98,6 +99,7 @@
    cierra (si recortara siempre, cortaría su propia sombra y las esquinas se verían «encimadas»). */
 .att-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   transition: grid-template-rows var(--t-move) var(--ease-out), opacity var(--t-move) var(--ease-out), margin var(--t-move) var(--ease-out);
 }
@@ -119,6 +121,7 @@
 .att-box {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid rgba(30, 40, 70, 0.08);

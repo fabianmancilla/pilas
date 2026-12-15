@@ -368,6 +368,7 @@
 .pool-meter > span {
   max-width: calc(var(--full) * 170px);
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .meter {

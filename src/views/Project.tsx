@@ -128,7 +128,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
         {sub && <span className="row-sub">{sub}</span>}
       </span>
       {milestone && (
-        <span className="chip ms" title="Hito de la ruta">
+        <span className="chip ms" title={`Hito de la ruta: ${milestone}`}>
           ◆ {milestone}
         </span>
       )}

@@ -28,10 +28,19 @@
 .ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 13px/1 var(--font); }
 .ctx-mem-sec .memory .link { font-size: 12px; }
 .ctx-mem-sec .memory > p, .ctx-mem-sec .retro-status, .ctx-mem-sec .retro-actions { padding: 0 6px; }
-.run-tabs { display: flex; align-items: flex-end; gap: 2px; }
+/* Sin lugar para todo en un renglón (vista previa abierta, ventana angosta), los datos del intento bajan. */
+.run-tabs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; }
 .run-tabs > button { white-space: nowrap; }
-.run-tabs .run-meta { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 6px; font-size: 12px; }
-.run-tabs .run-meta .cwd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-tabs .run-meta { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding-bottom: 6px; font-size: 12px; }
+/* En un solo renglón: con poco ancho se corta primero la carpeta (dice su ruta al pasar el ratón) y luego
+   se angosta la lista de intentos; el gasto y la hora siempre se ven. */
+.run-tabs .run-meta > * { flex: none; }
+.run-tabs .run-meta > .attempt { flex: 0 1 auto; min-width: 120px; }
+.run-tabs .run-meta .cwd { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Ventana baja: la conversación conserva su alto. */
+@media (max-height: 700px) {
+  .task-fields .editable.done-when { -webkit-line-clamp: 1; }
+}
 
 /* Contexto › Agentes (docs/UX-CONVERSACION.md §12): en qué va cada subagente; clic = su tarjeta. */
 .ag-list { display: grid; gap: 2px; }

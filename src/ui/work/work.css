@@ -128,6 +128,7 @@
 .compose textarea { overflow-y: auto; scrollbar-width: thin; }
 .compose textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compose-foot > * { flex: none; }
+.compose-foot > .model-select { flex: 0 1 auto; min-width: 0; }
 .conv-col, .conv-dock-in { grid-template-columns: minmax(0, 1fr); }
 
 /* ===== Horas en la conversación (docs/UX-CONVERSACION.md §12) =====
@@ -138,7 +139,8 @@
 .tp-t { position: relative; z-index: 1; align-self: start; justify-self: start; margin-top: calc(0.32em + 1px); font: 11.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; cursor: default; }
 .tp.same .tp-t { visibility: hidden; }
 .tp:hover .tp-t { color: var(--muted); }
-.tp-b { min-width: 0; display: grid; border-radius: 12px; }
+/* Una sola columna que no crece con lo ancho de adentro (una tabla o un bloque de código se desplazan en su caja). */
+.tp-b { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 12px; }
 .day-sep { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .gap-sep { display: grid; grid-template-columns: 48px auto minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; font: 12px var(--mono); color: var(--muted); }
@@ -223,6 +225,8 @@
 
 /* El texto del modelo: escala con intención; las palabras no se parten («Densi/dad») */
 .say .md { line-height: inherit; overflow-wrap: break-word; }
+/* Ligas y rutas largas (sin espacios) se parten donde sea: si no, empujan la columna o se cortan. */
+.say .md :is(a, :not(pre) > code) { overflow-wrap: anywhere; }
 .say .md p { margin: 0 0 0.75em; text-wrap: pretty; }
 .say .md :is(h1, h2, h3, h4) { margin: 1.5em 0 0.5em; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); }
 .say .md h1 { font-size: 1.35em; font-weight: 650; }
@@ -242,6 +246,9 @@
 .say .md-table { margin: 1em 0 1.1em; overflow-x: auto; }
 .say .md table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.93em; line-height: 1.5; }
 .say .md :is(th, td) { padding: 9px 14px 9px 0; border: 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; background: none; }
+/* Con muchas columnas, cada una conserva un ancho legible y la tabla se desplaza en su caja (.md-table)
+   en vez de partir cada encabezado en cinco renglones. */
+.say .md :is(th, td) { min-width: 7.5em; }
 .say .md th { padding-top: 0; border-bottom: 1px solid var(--border-strong); font-size: 0.86em; font-weight: 600; color: var(--muted); letter-spacing: 0.01em; }
 .say .md tr:last-child td { border-bottom: 0; }
 .say .md tr:nth-child(even) td { background: none; }
@@ -255,11 +262,13 @@
 
 /* Visor de cambios y archivos, sin marco: el encabezado es un renglón y el código va directo */
 .wview { display: grid; gap: 6px; min-width: 0; }
-.wview-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; font-size: 13.5px; color: var(--text-2); }
+.wview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: 30px; font-size: 13.5px; color: var(--text-2); }
 .wview-head > .ic { flex: none; color: var(--muted); }
-.wview .fpath { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px var(--mono); }
-.wview .fdir { color: var(--muted); }
-.wview .fpath b { font-weight: 600; color: var(--text); }
+/* Con poco ancho se corta primero la carpeta: el nombre del archivo se queda a la vista. */
+.wview .fpath { display: inline-flex; min-width: 0; overflow: hidden; white-space: nowrap; font: 13px var(--mono); }
+.wview .fdir { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.wview .fpath b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text); }
+.wview-head > :is(span:not(.fpath, .grow), .tag) { flex: none; }
 .wview .lines-delta { font-size: 12.5px; }
 .wview .grow { flex: 1 1 auto; }
 .wview .linkbtn { flex: none; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
