@@ -1,7 +1,8 @@
 //! Vista previa de lo que crea una tarea (docs/UX-VISTA-PREVIA.md, fase 1).
 //!
 //! Protocolo propio `pilas-vista`: en Windows (WebView2) la ventana lo pide como
-//! `http://pilas-vista.localhost/<ejecución>/<ruta dentro de su carpeta>`. Solo entrega archivos que
+//! `http://pilas-vista.localhost/<ejecución>/<ruta dentro de su carpeta>` y en macOS (WKWebView) como
+//! `pilas-vista://localhost/…` (creations.ts › vistaOrigin). Solo entrega archivos que
 //! estén DENTRO de la carpeta de trabajo de esa ejecución (rutas resueltas en disco: nada de `..` ni
 //! enlaces hacia fuera). Así una página con sus CSS, imágenes y `.js` relativos se ve tal cual.
 //!
