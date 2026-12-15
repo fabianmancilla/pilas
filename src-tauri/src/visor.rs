@@ -444,7 +444,7 @@ mod tests {
         // Como entregan los agentes: la carpeta completa y luego los nombres.
         let s = "Entregables en `~/Desktop/outputs/maclean/`:\n- `boceto.png`\n- `notas.md`";
         let ok = grant("r1", &cwd, &home, Some(s), "boceto.png").unwrap();
-        assert_eq!(ok.path, std::fs::canonicalize(out.join("boceto.png")).unwrap().to_string_lossy());
+        assert_eq!(ok.path, plain(&std::fs::canonicalize(out.join("boceto.png")).unwrap()).to_string_lossy());
         assert!(grant("r1", &cwd, &home, Some(s), "notas.md").is_ok());
         // La ruta completa dicha en otra parte (p. ej. al leerla) también vale.
         let leida = format!("read {}", out.join("boceto.png").display());
