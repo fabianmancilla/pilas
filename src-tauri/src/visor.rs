@@ -233,11 +233,11 @@ pub fn by_name(said: &str, mention: &str, home: &Path) -> Option<String> {
     (found.len() == 1).then(|| found.remove(0))
 }
 
-/// Las rutas completas (absolutas o `~/…`) que aparecen en un texto.
+/// Las rutas completas (absolutas, `~/…`, `C:\…` o de red `\\servidor\…`) que aparecen en un texto.
 fn path_tokens(said: &str) -> impl Iterator<Item = &str> {
     said.split(|c: char| c.is_whitespace() || "`\"'()<>[]{},;|*=".contains(c)).map(|t| t.trim_end_matches(['.', ':'])).filter(|t| {
         let b = t.as_bytes();
-        t.starts_with('/') || t.starts_with("~/") || t.starts_with("~\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        t.starts_with('/') || t.starts_with("~/") || t.starts_with("~\\") || t.starts_with("\\\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
     })
 }
 
@@ -446,9 +446,10 @@ mod tests {
         let ok = grant("r1", &cwd, &home, Some(s), "boceto.png").unwrap();
         assert_eq!(ok.path, plain(&std::fs::canonicalize(out.join("boceto.png")).unwrap()).to_string_lossy());
         assert!(grant("r1", &cwd, &home, Some(s), "notas.md").is_ok());
-        // La ruta completa dicha en otra parte (p. ej. al leerla) también vale.
+        // La ruta completa dicha en otra parte (p. ej. al leerla) también vale; también con `\\?\` o de red en Windows.
         let leida = format!("read {}", out.join("boceto.png").display());
-        assert!(grant("r1", &cwd, &home, Some(&leida), "boceto.png").is_ok());
+        assert!(grant("r1", &cwd, &home, Some(&leida), "boceto.png").is_ok(), "{leida}");
+        assert_eq!(path_tokens(r"en \\?\C:\a\b.png y \\srv\share\c.png").collect::<Vec<_>>(), [r"\\?\C:\a\b.png", r"\\srv\share\c.png"]);
         // Lo que NO: un nombre sin ruta ni carpeta dichas, uno ambiguo (dos carpetas) y `..`.
         assert!(grant("r1", &cwd, &home, Some("mira `secreto.png`"), "secreto.png").is_err());
         let dos = format!("{}/ y {}/", out.display(), otra.display());
