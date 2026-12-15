@@ -3,6 +3,8 @@
  * atajo (`data-kbd`), en lugar del `title` del sistema. Se instalan una vez para toda la ventana y usan
  * el `title` de siempre: al pasar encima se guarda aparte y al salir se devuelve (React sigue siendo el
  * dueño del atributo). Lo que ya se lee completo (una fila con su nombre entero) no muestra ayuda.
+ * Un texto cortado con «…» que no trae `title` (un nombre largo de proyecto, una ruta, un comando) dice
+ * su texto completo igual: así ninguna elipsis esconde nada, sin poner un `title` en cada lugar.
  */
 import { kbd as keyLabel } from "./keys";
 
@@ -13,6 +15,8 @@ export function installTooltips(): () => void {
   tip.className = "tip";
   tip.setAttribute("role", "tooltip");
   document.body.appendChild(tip);
+  // La revisión de responsividad (scripts/ui/responsivo) sabe así que las elipsis ya dicen su texto.
+  document.documentElement.dataset.tipAuto = "1";
   let timer = 0;
   let current: Element | null = null;
   let held: { el: Element; title: string } | null = null;
@@ -20,7 +24,7 @@ export function installTooltips(): () => void {
   /** El `title` se guarda mientras dura la ayuda (si no, Windows pinta la suya encima). */
   const hold = (el: Element) => {
     const title = el.getAttribute("title");
-    if (title === null) return (el as HTMLElement).dataset?.tip ?? "";
+    if (title === null) return (el as HTMLElement).dataset?.tip ?? el.textContent?.replace(/\s+/g, " ").trim() ?? "";
     el.removeAttribute("title");
     held = { el, title };
     if (title && !el.hasAttribute("aria-label") && !el.textContent?.trim()) el.setAttribute("aria-label", title);
@@ -31,13 +35,20 @@ export function installTooltips(): () => void {
     held = null;
   };
   const overflows = (el: Element) => el.scrollWidth > el.clientWidth + 1;
+  /** El texto cortado con «…» bajo el puntero (o un poco más arriba). */
+  const cut = (start: Element | null): Element | null => {
+    for (let el = start, i = 0; el && i < 4; el = el.parentElement, i++) {
+      if (getComputedStyle(el).textOverflow === "ellipsis" && overflows(el) && el.textContent?.trim()) return el;
+    }
+    return null;
+  };
   /** ¿Hace falta? En la barra de íconos siempre; donde el texto ya se ve completo, no. */
   const wanted = (el: Element, text: string) => {
     if ((el as HTMLElement).dataset?.kbd) return true;
     if (el.matches(".nav-link")) return !!el.closest(".app.rail") || overflows(el.querySelector(".label") ?? el);
     const inner = el.querySelector(":scope > .label, :scope > .now-t, :scope > .tag-text");
     if (inner && inner.textContent?.trim() === text) return overflows(inner);
-    if (el.textContent?.trim() === text) return overflows(el);
+    if (el.textContent?.replace(/\s+/g, " ").trim() === text) return overflows(el);
     return true;
   };
   const hide = () => {
@@ -89,7 +100,9 @@ export function installTooltips(): () => void {
   };
 
   const onOver = (e: PointerEvent) => {
-    const el = (e.target as Element | null)?.closest?.("[title], [data-tip]") ?? null;
+    const target = e.target as Element | null;
+    // Lo que ya trae su ayuda manda; si nada la trae, la de un texto cortado.
+    const el = target?.closest?.("[title], [data-tip]") ?? cut(target);
     if (el === current) return;
     if (!el) return hide();
     begin(el, false);
@@ -125,5 +138,6 @@ export function installTooltips(): () => void {
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("blur", hide);
     tip.remove();
+    delete document.documentElement.dataset.tipAuto;
   };
 }
