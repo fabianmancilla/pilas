@@ -1,15 +1,18 @@
 /**
  * «Contexto» de una tarea (F5.3a, docs/UX-CONVERSACION.md §6 variante B): el panel de la orilla derecha,
- * en el lugar de «Ahora» en Inicio. Plan, archivos que cambiaron, lo que corre en paralelo y la memoria
- * que usó. Se guarda con su asa (Ctrl+Alt+B) y entonces la conversación ocupa todo el ancho.
+ * en el lugar de «Ahora» en Inicio. Arriba lo que corre AHORA (el agente principal, sus subagentes y los
+ * comandos en segundo plano); luego el plan, los archivos que cambiaron (plegados a un resumen: el detalle
+ * está en Resultados), los agentes que ya terminaron y la memoria que usó. Se guarda con su asa
+ * (Ctrl+Alt+B) y entonces la conversación ocupa todo el ancho.
  */
 import { useMemo, useState } from "react";
 import { Counter, Icon, replay } from "../ui";
 import { leaf } from "../ui/work/describe";
 import { agentInfos, useAgentNow, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
-import { clock } from "../ui/work/Work";
 import { span } from "../ui/work/time";
+import { mainNow, type MainNow } from "../ui/work/now";
+import { clock, useTick } from "../ui/work/Work";
 import { RecallBlock } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { toastError } from "../components/ui";
@@ -38,6 +41,8 @@ export function TaskContext({
   onOpenResults: () => void;
 }) {
   const [showLog, setShowLog] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const plan = planOf(run);
   const active = !!run && ACTIVE.has(run.state);
   const agents = useMemo(() => {
@@ -49,12 +54,37 @@ export function TaskContext({
     for (const v of live) if (!known.has(v.id)) infos.push(...agentInfos([{ kind: "tool", id: `v:${v.id}`, callId: "", name: "Agent", args: { description: v.description, subagent_type: v.type }, status: "running", output: "", startedAt: v.startedAt ?? 0, details: { agentId: v.id } }], live, {}));
     return infos;
   }, [view?.items, view?.subagents, view?.records]);
-  const busySub = agents.filter((a) => a.state === "run").length;
+  const running = agents.filter((a) => a.state === "run");
+  const finished = agents.filter((a) => a.state !== "run");
+  const main = mainNow(view?.items ?? [], run?.state);
+  const added = files?.reduce((n, f) => n + f.added, 0) ?? 0;
+  const removed = files?.reduce((n, f) => n + f.removed, 0) ?? 0;
   return (
     <>
       <ErrorBoundary name="Propuesta">
         <TaskProposals taskId={taskId} planning={kind === "planning"} review={kind === "review"} />
       </ErrorBoundary>
+
+      <section className="now-sec">
+        <div className="now-head">
+          <h4>Corriendo ahora</h4>
+          <Counter tone={main.length + running.length ? "run" : "calm"} value={(main.length ? 1 : 0) + running.length} />
+        </div>
+        {main.length || running.length ? (
+          <div className="ag-list">
+            {main.map((m, i) => (
+              <MainRow key={i} m={m} />
+            ))}
+            {running.map((a) => (
+              <ErrorBoundary key={a.key} name="subagente">
+                <AgentRow a={a} />
+              </ErrorBoundary>
+            ))}
+          </div>
+        ) : (
+          <div className="now-hint">Nada corre ahora.</div>
+        )}
+      </section>
 
       <section className="now-sec">
         <div className="now-head">
@@ -85,42 +115,59 @@ export function TaskContext({
         </div>
         {files && files.length > 0 ? (
           <>
-            {files.map((f) => (
-              <div key={f.key} className="ctx-file" title={f.path}>
-                <Icon name={f.created ? "filePlus" : "edit"} small />
-                <span className="ctx-n">{leaf(f.path)}</span>
-                <span className="lines-delta">
-                  <span className="plus">+{f.added}</span>
-                  <span className="minus">−{f.removed}</span>
-                </span>
-              </div>
-            ))}
-            <button type="button" className="linkbtn ctx-more" onClick={onOpenResults}>
-              Revisar en Resultados
-            </button>
+            <div className="ctx-file ctx-files-sum">
+              <Icon name="edit" small />
+              <span className="ctx-n">{files.length === 1 ? "1 archivo cambió" : `${files.length} archivos cambiaron`}</span>
+              <span className="lines-delta">
+                <span className="plus">+{added}</span>
+                <span className="minus">−{removed}</span>
+              </span>
+            </div>
+            {showFiles &&
+              files.map((f) => (
+                <div key={f.key} className="ctx-file" title={f.path}>
+                  <Icon name={f.created ? "filePlus" : "edit"} small />
+                  <span className="ctx-n">{leaf(f.path)}</span>
+                  <span className="lines-delta">
+                    <span className="plus">+{f.added}</span>
+                    <span className="minus">−{f.removed}</span>
+                  </span>
+                </div>
+              ))}
+            <div className="ctx-actions">
+              <button type="button" className="linkbtn ctx-more" onClick={() => setShowFiles((v) => !v)} aria-expanded={showFiles}>
+                {showFiles ? "Ocultar lista" : "Ver lista"}
+              </button>
+              <button type="button" className="linkbtn ctx-more" onClick={onOpenResults}>
+                Revisar en Resultados
+              </button>
+            </div>
           </>
         ) : (
           <div className="now-hint">Todavía no cambió archivos.</div>
         )}
       </section>
 
-      <section className="now-sec">
-        <div className="now-head">
-          <h4>Agentes</h4>
-          {busySub ? <Counter tone="run" value={busySub} /> : <Counter tone="calm" value={agents.length} />}
-        </div>
-        {agents.length ? (
-          <div className="ag-list">
-            {agents.map((a) => (
-              <ErrorBoundary key={a.key} name="subagente">
-                <AgentRow a={a} />
-              </ErrorBoundary>
-            ))}
+      {finished.length > 0 && (
+        <section className="now-sec">
+          <div className="now-head">
+            <h4>Agentes que terminaron</h4>
+            <Counter tone="calm" value={finished.length} />
           </div>
-        ) : (
-          <div className="now-hint">Nadie más trabaja en esta tarea.</div>
-        )}
-      </section>
+          {showDone && (
+            <div className="ag-list">
+              {finished.map((a) => (
+                <ErrorBoundary key={a.key} name="subagente">
+                  <AgentRow a={a} />
+                </ErrorBoundary>
+              ))}
+            </div>
+          )}
+          <button type="button" className="linkbtn ctx-more" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
+            {showDone ? "Ocultar" : "Ver cuáles"}
+          </button>
+        </section>
+      )}
 
       <section className="now-sec ctx-mem-sec">
         <ErrorBoundary name="Memoria">
@@ -145,6 +192,21 @@ export function TaskContext({
         </section>
       )}
     </>
+  );
+}
+
+/** El agente principal en «Corriendo ahora»: qué hace y cuánto lleva (sin reloj si espera turno o a ti). */
+function MainRow({ m }: { m: MainNow }) {
+  useTick(m.running && m.since > 0);
+  return (
+    <div className={`ag-row ${m.running ? "ag-run" : "ag-wait"}`}>
+      <span className="ag-dot">{m.running && <span className="spin" />}</span>
+      <span className="ag-txt">
+        <b>Agente principal</b>
+        <small>{m.text}</small>
+      </span>
+      <span className="ag-t">{m.since > 0 ? clock(Date.now() - m.since) : ""}</span>
+    </div>
   );
 }
 
