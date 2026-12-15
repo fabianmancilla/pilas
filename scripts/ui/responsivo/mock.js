@@ -1,0 +1,338 @@
+/*
+ * Rust simulado para revisar la ventana en un navegador sin Tauri (scripts/ui/responsivo/auditar.mjs).
+ * Se inyecta antes de que cargue la página. Datos a propósito LARGOS (nombres, rutas, URLs sin espacios,
+ * 36 tareas, montos grandes): ahí es donde la ventana se desborda.
+ * Opciones en `window.__PILAS_MOCK` (las pone el corredor): { welcome: bool }.
+ */
+(() => {
+  const OPT = window.__PILAS_MOCK || {};
+  const now = Date.now();
+  const MIN = 60_000;
+  const H = 60 * MIN;
+  const DAY = 24 * H;
+  const calls = (window.__calls = []);
+  let cb = 1;
+
+  const HOME = "/Users/fabian";
+  const LONG_DIR = `${HOME}/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo`;
+  const project = (id, name, folder, goal, i) => ({
+    id, name, goal, folder, defaultModel: i === 1 ? "anthropic/claude-opus-5-5" : null, permissionMode: i === 2 ? "estricto" : null,
+    position: i, createdAt: now - 90 * DAY, archivedAt: null, maxParallel: i === 1 ? 3 : null,
+  });
+  const PROJECTS = [
+    project("general", "General", `${HOME}/Pilas/General`, "", 0),
+    project("cobranza", "Plataforma de cobranza y conciliación bancaria para aseguradoras (migración a Cloud Run y Postgres 17)", LONG_DIR,
+      "Que la conciliación de pagos de pólizas corra sola cada noche, con reportes por aseguradora, y que el equipo de cobranza deje de usar las hojas de cálculo compartidas por correo.", 1),
+    project("kei", "Kei", `${HOME}/Dev/kei`, "Asistente de voz para promotoría", 2),
+    project("pilas", "Pilas", `${HOME}/Dev/pilas`, "", 3),
+    project("mercado", "Investigación de mercado: seguros de gastos médicos mayores en el Bajío 2027", `${HOME}/Documents/Investigacion/gmm-bajio-2027`, "", 4),
+    project("campana", "Campaña_de_lanzamiento_Q1_2027_redes_sociales_y_newsletter_para_agentes", `${HOME}/Dropbox/Marketing/Campaña_de_lanzamiento_Q1_2027_redes_sociales_y_newsletter_para_agentes`, "", 5),
+    project("libro", "Libro", `${HOME}/Documents/libro`, "", 6),
+    project("infra", "Infraestructura y costos de nube", `${HOME}/Dev/infra`, "", 7),
+  ];
+
+  const TITLES = [
+    "Conciliar los pagos de pólizas de gastos médicos mayores contra los estados de cuenta de BBVA, Banorte y Santander del trimestre",
+    "Migrar el cron de conciliación nocturna a Cloud Run Jobs con reintentos y alertas a Slack",
+    "Revisar por qué https://consola.cloud.google.com/run/detail/us-central1/conciliacion-nocturna-produccion/logs?project=aseguradora-norte-prod-4815 marca 502",
+    "Reporte mensual de cobranza por aseguradora y por agente (PDF + Excel)",
+    "Arreglar typo",
+    "Pruebas de carga del endpoint /api/v2/conciliaciones/lotes/{loteId}/movimientos/pendientes-de-aplicar",
+    "Documentar el flujo de aclaraciones con el banco",
+    "Quitar las hojas de cálculo compartidas por correo y pasarlas a la plataforma",
+    "Actualizar dependencias (React 19.2, Vite 7, Tauri 2.9)",
+    "Revisar_el_archivo_layout_BBVA_H2H_version_definitiva_FINAL_v3_corregido.xlsx",
+    "Tablero de indicadores: días de cartera vencida, tasa de recuperación y pólizas canceladas por falta de pago",
+    "Normalizar RFC y CURP en la tabla de asegurados",
+  ];
+  const STATUSES = ["backlog", "next", "doing", "review", "done", "next", "backlog", "done"];
+  const mkTask = (id, projectId, title, i, extra = {}) => ({
+    id, projectId, title,
+    notes: i % 3 === 0 ? `Contexto: ver ${LONG_DIR}/docs/conciliacion/README.md y la liga https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789?usp=sharing` : "",
+    doneWhen: i % 2 === 0 ? "El reporte cuadra al centavo contra el estado de cuenta y queda guardado en la carpeta compartida de cobranza con el nombre del mes" : "",
+    status: STATUSES[i % STATUSES.length], position: i, dueDate: i % 5 === 0 ? "2026-12-10" : i % 7 === 0 ? "2026-12-20" : null,
+    today: i % 4 === 0, source: "manual", milestoneId: i % 3 === 0 ? "m1" : i % 3 === 1 ? "m2" : null,
+    createdAt: now - (40 - i) * DAY, updatedAt: now - i * H, doneAt: STATUSES[i % STATUSES.length] === "done" ? now - i * H : null, kind: "work",
+    ...extra,
+  });
+  const TASKS = [];
+  for (let i = 0; i < 36; i++) TASKS.push(mkTask(`t${i + 1}`, "cobranza", `${TITLES[i % TITLES.length]}${i >= TITLES.length ? ` (${Math.floor(i / TITLES.length) + 1})` : ""}`, i));
+  // t1: la conversación larga, trabajando.
+  TASKS[0].status = "doing";
+  TASKS[1].status = "doing";
+  TASKS[2].status = "review";
+  TASKS[3].status = "doing";
+  TASKS[4].status = "next";
+  for (let i = 0; i < 8; i++) TASKS.push(mkTask(`g${i + 1}`, "general", TITLES[(i + 3) % TITLES.length], i));
+  for (let i = 0; i < 6; i++) TASKS.push(mkTask(`k${i + 1}`, "kei", `Kei: ${TITLES[(i + 5) % TITLES.length]}`, i));
+  const taskById = (id) => TASKS.find((t) => t.id === id) ?? null;
+
+  const RUN_ID = "r1";
+  const CWD = LONG_DIR;
+  const mkRun = (id, taskId, attempt, state, extra = {}) => ({
+    id, taskId, attempt, state, model: "anthropic/claude-opus-5-5", permissionMode: "seguro",
+    sessionFile: `${HOME}/.pilas/agent/sessions/--Users-fabian-Dev-clientes-aseguradora--/2026-12-15T10-02-11_${id}.jsonl`,
+    cwd: CWD, worktree: null, baseBranch: "main",
+    activity: state === "working" ? "corriendo npm run test:integracion -- --runInBand --testPathPattern=conciliacion/lotes" : null,
+    planJson: state === "working" ? JSON.stringify({ steps: ["Leer los layouts de los tres bancos", "Escribir el conciliador por lote con pruebas", "Correr las pruebas de integración contra la base de staging", "Generar el reporte trimestral en HTML, Markdown y PowerPoint", "Pedir revisión"], done: 2 }) : null,
+    tokensIn: 18_734_221, tokensOut: 1_204_877, cost: 1234.5678, summary: state === "review" ? "Listo: concilié 48,213 movimientos; 312 quedan pendientes de aclaración." : null,
+    error: state === "failed" ? "Error: ENOENT: no such file or directory, open '/Users/fabian/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo/data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv'" : null,
+    origin: "manual", routineId: null, unattended: false, createdAt: now - 3 * H, startedAt: now - 3 * H + 5000, endedAt: state === "closed" || state === "review" || state === "failed" ? now - H : null,
+    via: null, fromScratch: false, costBase: 0, extraCost: 12.34, tokensInBase: 0, tokensOutBase: 0, denied: [],
+    ...extra,
+  });
+  const RUNS = {
+    t1: [mkRun("r0", "t1", 1, "closed", { model: "zai/glm-5.4", endedAt: now - 5 * H }), mkRun(RUN_ID, "t1", 2, "working")],
+    t2: [mkRun("r2", "t2", 1, "needs_you")],
+    t3: [mkRun("r3", "t3", 1, "review")],
+    t4: [mkRun("r4", "t4", 1, "failed")],
+    t5: [mkRun("r5", "t5", 1, "queued")],
+  };
+  const openRuns = () => Object.values(RUNS).flat().filter((r) => r.state !== "closed").map((run) => ({ run, task: taskById(run.taskId) }));
+
+  const inbox = (id, kind, taskId, runId, title, body, payload = null, ago = 10) => ({ id, kind, projectId: "cobranza", taskId, runId, title, body, payload, createdAt: now - ago * MIN, resolvedAt: null, resolution: null });
+  const INBOX = [
+    inbox("i1", "permission", "t2", "r2", "Pide permiso para ejecutar «gcloud run jobs execute conciliacion-nocturna-produccion --region=us-central1 --wait --project=aseguradora-norte-prod-4815»", "Comando delicado: toca producción",
+      JSON.stringify({ dialogId: "d1", method: "select", request: { title: "¿Permitir «gcloud run jobs execute conciliacion-nocturna-produccion --region=us-central1 --wait --project=aseguradora-norte-prod-4815»?", message: `Carpeta: ${CWD}`, options: ["Permitir una vez", "Permitir siempre en este proyecto", "No permitir"] } }), 4),
+    inbox("i2", "question", "t2", "r2", "Te pregunta: ¿Uso el layout H2H nuevo de BBVA o el de 2024 para los estados de cuenta de noviembre?", "", null, 9),
+    inbox("i3", "review", "t3", "r3", TASKS[2].title, "Listo: concilié 48,213 movimientos; 312 quedan pendientes de aclaración.", null, 30),
+    inbox("i4", "failure", "t4", "r4", TASKS[3].title, mkRun("x", "t4", 1, "failed").error, null, 50),
+    inbox("i5", "routine", null, null, "Rutina «Revisión de cartera vencida de los lunes por aseguradora y por agente» terminó", "Dejó el reporte en Rutinas/2026-12-14-cartera-vencida.md", JSON.stringify({ outcome: "ok", file: `${CWD}/Rutinas/2026-12-14-revision-de-cartera-vencida-por-aseguradora-y-agente.md` }), 120),
+  ];
+
+  // ───────────── La conversación larga (t1 / r1) ─────────────
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  let seq = 0;
+  const T = (mins) => now - 3 * H + mins * MIN;
+  const user = (text, mins) => ({ role: "user", content: [{ type: "text", text }], timestamp: T(mins) });
+  const said = (text, mins, extra = {}) => ({ role: "assistant", content: [...(extra.thinking ? [{ type: "thinking", thinking: extra.thinking }] : []), ...(text ? [{ type: "text", text }] : []), ...(extra.tools ?? [])], model: "claude-opus-5-5", stopReason: extra.tools ? "toolUse" : "stop", timestamp: T(mins) });
+  const call = (name, args) => ({ type: "toolCall", id: `c${++seq}`, name, arguments: args });
+  const result = (c, text, mins, extra = {}) => ({ role: "toolResult", toolCallId: c.id, content: [{ type: "text", text }, ...(extra.image ? [{ type: "image", data: PNG, mimeType: "image/png" }] : [])], isError: !!extra.error, timestamp: T(mins), durationMs: extra.ms ?? 1800 });
+  const step = (msgs, mins, name, args, out, extra) => {
+    const c = call(name, args);
+    msgs.push(said(extra?.say ?? "", mins, { tools: [c], thinking: extra?.thinking }));
+    msgs.push(result(c, out, mins + 1, extra));
+  };
+  const WIDE_TABLE = [
+    "| Aseguradora | Movimientos | Conciliados | Pendientes | Monto conciliado (MXN) | Monto pendiente (MXN) | Diferencia vs. estado de cuenta | Banco | Archivo de origen |",
+    "|---|---:|---:|---:|---:|---:|---:|---|---|",
+    `| Seguros Atlántico del Norte S.A. de C.V. | 18,442 | 18,301 | 141 | $1,284,551,203.17 | $4,882,019.55 | $0.00 | BBVA | ${CWD}/data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv |`,
+    `| Grupo Asegurador Bajío | 14,983 | 14,902 | 81 | $903,114,876.40 | $2,004,113.08 | $-12.40 | Banorte | ${CWD}/data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv |`,
+    `| Protección Familiar Integral | 14,788 | 14,698 | 90 | $711,903,446.92 | $1,773,880.10 | $0.00 | Santander | https://santander.example.com/empresas/descargas/estados-de-cuenta/2026/11/EDO_CTA_SANTANDER_NOV2026_FINAL.csv |`,
+  ].join("\n");
+  const CODE = [
+    "```ts",
+    "export async function conciliarLote(loteId: string, { banco, desde, hasta, tolerancia = 0.005 }: OpcionesConciliacion): Promise<ResultadoConciliacion> {",
+    "  const movimientos = await db.query<MovimientoBancario>(`SELECT * FROM movimientos_bancarios WHERE lote_id = $1 AND banco = $2 AND fecha_operacion BETWEEN $3 AND $4 ORDER BY fecha_operacion, referencia_numerica`, [loteId, banco, desde, hasta]);",
+    "  const pagos = await pagosPendientesDeAplicar({ banco, desde, hasta });",
+    "  return emparejar(movimientos, pagos, { tolerancia, criterio: [\"referencia\", \"monto\", \"fecha\"] });",
+    "}",
+    "```",
+  ].join("\n");
+  const msgs = [];
+  msgs.push(user(`Necesito que concilies los pagos de pólizas de noviembre contra los estados de cuenta de BBVA, Banorte y Santander. Los archivos están en ${CWD}/data/estados-de-cuenta/2026-11/ y el layout nuevo de BBVA viene en https://www.bbva.mx/content/dam/public-web/mexico/documents/empresas/banca-electronica/net-cash/layouts/LAYOUT_H2H_ESTADO_DE_CUENTA_MT940_V4.2_2026.pdf — al final quiero el reporte en HTML, en Markdown y en PowerPoint para la junta del lunes.`, 0));
+  msgs.push(said("Va. Primero leo los tres layouts y la estructura de la carpeta para saber qué columnas trae cada banco.", 1, { thinking: "El usuario quiere conciliación de noviembre. Hay tres bancos con layouts distintos; el de BBVA cambió a la versión 4.2. Conviene leer primero los encabezados de cada CSV." }));
+  step(msgs, 2, "read", { path: `${CWD}/data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv` }, "FECHA_OPERACION,FECHA_VALOR,REFERENCIA_NUMERICA,REFERENCIA_ALFANUMERICA,CONCEPTO,CARGO,ABONO,SALDO,CODIGO_TRANSACCION,SUCURSAL,DESCRIPCION_DETALLADA_DEL_MOVIMIENTO_SEGUN_LAYOUT_H2H_V4_2\n2026-11-01,2026-11-01,0001234567890123,POL-GMM-2026-000184223-RECIBO-0011,PAGO POLIZA,0.00,18450.00,1284551203.17,T20,0042,ABONO POR TRANSFERENCIA SPEI DE CUENTA CLABE 012180001234567891 ORDENANTE SEGUROS ATLANTICO DEL NORTE");
+  step(msgs, 4, "bash", { command: `cd ${CWD} && ls -la data/estados-de-cuenta/2026-11/*/ && wc -l data/estados-de-cuenta/2026-11/*/*.csv && head -3 data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv` },
+    `data/estados-de-cuenta/2026-11/banorte/:\ntotal 18432\n-rw-r--r--  1 fabian  staff  9437184 Dec  1 08:12 EDO_CTA_0001234567_NOV2026.csv\n\n   18442 data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv\n   14983 data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv\n   14788 data/estados-de-cuenta/2026-11/santander/EDO_CTA_SANTANDER_NOV2026_FINAL.csv\n   48213 total`);
+  step(msgs, 6, "read", { path: `${HOME}/Desktop/outputs/pilas/capturas/estado-de-cuenta-banorte-noviembre-2026-pagina-1-de-48.png` }, "", { image: true });
+  msgs.push(said(`Encontré **48,213 movimientos** en total. Así queda el cruce por aseguradora:\n\n${WIDE_TABLE}\n\nEl conciliador por lote queda así (en \`${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts\`):\n\n${CODE}\n\nLa referencia que no cuadra viene de \`POL-GMM-2026-000184223-RECIBO-0011-COMPLEMENTO-DE-PAGO-PARCIAL-SPEI-DEVUELTO\`; la dejé en pendientes.`, 8));
+  step(msgs, 9, "edit", { path: `${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts`, oldText: "const tolerancia = 0.01;", newText: "const tolerancia = opciones.tolerancia ?? 0.005;" }, "Edité packages/conciliacion/src/lotes/conciliar-lote.ts");
+  step(msgs, 11, "write", { path: `${CWD}/docs/reportes/2026-11/informe-conciliacion-noviembre-2026.html`, content: "<!doctype html><html><head><title>Informe</title></head><body><h1>Conciliación noviembre 2026</h1></body></html>" }, "Escribí docs/reportes/2026-11/informe-conciliacion-noviembre-2026.html");
+  step(msgs, 13, "write", { path: `${CWD}/docs/reportes/2026-11/resumen-para-la-junta-del-lunes.md`, content: "# Resumen\n\n- 48,213 movimientos" }, "Escribí docs/reportes/2026-11/resumen-para-la-junta-del-lunes.md");
+  step(msgs, 15, "write", { path: `${CWD}/docs/reportes/2026-11/grafica-cartera-vencida-por-aseguradora.svg`, content: "<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'><rect width='400' height='200' fill='#e6ecfb'/></svg>" }, "Escribí docs/reportes/2026-11/grafica-cartera-vencida-por-aseguradora.svg");
+  step(msgs, 17, "bash", { command: `node ${HOME}/.pilas/agent/skills/office/run.mjs pptx --from docs/reportes/2026-11/resumen-para-la-junta-del-lunes.md --out docs/reportes/2026-11/presentacion-junta-cobranza-lunes-15-dic.pptx` }, `{"ok": true, "output": "${CWD}/docs/reportes/2026-11/presentacion-junta-cobranza-lunes-15-dic.pptx", "slides": 12}`);
+  step(msgs, 19, "Agent", { description: "Revisar las pruebas de integración del conciliador contra staging y reportar las que fallan con su causa", subagent_type: "general-purpose", prompt: "Corre las pruebas…" }, "3 pruebas fallan: tolerancia de redondeo en Banorte (2) y un lote vacío (1).");
+  msgs.push(said(`Te dejo los entregables:\n\n- ${CWD}/docs/reportes/2026-11/informe-conciliacion-noviembre-2026.html\n- ${CWD}/docs/reportes/2026-11/resumen-para-la-junta-del-lunes.md\n- ${HOME}/Desktop/outputs/pilas/boceto-panel-contexto-version-final-revisada-con-comentarios-de-alberto.png\n\nY la liga al tablero: https://lookerstudio.google.com/reporting/9f8e7d6c-5b4a-3210-fedc-ba9876543210/page/p_conciliacion_noviembre_2026?params=%7B%22aseguradora%22%3A%22todas%22%7D`, 21));
+  msgs.push(user("Perfecto. Ahora corre las pruebas de integración y dime cuáles fallan. Te adjunto la captura del error que me salió ayer.", 23));
+  for (let i = 0; i < 6; i++) step(msgs, 24 + i * 2, i % 2 ? "read" : "bash", i % 2 ? { path: `${CWD}/packages/conciliacion/test/integracion/lotes/caso-${i}-movimientos-con-referencia-alfanumerica-truncada.test.ts` } : { command: `npm run test:integracion -- --runInBand --testPathPattern=conciliacion/lotes/caso-${i}` }, `PASS packages/conciliacion/test/integracion/lotes/caso-${i}.test.ts (12.4 s)\n  ✓ concilia ${1000 * i} movimientos (842 ms)`);
+  const SESSION = { path: RUNS.t1[1].sessionFile, id: "s1", cwd: CWD, name: null, parentSession: null, model: "claude-opus-5-5", messages: msgs,
+    subagents: [{ id: "sa1", type: "general-purpose", description: "Revisar las pruebas de integración del conciliador contra staging y reportar las que fallan con su causa", status: "completed", startedAt: T(19), completedAt: T(20), result: "3 pruebas fallan" }] };
+  const SHORT_SESSION = (r) => ({ path: r.sessionFile, id: r.id, cwd: CWD, name: null, parentSession: null, model: "claude-opus-5-5", messages: [user(taskById(r.taskId)?.title ?? "Hola", 0), said("Va, empiezo por revisar la carpeta.", 1)], subagents: [] });
+
+  // ───────────── Cambios en archivos (Resultados / Contexto) ─────────────
+  const CHANGES = Array.from({ length: 14 }, (_, i) => ({
+    path: i === 0 ? `${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts` : `packages/conciliacion/src/${["lotes", "bancos/bbva", "bancos/banorte", "reportes"][i % 4]}/archivo-con-nombre-bastante-largo-numero-${i}-para-probar-elipsis.ts`,
+    key: `k${i}`, edits: i + 1, added: 120 * i + 7, removed: 13 * i, created: i % 3 === 0, lastAt: now - i * MIN,
+    also: i === 2 ? [{ runId: "r3", taskId: "t3", title: TASKS[2].title, state: "review" }] : [], state: i === 4 ? "conflict" : "applied", why: null,
+  }));
+
+  // ───────────── Rutinas ─────────────
+  const mkRoutine = (id, title, i) => ({
+    id, projectId: i % 2 ? "cobranza" : "general", title, prompt: `Revisa la cartera vencida en ${CWD}/data y escribe un resumen por aseguradora y por agente con los montos y los días de atraso; marca en rojo lo de más de 90 días.`,
+    schedule: "0 9 * * 1", scheduleText: i === 2 ? "cada día hábil a las 7:30 de la mañana excepto los días festivos oficiales" : "cada lunes a las 9", enabled: i !== 3, permission: "mirar", output: i % 2 ? "file" : "inbox",
+    missed: "once", model: null, allowed: i === 1 ? ["comando:npm run reporte:cartera-vencida -- --formato=markdown --salida=Rutinas/"] : [], lastRunAt: now - DAY, nextRunAt: now + 2 * DAY,
+    createdAt: now - 30 * DAY, updatedAt: now - DAY, deletedAt: null, kind: i === 4 ? "review" : "prompt",
+    last: mkRun(`rr${i}`, `t${i + 6}`, 1, i === 1 ? "failed" : "closed", { routineId: id, origin: "routine", unattended: true, denied: i === 1 ? [{ key: "comando:gcloud sql connect cobranza-prod --user=lectura --database=conciliacion", reason: "Comando delicado", detail: "gcloud sql connect cobranza-prod --user=lectura --database=conciliacion" }] : [] }),
+    running: i === 0, next: [now + 2 * DAY, now + 9 * DAY, now + 16 * DAY],
+  });
+  const ROUTINES = [
+    mkRoutine("ro1", "Revisión de cartera vencida de los lunes por aseguradora y por agente", 0),
+    mkRoutine("ro2", "Descargar_estados_de_cuenta_BBVA_Banorte_Santander_y_dejarlos_en_la_carpeta_compartida", 1),
+    mkRoutine("ro3", "Resumen diario", 2),
+    mkRoutine("ro4", "Limpiar ramas viejas", 3),
+    mkRoutine("ro5", "Revisión semanal", 4),
+  ];
+
+  // ───────────── Modelos, agentes, ajustes ─────────────
+  const MODELS = [
+    ["anthropic", "claude-opus-5-5", "1M"], ["anthropic", "claude-sonnet-5", "1M"], ["openai", "gpt-5.3-codex-max-preview-2026-11-20", "400K"],
+    ["zai", "glm-5.4", "200K"], ["google", "gemini-3.5-pro-experimental-thinking-exp-1206", "2M"], ["local", "qwen3.6-35b-a3b-instruct-q4_k_m", "128K"],
+    ["openrouter", "deepseek/deepseek-v4-reasoner-distill-llama-70b:free", "64K"],
+  ].map(([provider, id, context]) => ({ provider, id, context, reasoning: true, images: provider !== "zai" }));
+  const AGENTS = [
+    { name: "revisor-de-conciliaciones-bancarias", label: "Revisor de conciliaciones bancarias y aclaraciones con los bancos", description: "Úsalo cuando haya que revisar que una conciliación cuadra al centavo contra el estado de cuenta, y redactar las aclaraciones.", instructions: "Revisa…", model: "anthropic/claude-opus-5-5", thinking: "alto", caps: "mirar", tools: [], maxTurns: 40, projectId: "cobranza", builtin: null, promptMode: null, path: `${HOME}/.pilas/agent/agents/revisor-de-conciliaciones-bancarias.md`, lastTest: { ok: 3, of: 4, at: now - DAY } },
+    { name: "Explore", label: "Explorar", description: "Busca en el código sin cambiar nada.", instructions: "", model: null, thinking: null, caps: "mirar", tools: [], maxTurns: 20, projectId: null, builtin: "Explore", promptMode: null, path: null, lastTest: null },
+    { name: "redactor", label: "Redactor_de_reportes_para_la_junta_semanal_de_cobranza", description: "Escribe reportes.", instructions: "", model: "zai/glm-5.4", thinking: "medio", caps: "editar", tools: ["read", "write", "edit", "bash", "grep", "find", "ls", "web_fetch", "web_search"], maxTurns: 25, projectId: null, builtin: null, promptMode: null, path: `${HOME}/.pilas/agent/agents/redactor.md`, lastTest: null, disabled: true },
+  ];
+  const knowledge = (key) => ({
+    key, memoryError: null, skillTokens: 4321, corePath: `${CWD}/AGENTS.md`, coreText: "# Reglas del proyecto\n\nNunca toques producción sin permiso.",
+    notes: Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, kind: ["lesson", "fact", "episode"][i % 3], scope: i % 2 ? "global" : "project", project: key, text: i === 1 ? `La ruta buena del layout es ${CWD}/data/layouts/bbva/LAYOUT_H2H_ESTADO_DE_CUENTA_MT940_V4.2_2026_definitivo.pdf` : "Los montos de Banorte vienen con coma de miles y punto decimal; los de Santander con espacio de miles. Normalizar antes de comparar.", source: `${HOME}/.pilas/agent/sessions/x.jsonl`, createdAt: now - i * DAY, updatedAt: now - i * DAY, uses: 120 - i, lastUsed: now - i * H, helpful: 5 - i })),
+    skills: Array.from({ length: 6 }, (_, i) => ({ name: i === 0 ? "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander" : `skill-${i}`, description: "Cómo leer los layouts de estados de cuenta de los tres bancos y normalizar montos, fechas y referencias antes de conciliar.", scope: i % 2 ? "global" : "project", author: "retro", uses: 33 * i, lastUsed: now - i * DAY, updated: now - i * DAY, file: `${CWD}/.pi/skills/conciliacion/SKILL.md` })),
+    retros: [{ sessionFile: "x", at: now - DAY, model: "zai/glm-5.4", taskId: "t3", taskTitle: TASKS[2].title, result: { episode: { id: "e1", text: "Concilió noviembre; 312 pendientes." }, lessons: [{ status: "nueva", text: "Normalizar montos antes de comparar." }], skills: [{ action: "create", name: "conciliacion-bancaria", why: "Se repitió tres veces." }], userTurns: 6 } }],
+  });
+
+  const visorKind = (p) => (/\.(png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html?$/i.test(p) ? "page" : /\.md$/i.test(p) ? "doc" : /\.(pptx|docx|xlsx)$/i.test(p) ? "office" : /\.pdf$/i.test(p) ? "pdf" : null);
+
+  const R = {
+    app_info: () => ({ test: false }),
+    app_subscribe: (a) => {
+      window.__channel = a?.onEvent?.id ?? a?.onEvent;
+      return null;
+    },
+    projects_list: () => PROJECTS,
+    project_get: (a) => PROJECTS.find((p) => p.id === a.id) ?? null,
+    runs_open: () => openRuns(),
+    inbox_list: () => INBOX,
+    retro_jobs: () => [],
+    tasks_list: (a) => {
+      const f = a?.filter ?? {};
+      let xs = TASKS.filter((t) => (!f.projectId || t.projectId === f.projectId) && (!f.statuses || f.statuses.includes(t.status)) && (f.includeArchived || t.status !== "archived"));
+      if (f.today) xs = xs.filter((t) => t.today || (t.dueDate && t.dueDate <= f.today));
+      if (f.query) xs = xs.filter((t) => t.title.toLowerCase().includes(String(f.query).toLowerCase()));
+      if (f.inMilestones) xs = xs.filter((t) => t.milestoneId);
+      if (f.recent) xs = [...xs].sort((a2, b) => b.updatedAt - a2.updatedAt);
+      return f.limit ? xs.slice(0, f.limit) : xs;
+    },
+    task_get: (a) => taskById(a.id),
+    runs_list: (a) => RUNS[a.taskId] ?? [],
+    run_get: (a) => Object.values(RUNS).flat().find((r) => r.id === a.runId) ?? null,
+    session_read: (a) => {
+      if (a.path === SESSION.path) {
+        // «Corriendo ahora»: un comando y un subagente abiertos llegan como eventos en vivo.
+        setTimeout(live, 400);
+        return SESSION;
+      }
+      const r = Object.values(RUNS).flat().find((x) => x.sessionFile === a.path);
+      return r ? SHORT_SESSION(r) : { path: a.path, id: null, cwd: CWD, name: null, parentSession: null, model: null, messages: [] };
+    },
+    run_changes: () => CHANGES,
+    run_file_review: (a) => ({ path: CHANGES[0].path, key: a.key, created: false, segments: [{ edits: 2, at: now - H, between: [], missing: false, hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [{ t: " ", s: "export async function conciliarLote(loteId: string) {" }, { t: "-", s: "  const tolerancia = 0.01;" }, { t: "+", s: `  const tolerancia = opciones.tolerancia ?? 0.005; // ver ${CWD}/docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md` }, { t: " ", s: "}" }] }] }], text: null, omitted: 0, state: "applied", why: null }),
+    permissions_global: () => "seguro",
+    settings_get: (a) => (a.key === "routines.paused" ? "0" : null),
+    platform_info: () => ({ name: "macOS", arch: "aarch64" }),
+    claude_status: () => ({ installed: true, path: `${HOME}/.local/bin/claude`, version: "2.1.319", loggedIn: true, method: "claude.ai", account: "fabian.cuentas.compartidas.aseguradora@kartera-promotoria.example.com", plan: "max", error: null }),
+    codex_status: () => ({ installed: true, path: "/opt/homebrew/bin/codex", version: "0.98.0", loggedIn: true, login: "chatgpt", error: null }),
+    claude_update_check: () => ({ installed: true, version: "2.1.319", latest: "2.1.320", available: true, claudeNames: { opus: "Opus 5.5", sonnet: "Sonnet 5" } }),
+    models_list: () => (OPT.welcome ? { models: [], defaultModel: null, enabledPatterns: [] } : { models: MODELS, defaultModel: "anthropic/claude-opus-5-5", enabledPatterns: MODELS.map((m) => `${m.provider}/${m.id}`), payPerUse: ["openrouter", "zai"], claudeNames: { opus: "Opus 5.5" } }),
+    models_usage: () => MODELS.map((m, i) => ({ model: `${m.provider}/${m.id}`, tasks: 1234 - i * 100, last: now - i * H })),
+    providers_with_key: () => ["zai", "openrouter"],
+    providers_signed_in: () => [{ provider: "anthropic", account: "fabian.cuentas.compartidas.aseguradora@kartera-promotoria.example.com" }],
+    agents_list: () => AGENTS,
+    agent_tests: () => [],
+    agent_test_active: () => null,
+    system_settings: () => ({ autostart: true, devBuild: true, shortcut: "Ctrl+Alt+Space", shortcutDefault: "Ctrl+Alt+Space", shortcutError: "Otra app ya usa ese atajo (probablemente Raycast o Alfred): elige otro." }),
+    desktop_permissions: () => ({ applies: true, accessibility: false, screen: true, automation: null }),
+    pi_status: () => ({ bundled: "0.74.2", current: "0.74.2", previous: "0.73.0", installed: [{ version: "0.74.2", test: { ok: true, version: "0.74.2", model: "anthropic/claude-opus-5-5", at: "2026-12-14T10:00:00Z", checks: [{ key: "a", name: "Arranca", ok: true, detail: "" }], prompt: { before: 12345, after: 12001 } } }], latest: { latest: "0.75.0", date: "2026-12-14", notes: [{ version: "0.75.0", date: "2026-12-14", text: "Cambios: https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/CHANGELOG.md#0750---2026-12-14 y muchas cosas más" }] }, checkedAt: now - H, busy: null, progress: [] }),
+    costs_by_project: () => PROJECTS.map((p, i) => ({ projectId: p.id, name: p.name, total: 123456.78 / (i + 1), since: 9876.54 / (i + 1), runs: 9876 - i })),
+    away_summary: () => ({ done: 12, failed: 3, waiting: 2, routines: 4, cost: 4321.12, tasks: TASKS.slice(0, 6).map((t, i) => ({ taskId: t.id, title: t.title, failed: i === 1 })) }),
+    milestones_list: () => [
+      { id: "m1", projectId: "cobranza", title: "Conciliación nocturna automática en producción con alertas y reintentos", horizon: "now", confidence: "media", targetDate: "2026-12-31", notes: "", position: 0, createdAt: now, updatedAt: now, doneAt: null, total: 14, done: 9 },
+      { id: "m2", projectId: "cobranza", title: "Reportes_por_aseguradora_y_agente_sin_hojas_de_calculo", horizon: "next", confidence: "baja", targetDate: null, notes: "", position: 1, createdAt: now, updatedAt: now, doneAt: null, total: 12, done: 1 },
+      { id: "m3", projectId: "cobranza", title: "Portal para agentes", horizon: "later", confidence: null, targetDate: null, notes: "", position: 2, createdAt: now, updatedAt: now, doneAt: null, total: 0, done: 0 },
+    ],
+    proposals_list: () => [],
+    project_history: () => ({ memoryError: null, entries: Array.from({ length: 10 }, (_, i) => ({ noteId: `h${i}`, text: i === 0 ? `Concilió noviembre; los archivos quedaron en ${CWD}/docs/reportes/2026-11/ y el tablero en https://lookerstudio.google.com/reporting/9f8e7d6c-5b4a-3210-fedc-ba9876543210/page/p_conciliacion` : "Se migró el cron a Cloud Run Jobs con reintentos.", at: now - i * DAY, sessionFile: "x", taskId: TASKS[i].id, taskTitle: TASKS[i].title, retro: null })) }),
+    knowledge_project: (a) => knowledge(a.projectId),
+    knowledge_global: () => knowledge(null),
+    retro_of_run: () => null,
+    routines_list: () => ({ routines: ROUTINES, paused: false }),
+    routine_get: (a) => ROUTINES.find((r) => r.id === a.id) ?? ROUTINES[0],
+    routine_runs: (a) => Array.from({ length: 8 }, (_, i) => mkRun(`rx${i}`, `t${i + 6}`, 1, i === 2 ? "failed" : "closed", { routineId: a.id, origin: "routine", unattended: true, startedAt: now - i * DAY, endedAt: now - i * DAY + 5 * MIN })),
+    routine_preview: () => ({ cron: "0 9 * * 1", text: "cada lunes a las 9:00", hint: null, error: null, next: [now + DAY, now + 8 * DAY, now + 15 * DAY] }),
+    review_get: () => ({ routine: null, dismissed: false }),
+    local_models: () => ({ overview: { engine: "llama.cpp b7012", engineUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b7012/llama-b7012-bin-macos-arm64.zip", engineSha256: "a".repeat(64), status: { estado: "listo", exe: `${HOME}/.pilas/local/llama.cpp/b7012/llama-server` }, models: ["qwen"], skipped: [["modelo-roto", "Falta el archivo /Users/fabian/.lmstudio/models/lmstudio-community/Qwen3-Coder-480B-A35B-Instruct-GGUF/Qwen3-Coder-480B-A35B-Instruct-Q4_K_M-00001-of-00006.gguf"]], port: 8089, running: true },
+      models: [{ id: "qwen", nombre: "Qwen3.6-35B-A3B-Instruct-Q4_K_M-imatrix-unsloth-dynamic-2.0", problema: null, archivos: [{ rol: "modelo", ruta: `${HOME}/.lmstudio/models/unsloth/Qwen3.6-35B-A3B-Instruct-GGUF/Qwen3.6-35B-A3B-Instruct-Q4_K_M.gguf`, bytes: 21_474_836_480, publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF" }], publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF", cuantizacion: "Q4_K_M", bytes: 21_474_836_480, contexto: 131072, imagenes: false, aceleracion: "mtp", adaptador: false, razona: true, muestreo: [["temperature", "0.7"]], medido: "2026-12-01", medicion: null, memoriaMb: 24576, alta: "2026-11-30", editor: { contextoMax: 262144, contextos: [{ tokens: 131072, memoriaMb: 24576, estado: "medido" }], aceleraciones: [], aceleracion: "", muestreo: [], pensamiento: "", plantilla: "", otros: "", medidoCon: null, ajustado: null } }],
+      lmstudioDuplicates: [], publishers: { unsloth: { tipo: "organizacion", modelos: 1234, desde: "2023" } } }),
+    local_live: () => ({ running: true, models: [{ id: "qwen", status: "loaded", failed: false }], usedMb: 24576, totalMb: 65536, users: [], agentTest: false, measuring: null }),
+    local_found: () => ({ folders: [{ ruta: `${HOME}/.lmstudio/models`, existe: true }], models: [], publishers: {} }),
+    local_engine_status: () => null,
+    local_enroll_status: () => null,
+    dictado_estado: () => ({ disponible: true, listo: true, motorListo: true, modeloListo: true, faltaMb: 0, motor: "whisper.cpp", modelo: "large-v3-turbo-q5_0", descarga: null }),
+    folders_suggested: () => [
+      { path: `${HOME}/Dev`, name: "Dev", git: false, project: null, hint: "dev", drive: false },
+      { path: LONG_DIR, name: "plataforma-cobranza-conciliacion-bancaria-monorepo", git: true, project: { id: "cobranza", name: PROJECTS[1].name, archived: false }, hint: "aseguradora-del-norte", drive: false },
+      { path: `${HOME}/Documents`, name: "Documentos", git: false, project: null, hint: null, drive: false },
+    ],
+    folders_list: (a) => ({ path: a.path ?? null, crumbs: [{ name: "Este equipo", path: "" }, { name: "fabian", path: HOME }, { name: "Dev", path: `${HOME}/Dev` }, { name: "clientes", path: `${HOME}/Dev/clientes` }, { name: "aseguradora-del-norte", path: `${HOME}/Dev/clientes/aseguradora-del-norte` }], more: 12,
+      folders: Array.from({ length: 20 }, (_, i) => ({ path: `${HOME}/Dev/carpeta-${i}`, name: i === 0 ? "plataforma-cobranza-conciliacion-bancaria-monorepo-con-nombre-larguisimo" : `carpeta-${i}`, git: i % 2 === 0, project: null, hint: null, drive: false })) }),
+    folder_info: (a) => ({ path: a.path, name: a.path.split("/").pop(), git: true, project: null, hint: null, drive: false, repo: true, branch: "feature/conciliacion-nocturna-cloud-run-jobs-con-reintentos", made: false }),
+    project_folder_for: (a) => ({ parent: `${HOME}/Pilas`, path: a.name ? `${HOME}/Pilas/${a.name}` : null, taken: null }),
+    conversations_search: () => [],
+    visor_file: (a) => {
+      const p = String(a.mention);
+      const kind = visorKind(p);
+      if (!kind) throw new Error("No es un archivo que se pueda ver");
+      const name = p.split("/").pop();
+      const inside = p.startsWith(CWD + "/") || !p.startsWith("/");
+      const rel = inside ? (p.startsWith(CWD + "/") ? p.slice(CWD.length + 1) : p) : `__ver/v1/${name}`;
+      return { rel, path: p, name, kind, bytes: 123456, inside };
+    },
+    preview_office: () => ({ pages: ["__ver/office/pagina-1.png", "__ver/office/pagina-2.png"], html: null, note: null }),
+    attachment_preview: () => `data:image/png;base64,${PNG}`,
+  };
+  const LISTS = /_list$|^runs_open$|^retro_jobs$/;
+
+  // Eventos en vivo de r1: un comando largo y un subagente trabajando ahora.
+  function emit(message) {
+    const id = window.__channel;
+    const f = id != null && window[`_${id}`];
+    if (!f) return;
+    window.__emitIndex = (window.__emitIndex ?? -1) + 1;
+    f({ index: window.__emitIndex, message });
+  }
+  let liveSent = false;
+  function live() {
+    if (liveSent) return;
+    liveSent = true;
+    const ev = (data) => emit({ kind: "runEvent", runId: RUN_ID, data });
+    ev({ type: "agent_start" });
+    ev({ type: "tool_execution_start", toolCallId: "live1", toolName: "bash", args: { command: `cd ${CWD} && npm run test:integracion -- --runInBand --testPathPattern=conciliacion/lotes --coverage --coverageReporters=text-summary` } });
+    ev({ type: "tool_execution_start", toolCallId: "live2", toolName: "Agent", args: { description: "Comparar los montos de Banorte contra el estado de cuenta PDF página por página", subagent_type: "general-purpose", prompt: "…" } });
+    ev({ type: "tool_execution_start", toolCallId: "live3", toolName: "Bash", args: { command: "npm run dev -- --port 5173 --host 0.0.0.0", run_in_background: true } });
+    emit({ kind: "poolChanged", active: 3, queued: 1, live: 4, maxActive: 4, turns: [{ resource: "anthropic/*", label: "claude-opus-5-5", inUse: 3, cap: 5, waiting: 2 }, { resource: "desktop", label: "el escritorio", inUse: 1, cap: 1, waiting: 0 }] });
+  }
+  window.__emit = emit;
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+    transformCallback: (f) => {
+      const id = cb++;
+      window[`_${id}`] = f;
+      return id;
+    },
+    unregisterCallback: () => {},
+    convertFileSrc: (p) => p,
+    invoke: async (cmd, args) => {
+      calls.push(cmd);
+      if (R[cmd]) return R[cmd](args ?? {});
+      if (LISTS.test(cmd)) return [];
+      if (cmd.startsWith("plugin:event")) return 1;
+      return null;
+    },
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  window.__errs = [];
+  addEventListener("error", (e) => window.__errs.push(String(e.message)));
+  addEventListener("unhandledrejection", (e) => window.__errs.push(String(e.reason?.message ?? e.reason)));
+})();
