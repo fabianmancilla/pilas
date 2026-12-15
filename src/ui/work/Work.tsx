@@ -8,6 +8,8 @@ import { StateBadge, Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, plain } from "./describe";
 import { creationKind } from "./creations";
+import { useVisor, type Visor } from "./Visor";
+import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { hms, span } from "./time";
 import "./work.css";
@@ -70,8 +72,25 @@ function DraftTail({ text, lines }: { text: string; lines: number }) {
   );
 }
 
+/** La imagen de un paso. Si salió de un archivo, un clic lo abre en el visor (panel de vista previa); si
+ *  no (una captura de pantalla), se agranda ahí mismo. `window.open` de un `data:` no hace nada en Tauri. */
+function ToolShot({ src, file, visor }: { src: string; file: string | null; visor: Visor | null }) {
+  const [big, setBig] = useState(false);
+  const toVisor = !!(file && visor);
+  return (
+    <img
+      className={`tool-shot${big ? " is-big" : ""}`}
+      src={src}
+      alt={file ? (file.split(/[\\/]/).pop() ?? "imagen") : "captura"}
+      title={toVisor ? `Abrir en el visor · ${file}` : big ? "Achicar" : "Ver en grande"}
+      onClick={() => (toVisor ? visor!.openMention(file!) : setBig((b) => !b))}
+    />
+  );
+}
+
 /** Lo que se ve al abrir un paso: el comando, las últimas líneas y «Ver toda». */
 function StepDetail({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
+  const visor = useVisor();
   if (step.kind === "thought") return <div className="step-detail"><div className="out out--text">{step.text}</div></div>;
   const t = step.item;
   if (t.pending) {
@@ -98,7 +117,7 @@ function StepDetail({ step, onView }: { step: Step; onView: (title: string, text
           {lines.slice(-OUT_LINES).join("\n")}
         </pre>
       )}
-      {t.image && <img className="tool-shot" src={t.image} alt="captura" title="Abrir en grande" onClick={() => window.open(t.image, "_blank")} />}
+      {t.image && <ToolShot src={t.image} file={shotFile(t.args)} visor={visor} />}
       <div className="out-foot">
         {long && (
           <button type="button" className="linkbtn" onClick={() => onView(plain(describeTool(t).title), `${cmd ? `> ${cmd}\n` : ""}${t.output}`)}>
