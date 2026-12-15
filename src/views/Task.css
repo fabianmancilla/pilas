@@ -49,3 +49,10 @@
 .ag-txt small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-t { font: 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
 .run-meta .run-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+/* Contexto › Corriendo ahora: el agente principal no es botón (no tiene tarjeta a la cual ir). */
+div.ag-row { cursor: default; }
+div.ag-row:hover { background: none; }
+.ag-wait .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.ctx-files-sum .ctx-n { color: var(--text); }
+.ctx-actions { display: flex; flex-wrap: wrap; gap: 0 4px; }
