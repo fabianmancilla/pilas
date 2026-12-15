@@ -203,7 +203,7 @@ export default function App() {
   return (
     <div
       className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}`}
-      style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--rail, 56px) - 360px))` } as CSSProperties) : undefined}
+      style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 360px))` } as CSSProperties) : undefined}
     >
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />

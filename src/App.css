@@ -147,7 +147,7 @@ kbd {
 /* Gasto (F2.9) */
 button.link.spend { font-size: 12px; color: var(--muted); text-decoration: none; align-self: center; }
 button.link.spend:hover { text-decoration: underline; }
-.spend-table button.link { font-size: 13px; text-decoration: none; }
+.spend-table button.link { font-size: 13px; text-decoration: none; text-align: left; overflow-wrap: anywhere; }
 .spend-table button.link:hover { text-decoration: underline; }
 .spend-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 6px; }
 .spend-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 3px 6px; border-bottom: 1px solid var(--border); text-transform: capitalize; }
@@ -365,6 +365,8 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 
 .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #e8edf5; color: var(--muted); white-space: nowrap; }
 .chip.late { background: #fdecec; color: var(--err); }
+/* El hito de una fila no le quita el lugar al título: se corta él (dice su nombre al pasar el ratón). */
+.task-row .chip.ms { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .chip.shared { background: #fff4e0; color: #8a5a00; border: none; cursor: pointer; }
 /* Tarea › archivos cambiados (cola de cambios por archivo) */
 .changed-files { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; margin-top: 6px; }
@@ -476,11 +478,12 @@ h1 .editable-input { font-size: inherit; font-weight: 700; letter-spacing: inher
 
 /* ---------- Proyecto ---------- */
 .project { max-width: 1240px; }
-.view-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
-.view-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+/* Sin lugar para el título junto a sus herramientas (ventana angosta), las herramientas bajan. */
+.view-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin-bottom: 14px; }
+.view-title { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .view-title h1 { margin: 0; font-size: 22px; letter-spacing: -0.3px; }
 .view-sub { color: var(--muted); }
-.view-tools { display: flex; gap: 8px; align-items: center; }
+.view-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
 .seg button { border: none; border-radius: 0; padding: 5px 12px; background: transparent; }
 .seg.small button { padding: 2px 8px; font-size: 11.5px; }
@@ -565,10 +568,12 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .board-empty { font-size: 12px; color: #a3adbf; text-align: center; padding: 18px 0; }
 
 /* ---------- Tarea ---------- */
-.task { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.task { container: tarea / inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+/* Columna angosta (menú y Contexto abiertos a 900 px, vista previa): proyecto e hito caben en un renglón. */
+@container tarea (max-width: 560px) { .task-fields :is(.project-move, .milestone-move) { max-width: 150px; } }
 .task-head { flex: none; display: flex; flex-direction: column; gap: 6px; }
-.crumbs { display: flex; align-items: center; gap: 6px; }
-.crumbs .link { font-size: 12.5px; text-decoration: none; }
+.crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.crumbs .link { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; text-decoration: none; }
 .crumbs .link:hover { text-decoration: underline; }
 .project-move { font-size: 12px; padding: 1px 6px; border-color: transparent; background: transparent; color: var(--muted); max-width: 200px; }
 .project-move:hover { border-color: var(--border); background: #fff; }
@@ -577,6 +582,9 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .task-fields { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .field-label { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .done-when { flex: 1 1 260px; min-width: 0; }
+/* En dos renglones a lo más: con la ventana angosta o baja, la conversación conserva su alto (el texto
+   completo sale al pasar el ratón y al editarlo). */
+.editable.done-when { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .due { padding: 2px 6px; font-size: 12.5px; }
 .task-fields .link { font-size: 12.5px; text-decoration: none; }
 .task-fields .link.has { font-weight: 600; }
