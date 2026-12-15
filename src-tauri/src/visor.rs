@@ -412,7 +412,9 @@ mod tests {
         // Lo que DEBE fallar.
         assert!(grant("r1", &cwd, &home, Some(&s), "~/otro.png").unwrap_err().contains("no apareció"), "existe, pero no se mencionó");
         assert!(grant("r1", &cwd, &home, None, "~/Desktop/outputs/pilas/x.png").unwrap_err().contains("no apareció"), "sin sesión");
-        assert!(grant("r1", &cwd, &home, Some(&s), "/etc/passwd").unwrap_err().contains("tipo"), "mencionado, pero no se ve");
+        // Mencionado, pero no se ve (en Windows /etc/passwd ni existe: falla antes).
+        let passwd = grant("r1", &cwd, &home, Some(&s), "/etc/passwd").unwrap_err();
+        assert!(passwd.contains(if cfg!(unix) { "tipo" } else { "no existe" }), "{passwd}");
         assert!(grant("r1", &cwd, &home, Some(&s), "~/.ssh/id_rsa").unwrap_err().contains("tipo"));
         assert!(grant("r1", &cwd, &home, Some(&s), "~/Desktop/outputs/pilas/nada.png").is_err(), "no existe");
         #[cfg(unix)]
