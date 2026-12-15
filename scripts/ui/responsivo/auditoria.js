@@ -60,7 +60,10 @@
   const clips = (c) => /hidden|clip|auto|scroll/.test(c.overflowX) || /hidden|clip|auto|scroll/.test(c.overflowY);
   const scrollsY = (el) => /auto|scroll/.test(cs(el).overflowY) && el.scrollHeight > el.clientHeight + TOL;
   const scrollsX = (el) => /auto|scroll/.test(cs(el).overflowX) && el.scrollWidth > el.clientWidth + TOL;
+  /** La ventana muestra el texto completo de cualquier elipsis al pasar el ratón (src/ui/tooltip.ts). */
+  const autoTip = () => document.documentElement.dataset.tipAuto === "1";
   const titled = (el) => {
+    if (autoTip()) return true;
     for (let e = el, i = 0; e && i < 4; e = e.parentElement, i++) if (e.getAttribute("title") || e.getAttribute("aria-label") || e.dataset.tip) return true;
     return false;
   };
@@ -91,7 +94,7 @@
     };
     for (const k of el.querySelectorAll("*")) {
       if (k instanceof SVGElement) continue;
-      const kr = k.getBoundingClientRect();
+      const kr = visRect(k, true); // lo recortado por una caja de adentro (una miniatura) no se sale
       if (kr.right <= r.right + 1 || kr.width < 1) continue;
       if (neg(k) && kr.right <= r.right + 16) continue;
       if (visible(k)) return true;
@@ -107,6 +110,7 @@
     const W = innerWidth;
     const Hh = innerHeight;
     const out = [];
+    const intencionales = [];
     const add = (tipo, el, extra = {}) => out.push({ tipo, selector: sel(el), texto: el === document.documentElement ? "" : text(el), ...extra });
     const de = document.documentElement;
     if (de.scrollWidth > de.clientWidth + TOL) add("doc-scroll-x", de, { ancho: de.clientWidth, contenido: de.scrollWidth });
@@ -136,10 +140,12 @@
       // 3) Desplazamiento horizontal.
       if (scrollsX(el)) {
         const intencional = !!el.closest("pre, table, .table-wrap, .md-table, .diff, .pv-code, .tabs, .pv-stage, .code") || /^(PRE|TABLE)$/.test(el.tagName) || !!el.querySelector(":scope > pre, :scope > table");
-        add("scroll-x", el, { ancho: cw, contenido: sw, intencional });
+        // Lo ancho que se desplaza en su propia caja (código, tablas) es a propósito: aparte, sin contar.
+        if (intencional) intencionales.push({ tipo: "scroll-x", selector: sel(el), ancho: cw, contenido: sw });
+        else add("scroll-x", el, { ancho: cw, contenido: sw });
       }
       // 4) Barras dobles: un contenedor que se desplaza dentro de otro que también.
-      if (scrollsY(el)) {
+      if (scrollsY(el) && el.tagName !== "TEXTAREA") {
         for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
           if (scrollsY(p) && shownSet.has(p)) {
             add("scroll-doble", el, { alto: el.clientHeight, contenido: el.scrollHeight, contenedor: sel(p) });
@@ -156,7 +162,8 @@
           const scrollable = /auto|scroll/.test(pc.overflowX) || /auto|scroll/.test(pc.overflowY);
           if (scrollable) break; // se alcanza desplazando
           const outX = r.right > pr.right + 2 || r.left < pr.left - 2;
-          const outY = r.bottom > pr.bottom + 2 || r.top < pr.top - 2;
+          // Un recorte de alto a propósito (max-height con «Ver todo», line-clamp) no cuenta.
+          const outY = (r.bottom > pr.bottom + 2 || r.top < pr.top - 2) && pc.maxHeight === "none" && pc.webkitLineClamp === "none";
           if ((outX && /hidden|clip/.test(pc.overflowX)) || (outY && /hidden|clip/.test(pc.overflowY))) {
             // La elipsis ya se reporta arriba; aquí, lo que queda fuera de la caja del padre.
             const vis = Math.max(0, Math.min(r.right, pr.right) - Math.max(r.left, pr.left)) * Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top));
@@ -254,7 +261,13 @@
       if (prev) prev.veces++;
       else seen.set(k, { ...h, veces: 1 });
     }
-    return { vista: { ancho: W, alto: Hh }, hallazgos: [...seen.values()] };
+    // Medidas para comparar antes y después: lo que le queda a la vista central y a la conversación.
+    const px = (q, k) => {
+      const e = document.querySelector(q);
+      return e && visible(e) ? Math.round(e.getBoundingClientRect()[k]) : null;
+    };
+    const medidas = { main: px(".app > .main", "width"), conversacion: px(".conv-scroll", "height"), conversacionAncho: px(".conv-scroll", "width") };
+    return { vista: { ancho: W, alto: Hh }, medidas, hallazgos: [...seen.values()], intencionales };
   }
 
   root.auditarResponsivo = auditarResponsivo;

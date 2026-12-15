@@ -230,6 +230,19 @@ async function audit(name, w, h) {
   }
 }
 
+// Sondear un escenario: `--sondear <escenario> --tam 900x560 --js "<expresión>"` (para buscar la causa de un hallazgo).
+const PROBE = opt("--sondear", null);
+if (PROBE) {
+  const [w, h] = opt("--tam", "1280x820").split("x").map(Number);
+  const v = VARIANTS.find(([n]) => n === PROBE);
+  const r = ROUTES.find(([n]) => n === PROBE);
+  await load(w, h, v ? v[1] : { side: true, now: true });
+  await run(v ? v[2] : r[1]);
+  console.log(JSON.stringify(await js(opt("--js", "window.auditarResponsivo()")), null, 1));
+  if (SHOTS) writeFileSync(join(OUT, `${PROBE}__${w}x${h}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  process.exit(0);
+}
+
 const want = (name) => !ONLY || new RegExp(ONLY).test(name);
 for (const [w, h] of SIZES) {
   await load(w, h);
