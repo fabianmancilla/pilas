@@ -18,13 +18,14 @@ const said = (text: string, streaming: boolean, at = 50) => ({ kind: "assistant"
 const items = [
   tool("t1", "read", { path: "src/a.ts" }, "done", 10),
   tool("t2", "bash", { command: "npm test" }, "running", 20),
+  tool("t2b", "bash", { command: "ls" }, "running", 25),
   tool("t3", "Agent", { description: "revisar" }, "running", 30),
   tool("t4", "Bash", { command: "npm run dev" }, "running", 40, { background: "command" }),
 ];
 const now = mainNow(items, "working");
-assert.equal(now.length, 1, "solo la herramienta del agente principal (no el subagente ni el comando de fondo)");
-assert.equal(now[0].since, 20);
-assert.ok(now[0].running && /test/i.test(now[0].text), now[0].text);
+assert.equal(now.length, 1, "una sola fila para el agente principal (no el subagente ni el comando de fondo, ni una por herramienta)");
+assert.equal(now[0].since, 25, "la herramienta abierta más reciente");
+assert.ok(now[0].running && now[0].text.endsWith("· y 1 más"), now[0].text);
 
 // Sin herramientas abiertas: piensa o escribe.
 assert.equal(mainNow([said("", true)], "working")[0].text, "Piensa");

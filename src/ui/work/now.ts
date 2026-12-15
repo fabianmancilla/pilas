@@ -22,7 +22,9 @@ export function mainNow(items: Item[], state: string | null | undefined): MainNo
   if (state === "queued" || state === "waiting") return [{ text: "En cola, espera su turno", since: 0, running: false }];
   if (state === "starting") return [{ text: "Arrancando", since: 0, running: true }];
   const open = items.filter((it): it is ToolItem => it.kind === "tool" && it.status === "running" && !isAgentCall(it));
-  if (open.length) return open.map((t) => ({ text: plain(describeTool(t).act), since: t.startedAt, running: true }));
+  // Una sola fila: el agente principal es uno aunque tenga varias herramientas abiertas.
+  const top = open[open.length - 1];
+  if (top) return [{ text: `${plain(describeTool(top).act)}${open.length > 1 ? ` · y ${open.length - 1} más` : ""}`, since: top.startedAt, running: true }];
   const last = items[items.length - 1];
   if (last?.kind === "assistant" && last.streaming) {
     return [{ text: last.text.trim() ? "Escribe la respuesta" : "Piensa", since: last.at, running: true }];
