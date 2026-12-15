@@ -155,7 +155,7 @@ Nada se descarga ni se instala en ninguna fase.
 
 ## 10. Fase 1: cómo quedó (11 dic)
 
-- **Rust** `preview.rs`: protocolo `pilas-vista` (en WebView2 se pide como `http://pilas-vista.localhost/<ejecución>/<ruta>`).
+- **Rust** `preview.rs`: protocolo `pilas-vista` (en WebView2 se pide como `http://pilas-vista.localhost/<ejecución>/<ruta>`; en WKWebView, Mac, como `pilas-vista://localhost/<ejecución>/<ruta>`: `creations.ts › vistaOrigin`).
   Solo entrega archivos dentro de `runs.cwd` (rutas resueltas con `canonicalize`; `..`, absolutas y `:` se rechazan; probado
   con `%2e%2e`, `C:/Windows/win.ini` y otra ejecución: 400/404). A las páginas HTML les antepone el espía de errores
   (`window.onerror`, `unhandledrejection`, `console.error` → `postMessage`); con `?raw=1` entrega el texto tal cual (pestaña

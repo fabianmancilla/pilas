@@ -107,17 +107,24 @@ export function creationsOf(items: Item[], cwd: string): Creation[] {
   return [...by.values()].reverse();
 }
 
-/** Dirección del archivo en el protocolo de la vista previa (preview.rs). En Windows (WebView2) los
- *  protocolos propios se piden como `http://<protocolo>.localhost/`. */
+/** Raíz del protocolo de la vista previa (preview.rs) según el webview: Windows (WebView2) pide los
+ *  protocolos propios como `http://<protocolo>.localhost/`; macOS (WKWebView) y Linux como
+ *  `<protocolo>://localhost/`. Con la forma de Windows en Mac, el panel quedaba en blanco. */
+export const vistaOrigin = (userAgent: string): string =>
+  /Windows/.test(userAgent) ? "http://pilas-vista.localhost/" : "pilas-vista://localhost/";
+
+const VISTA = vistaOrigin(globalThis.navigator?.userAgent ?? "");
+
+/** Dirección del archivo en el protocolo de la vista previa (preview.rs). */
 export function previewUrl(runId: string, rel: string, version?: number): string {
   const path = rel.split("/").map(encodeURIComponent).join("/");
-  return `http://pilas-vista.localhost/${encodeURIComponent(runId)}/${path}${version ? `?v=${Math.round(version)}` : ""}`;
+  return `${VISTA}${encodeURIComponent(runId)}/${path}${version ? `?v=${Math.round(version)}` : ""}`;
 }
 
 /** La carpeta de un archivo en el protocolo: contra ella se resuelven sus rutas relativas. */
 export function previewBase(runId: string, rel: string): string {
   const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "";
-  return `http://pilas-vista.localhost/${encodeURIComponent(runId)}/${dir.split("/").map(encodeURIComponent).join("/")}`;
+  return `${VISTA}${encodeURIComponent(runId)}/${dir.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /** Para el texto a medias de una página: sus rutas relativas (CSS, imágenes) se resuelven en su carpeta. */
