@@ -16,8 +16,10 @@
 .blk-res .blk-head > .ic.oc { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 450ms 120ms var(--ease-out) forwards; }
 .blk-opt .blk-head > .ic { color: var(--warn); }
 .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px 14px; }
-.opt { display: grid; align-content: start; gap: 6px; min-width: 0; }
-.opt .btn { width: 100%; justify-content: center; }
+/* La columna de cada opción no crece con su botón: un texto largo se parte en renglones dentro de su
+   casilla en vez de encimarse sobre la opción de al lado (y con él, su explicación). */
+.opt { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 6px; min-width: 0; }
+.opt .btn { width: 100%; height: auto; min-height: 32px; padding-block: 7px; justify-content: center; white-space: normal; line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
 .opt small { font-size: 12px; line-height: 1.35; color: var(--muted); }
 .opt-or { font-size: 12px; color: var(--faint); }
 .blk.is-answered { gap: 6px; }
