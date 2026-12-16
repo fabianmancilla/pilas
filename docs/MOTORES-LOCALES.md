@@ -2,7 +2,7 @@
 
 Equipo: Ryzen AI Max+ 392 (Strix Halo), Radeon 8060S gfx1151, NPU XDNA2; 32 GB para la GPU + 32 GB de RAM para Windows (commit límite 69.6 GB); driver Adrenalin 32.0.22032.16001; Windows 11 Home. Un motor y un modelo a la vez, con LM Studio cerrado.
 
-Scripts y datos crudos en `bench/motores/`:
+Scripts en `bench/motores/`. Cada uno escribe sus resultados ahí mismo, en archivos `.jsonl` que git ignora; los datos crudos de las mediciones de abajo no están en el repo, solo sus conclusiones:
 - `banco.mjs` corre `llama-bench`. No arranca si el commit libre no alcanza (tamaño del modelo × 1.1 + 8 GB) y registra la memoria mínima, el pico de la GPU y los eventos del driver (TDR 4101, 141, 117, amdkmdag). Escribe en `resultados.jsonl`.
 - `estres.mjs` arranca el servidor del motor (o usa uno ya arrancado) y le manda peticiones reales durante N minutos: prompt de unos 6.7K tokens, distinto cada vez para que la caché no ayude, más 256 de respuesta, en streaming. Corta 1 de cada 5 a los 2 s y comprueba que la siguiente responda, reinicia el servidor N veces y mide la lectura del prompt (tokens ÷ tiempo al primer token) y la escritura desde el cliente, que sirve igual para cualquier motor. Escribe en `estabilidad.jsonl`.
 
@@ -65,7 +65,7 @@ Después de probar, nada quedó corriendo ni registrado para arrancar con Window
 
 ## 5. Decodificación especulativa con MTP embebido (sin descargas)
 
-Qwen3.8-27B (super-adapter) y Qwen4-35B-A3B (unsloth) traen capas `nextn` (MTP) dentro del GGUF. Se activan con `--spec-type draft-mtp` en `llama-server`. El modelo propone varios tokens y el grande los verifica de una sola vez. Escritura en tok/s con 4 peticiones fijas (código, prosa, refactor, lista), 400 tokens, greedy (`spec.mjs`, `mtp.sh`, `spec.jsonl`):
+Qwen3.8-27B (super-adapter) y Qwen4-35B-A3B (unsloth) traen capas `nextn` (MTP) dentro del GGUF. Se activan con `--spec-type draft-mtp` en `llama-server`. El modelo propone varios tokens y el grande los verifica de una sola vez. Escritura en tok/s con 4 peticiones fijas (código, prosa, refactor, lista), 400 tokens, greedy (`spec.mjs`, que escribe en `spec.jsonl`):
 
 | Modelo | Motor | Sin MTP | Con MTP | Aceptación |
 |---|---|---|---|---|

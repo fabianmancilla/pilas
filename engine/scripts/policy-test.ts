@@ -4,8 +4,8 @@ import { builtinScript, classify, commandKey, discardTargets, readOnlyCommand, s
 
 // Rutas como las de cada sistema: los casos de «fuera del proyecto» dependen de qué es una ruta absoluta.
 const WIN = process.platform === "win32";
-const P = WIN ? "C:\\Users\\fabia\\dev\\pilas" : "/Users/fabia/dev/pilas";
-const FUERA = WIN ? "C:\\Users\\fabia\\Documents\\x.txt" : "/Users/fabia/Documents/x.txt";
+const P = WIN ? "C:\\Users\\usuario\\dev\\pilas" : "/Users/usuario/dev/pilas";
+const FUERA = WIN ? "C:\\Users\\usuario\\Documents\\x.txt" : "/Users/usuario/Documents/x.txt";
 const [OTRO, OTRO_KEY] = WIN ? ["C:/otro", "C:\\otro"] : ["/otro", "/otro"];
 type Case = [Mode, string, Record<string, unknown>, string | null];
 const cases: Case[] = [

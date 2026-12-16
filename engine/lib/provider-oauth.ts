@@ -11,7 +11,7 @@ import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-
 /** Proveedores con OAuth que Pilas ofrece (verificado contra Pi 1.8.0: `getProviders()` con `auth.oauth`). */
 export const OAUTH_PROVIDERS = ["openai-codex", "openai", "github-copilot", "kimi-coding", "xai", "openrouter", "meta"] as const;
 
-/** Fuera a propósito (README): Claude con suscripción va por el CLI de Claude Code. */
+/** Fuera a propósito (docs/DESARROLLO.md): Claude con suscripción va por el CLI de Claude Code. */
 export const OUT_OF_SCOPE: Record<string, string> = {
   anthropic: "Pilas no inicia sesión de Claude dentro de Pi: con Claude Pro o Max, elige Claude Code como quien hace la tarea (usa su propio login). Aquí solo va la llave de API de Anthropic.",
   radius: "Radius necesita un gateway propio: conéctalo con `pi auth login radius` en una terminal.",

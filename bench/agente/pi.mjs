@@ -3,14 +3,14 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, cpSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 export const AQUI = dirname(fileURLToPath(import.meta.url));
 export const REPO = join(AQUI, "..", "..");
 export const ENGINE = join(REPO, "engine");
 const CLI = join(ENGINE, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-export const SCRATCH = process.env.BANCO_DIR || join(homedir(), "AppData/Local/hermes/cache/scratch/agente");
+export const SCRATCH = process.env.BANCO_DIR || join(tmpdir(), "pilas-banco-agente");
 export const PORT = Number(process.env.BANCO_PUERTO ?? 8095);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };

@@ -13,7 +13,7 @@
   const calls = (window.__calls = []);
   let cb = 1;
 
-  const HOME = "/Users/fabian";
+  const HOME = "/Users/usuario";
   const LONG_DIR = `${HOME}/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo`;
   const project = (id, name, folder, goal, i) => ({
     id, name, goal, folder, defaultModel: i === 1 ? "anthropic/claude-opus-5-5" : null, permissionMode: i === 2 ? "estricto" : null,
@@ -71,12 +71,12 @@
   const CWD = LONG_DIR;
   const mkRun = (id, taskId, attempt, state, extra = {}) => ({
     id, taskId, attempt, state, model: "anthropic/claude-opus-5-5", permissionMode: "seguro",
-    sessionFile: `${HOME}/.pilas/agent/sessions/--Users-fabian-Dev-clientes-aseguradora--/2026-12-15T10-02-11_${id}.jsonl`,
+    sessionFile: `${HOME}/.pilas/agent/sessions/--Users-usuario-Dev-clientes-aseguradora--/2026-12-15T10-02-11_${id}.jsonl`,
     cwd: CWD, worktree: null, baseBranch: "main",
     activity: state === "working" ? "corriendo npm run test:integracion -- --runInBand --testPathPattern=conciliacion/lotes" : null,
     planJson: state === "working" ? JSON.stringify({ steps: ["Leer los layouts de los tres bancos", "Escribir el conciliador por lote con pruebas", "Correr las pruebas de integración contra la base de staging", "Generar el reporte trimestral en HTML, Markdown y PowerPoint", "Pedir revisión"], done: 2 }) : null,
     tokensIn: 18_734_221, tokensOut: 1_204_877, cost: 1234.5678, summary: state === "review" ? "Listo: concilié 48,213 movimientos; 312 quedan pendientes de aclaración." : null,
-    error: state === "failed" ? "Error: ENOENT: no such file or directory, open '/Users/fabian/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo/data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv'" : null,
+    error: state === "failed" ? "Error: ENOENT: no such file or directory, open '/Users/usuario/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo/data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv'" : null,
     origin: "manual", routineId: null, unattended: false, createdAt: now - 3 * H, startedAt: now - 3 * H + 5000, endedAt: state === "closed" || state === "review" || state === "failed" ? now - H : null,
     via: null, fromScratch: false, costBase: 0, extraCost: 12.34, tokensInBase: 0, tokensOutBase: 0, denied: [],
     ...extra,
@@ -134,7 +134,7 @@
   msgs.push(said("Va. Primero leo los tres layouts y la estructura de la carpeta para saber qué columnas trae cada banco.", 1, { thinking: "El usuario quiere conciliación de noviembre. Hay tres bancos con layouts distintos; el de BBVA cambió a la versión 4.2. Conviene leer primero los encabezados de cada CSV." }));
   step(msgs, 2, "read", { path: `${CWD}/data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv` }, "FECHA_OPERACION,FECHA_VALOR,REFERENCIA_NUMERICA,REFERENCIA_ALFANUMERICA,CONCEPTO,CARGO,ABONO,SALDO,CODIGO_TRANSACCION,SUCURSAL,DESCRIPCION_DETALLADA_DEL_MOVIMIENTO_SEGUN_LAYOUT_H2H_V4_2\n2026-11-01,2026-11-01,0001234567890123,POL-GMM-2026-000184223-RECIBO-0011,PAGO POLIZA,0.00,18450.00,1284551203.17,T20,0042,ABONO POR TRANSFERENCIA SPEI DE CUENTA CLABE 012180001234567891 ORDENANTE SEGUROS ATLANTICO DEL NORTE");
   step(msgs, 4, "bash", { command: `cd ${CWD} && ls -la data/estados-de-cuenta/2026-11/*/ && wc -l data/estados-de-cuenta/2026-11/*/*.csv && head -3 data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv` },
-    `data/estados-de-cuenta/2026-11/banorte/:\ntotal 18432\n-rw-r--r--  1 fabian  staff  9437184 Dec  1 08:12 EDO_CTA_0001234567_NOV2026.csv\n\n   18442 data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv\n   14983 data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv\n   14788 data/estados-de-cuenta/2026-11/santander/EDO_CTA_SANTANDER_NOV2026_FINAL.csv\n   48213 total`);
+    `data/estados-de-cuenta/2026-11/banorte/:\ntotal 18432\n-rw-r--r--  1 usuario staff  9437184 Dec  1 08:12 EDO_CTA_0001234567_NOV2026.csv\n\n   18442 data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv\n   14983 data/estados-de-cuenta/2026-11/banorte/EDO_CTA_0001234567_NOV2026.csv\n   14788 data/estados-de-cuenta/2026-11/santander/EDO_CTA_SANTANDER_NOV2026_FINAL.csv\n   48213 total`);
   step(msgs, 6, "read", { path: `${HOME}/Desktop/outputs/pilas/capturas/estado-de-cuenta-banorte-noviembre-2026-pagina-1-de-48.png` }, "", { image: true });
   msgs.push(said(`Encontré **48,213 movimientos** en total. Así queda el cruce por aseguradora:\n\n${WIDE_TABLE}\n\nEl conciliador por lote queda así (en \`${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts\`):\n\n${CODE}\n\nLa referencia que no cuadra viene de \`POL-GMM-2026-000184223-RECIBO-0011-COMPLEMENTO-DE-PAGO-PARCIAL-SPEI-DEVUELTO\`; la dejé en pendientes.`, 8));
   step(msgs, 9, "edit", { path: `${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts`, oldText: "const tolerancia = 0.01;", newText: "const tolerancia = opciones.tolerancia ?? 0.005;" }, "Edité packages/conciliacion/src/lotes/conciliar-lote.ts");
@@ -233,13 +233,13 @@
     permissions_global: () => "seguro",
     settings_get: (a) => (a.key === "routines.paused" ? "0" : null),
     platform_info: () => ({ name: "macOS", arch: "aarch64" }),
-    claude_status: () => ({ installed: true, path: `${HOME}/.local/bin/claude`, version: "2.1.319", loggedIn: true, method: "claude.ai", account: "fabian.cuentas.compartidas.aseguradora@kartera-promotoria.example.com", plan: "max", error: null }),
+    claude_status: () => ({ installed: true, path: `${HOME}/.local/bin/claude`, version: "2.1.319", loggedIn: true, method: "claude.ai", account: "usuario.cuentas.compartidas.aseguradora@kartera-promotoria.example.com", plan: "max", error: null }),
     codex_status: () => ({ installed: true, path: "/opt/homebrew/bin/codex", version: "0.98.0", loggedIn: true, login: "chatgpt", error: null }),
     claude_update_check: () => ({ installed: true, version: "2.1.319", latest: "2.1.320", available: true, claudeNames: { opus: "Opus 5.5", sonnet: "Sonnet 5" } }),
     models_list: () => (OPT.welcome ? { models: [], defaultModel: null, enabledPatterns: [] } : { models: MODELS, defaultModel: "anthropic/claude-opus-5-5", enabledPatterns: MODELS.map((m) => `${m.provider}/${m.id}`), payPerUse: ["openrouter", "zai"], claudeNames: { opus: "Opus 5.5" } }),
     models_usage: () => MODELS.map((m, i) => ({ model: `${m.provider}/${m.id}`, tasks: 1234 - i * 100, last: now - i * H })),
     providers_with_key: () => ["zai", "openrouter"],
-    providers_signed_in: () => [{ provider: "anthropic", account: "fabian.cuentas.compartidas.aseguradora@kartera-promotoria.example.com" }],
+    providers_signed_in: () => [{ provider: "anthropic", account: "usuario.cuentas.compartidas.aseguradora@kartera-promotoria.example.com" }],
     agents_list: () => AGENTS,
     agent_tests: () => [],
     agent_test_active: () => null,
@@ -263,7 +263,7 @@
     routine_runs: (a) => Array.from({ length: 8 }, (_, i) => mkRun(`rx${i}`, `t${i + 6}`, 1, i === 2 ? "failed" : "closed", { routineId: a.id, origin: "routine", unattended: true, startedAt: now - i * DAY, endedAt: now - i * DAY + 5 * MIN })),
     routine_preview: () => ({ cron: "0 9 * * 1", text: "cada lunes a las 9:00", hint: null, error: null, next: [now + DAY, now + 8 * DAY, now + 15 * DAY] }),
     review_get: () => ({ routine: null, dismissed: false }),
-    local_models: () => ({ overview: { engine: "llama.cpp b7012", engineUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b7012/llama-b7012-bin-macos-arm64.zip", engineSha256: "a".repeat(64), status: { estado: "listo", exe: `${HOME}/.pilas/local/llama.cpp/b7012/llama-server` }, models: ["qwen"], skipped: [["modelo-roto", "Falta el archivo /Users/fabian/.lmstudio/models/lmstudio-community/Qwen3-Coder-480B-A35B-Instruct-GGUF/Qwen3-Coder-480B-A35B-Instruct-Q4_K_M-00001-of-00006.gguf"]], port: 8089, running: true },
+    local_models: () => ({ overview: { engine: "llama.cpp b7012", engineUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b7012/llama-b7012-bin-macos-arm64.zip", engineSha256: "a".repeat(64), status: { estado: "listo", exe: `${HOME}/.pilas/local/llama.cpp/b7012/llama-server` }, models: ["qwen"], skipped: [["modelo-roto", "Falta el archivo /Users/usuario/.lmstudio/models/lmstudio-community/Qwen3-Coder-480B-A35B-Instruct-GGUF/Qwen3-Coder-480B-A35B-Instruct-Q4_K_M-00001-of-00006.gguf"]], port: 8089, running: true },
       models: [{ id: "qwen", nombre: "Qwen3.6-35B-A3B-Instruct-Q4_K_M-imatrix-unsloth-dynamic-2.0", problema: null, archivos: [{ rol: "modelo", ruta: `${HOME}/.lmstudio/models/unsloth/Qwen3.6-35B-A3B-Instruct-GGUF/Qwen3.6-35B-A3B-Instruct-Q4_K_M.gguf`, bytes: 21_474_836_480, publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF" }], publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF", cuantizacion: "Q4_K_M", bytes: 21_474_836_480, contexto: 131072, imagenes: false, aceleracion: "mtp", adaptador: false, razona: true, muestreo: [["temperature", "0.7"]], medido: "2026-12-01", medicion: null, memoriaMb: 24576, alta: "2026-11-30", editor: { contextoMax: 262144, contextos: [{ tokens: 131072, memoriaMb: 24576, estado: "medido" }], aceleraciones: [], aceleracion: "", muestreo: [], pensamiento: "", plantilla: "", otros: "", medidoCon: null, ajustado: null } }],
       lmstudioDuplicates: [], publishers: { unsloth: { tipo: "organizacion", modelos: 1234, desde: "2023" } } }),
     local_live: () => ({ running: true, models: [{ id: "qwen", status: "loaded", failed: false }], usedMb: 24576, totalMb: 65536, users: [], agentTest: false, measuring: null }),
@@ -276,7 +276,7 @@
       { path: LONG_DIR, name: "plataforma-cobranza-conciliacion-bancaria-monorepo", git: true, project: { id: "cobranza", name: PROJECTS[1].name, archived: false }, hint: "aseguradora-del-norte", drive: false },
       { path: `${HOME}/Documents`, name: "Documentos", git: false, project: null, hint: null, drive: false },
     ],
-    folders_list: (a) => ({ path: a.path ?? null, crumbs: [{ name: "Este equipo", path: "" }, { name: "fabian", path: HOME }, { name: "Dev", path: `${HOME}/Dev` }, { name: "clientes", path: `${HOME}/Dev/clientes` }, { name: "aseguradora-del-norte", path: `${HOME}/Dev/clientes/aseguradora-del-norte` }], more: 12,
+    folders_list: (a) => ({ path: a.path ?? null, crumbs: [{ name: "Este equipo", path: "" }, { name: "usuario", path: HOME }, { name: "Dev", path: `${HOME}/Dev` }, { name: "clientes", path: `${HOME}/Dev/clientes` }, { name: "aseguradora-del-norte", path: `${HOME}/Dev/clientes/aseguradora-del-norte` }], more: 12,
       folders: Array.from({ length: 20 }, (_, i) => ({ path: `${HOME}/Dev/carpeta-${i}`, name: i === 0 ? "plataforma-cobranza-conciliacion-bancaria-monorepo-con-nombre-larguisimo" : `carpeta-${i}`, git: i % 2 === 0, project: null, hint: null, drive: false })) }),
     folder_info: (a) => ({ path: a.path, name: a.path.split("/").pop(), git: true, project: null, hint: null, drive: false, repo: true, branch: "feature/conciliacion-nocturna-cloud-run-jobs-con-reintentos", made: false }),
     project_folder_for: (a) => ({ parent: `${HOME}/Pilas`, path: a.name ? `${HOME}/Pilas/${a.name}` : null, taken: null }),

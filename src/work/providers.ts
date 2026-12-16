@@ -3,7 +3,7 @@
  * primera vez). Sin React ni Tauri: se prueba con node (scripts/ui/primera-vez-test.ts).
  */
 
-/** README: el Coding Plan no incluye los `*-highspeed` (z.ai responde 429, código 1311). */
+/** docs/DESARROLLO.md: el Coding Plan no incluye los `*-highspeed` (z.ai responde 429, código 1311). */
 export const HIGHSPEED = "Los modelos *-highspeed no entran en el Coding Plan: z.ai los rechaza (error 429, código 1311). Déjalos ocultos.";
 
 /**

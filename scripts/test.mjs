@@ -2,7 +2,7 @@
 // Pruebas que no gastan tokens ni necesitan modelos, red o la GPU; las mismas en Windows, macOS y la CI.
 //   npm test               las de JS/TS y las de Rust
 //   npm test -- --sin-rust solo las de JS/TS
-// Las que usan Pi real o modelos siguen aparte (README: `cargo test --lib -- --ignored …`, memory-test, embed-test).
+// Las que usan Pi real o modelos siguen aparte (docs/DESARROLLO.md: `cargo test --lib -- --ignored …`, memory-test, embed-test).
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +54,11 @@ for (const file of JS) {
 
 if (!process.argv.includes("--sin-rust")) {
   console.log("\n▸ cargo test --lib (src-tauri)");
-  const r = spawnSync("cargo", ["test", "--lib"], { cwd: join(ROOT, "src-tauri"), stdio: "inherit", shell: WIN });
+  const cwd = join(ROOT, "src-tauri");
+  // En Windows, una sola cadena con el shell (sin el aviso DEP0190 de Node por pasar argumentos con `shell`).
+  const r = WIN
+    ? spawnSync("cargo test --lib", { cwd, stdio: "inherit", shell: true })
+    : spawnSync("cargo", ["test", "--lib"], { cwd, stdio: "inherit" });
   if (r.status !== 0) failed.push("cargo test --lib");
 }
 
