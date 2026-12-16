@@ -7,7 +7,7 @@ una parte pero también de poder usar el CLI de Claude Code, poder configurar la
 de z.ai, Codex, etc.» y «quiero que todo regrese al repo pero que el sistema siga funcionando en ambos
 entornos, para poder seguir actualizando y trabajando ambos a la vez».
 
-Es la «Compartir, fase 2» del README (compilar y probar en macOS), más las partes de Mac de las fases 3–5
+Es la «Compartir, fase 2» de `docs/DESARROLLO.md` (compilar y probar en macOS), más las partes de Mac de las fases 3–5
 (empaquetado, firma, Office, modelos locales con Metal y escritorio) y un onboarding que hoy no existe.
 
 ## TLDR
@@ -74,7 +74,7 @@ su propia rama en Unix.
 | A4 | **Avisos** | toasts nativos (WinRT) con clic a Inicio | `inbox.rs:292` no muestra nada (solo `eprintln`) | `tauri-plugin-notification` en la rama no-Windows; el clic abre Inicio | `inbox.rs`, `Cargo.toml` |
 | A5 | **Pruebas** | 168 | 3 fallan | rutas de prueba por plataforma o `#[cfg(windows)]` en las que solo aplican ahí | `changes.rs`, `folders.rs`, `db.rs` |
 | A6 | Arrancar con el sistema | registro `Run` + `StartupApproved` | sin verificar | probar el plugin de autostart (en Mac usa LaunchAgent) | `system.rs` |
-| A7 | Atajo global, soltar carpetas | funcionan | sin verificar | probarlos; el README ya lo anota («soltar carpetas con Tauri») | `system.rs`, `folders.rs` |
+| A7 | Atajo global, soltar carpetas | funcionan | sin verificar | probarlos; `docs/DESARROLLO.md` ya lo anota («soltar carpetas con Tauri») | `system.rs`, `folders.rs` |
 | A8 | «Mostrar en carpeta» | `explorer.exe /select,` | falla | `open -R <ruta>` | `local.rs:1263` y afines |
 
 ### B. Modelos locales sin LM Studio, en Mac (Metal)
@@ -106,10 +106,10 @@ Lo que ya hay:
 
 | # | Qué falta | Detalle |
 |---|---|---|
-| C1 | **Onboarding de primera vez** | Asistente en lugar del aviso: bienvenida → «¿con qué vas a trabajar?» con tres grupos: **suscripciones** (Claude Code, ChatGPT/Codex, z.ai Coding Plan, Copilot, Kimi), **llaves de API** y **en esta computadora** (locales). Cada opción se prueba ahí mismo y la primera que funciona queda como predeterminada. Detecta si `claude` y `codex` están instalados y con sesión. En Mac, además, guía los permisos de Accesibilidad y Grabación de pantalla, solo si se activa el escritorio. **Hecho en la rama `f2-primera-vez`** (sin los permisos de Mac, que van con D1): una sola pantalla (`views/Welcome.tsx`) que se abre sola al arrancar sin ningún modelo de Pi; Claude Code se detecta con `claude auth status --json` y Codex con `codex login status` (ninguno gasta: no se les manda un mensaje); «Conectar» es el mismo de Equipo (`components/ProviderConnect.tsx`). Con solo un CLI no basta: el predeterminado, los títulos y las retrospectivas son de Pi (`work/onboarding.ts`), así que «Empezar» pide un modelo. Probar con `PILAS_HOME` (README) |
+| C1 | **Onboarding de primera vez** | Asistente en lugar del aviso: bienvenida → «¿con qué vas a trabajar?» con tres grupos: **suscripciones** (Claude Code, ChatGPT/Codex, z.ai Coding Plan, Copilot, Kimi), **llaves de API** y **en esta computadora** (locales). Cada opción se prueba ahí mismo y la primera que funciona queda como predeterminada. Detecta si `claude` y `codex` están instalados y con sesión. En Mac, además, guía los permisos de Accesibilidad y Grabación de pantalla, solo si se activa el escritorio. **Hecho en la rama `f2-primera-vez`** (sin los permisos de Mac, que van con D1): una sola pantalla (`views/Welcome.tsx`) que se abre sola al arrancar sin ningún modelo de Pi; Claude Code se detecta con `claude auth status --json` y Codex con `codex login status` (ninguno gasta: no se les manda un mensaje); «Conectar» es el mismo de Equipo (`components/ProviderConnect.tsx`). Con solo un CLI no basta: el predeterminado, los títulos y las retrospectivas son de Pi (`work/onboarding.ts`), así que «Empezar» pide un modelo. Probar con `PILAS_HOME` (docs/DESARROLLO.md) |
 | C2 | **OAuth desde la UI** | Pi 1.8.0 ya trae OAuth para `openai-codex`, `openai-chatgpt` (es el OAuth del proveedor `openai`), `github-copilot`, `kimi-coding`, `xai`, `openrouter` y `meta` (verificado en `engine/node_modules/@earendil-works/pi-ai/dist/auth/oauth/`). Falta un helper como `provider-key.ts` con `op: "oauth"` que abra el navegador (servidor de callback o código de dispositivo) y una fila «Iniciar sesión» en Equipo. **Sustituye a `login.cmd` en las dos plataformas** |
-| C3 | Anthropic por OAuth | **Se queda fuera a propósito**: el README decidió que Pilas no reutiliza tokens OAuth de Claude en Pi; Claude con suscripción va por el CLI. La UI lo dice así |
-| C4 | **z.ai** | Ya funciona con la llave del Coding Plan. Falta: ofrecer `zai-coding-cn` (plan de China, otro endpoint) en la misma fila; un texto que diga «la llave de tu Coding Plan, no la de pago por uso»; avisar que los `*-highspeed` no entran en el plan (README) |
+| C3 | Anthropic por OAuth | **Se queda fuera a propósito**: `docs/DESARROLLO.md` decidió que Pilas no reutiliza tokens OAuth de Claude en Pi; Claude con suscripción va por el CLI. La UI lo dice así |
+| C4 | **z.ai** | Ya funciona con la llave del Coding Plan. Falta: ofrecer `zai-coding-cn` (plan de China, otro endpoint) en la misma fila; un texto que diga «la llave de tu Coding Plan, no la de pago por uso»; avisar que los `*-highspeed` no entran en el plan (docs/DESARROLLO.md) |
 | C5 | **Codex** | Dos caminos (ver «Decisiones»): **(a)** `openai-codex` por OAuth **dentro de Pi**: los modelos GPT con tu plan de ChatGPT usan la memoria, los skills, el guardián y los turnos de Pilas; es C2 y `billing.rs` ya lo cuenta como plan. **(b)** **Codex CLI como quien hace la tarea**, igual que Claude Code. **Hecho en la rama `f2-codex-cli`** (detalle, pruebas y riesgos en `docs/CODEX-CLI.md`): `engine/workers/codex-rpc.ts` traduce `codex exec --json` al RPC de Pi, un proceso por mensaje y `exec resume` para seguir. Corrección al supuesto de arriba: codex-cli 0.147 **sí** tiene hooks PreToolUse (comandos, `apply_patch` y MCP), pero solo corren con `--dangerously-bypass-hook-trust` y fallan abiertos. Por eso los permisos van en tres capas: (1) el guardián de Pilas por el hook; (2) el sandbox de Codex como piso: mirar → `read-only`; estricto, seguro y auto → `workspace-write` con red (Fabian, 12 dic), **nunca** `danger-full-access`; aprobación `never`; (3) un canario en SessionStart y vigilancia que detiene la tarea si una herramienta no pasó por el hook. `codex_status` → `{installed, version, loggedIn}` para C1 |
 | C6 | Claude Code en Mac | El código ya busca `claude` en Unix (`pi.rs:487`); funciona en cuanto se corrija A2 |
 
@@ -123,12 +123,12 @@ Lo que ya hay:
 | D4 | `login.cmd` | Windows | lo reemplaza C2; mientras tanto, un `login.sh` equivalente |
 | D5 | Shell del agente | Git Bash + PowerShell; `shellenv.rs` arregla MSYS | zsh/bash nativos; `policy.ts` ya entiende bash. Nada que hacer salvo probar «solo mirar» con zsh |
 
-### E. Empaquetado y firma (fases 3–5 del README)
+### E. Empaquetado y firma (fases 3–5 de `docs/DESARROLLO.md`)
 
 - Llevar `engine/` y Node como recursos de Tauri. Hoy la app usa el `engine/` del repo y el `node` del PATH.
 - `.dmg` para Mac. **Firma de Apple Developer + notarización**: sin ella, Gatekeeper bloquea la app y los permisos
   de Accesibilidad y Grabación de pantalla (D1) se pierden con cada build.
-- GitHub Actions con instaladores de las dos plataformas (el README ya lo prevé).
+- GitHub Actions con instaladores de las dos plataformas (`docs/DESARROLLO.md` ya lo prevé).
 - El `identifier` es `com.efeemece.pilas` (antes `com.fabia.pilas`, cambiado el 12 dic). En Windows, WebView2 guarda lo de la ventana en `%LOCALAPPDATA%\<id>\EBWebView`: al arrancar, si la del id actual no existe, se adopta la del anterior (`platform/windows.rs › adopt_webview_data`; agregar a `OLD_IDENTIFIERS` si vuelve a cambiar); en Mac define el `~/Library/Application Support/<id>`, la caché
   de WebView y los permisos. Cambiarlo después hace que se pierdan, así que conviene decidirlo antes de la
   primera build firmada.

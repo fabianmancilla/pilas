@@ -1,7 +1,7 @@
 /**
  * Pilas · memoria con presupuesto fijo de tokens.
  *
- * Capas (ver README):
+ * Capas (ver docs/DESARROLLO.md):
  *   1 Núcleo      ~/.pilas/agent/memory/core.md → sección fija del system prompt (tope ~150 tokens; cacheable)
  *   3 Lecciones   lesson/fact en SQLite → por turno, las más relevantes dentro de PILAS_MEMORY_BUDGET (800 tokens)
  *   4 Episodios   episode en SQLite → solo con memory_search

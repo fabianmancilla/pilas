@@ -1,5 +1,5 @@
 // Resume resultados del banco del agente por configuración y por tarea.
-//   node bench/agente/resumen.mjs bench/agente/resultados-qwen38.jsonl
+//   node bench/agente/resumen.mjs bench/agente/resultados.jsonl
 import { readFileSync } from "node:fs";
 const filas = readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
 const sum = (o) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);

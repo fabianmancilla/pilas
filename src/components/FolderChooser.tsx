@@ -39,7 +39,7 @@ export function FolderDropZone({ children }: { children: ReactNode }) {
 
 const RESTART = "Para elegir carpetas, reinicia Pilas: en la bandeja, Salir, y ábrela otra vez.";
 
-/** El último tramo de una ruta: «C:\Users\fabia\dev» → «dev». */
+/** El último tramo de una ruta: «C:\Users\usuario\dev» → «dev». */
 export const folderLeaf = (path: string) => last(path.split(/[\\/]/).filter(Boolean)) ?? path;
 
 /** La misma carpeta aunque cambien mayúsculas, el tipo de barra o la barra final (Windows). */

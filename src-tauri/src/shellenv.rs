@@ -66,34 +66,34 @@ mod tests {
 
     #[test]
     fn abierta_desde_windows_no_cambia_nada() {
-        let t = r"C:\Users\fabia\AppData\Local\Temp";
-        assert!(with(&[("LOCALAPPDATA", r"C:\Users\fabia\AppData\Local"), ("TEMP", t), ("TMP", t)]).is_empty());
+        let t = r"C:\Users\usuario\AppData\Local\Temp";
+        assert!(with(&[("LOCALAPPDATA", r"C:\Users\usuario\AppData\Local"), ("TEMP", t), ("TMP", t)]).is_empty());
     }
 
     #[test]
     fn abierta_desde_una_terminal_que_apaga_la_traduccion() {
         let c = with(&[
-            ("LOCALAPPDATA", r"C:\Users\fabia\AppData\Local"),
+            ("LOCALAPPDATA", r"C:\Users\usuario\AppData\Local"),
             ("MSYS_NO_PATHCONV", "1"),
             ("MSYS2_ARG_CONV_EXCL", "*"),
             ("TEMP", "/tmp"),
-            ("TMP", r"C:\Users\fabia\AppData\Local\Temp"),
+            ("TMP", r"C:\Users\usuario\AppData\Local\Temp"),
         ]);
         assert_eq!(
             c,
             vec![
                 Change { key: "MSYS_NO_PATHCONV", value: None },
                 Change { key: "MSYS2_ARG_CONV_EXCL", value: None },
-                Change { key: "TEMP", value: Some(r"C:\Users\fabia\AppData\Local\Temp".into()) },
+                Change { key: "TEMP", value: Some(r"C:\Users\usuario\AppData\Local\Temp".into()) },
             ]
         );
     }
 
     #[test]
     fn sin_localappdata_usa_el_perfil_y_sin_ninguno_no_inventa() {
-        let c = with(&[("USERPROFILE", r"C:\Users\fabia\"), ("TEMP", "/tmp"), ("TMP", "/tmp")]);
+        let c = with(&[("USERPROFILE", r"C:\Users\usuario\"), ("TEMP", "/tmp"), ("TMP", "/tmp")]);
         assert_eq!(c.len(), 2);
-        assert_eq!(c[0].value.as_deref(), Some(r"C:\Users\fabia\AppData\Local\Temp"));
+        assert_eq!(c[0].value.as_deref(), Some(r"C:\Users\usuario\AppData\Local\Temp"));
         assert!(with(&[("TEMP", "/tmp")]).is_empty());
     }
 }

@@ -24,12 +24,12 @@ caso("la respuesta real que obligó a abrir por fuera: rutas en código en líne
 });
 
 caso("rutas absolutas de Mac y de Windows, con y sin espacios", () => {
-  const t = "Quedó en /Users/fabian/Desktop/outputs/pilas/x.png y en C:\\Users\\yo\\Desktop\\a.png. Con espacios: `C:\\Users\\yo\\Mis documentos\\r.pdf` y `/Users/fa bian/b c.svg`; también C:/Users/yo/d.html.";
+  const t = "Quedó en /Users/usuario/Desktop/outputs/pilas/x.png y en C:\\Users\\yo\\Desktop\\a.png. Con espacios: `C:\\Users\\yo\\Mis documentos\\r.pdf` y `/Users/mi usuario/b c.svg`; también C:/Users/yo/d.html.";
   assert.deepEqual(M.mentionsInText(t), [
-    "/Users/fabian/Desktop/outputs/pilas/x.png",
+    "/Users/usuario/Desktop/outputs/pilas/x.png",
     "C:\\Users\\yo\\Desktop\\a.png",
     "C:\\Users\\yo\\Mis documentos\\r.pdf",
-    "/Users/fa bian/b c.svg",
+    "/Users/mi usuario/b c.svg",
     "C:/Users/yo/d.html",
   ]);
 });
@@ -72,7 +72,7 @@ caso("tipo por la extensión (la misma lista que visor.rs)", () => {
 });
 
 caso("la imagen de un paso que leyó un archivo abre ese archivo (Pi `path`, Claude Code `file_path`)", () => {
-  assert.equal(M.shotFile({ path: "/Users/fabian/Desktop/outputs/maclean/boceto-mapa-project.png" }), "/Users/fabian/Desktop/outputs/maclean/boceto-mapa-project.png");
+  assert.equal(M.shotFile({ path: "/Users/usuario/Desktop/outputs/proyecto/boceto-mapa-project.png" }), "/Users/usuario/Desktop/outputs/proyecto/boceto-mapa-project.png");
   assert.equal(M.shotFile({ file_path: "C:\\Users\\yo\\a.JPG" }), "C:\\Users\\yo\\a.JPG");
   assert.equal(M.shotFile({ path: "notas.md" }), null, "solo imágenes");
   assert.equal(M.shotFile({}), null, "una captura de pantalla no tiene archivo");

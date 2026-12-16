@@ -626,7 +626,7 @@ mod tests {
         let loose = t.0.join("Viaje Oaxaca");
         std::fs::create_dir_all(&loose).unwrap();
         assert_eq!(project_key(&loose), loose);
-        assert_eq!(norm("C:/Users/Fabia/Pilas/"), norm("c:\\users\\fabia\\pilas"));
+        assert_eq!(norm("C:/Users/Usuario/Pilas/"), norm("c:\\users\\usuario\\pilas"));
     }
 
     #[test]
@@ -646,8 +646,8 @@ mod tests {
              CREATE TABLE retros (session_file TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT, result TEXT);
              INSERT INTO notes (id, kind, scope, project, text, created_at, updated_at) VALUES
                ('n1', 'lesson', 'global', NULL, 'Usa npm, no pnpm', 1, 1),
-               ('n2', 'fact', 'project', 'C:\\Users\\fabia\\dev\\pilas', 'El repo usa Tauri 2', 2, 2),
-               ('n3', 'fact', 'project', 'C:\\Users\\fabia\\Pilas\\Viaje Oaxaca', 'Hotel con alberca', 3, 3);
+               ('n2', 'fact', 'project', 'C:\\Users\\usuario\\dev\\pilas', 'El repo usa Tauri 2', 2, 2),
+               ('n3', 'fact', 'project', 'C:\\Users\\usuario\\Pilas\\Viaje Oaxaca', 'Hotel con alberca', 3, 3);
              INSERT INTO retros VALUES ('C:\\s\\a.jsonl', 10, 'zai/glm-5-turbo', '{\"lessons\":[],\"skills\":[]}'),
                                        ('C:\\s\\b.jsonl', 11, '-', '{\"skipped\":\"pocos turnos\"}'),
                                        ('C:\\s\\c.jsonl', 12, 'zai/glm-5-turbo', '{\"lessons\":[{\"text\":\"x\"}]}');",
@@ -657,11 +657,11 @@ mod tests {
 
         let conn = open_memory(&agent).unwrap().unwrap();
         assert_eq!(notes(&conn, None).unwrap().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["n1"]);
-        let pilas = notes(&conn, Some("c:/users/fabia/dev/pilas/")).unwrap();
+        let pilas = notes(&conn, Some("c:/users/usuario/dev/pilas/")).unwrap();
         assert_eq!((pilas.len(), pilas[0].id.as_str(), pilas[0].helpful), (1, "n2", 0));
 
         forget(&conn, "n2").unwrap();
-        assert!(notes(&conn, Some("C:\\Users\\fabia\\dev\\pilas")).unwrap().is_empty());
+        assert!(notes(&conn, Some("C:\\Users\\usuario\\dev\\pilas")).unwrap().is_empty());
         assert!(forget(&conn, "n2").is_err());
         let fts: i64 = conn.query_row("SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH 'tauri'", [], |r| r.get(0)).unwrap();
         assert_eq!(fts, 0, "el índice FTS también olvidó la nota");

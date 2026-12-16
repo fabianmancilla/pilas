@@ -16,7 +16,11 @@ export const MIN = { node: [22, 18], rust: [1, 92] };
 
 const run = (cmd, args = []) => {
   try {
-    return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], shell: WIN, windowsHide: true }).trim();
+    const opts = { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true };
+    // En Windows varios son .cmd y necesitan el shell: una sola cadena (los argumentos de aquí son fijos), igual
+    // que la armaría Node, pero sin su aviso DEP0190 por pasar argumentos con `shell`.
+    const out = WIN ? execFileSync([cmd, ...args].join(" "), { ...opts, shell: true }) : execFileSync(cmd, args, opts);
+    return out.trim();
   } catch {
     return null;
   }

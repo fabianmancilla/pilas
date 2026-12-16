@@ -30,7 +30,7 @@ function caso(nombre: string, fn: () => void) {
 const tool = (name: string, args: Record<string, unknown>, output = "", status: "running" | "done" | "error" = "done") => ({ name, args, output, status });
 
 caso("rutas cortas", () => {
-  assert.equal(leaf("C:\\Users\\fabia\\dev\\pilas\\src\\api.ts"), "src/api.ts");
+  assert.equal(leaf("C:\\Users\\usuario\\dev\\pilas\\src\\api.ts"), "src/api.ts");
   assert.equal(leaf("api.ts"), "api.ts");
   assert.equal(leaf(""), ".");
 });

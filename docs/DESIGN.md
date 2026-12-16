@@ -2,7 +2,7 @@
 
 Vive en `src/ui/` (CSS con variables y componentes React pequeños, sin dependencias nuevas). Las pantallas lo importan de `../ui`. `main.tsx` carga `ui/index.css` antes que todo, así que lo de cada pantalla se apoya en él.
 
-El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. La maqueta de referencia es `C:\Users\fabia\dev\pilas-diseno\Inicio v15.html`.
+El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. La maqueta de referencia es `Inicio v15.html` (las maquetas de diseño viven fuera de este repo).
 
 **Regla:** una pantalla nueva o rediseñada usa solo esto. `App.css` viste lo que aún no pasa al sistema (Proyecto, Tarea, Ruta, Rutinas, Ajustes, Ctrl+K y los diálogos) y se adelgaza pantalla por pantalla (F5.4). Para no chocar con él, las clases del sistema tienen nombres propios (`.btn--primary`, `.state-badge`, `.tag`, `.nav-panel`, `.now-panel`…).
 

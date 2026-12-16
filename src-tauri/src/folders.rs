@@ -231,7 +231,7 @@ fn visible_dir(e: &std::fs::DirEntry) -> bool {
     true
 }
 
-/// «Este equipo › Disco C: › Users › fabia»: cada paso con su ruta.
+/// «Este equipo › Disco C: › Users › usuario»: cada paso con su ruta.
 fn crumbs(dir: &Path, names: &Names) -> Vec<Crumb> {
     let mut out = vec![];
     let mut acc = PathBuf::new();
@@ -579,9 +579,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn migas_de_una_ruta() {
-        let c = crumbs(Path::new(r"C:\Users\fabia\dev"), &Names::default());
-        assert_eq!(c.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Disco C:", "Users", "fabia", "dev"]);
-        assert_eq!(c.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), [r"C:\", r"C:\Users", r"C:\Users\fabia", r"C:\Users\fabia\dev"]);
+        let c = crumbs(Path::new(r"C:\Users\usuario\dev"), &Names::default());
+        assert_eq!(c.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Disco C:", "Users", "usuario", "dev"]);
+        assert_eq!(c.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), [r"C:\", r"C:\Users", r"C:\Users\usuario", r"C:\Users\usuario\dev"]);
         assert_eq!(drive_name(Path::new(r"d:\")), "Disco D:");
     }
 

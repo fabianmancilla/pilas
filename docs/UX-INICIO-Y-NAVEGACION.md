@@ -192,7 +192,7 @@ Reglas fijas:
 
 ## 10. Decisiones
 
-Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: el menú se queda en sus íconos y sale completo encima de la lista al abrirlo, y «Ahora» sale de la orilla también encima (v15); laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `C:\Users\fabia\dev\pilas-diseno\Inicio v1.html`.
+Tomadas el 9 dic: botones abajo a la derecha · General arriba junto a Inicio · barra por secciones con íconos, adaptable al ancho (ventana angosta: el menú se queda en sus íconos y sale completo encima de la lista al abrirlo, y «Ahora» sale de la orilla también encima (v15); laptops de 14″ y 16″ y la ventana de ~1040 px: 3 columnas; desde ~1700 px, como la pantalla de 34″: una 4.ª columna con el aviso completo, pendiente de confirmar). Maqueta: `Inicio v1.html` (fuera de este repo).
 
 Estilo visual, decidido con maquetas el 9 dic (v2 a v15; la base es `Inicio v15.html`):
 
@@ -223,7 +223,7 @@ Las que estaban abiertas:
 
 ## 11. Proyectos: abrir una carpeta o empezar uno nuevo (9 dic)
 
-Elegir la carpeta real de un proyecto ya se podía, pero nadie lo veía: era un campo opcional escondido tras «Carpeta u objetivo…». El usuario pidió una forma más intuitiva, sin modales que bloqueen la pantalla: «que el diseño hable». Maqueta `C:\Users\fabia\dev\pilas-diseno\Proyecto nuevo v1.html` con tres variantes (A: en el menú; B: su propia vista; C: un solo campo). **Elegida: B** (9 dic). Commits `d8d27a3` (Rust) y `5ec20b5` (interfaz).
+Elegir la carpeta real de un proyecto ya se podía, pero nadie lo veía: era un campo opcional escondido tras «Carpeta u objetivo…». El usuario pidió una forma más intuitiva, sin modales que bloqueen la pantalla: «que el diseño hable». Maqueta `Proyecto nuevo v1.html` (fuera de este repo) con tres variantes (A: en el menú; B: su propia vista; C: un solo campo). **Elegida: B** (9 dic). Commits `d8d27a3` (Rust) y `5ec20b5` (interfaz).
 
 - **Menú:** debajo de los proyectos, siempre a la vista, «Abrir carpeta…» y «Proyecto nuevo» (el «+» de Proyectos lleva a lo mismo). Sin proyectos, una línea dice que cada proyecto trabaja en una carpeta.
 - **Vista «Nuevo proyecto»:** no es un diálogo; Esc (fuera de los campos) o la × regresan a donde estabas, y cambiar de tarjeta no suma pasos al historial. Una frase dice qué es un proyecto, y dos tarjetas lado a lado:

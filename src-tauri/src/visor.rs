@@ -210,7 +210,7 @@ fn plain(p: &Path) -> PathBuf {
 
 /// Una mención que es solo un nombre o una ruta relativa y no está en la carpeta de la tarea: el archivo
 /// cuya ruta completa SÍ se dijo (`/a/b/x.png` para `x.png`), o el de una carpeta que se dijo completa
-/// (`~/Desktop/outputs/maclean/` y luego `x.png`, como entregan los agentes). Solo si hay exactamente uno.
+/// (`~/Desktop/outputs/proyecto/` y luego `x.png`, como entregan los agentes). Solo si hay exactamente uno.
 pub fn by_name(said: &str, mention: &str, home: &Path) -> Option<String> {
     let m = mention.trim().trim_start_matches("./");
     if m.is_empty() || m.starts_with('~') || Path::new(m).is_absolute() || m.split(['/', '\\']).any(|s| s == "..") {
@@ -432,7 +432,7 @@ mod tests {
         let base = tmp("nombre");
         let home = base.join("home");
         let cwd = base.join("tarea");
-        let out = home.join("Desktop").join("outputs").join("maclean");
+        let out = home.join("Desktop").join("outputs").join("proyecto");
         let otra = home.join("otra");
         for d in [&out, &cwd, &otra] {
             std::fs::create_dir_all(d).unwrap();
@@ -442,7 +442,7 @@ mod tests {
         std::fs::write(otra.join("boceto.png"), PNG).unwrap();
         std::fs::write(home.join("secreto.png"), PNG).unwrap();
         // Como entregan los agentes: la carpeta completa y luego los nombres.
-        let s = "Entregables en `~/Desktop/outputs/maclean/`:\n- `boceto.png`\n- `notas.md`";
+        let s = "Entregables en `~/Desktop/outputs/proyecto/`:\n- `boceto.png`\n- `notas.md`";
         let ok = grant("r1", &cwd, &home, Some(s), "boceto.png").unwrap();
         assert_eq!(ok.path, plain(&std::fs::canonicalize(out.join("boceto.png")).unwrap()).to_string_lossy());
         assert!(grant("r1", &cwd, &home, Some(s), "notas.md").is_ok());

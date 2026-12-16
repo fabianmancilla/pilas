@@ -13,7 +13,11 @@ const WIN = process.platform === "win32";
 
 const step = (title, args, cwd = ROOT) => {
   console.log(`\n▸ ${title}`);
-  const r = spawnSync("npm", args, { cwd, stdio: "inherit", shell: WIN });
+  // En Windows npm es npm.cmd y necesita el shell: va como una sola cadena (los argumentos son fijos), igual
+  // que la armaría Node, pero sin su aviso DEP0190 por pasar argumentos con `shell`.
+  const r = WIN
+    ? spawnSync(["npm", ...args].join(" "), { cwd, stdio: "inherit", shell: true })
+    : spawnSync("npm", args, { cwd, stdio: "inherit" });
   if (r.status !== 0) {
     console.error(`\n✘ Falló «${title}» (npm ${args.join(" ")}). Revisa el mensaje de arriba y vuelve a correr \`npm run setup\`.`);
     process.exit(r.status ?? 1);

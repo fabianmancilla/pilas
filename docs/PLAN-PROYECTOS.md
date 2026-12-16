@@ -398,7 +398,7 @@ Hecho cuando:
 
 ### Después de F4: mejoras conocidas (9 dic)
 
-Pedidas por el usuario al cerrar F4 («comienza con las mejoras conocidas»), una por commit; el detalle está en el README (Pendientes) y lo que queda abierto, en `docs/AUDITORIA.md`.
+Pedidas por el usuario al cerrar F4 («comienza con las mejoras conocidas»), una por commit; el detalle está en `docs/DESARROLLO.md` (Pendientes) y lo que queda abierto, en `docs/AUDITORIA.md`.
 
 | Mejora | Commit |
 |---|---|
