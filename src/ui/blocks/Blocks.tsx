@@ -3,7 +3,7 @@
  * tamaños ni íconos: solo el tipo y el contenido.
  */
 import type { ReactNode } from "react";
-import { Button } from "../Button";
+import { Decision } from "../work/Decision";
 import { Icon, type IconName } from "../icons";
 import { notify } from "../toast";
 import { CATALOG, parseBlock, type BlockProps, type BlockType, type Segment } from "./spec";
@@ -102,32 +102,16 @@ function Options({ p, onChoose, chosen }: { p: BlockProps["opciones"]; onChoose?
     );
   }
   return (
-    <div className="blk blk-opt" data-need={onChoose ? "question" : undefined}>
-      <Head icon="ask">
-        <Rich text={p.q} />
-      </Head>
-      <div className="opts">
-        {p.opts.map((o) => (
-          <div key={o.label} className="opt">
-            <Button variant={o.rec ? "primary" : "secondary"} disabled={!onChoose} onClick={() => onChoose?.(o.label)}>
-              {o.label}
-            </Button>
-            {(o.hint || o.rec) && (
-              <small>
-                <Rich text={o.hint} />
-                {o.rec && (
-                  <>
-                    {o.hint ? " · " : ""}
-                    <b>recomendada</b>
-                  </>
-                )}
-              </small>
-            )}
-          </div>
-        ))}
-      </div>
-      {onChoose && <div className="opt-or">O escribe otra cosa abajo.</div>}
-    </div>
+    <Decision
+      kind="ask"
+      need={onChoose ? "question" : undefined}
+      disabled={!onChoose}
+      title={<Rich text={p.q} />}
+      options={p.opts.map((o) => ({ label: o.label, why: o.hint ? <Rich text={o.hint} /> : undefined, rec: o.rec }))}
+      onPick={(label) => onChoose?.(label)}
+    >
+      {onChoose ? <span>O escribe otra cosa abajo.</span> : <span>Ya se contestó más abajo.</span>}
+    </Decision>
   );
 }
 

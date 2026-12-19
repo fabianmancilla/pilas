@@ -62,10 +62,19 @@
   --lights-inset: 0px;
   /* Latido de «está trabajando»: el punto y su anillo (2.4 s). */
   --pulse: var(--accent);
-  /* Roles de texto de la conversación (v1): prosa del sistema, tu mensaje, y lo meta (tiempos, conteos). */
+  /* Roles de texto de la conversación (v1): prosa del sistema, tu mensaje, lo meta (tiempos, conteos) y la
+     línea de estado (legible a un golpe de vista, 13 px). */
   --fs-prose: 15.5px;
   --fs-brief: 15.5px;
   --fs-meta: 12px;
+  --fs-status: 13px;
+  /* Lienzo (v1): la superficie blanca con borde y sombra donde transcurre una vista; la cuadrícula queda
+     solo en los caños. */
+  --lienzo-bg: #fafbfe;
+  /* Cápsula (v1): la tecla 3D grande que sostiene la caja de escribir; dentro, controles planos. */
+  --cap-bg: linear-gradient(145deg, #ffffff, #f1f4f9);
+  --sh-cap: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), 0 0 0 1px rgba(6, 10, 22, 0.5),
+    0 12px 32px -10px rgba(12, 18, 34, 0.32);
   --sh-xs: 0 1px 1px rgba(20, 28, 50, 0.05), 0 1px 3px -1px rgba(20, 28, 50, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 1px 2px rgba(20, 28, 50, 0.05),
     0 4px 10px -3px rgba(20, 28, 50, 0.08), 0 12px 24px -12px rgba(20, 28, 50, 0.15);

@@ -376,3 +376,90 @@
 .md a.md-file, .md code.md-file { cursor: pointer; }
 .md code.md-file { text-decoration: underline dotted; text-underline-offset: 3px; }
 .md code.md-file:hover { color: var(--accent); }
+
+
+/* ===== v1 · El lienzo (fase 2): dos voces, traza en el riel, barra de escribir flotante ===== */
+/* La conversación más ancha (80 % del lienzo, 680–960 px); lo ancho (tablas, código) sigue en su caja. */
+.conv-col { --prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px)); }
+/* Traza del riel: una línea continua con una marca por parte; tu mensaje lleva la marca azul. */
+.tp::before { content: ""; position: absolute; left: 44px; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.tp::after { content: ""; position: absolute; left: 42px; top: calc(7px + 0.62em); width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
+.tp.k-user::after { left: 40px; top: 14px; width: 9px; height: 9px; background: var(--accent); }
+.tp.k-user { padding-top: 14px; }
+.gap-sep .rule:first-child { margin-left: 44px; }
+/* Dos voces: la tuya, bloque teñido a la derecha con tu etiqueta; la de Pilas, su marca sobre prosa plana. */
+.me { max-width: min(76%, 640px); gap: 5px; }
+.me > div { padding: 10px 14px 12px; border-radius: var(--r-m) var(--r-m) var(--r-s) var(--r-m); box-shadow: inset 0 0 0 1px rgba(31, 58, 138, 0.1); font-weight: 600; font-size: var(--fs-brief); }
+.who { display: flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.who .mk { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 9px/1 var(--font); letter-spacing: 0; }
+.who.pilas { color: var(--muted); margin: 0 0 -6px; }
+.who.pilas .mk { border-radius: 5px; background: var(--text-2); }
+/* Barra de escribir flotante: la cápsula 3D sobre la conversación, con un desvanecido hacia el papel. */
+.stream.conv-scroll { padding-bottom: 190px; }
+.conv-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 40px 20px 10px; border-top: 0; border-radius: 0 0 var(--r-l) var(--r-l); background: linear-gradient(180deg, rgba(250, 251, 254, 0), var(--lienzo-bg) 58%); pointer-events: none; }
+.conv-dock-in { pointer-events: auto; gap: 8px; }
+.compose { display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 7px; border-radius: 16px; background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
+.compose:focus-within { box-shadow: var(--sh-cap), 0 0 0 3px rgba(31, 58, 138, 0.18); }
+.compose textarea { height: 36px; min-height: 36px; padding: 8px 4px 8px 8px; border-radius: 0; background: none; box-shadow: none; }
+.compose textarea:focus { outline: none; }
+.compose .btns { gap: 4px; padding-bottom: 0; }
+.compose .iconbtn.cbtn { width: 34px; height: 34px; border-radius: 11px; color: var(--muted); background: none; box-shadow: none; transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease; }
+.compose .iconbtn.cbtn:hover { color: var(--accent); background: var(--sunken); }
+.compose .iconbtn.cbtn:active { transform: scale(0.94); }
+.compose .iconbtn.cbtn--send { color: #fff; background: linear-gradient(145deg, #3253b4, #1d3889); box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.2), inset -1px -1px 1px rgba(6, 16, 48, 0.35), var(--groove); }
+.compose .iconbtn.cbtn--send:hover { color: #fff; background: linear-gradient(145deg, #3a5dc2, #213f98); }
+.compose .iconbtn.cbtn--send:active { transform: none; background: linear-gradient(145deg, #1a3178, #2846a3); box-shadow: inset 2px 2px 5px rgba(4, 12, 40, 0.5), inset -1px -1px 2px rgba(255, 255, 255, 0.1), var(--groove); }
+.compose .iconbtn.cbtn:disabled { opacity: 0.5; cursor: default; }
+/* La línea de estado y los controles quiets de debajo: legibles (13 px), sin bordes. */
+.compose-foot { min-height: 24px; font-size: var(--fs-status); padding: 0 10px; }
+.compose-foot .select--quiet .select-btn { font-size: var(--fs-status); }
+.conv-dock .sline { font-size: var(--fs-status); padding: 0 10px; }
+.conv-dock .sline .t { font-size: 12px; }
+
+/* Decisión: la pregunta que te espera. Papel ámbar (borde y fondo ya en el DS: `.wcard.is-need`), la pregunta
+   en peso de título, las opciones como renglones con radio y su razón; la recomendada marcada. */
+.dec { display: grid; gap: 10px; min-width: 0; padding: 14px 16px 10px; border: 1px solid rgba(168, 101, 10, 0.26); border-radius: var(--r-m); background: linear-gradient(180deg, #fffdf8, #fffaf1); box-shadow: var(--sh-card); animation: rise-in var(--t-move) var(--ease-out) both; }
+.dec-head { display: flex; align-items: center; gap: 8px; }
+.dec-left { display: inline-flex; align-items: center; gap: 4px; font: 600 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--warn-ink); }
+.dec-q { margin: 0; font: 600 16px/1.35 var(--font); letter-spacing: -0.005em; color: var(--text); overflow-wrap: anywhere; }
+.dec-detail.out { max-height: 160px; overflow: auto; }
+.dec-opts { display: grid; border-top: 1px solid var(--hairline); }
+.dopt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 46px; padding: 7px 8px 7px 6px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: none; text-align: left; cursor: pointer; color: var(--text-2); font: inherit; transition: background var(--t-quick), color var(--t-quick); }
+.dopt:hover:not(:disabled) { background: rgba(31, 58, 138, 0.06); }
+.dopt:disabled { cursor: default; opacity: 0.7; }
+.dopt .radio { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); display: grid; place-items: center; transition: box-shadow var(--t-press); }
+.dopt .radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform var(--t-press) var(--ease-spring); }
+.dopt.is-on { background: var(--accent-soft); }
+.dopt.is-on .radio { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.dopt.is-on .radio::after { transform: none; }
+.dopt .l { display: grid; gap: 2px; min-width: 0; }
+.dopt .l b { font-weight: 600; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.dopt .l span { font-size: 12.5px; color: var(--muted); }
+.dopt .dside { display: flex; align-items: center; gap: 8px; }
+.dopt .rec { display: inline-flex; align-items: center; gap: 5px; font: 600 11px/1 var(--font); color: var(--accent); }
+.dopt.is-rec:not(.is-on) .l b { color: var(--accent); }
+.dopt .k { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; background: var(--sunken); color: var(--muted); font: 600 11px var(--mono); }
+.dopt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dec-foot { display: flex; align-items: center; gap: 10px; min-height: 22px; font-size: 12px; color: var(--muted); }
+.dec-foot > :first-child:not(.dec-keys) { flex: 1 1 auto; }
+.dec-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; color: var(--faint); }
+.dec-keys kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 4px; background: var(--sunken); font: 600 10.5px var(--mono); color: var(--muted); }
+
+/* Turno: una línea quieta arriba (cuándo, cuánto, cuántos pasos, cuántos archivos) que pliega todo el turno. */
+.turn { display: grid; }
+.turn + .turn { margin-top: 6px; }
+.turn-cap { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0; border: 0; background: none; color: var(--faint); font: 12px/1 var(--font); text-align: left; cursor: pointer; transition: color var(--t-quick); }
+.turn-cap:hover { color: var(--muted); }
+.turn-cap b { font-weight: 600; color: var(--muted); }
+.turn-cap > span { white-space: nowrap; }
+.turn-cap .rule { flex: 1; height: 1px; background: var(--hairline); }
+.turn-cap .ic { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
+.turn.open .turn-cap .ic { transform: none; }
+.turn-cap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.turn-body[hidden] { display: none !important; }
+/* Entrega: cierra un turno terminado; una línea plana con los archivos y la entrada a los cambios. */
+.deliver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; padding: 8px 0 0 58px; font-size: 12.5px; color: var(--muted); border-top: 1px dashed var(--border); }
+.deliver > .ic { color: var(--ok); }
+.deliver .lbl { font-weight: 600; color: var(--text-2); }
+.deliver code { max-width: 280px; padding: 2px 6px; border-radius: 5px; background: rgba(31, 58, 138, 0.06); font: 600 12px var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deliver .linkbtn { margin-left: auto; }

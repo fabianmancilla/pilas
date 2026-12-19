@@ -4,7 +4,7 @@
  * Descartar. Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada:
  * escribir continúa su conversación. Pestañas Conversación · Resultados (F2.7, `Results.tsx`).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { navigate } from "../nav";
 import { RoutineRunBanner } from "./Routines";
@@ -161,6 +161,39 @@ function useAwaySince(taskId: string): number | null {
     if (Date.now() - returned.since >= AWAY_MS) setSince(returned.since);
   }, [returned]);
   return since;
+}
+
+/** «Ficha»: la tarjeta con lo demás de la tarea (hecho cuando, fecha, proyecto, hito, notas). Se abre bajo su botón. */
+function TaskSheet({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <span className="sheet-wrap" ref={ref}>
+      <button type="button" className="link sheet-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        Ficha
+      </button>
+      {open && (
+        <div className="pop-menu below task-sheet" role="dialog" aria-label="Ficha de la tarea">
+          {children}
+        </div>
+      )}
+    </span>
+  );
 }
 
 export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
@@ -746,59 +779,71 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
   const today = localDate();
 
   return (
-    <div className="task">
+    <div className="task lienzo">
       <header className="task-head">
-        <div className="crumbs">
-          <button className="link" onClick={() => navigate({ kind: "project", id: task.projectId })}>
-            ‹ {project?.name ?? "Proyecto"}
-          </button>
-        </div>
+        {/* Una sola línea: volver, el pulso, el título y «Ficha» (lo demás de la tarea vive ahí y en Contexto). */}
         <div className="task-title-row">
+          <IconButton
+            icon="chevl"
+            className="task-back"
+            label={`Volver a ${project?.name ?? "el proyecto"}`}
+            onClick={() => navigate({ kind: "project", id: task.projectId })}
+          />
           <Glyph task={task} run={last && last.state !== "closed" ? last : null} />
           <h1>
             <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
           </h1>
-          <div className="spacer" />
-          <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
-        </div>
-        <div className="task-fields">
-          <span className="field-label">Hecho cuando</span>
-          <EditableText
-            className="done-when"
-            value={task.doneWhen}
-            title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
-            placeholder="¿Cómo sabremos que está hecha?"
-            onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
-          />
-          <input
-            type="date"
-            className="due"
-            value={task.dueDate ?? ""}
-            title="Fecha"
-            onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)}
-          />
-          <button
-            className={`icon-btn sun ${task.today ? "on" : ""}`}
-            title={task.today ? "Quitar de Hoy" : "Para hoy"}
-            aria-pressed={task.today}
-            onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
-          >
-            ☀
-          </button>
-          <button className={`link ${task.notes ? "has" : ""}`} onClick={() => setShowNotes((v) => !v)}>
-            {showNotes ? "Ocultar notas" : task.notes ? "Notas •" : "Notas"}
-          </button>
           {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
-          <Select
-            variant="quiet"
-            className="project-move"
-            ariaLabel="Proyecto de la tarea"
-            value={task.projectId}
-            title="Mover la tarea a otro proyecto"
-            onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
-            options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
-          />
-          <MilestoneSelect task={task} />
+          <div className="spacer" />
+          <TaskSheet>
+            <div className="ts-row">
+              <span className="ts-l">Hecho cuando</span>
+              <EditableText
+                className="done-when"
+                value={task.doneWhen}
+                title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
+                placeholder="¿Cómo sabremos que está hecha?"
+                onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
+              />
+            </div>
+            <div className="ts-row">
+              <span className="ts-l">Fecha</span>
+              <div className="ts-inline">
+                <input type="date" className="due" value={task.dueDate ?? ""} title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
+                <IconButton
+                  icon="sun"
+                  className={task.today ? "is-on" : ""}
+                  label={task.today ? "Quitar de Hoy" : "Para hoy"}
+                  aria-pressed={task.today}
+                  onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
+                />
+                {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
+              </div>
+            </div>
+            <div className="ts-row">
+              <span className="ts-l">Proyecto</span>
+              <Select
+                variant="quiet"
+                className="project-move"
+                ariaLabel="Proyecto de la tarea"
+                value={task.projectId}
+                title="Mover la tarea a otro proyecto"
+                onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
+                options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
+              />
+            </div>
+            <div className="ts-row">
+              <span className="ts-l">Hito</span>
+              <MilestoneSelect task={task} />
+            </div>
+            <div className="ts-row">
+              <span className="ts-l">Notas</span>
+              <button type="button" className={`link ${task.notes ? "has" : ""}`} onClick={() => setShowNotes((v) => !v)}>
+                {showNotes ? "Ocultar las notas" : task.notes ? "Mostrar las notas •" : "Escribir notas"}
+              </button>
+            </div>
+          </TaskSheet>
+          <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
         </div>
         {showNotes && (
           <div className="notes">

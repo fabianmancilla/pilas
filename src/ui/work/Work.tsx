@@ -3,8 +3,9 @@
  * de cambios y de permisos, la línea de estado y el visor de una salida larga. Todo con `src/ui`.
  */
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Button, IconButton, PopMenu, SplitButton, type MenuOption } from "../Button";
-import { StateBadge, Tag, type StateTone } from "../Badge";
+import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
+import { Decision } from "./Decision";
+import { Tag, type StateTone } from "../Badge";
 import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, plain } from "./describe";
 import { creationKind } from "./creations";
@@ -390,35 +391,25 @@ export function parsePermission(title: string): { what: string; detail: string }
   return { what: head.replace(/:\s*$/, ""), detail: rest.join("\n").trim() };
 }
 
-/** Un permiso: donde ocurrió, en ámbar, con «Permitir» y sus variantes en un solo botón. */
+/** Un permiso: donde ocurrió, en ámbar, como una decisión (renglones: permitir una vez, en esta tarea, no). */
 export function PermissionCard({ title, left, onReply }: { title: string; left?: number; onReply: (value: string) => void }) {
   const { what, detail } = parsePermission(title);
-  const oneLine = detail && !detail.includes("\n") && detail.length <= 90;
   return (
-    <div className="wcard is-need" data-need="perm">
-      <div className="wcard-head">
-        <StateBadge tone="need" icon="lock">
-          Permiso
-        </StateBadge>
-        {oneLine && (
-          <Tag code title={detail}>
-            {detail}
-          </Tag>
-        )}
-      </div>
-      <p className="why">{what[0]?.toUpperCase() + what.slice(1)}.</p>
-      {detail && !oneLine && <pre className="out">{detail}</pre>}
-      <div className="wcard-acts">
-        <span className="note">{left !== undefined ? `Si no respondes en ${left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}, se rechaza.` : ""}</span>
-        <Button onClick={() => onReply(PERM_DENY)}>No permitir</Button>
-        <SplitButton
-          label="Permitir"
-          onClick={() => onReply(PERM_ONCE)}
-          menuLabel="Más formas de permitir"
-          options={[{ key: "session", label: "Permitir en esta tarea", hint: "lo mismo no vuelve a preguntar en esta conversación", onSelect: () => onReply(PERM_SESSION) }]}
-        />
-      </div>
-    </div>
+    <Decision
+      kind="perm"
+      need="perm"
+      title={`${what[0]?.toUpperCase() ?? ""}${what.slice(1)}.`}
+      detail={detail || undefined}
+      left={left}
+      onPick={onReply}
+      options={[
+        { label: PERM_ONCE, rec: true, why: "solo esta vez; lo mismo vuelve a preguntar" },
+        { label: PERM_SESSION, why: "lo mismo no vuelve a preguntar en esta conversación" },
+        { label: PERM_DENY, why: "no se ejecuta; se lo digo y sigue con otra vía" },
+      ]}
+    >
+      {left !== undefined && <span>Si no respondes a tiempo, se rechaza.</span>}
+    </Decision>
   );
 }
 

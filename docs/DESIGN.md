@@ -153,3 +153,17 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 3. Lo de una sola pantalla va en el CSS de esa vista (p. ej. `views/Home.css`), solo con tokens.
 4. Se revisa en la instancia de prueba (`scripts/ui/lanzar-prueba.mjs`) a ~1040 y ~1670 px, a 860 px para la ventana angosta y con «reducir animaciones».
 5. La tienda (`work/store.ts`), las conversaciones (`pi/store.ts`) y la ruta (`nav.ts`) no importan de `../ui` ni de `components/ui`. Así, editar el sistema en caliente no las vuelve a ejecutar; si un cambio las alcanza, recargan la ventana entera.
+
+## El lienzo (v1): la conversación
+
+- **Lienzo** (`.lienzo`, tokens `--lienzo-bg`): la superficie blanca con borde y sombra donde transcurre una vista (hoy la Tarea). Los paneles de orilla son vidrio; esto es papel. La cuadrícula queda solo en los caños.
+- **Dos voces.** La tuya: bloque teñido (`--accent-soft`) a la derecha, `max-width: min(76%, 640px)`, radios `r-m r-m r-s r-m`, peso 600, con la etiqueta `TÚ` (`.who`). La de Pilas: su marca `π PILAS` (`.who.pilas`, quieta) sobre prosa plana. Columna `--prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px))`; lo ancho (tablas, código) se queda en su caja y se desplaza.
+- **Riel con traza** (`.tp::before/::after`): una línea continua a 44 px con una marca por parte; la tuya lleva la marca azul. La hora (`.tp-t`) solo cuando cambia el minuto.
+- **Turno** (`work/Turn.tsx`): línea quieta arriba — `Turno N · 18:37 → 18:55 · 18 min · 9 pasos · 4 archivos` — que pliega el turno entero (`.turn-body[hidden]` gana a cualquier `display`). Se numera solo con la conversación completa a la vista.
+- **Entrega** (`.deliver`): cierra cada turno terminado; una línea plana — `✓ Entregó · N pasos · archivos · Ver cambios` — sin otra tarjeta.
+- **Decisión** (`work/Decision.tsx`): el mismo esqueleto para la pregunta del modelo (`:::opciones`), el permiso y la pregunta de Pi. Papel ámbar (los valores de `.wcard.is-need`), la pregunta a 600/16 px, el comando en `.out`, y las opciones como **renglones** (`.dopt`: radio, etiqueta, razón en una línea, `Recomendada`, su número). Teclado: `1…n` elige, `Enter` manda; nada se manda sin elegir (un permiso no se concede por accidente). Un clic manda directo. Debajo, la nota y las teclas.
+- **Barra de escribir flotante** (`.conv-dock` absoluto, desvanecido `linear-gradient(180deg, transparente, var(--lienzo-bg) 58%)`; `.conv-scroll` deja 190 px abajo): la **cápsula** 3D (tokens `--cap-bg`, `--sh-cap`, foco con anillo `--accent` al 18 %), dentro adjuntar y dictar planos y solo **Enviar** con relieve (`.cbtn--send`); Detener, plano. Debajo, la línea de estado a `--fs-status` (13 px) con modelo y permisos como `Select` quiet.
+- **Lo que te necesita** cuenta como visible solo si queda por encima de la barra flotante (`checkNeed` descuenta el alto de `.conv-dock`).
+- **Cabecera de la Tarea en una línea**: `‹` volver · pulso · título (envuelve) · `vencida` · **Ficha** · `···`. La ficha (`.task-sheet`, un `pop-menu` que abre hacia adentro) guarda hecho cuando, fecha y para hoy (icono `sun`), proyecto, hito y notas; intento, modelo, carpeta y tokens siguen en la línea de pestañas y en Contexto.
+
+Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del renglón se llena con `--ease-spring` en `--t-press`; la marca del riel no anima (es fija); la cápsula enciende su anillo con `--t-quick` al enfocar; el chevron del turno gira al plegar.

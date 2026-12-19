@@ -7,9 +7,11 @@ import { SentAttachments } from "./Attachments";
 import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Button, Icon, Select, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
+import { Decision } from "../ui/work/Decision";
+import { Turn } from "../ui/work/Turn";
 import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine, ThoughtFoot } from "../ui/work/Work";
 import { AgentsPart } from "../ui/work/Agents";
 import { dayLabel, GAP_MS, hm, hms, sameDay, sameMinute, span } from "../ui/work/time";
@@ -90,6 +92,21 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
   const [head, ...rest] = (d.title ?? "").split("\n");
   if (head.startsWith("🔐") && d.method === "select") return <PermissionCard title={d.title ?? ""} left={left} onReply={(value) => onReply({ value })} />;
   const body = [rest.join("\n"), d.message].filter(Boolean).join("\n");
+  // Una pregunta con opciones es una decisión: los mismos renglones que la pregunta del modelo y el permiso.
+  if (d.method === "select") {
+    const opts = d.options ?? [];
+    return (
+      <Decision
+        kind="ask"
+        need="ask"
+        title={head || "Pi pregunta"}
+        detail={body || undefined}
+        left={left}
+        onPick={(o) => onReply({ value: o })}
+        options={opts.map((o, i) => ({ label: o, rec: i === 0 && opts.length > 1 }))}
+      />
+    );
+  }
   return (
     <div className="wcard is-need" data-need="ask">
       <div className="wcard-head">
@@ -105,12 +122,6 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
         <textarea className="dlg-text" rows={d.method === "editor" ? 6 : 2} value={text} placeholder={d.placeholder} onChange={(e) => setText(e.target.value)} />
       )}
       <div className="wcard-acts">
-        {d.method === "select" &&
-          (d.options ?? []).map((o, i) => (
-            <Button key={o} variant={i === 0 ? "primary" : "secondary"} onClick={() => onReply({ value: o })}>
-              {o}
-            </Button>
-          ))}
         {d.method === "confirm" && (
           <>
             <Button onClick={() => onReply({ confirmed: false })}>No</Button>
@@ -272,6 +283,9 @@ const ChatPart = memo(function ChatPart({
       const { text, files } = splitAttachments(part.text);
       return (
         <div className="me">
+          <span className="who">
+            <i className="mk" aria-hidden="true">T</i>Tú
+          </span>
           {text && <div>{text}</div>}
           <SentAttachments files={files} />
         </div>
@@ -418,7 +432,9 @@ export function ChatWindow({
     if (!need) return onNeedVisible(true);
     const a = need.getBoundingClientRect();
     const b = el.getBoundingClientRect();
-    onNeedVisible(a.top < b.bottom - 24 && a.bottom > b.top + 24);
+    // La barra de escribir flota encima del final: lo que queda debajo de ella no está a la vista.
+    const dock = el.parentElement?.querySelector<HTMLElement>(".conv-dock")?.offsetHeight ?? 0;
+    onNeedVisible(a.top < b.bottom - dock - 16 && a.bottom > b.top + 24);
   };
   // Tras un salto de Pilas (abrir en «Desde que te fuiste») no se sigue el final hasta que tú muevas la
   // conversación (rueda, teclado, arrastrar): en una conversación corta la marca queda cerca del final
@@ -482,7 +498,9 @@ export function ChatWindow({
   let shownAt = 0;
   let prevKind = "";
   let awayPlaced = false;
-  for (const p of parts) {
+  // Dónde empieza cada turno (tu instrucción): índice en `rows` y en `parts`, para envolver cada uno.
+  const turnStarts: { row: number; part: number }[] = [];
+  for (const [pi, p] of parts.entries()) {
     const at = p.at;
     if (at) {
       if (!prevAt || !sameDay(at, prevAt)) rows.push(<DaySep key={`day:${p.id}`} at={at} />);
@@ -493,9 +511,12 @@ export function ChatWindow({
       rows.push(<AwaySep key="away" since={since!} />);
     }
     const quietTime = p.kind === "steps";
+    // La parte anterior a esta (para saber si la respuesta de Pilas abre aquí).
+    const before = prevKind;
     const showT = !!at && !quietTime && !(shownAt && sameMinute(at, shownAt));
     if (showT) shownAt = at;
     const cls = `tp k-${p.kind}${prevKind && prevKind !== p.kind ? ` after-${prevKind}` : ""}${showT ? "" : " same"}`;
+    if (p.kind === "user") turnStarts.push({ row: rows.length, part: pi });
     prevKind = p.kind;
     rows.push(
       <div key={p.id} className={cls} data-t={at || undefined}>
@@ -503,6 +524,12 @@ export function ChatWindow({
           {at ? hm(at) : ""}
         </time>
         <div className="tp-b">
+          {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
+          {p.kind === "say" && before && before !== "say" && (
+            <div className="who pilas" aria-label="Pilas">
+              <span className="mk" aria-hidden="true">π</span>Pilas
+            </div>
+          )}
           <ErrorBoundary name="mensaje">
             <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} live={subagents} records={records} />
           </ErrorBoundary>
@@ -513,6 +540,29 @@ export function ChatWindow({
     if (at) prevAt = at;
     prevEnd = Math.max(prevEnd, p.end ?? at);
   }
+  // Turnos: lo que está antes de tu primera instrucción va suelto; cada turno, con su línea arriba. Los
+  // separadores de día o de hueco que preceden a tu mensaje se quedan fuera del cuerpo plegable.
+  const lead: ReactNode[] = [];
+  const segs: { pre: ReactNode[]; rows: ReactNode[]; parts: Part[] }[] = [];
+  const isSep = (el: ReactNode) => /^(day|gap):/.test(String((el as ReactElement | null)?.key ?? ""));
+  if (turnStarts.length) {
+    // Dónde empieza realmente cada turno, con sus separadores de día o de hueco fuera del cuerpo plegable.
+    const firsts = turnStarts.map((t, i) => {
+      let first = t.row;
+      const floor = i > 0 ? turnStarts[i - 1].row : 0;
+      while (first > floor && isSep(rows[first - 1])) first--;
+      return first;
+    });
+    lead.push(...rows.slice(0, firsts[0]));
+    turnStarts.forEach((t, i) => {
+      const next = turnStarts[i + 1];
+      segs.push({
+        pre: rows.slice(firsts[i], t.row),
+        rows: rows.slice(t.row, next ? firsts[i + 1] : rows.length),
+        parts: parts.slice(t.part, next ? next.part : parts.length),
+      });
+    });
+  } else lead.push(...rows);
 
   return (
     <>
@@ -542,7 +592,18 @@ export function ChatWindow({
               <span className="muted">· {hidden} sin mostrar</span>
             </div>
           )}
-          {rows}
+          {lead}
+          {segs.map((sg, i) => {
+            const st = turnStats(sg.parts);
+            return (
+              <Fragment key={sg.parts[0]?.id ?? i}>
+                {sg.pre}
+                <Turn n={hidden === 0 ? i + 1 : null} start={st.start} end={st.open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults}>
+                  {sg.rows}
+                </Turn>
+              </Fragment>
+            );
+          })}
           {tail}
         </div>
       </div>
@@ -553,6 +614,34 @@ export function ChatWindow({
 
 const NO_AGENTS: SubagentView[] = [];
 const NO_RECORDS: Record<string, SubagentRecord> = {};
+
+/** Lo que hizo un turno: cuándo, cuánto, cuántos pasos y qué archivos tocó; si algo sigue abierto, no cerró. */
+function turnStats(ps: Part[]) {
+  let steps = 0;
+  const files = new Set<string>();
+  let start = 0;
+  let end = 0;
+  let open = false;
+  for (const p of ps) {
+    if (p.at && (!start || p.at < start)) start = p.at;
+    if (p.end && p.end > end) end = p.end;
+    if (p.kind === "steps") {
+      steps += p.steps.length;
+      if (p.steps.some((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming))) open = true;
+    }
+    if (p.kind === "say" && p.item.streaming) open = true;
+    if (p.kind === "edit") {
+      steps++;
+      const path = (p.item.args as { path?: unknown } | undefined)?.path;
+      if (typeof path === "string") files.add(path);
+    }
+    if (p.kind === "agents") {
+      steps += p.tools.length;
+      if (p.tools.some((t) => t.status === "running")) open = true;
+    }
+  }
+  return { start, end, open, steps, files: [...files] };
+}
 
 /** «Hoy · jueves 11 de diciembre» (al empezar y cada vez que cambia el día). */
 function DaySep({ at }: { at: number }) {
