@@ -1,3 +1,4 @@
+@import "./fonts.css";
 /*
  * Sistema de diseño v0 · tokens (docs/DESIGN.md).
  * Una sola luz, arriba a la izquierda: las sombras caen abajo y un poco a la derecha, los brillos van en
@@ -44,7 +45,12 @@
   --err-soft: #fbe6e5;
 
   /* ----- Tipografía: 12 · 13 · 14 · 16 · 20. La mono solo para comandos, rutas y tiempos. ----- */
-  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  /* Tipografía (v1): Inter para todo (UI, prosa y títulos) — embebida, igual en macOS y Windows. El trato
+     «display» no es otra cara: es Inter a 700 con el tracking apretado (títulos de respuesta, decisiones,
+     título de la tarea, marca). El mono sigue siendo del sistema. */
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --w-display: 700;
+  --ls-display: -0.022em;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", sans-serif;
   --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 
