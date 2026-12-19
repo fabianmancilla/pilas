@@ -91,6 +91,7 @@
 /* Lo que va al centro (título de la vista): crece y queda quieto, sin cortar lo de las orillas. */
 .toolbar > .tb-grow {
   flex: 1;
+  align-self: stretch;
   min-width: 0;
 }
 /* Las asas van en el flujo de la barra (junto a la marca, a la derecha de la búsqueda): así nadie pasa
