@@ -1845,11 +1845,13 @@ impl Pool {
         if state == RunState::Review {
             let summary = text.unwrap_or_default();
             // Terminó con un bloque «:::opciones» (F5.3b): te espera con esa pregunta. Los avisos son
-            // texto, así que van sin las marcas de los bloques.
+            // texto, así que van sin las marcas de los bloques. Un turno que terminó sin pregunta es una
+            // entrega, no algo «para revisar»: no crea aviso (se ve en Actividad y en la conversación).
             let question = crate::runs::trailing_question(&summary);
-            let kind = if question.is_some() || summary.trim_end().ends_with('?') { "question" } else { "review" };
-            let body = question.unwrap_or_else(|| crate::runs::without_block_marks(&summary));
-            self.add_inbox(kind, &run_id, &clip(&body, 280));
+            if question.is_some() || summary.trim_end().ends_with('?') {
+                let body = question.unwrap_or_else(|| crate::runs::without_block_marks(&summary));
+                self.add_inbox("question", &run_id, &clip(&body, 280));
+            }
         }
     }
 
@@ -1941,6 +1943,13 @@ impl Pool {
 
     /// Al abrir Pilas: lo que quedó activo de la vez anterior ya no tiene proceso.
     fn recover_after_restart(&self) {
+        // Los avisos «para revisar» de antes ya no existen como estado (un turno terminado es una entrega):
+        // los que quedaron abiertos se dan por resueltos una sola vez.
+        if let Ok(open) = self.db.inbox_list(true, None) {
+            for item in open.iter().filter(|i| i.kind == "review") {
+                let _ = self.db.inbox_resolve(&item.id, "entregó");
+            }
+        }
         // «N procesos en segundo plano» de la vez anterior: esos procesos ya no existen.
         if let Ok(done) = self.db.runs_in_states(&[RunState::Review, RunState::Failed, RunState::Stopped]) {
             for run in done.iter().filter(|r| r.activity.is_some()) {

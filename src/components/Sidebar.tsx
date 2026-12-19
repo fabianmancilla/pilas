@@ -61,7 +61,7 @@ function ArchivedProjects({ projects }: { projects: Project[] }) {
     <div className="proj-archived">
       <button type="button" className="proj-archived-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Icon name="chev" small className="chev" />
-        <span>Archivados</span>
+        <span>Cerrados</span>
         <span className="n">{archived.length}</span>
       </button>
       {open &&
@@ -246,7 +246,12 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         <div ref={list} className={`nav-projects${listOpen ? "" : " closed"}`}>
           {others.map((p) => (
             <div key={p.id} data-project={p.id} className="proj-row">
-              <NavLink proj icon="folder" label={p.name} tip={p.goal ? `${p.name}\n${p.goal}` : p.name} current={isOn(p.id)} live={live[p.id]} onClick={() => navigate({ kind: "project", id: p.id })} />
+<div className="nav-item">
+                              <NavLink proj icon="folder" label={p.name} tip={p.goal ? `${p.name}\n${p.goal}` : p.name} current={isOn(p.id)} live={live[p.id]} onClick={() => navigate({ kind: "project", id: p.id })} />
+                <button type="button" className="nav-x" title="Cerrar el proyecto (vuelve desde Cerrados o con el conmutador de la barra)" aria-label={`Cerrar el proyecto ${p.name}`} onClick={(e) => { e.stopPropagation(); void archiveProjectNoted(p); }}>
+                  <Icon name="check" small />
+                </button>
+              </div>
               <ProjectMore project={p} />
             </div>
           ))}

@@ -5,7 +5,10 @@
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { rovingKeys, tabStop } from "../ui";
+import { Icon, rovingKeys, Select, tabStop } from "../ui";
+import { MoreMenu } from "../ui/work/Work";
+import "./Project.css";
+import { workerLabel } from "../work/workers";
 import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +24,7 @@ import {
   localDate,
   permissionsGlobal,
   quickStart,
+  runAccept,
   taskRun,
   updateProject,
   GENERAL,
@@ -49,28 +53,15 @@ const MOVE_TARGETS: Array<[TaskStatus, string]> = [
   ["archived", "Archivar"],
 ];
 
-/** Menú "Mover a…" (select nativo: accesible y con teclado). */
+/** Menú «···» de la fila: mover a otro estado (el menú del DS sobre PopMenu). */
 function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
   const busy = !!run && ACTIVE_STATES.has(run.state);
   return (
-    <select
-      className="move-menu"
-      value=""
+    <MoreMenu
+      label={`Más acciones de «${task.title}»`}
       disabled={busy}
-      title={busy ? "Detén la ejecución para moverla" : "Mover a…"}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        const to = e.target.value as TaskStatus;
-        if (to) void moveTaskNoted(task.id, to).catch(toastError);
-      }}
-    >
-      <option value="">⋯</option>
-      {MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => (
-        <option key={s} value={s}>
-          {label}
-        </option>
-      ))}
-    </select>
+      options={MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: `Mover a ${label.toLowerCase()}`, onSelect: () => void moveTaskNoted(task.id, s).catch(toastError) }))}
+    />
   );
 }
 
@@ -92,7 +83,26 @@ type Selectable = { selected: boolean; selecting: boolean; onSelect: (range: boo
 function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | null; today: string; sel?: Selectable; milestone?: string }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = canRunTask(task, run);
-  const sub = run ? runLine(run) : task.status === "done" ? `hecha ${fmtAgo(task.doneAt)}` : task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
+  // Qué pasa y quién: la línea de la ejecución (o «entregó hace…» cuando ya terminó) y el modelo o agente.
+  const who = run?.model ? workerLabel(run.model, null, true) : null;
+  const base = run
+    ? isActive(run)
+      ? runLine(run)
+      : run.state === "review"
+        ? `entregó ${fmtAgo(run.endedAt ?? task.updatedAt)}`
+        : runLine(run)
+    : task.status === "done"
+      ? `hecha ${fmtAgo(task.doneAt)}`
+      : task.doneWhen
+        ? `hecho cuando: ${task.doneWhen}`
+        : "";
+  const sub = [base, who].filter(Boolean).join(" · ");
+  // Cerrar sin ceremonia: en una conversación entregada, la marca de hecha aparece al pasar el ratón (o con E).
+  const canDone = task.status !== "done" && task.status !== "archived" && (!run || run.state === "review" || run.state === "stopped" || run.state === "failed");
+  const done = () => {
+    if (run && run.state === "review") void runAccept(run.id).then((r) => noteRun(r.run, r.task)).then(() => toast("Conversación hecha.")).catch(toastError);
+    else void moveTaskNoted(task.id, "done").then(() => toast("Tarea hecha.")).catch(toastError);
+  };
   return (
     <div
       className={`task-row ${sel?.selected ? "selected" : ""} ${sel?.selecting ? "selecting" : ""}`}
@@ -102,7 +112,10 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
       onClick={(e) => (sel?.selecting && (e.ctrlKey || e.metaKey || e.shiftKey) ? sel.onSelect(e.shiftKey) : navigate({ kind: "task", id: task.id }))}
       onKeyDown={(e) => {
         if (e.key === "Enter") navigate({ kind: "task", id: task.id });
-        else if (sel && (e.key === "x" || e.key === " ") && e.target === e.currentTarget) {
+        else if (e.key === "e" && e.target === e.currentTarget && canDone) {
+          e.preventDefault();
+          done();
+        } else if (sel && (e.key === "x" || e.key === " ") && e.target === e.currentTarget) {
           e.preventDefault();
           sel.onSelect(e.shiftKey);
         }
@@ -129,8 +142,21 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
       </span>
       {milestone && (
         <span className="chip ms" title={`Hito de la ruta: ${milestone}`}>
-          ◆ {milestone}
+          <Icon name="flag" small /> {milestone}
         </span>
+      )}
+      {canDone && task.status !== "done" && (
+        <button
+          className="icon-btn ok"
+          title="Hecha (E)"
+          aria-label={`Marcar «${task.title}» como hecha`}
+          onClick={(e) => {
+            e.stopPropagation();
+            done();
+          }}
+        >
+          <Icon name="check" small />
+        </button>
       )}
       {due && <span className={`chip ${due.late && task.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
       <button
@@ -142,7 +168,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
           void updateTaskNoted(task.id, { today: !task.today }).catch(toastError);
         }}
       >
-        ☀
+        <Icon name="sun" small />
       </button>
       {canRun && (
         <button
@@ -153,7 +179,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
             void runTask(task);
           }}
         >
-          ▶
+          <Icon name="play" small />
         </button>
       )}
       <MoveMenu task={task} run={run} />
@@ -259,9 +285,8 @@ function QuickAdd({ projectId }: { projectId: string }) {
   );
 }
 
+/** Las secciones fijas; «En curso» y «Te necesitan» se arman con las ejecuciones (abajo). */
 const LIST_GROUPS: Array<[TaskStatus, string]> = [
-  ["doing", "En curso"],
-  ["review", "Revisión"],
   ["next", "Siguiente"],
   ["backlog", "Backlog"],
 ];
@@ -387,7 +412,12 @@ type MsName = (t: Task) => string | undefined;
 
 function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [showDone, setShowDone] = useState(false);
-  const groups = LIST_GROUPS.map(([status, label]) => [status, label, byLastTouched(tasks.filter((t) => t.status === status), runFor)] as const);
+  // Portada del proyecto = sus conversaciones: lo que te espera primero, luego lo que está en curso (con
+  // ejecución viva o recién entregado), Siguiente y Backlog; «hecha» se pliega al final.
+  const needs = byLastTouched(tasks.filter((t) => { const r = runFor(t); return r?.state === "needs_you" || r?.state === "failed"; }), runFor);
+  const course = byLastTouched(tasks.filter((t) => !needs.includes(t) && (t.status === "doing" || t.status === "review" || (runFor(t) && isActive(runFor(t)!)))), runFor);
+  const rest: Array<[string, string, Task[]]> = LIST_GROUPS.map(([status, label]) => [status, label, byLastTouched(tasks.filter((t) => t.status === status && !course.includes(t)), runFor)]);
+  const groups: Array<[string, string, Task[]]> = [["needs", "Te necesitan", needs], ["course", "En curso", course], ...rest];
   const order = [...groups.flatMap(([, , items]) => items), ...(showDone ? done : [])].map((t) => t.id);
   const { sel, toggle, clear } = useSelection(order);
   const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
@@ -395,7 +425,7 @@ function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done:
   return (
     <div className="task-list">
       {groups.map(([status, label, items]) => {
-        if (!items.length && (status === "doing" || status === "review")) return null;
+        if (!items.length && (status === "needs" || status === "course" || status === "next")) return null;
         return (
           <Section key={status} title={label} count={items.length}>
             {items.length === 0 && <p className="empty-note">{status === "next" ? combo("Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente.") : "Sin tareas."}</p>}
@@ -552,32 +582,30 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
     <div className="project-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
       <span className="muted small">Sus tareas usan</span>
       <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Quién hace las tareas de este proyecto" projectId={project.id} />
-      <select
-        className="perm-mode"
-        value={project.permissionMode ?? ""}
+      <Select
+        variant="quiet"
+        className="proj-perm"
+        ariaLabel="Permisos para las tareas de este proyecto"
+        value={project.permissionMode ?? "ajustes"}
         title="Permisos para las tareas de este proyecto"
-        onChange={(e) => save({ permissionMode: e.target.value as ProjectPatch["permissionMode"] })}
-      >
-        <option value="">permisos de Ajustes ({globalPerm ?? "seguro"})</option>
-        <option value="seguro">🔐 seguro</option>
-        <option value="estricto">🔒 estricto</option>
-        <option value="auto">⚠ auto</option>
-        <option value="mirar">👁 solo mirar</option>
-      </select>
-      <select
-        className="parallel-select"
+        onChange={(v) => save({ permissionMode: v === "ajustes" ? "" : (v as ProjectPatch["permissionMode"]) })}
+        options={[
+          { value: "ajustes", label: `permisos de Ajustes (${globalPerm ?? "seguro"})` },
+          { value: "seguro", label: "seguro", icon: "lock" },
+          { value: "estricto", label: "estricto", icon: "shield" },
+          { value: "auto", label: "auto", icon: "agent" },
+          { value: "mirar", label: "solo mirar", icon: "eye" },
+        ]}
+      />
+      <Select
+        variant="quiet"
+        className="proj-parallel"
+        ariaLabel="Cuántas tareas trabajan a la vez"
         value={String(project.maxParallel ?? 0)}
-        title="Cuántas tareas de este proyecto trabajan a la vez. Automático: sin límite propio (solo el de Ajustes). Si dos tareas cambian el mismo archivo, Pilas ordena sus cambios para que no se pisen ni se pierdan."
-        onChange={(e) => save({ maxParallel: Number(e.target.value) })}
-      >
-        <option value="0">a la vez: automático</option>
-        <option value="1">de una en una</option>
-        {[2, 3, 4].map((n) => (
-          <option key={n} value={n}>
-            {n} a la vez
-          </option>
-        ))}
-      </select>
+        title="Cuántas tareas de este proyecto trabajan a la vez. Automático: sin límite propio (solo el de Ajustes). Si dos tareas cambian el mismo archivo, Pilas ordena sus cambios para que no se pisen."
+        onChange={(v) => save({ maxParallel: Number(v) })}
+        options={[{ value: "0", label: "a la vez: automático" }, { value: "1", label: "de una en una" }, ...[2, 3, 4].map((n) => ({ value: String(n), label: `${n} a la vez` }))]}
+      />
     </div>
   );
 }
@@ -629,10 +657,10 @@ function ProjectHeader({ project }: { project: Project }) {
         {!isGeneral && (
           <button
             className="ghost"
-            title="Archivar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Archivados» en el menú)"
+            title="Cerrar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú o en el conmutador de la barra)"
             onClick={() => void archiveProjectNoted(project)}
           >
-            Archivar
+            Cerrar proyecto
           </button>
         )}
       </div>

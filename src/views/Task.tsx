@@ -308,6 +308,20 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // En silencio: su proceso no manda nada hace un rato (presence.ts). Se dice en la línea de estado y a los
   // 4 min se actúa. (Hook antes de cualquier `return` temprano.)
   const silence = useRunSilence(last);
+  // Cerrar sin ceremonia: una conversación entregada (o detenida/fallida) se da por hecha con ⌘⇧Enter.
+  const canAcceptKey = !!last && (last.state === "review" || last.state === "stopped" || last.state === "failed") && task?.status !== "done" && task?.status !== "archived";
+  useEffect(() => {
+    if (!canAcceptKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        void accept();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canAcceptKey, id]);
   const isLast = !shown || shown.id === last?.id; // sin intentos también se escribe (▶ Ejecutar)
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
@@ -821,6 +835,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
           </h1>
           {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
           <div className="spacer" />
+          {/* Cerrar sin ceremonia: en una conversación entregada, la marca de hecha al pasar el ratón por el título (o ⌘⇧Enter). */}
+          {canAcceptKey && <IconButton icon="check" className="title-done" label="Hecha (⌘⇧Enter)" onClick={() => void accept()} disabled={busy} />}
           <TaskSheet>
             <div className="ts-row">
               <span className="ts-l">Hecho cuando</span>

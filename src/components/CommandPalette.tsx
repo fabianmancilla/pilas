@@ -12,6 +12,7 @@ import { adoptStarted } from "../pi/runViews";
 import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
 import { toast, toastError } from "./ui";
 import { DictadoBoton } from "../ui/Dictado";
+import { Select } from "../ui/Select";
 
 const norm = (s: string) =>
   s
@@ -192,18 +193,9 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
           />
           <div className="palette-project">
             <span className="muted">Proyecto</span>
-            <select
-              value={projectId}
-              onChange={(e) => setChosen(e.target.value)}
-              onKeyDown={(e) => e.stopPropagation()}
-              title="Dónde se crea la tarea"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <span className="palette-proj" onKeyDown={(e) => e.stopPropagation()}>
+              <Select variant="quiet" ariaLabel="Dónde se crea la tarea" title="Dónde se crea la tarea" value={projectId} onChange={(v) => setChosen(v)} options={projects.map((p) => ({ value: p.id, label: p.name }))} />
+            </span>
             {!chosen && suggested && suggested.id === projectId && <span className="muted small">sugerido por el texto</span>}
             {!chosen && !suggested && ctx.current && ctx.current === projectId && projectId !== GENERAL && <span className="muted small">donde estás</span>}
             <DictadoBoton target={input} value={text} onChange={setText} disabled={busy} className="dictado--abajo" />

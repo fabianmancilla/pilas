@@ -1,0 +1,17 @@
+/* ===== v1 · Lugares (fase 4): la portada del proyecto son sus conversaciones ===== */
+/* Los botones de la fila (para hoy, ejecutar, hecha, ···) con íconos del DS; se revelan al pasar el ratón. */
+.task-row .icon-btn { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 5px; }
+.task-row .icon-btn .ic { width: 14px; height: 14px; }
+.task-row .icon-btn.sun.on { color: var(--warn); }
+.task-row .icon-btn.run { color: var(--accent); }
+.task-row .icon-btn.ok { color: var(--muted); opacity: 0; transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press); }
+.task-row:hover .icon-btn.ok, .task-row:focus-within .icon-btn.ok { opacity: 1; }
+.task-row .icon-btn.ok:hover { color: var(--ok); transform: scale(1.12); }
+.task-row .icon-btn.ok:active { transform: scale(0.94); }
+/* El hito con ícono, no con glifo. */
+.chip.ms { display: inline-flex; align-items: center; gap: 4px; }
+.chip.ms .ic { width: 11px; height: 11px; }
+/* «Sus tareas usan»: los selectores quiet del DS en línea con el modelo. */
+.project-defaults { flex-wrap: wrap; row-gap: 4px; }
+.project-defaults .select { flex: none; }
+.project-defaults .select .select-label { max-width: 260px; }

@@ -10,6 +10,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
 import { ActivityPanel } from "./views/NowPanel";
+import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
@@ -210,7 +211,9 @@ export default function App() {
         sideOpen={sideOpen}
         now={{ label: "Actividad", tip: nowTip, count: now.count, waiting: now.waiting }}
         onSearch={() => setPalette({ mode: "now" })}
-      />
+      >
+        <ProjectSwitcher />
+      </Toolbar>
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} />
 
       <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" || route.kind === "welcome" ? " main--flush" : ""}`}>
@@ -223,7 +226,7 @@ export default function App() {
             {route.kind === "settings" && <SettingsView section={route.section} />}
             {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
-            {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} />}
+            {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} name={route.name} />}
             {route.kind === "welcome" && <WelcomeView />}
           </ErrorBoundary>
         )}

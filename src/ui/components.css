@@ -838,3 +838,7 @@
   color: inherit;
   font: 11px var(--mono);
 }
+
+/* Paleta (fase 4): el proyecto donde se crea la tarea, con el Select quiet del DS; el nombre largo se corta. */
+.palette-project .select { max-width: min(62vw, 460px); }
+.palette-project .select .select-label { max-width: 100%; }
