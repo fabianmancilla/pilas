@@ -5,6 +5,9 @@
  *
  * Izquierda: la marca y el asa del menú. Derecha: «Buscar o empezar algo» (la paleta, ⌘K) y el asa de la
  * orilla («Ahora» en Inicio, «Contexto» en una tarea). Al centro, lo que la vista quiera poner (tb-grow).
+ *
+ * Arrastrar la ventana: `data-tauri-drag-region` en el elemento que recibe el mousedown (WKWebView ignora
+ * `-webkit-app-region`, que es de Electron/WebView2). Los hijos de la marca dejan pasar el mousedown.
  */
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { EdgeHandle, Icon } from "../ui";
@@ -24,8 +27,8 @@ export function Toolbar({
   children?: React.ReactNode;
 }) {
   return (
-    <header className="toolbar" id="toolbar" aria-label="Barra de títulos">
-      <div className="nav-brand">
+    <header className="toolbar" id="toolbar" aria-label="Barra de títulos" data-tauri-drag-region>
+      <div className="nav-brand" data-tauri-drag-region>
         <BrandMark />
         <BrandWord />
         {testInstance && (
@@ -35,7 +38,9 @@ export function Toolbar({
         )}
       </div>
       <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
-      <div className="tb-grow">{children}</div>
+      <div className="tb-grow" data-tauri-drag-region>
+        {children}
+      </div>
       <button type="button" className="tb-search" onClick={onSearch} title="Buscar o empezar algo">
         <Icon name="search" small />
         <span>Buscar o empezar algo…</span>
