@@ -19,7 +19,7 @@ export type Route =
   /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
   | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
-  | { kind: "new-project"; focus?: "open" | "new"; chosen?: string };
+  | { kind: "new-project"; focus?: "open" | "new"; chosen?: string; name?: string };
 
 let current: Route = { kind: "home" };
 const back: Route[] = [];
@@ -27,7 +27,7 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}:${r.name ?? ""}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 

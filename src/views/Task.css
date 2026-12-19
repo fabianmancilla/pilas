@@ -89,3 +89,8 @@ div.ag-row:hover { background: none; }
 .task-sheet .select { justify-self: start; max-width: 100%; }
 /* Título de la tarea con el trato display (Inter 700, tracking apretado). */
 .task .task-title-row h1 { font-weight: var(--w-display); letter-spacing: var(--ls-display); }
+/* La marca de «hecha» del título: discreta, aparece al pasar el ratón por la cabecera. */
+.task-title-row .title-done { opacity: 0; transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press); }
+.task-head:hover .title-done, .task-title-row:focus-within .title-done { opacity: 1; }
+.task-title-row .title-done:hover { color: var(--ok); transform: scale(1.12); }
+.task-title-row .title-done:active { transform: scale(0.94); }

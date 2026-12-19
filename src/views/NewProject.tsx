@@ -50,13 +50,13 @@ async function undoCreate(p: Project, made: boolean) {
   }
 }
 
-export function NewProjectView({ focus, chosen: dropped }: { focus?: "open" | "new"; chosen?: string }) {
+export function NewProjectView({ focus, chosen: dropped, name: initialName }: { focus?: "open" | "new"; chosen?: string; name?: string }) {
   // Izquierda: la carpeta elegida (o soltada) y cómo se llamará el proyecto.
   const [chosen, setChosen] = useState<FolderInfo | null>(null);
   const [openName, setOpenName] = useState("");
   const [openGoal, setOpenGoal] = useState("");
   // Derecha: el proyecto desde cero y dónde se hace su carpeta (`null` = en ~/Pilas).
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [goal, setGoal] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const [pickParent, setPickParent] = useState(false);
