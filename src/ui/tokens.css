@@ -71,6 +71,9 @@
   /* Lienzo (v1): la superficie blanca con borde y sombra donde transcurre una vista; la cuadrícula queda
      solo en los caños. */
   --lienzo-bg: #fafbfe;
+  /* Su volumen: brillo arriba, sombra de papel abajo y una luz difusa desde arriba a la izquierda. */
+  --sh-lienzo: inset 0 1px 0 var(--bd-light-1), var(--sh-pane), 0 28px 56px -24px rgba(12, 18, 34, 0.26);
+  --lienzo-light: radial-gradient(900px 420px at 8% -14%, rgba(255, 255, 255, 0.95), transparent 62%);
   /* Cápsula (v1): la tecla 3D grande que sostiene la caja de escribir; dentro, controles planos. */
   --cap-bg: linear-gradient(145deg, #ffffff, #f1f4f9);
   --sh-cap: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), 0 0 0 1px rgba(6, 10, 22, 0.5),

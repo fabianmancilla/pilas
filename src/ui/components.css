@@ -126,6 +126,10 @@
   bottom: calc(100% + 6px);
   z-index: 20;
   min-width: 220px;
+  /* La lista mide su contenido pero no pasa de esto; adentro, nada se desplaza a lo ancho (una etiqueta
+     larga envuelve en vez de correr la lista y cortar las demás). */
+  max-width: min(360px, calc(100vw - 16px));
+  overflow-x: hidden;
   display: grid;
   padding: 4px;
   border: 1px solid rgba(30, 40, 70, 0.1);
@@ -141,6 +145,12 @@
   left: 0;
   right: auto;
   transform-origin: 0 0;
+}
+/* Crece hacia la derecha desde el control (controles de la orilla izquierda). */
+.pop-menu.is-start {
+  left: 0;
+  right: auto;
+  transform-origin: 0 100%;
 }
 .pop-menu > button {
   display: grid;
@@ -262,6 +272,8 @@
   color: var(--accent);
 }
 .pop-menu .pop-group {
+  white-space: normal;
+  line-height: 1.35;
   padding: 8px 10px 3px;
   font: 600 11px/1 var(--font);
   letter-spacing: 0.07em;

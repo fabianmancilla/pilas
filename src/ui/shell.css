@@ -75,10 +75,10 @@
 /* Lienzo (v1): la superficie blanca de una vista. Los paneles de orilla son vidrio; esto es papel con borde
    y sombra, para que se distingan las piezas. La cuadrícula queda solo en los caños. */
 .lienzo {
-  background: var(--lienzo-bg);
+  background: var(--lienzo-light), var(--lienzo-bg);
   border: 1px solid var(--hairline);
   border-radius: var(--r-l);
-  box-shadow: var(--sh-pane);
+  box-shadow: var(--sh-lienzo);
 }
 
 /* ----- Barra de títulos: arrastra la ventana; sus controles no -----

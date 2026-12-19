@@ -60,7 +60,7 @@ export type MenuOption = {
  * botón. Un clic afuera también lo cierra. Con `listbox` es una lista de elección (las opciones marcan
  * la elegida); los grupos (`group`) dibujan su encabezado.
  */
-export function PopMenu({ options, onClose, below, empty, listbox }: { options: MenuOption[]; onClose: (refocus: boolean) => void; below?: boolean; empty?: ReactNode; listbox?: boolean }) {
+export function PopMenu({ options, onClose, below, empty, listbox, align = "end" }: { options: MenuOption[]; onClose: (refocus: boolean) => void; below?: boolean; empty?: ReactNode; listbox?: boolean; /** De qué lado del control crece la lista: hacia la derecha (`start`) o hacia la izquierda (`end`). */ align?: "start" | "end" }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -76,7 +76,7 @@ export function PopMenu({ options, onClose, below, empty, listbox }: { options: 
   return (
     <div
       ref={ref}
-      className={`pop-menu${below ? " below" : ""}${listbox ? " is-list" : ""}`}
+      className={`pop-menu${below ? " below" : ""}${listbox ? " is-list" : ""}${align === "start" ? " is-start" : ""}`}
       role={listbox ? "listbox" : "menu"}
       aria-label={listbox ? "Opciones" : undefined}
       onKeyDown={(e) => {
