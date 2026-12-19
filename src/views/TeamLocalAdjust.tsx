@@ -1,7 +1,7 @@
 /** «Ajustar a mano» un modelo local: en su página, sin ventana encima; cada opción con lo que se
  * midió al lado (local_adjust.rs arma las opciones; aquí solo se elige). */
 import { useState } from "react";
-import { Button, Icon, rovingKeys, tabStop } from "../ui";
+import { Button, Icon, rovingKeys, Select, tabStop } from "../ui";
 import { notify } from "../ui/toast";
 import { localAdjust, type LocalAdjusted, type LocalEditor } from "../work/api";
 import { ctxLabel, errText, gb, tps } from "./localFormat";
@@ -141,15 +141,18 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
         <div className="ag-two">
           <div className="form-field">
             <label htmlFor="f-think">Razonamiento</label>
-            <select className="well team-select" id="f-think" value={think} onChange={(e) => setThink(e.target.value)}>
-              <option value="auto">Como dice su plantilla ({THINK_LABEL[ed.plantilla] ?? ed.plantilla})</option>
-              <option value="ninguno">Sin razonamiento aparte</option>
-              {(["qwen", "enable_thinking", "reasoning_effort"] as const).map((t) => (
-                <option key={t} value={t}>
-                  Forzar {THINK_LABEL[t]}
-                </option>
-              ))}
-            </select>
+            <Select
+              variant="button"
+              className="team-model"
+              ariaLabel="Razonamiento"
+              value={think}
+              onChange={setThink}
+              options={[
+                { value: "auto", label: `Como dice su plantilla (${THINK_LABEL[ed.plantilla] ?? ed.plantilla})` },
+                { value: "ninguno", label: "Sin razonamiento aparte" },
+                ...(["qwen", "enable_thinking", "reasoning_effort"] as const).map((t) => ({ value: t, label: `Forzar ${THINK_LABEL[t]}` })),
+              ]}
+            />
             <span className="ag-hint">Cómo le pide Pilas que razone cuando la tarea lo pide.</span>
           </div>
           <div className="form-field">

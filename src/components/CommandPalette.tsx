@@ -4,6 +4,7 @@
  * (una rutina nueva con ese texto, F3), en el proyecto sugerido por el texto o por donde estás; o
  * *Ir a…* un proyecto o una tarea.
  */
+import { Icon } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { currentRoute, navigate } from "../nav";
@@ -140,12 +141,12 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const create = q
     ? [
         <Command.Item key="now" value="crear-ahora" onSelect={() => void doNow()} disabled={busy}>
-          <span className="cmd-icon">▶</span>
+          <span className="cmd-icon"><Icon name="play" small /></span>
           <span className="cmd-main">Hazlo ahora</span>
           <span className="cmd-hint">tarea nueva en {project?.name ?? "General"} y empieza</span>
         </Command.Item>,
         <Command.Item key="backlog" value="crear-backlog" onSelect={() => void toBacklog()} disabled={busy}>
-          <span className="cmd-icon">☐</span>
+          <span className="cmd-icon"><Icon name="tray" small /></span>
           <span className="cmd-main">Al backlog</span>
           <span className="cmd-hint">guardar en {project?.name ?? "General"} para después</span>
         </Command.Item>,
@@ -164,7 +165,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
         }}
         disabled={busy}
       >
-        <span className="cmd-icon">↻</span>
+        <span className="cmd-icon"><Icon name="loop" small /></span>
         <span className="cmd-main">Programar…</span>
         <span className="cmd-hint">una rutina en {project?.name ?? "General"}: tú eliges cuándo</span>
       </Command.Item>,
@@ -213,7 +214,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                       navigate({ kind: "project", id: p.id });
                     }}
                   >
-                    <span className="cmd-icon">#</span>
+                    <span className="cmd-icon"><Icon name="folder" small /></span>
                     <span className="cmd-main">{p.name}</span>
                     <span className="cmd-hint">{p.goal || "proyecto"}</span>
                   </Command.Item>
@@ -230,7 +231,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                         navigate({ kind: "task", id: t.id });
                       }}
                     >
-                      <span className="cmd-icon">›</span>
+                      <span className="cmd-icon"><Icon name="chevr" small /></span>
                       <span className="cmd-main">{t.title}</span>
                       <span className="cmd-hint" title={where ?? undefined}>
                         {where ? `«${where}» · ${projectName}` : `${projectName} · ${TASK_STATUS_LABEL[t.status].toLowerCase()}`}
@@ -251,7 +252,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                       navigate({ kind: "task", id: h.taskId });
                     }}
                   >
-                    <span className="cmd-icon">“</span>
+                    <span className="cmd-icon"><Icon name="search" small /></span>
                     <span className="cmd-main">{h.title}</span>
                     <span className="cmd-hint" title={h.snippet}>
                       «{h.snippet}» · {h.role === "user" ? "tú" : "Pilas"}

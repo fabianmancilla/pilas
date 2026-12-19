@@ -842,3 +842,22 @@
 /* Paleta (fase 4): el proyecto donde se crea la tarea, con el Select quiet del DS; el nombre largo se corta. */
 .palette-project .select { max-width: min(62vw, 460px); }
 .palette-project .select .select-label { max-width: 100%; }
+
+/* ===== v1 · Barrido (fase 5): iconos donde había glifos de texto ===== */
+.sys.is-fail { display: flex; align-items: flex-start; gap: 6px; }
+.sys.is-fail > .ic { flex: none; margin-top: 2px; color: var(--err); }
+.cmd-icon { display: inline-grid; place-items: center; width: 18px; color: var(--muted); }
+.cmd-icon .ic { width: 14px; height: 14px; }
+.routine-icon { display: inline-grid; place-items: center; }
+.routine-icon .ic { width: 14px; height: 14px; }
+.chip .ic { width: 11px; height: 11px; vertical-align: -1px; }
+.chip.shared, .notice-error { display: inline-flex; align-items: center; gap: 4px; }
+.panel-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.panel-error > .ic { width: 16px; height: 16px; color: var(--err); }
+.export-wrap, .bulk-wrap { position: relative; display: inline-flex; }
+/* Los selectores del DS en formularios heredados: mismo alto que sus campos. */
+.form-field > .select, label.field > .select { width: 100%; }
+.form-field > .select .select-btn, label.field > .select .select-btn { width: 100%; justify-content: space-between; }
+.setting-row > .select { max-width: 55%; }
+.ms-field-row > .select { min-width: 0; }
+.ms-task.select--quiet .select-btn { font-size: 12px; color: var(--accent); }

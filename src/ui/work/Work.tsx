@@ -415,7 +415,12 @@ export function PermissionCard({ title, left, onReply }: { title: string; left?:
 
 /** Una línea de registro en medio de la conversación: «Permitido una vez · git push». */
 export function SysLine({ text, tone }: { text: string; tone?: "info" | "warn" | "error" }) {
-  return <div className={`sys${tone === "error" ? " is-fail" : ""}`}>{text}</div>;
+  return (
+    <div className={`sys${tone === "error" ? " is-fail" : ""}`}>
+      {tone === "error" && <Icon name="alert" small />}
+      {text}
+    </div>
+  );
 }
 
 export type StatusTone = "run" | "need" | "review" | "fail" | "ok" | "queued" | "idle";

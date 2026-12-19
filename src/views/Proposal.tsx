@@ -70,15 +70,15 @@ function linesOf(p: Proposal): Group[] {
       const ref = m.id ? p.refs.milestones[m.id] : undefined;
       let line: Line;
       if (m.id && !ref) {
-        line = { key, label: `◆ ${m.title}`, note: "no lo encontré (sus tareas van sin hito)", tone: "missing", indent: false };
+        line = { key, label: m.title, note: "no lo encontré (sus tareas van sin hito)", tone: "missing", indent: false };
       } else if (ref) {
         const bits: string[] = [];
         if (ref.horizon !== m.horizon) bits.push(`${H_LABEL[ref.horizon]} → ${H_LABEL[m.horizon]}`);
         if (ref.title !== m.title) bits.push(`antes «${ref.title}»`);
         if (m.targetDate) bits.push(`para el ${m.targetDate}`);
-        line = { key, label: `◆ ${m.title}`, note: bits.length ? bits.join(" · ") : "ya existe", tone: bits.length ? "change" : "same", indent: false };
+        line = { key, label: m.title, note: bits.length ? bits.join(" · ") : "ya existe", tone: bits.length ? "change" : "same", indent: false };
       } else {
-        line = { key, label: `◆ ${m.title}`, note: m.targetDate ? `nuevo · para el ${m.targetDate}` : "nuevo", tone: "new", indent: false };
+        line = { key, label: m.title, note: m.targetDate ? `nuevo · para el ${m.targetDate}` : "nuevo", tone: "new", indent: false };
       }
       lines.push(line);
       const target = ref ? m.id : null;

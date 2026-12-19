@@ -9,7 +9,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, rovingKeys, tabStop } from "../ui";
+import { Button, Icon, notify, rovingKeys, Select, tabStop } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -511,14 +511,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
       <div className="ag-two">
         <div className="form-field">
           <label htmlFor="f-model">Modelo</label>
-          <select className="well team-select" id="f-model" value={def.model ?? ""} onChange={(e) => set({ model: e.target.value || null })}>
-            <option value="">El de la tarea</option>
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m.replace("/", " / ")}
-              </option>
-            ))}
-          </select>
+          <Select variant="button" className="team-model" ariaLabel="Modelo" value={def.model ?? ""} onChange={(v) => set({ model: v || null })} options={[{ value: "", label: "El de la tarea" }, ...models.map((m) => ({ value: m, label: m.replace("/", " / ") }))]} />
         </div>
         <div className="form-field">
           <label id="f-think-lbl">Pensamiento</label>
@@ -571,14 +564,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         </div>
         <div className="form-field">
           <label htmlFor="f-scope">Vale en</label>
-          <select className="well team-select" id="f-scope" value={def.projectId ?? ""} onChange={(e) => set({ projectId: e.target.value || null })}>
-            <option value="">Todos los proyectos</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                Solo en {p.name}
-              </option>
-            ))}
-          </select>
+          <Select variant="button" className="team-model" ariaLabel="Vale en" value={def.projectId ?? ""} onChange={(v) => set({ projectId: v || null })} options={[{ value: "", label: "Todos los proyectos" }, ...projects.map((p) => ({ value: p.id, label: `Solo en ${p.name}` }))]} />
         </div>
       </div>
     </div>
@@ -683,14 +669,7 @@ function Probe({
         </div>
         <div className="form-field">
           <label htmlFor="t-where">Dónde</label>
-          <select className="well team-select" id="t-where" value={where} onChange={(e) => setWhere(e.target.value)}>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                Copia de {p.name}
-              </option>
-            ))}
-            <option value="">Carpeta vacía</option>
-          </select>
+          <Select variant="button" className="team-model" ariaLabel="Dónde" value={where} onChange={setWhere} options={[...projects.map((p) => ({ value: p.id, label: `Copia de ${p.name}` })), { value: "", label: "Carpeta vacía" }]} />
         </div>
         <div className="form-field">
           <label>

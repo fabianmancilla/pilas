@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, StateBadge, Tag } from "../ui";
+import { Button, Icon, notify, Select, StateBadge, Tag } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
@@ -232,14 +232,17 @@ export function WelcomeView() {
           {foot.canStart && c && (
             <label className="welcome-default">
               Predeterminado
-              <select className="well team-select" value={c.defaultModel ?? ""} onChange={(e) => void pickDefault(e.target.value)}>
-                {!options.some((m) => key(m) === c.defaultModel) && <option value={c.defaultModel ?? ""}>{c.defaultModel || "Elige un modelo"}</option>}
-                {options.map((m) => (
-                  <option key={key(m)} value={key(m)}>
-                    {m.provider} / {m.id}
-                  </option>
-                ))}
-              </select>
+              <Select
+                variant="button"
+                className="team-model"
+                ariaLabel="Modelo predeterminado"
+                value={c.defaultModel ?? ""}
+                onChange={(v) => void pickDefault(v)}
+                options={[
+                  ...(!options.some((m) => key(m) === c.defaultModel) ? [{ value: c.defaultModel ?? "", label: c.defaultModel || "Elige un modelo" }] : []),
+                  ...options.map((m) => ({ value: key(m), label: `${m.provider} / ${m.id}` })),
+                ]}
+              />
             </label>
           )}
           <Button variant="primary" disabled={!foot.canStart} onClick={() => navigate({ kind: "home" })}>

@@ -5,7 +5,7 @@
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { Icon, rovingKeys, Select, tabStop } from "../ui";
+import { Button, Icon, PopMenu, rovingKeys, Select, tabStop } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
 import { workerLabel } from "../work/workers";
@@ -294,6 +294,7 @@ const LIST_GROUPS: Array<[TaskStatus, string]> = [
 /** Barra de la selección múltiple (F2.9): ejecutar en paralelo, mover y «para hoy» a la vez. */
 function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Task) => Run | null; clear: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const runnable = tasks.filter((t) => canRunTask(t, runFor(t)));
   const movable = tasks.filter((t) => !isActive(runFor(t)));
   const allToday = tasks.every((t) => t.today);
@@ -333,25 +334,20 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
       >
         ▶ {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
       </button>
-      <select
-        className="bulk-move"
-        value=""
-        disabled={busy || movable.length === 0}
-        title={movable.length < n ? `${n - movable.length} trabajando: se quedan donde están` : "Mover todas a…"}
-        onChange={(e) => {
-          const to = e.target.value as TaskStatus;
-          if (to) void each(movable, (t) => moveTaskNoted(t.id, to)).then(clear);
-        }}
-      >
-        <option value="">Mover a…</option>
-        {MOVE_TARGETS.map(([s, label]) => (
-          <option key={s} value={s}>
-            {label}
-          </option>
-        ))}
-      </select>
+      <span className="bulk-wrap">
+        <Button size="sm" aria-haspopup="menu" aria-expanded={bulkOpen} disabled={busy || movable.length === 0} title={movable.length < n ? `${n - movable.length} trabajando: se quedan donde están` : "Mover todas a…"} onClick={() => setBulkOpen((v) => !v)}>
+          Mover a…
+        </Button>
+        {bulkOpen && (
+          <PopMenu
+            below
+            options={MOVE_TARGETS.map(([s, label]) => ({ key: s, label, onSelect: () => void each(movable, (t) => moveTaskNoted(t.id, s)).then(clear) }))}
+            onClose={() => setBulkOpen(false)}
+          />
+        )}
+      </span>
       <button disabled={busy} onClick={() => void each(tasks, (t) => updateTaskNoted(t.id, { today: !allToday }))}>
-        ☀ {allToday ? "Quitar de Hoy" : "Para hoy"}
+        <Icon name="sun" small /> {allToday ? "Quitar de Hoy" : "Para hoy"}
       </button>
       <button
         className="danger"
@@ -554,9 +550,17 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
                   {(run || due || t.today || ms) && (
                     <div className="card-meta">
                       {run && <span className="card-run">{runLine(run)}</span>}
-                      {ms && <span className="chip ms">◆ {ms}</span>}
+                      {ms && (
+                        <span className="chip ms">
+                          <Icon name="flag" small /> {ms}
+                        </span>
+                      )}
                       {due && <span className={`chip ${due.late && t.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
-                      {t.today && <span className="chip">☀ hoy</span>}
+                      {t.today && (
+                        <span className="chip">
+                          <Icon name="sun" small /> hoy
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
