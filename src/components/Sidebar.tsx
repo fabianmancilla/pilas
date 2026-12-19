@@ -13,7 +13,7 @@ import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitin
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
 import { kbd } from "../ui/keys";
 
-type Live = { working: boolean; attention: number };
+type Live = { working: boolean; attention: number; /** «Qué hace ahora» bajo el nombre del proyecto (solo si algo corre ahí). */ what: string | null; need: boolean; n: number };
 
 /** «···» de un proyecto en el menú (aparece al pasar el ratón o con el foco): Archivar. */
 function ProjectMore({ project }: { project: Project }) {
@@ -118,10 +118,11 @@ function NavLink({
 }) {
   const n = live?.attention ?? 0;
   const working = !!live?.working;
+  const what = live?.what ?? null;
   return (
     <button
       type="button"
-      className={`nav-link${proj ? " proj" : ""}${add ? " add" : ""}`}
+      className={`nav-link${proj ? " proj" : ""}${add ? " add" : ""}${what ? " has-what" : ""}`}
       aria-current={current ? "page" : undefined}
       title={tip ?? label}
       onClick={() => {
@@ -136,7 +137,14 @@ function NavLink({
           {initials(label)}
         </span>
       )}
-      <span className="label">{label}</span>
+      <span className="nav-txt">
+        <span className="label">{label}</span>
+        {what && (
+          <span className={`now-what${live?.need ? " is-need" : ""}`} aria-live="polite">
+            {what}
+          </span>
+        )}
+      </span>
       {extra}
       {working && <span className="live" />}
       {n > 0 && <Counter value={n} />}
@@ -165,8 +173,18 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
 
   const live = useMemo(() => {
     const m: Record<string, Live> = {};
-    const get = (id: string) => (m[id] ??= { working: false, attention: 0 });
-    for (const e of Object.values(runs)) if (ACTIVE_STATES.has(e.run.state)) get(e.task.projectId).working = true;
+    const get = (id: string) => (m[id] ??= { working: false, attention: 0, what: null, need: false, n: 0 });
+    for (const e of Object.values(runs)) {
+      if (!ACTIVE_STATES.has(e.run.state)) continue;
+      const l = get(e.task.projectId);
+      l.working = true;
+      if (e.run.state === "needs_you") l.need = true;
+      else if (e.run.state !== "queued" && e.run.state !== "waiting") {
+        l.n++;
+        l.what ??= e.run.activity ?? null;
+      }
+    }
+    for (const v of Object.values(m)) v.what = v.need ? "te necesita" : v.n > 1 ? `${v.n} trabajando` : v.n === 1 ? (v.what ?? "trabajando") : null;
     for (const i of inbox) get(i.projectId ?? GENERAL).attention++;
     return m;
   }, [runs, inbox]);
@@ -215,7 +233,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
 
       <div className="scroll">
         <nav className="nav" aria-label="Vistas">
-          <NavLink icon="home" label="Inicio" current={route.kind === "home"} live={{ working: false, attention: inbox.length }} onClick={() => navigate({ kind: "home" })} />
+          <NavLink icon="home" label="Inicio" current={route.kind === "home"} live={{ working: false, attention: inbox.length, what: null, need: false, n: 0 }} onClick={() => navigate({ kind: "home" })} />
           {general && (
             <NavLink icon="tray" label="General" tip="General: tareas sueltas" current={isOn(GENERAL)} live={live[GENERAL]} onClick={() => navigate({ kind: "project", id: GENERAL })} />
           )}
@@ -262,7 +280,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           label="Rutinas"
           tip={routinesPaused ? "Rutinas (en pausa: no corren a su hora)" : "Rutinas: lo que Pilas hace sola a su hora"}
           current={route.kind === "routines"}
-          live={{ working: routineRunning, attention: 0 }}
+          live={{ working: routineRunning, attention: 0, what: null, need: false, n: 0 }}
           onClick={() => navigate({ kind: "routines" })}
           extra={routinesPaused ? <span className="paused-tag">en pausa</span> : undefined}
         />

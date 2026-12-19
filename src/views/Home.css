@@ -445,3 +445,14 @@
     padding-inline: max(24px, calc((100% - 860px) / 2));
   }
 }
+
+/* ----- Actividad (fase 3): la misma orilla en todas las vistas, con la tarea como pestaña ----- */
+.now-panel > .scroll.activity { padding: 0 14px 24px; }
+.now-group { display: grid; }
+.now-group + .now-group { margin-top: 6px; }
+.now-proj { padding: 8px 10px 2px; font: 600 10.5px/1 var(--font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); }
+/* Una fila que calla: su reloj y su línea se van al ámbar, sin dejar de latir. */
+.now-row.is-quiet > .now-tm { color: var(--warn); }
+.now-row.is-quiet > .now-s .quiet { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
+.now-row[data-st="need"] > .now-s b { color: var(--warn); font-weight: 600; }
+.now-row[data-st="need"] > .now-s { color: var(--text-2); }

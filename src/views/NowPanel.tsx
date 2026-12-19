@@ -1,30 +1,30 @@
 /**
- * «Ahora» (F5.2): lo que corre, lo que es para hoy y lo reciente, en el panel de orilla de la derecha de
- * Inicio. Lo que corre se ve vivo y tranquilo: el círculo gira, el reloj avanza cada segundo y la barra
- * crece con su plan; si se detiene a pedirte algo, se pone ámbar y en pausa. Las filas que cambian de
- * sección se deslizan a su nuevo lugar.
+ * «Actividad» (fase 3, docs/DESIGN.md › Presencia): lo que Pilas hace ahora, desde cualquier vista. En la
+ * orilla derecha; en una tarea convive con Contexto y Vista previa como pestañas del mismo panel.
+ *
+ * 1. «Te necesitan»: permisos, preguntas y fallas pendientes, con salto al punto justo (`focus: "need"`).
+ * 2. «Corriendo»: agrupado por proyecto; cada fila con su paso actual y reloj; si calla, «sin novedad».
+ * 3. «Entregó mientras no estabas»: lo que terminó desde que te fuiste, con salto a la entrega.
+ * 4. «Para hoy» y «Recientes»: lo de Inicio que ya estaba.
+ *
+ * Lo que corre se ve vivo y tranquilo: el círculo gira, el reloj avanza cada segundo y la barra crece con
+ * su plan; si se detiene a pedirte algo, se pone ámbar y en pausa. Las filas que cambian de sección se
+ * deslizan a su nuevo lugar.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { navigate } from "../nav";
 import { listTasks, localDate, planOf, TASK_STATUS_LABEL, type Project, type Task } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { openRunOfTask, updateTaskNoted, useWork, type RunEntry } from "../work/store";
+import { clock, silenceOf, type Silence } from "../work/presence";
+import { useAway } from "../work/away";
 import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
 import { combo } from "../ui/keys";
 import { Button, Counter, Icon, notify, PopMenu, useFlip, type IconName, type MenuOption } from "../ui";
 
-type St = "working" | "waiting" | "queued" | "done" | "review" | "todo" | "next" | "doing" | "fail";
-const ICON: Partial<Record<St, IconName>> = { waiting: "alert", queued: "clock", done: "check", review: "eye", todo: "circle", next: "half", doing: "play", fail: "fail" };
-
-/** 1:05 · 12:40 · 1:02:07 */
-function clock(since: number | null | undefined): string {
-  if (!since) return "";
-  const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
-}
+type St = "working" | "waiting" | "queued" | "done" | "review" | "todo" | "next" | "doing" | "fail" | "need";
+type Need = { taskId: string; title: string; kind: "permission" | "question" | "failure"; projectId: string | null; since?: number };
+const ICON: Partial<Record<St, IconName>> = { waiting: "alert", queued: "clock", done: "check", review: "eye", todo: "circle", next: "half", doing: "play", fail: "fail", need: "alert" };
 
 function StIcon({ st }: { st: St }) {
   return (
@@ -32,24 +32,56 @@ function StIcon({ st }: { st: St }) {
   );
 }
 
-function RunRow({ e, project, asks }: { e: RunEntry; project?: Project; asks?: "permission" | "question" }) {
+/** Una fila que corre: su paso actual, su reloj (ámbar si calla) y su barra del plan. */
+function RunRow({ e, project, silent, onClick }: { e: RunEntry; project?: Project; silent: Silence | null; onClick?: () => void }) {
   const state = e.run.state;
-  const st: St = state === "needs_you" ? "waiting" : state === "working" || state === "starting" ? "working" : "queued";
+  const st: St = state === "needs_you" ? "need" : state === "working" || state === "starting" ? "working" : "queued";
   const plan = planOf(e.run);
   const pct = plan ? Math.max(4, Math.round(((plan.done + (st === "working" ? 0.5 : 0)) / plan.steps.length) * 100)) : null;
-  const where = project?.name ?? "General";
-  const sub = st === "waiting" ? `${asks === "question" ? "Te hizo una pregunta" : "Esperando tu permiso"} · ${where}` : `${where} · ${runLine(e.run)}`;
+  const sub = st === "queued" ? "Espera turno" : runLine(e.run);
   return (
-    <button type="button" className="now-row" data-flip={e.task.id} data-st={st} title={e.task.title} onClick={() => navigate({ kind: "task", id: e.task.id })}>
+    <button type="button" className={`now-row${silent ? " is-quiet" : ""}`} data-flip={e.task.id} data-st={st} title={e.task.title} onClick={onClick ?? (() => navigate({ kind: "task", id: e.task.id }))}>
       <StIcon st={st} />
       <span className="now-t">{e.task.title}</span>
-      <span className="now-tm">{st === "queued" ? "" : clock(e.run.startedAt ?? e.run.createdAt)}</span>
-      <span className="now-s">{sub}</span>
+      <span className="now-tm">{st === "queued" ? "" : clock(Date.now() - (e.run.startedAt ?? e.run.createdAt))}</span>
+      <span className="now-s" title={silent ? "Su proceso no manda nada desde hace ese rato." : undefined}>
+        {project && st !== "queued" ? `${project.name} · ` : ""}
+        {silent ? <b className="quiet">{clock(silent.ms)} sin novedad</b> : sub}
+      </span>
       {pct != null && st !== "queued" && (
-        <span className={`now-bar${st === "waiting" ? " paused" : ""}`}>
+        <span className={`now-bar${st !== "working" ? " paused" : ""}`}>
           <i style={{ width: `${Math.min(100, pct)}%` }} />
         </span>
       )}
+    </button>
+  );
+}
+
+/** Lo que te espera: permiso, pregunta o falla. Te lleva al punto justo. */
+function NeedRow({ title, kind, project, since, taskId }: { title: string; kind: "permission" | "question" | "failure"; project?: Project; since?: number; taskId: string }) {
+  const st: St = kind === "failure" ? "fail" : "need";
+  const what = kind === "permission" ? "Pide permiso" : kind === "question" ? "Te preguntó" : "Falló";
+  return (
+    <button type="button" className="now-row" data-flip={`need:${taskId}`} data-st={st} title={title} onClick={() => navigate({ kind: "task", id: taskId, focus: kind === "failure" ? "delivery" : "need" })}>
+      <StIcon st={st} />
+      <span className="now-t">{title}</span>
+      <span className="now-tm">{since ? clock(Date.now() - since) : ""}</span>
+      <span className="now-s">
+        <b>{what}</b>
+        {project ? ` · ${project.name}` : ""}
+      </span>
+    </button>
+  );
+}
+
+/** Lo que entregó mientras no estabas: te lleva a la entrega, no al inicio de la conversación. */
+function DeliverRow({ taskId, title, project }: { taskId: string; title: string; project?: Project }) {
+  return (
+    <button type="button" className="now-row" data-flip={`delivered:${taskId}`} data-st="done" title={title} onClick={() => navigate({ kind: "task", id: taskId, focus: "delivery" })}>
+      <StIcon st="done" />
+      <span className="now-t">{title}</span>
+      <span className="now-tm">nuevo</span>
+      <span className="now-s">Entregó{project ? ` · ${project.name}` : ""}</span>
     </button>
   );
 }
@@ -106,11 +138,25 @@ function PickToday({ projectOf }: { projectOf: Record<string, Project> }) {
   );
 }
 
-export function NowPanel({ open }: { open: boolean }) {
+function Section({ title, count, tone, children }: { title: string; count: number; tone?: "run" | "calm" | "warn"; children: ReactNode }) {
+  return (
+    <div className="now-sec">
+      <div className="now-head">
+        <h4>{title}</h4>
+        {count > 0 && <Counter tone={tone ?? "calm"} value={count} />}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** El contenido del panel; vale en la orilla de cualquier vista y como pestaña de la tarea. */
+export function ActivityBody() {
   const runs = useWork((s) => s.runs);
-  const inbox = useWork((s) => s.inbox);
+  const touch = useWork((s) => s.touch);
   const projects = useWork((s) => s.projects);
   const version = useWork((s) => s.tasksVersion);
+  const away = useAway();
   const [today, setToday] = useState<Task[] | null>(null);
   const [recent, setRecent] = useState<Task[] | null>(null);
   const [all, setAll] = useState(false);
@@ -122,23 +168,36 @@ export function NowPanel({ open }: { open: boolean }) {
   }, [version, day]);
 
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
-  // Lo que corre primero (por cuándo empezó) y luego lo que espera su turno.
-  const working = useMemo(() => {
+  const active = useMemo(() => {
     const rank = (s: string) => (s === "queued" || s === "waiting" ? 1 : 0);
     return Object.values(runs)
       .filter((e) => ACTIVE_STATES.has(e.run.state))
       .sort((a, b) => rank(a.run.state) - rank(b.run.state) || (a.run.startedAt ?? a.run.createdAt) - (b.run.startedAt ?? b.run.createdAt));
   }, [runs]);
-  const asks = useMemo(() => {
-    const m: Record<string, "permission" | "question"> = {};
-    for (const i of inbox) if (i.runId && (i.kind === "permission" || i.kind === "question")) m[i.runId] ??= i.kind;
-    return m;
-  }, [inbox]);
-  const busy = new Set(working.map((e) => e.task.id));
+
+  const needs = useNeeds(active);
+  const needing = new Set(needs.map((n) => n.taskId));
+  // Corriendo: lo que trabaja o espera turno, por proyecto.
+  const running = active.filter((e) => e.run.state !== "needs_you" && !needing.has(e.task.id));
+  const grouped = useMemo(() => {
+    const g = new Map<string, RunEntry[]>();
+    for (const e of running) {
+      const k = e.task.projectId;
+      g.set(k, [...(g.get(k) ?? []), e]);
+    }
+    return [...g.entries()];
+  }, [running]);
+
+  const taskProject = (taskId: string) => Object.values(runs).find((e) => e.task.id === taskId)?.task.projectId ?? recent?.find((r) => r.id === taskId)?.projectId ?? today?.find((r) => r.id === taskId)?.projectId ?? "";
+  // Entregó mientras no estabas: lo que terminó desde que te fuiste (el resumen de presence.rs).
+  const delivered = useMemo(() => (away ? away.tasks.filter((t) => !t.failed && !needing.has(t.taskId)) : []), [away, needing]);
+
+  const busy = new Set(active.map((e) => e.task.id));
+  const deliveredIds = new Set(delivered.map((t) => t.taskId));
   const todayList = (today ?? []).filter((t) => !busy.has(t.id));
   const shownToday = new Set(todayList.map((t) => t.id));
   // Lo que acaba de terminar pasa a Recientes en el mismo momento (sin esperar a la lista de Rust), así
-  // su fila se desliza de «Trabajando» a «Recientes».
+  // su fila se desliza de «Corriendo» a «Recientes».
   const recentList = useMemo(() => {
     const finished = Object.values(runs)
       .filter((e) => !ACTIVE_STATES.has(e.run.state))
@@ -146,64 +205,112 @@ export function NowPanel({ open }: { open: boolean }) {
     const seen = new Set<string>();
     return [...finished, ...(recent ?? [])]
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .filter((t) => !seen.has(t.id) && seen.add(t.id) && !busy.has(t.id) && !shownToday.has(t.id));
+      .filter((t) => !seen.has(t.id) && seen.add(t.id) && !busy.has(t.id) && !shownToday.has(t.id) && !deliveredIds.has(t.id) && !needing.has(t.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runs, recent, today]);
+  }, [runs, recent, today, delivered, needing]);
   const shownRecent = recentList.slice(0, all ? 30 : 5);
 
-  // El reloj de lo que corre avanza cada segundo (solo mientras algo corre).
-  useTick(1000, working.length > 0);
+  // El reloj de lo que corre avanza cada segundo (solo mientras algo corre o espera).
+  useTick(1000, active.length > 0 || needs.length > 0);
   const list = useRef<HTMLDivElement>(null);
-  useFlip(list, [working.map((e) => `${e.task.id}:${e.run.state}`).join(), todayList.map((t) => t.id).join(), shownRecent.map((t) => t.id).join()]);
+  useFlip(list, [needs.map((n) => n.taskId).join(), running.map((e) => `${e.task.id}:${e.run.state}`).join(), todayList.map((t) => t.id).join(), shownRecent.map((t) => t.id).join()]);
 
+  const nothing = !active.length && !needs.length && !delivered.length;
   return (
-    <aside className="panel now-panel" id="now-panel" aria-label="Ahora" inert={!open}>
+    <div className="scroll activity" ref={list}>
+      {needs.length > 0 && (
+        <Section title="Te necesitan" count={needs.length} tone="warn">
+          {needs.map((n) => (
+            <NeedRow key={n.taskId} title={n.title} kind={n.kind} project={n.projectId ? projectOf[n.projectId] : undefined} since={n.since} taskId={n.taskId} />
+          ))}
+        </Section>
+      )}
+      <Section title="Corriendo" count={running.length} tone="run">
+        {running.length === 0 && <div className="now-hint">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</div>}
+        {grouped.map(([pid, list]) => (
+          <div className="now-group" key={pid}>
+            {grouped.length > 1 && <div className="now-proj">{projectOf[pid]?.name ?? "General"}</div>}
+            {list.map((e) => (
+              <RunRow key={e.task.id} e={e} project={grouped.length > 1 ? undefined : projectOf[pid]} silent={silenceOf(e.run, touch)} />
+            ))}
+          </div>
+        ))}
+      </Section>
+      {delivered.length > 0 && (
+        <Section title="Entregó mientras no estabas" count={delivered.length}>
+          {delivered.map((t) => (
+            <DeliverRow key={t.taskId} taskId={t.taskId} title={t.title} project={projectOf[taskProject(t.taskId)]} />
+          ))}
+        </Section>
+      )}
+      <Section title="Para hoy" count={todayList.length}>
+        {today && todayList.length === 0 && (
+          <div className="now-hint">
+            Nada para hoy.
+            <PickToday projectOf={projectOf} />
+          </div>
+        )}
+        {todayList.map((t) => {
+          const due = t.dueDate ? fmtDue(t.dueDate, day) : null;
+          return <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={due ? (due.isToday ? "hoy" : due.text) : ""} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />;
+        })}
+      </Section>
+      <Section title="Recientes" count={recentList.length}>
+        {recent && recentList.length === 0 && nothing && <div className="now-hint">Todo en orden. Todavía no hay tareas.</div>}
+        {recent && recentList.length === 0 && !nothing && <div className="now-hint">Nada más por aquí.</div>}
+        {shownRecent.map((t) => (
+          <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={fmtAgo(t.updatedAt)} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />
+        ))}
+        {recentList.length > 5 && (
+          <button type="button" className="see-all" onClick={() => setAll((v) => !v)}>
+            {all ? "Ver menos" : `Ver todas (${recentList.length}) ›`}
+          </button>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+/** Lo que te necesita, sin repetir tarea: lo que espera tu respuesta y lo que falló. */
+export function useNeeds(active?: RunEntry[]): Need[] {
+  const runs = useWork((s) => s.runs);
+  const inbox = useWork((s) => s.inbox);
+  const live = active ?? Object.values(runs).filter((e) => ACTIVE_STATES.has(e.run.state));
+  return useMemo(() => {
+    const out: Need[] = [];
+    const seen = new Set<string>();
+    for (const i of inbox) {
+      if (i.resolvedAt || !i.taskId || seen.has(i.taskId)) continue;
+      if (i.kind === "permission" || i.kind === "question" || i.kind === "failure") {
+        out.push({ taskId: i.taskId, title: i.title, kind: i.kind, projectId: i.projectId, since: i.createdAt });
+        seen.add(i.taskId);
+      }
+    }
+    for (const e of live) {
+      if (e.run.state !== "needs_you" || seen.has(e.task.id)) continue;
+      out.push({ taskId: e.task.id, title: e.task.title, kind: "question", projectId: e.task.projectId, since: e.run.endedAt ?? undefined });
+      seen.add(e.task.id);
+    }
+    for (const e of Object.values(runs)) {
+      if (e.run.state === "failed" && !seen.has(e.task.id)) {
+        out.push({ taskId: e.task.id, title: e.task.title, kind: "failure", projectId: e.task.projectId, since: e.run.endedAt ?? undefined });
+        seen.add(e.task.id);
+      }
+    }
+    return out;
+  }, [inbox, live, runs]);
+}
+
+/** La orilla derecha cuando no hay una tarea abierta: «Actividad» a secas. */
+export function ActivityPanel({ open }: { open: boolean }) {
+  const needs = useNeeds();
+  return (
+    <aside className="panel now-panel" id="now-panel" aria-label="Actividad" inert={!open}>
       <div className="col-head">
-        <h1>Ahora</h1>
+        <h1>Actividad</h1>
+        {needs.length > 0 && <Counter tone="warn" value={needs.length} />}
       </div>
-      <div className="scroll" ref={list}>
-        <div className="now-sec">
-          <div className="now-head">
-            <h4>Trabajando</h4>
-            <Counter tone="run" value={working.length} />
-          </div>
-          {working.length === 0 && <div className="now-hint">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</div>}
-          {working.map((e) => (
-            <RunRow key={e.task.id} e={e} project={projectOf[e.task.projectId]} asks={asks[e.run.id]} />
-          ))}
-        </div>
-        <div className="now-sec">
-          <div className="now-head">
-            <h4>Para hoy</h4>
-            <Counter tone="calm" value={todayList.length} />
-          </div>
-          {today && todayList.length === 0 && (
-            <div className="now-hint">
-              Nada para hoy.
-              <PickToday projectOf={projectOf} />
-            </div>
-          )}
-          {todayList.map((t) => {
-            const due = t.dueDate ? fmtDue(t.dueDate, day) : null;
-            return <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={due ? (due.isToday ? "hoy" : due.text) : ""} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />;
-          })}
-        </div>
-        <div className="now-sec">
-          <div className="now-head">
-            <h4>Recientes</h4>
-            <Counter tone="calm" value={recentList.length} />
-          </div>
-          {recent && recentList.length === 0 && <div className="now-hint">Todavía no hay tareas.</div>}
-          {shownRecent.map((t) => (
-            <TaskRow key={t.id} t={t} project={projectOf[t.projectId]} time={fmtAgo(t.updatedAt)} failed={openRunOfTask(runs, t.id)?.state === "failed"} background={backgroundOf(runs, t.id)} />
-          ))}
-          {recentList.length > 5 && (
-            <button type="button" className="see-all" onClick={() => setAll((v) => !v)}>
-              {all ? "Ver menos" : `Ver todas (${recentList.length}) ›`}
-            </button>
-          )}
-        </div>
-      </div>
+      <ActivityBody />
     </aside>
   );
 }

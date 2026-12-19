@@ -120,6 +120,7 @@ const PATHS = {
     </>
   ),
   chevr: <path d="m10 7 5 5-5 5" />,
+  pulse: <path d="M3 12h4l2.5-6.5 4.5 13 2.5-6.5H21" />,
   chevl: <path d="m14 7-5 5 5 5" />,
   sun: (
     <>

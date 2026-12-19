@@ -485,3 +485,11 @@
 .deliver .lbl { font-weight: 600; color: var(--text-2); }
 .deliver code { max-width: 280px; padding: 2px 6px; border-radius: 5px; background: rgba(31, 58, 138, 0.06); font: 600 12px var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .deliver .linkbtn { margin-left: auto; }
+
+/* ===== v1 · Presencia (fase 3) ===== */
+/* En silencio: la línea de estado lo dice en ámbar (mono, tabular); a los 4 min, «¿se colgó?» más fuerte. */
+.sline .quiet { flex: none; color: var(--warn); font-weight: 600; }
+/* Lo que hace se corta con «…»; el aviso de silencio no: va fuera del recorte. */
+.sline .what { display: flex; align-items: center; gap: 6px; }
+.sline .what > .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sline .quiet.hard { color: var(--err); }

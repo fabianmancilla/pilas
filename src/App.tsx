@@ -9,7 +9,7 @@ import { Toolbar } from "./components/Toolbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
-import { NowPanel } from "./views/NowPanel";
+import { ActivityPanel } from "./views/NowPanel";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
@@ -79,7 +79,8 @@ export default function App() {
   const home = route.kind === "home";
   // La Tarea usa el mismo lugar de la orilla derecha para su «Contexto» (F5.3a): lo llena con un portal.
   const ctx = route.kind === "task";
-  const hasNow = home || ctx;
+  // La orilla derecha es «Actividad» en todas las vistas (en una tarea, con Contexto y Vista previa como pestañas).
+  const hasNow = !(route.kind === "new-project" || route.kind === "welcome" || route.kind === "team");
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -187,18 +188,16 @@ export default function App() {
     };
   }, [paletteOpen]);
 
-  // La pestaña de «Ahora» cuenta lo que corre; en ámbar si algo espera tu permiso.
+  // «Actividad» en la barra: cuenta lo que corre; en ámbar lo que te necesita (permiso, pregunta o falla).
   const now = useMemo(() => {
     const active = Object.values(runs).filter((e) => ACTIVE_STATES.has(e.run.state));
-    const waiting = active.filter((e) => e.run.state === "needs_you").length;
-    return { count: active.filter((e) => e.run.state !== "queued").length, waiting };
+    const waiting = active.filter((e) => e.run.state === "needs_you").length + Object.values(runs).filter((e) => e.run.state === "failed").length;
+    return { count: active.filter((e) => e.run.state !== "queued" && e.run.state !== "needs_you").length, waiting };
   }, [runs]);
   const sideOpen = isPanelOpen("side", panels);
   const nowOpen = isPanelOpen("now", panels);
-  const nowTip = ctx
-    ? `${nowOpen ? "Ocultar" : "Mostrar"} el contexto de la tarea`
-    : `${nowOpen ? "Ocultar" : "Mostrar"} Ahora${
-    !nowOpen && now.count ? ` · ${[now.count - now.waiting > 0 && `${now.count - now.waiting} trabajando`, now.waiting > 0 && `${now.waiting} espera${now.waiting === 1 ? "" : "n"} tu permiso`].filter(Boolean).join(", ")}` : ""
+  const nowTip = `${nowOpen ? "Ocultar" : "Mostrar"} la actividad${!ctx ? "" : " y el contexto"}${
+    !nowOpen && now.count ? ` · ${[now.count - now.waiting > 0 && `${now.count - now.waiting} trabajando`, now.waiting > 0 && `${now.waiting} te necesita${now.waiting === 1 ? "" : "n"}`].filter(Boolean).join(", ")}` : ""
   }`;
 
   return (
@@ -209,7 +208,7 @@ export default function App() {
       <Toolbar
         testInstance={testInstance}
         sideOpen={sideOpen}
-        now={{ label: ctx ? "Contexto" : "Ahora", tip: nowTip, count: ctx ? undefined : now.count, waiting: ctx ? undefined : now.waiting }}
+        now={{ label: "Actividad", tip: nowTip, count: now.count, waiting: now.waiting }}
         onSearch={() => setPalette({ mode: "now" })}
       />
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} />
@@ -230,10 +229,10 @@ export default function App() {
         )}
       </main>
 
-      {home && <NowPanel open={nowOpen} />}
+      {!ctx && <ActivityPanel open={nowOpen} />}
       {ctx && (
-        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Contexto y vista previa" inert={!nowOpen}>
-          {/* La tarea pone aquí sus pestañas (Vista previa · Contexto) y lo de cada una (TaskSide.tsx). */}
+        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Actividad, contexto y vista previa" inert={!nowOpen}>
+          {/* La tarea pone aquí sus pestañas (Actividad · Vista previa · Contexto) y lo de cada una (TaskSide.tsx). */}
           <div className="side-slot" id="ctx-slot" />
         </aside>
       )}

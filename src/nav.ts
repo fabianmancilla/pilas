@@ -14,8 +14,8 @@ export type Route =
   /** `id`: la rutina abierta («new» = una nueva; `prompt` y `projectId` la empiezan, p. ej. desde Ctrl+K › Programar). */
   | { kind: "routines"; id?: string; prompt?: string; projectId?: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
-  /** `focus`: dónde abrirla («proposals» = directo en sus propuestas, desde Inicio). */
-  | { kind: "task"; id: string; focus?: "proposals" }
+  /** `focus`: dónde abrirla — «proposals» (desde Inicio), «need» (la decisión que te espera), «delivery» (la entrega). */
+  | { kind: "task"; id: string; focus?: "proposals" | "need" | "delivery" }
   /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
   | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
