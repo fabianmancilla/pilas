@@ -64,3 +64,26 @@ div.ag-row:hover { background: none; }
 .ag-wait .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .ctx-files-sum .ctx-n { color: var(--text); }
 .ctx-actions { display: flex; flex-wrap: wrap; gap: 0 4px; }
+
+/* ===== v1 · La tarea en una línea (fase 2) ===== */
+/* Arriba de la conversación, una sola línea: volver, el pulso, el título (envuelve hasta dos renglones) y
+   «Ficha». Lo demás de la tarea vive en la ficha y en Contexto. */
+.task-head { gap: 8px; }
+.task-title-row { gap: 8px; }
+.task .task-title-row h1 { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+.task .task-title-row h1 .editable { display: inline; white-space: normal; }
+.task-back.iconbtn { color: var(--muted); }
+.task-back.iconbtn:hover { color: var(--text); }
+.task-title-row .chip.late { flex: none; }
+.sheet-wrap { position: relative; flex: none; }
+.sheet-btn { font-size: 13px; text-decoration: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; }
+.sheet-btn:hover, .sheet-btn[aria-expanded="true"] { color: var(--text); background: rgba(31, 58, 138, 0.06); }
+.pop-menu.task-sheet { left: auto; right: 0; width: min(460px, calc(100vw - 48px)); padding: 12px 14px; display: grid; gap: 12px; }
+.ts-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.ts-l { font: 600 11px/1 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ts-inline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ts-row .editable.done-when { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.ts-row .link { font-size: 13px; text-decoration: none; }
+.ts-row .link.has { font-weight: 600; }
+.iconbtn.is-on { color: var(--warn); }
+.task-sheet .select { justify-self: start; max-width: 100%; }
