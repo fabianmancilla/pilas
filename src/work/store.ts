@@ -63,6 +63,8 @@ export type WorkState = {
   projects: Project[];
   /** Ejecuciones no cerradas, por id. */
   runs: Record<string, RunEntry>;
+  /** Cuándo mandó algo por última vez cada ejecución viva (ms): su proceso habló, cambió de estado o de actividad. */
+  touch: Record<string, number>;
   /** Avisos abiertos ("Necesita tu atención"). */
   inbox: InboxItem[];
   /** `turns`: modelos, modelo local y escritorio en uso o con fila (repartidor de turnos). */
@@ -99,6 +101,7 @@ let state: WorkState = {
   inbox: [],
   pool: { active: 0, queued: 0, live: 0, maxActive: 4, turns: [] },
   changesRev: {},
+  touch: {},
   tasks: {},
   tasksVersion: 0,
   quitAsk: null,
@@ -358,17 +361,29 @@ export function bumpRoutines(paused?: boolean) {
   set((s) => ({ routines: { rev: s.routines.rev + 1, paused: paused ?? s.routines.paused } }));
 }
 
+/** La ejecución acaba de mandar algo (o hace tanto que no: `at` lo dice). Como mucho una actualización por medio segundo. */
+function touchRun(runId: string, at: number = Date.now(), force = false) {
+  const prev = state.touch[runId];
+  if (!force && prev !== undefined && Math.abs(at - prev) < 500) return;
+  set({ touch: { ...state.touch, [runId]: at } });
+}
+
 function onEvent(ev: AppEvent) {
   switch (ev.kind) {
+    case "runPulse":
+      touchRun(ev.runId, Date.now() - ev.idleMs, true);
+      return;
     case "runEvent":
     case "runStderr":
     case "runProcess":
       routeRunEvent(ev);
+      touchRun(ev.runId);
       return;
     case "runChanged": {
       routeRunEvent(ev);
       const run = ev.run;
       const prev = state.runs[run.id];
+      if (!prev || prev.run.state !== run.state || prev.run.activity !== run.activity) touchRun(run.id);
       if (run.routineId && prev?.run.state !== run.state) bumpRoutines();
       if (run.state === "closed") {
         if (prev) {
@@ -413,8 +428,21 @@ function onEvent(ev: AppEvent) {
       bumpRoadmap();
       return;
     case "attentionRequested":
-      navigate({ kind: "home" });
-      set({ attention: { itemId: ev.itemId, seq: (state.attention?.seq ?? 0) + 1 } });
+      // Al punto justo: un aviso con tarea abre esa tarea en lo que espera (la decisión, la entrega);
+      // sin aviso (abriste Pilas desde la bandeja), Inicio como siempre.
+      void (async () => {
+        let item = ev.itemId ? state.inbox.find((i) => i.id === ev.itemId) : undefined;
+        if (ev.itemId && !item) {
+          await loadInbox().catch(() => undefined);
+          item = state.inbox.find((i) => i.id === ev.itemId);
+        }
+        const taskId = item?.taskId ?? (item?.runId ? state.runs[item.runId]?.task.id : undefined);
+        if (item && taskId) {
+          navigate({ kind: "task", id: taskId, focus: item.kind === "failure" || item.kind === "review" ? "delivery" : "need" });
+          if (item.kind === "failure" || item.kind === "review") void getTask(taskId).then((t) => t && cacheTask(t)).catch(() => undefined);
+        } else navigate({ kind: "home" });
+        set({ attention: { itemId: ev.itemId, seq: (state.attention?.seq ?? 0) + 1 } });
+      })();
       return;
     case "returned":
       set({ returned: { since: ev.since, seq: (state.returned?.seq ?? 0) + 1 } });

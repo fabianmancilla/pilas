@@ -118,6 +118,9 @@ impl PoolConfig {
 pub enum AppEvent {
     /// Registro crudo de Pi, solo de ejecuciones adjuntas (la tarea abierta).
     RunEvent { run_id: String, data: Value },
+    /// Latido de cualquier ejecución viva: cuánto lleva su proceso sin mandar nada. La ventana lo usa
+    /// para decir «sin novedad 1:40» (y ofrecer Reintentar/Detener) antes de que el vigilante la falle.
+    RunPulse { run_id: String, idle_ms: u64 },
     RunStderr { run_id: String, line: String },
     RunProcess { run_id: String, pid: u32, alive: bool, code: Option<i32> },
     RunChanged { run: Run },
@@ -182,6 +185,8 @@ struct Live {
     last_used: Instant,
     /// Lo último que mandó el proceso (registro o línea de stderr), para el vigilante.
     last_output: Instant,
+    /// El último latido mandado a la ventana (como mucho uno por segundo).
+    last_pulse: Instant,
     /// El vigilante ya dio por perdido su turno (se vuelve a vigilar en cuanto mande algo).
     stalled: bool,
     /// Lo apagamos nosotros (inactividad, cierre): su salida no es una caída.
@@ -1375,6 +1380,7 @@ impl Pool {
                 tracker: Tracker::for_model(local),
                 last_used: Instant::now(),
                 last_output: Instant::now(),
+                last_pulse: Instant::now(),
                 stalled: false,
                 stopping: false,
                 stderr_tail: VecDeque::new(),
@@ -1403,6 +1409,7 @@ impl Pool {
         if attached && !is_turn_record(&v) {
             self.emit(AppEvent::RunEvent { run_id: run_id.to_string(), data: v });
         }
+        self.pulse(run_id, generation);
         for e in effects {
             self.apply_effect(run_id, generation, e);
         }
@@ -1430,6 +1437,7 @@ impl Pool {
         if attached {
             self.emit(AppEvent::RunStderr { run_id: run_id.to_string(), line });
         }
+        self.pulse(run_id, generation);
     }
 
     fn apply_effect(&self, run_id: &str, generation: u64, e: Effect) {
@@ -1957,6 +1965,7 @@ impl Pool {
     }
 
     fn reap(&self) {
+        self.emit_pulses();
         self.watch_stalls();
         // Un modelo local que espera lugar en la GPU entra cuando el otro programa la suelta.
         if self.gpu_free_mb().is_some() {
@@ -2019,6 +2028,43 @@ impl Pool {
             if let Some(p) = proc {
                 p.kill();
             }
+        }
+    }
+
+    /// Un latido por registro o línea de error, como mucho uno por segundo por ejecución (mientras
+    /// escribe, la ventana ya lo sabe por sus eventos; este es para las que trabajan a disgusto).
+    fn pulse(&self, run_id: &str, generation: u64) {
+        let send = {
+            let mut i = self.lock();
+            match i.live.get_mut(run_id).filter(|l| l.generation == generation) {
+                Some(l) if l.last_pulse.elapsed() >= Duration::from_secs(1) => {
+                    l.last_pulse = Instant::now();
+                    true
+                }
+                _ => false,
+            }
+        };
+        if send {
+            self.emit(AppEvent::RunPulse { run_id: run_id.to_string(), idle_ms: 0 });
+        }
+    }
+
+    /// Latido de las ejecuciones que llevan un rato sin mandar nada (desde 15 s), aunque la ventana no
+    /// las tenga abiertas: así puede decir «sin novedad 2:10» de cualquier tarea, no solo de la abierta.
+    fn emit_pulses(&self) {
+        let beats: Vec<(String, u64)> = {
+            let i = self.lock();
+            i.live
+                .iter()
+                .filter(|(_, l)| !l.stopping)
+                .filter_map(|(id, l)| {
+                    let idle = l.last_output.elapsed();
+                    (idle >= Duration::from_secs(15)).then(|| (id.clone(), idle.as_millis() as u64))
+                })
+                .collect()
+        };
+        for (run_id, idle_ms) in beats {
+            self.emit(AppEvent::RunPulse { run_id, idle_ms });
         }
     }
 

@@ -38,6 +38,7 @@ import type { Dialog, Item } from "../pi/store";
 import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
+import { silenceText, useRunSilence } from "../work/presence";
 import { MilestoneSelect } from "./Roadmap";
 import { ModelSelect, useModels } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
@@ -55,6 +56,7 @@ import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, 
 import { TaskContext } from "./TaskContext";
 import { Preview } from "./Preview";
 import { TaskSide, type SideTab } from "./TaskSide";
+import { ActivityBody, useNeeds } from "./NowPanel";
 import { creationsOf, relTo, type Creation } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
 import { setPanel } from "../ui/panels";
@@ -196,25 +198,31 @@ function TaskSheet({ children }: { children: ReactNode }) {
   );
 }
 
-export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
+export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "need" | "delivery" }) {
   const cached = useWork((s) => s.tasks[id]);
   const awaySince = useAwaySince(id);
-  // Desde Inicio («Revisar propuestas»): directo en sus propuestas, resaltadas un momento.
+  // Al punto justo: desde Inicio («Revisar propuestas») a sus propuestas; desde Actividad o un aviso, a la
+  // decisión que te espera («need») o a la última entrega («delivery»). Resaltado un momento.
   useEffect(() => {
-    if (focus !== "proposals") return;
+    if (!focus) return;
+    if (focus === "need" || focus === "delivery") setTab("chat");
+    const sel = focus === "proposals" ? ".task .proposal" : focus === "need" ? ".conv-scroll [data-need]" : ".task .deliver";
     let tries = 0;
     const t = window.setInterval(() => {
-      const el = document.querySelector<HTMLElement>(".task .proposal");
+      const all = document.querySelectorAll<HTMLElement>(sel);
+      const el = focus === "delivery" ? all[all.length - 1] : all[0];
       if (!el && ++tries < 25) return;
       clearInterval(t);
       if (!el) return;
-      el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+      el.scrollIntoView({ block: focus === "proposals" ? "start" : "center", behavior: reducedMotion() ? "auto" : "smooth" });
       replay(el, "is-flash");
     }, 120);
     return () => clearInterval(t);
   }, [focus, id]);
   const projects = useWork((s) => s.projects);
   const openRuns = useWork((s) => s.runs);
+  // Lo que te necesita en cualquier parte: el contador de la pestaña «Actividad».
+  const needsCount = useNeeds().length;
   const [task, setTask] = useState<Task | null>(cached ?? null);
   const [missing, setMissing] = useState(false);
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -297,6 +305,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
 
   const last = runs && runs.length ? runs[runs.length - 1] : null;
   const shown = (picked && runs?.find((r) => r.id === picked)) || last;
+  // En silencio: su proceso no manda nada hace un rato (presence.ts). Se dice en la línea de estado y a los
+  // 4 min se actúa. (Hook antes de cualquier `return` temprano.)
+  const silence = useRunSilence(last);
   const isLast = !shown || shown.id === last?.id; // sin intentos también se escribe (▶ Ejecutar)
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
@@ -663,17 +674,32 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
       tone: "run",
       what: (
         <>
-          <b>{last.activity ? <Inline text={`${last.activity[0].toUpperCase()}${last.activity.slice(1)}`} /> : "Trabajando"}</b>
-          {plan && plan.done < plan.steps.length && (
-            <>
+          <span className="act">
+            <b>{last.activity ? <Inline text={`${last.activity[0].toUpperCase()}${last.activity.slice(1)}`} /> : "Trabajando"}</b>
+            {plan && plan.done < plan.steps.length && (
+              <>
+                {" "}
+                · paso {plan.done + 1} de {plan.steps.length}
+                <PlanDots total={plan.steps.length} done={plan.done} />
+              </>
+            )}
+          </span>
+          {silence && (
+            <span className={`quiet${silence.hard ? " hard" : ""}`} title="Su proceso no manda nada desde hace ese rato. Si se colgó, reintenta; el vigilante la da por fallida a los 5 min.">
               {" "}
-              · paso {plan.done + 1} de {plan.steps.length}
-              <PlanDots total={plan.steps.length} done={plan.done} />
-            </>
+              · {silence.hard ? "¿se colgó? · " : ""}
+              {silenceText(silence.ms)}
+            </span>
           )}
         </>
       ),
       since: turnRef.current?.at ?? last.startedAt ?? last.createdAt,
+      actions: silence?.hard && (
+        <>
+          <IconButton icon="loop" label="Reintentar (se colgó)" onClick={() => void retry()} disabled={busy} />
+          <IconButton icon="stop" label="Detener" onClick={() => void stop()} disabled={busy} />
+        </>
+      ),
     };
   } else if (last.state === "review") {
     sl = {
@@ -996,6 +1022,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
           <TaskSide
             tab={sideTab}
             onTab={setSideTab}
+            activity={<ActivityBody />}
+            needs={needsCount}
             live={creations.some((c) => c.live !== undefined)}
             hasPreview={viewable.length > 0 && !!shown}
             preview={

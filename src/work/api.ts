@@ -383,6 +383,8 @@ export type PiRecord = { type: string; [key: string]: any };
 /** Un solo canal para todo (pool.rs → AppEvent). Los crudos solo llegan de ejecuciones adjuntas. */
 export type AppEvent =
   | { kind: "runEvent"; runId: string; data: PiRecord }
+  /** Latido de una ejecución viva (pool.rs): cuánto lleva su proceso sin mandar nada. */
+  | { kind: "runPulse"; runId: string; idleMs: number }
   | { kind: "runStderr"; runId: string; line: string }
   | { kind: "runProcess"; runId: string; pid: number; alive: boolean; code: number | null }
   | { kind: "runChanged"; run: Run }
