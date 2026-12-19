@@ -165,6 +165,127 @@
   color: var(--muted);
   font-size: 12px;
 }
+/* ----- Listas de elección (Select, src/ui/Select.tsx): la tecla del sistema con un caret; «quiet» para la
+   línea de estado. La lista es la del DS con palomita en la elegida y encabezados por grupo. ----- */
+.select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.select-btn .select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-btn .select-caret {
+  flex: none;
+  margin-left: 2px;
+  color: var(--muted);
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.select-btn[aria-expanded="true"] .select-caret {
+  transform: rotate(180deg);
+}
+.select--quiet .select-btn {
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  font: 500 12px/1 var(--font);
+  color: var(--muted);
+  gap: 4px;
+  transition: color var(--t-quick), background var(--t-quick);
+}
+.select--quiet .select-btn:hover {
+  color: var(--accent);
+  background: rgb(31 58 138 / 0.07);
+}
+.select--quiet .select-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  background: none;
+}
+/* La lista mide su contenido, no el ancho de su botón (una línea de estado la angosta). */
+.pop-menu.is-list {
+  width: max-content;
+  min-width: 240px;
+  max-width: min(400px, 90vw);
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.pop-menu.is-list > button {
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: start;
+}
+.pop-menu.is-list > button > .ic {
+  grid-column: 1;
+  grid-row: 1;
+  margin-top: 1px;
+  color: var(--muted);
+}
+.pop-menu.is-list > button > b {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pop-menu.is-list > button > small {
+  grid-column: 2;
+  grid-row: 2;
+}
+.pop-menu.is-list > button.is-selected {
+  color: var(--accent);
+}
+.pop-menu.is-list > button.is-selected > .ic {
+  color: var(--accent);
+}
+.pop-menu .pop-check {
+  display: grid;
+  place-items: center;
+  grid-column: 3;
+  grid-row: 1;
+  width: 16px;
+  color: var(--accent);
+}
+.pop-menu .pop-group {
+  padding: 8px 10px 3px;
+  font: 600 11px/1 var(--font);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* Microinteracciones de las listas: presionar hunde la tecla (o encoge la quieta), el caret gira al abrir,
+   la etiqueta da un brinco corto al cambiar y la palomita de la elegida entra deslizándose. */
+.select-btn .select-label.bump {
+  display: inline-block;
+  animation: pop-in var(--t-quick) var(--ease-out);
+}
+.select--quiet .select-btn {
+  transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease;
+}
+.select--quiet .select-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.pop-menu.is-list > button.is-selected .pop-check .ic {
+  animation: rise-in var(--t-quick) var(--ease-out) both;
+}
+.pop-menu.is-list > button {
+  transition: background var(--t-quick);
+}
 .pop-menu .pop-empty {
   padding: 8px 10px;
   color: var(--muted);

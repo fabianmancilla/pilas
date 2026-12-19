@@ -50,7 +50,7 @@ import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, tabStop } from "../ui";
+import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, Select, tabStop } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { Preview } from "./Preview";
@@ -789,18 +789,15 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
             {showNotes ? "Ocultar notas" : task.notes ? "Notas •" : "Notas"}
           </button>
           {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
-          <select
+          <Select
+            variant="quiet"
             className="project-move"
+            ariaLabel="Proyecto de la tarea"
             value={task.projectId}
             title="Mover la tarea a otro proyecto"
-            onChange={(e) => void updateTaskNoted(id, { projectId: e.target.value }).catch(toastError)}
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id === GENERAL ? "General" : p.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
+            options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
+          />
           <MilestoneSelect task={task} />
         </div>
         {showNotes && (
@@ -824,14 +821,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
               <div className="spacer" />
               <div className="run-meta">
                 {runs.length > 1 ? (
-                  <select className="attempt" value={shown?.id ?? ""} onChange={(e) => setPicked(e.target.value === last?.id ? null : e.target.value)} title="Intentos de esta tarea">
-                    {runs.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        Intento {r.attempt} de {runs.length}
-                        {r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    variant="quiet"
+                    className="attempt"
+                    ariaLabel="Intento que se muestra"
+                    value={shown?.id ?? ""}
+                    onChange={(v) => setPicked(v === last?.id ? null : v)}
+                    title="Intentos de esta tarea"
+                    options={runs.map((r) => ({
+                      value: r.id,
+                      label: `Intento ${r.attempt} de ${runs.length}${r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}`,
+                    }))}
+                  />
                 ) : (
                   <span className="muted">Intento 1</span>
                 )}
@@ -933,7 +934,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" }) {
                     </div>
                   </div>
                   <div className="compose-foot">
-                    <ModelSelect value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
+                    <ModelSelect quiet value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
                   </div>
                 </>

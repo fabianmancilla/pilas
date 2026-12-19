@@ -575,8 +575,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .crumbs .link { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; text-decoration: none; }
 .crumbs .link:hover { text-decoration: underline; }
-.project-move { font-size: 12px; padding: 1px 6px; border-color: transparent; background: transparent; color: var(--muted); max-width: 200px; }
-.project-move:hover { border-color: var(--border); background: #fff; }
 .task-title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .task-title-row h1 { margin: 0; min-width: 0; font-size: 20px; letter-spacing: -0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-fields { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }

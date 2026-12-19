@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
+import { Toolbar } from "./components/Toolbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
@@ -25,7 +26,7 @@ import { useModels } from "./work/models";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { ACTIVE_STATES } from "./pi/runViews";
-import { closeOverlay, EdgeHandle, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import { MAC } from "./ui/keys";
 import "./App.css";
 
@@ -202,11 +203,16 @@ export default function App() {
 
   return (
     <div
-      className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}`}
+      className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
       style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 360px))` } as CSSProperties) : undefined}
     >
-      <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
-      <Sidebar onNewTask={() => setPalette({ mode: "now" })} testInstance={testInstance} />
+      <Toolbar
+        testInstance={testInstance}
+        sideOpen={sideOpen}
+        now={{ label: ctx ? "Contexto" : "Ahora", tip: nowTip, count: ctx ? undefined : now.count, waiting: ctx ? undefined : now.waiting }}
+        onSearch={() => setPalette({ mode: "now" })}
+      />
+      <Sidebar onNewTask={() => setPalette({ mode: "now" })} />
 
       <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" || route.kind === "welcome" ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
@@ -231,8 +237,6 @@ export default function App() {
           <div className="side-slot" id="ctx-slot" />
         </aside>
       )}
-      {ctx && <EdgeHandle panel="now" controls="now-panel" label="Contexto" tip={nowTip} kbd="Ctrl Alt B" />}
-      {home && <EdgeHandle panel="now" controls="now-panel" label="Ahora" tip={nowTip} kbd="Ctrl Alt B" count={now.count} waiting={now.waiting} />}
 
       {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
       {quitAsk && <QuitDialog active={quitAsk.active} />}

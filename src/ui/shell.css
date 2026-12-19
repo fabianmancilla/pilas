@@ -21,7 +21,8 @@
   height: 100vh;
   display: grid;
   grid-template-columns: var(--side-cur) minmax(0, 1fr) calc(var(--now-w) * var(--now-k));
-  grid-template-rows: minmax(0, 1fr);
+  /* Renglón 1: la barra de títulos de la app (src/components/Toolbar.tsx); renglón 2: menú · vista · orilla. */
+  grid-template-rows: var(--tb-h) minmax(0, 1fr);
   overflow: clip;
   background:
     linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
@@ -30,6 +31,11 @@
     radial-gradient(900px 640px at 108% -4%, var(--bd-light-2), transparent 60%),
     var(--bd-base);
   transition: --side-k var(--t-panel) var(--ease-panel), --now-k var(--t-panel) var(--ease-panel);
+}
+/* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay); los semáforos ocupan el
+   arranque de la nuestra y todo lo demás empieza después de ellos. */
+.app.is-mac {
+  --lights-inset: 78px;
 }
 /* Solo Inicio tiene «Ahora». */
 .app:not(.has-now) {
@@ -50,17 +56,103 @@
   cursor: grabbing !important;
   user-select: none;
 }
+.app > .toolbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
 .app > .nav-panel {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 2;
 }
 .app > .main {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 2;
 }
 .app > .now-panel {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 2;
+}
+
+/* ----- Barra de títulos: arrastra la ventana; sus controles no ----- */
+.toolbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--tb-h);
+  padding: 0 10px 0 var(--lights-inset);
+  -webkit-app-region: drag;
+}
+.toolbar :is(button, input, [role="button"]) {
+  -webkit-app-region: no-drag;
+}
+/* Lo que va al centro (título de la vista): crece y queda quieto, sin cortar lo de las orillas. */
+.toolbar > .tb-grow {
+  flex: 1;
+  min-width: 0;
+}
+/* Las asas van en el flujo de la barra (junto a la marca, a la derecha de la búsqueda): así nadie pasa
+   debajo de nadie. Su flecha sigue apuntando a donde va el panel (--t). */
+.toolbar > .edge-handle {
+  position: static;
+  flex: none;
+}
+/* «Buscar o empezar algo»: una pastilla quieta; la llena la paleta de comandos (⌘K). */
+.tb-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: clamp(160px, 24vw, 300px);
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(30, 40, 70, 0.07);
+  color: var(--muted);
+  font: 500 13px/1 var(--font);
+  cursor: pointer;
+  transition: background var(--t-quick), color var(--t-quick), box-shadow var(--t-quick), transform var(--t-press) ease;
+}
+.tb-search:hover {
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--text-2);
+  box-shadow: inset 0 0 0 1px rgba(30, 40, 70, 0.1);
+}
+.tb-search:hover .ic {
+  color: var(--accent);
+}
+.tb-search:active {
+  transform: scale(0.985);
+  box-shadow: inset 1px 1px 2px rgba(20, 28, 50, 0.14), inset 0 0 0 1px rgba(30, 40, 70, 0.1);
+}
+.tb-search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tb-search .ic {
+  color: var(--faint);
+}
+.tb-search kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--sunken);
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+@media (max-width: 1100px) {
+  .tb-search span {
+    display: none;
+  }
+  .tb-search {
+    width: auto;
+  }
+  .tb-search kbd {
+    margin-left: 0;
+  }
 }
 
 /* Pegados a la orilla, sin esquinas ni margen; el canto interior sigue a la única luz. */
@@ -84,19 +176,19 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  padding: 14px 10px 8px;
+  padding: 10px 10px 6px;
 }
+/* La marca vive en la barra de títulos (siempre completa; el riel solo angosta el menú). */
 .nav-brand {
   display: flex;
   align-items: center;
   gap: 9px;
   min-width: 0;
-  height: 24px;
-  padding: 0 6px;
+  height: 28px;
+  padding: 0 4px 0 2px;
   color: var(--accent);
   white-space: nowrap;
 }
-/* El símbolo se queda en el riel (16 px de la orilla: centrado en los 56 del riel); la palabra se desvanece. */
 .nav-brand .brand-mark {
   flex: none;
   display: block;
@@ -209,7 +301,7 @@
   transform: translateX(calc((1 - var(--full)) * -6px));
 }
 /* Lo que solo vive en el menú completo se desvanece corriéndose hacia la orilla. */
-.nav-panel :is(.nav-brand > :not(.brand-mark), .newtask > span, .newtask > kbd, .nav-sec > *, .pool-meter > span, .nav-link > .label, .nav-link > .live:not(.rail-live), .nav-link > .counter:not(.rail-badge), .nav-link > .paused-tag) {
+.nav-panel :is(.newtask > span, .newtask > kbd, .nav-sec > *, .pool-meter > span, .nav-link > .label, .nav-link > .live:not(.rail-live), .nav-link > .counter:not(.rail-badge), .nav-link > .paused-tag) {
   opacity: var(--full);
 }
 .nav-link .init {
@@ -386,14 +478,14 @@
   background: linear-gradient(180deg, #3152b3, #1f3a8a);
   transition: width var(--t-move) var(--ease-out);
 }
-.app.rail .nav-panel :is(.nav-sec .iconbtn, .nav-brand) {
+.app.rail .nav-panel .nav-sec .iconbtn {
   pointer-events: none;
 }
 
-/* ----- Asas: con el panel afuera son un botón plano junto a su título; la de «Ahora» se queda en la orilla ----- */
+/* ----- Asas: viven en la barra de títulos; la del menú junto a la marca, la de la orilla a la derecha ----- */
 .edge-handle {
   position: absolute;
-  top: 6px;
+  top: calc((var(--tb-h) - 34px) / 2);
   z-index: 35;
   width: 34px;
   height: 34px;
@@ -410,52 +502,12 @@
 }
 .edge-handle.l {
   --t: clamp(0, calc((0.35 - var(--side-k)) / 0.35), 1);
-  left: calc(var(--side-cur) - 45px);
+  left: calc(var(--lights-inset) + 68px);
 }
-/* Con el menú en riel, el asa cae justo sobre el logo: se ve el logo y, al pasar el ratón o llegar con el
-   teclado, el logo cede su lugar a la flecha de expandir (como en ChatGPT o Claude). Abierto, el asa ya se
-   corrió a la derecha y su ícono vuelve a verse. */
-.edge-handle.l .edge-ic {
-  opacity: calc(1 - var(--t));
-  transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out);
-}
-.edge-handle.l:is(:hover, :focus-visible, :active) .edge-ic,
-.app.dragging .edge-handle.l .edge-ic {
-  opacity: 1;
-}
-.nav-brand .brand-mark {
-  transition: opacity var(--t-quick);
-}
-.app:has(.edge-handle.l:is(:hover, :focus-visible, :active)) .nav-brand .brand-mark,
-.app.dragging .nav-brand .brand-mark {
-  opacity: var(--full);
-}
-/* Con «Ahora»/«Contexto» afuera, su asa queda en la esquina de arriba a la izquierda del panel (8–42 px):
-   la PRIMERA fila del panel, sea cual sea la vista que lo llene, le deja ese lugar. Una regla aquí, junto
-   al asa, y no un relleno suelto en cada vista (la orilla de la tarea cambió de estructura y lo perdió). */
-.app {
-  --edge-gap: 50px;
-}
-.app > .now-panel > :is(.col-head, .side-tabs),
-.app > .now-panel > .side-slot > :is(.col-head, .side-tabs):first-child {
-  padding-left: var(--edge-gap);
-}
+/* «Ahora»/«Contexto»: a la derecha de la barra, antes de la búsqueda; su flecha apunta a donde va el panel. */
 .edge-handle.r {
   --t: clamp(0, calc((0.35 - var(--now-k)) / 0.35), 1);
-  right: max(0px, calc(var(--now-w) * var(--now-k) - 42px));
-}
-.edge-handle.r::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 10px 0 0 10px;
-  pointer-events: none;
-  opacity: var(--t);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.15)), var(--pane-bg);
-  -webkit-backdrop-filter: var(--pane-blur);
-  backdrop-filter: var(--pane-blur);
-  box-shadow: var(--sh-pane);
+  right: 8px;
 }
 .edge-handle .edge-ic {
   width: 18px;
@@ -465,7 +517,7 @@
 .edge-ic .col {
   fill: currentColor;
   stroke: none;
-  opacity: calc(0.22 - var(--t) * 0.16);
+  opacity: 0.22;
 }
 /* La flecha apunta a donde va el panel: hacia la orilla para guardarlo, hacia adentro para sacarlo. */
 .edge-ic .chev {
@@ -475,15 +527,9 @@
 }
 .edge-handle:hover {
   color: var(--accent);
-  background-color: rgb(31 58 138 / calc(0.08 * (1 - var(--t))));
-}
-.edge-handle.l:hover {
   background-color: rgb(31 58 138 / 0.08);
 }
-/* Encima, la pestaña se asoma un poco (invita a jalarla) y el ícono se inclina hacia donde iría. */
-.edge-handle.r:hover {
-  transform: translateX(calc(var(--t) * -3px));
-}
+/* Al pasar el ratón el ícono se inclina hacia donde iría el panel. */
 .edge-handle.l:hover .edge-ic {
   transform: translateX(calc((var(--t) * 2 - 1) * 1.5px));
 }
@@ -494,7 +540,7 @@
   transform: scale(0.94);
 }
 .edge-handle.r:active {
-  transform: translateX(calc(var(--t) * -1px)) scale(calc(0.94 + var(--t) * 0.06));
+  transform: scale(0.94);
 }
 .edge-handle:focus-visible {
   outline: 2px solid var(--accent);
@@ -560,7 +606,7 @@
   }
   .app > :is(.nav-panel, .now-panel) {
     position: absolute;
-    top: 0;
+    top: var(--tb-h);
     bottom: 0;
     z-index: 30;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 28%, transparent 60%), rgba(250, 251, 254, 0.95);

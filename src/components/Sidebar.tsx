@@ -11,7 +11,6 @@ import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
-import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd } from "../ui/keys";
 
 type Live = { working: boolean; attention: number };
@@ -151,7 +150,7 @@ function NavLink({
   );
 }
 
-export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; testInstance: boolean }) {
+export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const route = useRoute();
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
@@ -207,15 +206,6 @@ export function Sidebar({ onNewTask, testInstance }: { onNewTask: () => void; te
   return (
     <aside className="panel nav-panel" id="nav-panel" aria-label="Navegación">
       <div className="nav-top">
-        <div className="nav-brand">
-          <BrandMark />
-          <BrandWord />
-          {testInstance && (
-            <em className="test-tag" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
-              PRUEBA
-            </em>
-          )}
-        </div>
         <button type="button" className="newtask" title="Nueva tarea" data-kbd="Ctrl K" onClick={onNewTask}>
           <Icon name="plus" />
           <span>Nueva tarea</span>

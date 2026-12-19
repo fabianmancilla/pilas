@@ -2,7 +2,7 @@
  * Botones del sistema de diseño (docs/DESIGN.md › Acciones): dos tamaños fijos (32 y 28 px) y cuatro
  * variantes. Como máximo una principal por tarjeta, a la derecha, y su etiqueta dice el resultado.
  */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -41,18 +41,32 @@ export function IconButton({
   );
 }
 
-export type MenuOption = { label: ReactNode; hint?: ReactNode; onSelect: () => void; key: string };
+/**
+ * Opción de un menú o de una lista (Select). `group` dibuja un encabezado la primera vez que aparece;
+ * `selected` e `icon` son para las listas (rol listbox): la elegida lleva su palomita.
+ */
+export type MenuOption = {
+  label: ReactNode;
+  hint?: ReactNode;
+  onSelect: () => void;
+  key: string;
+  selected?: boolean;
+  icon?: IconName;
+  group?: string;
+};
 
 /**
  * Menú que crece desde su botón: ↑/↓ entre opciones, Enter elige, Esc lo cierra y regresa el foco al
- * botón. Un clic afuera también lo cierra.
+ * botón. Un clic afuera también lo cierra. Con `listbox` es una lista de elección (las opciones marcan
+ * la elegida); los grupos (`group`) dibujan su encabezado.
  */
-export function PopMenu({ options, onClose, below, empty }: { options: MenuOption[]; onClose: (refocus: boolean) => void; below?: boolean; empty?: ReactNode }) {
+export function PopMenu({ options, onClose, below, empty, listbox }: { options: MenuOption[]; onClose: (refocus: boolean) => void; below?: boolean; empty?: ReactNode; listbox?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    // En una lista, el foco empieza en la opción elegida (si la hay) para no perderla de vista.
+    (ref.current?.querySelector<HTMLButtonElement>("button[aria-selected=true]") ?? ref.current?.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
     const away = (e: PointerEvent) => {
       if (!ref.current?.parentElement?.contains(e.target as Node)) close.current(false);
     };
@@ -62,8 +76,9 @@ export function PopMenu({ options, onClose, below, empty }: { options: MenuOptio
   return (
     <div
       ref={ref}
-      className={`pop-menu${below ? " below" : ""}`}
-      role="menu"
+      className={`pop-menu${below ? " below" : ""}${listbox ? " is-list" : ""}`}
+      role={listbox ? "listbox" : "menu"}
+      aria-label={listbox ? "Opciones" : undefined}
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
@@ -79,19 +94,25 @@ export function PopMenu({ options, onClose, below, empty }: { options: MenuOptio
       }}
     >
       {options.length === 0 && empty ? <div className="pop-empty">{empty}</div> : null}
-      {options.map((o) => (
-        <button
-          key={o.key}
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onClose(false);
-            o.onSelect();
-          }}
-        >
-          <b>{o.label}</b>
-          {o.hint && <small>{o.hint}</small>}
-        </button>
+      {options.map((o, i) => (
+        <Fragment key={o.key}>
+          {o.group && options[i - 1]?.group !== o.group ? <div className="pop-group">{o.group}</div> : null}
+          <button
+            type="button"
+            role={listbox ? "option" : "menuitem"}
+            aria-selected={listbox ? !!o.selected : undefined}
+            className={o.selected ? "is-selected" : undefined}
+            onClick={() => {
+              onClose(false);
+              o.onSelect();
+            }}
+          >
+            {o.icon && <Icon name={o.icon} small />}
+            <b>{o.label}</b>
+            {o.hint && <small>{o.hint}</small>}
+            {listbox && <span className="pop-check">{o.selected && <Icon name="check" small />}</span>}
+          </button>
+        </Fragment>
       ))}
     </div>
   );

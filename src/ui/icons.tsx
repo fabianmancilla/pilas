@@ -210,6 +210,13 @@ const PATHS = {
       <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
     </>
   ),
+  /** Permisos estrictos (lo que no está permitido, no pasa). */
+  shield: (
+    <>
+      <path d="M12 3.5 19 6v6c0 4.2-2.9 7.3-7 8.5-4.1-1.2-7-4.3-7-8.5V6z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
   ask: (
     <>
       <circle cx="12" cy="12" r="8.5" />

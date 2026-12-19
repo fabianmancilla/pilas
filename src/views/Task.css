@@ -7,8 +7,7 @@
 
 /* La caja de escribir y la línea de estado, abajo de la conversación. */
 .conv-dock { flex: none; }
-.conv-dock .model-select,
-.conv-dock .perm-mode { height: 22px; padding: 0 4px; border: 0; background: none; font: 12px var(--font); color: var(--muted); }
+.conv-dock .select { max-width: 220px; }
 
 /* «Contexto» */
 .ctx-panel .now-sec { padding: 0 4px; }
