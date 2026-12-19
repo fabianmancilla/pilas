@@ -35,7 +35,7 @@
 /* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay); los semáforos ocupan el
    arranque de la nuestra y todo lo demás empieza después de ellos. */
 .app.is-mac {
-  --lights-inset: 78px;
+  --lights-inset: 84px;
 }
 /* Solo Inicio tiene «Ahora». */
 .app:not(.has-now) {
@@ -73,7 +73,9 @@
   grid-row: 2;
 }
 
-/* ----- Barra de títulos: arrastra la ventana; sus controles no ----- */
+/* ----- Barra de títulos: arrastra la ventana; sus controles no -----
+   El arrastre lo da `data-tauri-drag-region` (Toolbar.tsx) en el elemento que recibe el mousedown; los
+   hijos de la marca dejan pasar el evento para que la marca también arrastre. */
 .toolbar {
   position: relative;
   z-index: 3;
@@ -82,10 +84,9 @@
   gap: 10px;
   height: var(--tb-h);
   padding: 0 10px 0 var(--lights-inset);
-  -webkit-app-region: drag;
 }
-.toolbar :is(button, input, [role="button"]) {
-  -webkit-app-region: no-drag;
+.toolbar .nav-brand > * {
+  pointer-events: none;
 }
 /* Lo que va al centro (título de la vista): crece y queda quieto, sin cortar lo de las orillas. */
 .toolbar > .tb-grow {
