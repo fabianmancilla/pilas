@@ -159,6 +159,7 @@ export function PermissionsControl({
     <>
       <Select<PermMode>
         variant="quiet"
+        align="start"
         className="perm-mode"
         ariaLabel="Permisos"
         value={mode}

@@ -26,6 +26,7 @@ export function Select<V extends string>({
   className,
   ariaLabel,
   below,
+  align = "end",
 }: {
   value: V | "";
   options: SelectOption<V>[];
@@ -38,6 +39,8 @@ export function Select<V extends string>({
   ariaLabel?: string;
   /** La lista crece hacia abajo (encabezados); por defecto crece hacia arriba (cajas de abajo). */
   below?: boolean;
+  /** La lista crece hacia la derecha desde el control (`start`) o hacia la izquierda (`end`, por defecto). */
+  align?: "start" | "end";
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -52,8 +55,8 @@ export function Select<V extends string>({
     const r = pop.getBoundingClientRect();
     const dx = r.left < 8 ? 8 - r.left : r.right > window.innerWidth - 8 ? window.innerWidth - 8 - r.right : 0;
     // Sin tocar `transform` (lo usa la animación de entrada): se corre desde el lado en que está anclada.
-    if (dx) pop.style[below ? "left" : "right"] = `${-dx}px`;
-  }, [open, below]);
+    if (dx) pop.style[below || align === "start" ? "left" : "right"] = `${-dx}px`;
+  }, [open, below, align]);
   const cls = ["select", variant === "quiet" ? "select--quiet" : "", className].filter(Boolean).join(" ");
   return (
     <span className={cls}>
@@ -78,6 +81,7 @@ export function Select<V extends string>({
         <PopMenu
           listbox
           below={below}
+          align={align}
           options={options.map((o) => ({ key: o.value, label: o.label, hint: o.hint, icon: o.icon, group: o.group, selected: o.value === value, onSelect: () => onChange(o.value) }))}
           onClose={(refocus) => {
             setOpen(false);

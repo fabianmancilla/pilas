@@ -127,5 +127,5 @@ export function ModelSelect({
     for (const a of mine) options.push({ value: AGENT_PREFIX + a.name, label: `${a.label}${a.model ? ` · ${a.model.split("/").pop()}` : ""}`, group: "Agentes" });
     if (missing) options.push({ value, label: `${workerLabel(value, agents)}${agents === null ? "" : " · ya no existe"}`, group: "Agentes" });
   }
-  return <Select variant={quiet ? "quiet" : "button"} className="model-select" ariaLabel="Quién lo hace" value={value} options={options} onChange={onChange} disabled={disabled} title={title} below={below} />;
+  return <Select variant={quiet ? "quiet" : "button"} align="start" className="model-select" ariaLabel="Quién lo hace" value={value} options={options} onChange={onChange} disabled={disabled} title={title} below={below} />;
 }
