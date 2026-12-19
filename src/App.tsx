@@ -81,7 +81,8 @@ export default function App() {
   // La Tarea usa el mismo lugar de la orilla derecha para su «Contexto» (F5.3a): lo llena con un portal.
   const ctx = route.kind === "task";
   // La orilla derecha es «Actividad» en todas las vistas (en una tarea, con Contexto y Vista previa como pestañas).
-  const hasNow = !(route.kind === "new-project" || route.kind === "welcome" || route.kind === "team");
+  // Inicio ya es Actividad (su columna trae Corriendo · Entregó · Para hoy · Recientes): no lleva la orilla.
+  const hasNow = !(route.kind === "home" || route.kind === "new-project" || route.kind === "welcome" || route.kind === "team");
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -209,7 +210,7 @@ export default function App() {
       <Toolbar
         testInstance={testInstance}
         sideOpen={sideOpen}
-        now={{ label: "Actividad", tip: nowTip, count: now.count, waiting: now.waiting }}
+        now={hasNow ? { label: "Actividad", tip: nowTip, count: now.count, waiting: now.waiting } : null}
         onSearch={() => setPalette({ mode: "now" })}
       >
         <ProjectSwitcher />
@@ -232,7 +233,8 @@ export default function App() {
         )}
       </main>
 
-      {!ctx && <ActivityPanel open={nowOpen} />}
+      {/* La orilla solo existe donde tiene lugar (hasNow); sin ella no se renderiza ni apretada. */}
+      {hasNow && !ctx && <ActivityPanel open={nowOpen} />}
       {ctx && (
         <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Actividad, contexto y vista previa" inert={!nowOpen}>
           {/* La tarea pone aquí sus pestañas (Actividad · Vista previa · Contexto) y lo de cada una (TaskSide.tsx). */}

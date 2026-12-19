@@ -150,8 +150,9 @@ function Section({ title, count, tone, children }: { title: string; count: numbe
   );
 }
 
-/** El contenido del panel; vale en la orilla de cualquier vista y como pestaña de la tarea. */
-export function ActivityBody() {
+/** El contenido del panel; vale en la orilla de cualquier vista, como pestaña de la tarea y, plano y sin su
+ *  sección de «Te necesitan», bajo las tarjetas de Inicio (ahí lo que te necesita lleva sus acciones). */
+export function ActivityBody({ skipNeeds = false, flat = false }: { skipNeeds?: boolean; flat?: boolean } = {}) {
   const runs = useWork((s) => s.runs);
   const touch = useWork((s) => s.touch);
   const projects = useWork((s) => s.projects);
@@ -217,8 +218,8 @@ export function ActivityBody() {
 
   const nothing = !active.length && !needs.length && !delivered.length;
   return (
-    <div className="scroll activity" ref={list}>
-      {needs.length > 0 && (
+    <div className={`${flat ? "activity activity--wide" : "scroll activity"}`} ref={list}>
+      {!skipNeeds && needs.length > 0 && (
         <Section title="Te necesitan" count={needs.length} tone="warn">
           {needs.map((n) => (
             <NeedRow key={n.taskId} title={n.title} kind={n.kind} project={n.projectId ? projectOf[n.projectId] : undefined} since={n.since} taskId={n.taskId} />

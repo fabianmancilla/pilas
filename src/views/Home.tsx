@@ -38,6 +38,8 @@ import { DictadoBoton } from "../ui/Dictado";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/models";
+import { ActivityBody } from "./NowPanel";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { needsPiModel } from "../work/onboarding";
 import "./Home.css";
 
@@ -802,7 +804,9 @@ export function HomeView() {
   const entering = useRef(new Set<string>());
   const displayed = useMemo(() => {
     const ids = new Set(inbox.map((i) => i.id));
-    const list = inbox.filter((i) => fxs.current.get(i.id)?.phase !== "hidden");
+    // Un turno terminado es una entrega, no algo «para revisar»: Rust ya no crea esos avisos; si llegara uno
+    // viejo, Inicio no lo muestra (se ve en la conversación y en Actividad).
+    const list = inbox.filter((i) => i.kind !== "review" && fxs.current.get(i.id)?.phase !== "hidden");
     for (const fx of fxs.current.values()) if (!ids.has(fx.item.id) && fx.phase !== "hidden") list.push(fx.item);
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -846,7 +850,7 @@ export function HomeView() {
     for (const i of displayed) m[i.id] = describe(i, i.taskId ? tasks[i.taskId] : undefined, i.runId ? files[i.runId] : undefined);
     return m;
   }, [displayed, tasks, files]);
-  const total = inbox.length - [...fxs.current.values()].filter((f) => f.phase !== "back" && inbox.some((i) => i.id === f.item.id)).length;
+  const total = inbox.filter((i) => i.kind !== "review").length - [...fxs.current.values()].filter((f) => f.phase !== "back" && f.item.kind !== "review" && inbox.some((i) => i.id === f.item.id)).length;
 
   const order = () => [...(scroll.current?.querySelectorAll<HTMLElement>(".att-card:not(.gone)") ?? [])].map((c) => c.dataset.id!);
   const focusCard = useCallback((id: string | null | undefined) => {
@@ -993,9 +997,9 @@ export function HomeView() {
 
   return (
     <div className="inicio">
-      <section className="att" aria-label="Necesita tu atención">
+      <section className="att" aria-label="Te necesitan">
         <div className="col-head">
-          <h1>Necesita tu atención</h1>
+          <h1>Te necesitan</h1>
           {total > 0 && <Counter value={total} />}
         </div>
         <div className="scroll" ref={scroll}>
@@ -1027,12 +1031,16 @@ export function HomeView() {
               ))}
               <p className="kb-hint">
                 <kbd>↑</kbd>
-                <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl B")}</kbd> menú · <kbd>{kbd("Ctrl Alt B")}</kbd> Ahora
+                <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl B")}</kbd> menú
               </p>
             </>
           ) : (
             <AllClear />
           )}
+          {/* Inicio = Actividad + lo que te necesita: debajo, lo que corre, lo que entregó, Para hoy y Recientes. */}
+          <ErrorBoundary name="Actividad">
+            <ActivityBody flat skipNeeds />
+          </ErrorBoundary>
         </div>
       </section>
       <section ref={detailRef} className="panel att-detail" aria-label="Aviso completo">
