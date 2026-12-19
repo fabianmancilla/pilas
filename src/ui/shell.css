@@ -692,27 +692,10 @@
 .proj-row {
   position: relative;
 }
-.proj-more {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  transition: opacity var(--t-quick);
-}
-.proj-more .iconbtn {
-  width: 26px;
-  height: 26px;
-}
-.proj-row:hover > .proj-more,
-.proj-more:focus-within,
-.proj-more:has([aria-expanded="true"]) {
-  opacity: 1;
-}
 .proj-row:is(:hover, :focus-within) > .nav-link > :is(.counter:not(.rail-badge), .live:not(.rail-live)) {
   visibility: hidden;
 }
-.app.rail .proj-more,
+.app.rail .nav-x,
 .app.rail .proj-archived {
   display: none;
 }
@@ -790,7 +773,7 @@
 
 /* ===== v1 · Lugares (fase 4): conmutador de proyecto en la barra ===== */
 .pswitch { position: relative; display: flex; align-items: center; align-self: stretch; }
-.pswitch-btn { display: inline-flex; align-items: center; gap: 6px; max-width: min(360px, 40vw); height: 26px; padding: 0 8px 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 600 12.5px/1 var(--font); cursor: pointer; transition: background var(--t-quick), color var(--t-quick), transform var(--t-press); }
+.pswitch-btn { display: inline-flex; align-items: center; gap: 6px; max-width: min(280px, 32vw); height: 26px; padding: 0 8px 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 600 12.5px/1 var(--font); cursor: pointer; transition: background var(--t-quick), color var(--t-quick), transform var(--t-press); }
 .pswitch-btn:hover, .pswitch-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.9); color: var(--text); box-shadow: 0 0 0 1px rgba(30, 40, 70, 0.06), var(--sh-xs); }
 .pswitch-btn:active { transform: scale(0.985); }
 .pswitch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

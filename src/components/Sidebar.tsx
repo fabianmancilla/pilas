@@ -10,37 +10,11 @@ import { navigate, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
-import { closeOverlay, collapse, Counter, Icon, IconButton, notify, PopMenu, replay, type IconName } from "../ui";
+import { closeOverlay, collapse, Counter, Icon, IconButton, notify, replay, type IconName } from "../ui";
 import { kbd } from "../ui/keys";
 
 type Live = { working: boolean; attention: number; /** «Qué hace ahora» bajo el nombre del proyecto (solo si algo corre ahí). */ what: string | null; need: boolean; n: number };
 
-/** «···» de un proyecto en el menú (aparece al pasar el ratón o con el foco): Archivar. */
-function ProjectMore({ project }: { project: Project }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <span className="proj-more">
-      <IconButton icon="dots" label={`Más acciones de «${project.name}»`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} />
-      {open && (
-        <PopMenu
-          below
-          onClose={() => setOpen(false)}
-          options={[
-            {
-              key: "archive",
-              label: "Archivar",
-              hint: "sale del menú; sus tareas y conversaciones se conservan",
-              onSelect: () => {
-                setOpen(false);
-                void archiveProjectNoted(project);
-              },
-            },
-          ]}
-        />
-      )}
-    </span>
-  );
-}
 
 /** Los proyectos archivados, plegados al final de la lista: de aquí vuelven. */
 function ArchivedProjects({ projects }: { projects: Project[] }) {
@@ -252,7 +226,6 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                   <Icon name="check" small />
                 </button>
               </div>
-              <ProjectMore project={p} />
             </div>
           ))}
           <ArchivedProjects projects={projects} />

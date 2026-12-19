@@ -103,7 +103,7 @@ export function ProjectSwitcher() {
         <Icon name="chev" small className="pswitch-caret" />
       </button>
       {open && (
-        <div className="pswitch-pop" role="dialog" aria-label="Cambiar de proyecto" onKeyDown={(e) => {
+        <div className="pswitch-pop" role="dialog" aria-label="Cambiar de proyecto" data-tauri-drag-region="false" onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
             setOpen(false);
