@@ -37,7 +37,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | Estados | `--ok`/`--ok-soft` (hecha), `--warn`/`--warn-soft`/`--warn-tint`/`--warn-ink` (te necesita), `--err`/`--err-soft` (falló) |
 | Campos tallados | `--well-bg` (su fondo; el hundido es `--sh-well`) |
 
-**Tipografía:** `--font` (Segoe UI Variable Text), `--display` (títulos) y `--mono` (solo comandos, rutas y tiempos). Escala: 12 · 13 · 14 · 16 · 20.
+**Tipografía (v1):** **Inter para todo** — UI, prosa y títulos — embebida (`ui/fonts/Inter-var-latin.woff2`, variable 100–900, SIL OFL 1.1; declarada en `ui/fonts.css`) para que Pilas se vea igual en macOS y en Windows. `--font` la usa con respaldo de Segoe UI/system-ui. El trato **display** (`--w-display: 700`, `--ls-display: -0.022em`) no es otra cara: es Inter a 700 con el tracking apretado, y va en los títulos de respuesta (`h1`–`h4`), el título de la decisión, el título de la tarea y la marca de Pilas; los encabezados de tabla van en versalitas (11.5 px, tracking 0.04 em). `--mono` (Cascadia/JetBrains/Consolas) solo en comandos, rutas y tiempos. Escala: 12 · 13 · 14 · 16 (prosa) · 17 (decisión) · 20. La prosa en Inter y no en serif: decisión de Fabian (18-dic) tras comparar Fraunces, Source Serif 4, Newsreader y Literata en `~/Desktop/outputs/pilas/redisenio/tipografias.html`.
 
 **Forma:** radios `--r-s` 6, `--r-m` 10, `--r-l` 14; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
 

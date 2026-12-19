@@ -87,3 +87,5 @@ div.ag-row:hover { background: none; }
 .ts-row .link.has { font-weight: 600; }
 .iconbtn.is-on { color: var(--warn); }
 .task-sheet .select { justify-self: start; max-width: 100%; }
+/* Título de la tarea con el trato display (Inter 700, tracking apretado). */
+.task .task-title-row h1 { font-weight: var(--w-display); letter-spacing: var(--ls-display); }
