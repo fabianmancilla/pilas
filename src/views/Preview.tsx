@@ -50,7 +50,7 @@ function autoWidth(): number {
 
 /** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché).
  *  En macOS sin Office (o si falla), Quick Look: `html` con todo el documento o una página, y `note`. */
-function useOfficePages(runId: string, cur: Creation | undefined) {
+export function useOfficePages(runId: string, cur: Creation | undefined) {
   const [st, setSt] = useState<{ key: string; pages?: string[]; html?: string; note?: string; error?: string }>({ key: "" });
   const key = cur?.kind === "office" ? `${runId}|${cur.rel}|${cur.at}` : "";
   useEffect(() => {
@@ -78,7 +78,7 @@ function FilePath({ rel }: { rel: string }) {
   );
 }
 
-export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }: {
+export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, modal = false, zoom = null }: {
   runId: string;
   creations: Creation[];
   selected: string | null;
@@ -86,6 +86,10 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   /** Mandar al modelo (en tu caja de mensaje) lo que la página marca como error. */
   onAsk: (text: string) => void;
   onClose: () => void;
+  /** Dentro del visor (modal): sin el borde que ensancha la orilla ni su ancho recordado. */
+  modal?: boolean;
+  /** Zoom del visor: null = ajustar · 0 = tamaño real · >1 = relativo a ajustar (imágenes y hojas). */
+  zoom?: number | null;
 }) {
   const cur = creations.find((c) => c.rel === selected) ?? creations[0];
   const [view, setView] = useState<"vista" | "codigo">("vista");
@@ -106,12 +110,13 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   const office = useOfficePages(runId, cur);
   const app = cur?.kind === "office" ? officeOf(cur.rel) : undefined;
 
-  // El ancho de la orilla: el que dejaste (se recuerda) o el automático.
+  // El ancho de la orilla: el que dejaste (se recuerda) o el automático. En el visor no hay orilla.
   useEffect(() => {
+    if (modal) return;
     const saved = Number(localStorage.getItem(WIDTH_KEY)) || 0;
     setNowWidth(saved || autoWidth());
     return () => setNowWidth(null);
-  }, []);
+  }, [modal]);
 
   // Los errores son de la página que se ve; al cambiar de página o de versión se empieza de cero.
   useEffect(() => setErrors([]), [url, live === undefined]);
@@ -198,6 +203,38 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
   }, [errors, cur, onAsk]);
   const lines = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
 
+  // El selector de archivo: en la orilla va en el renglón de arriba; en el visor, en la barra de abajo.
+  const picker = (
+        <span className="pv-pick-wrap">
+      <button type="button" className="pv-pick" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={creations.length < 2} title={creations.length < 2 ? shownPath(cur) : "Otro archivo de la tarea"}>
+        <Icon name={KIND_ICON[cur.kind]} small />
+        <FilePath rel={shownPath(cur)} />
+        {creations.length > 1 && <Icon name="chev" small className="chev" />}
+      </button>
+      {menu && (
+        <div className="pop-menu below pv-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setMenu(false))}>
+          {creations.map((c) => (
+            <button
+              key={c.rel}
+              type="button"
+              role="menuitem"
+              className={`pv-mi${c.rel === cur.rel ? " is-on" : ""}`}
+              onClick={() => {
+                onSelect(c.rel === creations[0].rel ? null : c.rel);
+                setMenu(false);
+              }}
+            >
+              <span className="pv-mi-k">{labelOf(c)}</span>
+              <FilePath rel={shownPath(c)} />
+              {c.live !== undefined ? <i className="pv-dot" /> : <span />}
+              <span className="pv-mi-t">{hm(c.at)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+
   if (!cur) {
     return (
       <div className="pv pv--empty">
@@ -208,36 +245,11 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
 
   return (
     <div className="pv" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())}>
-      <div className="pv-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={resetWidth} title="Arrastra para cambiar el ancho · doble clic: automático" aria-hidden="true" />
+      {!modal && <div className="pv-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={resetWidth} title="Arrastra para cambiar el ancho · doble clic: automático" aria-hidden="true" />}
+      {/* En el visor no hace falta este renglón: el nombre y el cierre van en su barra; el selector de archivo pasa a la barra de abajo. */}
+      {!modal && (
       <div className="pv-head">
-        <span className="pv-pick-wrap">
-          <button type="button" className="pv-pick" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={creations.length < 2} title={creations.length < 2 ? shownPath(cur) : "Otro archivo de la tarea"}>
-            <Icon name={KIND_ICON[cur.kind]} small />
-            <FilePath rel={shownPath(cur)} />
-            {creations.length > 1 && <Icon name="chev" small className="chev" />}
-          </button>
-          {menu && (
-            <div className="pop-menu below pv-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setMenu(false))}>
-              {creations.map((c) => (
-                <button
-                  key={c.rel}
-                  type="button"
-                  role="menuitem"
-                  className={`pv-mi${c.rel === cur.rel ? " is-on" : ""}`}
-                  onClick={() => {
-                    onSelect(c.rel === creations[0].rel ? null : c.rel);
-                    setMenu(false);
-                  }}
-                >
-                  <span className="pv-mi-k">{labelOf(c)}</span>
-                  <FilePath rel={shownPath(c)} />
-                  {c.live !== undefined ? <i className="pv-dot" /> : <span />}
-                  <span className="pv-mi-t">{hm(c.at)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </span>
+        {picker}
         <span className="grow" />
         {cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
           <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
@@ -250,7 +262,18 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
         )}
         <IconButton icon="x" label="Cerrar la vista previa (Esc)" onClick={onClose} />
       </div>
+      )}
       <div className="pv-bar">
+        {modal && picker}
+        {modal && cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
+          <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
+            {(["vista", "codigo"] as const).map((v) => (
+              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)}>
+                {v === "vista" ? "Vista" : "Código"}
+              </button>
+            ))}
+          </span>
+        )}
         {view === "vista" && cur.kind === "page" ? (
           <span className="pv-seg" role="radiogroup" aria-label="Ancho del lienzo">
             {DEVS.map(([d, label, icon]) => (
@@ -315,10 +338,10 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
               <iframe title={`Vista de macOS de ${cur.rel}`} sandbox="allow-scripts" src={previewUrl(runId, office.html)} />
             </div>
           ) : office.pages ? (
-            <div className="pv-pages">
+            <div className="pv-pages" style={zoom ? { width: `${Math.max(1, zoom) * 100}%`, margin: "0 auto" } : undefined}>
               {office.note && <p className="pv-ql-note">{office.note}</p>}
               {office.pages.map((p, i) => (
-                <figure key={p} className="pv-page">
+                <figure key={p} className="pv-page" style={zoom ? { maxWidth: "none" } : undefined}>
                   <img alt={`${app?.unit[0] ?? "página"} ${i + 1}`} src={previewUrl(runId, p)} loading="lazy" />
                   <figcaption>{i + 1}</figcaption>
                 </figure>
@@ -333,7 +356,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           live !== undefined && /\.svg$/i.test(cur.rel) ? (
             <img className="pv-img" alt={cur.rel} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(live)}`} />
           ) : (
-            <img className="pv-img" alt={cur.rel} src={url} />
+            <img className="pv-img" alt={cur.rel} src={url} style={zoom === null ? undefined : zoom === 0 ? { maxWidth: "none", width: "auto", margin: "0 auto" } : { maxWidth: "none", width: `${zoom * 100}%`, margin: "0 auto" }} />
           )
         ) : (
           <div className="pv-doc say">
@@ -341,6 +364,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           </div>
         )}
       </div>
+      {(!modal || errors.length > 0 || (cur.kind === "office" && !!office.error)) && (
       <div className="pv-foot">
         {live !== undefined ? (
           <span className="pv-state is-live">
@@ -369,6 +393,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose }
           </span>
         )}
       </div>
+      )}
     </div>
   );
 }
