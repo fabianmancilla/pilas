@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
+import { Select } from "../ui/Select";
 import { navigate } from "../nav";
 import {
   getSetting,
@@ -407,12 +408,18 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
           <Section title="Permisos">
             <label className="setting-row">
               <span>Para conversaciones nuevas</span>
-              <select className="perm-mode" value={perm} onChange={(e) => void pickPerm(e.target.value as PermMode)}>
-                <option value="seguro">🔐 seguro</option>
-                <option value="estricto">🔒 estricto</option>
-                <option value="auto">⚠ auto</option>
-                <option value="mirar">👁 solo mirar</option>
-              </select>
+              <Select
+                variant="quiet"
+                ariaLabel="Permisos para conversaciones nuevas"
+                value={perm}
+                onChange={(v) => void pickPerm(v as PermMode)}
+                options={[
+                  { value: "seguro", label: "seguro", icon: "lock" },
+                  { value: "estricto", label: "estricto", icon: "shield" },
+                  { value: "auto", label: "auto", icon: "agent" },
+                  { value: "mirar", label: "solo mirar", icon: "eye" },
+                ]}
+              />
             </label>
             <p className="muted small">{PERM_HELP[perm]}</p>
           </Section>

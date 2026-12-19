@@ -602,3 +602,13 @@
     display: none;
   }
 }
+
+/* v1 · Barrido: un nombre o un alcance largos no aplastan la columna del nombre (antes quedaba en 0 px y los
+   textos se encimaban). Las etiquetas se cortan con «…»; el nombre envuelve hasta dos líneas. */
+.ag-row { grid-template-columns: 32px minmax(160px, 1fr) minmax(0, auto) minmax(0, 44%); }
+.ag-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+.ag-tags { min-width: 0; overflow: hidden; }
+.ag-tags > * { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-test { min-width: 0; overflow: hidden; }
+.ag-test > span:not(.bad):not(.ok) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-test > .ag-chev { flex: none; }

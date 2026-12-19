@@ -28,6 +28,7 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
+import { Button, Icon, PopMenu, Select } from "../ui";
 import { combo, modKey } from "../ui/keys";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
@@ -87,29 +88,17 @@ export function MilestoneSelect({ task, disabled }: { task: Task; disabled?: boo
   const ms = useMilestones(task.projectId);
   const options = (ms ?? []).filter((m) => !m.doneAt || m.id === task.milestoneId);
   if (!options.length) return null;
+  const labelOf = (h: string) => HORIZONS.find(([k]) => k === h)?.[1] ?? h;
   return (
-    <select
-      className="milestone-move"
+    <Select
+      variant="quiet"
+      className="ms-task"
+      ariaLabel="Hito de la ruta"
       value={task.milestoneId ?? ""}
       disabled={disabled}
-      title="Hito de la ruta"
-      onChange={(e) => void updateTaskNoted(task.id, { milestoneId: e.target.value }).catch(toastError)}
-    >
-      <option value="">◆ sin hito</option>
-      {HORIZONS.map(([h, label]) => {
-        const group = options.filter((m) => m.horizon === h);
-        return group.length ? (
-          <optgroup key={h} label={label}>
-            {group.map((m) => (
-              <option key={m.id} value={m.id}>
-                ◆ {m.title}
-                {m.doneAt ? " (cerrado)" : ""}
-              </option>
-            ))}
-          </optgroup>
-        ) : null;
-      })}
-    </select>
+      onChange={(v) => void updateTaskNoted(task.id, { milestoneId: v }).catch(toastError)}
+      options={[{ value: "", label: "sin hito", icon: "flag" }, ...options.map((m) => ({ value: m.id, label: `${m.title}${m.doneAt ? " (cerrado)" : ""}`, group: labelOf(m.horizon) }))]}
+    />
   );
 }
 
@@ -150,6 +139,7 @@ export function RoadmapView({ project }: { project: Project }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [showClosed, setShowClosed] = useState(false);
   const [allLoose, setAllLoose] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const proposals = useProposals(project.id, undefined, true);
   const [review, reloadReview] = useReview();
@@ -254,36 +244,39 @@ export function RoadmapView({ project }: { project: Project }) {
             onClick={() => navigate({ kind: "routines", id: review.routine!.id })}
             title="Cada semana Pilas revisa tus proyectos y te propone qué subir a Ahora y qué archivar. Clic: la rutina"
           >
-            ↻ Revisión semanal: {!review.routine.enabled ? "en pausa" : review.routine.next[0] ? fmtWhen(review.routine.next[0]) : "activa"}
+            <Icon name="loop" small /> Revisión semanal: {!review.routine.enabled ? "en pausa" : review.routine.next[0] ? fmtWhen(review.routine.next[0]) : "activa"}
           </button>
         )}
         {!showPlanStart && (
           <button className={empty ? "primary" : "ghost"} onClick={() => setPlanning(true)} title="Cuéntale a Pilas qué quieres lograr: propone hitos y tareas que aplicas con un clic">
-            🗺 Planifica conmigo
+            <Icon name="flag" small /> Planifica conmigo
           </button>
         )}
         {!empty && (
-          <select
-            className="export-menu"
-            value=""
-            title="Exportar la ruta en Markdown"
-            onChange={(e) => {
-              const v = e.target.value;
-              e.target.value = "";
-              if (v) void exportRoute(v === "save");
-            }}
-          >
-            <option value="">Exportar…</option>
-            <option value="copy">Copiar como Markdown</option>
-            <option value="save">Guardar RUTA.md en la carpeta del proyecto</option>
-          </select>
+          <span className="export-wrap">
+            <Button size="sm" aria-haspopup="menu" aria-expanded={exportOpen} title="Exportar la ruta en Markdown" onClick={() => setExportOpen((v) => !v)}>
+              Exportar…
+            </Button>
+            {exportOpen && (
+              <PopMenu
+                below
+                options={[
+                  { key: "copy", label: "Copiar como Markdown", onSelect: () => void exportRoute(false) },
+                  { key: "save", label: "Guardar RUTA.md en la carpeta del proyecto", onSelect: () => void exportRoute(true) },
+                ]}
+                onClose={() => setExportOpen(false)}
+              />
+            )}
+          </span>
         )}
       </div>
 
       {/* F4.4: con una ruta ya hecha, la revisión semanal se sugiere aquí (una vez: «Ahora no» la quita). */}
       {!empty && review && !review.routine && !review.dismissed && (
         <div className="review-hint">
-          <span className="routine-icon">↻</span>
+          <span className="routine-icon">
+            <Icon name="loop" />
+          </span>
           <span className="review-hint-text">
             <b>¿Revisamos la ruta cada viernes?</b> A las 17:00 Pilas junta lo que pasó en la semana en tus proyectos y te propone qué subir a Ahora y qué
             archivar; tú decides qué aplicar.
@@ -458,7 +451,9 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
   return (
     <div className="plan-start">
       <div className="plan-start-head">
-        <b>🗺 Planifica conmigo</b>
+        <b>
+          <Icon name="flag" small /> Planifica conmigo
+        </b>
         <span className="muted small">Cuéntale a Pilas qué quieres lograr: te hace preguntas y propone hitos y tareas. Nada cambia hasta que apliques la propuesta.</span>
       </div>
       {existing.length > 0 && (
@@ -646,20 +641,9 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
       />
       <div className="ms-fields">
         <div className="ms-field-row">
-          <select value={m.horizon} title="Mover a otra columna" onChange={(e) => void changeMilestone(m.id, { horizon: e.target.value as Horizon })}>
-            {HORIZONS.map(([h, label]) => (
-              <option key={h} value={h}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select variant="quiet" ariaLabel="Mover a otra columna" className="ms-horizon" value={m.horizon} onChange={(v) => void changeMilestone(m.id, { horizon: v as Horizon })} options={HORIZONS.map(([h, label]) => ({ value: h, label }))} />
           <input type="date" value={m.targetDate ?? ""} title="Para cuándo (opcional)" onChange={(e) => void changeMilestone(m.id, { targetDate: e.target.value })} />
-          <select value={m.confidence ?? ""} title="Qué tan seguro estás" onChange={(e) => void changeMilestone(m.id, { confidence: e.target.value as Confidence | "" })}>
-            <option value="">confianza…</option>
-            <option value="alta">alta</option>
-            <option value="media">media</option>
-            <option value="baja">baja</option>
-          </select>
+          <Select variant="quiet" ariaLabel="Qué tan seguro estás" className="ms-conf" value={m.confidence ?? ""} onChange={(v) => void changeMilestone(m.id, { confidence: v as Confidence | "" })} options={[{ value: "", label: "confianza…" }, { value: "alta", label: "alta" }, { value: "media", label: "media" }, { value: "baja", label: "baja" }]} />
         </div>
         <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => changeMilestone(m.id, { notes: v })} />
       </div>

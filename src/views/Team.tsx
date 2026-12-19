@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, type IconName, rovingKeys, tabStop } from "../ui";
+import { Button, Icon, notify, type IconName, rovingKeys, Select, tabStop } from "../ui";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
@@ -223,14 +223,17 @@ function ModelsTab() {
   // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.
   const options = c.models.filter((m) => !CLI_PROVIDERS.includes(m.provider) && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
   const select = (value: string, onChange: (v: string) => void, id: string) => (
-    <select className="well team-select" id={id} value={value} onChange={(e) => void onChange(e.target.value)}>
-      {!options.some((m) => key(m) === value) && <option value={value}>{value || (options.length ? "Elige un modelo" : "Conecta un proveedor abajo")}</option>}
-      {options.map((m) => (
-        <option key={key(m)} value={key(m)}>
-          {m.provider} / {m.id}
-        </option>
-      ))}
-    </select>
+    <Select
+      variant="button"
+      className="team-model"
+      ariaLabel={id}
+      value={value}
+      onChange={(v) => void onChange(v)}
+      options={[
+        ...(!options.some((m) => key(m) === value) ? [{ value, label: value || (options.length ? "Elige un modelo" : "Conecta un proveedor abajo") }] : []),
+        ...options.map((m) => ({ value: key(m), label: `${m.provider} / ${m.id}` })),
+      ]}
+    />
   );
 
   // Sin ningún proveedor de la nube conectado (primera vez), conectar va arriba.

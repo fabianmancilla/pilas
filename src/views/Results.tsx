@@ -5,6 +5,7 @@
  * nuevos y las capturas— y se decide: deshacer o volver a aplicar (todo o por archivo) y con qué
  * intento quedarse. También los diálogos de *Otro intento* y *Descartar*.
  */
+import { Icon } from "../ui/icons";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
@@ -96,7 +97,7 @@ export function ChangesSummary({ files, onOpen }: { files: FileChange[] | null; 
       {c.applied === 0 && c.undone > 0 && <span className="chip">deshechos</span>}
       {shared > 0 && (
         <span className="chip shared" title="Pilas ordenó los cambios para que no se pisaran (cada tarea leyó lo de la otra antes de cambiarlo). Revisa que juntos tengan sentido.">
-          ⚠ {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
+          <Icon name="alert" small /> {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
         </span>
       )}
     </div>

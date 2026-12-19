@@ -314,7 +314,7 @@ const ChatPart = memo(function ChatPart({
     case "notice":
       return <SysLine text={part.text} tone={part.tone} />;
     case "error":
-      return <SysLine text={`⚠ ${part.text}`} tone="error" />;
+      return <SysLine text={part.text} tone="error" />;
   }
 }, samePart);
 

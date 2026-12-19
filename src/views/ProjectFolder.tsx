@@ -9,6 +9,7 @@ import { folderInfo, GENERAL, openProjectFolder, updateProject, type FolderInfo,
 import { refreshProjects, useWork } from "../work/store";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { onFolderDrop } from "../work/drop";
+import { MAC } from "../ui/keys";
 import { FolderChooser, folderLeaf, sameFolder } from "../components/FolderChooser";
 import { toastError } from "../components/ui";
 import { Button, getPanels, Icon, notify, replay } from "../ui";
@@ -115,7 +116,7 @@ export function ProjectFolder({ project }: { project: Project }) {
         </div>
         <div className="pf-acts">
           <Button variant="ghost" size="sm" icon="open" onClick={() => void openProjectFolder(project.id).catch(toastError)}>
-            Abrir en el Explorador
+            {MAC ? "Mostrar en Finder" : "Abrir en el Explorador"}
           </Button>
           {!general && (
             <Button size="sm" className={changing ? "is-pressed" : undefined} aria-expanded={changing} onClick={() => setChanging((v) => !v)}>
@@ -130,7 +131,7 @@ export function ProjectFolder({ project }: { project: Project }) {
           <p className="pf-note">
             Las tareas nuevas trabajarán en la carpeta que elijas
             {working ? `; ${working === 1 ? "la que trabaja ahora termina" : `las ${working} que trabajan ahora terminan`} en «${here}»` : ""}. Lo que ya
-            está en «{here}» se queda ahí. También puedes soltar aquí una carpeta del Explorador.
+            está en «{here}» se queda ahí. También puedes soltar aquí una carpeta {MAC ? "del Finder" : "del Explorador"}.
           </p>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { Icon } from "../ui/icons";
 import { Component, type ReactNode } from "react";
 
 /** Aísla fallos de un panel: muestra el error en su lugar en vez de dejar la ventana en blanco. */
@@ -16,7 +17,7 @@ export class ErrorBoundary extends Component<{ name: string; children: ReactNode
     if (!this.state.error) return this.props.children;
     return (
       <div className="panel-error">
-        ⚠ Falló «{this.props.name}»: {this.state.error.message}{" "}
+        <Icon name="alert" /> Falló «{this.props.name}»: {this.state.error.message}{" "}
         <button className="link" onClick={() => this.setState({ error: null })}>
           reintentar
         </button>

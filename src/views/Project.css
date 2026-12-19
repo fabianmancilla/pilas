@@ -15,3 +15,11 @@
 .project-defaults { flex-wrap: wrap; row-gap: 4px; }
 .project-defaults .select { flex: none; }
 .project-defaults .select .select-label { max-width: 260px; }
+
+/* Angosto: las pestañas del proyecto se desplazan a lo ancho en vez de partirse en renglones; la vista
+   (Lista · Tablero) se queda entera a la derecha. */
+.tabs-row { flex-wrap: nowrap; }
+.tabs { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; white-space: nowrap; }
+.tabs-row > .seg { flex: none; }

@@ -5,7 +5,8 @@
  * *Probar ahora*, historial de corridas y permisos dados con «Permitir y repetir».
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
-import { rovingKeys, tabStop } from "../ui";
+import { Icon, type IconName } from "../ui/icons";
+import { rovingKeys, Select, tabStop } from "../ui";
 import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../nav";
 import {
@@ -90,7 +91,9 @@ function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }
   const [busy, setBusy] = useState(false);
   return (
     <div className="routine-suggest">
-      <span className="routine-icon">↻</span>
+      <span className="routine-icon">
+        <Icon name="loop" />
+      </span>
       <span className="row-main">
         <span className="row-title">
           Revisión semanal <span className="pill">sugerida</span>
@@ -115,12 +118,12 @@ function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }
 }
 
 /** Cómo terminó una corrida (lista e historial). */
-function outcomeOf(run: Run): { icon: string; label: string; cls: string } {
-  if (ACTIVE_STATES.has(run.state)) return { icon: "●", label: "corriendo", cls: "running" };
-  if (run.error) return { icon: "✗", label: "falló", cls: "failed" };
-  if (run.denied?.length) return { icon: "⚠", label: "le faltó un permiso", cls: "denied" };
-  if (!run.summary) return { icon: "■", label: "detenida", cls: "stopped" };
-  return { icon: "✓", label: "terminó", cls: "ok" };
+function outcomeOf(run: Run): { icon: IconName; label: string; cls: string } {
+  if (ACTIVE_STATES.has(run.state)) return { icon: "pulse", label: "corriendo", cls: "running" };
+  if (run.error) return { icon: "fail", label: "falló", cls: "failed" };
+  if (run.denied?.length) return { icon: "alert", label: "le faltó un permiso", cls: "denied" };
+  if (!run.summary) return { icon: "stop", label: "detenida", cls: "stopped" };
+  return { icon: "check", label: "terminó", cls: "ok" };
 }
 
 /** Horarios de ejemplo (un clic los pone en «¿Cuándo?»). */
@@ -217,14 +220,7 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
         {p.kind === "monthly" && (
           <label>
             el día{" "}
-            <select value={String(p.day)} onChange={(e) => set({ day: e.target.value === "last" ? "last" : Number(e.target.value) })}>
-              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-              <option value="last">último</option>
-            </select>
+            <Select variant="quiet" ariaLabel="Día del mes" value={String(p.day)} onChange={(v) => set({ day: v === "last" ? "last" : Number(v) })} options={[...Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })), { value: "last", label: "último" }]} />
           </label>
         )}
         {p.kind !== "every" && (
@@ -236,37 +232,19 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
           <>
             <label>
               cada{" "}
-              <select
+              <Select
+                variant="quiet"
+                ariaLabel="Cada cuánto"
                 value={`${p.every}${p.unit}`}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  set({ every: parseInt(v, 10), unit: v.endsWith("m") ? "m" : "h" });
-                }}
-              >
-                {["15m", "30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"].map((v) => (
-                  <option key={v} value={v}>
-                    {v.endsWith("m") ? `${parseInt(v, 10)} minutos` : v === "1h" ? "hora" : `${parseInt(v, 10)} horas`}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => set({ every: parseInt(v, 10), unit: v.endsWith("m") ? "m" : "h" })}
+                options={["15m", "30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"].map((v) => ({ value: v, label: v.endsWith("m") ? `${parseInt(v, 10)} minutos` : v === "1h" ? "hora" : `${parseInt(v, 10)} horas` }))}
+              />
             </label>
             <label>
               de{" "}
-              <select value={p.from} onChange={(e) => set({ from: Number(e.target.value) })}>
-                {hours.slice(0, 23).map((h) => (
-                  <option key={h} value={h}>
-                    {h}:00
-                  </option>
-                ))}
-              </select>{" "}
+              <Select variant="quiet" ariaLabel="Desde las" value={String(p.from)} onChange={(v) => set({ from: Number(v) })} options={hours.slice(0, 23).map((h) => ({ value: String(h), label: `${h}:00` }))} />{" "}
               a{" "}
-              <select value={p.to} onChange={(e) => set({ to: Number(e.target.value) })}>
-                {hours.filter((h) => h > p.from).map((h) => (
-                  <option key={h} value={h}>
-                    {h}:00
-                  </option>
-                ))}
-              </select>
+              <Select variant="quiet" ariaLabel="Hasta las" value={String(p.to)} onChange={(v) => set({ to: Number(v) })} options={hours.filter((h) => h > p.from).map((h) => ({ value: String(h), label: `${h}:00` }))} />
             </label>
             <label className="check">
               <input type="checkbox" checked={p.weekdays} onChange={(e) => set({ weekdays: e.target.checked })} /> solo de lunes a viernes
@@ -426,12 +404,14 @@ function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; 
   if (!r.enabled) status.push("en pausa");
   if (r.last) {
     const o = outcomeOf(r.last);
-    status.push(r.running ? "corriendo…" : `última: ${fmtWhen(r.last.createdAt)} ${o.icon}`);
+    status.push(r.running ? "corriendo…" : `última: ${fmtWhen(r.last.createdAt)} · ${o.label}`);
   } else if (r.running) status.push("corriendo…");
   if (r.enabled && r.next[0]) status.push(`próxima: ${fmtWhen(r.next[0])}`);
   return (
     <button className={`routine-row ${on ? "on" : ""} ${r.enabled ? "" : "off"}`} onClick={onClick} aria-current={on ? "true" : undefined}>
-      <span className="routine-icon">↻</span>
+      <span className="routine-icon">
+        <Icon name="loop" />
+      </span>
       <span className="row-main">
         <span className="row-title">{r.title}</span>
         <span className="row-sub">
@@ -622,35 +602,20 @@ function RoutineEditor({
         ) : (
           <label className="field">
             <span>Proyecto</span>
-            <select value={form.projectId} onChange={(e) => set("projectId", e.target.value)}>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id === GENERAL ? "General (sin proyecto)" : p.name}
-                </option>
-              ))}
-            </select>
+            <Select variant="button" ariaLabel="Proyecto" value={form.projectId} onChange={(v) => set("projectId", v)} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General (sin proyecto)" : p.name }))} />
           </label>
         )}
         <label className="field">
           <span>Sin supervisión puede</span>
-          <select value={form.permission} onChange={(e) => set("permission", e.target.value as Form["permission"])}>
-            <option value="mirar">Solo mirar (leer, buscar)</option>
-            <option value="seguro">Cambiar archivos del proyecto</option>
-          </select>
+          <Select variant="button" ariaLabel="Sin supervisión puede" value={form.permission} onChange={(v) => set("permission", v as Form["permission"])} options={[{ value: "mirar", label: "Solo mirar (leer, buscar)", icon: "eye" }, { value: "seguro", label: "Cambiar archivos del proyecto", icon: "lock" }]} />
         </label>
         <label className="field">
           <span>Resultado</span>
-          <select value={form.output} onChange={(e) => set("output", e.target.value as Form["output"])}>
-            <option value="inbox">Aviso en Inicio</option>
-            <option value="file">Aviso y archivo en Rutinas/</option>
-          </select>
+          <Select variant="button" ariaLabel="Resultado" value={form.output} onChange={(v) => set("output", v as Form["output"])} options={[{ value: "inbox", label: "Aviso en Inicio", icon: "tray" }, { value: "file", label: "Aviso y archivo en Rutinas/", icon: "file" }]} />
         </label>
         <label className="field">
           <span>Si la PC estaba apagada</span>
-          <select value={form.missed} onChange={(e) => set("missed", e.target.value as Form["missed"])}>
-            <option value="once">Correr una vez al abrir Pilas</option>
-            <option value="skip">Saltar esa vez</option>
-          </select>
+          <Select variant="button" ariaLabel="Si la PC estaba apagada" value={form.missed} onChange={(v) => set("missed", v as Form["missed"])} options={[{ value: "once", label: "Correr una vez al abrir Pilas" }, { value: "skip", label: "Saltar esa vez" }]} />
         </label>
         <label className="field">
           <span>Quién lo hace</span>
@@ -807,7 +772,7 @@ function LastRun({ run }: { run: Run }) {
       <div className="last-run-head">
         <span className="field-label">Última corrida</span>
         <span>
-          {o.icon} {o.label}
+          <Icon name={o.icon} small /> {o.label}
         </span>
         <span className="muted">{fmtAgo(run.createdAt)}</span>
         {priced && !ACTIVE_STATES.has(run.state) && <span className="muted">{fmtUsd(ownCost(run))}</span>}
@@ -843,7 +808,7 @@ function RunLine({ run }: { run: Run }) {
   return (
     <button className="list-row" onClick={() => navigate({ kind: "task", id: run.taskId })}>
       <span className={`o-icon o-${o.cls}`} title={o.label}>
-        {o.icon}
+        <Icon name={o.icon} small />
       </span>
       <span className="row-main">
         <span className="row-title">{fmtWhen(run.createdAt)}</span>
@@ -891,7 +856,7 @@ export function RoutineRunBanner({ task, run }: { task: Task; run: Run | null })
   return (
     <div className="routine-banner">
       <div>
-        ↻ Corrida de la rutina{" "}
+        <Icon name="loop" small /> Corrida de la rutina{" "}
         <button className="link" onClick={() => navigate({ kind: "routines", id: routineId })}>
           «{title ?? "…"}»
         </button>

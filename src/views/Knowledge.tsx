@@ -3,6 +3,7 @@
  * de que haya un proceso de Pi vivo). Proyecto › Notas y skills muestra lo del proyecto; Ajustes, lo
  * global. Olvidar una nota, borrar un skill (con respaldo) y aplicar un borrador de la retrospectiva.
  */
+import { Icon } from "../ui/icons";
 import { rovingKeys, tabStop } from "../ui";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -134,7 +135,10 @@ export function SkillsSection({ title, skills, tokens, projectId, empty, onChang
       count={skills.length}
       extra={
         <span className={`muted small ${tokens > SKILL_TOKENS_WARN ? "warn" : ""}`} title="Lo que cuestan las descripciones de los skills en cada prompt (globales + de este proyecto)">
-          ~{tokens} tokens por prompt{tokens > SKILL_TOKENS_WARN ? " ⚠" : ""}
+          ~{tokens} tokens por prompt{tokens > SKILL_TOKENS_WARN && (<>
+            {" "}
+            <Icon name="alert" small />
+          </>)}
         </span>
       }
     >
@@ -228,7 +232,7 @@ function RetroCard({ r, projectId, onChanged }: { r: RetroView; projectId?: stri
         </span>
       </div>
       {res.error ? (
-        <div className="notice-error small">⚠ {res.error}</div>
+        <div className="notice-error small"><Icon name="alert" small /> {res.error}</div>
       ) : (
         <>
           {res.episode?.text && (

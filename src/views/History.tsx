@@ -3,6 +3,7 @@
  * retrospectiva: qué se pidió, qué se logró y qué quedó pendiente) con su tarea y lo que Pilas
  * aprendió de ella. Pilas lo escribe solo al terminar cada ejecución, una a la vez (retro.rs).
  */
+import { Icon } from "../ui/icons";
 import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../nav";
 import { projectHistory, type History, type HistoryEntry, type Project } from "../work/api";
@@ -127,7 +128,7 @@ export function ProjectHistory({ project }: { project: Project }) {
           ))}
         </div>
       )}
-      {(error || h?.memoryError) && <div className="notice-error small">⚠ {error ?? h?.memoryError}</div>}
+      {(error || h?.memoryError) && <div className="notice-error small"><Icon name="alert" small /> {error ?? h?.memoryError}</div>}
       {h === null && !error ? (
         <p className="empty-note">Cargando…</p>
       ) : days.length === 0 ? (
