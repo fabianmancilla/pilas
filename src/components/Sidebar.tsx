@@ -137,6 +137,8 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
   const inbox = useWork((s) => s.inbox);
+  // Lo que Inicio muestra: los avisos abiertos que no son «para revisar» (un turno terminado es una entrega).
+  const shown = useMemo(() => inbox.filter((i) => i.kind !== "review"), [inbox]);
   const pool = useWork((s) => s.pool);
   const routinesPaused = useWork((s) => s.routines.paused);
   // Proyecto de la tarea abierta, para resaltar su proyecto en el menú.
@@ -159,9 +161,9 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       }
     }
     for (const v of Object.values(m)) v.what = v.need ? "te necesita" : v.n > 1 ? `${v.n} trabajando` : v.n === 1 ? (v.what ?? "trabajando") : null;
-    for (const i of inbox) get(i.projectId ?? GENERAL).attention++;
+    for (const i of shown) get(i.projectId ?? GENERAL).attention++;
     return m;
-  }, [runs, inbox]);
+  }, [runs, shown]);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
 
   // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de archivados) se
@@ -207,7 +209,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
 
       <div className="scroll">
         <nav className="nav" aria-label="Vistas">
-          <NavLink icon="home" label="Inicio" current={route.kind === "home"} live={{ working: false, attention: inbox.length, what: null, need: false, n: 0 }} onClick={() => navigate({ kind: "home" })} />
+          <NavLink icon="home" label="Inicio" current={route.kind === "home"} live={{ working: false, attention: shown.length, what: null, need: false, n: 0 }} onClick={() => navigate({ kind: "home" })} />
           {general && (
             <NavLink icon="tray" label="General" tip="General: tareas sueltas" current={isOn(GENERAL)} live={live[GENERAL]} onClick={() => navigate({ kind: "project", id: GENERAL })} />
           )}

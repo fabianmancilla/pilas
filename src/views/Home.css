@@ -456,3 +456,16 @@
 .now-row.is-quiet > .now-s .quiet { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
 .now-row[data-st="need"] > .now-s b { color: var(--warn); font-weight: 600; }
 .now-row[data-st="need"] > .now-s { color: var(--text-2); }
+
+/* ===== v1 · Inicio = Actividad + lo que te necesita ===== */
+/* Sin la orilla de Actividad (ya vive aquí), la columna es ancha: el contenido no pasa de la columna de la
+   conversación y se alinea a la izquierda. */
+.att > .scroll > * {
+  max-width: var(--prose, 960px);
+}
+.att .activity--wide {
+  margin-top: 30px;
+}
+.att .activity--wide > .now-sec:first-child {
+  margin-top: 0;
+}

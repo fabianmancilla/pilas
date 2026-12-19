@@ -198,3 +198,9 @@ Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del re
 - **Plataforma**: «Mostrar en Finder» en macOS, «Abrir en el Explorador» en Windows (`ProjectFolder`).
 - **Responsividad de 900 a 1920** (`auditar.mjs`: Inicio · General · Tarea · conmutador abierto): las pestañas del proyecto se desplazan a lo ancho en vez de partirse; la fila de un agente ya no aplasta su nombre cuando el alcance es largo (`.ag-row` con `minmax(160px, 1fr)` y las etiquetas con «…»).
 - **Lo que queda fuera de esta fase y se dice claro**: el CSS heredado de `App.css` (Inicio, Rutinas, Ajustes, Equipo: sus tarjetas, entradas y botones 3D con relieve) no se vació; esas vistas usan los componentes del DS donde tocan (Select, PopMenu, íconos, Actividad) pero su superficie sigue siendo la anterior. La paleta de Ctrl+K conserva su estructura (cmdk) y solo cambió sus íconos.
+
+### Inicio = Actividad + lo que te necesitan (fin del barrido)
+
+- **Inicio ya es Actividad** (`views/Home.tsx`, `NowPanel.tsx › ActivityBody flat skipNeeds`): arriba **«Te necesitan»** con sus tarjetas de siempre (permiso, pregunta, falla, rutina; con sus acciones y el detalle a un lado en pantallas anchas); debajo, en la misma columna, **Corriendo · Entregó mientras no estabas · Para hoy · Recientes**, las mismas filas que la orilla. Por eso Inicio **no lleva la orilla de Actividad** (ni su asa en la barra) y el contenido no pasa del ancho de la columna de conversación.
+- **Sin tarjetas de revisión**: un aviso `review`, si llegara uno viejo, no se lista en Inicio ni cuenta en su contador ni en los del menú.
+- La paleta (Ctrl+K) comparte el papel con el conmutador y el visor: mismo velo (34 % + desenfoque 3 px), borde, sombra y `rise-in`; los títulos de grupo se quedan fijos arriba al desplazarse; el proyecto donde se crea la tarea es el `Select quiet` del DS (ahora sin borde heredado del `button` global).

@@ -210,6 +210,7 @@
 .select--quiet .select-btn {
   height: 22px;
   padding: 0 5px;
+  border: 0;
   border-radius: 6px;
   background: none;
   box-shadow: none;
@@ -839,9 +840,15 @@
   font: 11px var(--mono);
 }
 
-/* Paleta (fase 4): el proyecto donde se crea la tarea, con el Select quiet del DS; el nombre largo se corta. */
+/* Paleta (fase 4–5): el proyecto donde se crea la tarea, con el Select quiet del DS; el nombre largo se corta. */
 .palette-project .select { max-width: min(62vw, 460px); }
 .palette-project .select .select-label { max-width: 100%; }
+/* La paleta al DS: mismo papel, velo y sombra que el conmutador y el visor; los títulos de grupo se quedan. */
+.palette-overlay { background: rgba(15, 23, 42, 0.34); backdrop-filter: blur(3px); }
+.palette { border-color: rgba(30, 40, 70, 0.1); box-shadow: var(--sh-md), 0 40px 80px -30px rgba(12, 18, 34, 0.5); animation: rise-in var(--t-move) var(--ease-out); }
+.palette [cmdk-list] { scroll-padding-top: 6px; }
+.palette [cmdk-group-heading] { position: sticky; top: 0; z-index: 1; background: #fff; }
+@media (prefers-reduced-motion: reduce) { .palette { animation: none; } }
 
 /* ===== v1 · Barrido (fase 5): iconos donde había glifos de texto ===== */
 .sys.is-fail { display: flex; align-items: flex-start; gap: 6px; }
