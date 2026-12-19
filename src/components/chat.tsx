@@ -8,7 +8,7 @@ import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, StateBadge } from "../ui";
+import { Button, Icon, Select, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
 import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine, ThoughtFoot } from "../ui/work/Work";
 import { AgentsPart } from "../ui/work/Agents";
@@ -146,18 +146,21 @@ export function PermissionsControl({
 }) {
   return (
     <>
-      <select
+      <Select<PermMode>
+        variant="quiet"
         className="perm-mode"
+        ariaLabel="Permisos"
         value={mode}
         disabled={disabled}
         title={`Permisos · ${PERM_HELP[mode]}${perm?.codex ? `\n${perm.codex}` : ""}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
-        onChange={(e) => onChange(e.target.value as PermMode)}
-      >
-        <option value="seguro">🔐 seguro</option>
-        <option value="estricto">🔒 estricto</option>
-        <option value="auto">⚠ auto</option>
-        <option value="mirar">👁 solo mirar</option>
-      </select>
+        onChange={onChange}
+        options={[
+          { value: "seguro", label: "seguro", icon: "lock" },
+          { value: "estricto", label: "estricto", icon: "shield" },
+          { value: "auto", label: "auto", icon: "agent" },
+          { value: "mirar", label: "solo mirar", icon: "eye" },
+        ]}
+      />
       {perm?.codex && (
         <span className="local-badge" title={perm.codex}>
           sandbox de Codex

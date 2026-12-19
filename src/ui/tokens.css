@@ -56,6 +56,16 @@
   /* ----- Volumen «Sutil» ----- */
   --pane-bg: rgba(255, 255, 255, 0.74);
   --pane-blur: blur(16px) saturate(140%);
+  /* ----- Ventana integrada (v1): la barra de títulos es de la app; los semáforos viven dentro de ella.
+     En Windows la barra nativa se queda y el hueco de los semáforos es 0 (la app lo fija con .is-mac). ----- */
+  --tb-h: 38px;
+  --lights-inset: 0px;
+  /* Latido de «está trabajando»: el punto y su anillo (2.4 s). */
+  --pulse: var(--accent);
+  /* Roles de texto de la conversación (v1): prosa del sistema, tu mensaje, y lo meta (tiempos, conteos). */
+  --fs-prose: 15.5px;
+  --fs-brief: 15.5px;
+  --fs-meta: 12px;
   --sh-xs: 0 1px 1px rgba(20, 28, 50, 0.05), 0 1px 3px -1px rgba(20, 28, 50, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 1px 2px rgba(20, 28, 50, 0.05),
     0 4px 10px -3px rgba(20, 28, 50, 0.08), 0 12px 24px -12px rgba(20, 28, 50, 0.15);
@@ -116,6 +126,13 @@ body,
 @keyframes bump {
   40% {
     transform: scale(1.3);
+  }
+}
+/* Algo que acaba de cambiar de valor (la etiqueta de una lista): entra creciendo desde casi su tamaño. */
+@keyframes pop-in {
+  from {
+    transform: scale(0.9);
+    opacity: 0.3;
   }
 }
 @keyframes shake {

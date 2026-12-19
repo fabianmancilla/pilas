@@ -1,4 +1,4 @@
-# Sistema de diseño (v0)
+# Sistema de diseño (v1)
 
 Vive en `src/ui/` (CSS con variables y componentes React pequeños, sin dependencias nuevas). Las pantallas lo importan de `../ui`. `main.tsx` carga `ui/index.css` antes que todo, así que lo de cada pantalla se apoya en él.
 
@@ -58,7 +58,8 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 - `Button`: variantes `primary`, `secondary` (por defecto), `ghost` y `danger`; tamaños `md` (32 px) y `sm` (28 px). `icon` pone un ícono antes del texto, `kbd` muestra el atajo en la ayuda y `sending` cambia el ícono por un círculo que gira mientras se envía.
 - `IconButton`: botón de solo ícono, siempre con `label` (es su nombre y su ayuda).
 - `SplitButton`: la acción principal y una flecha con más opciones (`PopMenu`).
-- `PopMenu`: menú con teclado (↑/↓, Enter, Esc) que se cierra al hacer clic afuera.
+- `PopMenu`: menú con teclado (↑/↓, Enter, Esc) que se cierra al hacer clic afuera. Con `listbox` es una lista de elección: `selected` marca la elegida con palomita (y el foco empieza en ella), `group` dibuja un encabezado y `icon` va antes de la etiqueta.
+- `Select`: la lista de elección del sistema; **sustituye al `<select>` nativo** en toda la UI. `button` (por defecto) es la tecla 3D; `quiet` es texto plano con caret para lo que vive en una línea de estado (modelo, permisos, intento, proyecto de la tarea). La lista mide su contenido y, cerca de una orilla de la ventana, se corre para no salirse.
 
 Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta dice el resultado («Marcar hecha», «Permitir», «Responder»), no el gesto. Quitar siempre es la × de la esquina, con un aviso que ofrece «Deshacer». Solo lo que se presiona tiene relieve. Un botón que abre algo en su lugar («Cambiar carpeta…») se queda hundido (`is-pressed`) mientras está abierto.
 
@@ -67,6 +68,7 @@ Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta 
 - `.well`: campo tallado de una línea (32 px, el mismo hundido que la caja de respuesta). Con `shake` (vía `replay`) dice que falta algo.
 - `.form-field`: etiqueta arriba y campo abajo; «(opcional)» va en `<span class="optional">`.
 - `.linkbtn`: un enlace dentro de un texto que hace algo ahí mismo («otra ubicación»).
+- `Select` (ver Acciones) para elegir entre varios; nunca un `<select>` nativo (se ve distinto en cada plataforma y no sigue los tokens).
 
 ## Etiquetas
 
@@ -80,7 +82,7 @@ El modelo y el costo no van en las tarjetas: se ven en la tarea.
 
 ## Íconos
 
-SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 px); con `drawn`, el trazo se dibuja al aparecer. Nombres: `home`, `tray`, `folder`, `loop`, `gear`, `plus`, `chev`, `x`, `check`, `alert`, `eye`, `fail`, `open`, `play`, `clock`, `circle`, `half`, `file`, `send`, `stop`, `folderOpen` (abrir una carpeta que ya tienes), `folderPlus` (proyecto nuevo), `drive`, `branch` (git) y `chevr` (entrar). `EdgeIcon` es el ícono de las asas.
+SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 px); con `drawn`, el trazo se dibuja al aparecer. Nombres: `home`, `tray`, `folder`, `loop`, `gear`, `plus`, `chev`, `x`, `check`, `alert`, `eye`, `fail`, `open`, `play`, `clock`, `circle`, `half`, `file`, `send`, `stop`, `folderOpen` (abrir una carpeta que ya tienes), `folderPlus` (proyecto nuevo), `drive`, `branch` (git), `chevr` (entrar), `search` (buscar), `clip` (adjuntar), `lock` (permiso seguro), `shield` (permiso estricto), `agent` (un agente; también el modo de permisos «auto») y `think`, `mem`, `code`, `desk`, `term` para los bloques. `EdgeIcon` es el ícono de las asas.
 
 ## Avisos y ayudas
 
@@ -89,13 +91,15 @@ SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 p
 
 ## Estructura de la ventana
 
-`.app` es una rejilla de tres columnas: el menú (`.nav-panel`), la vista (`.main`; en Inicio, `.main.main--home`) y «Ahora» (`.now-panel`, solo en Inicio, con la clase `has-now`).
+**v1: la barra de títulos es de la app** (`components/Toolbar.tsx`, `.toolbar`). `.app` tiene dos renglones: la barra (`--tb-h`, 38 px) arriba, y abajo las tres columnas. La barra arrastra la ventana (`-webkit-app-region: drag`; sus controles, `no-drag`). A la izquierda la marca y el asa del menú; al centro lo que la vista ponga (`.tb-grow`); a la derecha «Buscar o empezar algo…» (la paleta, ⌘K) y el asa de la orilla. En macOS la ventana no tiene barra nativa (`src-tauri/tauri.macos.conf.json`: `titleBarStyle: Overlay`, `hiddenTitle`, semáforos en `12, 13`) y `.app.is-mac` fija `--lights-inset: 78px` para que la marca empiece después de los semáforos; en Windows la barra nativa se queda y el hueco es 0. Con menos de 900 px, los paneles que salen encima empiezan debajo de la barra.
+
+Debajo de la barra, `.app` es una rejilla de tres columnas: el menú (`.nav-panel`), la vista (`.main`; en Inicio, `.main.main--home`) y «Ahora» (`.now-panel`, solo en Inicio, con la clase `has-now`).
 
 - Cada panel se mueve con una variable registrada: `--side-k` y `--now-k` (1 = afuera, 0 = recogido). De ella salen el ancho de su columna, la posición del panel y la de su asa, el velo y qué tanto se ve cada cosa (`--full`: lo que solo vive en el menú completo; `--mini`: lo que solo vive en la barra de íconos; `--room-r`: el lugar de la pestaña de «Ahora»).
 - El menú va de `--side-w` (232 px) a `--rail` (56 px) y nunca desaparece. «Ahora» mide `--now-w` (300 px), sale de la pantalla y deja su pestaña.
 - `usePanels()` da el estado, `setPanel` y `togglePanel` lo cambian, `panelClasses()` da las clases de `.app` y `closeOverlay()` recoge el que salió encima. Se guarda en `localStorage` (`pilas-paneles`).
 - Con menos de 900 px de ancho, los paneles salen encima con velo (`overlay`); Esc, un clic afuera o elegir otra vista los recoge.
-- `EdgeHandle`: el asa de cada panel. Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste). La de «Ahora» lleva el número de lo que corre (`count`), en ámbar si algo espera tu permiso (`waiting`).
+- `EdgeHandle`: el asa de cada panel; vive en la barra de títulos (la del menú junto a la marca, la de la orilla a la derecha). Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste). La de «Ahora» lleva el número de lo que corre (`count`), en ámbar si algo espera tu permiso (`waiting`).
 - Atajos: Ctrl+B (menú) y Ctrl+Alt+B («Ahora»).
 - Una vista que se desplaza por su cuenta (Inicio, «Nuevo proyecto») quita el margen de `.main` con `main--home` o `main--flush`.
 - Mientras arrastras algo del Explorador sobre la ventana, `.app` lleva `is-dropping` (`work/drop.ts`): el menú dice qué pasa si lo sueltas y las zonas para soltar se encienden.
@@ -115,6 +119,8 @@ Trampas conocidas:
 - `collapse(el, abierto)` abre o cierra un bloque animando su alto (plegar Proyectos en el menú).
 
 Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el movimiento explica a dónde van las cosas; nada más brinca; lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar.
+
+**Microinteracciones (v1): cada pieza dice qué es con cómo responde.** Presionar hunde la tecla 3D (`--t-press`) o encoge la quieta (`scale(.97)`); el hover revela el ícono que se iba a volver azul y la lista que se abre gira su caret 180°; un valor que cambia da un brinco corto (`pop-in` en la etiqueta de un `Select`, `bump` en un contador) para que se note sin leer; la palomita de la opción elegida entra deslizándose (`rise-in`, `--t-quick`); las listas y menús crecen desde su esquina (`menu-in`); lo que corre lleva latido (`.live`, 2.4 s) y lo que llega se resalta una vez (`is-flash`). Duraciones: `--t-press` 80 ms, `--t-quick` 140 ms, `--t-move` 240 ms, `--t-emph` 450 ms. Nada anima por decoración: si un movimiento no explica causa, destino o cambio, no va. Con «reducir animaciones» todo salta al final.
 
 ## Componentes con datos
 
