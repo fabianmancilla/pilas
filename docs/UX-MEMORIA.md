@@ -258,9 +258,9 @@ En todas partes: el menú muestra el número de pendientes en gris (nunca ámbar
 
 Sin cambios en Pi ni en los trabajadores: Claude Code y Codex siguen leyendo del mismo almacén (`lessonsFor`). Nada depende del sistema operativo.
 
-## 10. Fases
+## 10. Fases (primera ronda)
 
-Cada una se entrega sola.
+Reemplazadas por el plan de §17, que suma el mapa y llevar y traer. Cada una se entrega sola.
 
 | Fase | Qué trae | Valor |
 |---|---|---|
@@ -276,6 +276,158 @@ Cada una se entrega sola.
 2. **La pestaña «Notas y skills» del proyecto deja de manejar notas.** Queda como «Skills», con la línea que abre Memoria en ese alcance. Un solo lugar para manejar notas.
 3. **Lo que Pilas aprende contigo se usa de inmediato** y aparece en «Por revisar». Solo lo aprendido sin ti espera tu visto bueno.
 4. **El alcance global se llama «para todo»**, no «general»: General ya es un proyecto.
+
+## 12. Segunda ronda (20 dic): mapa, llevar y traer
+
+Pedido: «aparte de las vistas que sugieres la idea es poder visualizar grafos de memoria, exportar memorias específicas, ya sea por tema puntual o por proyecto, para poder importarla en otras instancias de pilas o de otros entornos. Obviamente también la importación, más otros casos de uso que pienses importantes para rubros tecnológicos y de marketing.»
+
+Cómo lo entendí:
+
+- **Grafo** = un mapa interactivo de lo que Pilas sabe: las notas, sus proyectos, sus temas y qué notas se parecen o se corrigieron entre sí. No es una base de datos de grafos: con cientos de notas y un usuario no la justifica (§3).
+- **Otros entornos** = otros asistentes y herramientas: Claude, ChatGPT, Claude Code, Codex, Cursor y cualquiera que hable el servidor de memoria de MCP.
+- Las vistas de la primera ronda (§6) siguen: el mapa es una pestaña más de Memoria, y llevar y traer son acciones sobre lo que estás viendo.
+
+## 13. Investigación (segunda ronda)
+
+| Producto o trabajo | Idea que vale la pena tomar | Fuente |
+|---|---|---|
+| Servidor de memoria de MCP (oficial) | Un grafo en un archivo JSONL: entidades (nombre, tipo, observaciones) y relaciones en voz activa. Lo usan Claude Desktop, Cursor y otros clientes de MCP: es el formato más portable para «otros entornos». | [19] |
+| Claude, importar y exportar memoria | Traer memoria es pegar texto: Claude da una indicación para pedirle a otro asistente «todo lo que sabes de mí» en un bloque, y la convierte en entradas que luego revisas. | [20] |
+| Letta Agent File (.af) | Un archivo abierto para llevar un agente entero (memoria, herramientas, instrucciones). Lección: hoy Letta ya no lo admite en su nube; atarse a un agente es frágil, a las notas no. | [21] |
+| Mem0 | Importar es una lista JSON donde cada elemento trae `memory` (o `text` o `content`) y metadatos opcionales. | [22] |
+| AGENTS.md | El formato abierto de instrucciones para agentes de código (más de 60 mil proyectos; Codex, Jules, Aider, VS Code…). El más cercano a la gente que no usa Pilas. | [23] |
+| Cline Memory Bank | Memoria de proyecto como archivos Markdown en el repositorio, versionados con el código. | [24] |
+| Obsidian, vista de grafo | Pasar el ratón resalta vecinos; clic abre la nota; filtros, grupos por color y «grafo local» de una nota. | [25] |
+| «Knowledge Graphs in Practice» | Entrevistas a 19 personas que usan grafos: piden tarjetas de conocimiento (fáciles de leer y que invitan a explorar), vistas en el tiempo y explicaciones de por qué el sistema eligió algo. | [26] |
+| InfraNodus | Temas como grupos del grafo y «huecos» entre grupos: qué falta cubrir. Uso típico en marketing (contenido y SEO). | [27] |
+| Jasper IQ | Lo que un equipo de marketing necesita que la IA recuerde: voz de marca, audiencias, guía de estilo, conocimiento de producto, y de qué fuente salió cada cosa. | [28] |
+| OWASP, Agentic Top 10 2026 (ASI06) | Envenenamiento de memoria y contexto: revisar lo que se escribe, separar por contexto, exigir procedencia, que caduque lo no verificado, poder ponerlo en cuarentena y revertir. | [29] |
+| gitleaks | Reglas establecidas para detectar llaves y contraseñas por patrón. Para no sacar secretos en un paquete. | [30] |
+
+## 14. Casos de uso: tecnología y marketing
+
+| # | Caso | Rubro | Cómo lo resuelve Pilas | Fase |
+|---|---|---|---|---|
+| 1 | Llevarte tu memoria a la Mac (o de vuelta) | Los dos | Llevar «Todas» como paquete de Pilas e importarlo en la otra. | M2 |
+| 2 | Respaldo antes de un cambio grande | Los dos | El mismo paquete, con el núcleo. Y la base respalda sola antes de migrar. | M1, M2 |
+| 3 | Integrar a alguien al proyecto | Tecnología | Llevar el proyecto como Markdown y pegarlo en su `AGENTS.md`. Le sirve aunque use Codex o Claude Code. | M2 |
+| 4 | Compartir lo aprendido de una tecnología («Tauri en Windows») | Tecnología | Llevar un tema del mapa como paquete; el otro lo importa a su proyecto. | M2, M3 |
+| 5 | Una memoria por cliente | Marketing | Cada cliente es un proyecto: su voz, audiencias y reglas no se cruzan con las de otro. Llevar avisa si mezclas clientes. | M1, M2 |
+| 6 | Ficha de marca (voz, audiencias, palabras prohibidas, claims) | Marketing | Notas con etiquetas `voz`, `audiencia`, `estilo`, `claims`; se enseñan a mano y viajan como paquete. | M2, M4 |
+| 7 | Datos con fecha (promoción, precio, campaña) | Marketing | «Vale hasta»: al vencer deja de usarse sola y aparece en Por revisar. | M4 |
+| 8 | Traer lo que ya sabe otro asistente | Los dos | Pegar lo que exporta ChatGPT, Claude o Gemini; Pilas lo separa en notas para revisar. | M2 |
+| 9 | Usar la memoria de Pilas en Claude Desktop o Cursor | Los dos | Llevar como JSONL del servidor de memoria de MCP. | M2 |
+| 10 | ¿Por qué hizo eso? | Los dos | La historia de la nota con la conversación donde se usó. | M1 |
+| 11 | Ver qué temas domina y dónde está flojo | Los dos | El mapa: temas grandes, temas sueltos, proyectos casi vacíos. Los huecos al estilo InfraNodus quedan para después. | M3 |
+| 12 | Que un paquete ajeno no meta instrucciones peligrosas | Los dos | Lo que trae comandos, «ignora las instrucciones» o llaves espera tu visto bueno antes de usarse. | M2 |
+
+## 15. Diseño
+
+### 15.1 Mapa
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│ Pilas                                 Memoria                                  ─ □ × │
+├───────────────────┬──────────────────────────────────────────────────────────────────┤
+│ ▸ Todas        72 │ Lo que sabe  [Mapa]  Cómo lo aprendió                   [Traer…] │
+│   Para todo    16 │ Color: [Tema ▾]   Ver: notas · proyectos · parecidas   [Ajustar] │
+│   tablero-web  21 │                                                                  │
+│   taller       20 │         ( deploy · vercel )                ( voz · marca )       │
+│   General       7 │       ○──○   ○                          ●  ●                     │
+│                   │        ╲ │  ╱                          ╱ ╲  ╲                    │
+│   Papelera      3 │   [tablero-web]──○      ○╌╌╌○       ●───[Acme]                   │
+│                   │        ╱   ╲              ╲         │                            │
+│                   │       ○     ◎              ○       ●   ( claims )                │
+│                   │                                                                  │
+│                   │              ( pruebas · npm )    [Para todo]──○ ○               │
+│                   │                ○──○──○                 │                         │
+│                   │                                        ○                         │
+│                   │                                                                  │
+│                   │ ○ lección  ● dato  ◎ nueva  ╌ se parecen  [ ] proyecto           │
+│                   │ Tema «voz · marca» · 9 notas          [Ver en lista] [Exportar…] │
+└───────────────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+- **Qué hay:** las notas (círculos; lección hueca, dato lleno), sus proyectos y «para todo» (pastillas), y los temas como nombres sobre su grupo. Líneas: a qué proyecto pertenece una nota, qué notas se parecen (punteada) y cuál corrigió o absorbió a cuál.
+- **Temas automáticos:** se agrupan las notas por significado con los vectores que ya existen (k-medias esféricas; el número de grupos se elige por silueta). Cada tema se nombra con sus dos o tres palabras más distintivas. No llama a ningún modelo. «Guardar como etiqueta» vuelve fijo un tema.
+- **Color** por tema (por omisión), tipo, proyecto o estado. El tamaño crece con lo que ayudó. «En duda» va con borde punteado y «nueva» con anillo azul.
+- **Gestos** (como Obsidian [25]): pasar el ratón resalta vecinos; clic abre la nota a la derecha, sin modal; doble clic en una nota deja solo sus vecinos («grafo local»); rueda acerca; arrastrar mueve. Clic en un tema lo selecciona: «Ver en lista» o «Exportar…».
+- Sin dependencias nuevas: la simulación de fuerzas es propia (unos cientos de nodos) y se dibuja en SVG con los tokens del sistema.
+
+### 15.2 Llevar (exportar)
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ LLEVAR · 9 notas del tema «voz · marca»                        × │
+│                                                                  │
+│ Formato   (•) Paquete de Pilas   ( ) Markdown   ( ) MCP          │
+│ Nombre    [Voz de marca Acme                 ]                   │
+│           [✓] Quitar rutas de tu usuario   [ ] Con núcleo        │
+│                                                                  │
+│ ! 1 nota parece tener una llave (sk-…): se queda fuera   incluir │
+│                                                                  │
+│ Se guarda en Descargas                     [Cancelar] [Exportar] │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- **Qué se lleva = lo que estás viendo.** La lista de Memoria ya se filtra por alcance, tipo, etiqueta, tema y búsqueda, y se puede marcar a mano. «Exportar…» toma eso. Así sirven «por proyecto», «por tema puntual» y «estas tres», sin un diálogo de filtros aparte.
+- **Formatos:**
+
+| Formato | Para | Qué lleva |
+|---|---|---|
+| Paquete de Pilas (`.pilas-memoria.json`) | Otra Pilas | Todo lo de cada nota: texto, tipo, etiquetas, alcance por nombre de proyecto, fijada, «vale hasta», contadores y de dónde viene. Sin vectores: se recalculan al importar. |
+| Markdown (`.md`) | `AGENTS.md`, `CLAUDE.md`, reglas de otros asistentes, leerlo | Secciones por alcance y tipo, una viñeta por nota. |
+| Memoria MCP (`.jsonl`) | Claude Desktop, Cursor y otros con el servidor de memoria de MCP | Una entidad por alcance con sus notas como observaciones [19]. |
+
+- **Antes de guardar:** las notas que parecen tener una llave o contraseña (patrones al estilo de gitleaks [30]) se quedan fuera, salvo que digas «incluir». Correos y teléfonos se señalan. Las rutas de tu usuario (`C:\Users\…`) se vuelven `~`.
+- Se guarda en Descargas con el nombre que pusiste. El aviso dice dónde quedó y ofrece abrir la carpeta.
+
+### 15.3 Traer (importar)
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ TRAER MEMORIA                                                  × │
+│ Suelta un archivo aquí, [elige uno] o pega texto:                │
+│ Paquete de Pilas · Markdown (AGENTS.md, CLAUDE.md)               │
+│ MCP memory (.jsonl) · Mem0 (.json) · lo que exporta ChatGPT      │
+│                                                                  │
+│ «Voz de marca Acme» · 12 notas · Pilas               a: [Acme ▾] │
+│   ✓ 9 nuevas                                                     │
+│   ═ 2 ya las sabe (no se repiten)                            ver │
+│   ! 1 espera tu visto bueno: pide correr un comando          ver │
+│                                                                  │
+│                                      [Cancelar] [Traer 10 notas] │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- **Entradas:** soltar un archivo sobre Memoria, elegirlo o pegar texto. Se reconoce solo: paquete de Pilas, JSONL de MCP, lista JSON (Mem0 y parecidos), Markdown (viñetas bajo títulos; «Lecciones» y «Datos» dan el tipo) o texto suelto (una nota por renglón, como lo que exporta ChatGPT [20]). Ahí mismo está la indicación para pedirle a otro asistente su memoria, con «Copiar».
+- **Vista previa antes de tocar nada:** cuántas son nuevas, cuántas ya las sabe (mismo texto o parecido ≥ 0.90: no se duplican) y cuáles esperan tu visto bueno. Cada alcance del archivo se asigna a un proyecto tuyo o a «para todo».
+- **Confianza** (OWASP [29]): lo que trae comandos que se encadenan a un intérprete, «ignora las instrucciones», desactivar permisos o llaves entra **en espera**: no se usa hasta tu «Está bien». Lo demás entra como **nueva**: se usa y aparece en Por revisar con el nombre del paquete.
+- **Deshacer una importación:** cada una queda en «Cómo lo aprendió» y se puede mandar entera a la Papelera.
+
+### 15.4 Etiquetas y vigencia
+
+- **Etiquetas:** palabras cortas sin espacios (`voz`, `deploy`, `cliente-acme`), en la nota abierta y en lote desde la barra de selección. Se filtran en la lista, colorean el mapa y viajan en el paquete.
+- **Vale hasta:** una fecha opcional. Al pasar, la nota deja de usarse sola y aparece en Por revisar («venció»).
+
+## 16. Arquitectura: un solo dueño
+
+- **Esquema v2** (`engine/lib/memory-store.ts`, migración aditiva con respaldo `memory.db.antes-v2.bak`): `notes` suma `state` (pending · new · active · doubt · archived), `origin` (tool · retro · user · import), `useful`, `not_useful`, `pinned`, `tags`, `expires_at`, `archived_at`. Tablas nuevas: `note_events` (qué pasó, cuándo y en qué conversación) e `imports`. La columna `helpful` sigue al día (`useful − not_useful`) para que una Pilas anterior que abra la misma base no se confunda.
+- **Reglas de estado en un solo lugar** (`engine/lib/memory-rules.ts`): qué entra solo a una tarea (new y active, sin vencer), cuándo pasa a «en duda» y qué hace cada calificación. Las usan el recuerdo de cada turno, `lessonsFor` (subagentes, Claude Code y Codex) y la ventana.
+- **Nada se borra de golpe:** `memory_forget` del modelo, «incorrecta» sin corrección y −3 archivan. La Papelera se vacía sola a los 30 días.
+- **Un solo camino para escribir:** las extensiones y el ayudante `engine/helpers/memory.ts` usan `MemoryStore`. La ventana llega por un solo comando de Rust (`memory`, con una lista cerrada de operaciones) que lanza ese ayudante con el servicio de embeddings y anota proyectos y tareas. Rust deja de escribir en la base por su cuenta.
+- La ventana se entera de cambios hechos por las tareas con una marca barata (fecha de la base y su WAL) que consulta mientras Memoria está a la vista.
+
+## 17. Plan de implementación (reemplaza §10)
+
+| Fase | Qué trae | Estado |
+|---|---|---|
+| **M1 · Su lugar y su base** | Esquema v2, reglas, eventos y el camino único. Memoria en el menú: alcances con conteo, lista con filtros y búsqueda, nota abierta en su lugar (editar, tipo, alcance, etiquetas, fijar, vale hasta, historia), Enseñar, Papelera y Deshacer, núcleo editable ahí mismo, estado del motor y «Cómo lo aprendió». Fuera de Ajustes; el proyecto enlaza a su alcance. | en curso |
+| **M2 · Llevar y traer** | Exportar lo que estás viendo en los tres formatos, con revisión de secretos y rutas. Importar archivo o texto con vista previa, sin duplicados, asignación de alcances, confianza y deshacer. | pendiente |
+| **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | pendiente |
+| **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | pendiente |
+| **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | pendiente |
+| **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | pendiente |
 
 ## Fuentes
 
@@ -297,5 +449,18 @@ Cada una se entrega sola.
 16. «Lessons Outlive Their Failures: A Case Study of Rules for AI Coding Agents» (2026): https://arxiv.org/abs/2610.32578
 17. «When Instruction Files Go Stale: Documentation Debt and Hidden Cost in Coding Agents» (2026): https://arxiv.org/abs/2611.09802
 18. «From Untrusted Input to Trusted Memory: A Systematic Study of Memory Poisoning Attacks in LLM Agents» (2026): https://arxiv.org/abs/2606.04329
+
+19. modelcontextprotocol/servers, «Knowledge Graph Memory Server»: https://github.com/modelcontextprotocol/servers/tree/main/src/memory
+20. Claude Help Center, «Import and export your memory from Claude»: https://support.claude.com/en/articles/12123587-import-and-export-your-memory-from-claude
+21. Letta, «Agent File (.af)»: https://github.com/letta-ai/agent-file
+22. Mem0, «CLI for Terminal Memory Management» (`mem0 import`): https://docs.mem0.ai/platform/cli
+23. AGENTS.md: https://agents.md/
+24. Cline Blog, «Memory Bank: How to Make Cline an AI Agent That Never Forgets»: https://cline.bot/blog/memory-bank-how-to-make-cline-an-ai-agent-that-never-forgets
+25. Obsidian Help, «Graph view»: https://obsidian.md/help/plugins/graph
+26. «Knowledge Graphs in Practice: Characterizing their Users, Challenges, and Visualization Opportunities» (2023): https://arxiv.org/abs/2304.01311
+27. InfraNodus, «Content Gap Analysis»: https://infranodus.com/docs/content-gap-analysis
+28. Jasper Help Center, «Jasper IQ»: https://help.jasper.ai/hc/en-us/articles/18618654325787-Jasper-IQ
+29. OWASP GenAI Security Project, «ASI06: Memory & Context Poisoning»: https://genai.owasp.org/agentic-applications-2026/asi06-memory-context-poisoning/
+30. gitleaks, configuración por omisión: https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml
 
 También consultados: la documentación de la herramienta de memoria de la API de Claude (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) y «A Survey of Agent Memory in the Second Half» (https://arxiv.org/abs/2602.06052).
