@@ -1,0 +1,259 @@
+/**
+ * Memoria desde la ventana (docs/UX-MEMORIA.md §16): el único camino para que Pilas (Rust) lea y
+ * cambie la memoria. Una operación por llamada; Rust la lanza con el servicio de embeddings cuando
+ * hace falta (`src-tauri/src/memory.rs`) y anota proyectos y tareas en la respuesta.
+ *
+ *   echo '{"op":"overview"}' | node engine/helpers/memory.ts
+ *   → {"notes":[…],"core":{…},"retros":[…],"imports":[…],…}   ó   {"error":"…"}
+ *
+ * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
+ * move-project · merge · export · import-preview · import-apply · import-undo · graph.
+ * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { Embedder } from "../lib/embedder.ts";
+import { exportNotes, previewImport, applyImport, type ExportFormat, type ImportChoice } from "../lib/memory-io.ts";
+import { memoryMap } from "../lib/memory-map.ts";
+import { isState, normalizeTags, type Verdict } from "../lib/memory-rules.ts";
+import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
+
+const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
+
+type Input = Record<string, any> & { op?: string };
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function reply(v: unknown) {
+  process.stdout.write(`${JSON.stringify(v)}\n`);
+}
+
+const agentDir = () => process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pilas", "agent");
+const memDir = () => join(agentDir(), "memory");
+
+let embedder: Embedder | undefined;
+let store: MemoryStore | undefined;
+function open(): { store: MemoryStore; embedder: Embedder } {
+  embedder ??= new Embedder();
+  store ??= new MemoryStore(join(memDir(), "memory.db"), embedder);
+  return { store, embedder };
+}
+
+const KINDS: Kind[] = ["lesson", "fact", "episode"];
+const kindOf = (k: unknown): Kind => (KINDS.includes(k as Kind) ? (k as Kind) : "fact");
+const scopeOf = (s: unknown): Scope => (s === "project" ? "project" : "global");
+const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : typeof v === "string" ? [v] : []);
+const expires = (v: unknown): number | null | undefined => (v === null ? null : typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** Lo que ve la ventana de cada nota (sin el vector). */
+function out(n: Note, s: MemoryStore) {
+  return { ...n, vector: s.hasVector(n.id) };
+}
+
+function readCore() {
+  const path = join(memDir(), "core.md");
+  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+  return { path, text, tokens: approxTokens(text.trim()), cap: CORE_CAP };
+}
+
+/** Escribe core.md de una vez (archivo temporal + renombrar): ningún proceso lee uno a medias. */
+function writeCore(text: string) {
+  const path = join(memDir(), "core.md");
+  mkdirSync(dirname(path), { recursive: true });
+  const body = text.replace(/\r\n/g, "\n").trim();
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, body ? `${body}\n` : "", "utf8");
+  renameSync(tmp, path);
+  return readCore();
+}
+
+const norm = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+async function run(input: Input): Promise<unknown> {
+  const op = input.op ?? "";
+  switch (op) {
+    case "overview": {
+      const { store } = open();
+      const notes = store.all({ archived: true }).filter((n) => n.kind !== "episode");
+      return {
+        notes: notes.map((n) => out(n, store)),
+        episodes: store.count().episode,
+        core: readCore(),
+        retros: store.retros(Number(input.retros) || 80),
+        skippedRetros: store.skippedRetros(),
+        imports: store.imports(),
+        // Cuántas veces ayudó o no cada nota en los últimos 90 días ya está en sus contadores; aquí,
+        // lo que la ventana necesita para «Cómo lo aprendió»: qué pasó con cada nota y cuándo.
+        events: store.eventsSince(Date.now() - 90 * 86_400_000, ["created", "edited", "state", "rated", "imported", "merged", "scope"]).slice(0, 2000),
+      };
+    }
+    case "note": {
+      const { store } = open();
+      const n = store.get(String(input.id ?? ""));
+      if (!n) throw new Error("la nota ya no existe");
+      return { note: out(n, store), events: store.events(n.id) };
+    }
+    case "create": {
+      const { store } = open();
+      const scope = scopeOf(input.scope);
+      if (scope === "project" && !input.project) throw new Error("falta el proyecto");
+      const r = await store.save({
+        text: String(input.text ?? ""),
+        kind: kindOf(input.kind),
+        scope,
+        project: scope === "project" ? String(input.project) : null,
+        source: null,
+        origin: "user",
+        tags: normalizeTags(input.tags),
+        pinned: !!input.pinned,
+        expiresAt: expires(input.expiresAt) ?? null,
+        force: !!input.force,
+      });
+      return { status: r.status, note: out(r.note, store), score: r.status === "similar" ? r.score : undefined };
+    }
+    case "update": {
+      const { store } = open();
+      const p = input.patch ?? {};
+      const n = await store.update(
+        String(input.id ?? ""),
+        {
+          text: typeof p.text === "string" ? p.text : undefined,
+          kind: p.kind ? kindOf(p.kind) : undefined,
+          scope: p.scope ? scopeOf(p.scope) : undefined,
+          project: typeof p.project === "string" ? p.project : undefined,
+          tags: p.tags !== undefined ? normalizeTags(p.tags) : undefined,
+          pinned: typeof p.pinned === "boolean" ? p.pinned : undefined,
+          expiresAt: expires(p.expiresAt),
+        },
+        "user",
+      );
+      return { note: out(n, store) };
+    }
+    case "state": {
+      const { store } = open();
+      if (!isState(input.state)) throw new Error("estado desconocido");
+      const changed = store.setState(ids(input.ids), input.state, { by: "user" });
+      return { changed };
+    }
+    case "rate": {
+      const { store } = open();
+      const v = input.verdict as Verdict;
+      if (!["useful", "irrelevant", "wrong"].includes(v)) throw new Error("calificación desconocida");
+      const state = store.judge(String(input.id ?? ""), v, { by: "user", session: input.session ?? null });
+      if (state === "missing") throw new Error("la nota ya no existe");
+      return { state };
+    }
+    case "forget": {
+      // Solo lo que ya está en la Papelera se borra de verdad.
+      const { store } = open();
+      const gone: string[] = [];
+      for (const id of ids(input.ids)) {
+        if (store.get(id)?.state === "archived" && store.forget(id)) gone.push(id);
+      }
+      return { gone };
+    }
+    case "core":
+      return { core: writeCore(String(input.text ?? "")) };
+    case "search": {
+      const { store } = open();
+      const query = String(input.query ?? "").trim();
+      if (!query) return { hits: [] };
+      const pool = store.all({ archived: !!input.archived }).filter((n) => n.kind !== "episode");
+      const hits = await store.rank(query, pool, Number(input.limit) || 60, 8000);
+      return { hits: hits.map((h) => ({ id: h.id, score: +h.score.toFixed(3), via: h.via })) };
+    }
+    case "probe": {
+      const { embedder } = open();
+      const t0 = Date.now();
+      const ok = await embedder.ready(Number(input.waitMs) || 20_000);
+      if (ok) {
+        try {
+          await embedder.embedQuery("prueba");
+        } catch (err) {
+          return { ok: false, mode: embedder.mode, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      return { ok, mode: embedder.mode, ms: Date.now() - t0, error: ok ? undefined : (embedder.error ?? "el modelo no terminó de cargar") };
+    }
+    case "move-project": {
+      // Cambiaste la carpeta de un proyecto: sus notas (guardadas por carpeta o repositorio) la siguen.
+      const { store } = open();
+      const from = norm(String(input.from ?? ""));
+      const to = String(input.to ?? "");
+      if (!from || !to || from === norm(to)) return { moved: 0 };
+      let moved = 0;
+      for (const n of store.all({ archived: true })) {
+        if (n.scope === "project" && n.project && norm(n.project) === from) {
+          await store.update(n.id, { scope: "project", project: to }, "user");
+          moved++;
+        }
+      }
+      return { moved };
+    }
+    case "export": {
+      const { store } = open();
+      return exportNotes(store, {
+        ids: ids(input.ids),
+        format: (input.format ?? "pilas") as ExportFormat,
+        title: String(input.title ?? "").trim(),
+        description: typeof input.description === "string" ? input.description : undefined,
+        scopes: (input.scopes ?? {}) as Record<string, string>,
+        anonymize: input.anonymize !== false,
+        include: ids(input.include),
+        core: input.withCore ? readCore().text : undefined,
+        version: typeof input.version === "string" ? input.version : undefined,
+        dir: typeof input.dir === "string" && input.dir ? input.dir : undefined,
+      });
+    }
+    case "import-preview": {
+      const { store } = open();
+      return previewImport(store, { content: String(input.content ?? ""), name: typeof input.name === "string" ? input.name : undefined });
+    }
+    case "import-apply": {
+      const { store } = open();
+      return applyImport(store, {
+        content: String(input.content ?? ""),
+        name: typeof input.name === "string" ? input.name : undefined,
+        title: typeof input.title === "string" ? input.title : undefined,
+        scopes: (input.scopes ?? {}) as Record<string, string | null>,
+        skip: ids(input.skip),
+        choices: (input.choices ?? {}) as Record<string, ImportChoice>,
+      });
+    }
+    case "merge": {
+      const { store } = open();
+      const n = await store.merge(ids(input.ids), String(input.text ?? ""), "user");
+      return { note: out(n, store) };
+    }
+    case "import-undo": {
+      // Manda a la Papelera lo que trajo una importación (lo que ya cambiaste también: lo ves ahí).
+      const { store } = open();
+      const changed = store.archive(store.importedBy(String(input.id ?? "")), { by: "user", reason: "importación deshecha" });
+      return { changed };
+    }
+    case "graph": {
+      const { store } = open();
+      return memoryMap(store, { similar: Number(input.similar) || undefined });
+    }
+    default:
+      throw new Error(`operación desconocida: ${op || "(ninguna)"}`);
+  }
+}
+
+async function main() {
+  const input = JSON.parse((await readStdin()) || "{}") as Input;
+  reply(await run(input));
+}
+
+main().then(
+  () => process.exit(0),
+  (err) => {
+    reply({ error: err instanceof Error ? err.message : String(err) });
+    process.exit(1);
+  },
+);

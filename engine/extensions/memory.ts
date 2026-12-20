@@ -140,7 +140,10 @@ export default function (pi: ExtensionAPI) {
         if (chosen.length) {
           const block = `<memoria_relevante>\n${chosen.map(fmtNote).join("\n")}\n</memoria_relevante>`;
           recall = { block, hits: chosen, query: event.prompt, tokens: approxTokens(block), ms: Math.round(performance.now() - t0) };
-          store.markUsed(chosen.map((h) => h.id));
+          store.markUsed(
+            chosen.map((h) => h.id),
+            sessionFile ?? ctx.sessionManager.getSessionFile() ?? null,
+          );
           // Rastro para la retrospectiva (no entra al contexto del modelo).
           pi.appendEntry("pilas-recall", { query: event.prompt.slice(0, 300), ids: chosen.map((h) => h.id) });
         }
@@ -230,6 +233,7 @@ export default function (pi: ExtensionAPI) {
         source: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null,
         replaces: params.replaces,
         force: params.force,
+        origin: "tool",
       });
       publish();
       const text =
@@ -245,8 +249,10 @@ export default function (pi: ExtensionAPI) {
     label: "Borrar de memoria",
     description: "Delete a memory note by id (when it is wrong or obsolete).",
     parameters: Type.Object({ id: Type.String() }),
-    async execute(_id, params) {
-      const note = store.forget(params.id);
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      // Nada se borra de golpe (docs/UX-MEMORIA.md §7): va a la Papelera de Memoria, 30 días.
+      const note = store.get(params.id);
+      if (note && note.state !== "archived") store.archive([note.id], { by: "tool", session: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null });
       publish();
       return {
         content: [{ type: "text", text: note ? `Borrada [${note.id}] ${note.text}` : `No existe la nota ${params.id}.` }],
@@ -259,8 +265,9 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("pilas-memory-forget", {
     description: "Pilas: borra una nota de memoria (/pilas-memory-forget <id>)",
     handler: async (args, ctx) => {
-      const note = store.forget((args ?? "").trim());
-      if (!note) ctx.ui.notify(`No existe la nota ${args}`, "warning");
+      const id = (args ?? "").trim();
+      if (!store.get(id)) ctx.ui.notify(`No existe la nota ${args}`, "warning");
+      else store.archive([id], { by: "user" });
       publish();
     },
   });

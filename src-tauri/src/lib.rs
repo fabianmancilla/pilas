@@ -24,6 +24,7 @@ mod local;
 mod local_adjust;
 mod local_bench;
 mod local_found;
+mod memory;
 mod model;
 mod pi;
 mod pi_update;
@@ -337,6 +338,8 @@ pub fn run() {
             knowledge::retro_of_run,
             knowledge::knowledge_global,
             knowledge::memory_forget,
+            memory::memory,
+            memory::memory_stamp,
             knowledge::skill_delete,
             knowledge::skill_apply,
             scheduler::routines_list,

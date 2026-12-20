@@ -191,8 +191,7 @@ pub async fn project_update(db: DbState<'_>, pool: PoolState<'_>, id: String, pa
     // Otra carpeta: las notas del proyecto (la memoria las guarda por carpeta o repositorio) se van con él.
     if let Some(before) = before.filter(|b| folder_key(&b.folder) != folder_key(&project.folder)) {
         let others: Vec<String> = db.projects_list(true)?.into_iter().filter(|p| p.id != id).map(|p| p.folder).collect();
-        let moved = crate::pi::agent_dir()
-            .and_then(|agent| crate::knowledge::move_project_notes(&agent, Path::new(&before.folder), Path::new(&project.folder), &others));
+        let moved = crate::memory::move_project_notes(Path::new(&before.folder), Path::new(&project.folder), &others).await;
         if let Err(e) = moved {
             eprintln!("[pilas] notas de «{}» al cambiar de carpeta: {e}", project.name);
         }

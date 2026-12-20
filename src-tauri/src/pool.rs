@@ -973,6 +973,11 @@ impl Pool {
         self.retro.catch_up()
     }
 
+    /// Variables del servicio de embeddings para un ayudante que los usa (Memoria); lo arranca si hace falta.
+    pub fn embed_env(&self) -> Option<Vec<(String, String)>> {
+        self.embed.ensure()
+    }
+
     /// Pid del servicio de embeddings, si está corriendo (pruebas).
     #[cfg(test)]
     pub fn embed_pid(&self) -> Option<u32> {

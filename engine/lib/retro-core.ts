@@ -189,7 +189,8 @@ export async function runRetro(
   const project = projectRoot(src.cwd);
   const used: Note[] = usedIds.map((id) => store.get(id)).filter(Boolean) as Note[];
   const queryText = transcript.split("\n").filter((l) => l.startsWith("USUARIO") || l.startsWith("!!")).join(" ").slice(0, 1500);
-  const related = await store.search(queryText || transcript.slice(0, 1500), { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 10_000 });
+  // Parecidas entre todo lo vivo (también en duda o en espera): así la retrospectiva las puede corregir.
+  const related = await store.search(queryText || transcript.slice(0, 1500), { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 10_000, states: ["pending", "new", "active", "doubt"] });
 
   const allSkills = skills.list(project);
   const usedSkillText = usedSkills
@@ -214,15 +215,15 @@ export async function runRetro(
   if (json.episode?.trim()) {
     // Un episodio por sesión: si la sesión se revisa otra vez, se actualiza el mismo.
     const prev = store.findBySource(source, "episode");
-    const r = await store.save({ text: json.episode.trim(), kind: "episode", scope: "project", project, source, force: true, replaces: prev?.id });
+    const r = await store.save({ text: json.episode.trim(), kind: "episode", scope: "project", project, source, force: true, replaces: prev?.id, origin: "retro" });
     outcome.episode = { id: r.note.id, text: r.note.text };
   }
   for (const l of (json.lessons ?? []).slice(0, 3)) {
     if (!l?.text?.trim()) continue;
     try {
       const replaces = l.replaces && store.get(l.replaces) ? l.replaces : undefined;
-      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces });
-      if (r.status === "similar") store.rate(r.note.id, +1); // reforzada: ya la sabíamos
+      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro" });
+      if (r.status === "similar") store.judge(r.note.id, "useful", { session: source, by: "retro", reason: "reforzada" }); // ya la sabíamos
       outcome.lessons.push({ status: r.status === "similar" ? `reforzada [${r.note.id}]` : r.status, id: r.note.id, text: l.text.trim() });
     } catch (err) {
       outcome.lessons.push({ status: `error: ${err instanceof Error ? err.message : err}`, text: l.text });
@@ -231,13 +232,19 @@ export async function runRetro(
   for (const f of json.feedback ?? []) {
     if (!usedIds.includes(f.id)) continue; // solo se juzgan notas que de verdad se usaron
     let result: string;
-    if (f.verdict === "useful") result = store.rate(f.id, +1);
-    else if (f.verdict === "irrelevant") result = store.rate(f.id, -1);
-    else if (f.fix?.trim()) {
+    if (f.verdict === "useful" || f.verdict === "irrelevant") {
+      const s = store.judge(f.id, f.verdict, { session: source, by: "retro" });
+      result = s === "missing" ? "missing" : s === "doubt" ? "en duda" : "kept";
+    } else if (f.fix?.trim()) {
       const old = store.get(f.id);
-      const r = await store.save({ text: f.fix.trim(), kind: old?.kind ?? "lesson", scope: old?.scope ?? "global", project, source, replaces: f.id });
+      store.judge(f.id, "wrong", { session: source, by: "retro" });
+      const r = await store.save({ text: f.fix.trim(), kind: old?.kind ?? "lesson", scope: old?.scope ?? "global", project: old?.project ?? project, source, replaces: f.id, origin: "retro" });
       result = `corregida (${r.status})`;
-    } else result = store.forget(f.id) ? "borrada" : "missing";
+    } else {
+      // Incorrecta y sin corrección: ya no se usa sola, pero no se borra (Memoria › Por revisar).
+      const s = store.judge(f.id, "wrong", { session: source, by: "retro" });
+      result = s === "missing" ? "missing" : "en duda";
+    }
     outcome.feedback.push({ id: f.id, verdict: f.verdict, result });
   }
   outcome.skills = (json.skill_candidates ?? [])

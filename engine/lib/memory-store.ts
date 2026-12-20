@@ -1,18 +1,37 @@
 /**
- * Almacén de memoria de Pilas (SQLite nativo de Node, `node:sqlite`).
+ * Almacén de memoria de Pilas (SQLite nativo de Node, `node:sqlite`). Es el ÚNICO que escribe en
+ * `memory.db`: las extensiones de cada tarea, la retrospectiva y la ventana (por el ayudante
+ * `engine/helpers/memory.ts`) pasan por aquí (docs/UX-MEMORIA.md §16).
  *
  * Capas que viven aquí:
  *   - "lesson"  lección/regla aprendida      → se recupera sola por relevancia (con presupuesto)
  *   - "fact"    dato estable del usuario/PC  → se recupera sola por relevancia (con presupuesto)
- *   - "episode" resumen de una sesión         → solo bajo demanda (memory_search)
+ *   - "episode" resumen de una sesión         → solo bajo demanda (memory_search) y en el Historial
  * Alcance: "global" o "project" (clave = raíz git del proyecto).
+ * Estado, origen, calificaciones, etiquetas y vigencia: memory-rules.ts. Lo que pasa con cada nota
+ * queda en `note_events` (la historia que ves en Memoria).
  *
  * Búsqueda: coseno sobre embeddings; si el embedder no está listo, FTS5/BM25 como respaldo.
  */
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { cosine, type Embedder } from "./embedder.ts";
+import {
+  afterRating,
+  cleanText,
+  DAY_MS,
+  initialState,
+  isState,
+  MAX_NOTE_CHARS,
+  normalizeTags,
+  RECALLABLE,
+  recallable,
+  TRASH_DAYS,
+  type Origin,
+  type State,
+  type Verdict,
+} from "./memory-rules.ts";
 
 export type Kind = "lesson" | "fact" | "episode";
 export type Scope = "global" | "project";
@@ -28,11 +47,25 @@ export type Note = {
   updatedAt: number;
   uses: number;
   lastUsed: number | null;
-  /** Retroalimentación de las retrospectivas: +1 útil, -1 irrelevante/incorrecta. */
+  /** `useful − notUseful` (lo que leía Pilas antes del esquema v2; se mantiene al día). */
   helpful: number;
+  state: State;
+  /** Quién la escribió: tool (Pilas en una tarea) · retro · user (tú) · import. null = antes del v2. */
+  origin: Origin | null;
+  useful: number;
+  notUseful: number;
+  pinned: boolean;
+  tags: string[];
+  /** Vale hasta (ms): al pasar deja de usarse sola. */
+  expiresAt: number | null;
+  archivedAt: number | null;
 };
 
+export type EventKind = "created" | "edited" | "used" | "rated" | "state" | "scope" | "kind" | "pinned" | "tags" | "expires" | "merged" | "imported";
+export type NoteEvent = { id: number; noteId: string; at: number; kind: EventKind; session: string | null; detail: Record<string, unknown> | null };
+
 export type RetroRecord = { sessionFile: string; at: number; model: string; result: unknown };
+export type ImportRecord = { id: string; at: number; title: string; format: string; count: number; source: string | null };
 
 export type Hit = Note & { score: number; via: "embeddings" | "palabras" };
 
@@ -44,6 +77,10 @@ export type SaveResult =
 export const approxTokens = (s: string) => Math.ceil(s.length / 3.5);
 
 const DUPLICATE_THRESHOLD = 0.9;
+const EMBED_MODEL_NAME = "embeddinggemma-300m";
+const SCHEMA_VERSION = 2;
+/** Estados que todavía cuentan como «en la memoria» (todo menos la Papelera). */
+const LIVE: readonly State[] = ["pending", "new", "active", "doubt"];
 
 function toBlob(v: Float32Array): Uint8Array {
   return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
@@ -68,6 +105,8 @@ function ftsQuery(text: string): string | null {
   return [...new Set(words)].map((w) => `"${w}"`).join(" OR ");
 }
 
+const marks = (n: number) => Array.from({ length: n }, () => "?").join(",");
+
 /**
  * Reintenta `fn` si SQLite responde «database is locked»: con varios procesos Pi arrancando a la vez,
  * SQLite contesta eso AL INSTANTE (sin usar busy_timeout) cuando una conexión que leía quiere
@@ -86,6 +125,7 @@ function withBusyRetry<T>(fn: () => T, tries = 20): T {
 
 export class MemoryStore {
   readonly db: DatabaseSync;
+  readonly path: string;
   private vectors = new Map<string, Float32Array>();
   /** `updated_at` de la nota cuando se tomó su vector: si otro proceso la cambia, se vuelve a leer. */
   private vecAt = new Map<string, number>();
@@ -93,6 +133,7 @@ export class MemoryStore {
 
   constructor(path: string, embedder: Embedder) {
     this.embedder = embedder;
+    this.path = path;
     mkdirSync(dirname(path), { recursive: true });
     // Varios procesos Pi abren esta base a la vez (F2: varias tareas). La espera por el candado vale
     // desde la apertura: con `busy_timeout` después de `journal_mode = WAL`, una base nueva (o en
@@ -100,12 +141,14 @@ export class MemoryStore {
     this.db = new DatabaseSync(path, { timeout: 5000 } as any);
     this.db.exec("PRAGMA busy_timeout = 5000;");
     withBusyRetry(() => this.db.exec("PRAGMA journal_mode = WAL;"));
+    this.backupBeforeV2();
     // Esquema y migraciones en UNA transacción con el candado de escritura desde el principio
     // (BEGIN IMMEDIATE sí espera): dos procesos no crean ni agregan columnas a la vez.
     withBusyRetry(() => {
       this.db.exec("BEGIN IMMEDIATE");
       try {
         this.migrate();
+        this.purgeTrash();
         this.db.exec("COMMIT");
       } catch (e) {
         try {
@@ -119,6 +162,20 @@ export class MemoryStore {
     for (const row of this.db.prepare("SELECT id, embedding, updated_at FROM notes WHERE embedding IS NOT NULL").all() as any[]) {
       this.vectors.set(row.id, fromBlob(row.embedding));
       this.vecAt.set(row.id, row.updated_at);
+    }
+  }
+
+  /** Antes de pasar una memoria con notas al esquema v2, una copia al lado (una sola vez). */
+  private backupBeforeV2() {
+    try {
+      const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
+      if (v >= SCHEMA_VERSION) return;
+      const has = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'").get();
+      const bak = `${this.path}.antes-v2.bak`;
+      if (!has || existsSync(bak)) return;
+      this.db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
+    } catch {
+      // Otro proceso la está haciendo, o no se pudo: la migración es aditiva de todos modos.
     }
   }
 
@@ -152,7 +209,19 @@ export class MemoryStore {
       END;
     `);
     const cols = (this.db.prepare("PRAGMA table_info(notes)").all() as any[]).map((c) => c.name);
-    if (!cols.includes("helpful")) this.db.exec("ALTER TABLE notes ADD COLUMN helpful INTEGER NOT NULL DEFAULT 0");
+    const add = (name: string, def: string) => {
+      if (!cols.includes(name)) this.db.exec(`ALTER TABLE notes ADD COLUMN ${name} ${def}`);
+    };
+    add("helpful", "INTEGER NOT NULL DEFAULT 0");
+    // Esquema v2 (docs/UX-MEMORIA.md §16): todo aditivo, para que una Pilas anterior siga leyendo.
+    add("state", "TEXT NOT NULL DEFAULT 'active'");
+    add("origin", "TEXT");
+    add("useful", "INTEGER NOT NULL DEFAULT 0");
+    add("not_useful", "INTEGER NOT NULL DEFAULT 0");
+    add("pinned", "INTEGER NOT NULL DEFAULT 0");
+    add("tags", "TEXT");
+    add("expires_at", "INTEGER");
+    add("archived_at", "INTEGER");
     this.db.exec(`CREATE TABLE IF NOT EXISTS retros (
       session_file TEXT PRIMARY KEY,
       at INTEGER NOT NULL,
@@ -165,9 +234,54 @@ export class MemoryStore {
       owner TEXT NOT NULL,
       at INTEGER NOT NULL
     )`);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS note_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      note_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      session TEXT,
+      detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS note_events_note ON note_events(note_id, at);
+    CREATE TABLE IF NOT EXISTS imports (
+      id TEXT PRIMARY KEY,
+      at INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      format TEXT NOT NULL,
+      count INTEGER NOT NULL,
+      source TEXT
+    )`);
+    const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
+    if (v < SCHEMA_VERSION) {
+      // La calificación neta de antes se reparte en los dos contadores.
+      this.db.exec("UPDATE notes SET useful = MAX(helpful, 0), not_useful = MAX(-helpful, 0) WHERE useful = 0 AND not_useful = 0 AND helpful != 0");
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    }
+  }
+
+  /** Lo que lleva más de TRASH_DAYS en la Papelera se borra de verdad (con su historia). */
+  purgeTrash(now = Date.now()): number {
+    const old = (this.db.prepare("SELECT id FROM notes WHERE state = 'archived' AND archived_at IS NOT NULL AND archived_at < ?").all(now - TRASH_DAYS * DAY_MS) as any[]).map((r) => r.id as string);
+    for (const id of old) {
+      this.db.prepare("DELETE FROM notes WHERE id = ?").run(id);
+      this.db.prepare("DELETE FROM note_events WHERE note_id = ?").run(id);
+      this.vectors.delete(id);
+      this.vecAt.delete(id);
+    }
+    return old.length;
   }
 
   private row(r: any): Note {
+    let tags: string[] = [];
+    if (r.tags) {
+      try {
+        tags = normalizeTags(JSON.parse(r.tags));
+      } catch {
+        tags = [];
+      }
+    }
+    const useful = r.useful ?? Math.max(r.helpful ?? 0, 0);
+    const notUseful = r.not_useful ?? Math.max(-(r.helpful ?? 0), 0);
     return {
       id: r.id,
       kind: r.kind,
@@ -179,7 +293,15 @@ export class MemoryStore {
       updatedAt: r.updated_at,
       uses: r.uses,
       lastUsed: r.last_used,
-      helpful: r.helpful ?? 0,
+      helpful: useful - notUseful,
+      state: isState(r.state) ? r.state : "active",
+      origin: r.origin ?? null,
+      useful,
+      notUseful,
+      pinned: !!r.pinned,
+      tags,
+      expiresAt: r.expires_at ?? null,
+      archivedAt: r.archived_at ?? null,
     };
   }
 
@@ -188,28 +310,59 @@ export class MemoryStore {
     return r ? this.row(r) : undefined;
   }
 
+  /** Notas por tipo que siguen en la memoria (sin la Papelera). */
   count(): Record<Kind, number> {
     const out: Record<Kind, number> = { lesson: 0, fact: 0, episode: 0 };
-    for (const r of this.db.prepare("SELECT kind, COUNT(*) AS n FROM notes GROUP BY kind").all() as any[]) {
+    for (const r of this.db.prepare("SELECT kind, COUNT(*) AS n FROM notes WHERE state != 'archived' GROUP BY kind").all() as any[]) {
       out[r.kind as Kind] = r.n;
     }
     return out;
   }
 
   list(limit = 200): Note[] {
-    return (this.db.prepare("SELECT * FROM notes ORDER BY updated_at DESC LIMIT ?").all(limit) as any[]).map((r) =>
-      this.row(r),
-    );
+    return (this.db.prepare("SELECT * FROM notes WHERE state != 'archived' ORDER BY updated_at DESC LIMIT ?").all(limit) as any[]).map((r) => this.row(r));
   }
 
-  /** Notas visibles desde el proyecto actual: globales + las de este proyecto. */
-  private visible(project: string | null, kinds: Kind[]): Note[] {
-    const marks = kinds.map(() => "?").join(",");
+  /** Todas, para la ventana (Memoria): con o sin la Papelera. */
+  all(opts: { archived?: boolean } = {}): Note[] {
+    const sql = opts.archived ? "SELECT * FROM notes ORDER BY updated_at DESC" : "SELECT * FROM notes WHERE state != 'archived' ORDER BY updated_at DESC";
+    return (this.db.prepare(sql).all() as any[]).map((r) => this.row(r));
+  }
+
+  /** ¿Tiene vector? (las que no, solo se encuentran por palabras). */
+  hasVector(id: string): boolean {
+    return this.vectors.has(id);
+  }
+
+  /** Vectores de varias notas (el mapa y «se parecen»), al día con lo que escribieron otros procesos. */
+  vectorsFor(ids: string[]): Map<string, Float32Array> {
+    const out = new Map<string, Float32Array>();
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      const rows = this.db.prepare(`SELECT id, embedding, updated_at FROM notes WHERE id IN (${marks(chunk.length)})`).all(...chunk) as any[];
+      for (const r of rows) {
+        this.syncVector(r);
+        const v = this.vectors.get(r.id);
+        if (v) out.set(r.id, v);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Notas visibles desde el proyecto actual: globales + las de este proyecto. Por omisión solo las
+   * que pueden entrar solas a una tarea (nuevas o activas, sin vencer); `states` cambia eso.
+   */
+  private visible(project: string | null, kinds: Kind[], states: readonly State[] = RECALLABLE): Note[] {
+    const now = Date.now();
     const rows = this.db
-      .prepare(`SELECT * FROM notes WHERE kind IN (${marks}) AND (scope = 'global' OR project = ?)`)
-      .all(...kinds, project ?? "") as any[];
+      .prepare(`SELECT * FROM notes WHERE kind IN (${marks(kinds.length)}) AND state IN (${marks(states.length)}) AND (scope = 'global' OR project = ?)`)
+      .all(...kinds, ...states, project ?? "") as any[];
     for (const r of rows) this.syncVector(r);
-    return rows.map((r) => this.row(r));
+    const notes = rows.map((r) => this.row(r));
+    // Vencidas: ya no entran solas (sí se ven en Memoria con «venció»).
+    const forRecall = states.every((s) => (RECALLABLE as readonly string[]).includes(s));
+    return forRecall ? notes.filter((n) => recallable(n, now)) : notes;
   }
 
   /** Otros procesos (otras tareas, la retrospectiva de Pilas) también guardan y corrigen notas: su
@@ -217,8 +370,50 @@ export class MemoryStore {
   private syncVector(r: any) {
     if (this.vecAt.get(r.id) === r.updated_at) return;
     if (r.embedding) this.vectors.set(r.id, fromBlob(r.embedding));
-    else this.vectors.delete(r.id);
+    else {
+      const blob = r.embedding === undefined ? (this.db.prepare("SELECT embedding FROM notes WHERE id = ?").get(r.id) as any)?.embedding : null;
+      if (blob) this.vectors.set(r.id, fromBlob(blob));
+      else this.vectors.delete(r.id);
+    }
     this.vecAt.set(r.id, r.updated_at);
+  }
+
+  /** ¿Está listo el modelo de embeddings? (espera hasta `waitMs`). */
+  canEmbed(waitMs = 3000): Promise<boolean> {
+    return this.embedder.ready(waitMs);
+  }
+
+  /** Vector de un texto como documento (comparar algo que llega con lo que ya está). */
+  embedDocument(text: string): Promise<Float32Array> {
+    return this.embedder.embedDocument(text);
+  }
+
+  private async embed(text: string): Promise<Float32Array | undefined> {
+    return (await this.embedder.ready(15_000)) ? await this.embedder.embedDocument(text) : undefined;
+  }
+
+  event(noteId: string, kind: EventKind, detail: Record<string, unknown> | null = null, session: string | null = null, at = Date.now()) {
+    this.db.prepare("INSERT INTO note_events (note_id, at, kind, session, detail) VALUES (?, ?, ?, ?, ?)").run(noteId, at, kind, session, detail ? JSON.stringify(detail) : null);
+  }
+
+  /** La historia de una nota, la más reciente primero. */
+  events(noteId: string, limit = 200): NoteEvent[] {
+    return (this.db.prepare("SELECT * FROM note_events WHERE note_id = ? ORDER BY at DESC, id DESC LIMIT ?").all(noteId, limit) as any[]).map((r) => ({
+      id: r.id,
+      noteId: r.note_id,
+      at: r.at,
+      kind: r.kind,
+      session: r.session ?? null,
+      detail: r.detail ? JSON.parse(r.detail) : null,
+    }));
+  }
+
+  /** Eventos de muchas notas a la vez (la ventana: cuántas veces ayudó y dónde se usó cada una). */
+  eventsSince(since: number, kinds?: EventKind[]): NoteEvent[] {
+    const rows = kinds?.length
+      ? (this.db.prepare(`SELECT * FROM note_events WHERE at >= ? AND kind IN (${marks(kinds.length)}) ORDER BY at DESC`).all(since, ...kinds) as any[])
+      : (this.db.prepare("SELECT * FROM note_events WHERE at >= ? ORDER BY at DESC").all(since) as any[]);
+    return rows.map((r) => ({ id: r.id, noteId: r.note_id, at: r.at, kind: r.kind, session: r.session ?? null, detail: r.detail ? JSON.parse(r.detail) : null }));
   }
 
   async save(input: {
@@ -229,30 +424,42 @@ export class MemoryStore {
     source: string | null;
     replaces?: string;
     force?: boolean;
+    origin?: Origin;
+    state?: State;
+    tags?: string[];
+    pinned?: boolean;
+    expiresAt?: number | null;
+    /** Para la historia: en qué conversación pasó (por omisión, `source`). */
+    session?: string | null;
+    detail?: Record<string, unknown>;
   }): Promise<SaveResult> {
-    const text = input.text.trim();
+    const text = cleanText(input.text).slice(0, MAX_NOTE_CHARS);
     if (!text) throw new Error("texto vacío");
     const project = input.scope === "project" ? input.project : null;
-    const vec = (await this.embedder.ready(15_000)) ? await this.embedder.embedDocument(text) : undefined;
+    const vec = await this.embed(text);
     const now = Date.now();
+    const origin: Origin = input.origin ?? "tool";
+    const session = input.session === undefined ? input.source : input.session;
 
     if (input.replaces) {
       const old = this.get(input.replaces);
       if (!old) throw new Error(`no existe la nota ${input.replaces}`);
       this.db
         .prepare(
-          "UPDATE notes SET text = ?, kind = ?, scope = ?, project = ?, source = ?, updated_at = ?, embedding = ?, embed_model = ? WHERE id = ?",
+          "UPDATE notes SET text = ?, kind = ?, scope = ?, project = ?, source = COALESCE(?, source), updated_at = ?, embedding = ?, embed_model = ? WHERE id = ?",
         )
-        .run(text, input.kind, input.scope, project, input.source, now, vec ? toBlob(vec) : null, vec ? "embeddinggemma-300m" : null, old.id);
+        .run(text, input.kind, input.scope, project, input.source, now, vec ? toBlob(vec) : null, vec ? EMBED_MODEL_NAME : null, old.id);
+      if (old.state === "archived" || old.state === "doubt") this.setStateRow(old.id, initialState(origin), now);
       if (vec) this.vectors.set(old.id, vec);
       else this.vectors.delete(old.id);
       this.vecAt.set(old.id, now);
+      if (old.text !== text) this.event(old.id, "edited", { before: old.text, by: origin, ...input.detail }, session ?? null, now);
       return { status: "updated", note: this.get(old.id)! };
     }
 
     if (vec && !input.force) {
       let best: { id: string; score: number } | undefined;
-      for (const n of this.visible(input.project, [input.kind])) {
+      for (const n of this.visible(input.project, [input.kind], LIVE)) {
         const v = this.vectors.get(n.id);
         if (!v) continue;
         const s = cosine(vec, v);
@@ -264,20 +471,161 @@ export class MemoryStore {
     }
 
     const id = newId();
+    const state = input.state ?? (input.kind === "episode" ? "active" : initialState(origin));
+    const tags = normalizeTags(input.tags ?? []);
     this.db
       .prepare(
-        "INSERT INTO notes (id, kind, scope, project, text, source, created_at, updated_at, embedding, embed_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO notes (id, kind, scope, project, text, source, created_at, updated_at, embedding, embed_model, state, origin, pinned, tags, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.kind, input.scope, project, text, input.source, now, now, vec ? toBlob(vec) : null, vec ? "embeddinggemma-300m" : null);
+      .run(
+        id,
+        input.kind,
+        input.scope,
+        project,
+        text,
+        input.source,
+        now,
+        now,
+        vec ? toBlob(vec) : null,
+        vec ? EMBED_MODEL_NAME : null,
+        state,
+        origin,
+        input.pinned ? 1 : 0,
+        tags.length ? JSON.stringify(tags) : null,
+        input.expiresAt ?? null,
+      );
     if (vec) this.vectors.set(id, vec);
     this.vecAt.set(id, now);
+    this.event(id, origin === "import" ? "imported" : "created", { origin, state, ...input.detail }, session ?? null, now);
     return { status: "saved", note: this.get(id)! };
   }
 
+  /** Cambios desde la ventana (o un ayudante). Solo lo que venga en `patch`; cada cambio deja su evento. */
+  async update(
+    id: string,
+    patch: { text?: string; kind?: Kind; scope?: Scope; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null },
+    by: Origin = "user",
+  ): Promise<Note> {
+    const old = this.get(id);
+    if (!old) throw new Error(`la nota ${id} ya no existe`);
+    const now = Date.now();
+    const sets: string[] = [];
+    const args: any[] = [];
+    const set = (sql: string, v: any) => {
+      sets.push(sql);
+      args.push(v);
+    };
+    if (patch.text !== undefined) {
+      const text = cleanText(patch.text).slice(0, MAX_NOTE_CHARS);
+      if (!text) throw new Error("texto vacío");
+      if (text !== old.text) {
+        const vec = await this.embed(text);
+        set("text = ?", text);
+        set("embedding = ?", vec ? toBlob(vec) : null);
+        set("embed_model = ?", vec ? EMBED_MODEL_NAME : null);
+        if (vec) this.vectors.set(id, vec);
+        else this.vectors.delete(id);
+        this.event(id, "edited", { before: old.text, by }, null, now);
+      }
+    }
+    if (patch.kind && patch.kind !== old.kind) {
+      set("kind = ?", patch.kind);
+      this.event(id, "kind", { from: old.kind, to: patch.kind, by }, null, now);
+    }
+    if (patch.scope && (patch.scope !== old.scope || (patch.scope === "project" && patch.project !== undefined && patch.project !== old.project))) {
+      const project = patch.scope === "project" ? (patch.project ?? old.project) : null;
+      if (patch.scope === "project" && !project) throw new Error("falta el proyecto");
+      set("scope = ?", patch.scope);
+      set("project = ?", project);
+      this.event(id, "scope", { from: old.scope === "project" ? old.project : null, to: project, by }, null, now);
+    }
+    if (patch.tags !== undefined) {
+      const tags = normalizeTags(patch.tags);
+      if (JSON.stringify(tags) !== JSON.stringify(old.tags)) {
+        set("tags = ?", tags.length ? JSON.stringify(tags) : null);
+        this.event(id, "tags", { from: old.tags, to: tags, by }, null, now);
+      }
+    }
+    if (patch.pinned !== undefined && patch.pinned !== old.pinned) {
+      set("pinned = ?", patch.pinned ? 1 : 0);
+      this.event(id, "pinned", { to: patch.pinned, by }, null, now);
+      // Fijarla es confirmarla.
+      if (patch.pinned && (old.state === "new" || old.state === "pending" || old.state === "doubt")) {
+        set("state = ?", "active");
+        this.event(id, "state", { from: old.state, to: "active", by }, null, now);
+      }
+    }
+    if (patch.expiresAt !== undefined && patch.expiresAt !== old.expiresAt) {
+      set("expires_at = ?", patch.expiresAt);
+      this.event(id, "expires", { from: old.expiresAt, to: patch.expiresAt, by }, null, now);
+    }
+    if (!sets.length) return old;
+    set("updated_at = ?", now);
+    this.db.prepare(`UPDATE notes SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
+    this.vecAt.set(id, now);
+    return this.get(id)!;
+  }
+
+  private setStateRow(id: string, state: State, now: number) {
+    this.db.prepare("UPDATE notes SET state = ?, archived_at = ?, updated_at = ? WHERE id = ?").run(state, state === "archived" ? now : null, now, id);
+    this.vecAt.set(id, now);
+  }
+
+  /** Cambia el estado de varias notas (confirmar, poner en duda, archivar, restaurar). Devuelve las que cambiaron. */
+  setState(ids: string[], state: State, opts: { by?: Origin; session?: string | null; reason?: string } = {}): string[] {
+    const now = Date.now();
+    const changed: string[] = [];
+    for (const id of ids) {
+      const n = this.get(id);
+      if (!n || n.state === state) continue;
+      this.setStateRow(id, state, now);
+      this.event(id, "state", { from: n.state, to: state, by: opts.by ?? "user", ...(opts.reason ? { reason: opts.reason } : {}) }, opts.session ?? null, now);
+      changed.push(id);
+    }
+    return changed;
+  }
+
+  /** A la Papelera (30 días). Lo que pedía «borrar» ahora archiva: siempre se puede regresar. */
+  archive(ids: string[], opts: { by?: Origin; session?: string | null; reason?: string } = {}): string[] {
+    return this.setState(ids, "archived", opts);
+  }
+
+  /** De la Papelera (o de en duda) a activa. */
+  restore(ids: string[], opts: { by?: Origin } = {}): string[] {
+    return this.setState(ids, "active", opts);
+  }
+
+  /**
+   * Une varias notas en una (la más vieja se queda con el texto nuevo, las etiquetas de todas y sus
+   * contadores; las demás van a la Papelera con un evento «merged» que dice a cuál se unieron).
+   */
+  async merge(ids: string[], text: string, by: Origin = "user"): Promise<Note> {
+    const notes = [...new Set(ids)].map((id) => this.get(id)).filter((n): n is Note => !!n && n.state !== "archived");
+    if (notes.length < 2) throw new Error("hacen falta dos notas o más");
+    notes.sort((a, b) => a.createdAt - b.createdAt);
+    const [target, ...rest] = notes;
+    const tags = normalizeTags(notes.flatMap((n) => n.tags));
+    await this.update(target.id, { text, tags }, by);
+    const add = rest.reduce((acc, n) => ({ useful: acc.useful + n.useful, notUseful: acc.notUseful + n.notUseful, uses: acc.uses + n.uses }), { useful: 0, notUseful: 0, uses: 0 });
+    this.db
+      .prepare("UPDATE notes SET useful = useful + ?, not_useful = not_useful + ?, helpful = helpful + ?, uses = uses + ? WHERE id = ?")
+      .run(add.useful, add.notUseful, add.useful - add.notUseful, add.uses, target.id);
+    const now = Date.now();
+    for (const n of rest) {
+      this.setStateRow(n.id, "archived", now);
+      this.event(n.id, "merged", { into: target.id, by }, null, now);
+    }
+    this.event(target.id, "merged", { from: rest.map((n) => n.id), texts: rest.map((n) => n.text), by }, null, now);
+    return this.get(target.id)!;
+  }
+
+  /** Borra de verdad (vaciar la Papelera, pruebas). Para «olvidar» se usa `archive`. */
   forget(id: string): Note | undefined {
     const note = this.get(id);
     if (!note) return undefined;
     this.db.prepare("DELETE FROM notes WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM note_events WHERE note_id = ?").run(id);
     this.vectors.delete(id);
     this.vecAt.delete(id);
     return note;
@@ -285,54 +633,70 @@ export class MemoryStore {
 
   /** Calcula embeddings pendientes (notas guardadas mientras el modelo no estaba listo). */
   async backfill(): Promise<number> {
-    const rows = this.db.prepare("SELECT id, text FROM notes WHERE embedding IS NULL").all() as any[];
+    const rows = this.db.prepare("SELECT id, text FROM notes WHERE embedding IS NULL AND state != 'archived'").all() as any[];
     for (const r of rows) {
       const vec = await this.embedder.embedDocument(r.text);
-      this.db.prepare("UPDATE notes SET embedding = ?, embed_model = ? WHERE id = ?").run(toBlob(vec), "embeddinggemma-300m", r.id);
+      this.db.prepare("UPDATE notes SET embedding = ?, embed_model = ? WHERE id = ?").run(toBlob(vec), EMBED_MODEL_NAME, r.id);
       this.vectors.set(r.id, vec);
     }
     return rows.length;
   }
 
-  /** Búsqueda: embeddings si están listos (espera hasta `waitMs`); si no, palabras (FTS5). */
-  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number }): Promise<Hit[]> {
-    const pool = this.visible(opts.project, opts.kinds);
+  /**
+   * Búsqueda: embeddings si están listos (espera hasta `waitMs`); si no, palabras (FTS5). Por
+   * omisión solo lo que puede entrar solo a una tarea; `states` amplía (la retrospectiva, la ventana).
+   */
+  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[] }): Promise<Hit[]> {
+    const pool = this.visible(opts.project, opts.kinds, opts.states ?? RECALLABLE);
+    return this.rank(query, pool, opts.limit, opts.waitMs);
+  }
+
+  /** Igual que `search`, sobre las notas que digas (la ventana busca en todas sus notas). */
+  async rank(query: string, pool: Note[], limit: number, waitMs = 3000): Promise<Hit[]> {
     if (!pool.length) return [];
-    if (await this.embedder.ready(opts.waitMs ?? 3000)) {
+    if (await this.embedder.ready(waitMs)) {
       const q = await this.embedder.embedQuery(query);
       const hits: Hit[] = [];
+      const vecs = this.vectorsFor(pool.filter((n) => !this.vectors.has(n.id)).map((n) => n.id));
       for (const n of pool) {
-        const v = this.vectors.get(n.id);
+        const v = this.vectors.get(n.id) ?? vecs.get(n.id);
         if (!v) continue;
         // Empujones pequeños: lo del proyecto actual y lo que las retrospectivas marcaron útil.
         const score = cosine(q, v) + (n.scope === "project" ? 0.02 : 0) + 0.01 * Math.max(-3, Math.min(3, n.helpful));
         hits.push({ ...n, score, via: "embeddings" });
       }
-      return hits.sort((a, b) => b.score - a.score).slice(0, opts.limit);
+      return hits.sort((a, b) => b.score - a.score).slice(0, limit);
     }
     const fq = ftsQuery(query);
     if (!fq) return [];
     const allowed = new Map(pool.map((n) => [n.id, n]));
     const rows = this.db
       .prepare("SELECT notes.id AS id, bm25(notes_fts) AS rank FROM notes_fts JOIN notes ON notes.rowid = notes_fts.rowid WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?")
-      .all(fq, opts.limit * 4) as any[];
+      .all(fq, Math.max(limit * 4, 200)) as any[];
     return rows
       .filter((r) => allowed.has(r.id))
-      .slice(0, opts.limit)
+      .slice(0, limit)
       .map((r) => ({ ...allowed.get(r.id)!, score: -r.rank, via: "palabras" as const }));
   }
 
-  /** Ajusta la utilidad de una nota; si baja de -2 se considera obsoleta y se borra. */
-  rate(id: string, delta: number): "kept" | "deleted" | "missing" {
-    const note = this.get(id);
-    if (!note) return "missing";
-    const next = note.helpful + delta;
-    if (next <= -3) {
-      this.forget(id);
-      return "deleted";
-    }
-    this.db.prepare("UPDATE notes SET helpful = ? WHERE id = ?").run(next, id);
-    return "kept";
+  /** Califica una nota que se usó (retrospectiva, o tú desde la tarea). Devuelve su estado nuevo. */
+  judge(id: string, verdict: Verdict, opts: { session?: string | null; by?: Origin; reason?: string } = {}): State | "missing" {
+    const n = this.get(id);
+    if (!n) return "missing";
+    const r = afterRating(n, verdict);
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE notes SET useful = ?, not_useful = ?, helpful = ?, state = ?, archived_at = CASE WHEN ? = 'archived' THEN archived_at ELSE NULL END WHERE id = ?")
+      .run(r.useful, r.notUseful, r.useful - r.notUseful, r.state, r.state, id);
+    this.event(id, "rated", { verdict, by: opts.by ?? "retro", ...(opts.reason ? { reason: opts.reason } : {}) }, opts.session ?? null, now);
+    if (r.state !== n.state) this.event(id, "state", { from: n.state, to: r.state, by: opts.by ?? "retro", reason: verdict }, opts.session ?? null, now);
+    return r.state;
+  }
+
+  /** Compatibilidad: +1 = «ayudó», −1 = «no venía al caso». Ya no borra: a lo más, en duda. */
+  rate(id: string, delta: number): "kept" | "doubt" | "missing" {
+    const s = this.judge(id, delta > 0 ? "useful" : "irrelevant");
+    return s === "missing" ? "missing" : s === "doubt" ? "doubt" : "kept";
   }
 
   hasRetro(sessionFile: string): boolean {
@@ -386,9 +750,44 @@ export class MemoryStore {
     return r ? { sessionFile: r.session_file, at: r.at, model: r.model, result: JSON.parse(r.result ?? "null") } : undefined;
   }
 
-  markUsed(ids: string[]) {
+  /** Retrospectivas que sí corrieron, las más recientes primero (Memoria › Cómo lo aprendió). */
+  retros(limit = 100): RetroRecord[] {
+    return (this.db.prepare("SELECT * FROM retros WHERE model IS NOT '-' ORDER BY at DESC LIMIT ?").all(limit) as any[]).map((r) => {
+      let result: unknown = null;
+      try {
+        result = JSON.parse(r.result ?? "null");
+      } catch {
+        result = null;
+      }
+      return { sessionFile: r.session_file, at: r.at, model: r.model, result };
+    });
+  }
+
+  /** Cuántas conversaciones quedaron sin retrospectiva por ser cortas o de subagente. */
+  skippedRetros(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM retros WHERE model IS '-'").get() as any)?.n ?? 0;
+  }
+
+  recordImport(r: ImportRecord) {
+    this.db.prepare("INSERT OR REPLACE INTO imports (id, at, title, format, count, source) VALUES (?, ?, ?, ?, ?, ?)").run(r.id, r.at, r.title, r.format, r.count, r.source);
+  }
+
+  imports(limit = 100): ImportRecord[] {
+    return (this.db.prepare("SELECT * FROM imports ORDER BY at DESC LIMIT ?").all(limit) as any[]).map((r) => ({ id: r.id, at: r.at, title: r.title, format: r.format, count: r.count, source: r.source ?? null }));
+  }
+
+  /** Notas que entraron con una importación (para deshacerla). */
+  importedBy(importId: string): string[] {
+    return (this.db.prepare("SELECT DISTINCT note_id FROM note_events WHERE kind = 'imported' AND json_extract(detail, '$.import') = ?").all(importId) as any[]).map((r) => r.note_id);
+  }
+
+  /** Se usó en un turno (o en la tarea de un subagente): suma y deja rastro en su historia. */
+  markUsed(ids: string[], session: string | null = null) {
     const stmt = this.db.prepare("UPDATE notes SET uses = uses + 1, last_used = ? WHERE id = ?");
     const now = Date.now();
-    for (const id of ids) stmt.run(now, id);
+    for (const id of ids) {
+      stmt.run(now, id);
+      this.event(id, "used", null, session, now);
+    }
   }
 }
