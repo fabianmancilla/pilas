@@ -79,7 +79,9 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 - Puede **usar tu escritorio** (abrir apps, hacer clic, escribir), siempre con tu permiso.
 - **Memoria** con su propia sección: ves qué sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa;
   la corriges, le enseñas, la ves como mapa de temas y la llevas o traes (a otra Pilas, a un `AGENTS.md` o
-  `CLAUDE.md`, o a la memoria de MCP).
+  `CLAUDE.md`, o a la memoria de MCP). Se cuida sola: cada proyecto tiene su cuaderno con lo más probado,
+  lo que dejó de ayudar o cita archivos que ya no existen deja de usarse y te lo dice, y en sus ratos libres
+  Pilas te propone unir, ordenar y aprender de tus conversaciones (nada cambia sin ti).
 
 ## Tú eliges quién hace el trabajo
 

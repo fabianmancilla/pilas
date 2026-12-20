@@ -76,7 +76,7 @@ No medido: el recuerdo efímero cambia el último mensaje del usuario solo duran
 | 12 | Tarea sin memoria: ni usa ni crea notas. | 9 | [4] | Bajo |
 | 13 | Aprender de las fallas: la fricción que ya se registra (`pilas-friction`) como materia de lecciones. | 3 | [9] | Bajo |
 
-Qué se hizo y qué se midió de 1–4 y 6: §19.
+Qué se hizo y qué se midió de 1–4 y 6: §19; de 7–10: §20.
 
 Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas y un solo usuario cuesta más de lo que da; de ahí solo tomo la vigencia.
 
@@ -429,7 +429,7 @@ Cómo lo entendí:
 | **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic); sin filtros de líneas todavía (§18) |
 | **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | hecha (20 dic) |
 | **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | hecha (20 dic, §19): 1, 2, 3 y 6; la 4 medida y descartada |
-| **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | pendiente |
+| **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | hecha (20 dic, §20): 7, 8, 9 y 10; la 13 sigue pendiente |
 
 ## 18. Lo construido (20 dic) y lo que falta
 
@@ -450,7 +450,7 @@ Falta, en orden:
 
 1. **Filtros del mapa** (ver u ocultar líneas, solo en duda o nuevas) y «Unir» desde las vecinas muy parecidas.
 2. **Probar Traer con un archivo de verdad** (soltar y elegir): se probó pegando texto; el archivo usa el mismo camino.
-3. **M6 · Se cuida sola** (§3): caducidad sin refuerzo, evidencia, consolidación en ratos libres; y el cuaderno por proyecto (técnica 10), que §19 señala como lo que más ayudaría.
+3. ~~M6 · Se cuida sola~~: hecha (§20).
 4. Pasar Equipo › skills como lugar natural de los skills (decisión 1).
 
 ## 19. M5 · Recuerda mejor (20 dic): lo medido y lo decidido
@@ -495,6 +495,54 @@ Lo que dicen tus calificaciones (y por qué el corte no se afina más): las nota
 Por eso el cambio de corte es moderado (menos notas, sobre todo las de relleno) y el peso de lo que aprende pasa a las calificaciones, que ahora también das tú desde la tarea, por turno. Con más calificaciones, el mismo `memory-test.ts --real` dirá si conviene apretar.
 
 Sin cambio de tokens fijos: las herramientas y su texto son los mismos; el bloque de recuerdo baja de 2.5 a 2.1 notas por turno en promedio. Probado con Pi (`smoke`) sobre la memoria sintética de la Pilas de prueba: «Voy a instalar una herramienta que bajé de GitHub…» trajo solo la nota de verificar al publicador (0.52).
+
+## 20. M6 · Se cuida sola (20 dic): cuaderno por proyecto, vigencia, evidencia y ratos libres
+
+Lo que cambió, en una frase: lo más probado de cada proyecto va fijo en cada tarea de ahí; lo que dejó de ayudar o se apoya en algo que ya no existe deja de usarse solo y te lo dice; y una vez al día, en un rato libre, Pilas revisa la memoria y **propone** (unir, volver «para todo», pasar a Siempre presente, una lección nueva). Nada que cambie texto, alcance o Siempre presente se aplica sin ti.
+
+| # (§3) | Técnica | Cómo quedó |
+|---|---|---|
+| 10 | Cuaderno por proyecto | En cada tarea de un proyecto va, como sección fija del prompt (`cuaderno_proyecto`, junto al núcleo; Pi solo lo vuelve a mandar si cambia, así el proveedor lo guarda en caché), lo que enseñaste de ese proyecto, lo fijado y lo que ya ayudó más de lo que estorbó (`memory-rules.ts › notebookEligible`), en ese orden y con tope de 600 tokens (`PILAS_NOTEBOOK_CAP`). Lo que va ahí no compite en el recuerdo de cada turno. Lo «para todo» no entra: eso es Siempre presente. La retrospectiva ve qué estuvo en el cuaderno (`pilas-notebook` en la sesión) y de ahí solo cuenta «incorrecta»: que una nota fija «no viniera al caso» en una conversación no la desgasta. |
+| 7 | Vigencia sin refuerzo | Cada nota lleva su último refuerzo (`reinforced_at`): un «ayudó», tu «Está bien» o «Sigue vigente», corregirla o fijarla. Usarla no cuenta (como Copilot [2]). A los 90 días sin refuerzo deja de entrar sola y pasa a «en duda» con el motivo. No vence lo que enseñaste ni lo fijado. |
+| 8 | Evidencia | Al guardar, la nota recuerda los archivos y carpetas que cita **y que existían** (rutas absolutas, `~/…`, relativas al proyecto, entre comillas invertidas o nombres como `vercel.json` en su raíz; nunca `node_modules`, `target`, `dist` ni lo generado). Justo antes de usarla (cuaderno, recuerdo de cada turno y lo que se pasa a subagentes) se comprueba que sigan ahí; si falta uno, no se usa y pasa a «en duda»: «ya no existe src/checkout.ts». Aunque esté fijada: es un hecho, como «incorrecta». |
+| 9 | Ratos libres | `src-tauri/src/tend.rs` lanza `engine/helpers/memory-tend.ts` una vez al día (la primera a los 10 min de abrir), solo cuando no hay tareas trabajando, en cola ni retrospectivas. Sin modelo: evidencia de las notas de antes, vigencia, lo que lleva 30 días en duda a la Papelera, y lo «para todo» que ayudó 5 veces o más (y el triple de las que no) → propone Siempre presente. Con el modelo barato (y **solo uno remoto**: esto corre sin nadie mirando y no debe cargar un modelo local pesado; si no hay, solo lo de sin modelo): unir notas desde 0.80 de parecido, volver «para todo» lo mismo en dos proyectos y una lección de lo que se repite en 3 o más resúmenes nuevos de un proyecto. Como mucho 6 llamadas por pasada y nunca la misma propuesta dos veces (aplicada o descartada). |
+
+**En la ventana** (Memoria › Lo que sabe):
+
+- **Línea del motor:** «revisada hace 2 h · revisar ahora». La pasada a mano hace lo mismo que la del día; al terminar dice qué hizo («1 sin refuerzo en 90 días · 3 propuestas»).
+- **Por revisar › Pilas propone:** una tarjeta por propuesta con el porqué («dicen casi lo mismo (90 %)», «lo mismo en «Tienda web» y «Acme»», «ayudó 6 veces en tus tareas», «se repite en 3 conversaciones»), las notas de origen (se abren) y cómo quedaría, marcado con el acento. Descartar · Corregir (el texto se vuelve editable) · la acción con su nombre: Unir, Una sola para todo, Pasar a Siempre presente, Guardar la lección. Lo que ya propone unir no se repite en «Se parecen». El número del menú las cuenta.
+- **En duda, con su motivo:** «Su archivo ya no está» (ya no existe src/checkout.ts) y «Sin refuerzo» (con «Sigue vigente», que la renueva otros 90 días), además de lo de antes.
+- **Cuaderno del proyecto** (en el alcance de un proyecto, donde «para todo» tiene Siempre presente): cuántos tokens usa de 600, qué va y por qué (la enseñaste, fijada, ayudó 3 de 4), sacar una nota (no vuelve a entrar sola), las que califican pero no caben (fijarla la pone primero) y las que sacaste (regresarla).
+- **Nota abierta:** si va en el cuaderno y cómo cambiarlo, en qué archivos se apoya (tachado y en ámbar el que ya no existe), y «sin refuerzo desde…» con «Sigue vigente». La lista marca con un ícono lo que va en el cuaderno y dice «sin refuerzo». La historia cuenta por qué cambió: «Pasó a en duda: ya no existe checkout.ts», «A la Papelera: llevaba un mes en duda».
+
+**Esquema v3** (migración aditiva con respaldo `memory.db.antes-v3.bak`): `notes` suma `reinforced_at` (al migrar, su último «ayudó» o su última edición), `notebook_off` y `evidence`; tablas `suggestions` (qué propuso, sobre qué notas y si la aplicaste o descartaste; una clave evita repetirla) y `meta` (la última pasada y hasta qué resumen se destiló cada proyecto).
+
+**Medido con una copia de tu memoria** (`scratch`, solo números; 72 notas vivas, 4 proyectos):
+
+| | |
+|---|---|
+| Cuaderno del proyecto con más notas | 3 notas, 584 de 600 tokens; otras 3 califican y no caben. Lo visible desde ese proyecto: 41 notas, ~5 mil tokens. |
+| Los otros tres | 1 nota (96 tokens), ninguna, 1 nota (59 tokens). |
+| Notas con evidencia | 27 de 72 (38 rutas); ninguna apunta a algo que ya no exista. |
+| Sin refuerzo en 90 días | 0 (la nota más vieja tiene 13 días). |
+| Lo que propondría una pasada | 2 uniones y 3 a Siempre presente; 5 llamadas al modelo, 0.1 s sin contar el modelo. |
+
+En la Pilas de prueba (memoria sintética): la pasada sin modelo puso «en duda» la nota del archivo borrado y la de 120 días sin refuerzo, y propuso Siempre presente; con GLM-5 Turbo, 4 llamadas en 9.7 s: 2 uniones, 1 «para todo» y 1 lección de los tres resúmenes del deploy («verificar que VITE_API_URL esté en .env.production»). Aplicadas desde la ventana: la otra nota a la Papelera, la de dos proyectos quedó una sola «para todo», la línea entró a Siempre presente (51 de 150 tokens) y su nota se archivó, la lección entró activa en su proyecto.
+
+Pruebas sin modelo: `engine/scripts/memory-m6-test.ts` (migración v2 → v3, cuaderno, vigencia, evidencia, la pasada con un modelo falso, aplicar cada propuesta, el tope de Siempre presente y la retrospectiva con el cuaderno), en `npm test`; `tend::tests::una_vez_al_dia` en Rust.
+
+Decisiones:
+
+- **El cuaderno es por proyecto, no uno global:** lo que más ayudó fueron datos de contexto general de un proyecto (§19), que no se parecen a ninguna consulta. Lo global ya tiene su capa (Siempre presente, que solo escribes tú).
+- **El tope de 600 tokens** deja entrar 3 notas largas del proyecto más grande. Subirlo es una variable; antes conviene que unir y corregir las acorte.
+- **Proponer, no aplicar:** unir o mover cambia lo que Pilas sabe; el envenenamiento de memoria [18] entra justo por escrituras sin revisión. Lo único que Pilas cambia sola es el estado (en duda, Papelera), con motivo y reversible.
+- **Solo un modelo remoto en ratos libres:** dos modelos locales pesados a la vez ya congelaron Windows (memoria unificada).
+
+Falta:
+
+1. Técnica 13: usar la fricción registrada (`pilas-friction`) como materia de lecciones.
+2. Que la evidencia sostenga también comandos (`npm run build`, `pnpm db:generate`) contra `package.json` y no solo archivos.
+3. Filtros del mapa y probar Traer con un archivo de verdad (§18).
 
 ## Fuentes
 
