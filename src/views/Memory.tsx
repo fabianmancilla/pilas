@@ -3,6 +3,8 @@
  * Pestañas: Lo que sabe · Mapa · Cómo lo aprendió. A la izquierda los alcances (todas, para todo, cada
  * proyecto, Papelera). Traer y llevar actúan sobre lo que estás viendo. Todo pasa por el comando
  * `memory` de Rust (work/memory.ts); nada se borra de golpe: archivar manda a la Papelera, con Deshacer.
+ * M6 (§20): el cuaderno de cada proyecto, la evidencia y la vigencia de cada nota, y lo que Pilas
+ * propone al cuidarla (Por revisar › Pilas propone): nada de eso cambia sin ti.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Counter, Icon, IconButton, notify, PopMenu, rovingKeys, Select, StateBadge, tabStop, type StateTone } from "../ui";
@@ -21,15 +23,22 @@ import {
   memoryProbe,
   memorySearch,
   memorySetState,
+  memorySuggestionApply,
+  memorySuggestionDismiss,
+  memoryTendNow,
   memoryTouched,
   memoryUpdate,
+  NOTEBOOK_CAP,
   SIMILAR_AT,
+  STALE_DAYS,
   useMemoryStamp,
   type MemEvent,
   type MemKind,
   type MemNote,
   type MemOverview,
   type MemState,
+  type MemSuggestion,
+  type MemTend,
 } from "../work/memory";
 import { BringPanel, CarryPanel } from "./MemoryCarry";
 import { LearnedTab } from "./MemoryLearned";
@@ -142,7 +151,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
     ["map", "Mapa", null],
     ["learned", "Cómo lo aprendió", null],
   ];
-  const review = useMemo(() => (data?.notes ?? []).filter((n) => n.state === "pending" || n.state === "doubt" || expired(n)).length, [data]);
+  const review = useMemo(() => (data?.notes ?? []).filter((n) => n.state === "pending" || n.state === "doubt" || expired(n)).length + (data?.suggestions?.length ?? 0), [data]);
 
   return (
     <div className="mm">
@@ -335,6 +344,7 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
         {!trash && <EngineLine data={data} onChanged={onChanged} />}
         {!trash && <ReviewSection data={data} scope={scope} onOpen={setOpen} onMerge={setMerging} onChanged={onChanged} />}
         {showCore && <CoreSection core={data.core} onChanged={onChanged} />}
+        {!showCore && !trash && <NotebookSection data={data} scope={scope} onOpen={setOpen} onChanged={onChanged} />}
         {merging && <MergeCard data={data} ids={merging} onClose={() => setMerging(null)} onChanged={onChanged} />}
         {carry && <CarryPanel data={data} ids={carry} onClose={() => setCarry(null)} />}
         {teaching && !trash && <TeachCard data={data} scope={scope} onClose={() => setTeaching(false)} onChanged={onChanged} onOpen={setOpen} />}
@@ -431,9 +441,41 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
 
 // ─────────────────────────────── Motor ───────────────────────────────
 
+/** Lo que hizo una pasada de cuidado, en una frase. */
+function tendSummary(t: MemTend): string {
+  const p = t.proposed ?? { merge: 0, global: 0, core: 0, lesson: 0 };
+  const proposed = p.merge + p.global + p.core + p.lesson;
+  const parts = [
+    t.missing && `${t.missing} ${t.missing === 1 ? "cita un archivo" : "citan archivos"} que ya no existe${t.missing === 1 ? "" : "n"}`,
+    t.stale && `${t.stale} sin refuerzo en ${STALE_DAYS} días`,
+    t.archived && `${t.archived} a la Papelera (llevaba${t.archived === 1 ? "" : "n"} un mes en duda)`,
+    proposed && `${proposed} ${proposed === 1 ? "propuesta" : "propuestas"}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "todo en orden";
+}
+
 function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => void }) {
   const [probe, setProbe] = useState<{ ok: boolean; error?: string; mode?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tending, setTending] = useState(false);
+  const tendNow = () => {
+    setTending(true);
+    memoryTendNow().then(
+      (t) => {
+        setTending(false);
+        onChanged();
+        notify(`Revisada: ${tendSummary(t)}${t.error ? ` (el modelo falló: ${t.error})` : !t.model ? " (sin modelo con cuenta: solo lo que no lo necesita)" : ""}`);
+      },
+      (e) => {
+        setTending(false);
+        toastError(e);
+      },
+    );
+  };
+  const t = data.tend;
+  const tendTip = t
+    ? `La última vez (${new Date(t.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}): ${tendSummary(t)}. Pilas la revisa sola una vez al día, cuando no hay tareas trabajando.`
+    : "Pilas la revisa sola una vez al día, cuando no hay tareas trabajando: archivos que ya no existen, lo que dejó de ayudar y lo que conviene unir.";
   useEffect(() => {
     let alive = true;
     memoryProbe().then(
@@ -480,6 +522,17 @@ function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => v
           {busy ? "calculando…" : `${missing} sin calcular · calcular ya`}
         </button>
       )}
+      <span className="mm-engine-tend" title={tendTip}>
+        {tending ? "revisándola…" : t ? `revisada ${fmtAgo(t.at)}` : "sin revisar todavía"}
+        {!tending && (
+          <>
+            {" · "}
+            <button type="button" className="linkbtn" onClick={tendNow}>
+              revisar ahora
+            </button>
+          </>
+        )}
+      </span>
       <span className="mm-engine-r" title={coreTip}>
         núcleo {data.core.tokens} de {data.core.cap} tokens
       </span>
@@ -511,8 +564,11 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
     };
   }, [stamp]);
   const live = new Map(notes.map((n) => [n.id, n]));
-  const close = pairs.filter((p) => live.has(p.a) && live.has(p.b)).slice(0, 6);
-  const total = pending.length + doubt.length + late.length + fresh.length + close.length;
+  // Lo que Pilas propone a unir no se repite abajo en «Se parecen».
+  const proposed = (data.suggestions ?? []).filter((s) => suggestionInScope(s, data, scope));
+  const inProposal = new Set(proposed.flatMap((s) => (s.kind === "merge" || s.kind === "global" ? [s.notes.join("|"), [...s.notes].reverse().join("|")] : [])));
+  const close = pairs.filter((p) => live.has(p.a) && live.has(p.b) && !inProposal.has(`${p.a}|${p.b}`)).slice(0, 6);
+  const total = pending.length + doubt.length + late.length + fresh.length + close.length + proposed.length;
   if (!total) return null;
 
   const act = async (ids: string[], state: MemState, text: string) => {
@@ -570,30 +626,36 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
           }
         />
       ))}
-      {doubt.map((n) => (
-        <ReviewCard
-          key={n.id}
-          n={n}
-          data={data}
-          tone="need"
-          label="En duda"
-          why={n.useful === 0 ? `no ayudó en ${n.notUseful} ${n.notUseful === 1 ? "tarea" : "tareas"}` : `ayudó ${n.useful}, no venía al caso ${n.notUseful}`}
-          onOpen={() => onOpen(n.id)}
-          actions={
-            <>
-              <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
-                Archivar
-              </Button>
-              <Button size="sm" onClick={() => onOpen(n.id)}>
-                Corregir
-              </Button>
-              <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", "De vuelta: se usa otra vez")}>
-                Sí sirve
-              </Button>
-            </>
-          }
-        />
+      {proposed.map((s) => (
+        <SuggestionCard key={s.id} s={s} data={data} onOpen={onOpen} onChanged={onChanged} />
       ))}
+      {doubt.map((n) => {
+        const reason = n.doubtWhy?.reason;
+        return (
+          <ReviewCard
+            key={n.id}
+            n={n}
+            data={data}
+            tone="need"
+            label={reason === "stale" ? "Sin refuerzo" : reason === "evidence" ? "Su archivo ya no está" : "En duda"}
+            why={doubtWhy(n)}
+            onOpen={() => onOpen(n.id)}
+            actions={
+              <>
+                <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
+                  Archivar
+                </Button>
+                <Button size="sm" onClick={() => onOpen(n.id)}>
+                  Corregir
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", reason === "stale" ? "Sigue vigente: otros 90 días" : "De vuelta: se usa otra vez")}>
+                  {reason === "stale" ? "Sigue vigente" : "Sí sirve"}
+                </Button>
+              </>
+            }
+          />
+        );
+      })}
       {late.map((n) => (
         <ReviewCard
           key={n.id}
@@ -667,6 +729,132 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   );
 }
 
+/** Por qué está en duda, en palabras: lo dice el cambio que la puso ahí. */
+function doubtWhy(n: MemNote): string {
+  const w = n.doubtWhy;
+  if (w?.reason === "evidence") {
+    const gone = n.missing.length ? n.missing : ((w.missing as string[] | undefined) ?? []);
+    return gone.length ? `ya no existe ${gone.join(", ")}` : "uno de sus archivos no estaba (ya volvió)";
+  }
+  if (w?.reason === "stale") return `${STALE_DAYS} días sin que ayudara ni la confirmaras; ya no entra sola`;
+  if (w?.verdict === "wrong" || w?.reason === "wrong") return "dijeron que era incorrecta";
+  return n.useful === 0 ? `no ayudó en ${n.notUseful} ${n.notUseful === 1 ? "tarea" : "tareas"}` : `ayudó ${n.useful}, no venía al caso ${n.notUseful}`;
+}
+
+/** ¿La propuesta toca lo que estás viendo? */
+function suggestionInScope(s: MemSuggestion, data: MemOverview, scope: string): boolean {
+  if (scope === "all") return true;
+  if (scope === "trash") return false;
+  if (s.kind === "core") return scope === "global";
+  if (s.kind === "lesson") return typeof s.detail?.project === "string" && normKey(s.detail.project) === normKey(scope);
+  return s.notes.some((id) => {
+    const n = data.notes.find((x) => x.id === id);
+    return !!n && inScope(n, scope);
+  });
+}
+
+const PROPOSAL: Record<MemSuggestion["kind"], { label: string; icon: "merge" | "tray" | "pin" | "think"; verb: string }> = {
+  merge: { label: "Unir", icon: "merge", verb: "Unir" },
+  global: { label: "Para todo", icon: "tray", verb: "Una sola, para todo" },
+  core: { label: "Siempre presente", icon: "pin", verb: "Pasar a Siempre presente" },
+  lesson: { label: "Lección nueva", icon: "think", verb: "Guardar la lección" },
+};
+
+/**
+ * Lo que Pilas propone al cuidar la memoria: el porqué, las notas de origen y cómo quedaría (lo puedes
+ * corregir antes). Nada cambia hasta que lo aplicas; descartarla hace que no lo vuelva a proponer.
+ */
+function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data: MemOverview; onOpen: (id: string) => void; onChanged: () => void }) {
+  const [text, setText] = useState(s.text ?? "");
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const meta = PROPOSAL[s.kind];
+  const notes = s.notes.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
+  const why =
+    s.kind === "merge"
+      ? `dicen casi lo mismo (${Math.round(Number(s.detail?.score ?? 0.8) * 100)} %)`
+      : s.kind === "global"
+        ? `lo mismo en ${[...new Set(notes.map((n) => `«${scopeName(n, data)}»`))].join(" y ")}`
+        : s.kind === "core"
+          ? `ayudó ${s.detail?.useful ?? notes[0]?.useful ?? 0} veces en tus tareas; así va en todas sin buscarla`
+          : `se repite en ${s.notes.length} conversaciones de «${scopeName({ scope: "project", project: String(s.detail?.project ?? "") }, data)}»`;
+  const apply = async () => {
+    setBusy(true);
+    const before = data.core.text;
+    try {
+      const r = await memorySuggestionApply(s.id, text.trim() !== (s.text ?? "").trim() ? text : undefined);
+      onChanged();
+      if (s.kind === "lesson" && r.note) notify("Guardada: ya se usa en las tareas de ese proyecto", { undo: () => void memorySetState([r.note!.id], "archived").then(onChanged, toastError) });
+      else if (s.kind === "core") notify("En Siempre presente: va en todas las conversaciones nuevas", { undo: () => void Promise.all([memoryCore(before), memorySetState(s.notes, "active")]).then(onChanged, toastError) });
+      else notify(s.kind === "global" ? "Una sola nota, para todo: la otra quedó en la Papelera" : "Unidas: la otra quedó en la Papelera");
+    } catch (e) {
+      toastError(e);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dismiss = async () => {
+    try {
+      await memorySuggestionDismiss(s.id);
+      onChanged();
+      notify("Descartada: Pilas no lo vuelve a proponer");
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return (
+    <div className="mm-rcard mm-prop">
+      <div className="mm-rcard-head">
+        <StateBadge tone="review" icon={meta.icon}>
+          Pilas propone · {meta.label}
+        </StateBadge>
+        <span className="mm-why">{why}</span>
+      </div>
+      {(s.kind === "merge" || s.kind === "global") && notes.length > 1 && (
+        <div className="mm-pair">
+          {notes.map((n) => (
+            <button key={n.id} type="button" className="mm-pair-note" onClick={() => onOpen(n.id)} title="Abrir">
+              {n.text}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mm-prop-text">
+        <span className="mm-hint">{s.kind === "core" ? "La línea que se agregaría:" : s.kind === "lesson" ? "La lección:" : "Quedaría así:"}</span>
+        {editing ? (
+          <textarea
+            className="well mm-textarea"
+            autoFocus
+            rows={Math.max(2, Math.ceil(text.length / 95))}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") (setText(s.text ?? ""), setEditing(false));
+            }}
+            aria-label="Cómo quedaría"
+          />
+        ) : (
+          <p className="mm-prop-result">{text}</p>
+        )}
+      </div>
+      <div className="mm-rcard-actions">
+        <Button size="sm" variant="ghost" onClick={() => void dismiss()}>
+          Descartar
+        </Button>
+        {!editing && (
+          <Button size="sm" onClick={() => setEditing(true)}>
+            Corregir
+          </Button>
+        )}
+        <Button size="sm" variant="primary" icon={meta.icon} sending={busy} disabled={!text.trim()} onClick={() => void apply()}>
+          {meta.verb}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function pendingWhy(n: MemNote, data: MemOverview): string {
   const ev = data.events.find((e) => e.noteId === n.id && e.kind === "imported");
   const flags = (ev?.detail?.flags as string[] | undefined) ?? [];
@@ -688,6 +876,86 @@ function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote
       </button>
       <div className="mm-rcard-actions">{actions}</div>
     </div>
+  );
+}
+
+// ─────────────────────────────── Cuaderno del proyecto ───────────────────────────────
+
+/** Por qué va en el cuaderno. */
+function whyInBook(n: MemNote): string {
+  if (n.pinned) return "fijada";
+  if (n.origin === "user") return "la enseñaste";
+  return `ayudó ${n.useful} de ${n.useful + n.notUseful}`;
+}
+
+/**
+ * El cuaderno de un proyecto (técnica 10, §20): lo más probado de ahí va en cada tarea sin buscarlo
+ * (fijo, así el proveedor lo guarda en caché). Lo demás entra solo cuando viene al caso.
+ */
+function NotebookSection({ data, scope, onOpen, onChanged }: { data: MemOverview; scope: string; onOpen: (id: string) => void; onChanged: () => void }) {
+  const [more, setMore] = useState<"left" | "off" | null>(null);
+  const key = Object.keys(data.notebooks ?? {}).find((k) => normKey(k) === normKey(scope));
+  const nb = key ? data.notebooks![key] : null;
+  const byId = new Map(data.notes.map((n) => [n.id, n]));
+  const pick = (ids: string[]) => ids.map((id) => byId.get(id)).filter((n): n is MemNote => !!n);
+  const notes = pick(nb?.ids ?? []);
+  const left = pick(nb?.left ?? []);
+  const off = data.notes.filter((n) => n.notebookOff && n.kind !== "episode" && inScope(n, scope));
+  const name = data.places.find((p) => normKey(p.key) === normKey(scope))?.name ?? "este proyecto";
+  const cap = nb?.cap ?? NOTEBOOK_CAP;
+  const tokens = nb?.tokens ?? 0;
+  const patch = async (n: MemNote, p: Parameters<typeof memoryUpdate>[1], back: Parameters<typeof memoryUpdate>[1], msg: string) => {
+    try {
+      await memoryUpdate(n.id, p);
+      onChanged();
+      notify(msg, { undo: () => void memoryUpdate(n.id, back).then(onChanged, toastError) });
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const row = (n: MemNote, meta: string, action: ReactNode) => (
+    <div key={n.id} className="mm-fresh-row">
+      <button type="button" className="mm-fresh-text" onClick={() => onOpen(n.id)} title="Abrir">
+        {n.text}
+      </button>
+      <span className="mm-fresh-meta">{meta}</span>
+      {action}
+    </div>
+  );
+  return (
+    <section className="mm-sec" aria-labelledby="mm-nb-h">
+      <div className="mm-sec-head">
+        <h2 id="mm-nb-h">Cuaderno del proyecto</h2>
+        <span className="mm-count" title="Lo que cuesta en cada tarea de este proyecto">
+          {tokens} de {cap} tokens
+        </span>
+        <span className="rule" />
+      </div>
+      <div className="mm-fresh mm-nb">
+        <p className="mm-hint mm-nb-hint">
+          Va en cada tarea de «{name}» sin buscarlo: lo que enseñaste, lo fijado y lo que ya ayudó más de lo que estorbó. Lo demás entra solo cuando viene al caso.
+        </p>
+        {notes.length === 0 && <p className="mm-empty">Vacío por ahora: aquí entra lo que le enseñes de este proyecto y lo que le ayude en sus tareas.</p>}
+        {notes.map((n) => row(n, whyInBook(n), <IconButton icon="minus" label="Sacar del cuaderno (entra solo cuando venga al caso)" onClick={() => void patch(n, { notebookOff: true }, { notebookOff: false }, "Fuera del cuaderno: entra solo cuando venga al caso")} />))}
+        {(left.length > 0 || off.length > 0) && (
+          <div className="mm-nb-more">
+            {left.length > 0 && (
+              <button type="button" className="linkbtn" aria-expanded={more === "left"} onClick={() => setMore((m) => (m === "left" ? null : "left"))}>
+                {left.length} {left.length === 1 ? "califica pero no cabe" : "califican pero no caben"}
+              </button>
+            )}
+            {off.length > 0 && (
+              <button type="button" className="linkbtn" aria-expanded={more === "off"} onClick={() => setMore((m) => (m === "off" ? null : "off"))}>
+                {off.length} que sacaste
+              </button>
+            )}
+          </div>
+        )}
+        {more === "left" &&
+          left.map((n) => row(n, `${whyInBook(n)} · no cabe`, <IconButton icon="pin" label="Fijarla: va primero en el cuaderno" onClick={() => void patch(n, { pinned: true }, { pinned: false }, "Fijada: va primero en el cuaderno")} />))}
+        {more === "off" && off.map((n) => row(n, "la sacaste", <IconButton icon="undo" label="Regresarla al cuaderno" onClick={() => void patch(n, { notebookOff: false }, { notebookOff: true }, "De vuelta en el cuaderno")} />))}
+      </div>
+    </section>
   );
 }
 
@@ -790,10 +1058,16 @@ function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote;
               <Icon name="pin" small />
             </span>
           )}
+          {n.inNotebook && (
+            <span className="mm-pin" title="En el cuaderno: va en cada tarea de su proyecto">
+              <Icon name="list" small />
+            </span>
+          )}
           <span>{KIND_NAME[n.kind]}</span>
           {showScope && <span>· {scopeName(n, data)}</span>}
           <span>· {helpText(n)}</span>
           {!n.vector && n.state !== "archived" && <span title="Solo se encuentra por palabras">· sin vector</span>}
+          {n.stale && n.state !== "doubt" && n.state !== "archived" && <span title={`${STALE_DAYS} días sin que ayudara ni la confirmaras: ya no entra sola`}>· sin refuerzo</span>}
           {n.tags.map((t) => (
             <span key={t} className="mm-tag">
               #{t}
@@ -904,7 +1178,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
         {!trash && (
           <IconButton
             icon="pin"
-            label={n.pinned ? "Quitar fijada" : "Fijar: no cambia de estado sola"}
+            label={n.pinned ? "Quitar fijada" : n.scope === "project" ? "Fijar: va primero en el cuaderno del proyecto y no cambia de estado sola" : "Fijar: no cambia de estado sola"}
             className={n.pinned ? "is-pressed" : undefined}
             onClick={() => void patch({ pinned: !n.pinned }, n.pinned ? "Ya no está fijada" : "Fijada")}
           />
@@ -1001,6 +1275,27 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
           {n.lastUsed ? ` · última ${fmtAgo(n.lastUsed)}` : ""}
           {!n.vector && " · sin vector: solo se encuentra por palabras"}
         </p>
+        {!trash && n.scope === "project" && n.kind !== "episode" && <NotebookFact n={n} data={data} patch={patch} />}
+        {n.evidenceShown.length > 0 && (
+          <p className="mm-fact" title="Se comprueba que sigan ahí justo antes de usarla; si falta uno, queda en duda">
+            Se apoya en{" "}
+            {n.evidenceShown.map((p, i) => (
+              <span key={p}>
+                {i > 0 && ", "}
+                <code className={`mm-evid${n.missing.includes(p) ? " is-missing" : ""}`}>{p}</code>
+                {n.missing.includes(p) && " (ya no existe)"}
+              </span>
+            ))}
+          </p>
+        )}
+        {n.stale && !trash && (
+          <p className="mm-fact">
+            Sin refuerzo desde el {new Date(n.reinforcedAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}: ya no entra sola.{" "}
+            <button type="button" className="linkbtn" onClick={() => void setState("active", "Sigue vigente: otros 90 días")}>
+              Sigue vigente
+            </button>
+          </p>
+        )}
       </div>
       <div className="mm-history">
         <h3>Historia</h3>
@@ -1042,7 +1337,31 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
   );
 }
 
-const BY: Record<string, string> = { user: "tú", retro: "la retrospectiva", tool: "Pilas", import: "una importación" };
+/** En la nota abierta: si va en el cuaderno de su proyecto, por qué, y cómo cambiarlo. */
+function NotebookFact({ n, data, patch }: { n: MemNote; data: MemOverview; patch: (p: Parameters<typeof memoryUpdate>[1], msg?: string) => Promise<void> }) {
+  const name = scopeName(n, data);
+  const left = !!n.project && Object.entries(data.notebooks ?? {}).some(([k, b]) => normKey(k) === normKey(n.project!) && b.left.includes(n.id));
+  const [text, action, run] = n.inNotebook
+    ? [`En el cuaderno de «${name}» (${whyInBook(n)}): va en cada tarea de ahí.`, "Sacarla", () => patch({ notebookOff: true }, "Fuera del cuaderno: entra solo cuando venga al caso")]
+    : n.notebookOff
+      ? ["La sacaste del cuaderno: entra solo cuando viene al caso.", "Regresarla", () => patch({ notebookOff: false }, "De vuelta en el cuaderno")]
+      : left
+        ? ["Califica para el cuaderno pero no cabe: entra cuando viene al caso.", "Fijarla", () => patch({ pinned: true }, "Fijada: va primero en el cuaderno")]
+        : n.state === "active" || n.state === "new"
+          ? ["Entra a una tarea solo cuando viene al caso.", "Ponerla en el cuaderno", () => patch({ pinned: true, notebookOff: false }, "En el cuaderno: va en cada tarea del proyecto")]
+          : [null, null, null];
+  if (!text) return null;
+  return (
+    <p className="mm-fact">
+      <Icon name="list" small /> {text}{" "}
+      <button type="button" className="linkbtn" onClick={() => void run!()}>
+        {action}
+      </button>
+    </p>
+  );
+}
+
+const BY: Record<string, string> = { user: "tú", retro: "la retrospectiva", tool: "Pilas", import: "una importación", pilas: "Pilas" };
 const STATE_WORD: Record<string, string> = { new: "nueva", active: "confirmada", doubt: "en duda", pending: "en espera", archived: "a la Papelera" };
 function eventText(e: MemEvent): string {
   const d = e.detail ?? {};
@@ -1058,8 +1377,16 @@ function eventText(e: MemEvent): string {
       return "Se usó";
     case "rated":
       return d.verdict === "useful" ? `Ayudó${d.reason === "reforzada" ? " (la volvió a aprender)" : ""}` : d.verdict === "wrong" ? "Dijeron que era incorrecta" : "No venía al caso";
-    case "state":
-      return d.by === "user" ? `La pasaste a ${STATE_WORD[d.to as string] ?? d.to}` : `Pasó a ${STATE_WORD[d.to as string] ?? d.to}`;
+    case "state": {
+      const to = STATE_WORD[d.to as string] ?? d.to;
+      if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : `La pasaste a ${to}`;
+      if (d.reason === "evidence") return `Pasó a ${to}: ya no existe ${Array.isArray(d.missing) ? (d.missing as string[]).map((p) => p.split(/[\\/]/).pop()).join(", ") : "un archivo que cita"}`;
+      if (d.reason === "stale") return `Pasó a ${to}: ${STALE_DAYS} días sin refuerzo`;
+      if (d.reason === "doubt-30") return "A la Papelera: llevaba un mes en duda";
+      return `Pasó a ${to}`;
+    }
+    case "evidence":
+      return `Se apoya en ${Array.isArray(d.paths) ? (d.paths as string[]).map((p) => p.split(/[\\/]/).pop()).join(", ") : "archivos del proyecto"}`;
     case "scope":
       return d.to ? "Se movió a un proyecto" : "Ahora vale para todo";
     case "kind":

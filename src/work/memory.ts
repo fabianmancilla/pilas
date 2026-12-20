@@ -7,8 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RetroResult } from "./api";
 
-// Las reglas viven en el motor (también las usa Pi): desde cuánto dos notas «se parecen».
-export { SIMILAR_AT } from "../../engine/lib/memory-rules.ts";
+// Las reglas viven en el motor (también las usa Pi): desde cuánto dos notas «se parecen», el tope
+// del cuaderno de cada proyecto y desde cuándo algo se queda sin refuerzo.
+export { NOTEBOOK_CAP, SIMILAR_AT, STALE_DAYS } from "../../engine/lib/memory-rules.ts";
 
 export type MemState = "pending" | "new" | "active" | "doubt" | "archived";
 export type MemKind = "lesson" | "fact" | "episode";
@@ -37,8 +38,27 @@ export type MemNote = {
   archivedAt: number | null;
   /** ¿Tiene vector? Sin él solo se encuentra por palabras. */
   vector: boolean;
+  /** Va en el cuaderno de su proyecto (en cada tarea de ahí). */
+  inNotebook: boolean;
+  /** La sacaste del cuaderno: no entra aunque califique. */
+  notebookOff: boolean;
+  /** Último «ayudó», tu confirmación o una corrección. */
+  reinforcedAt: number;
+  /** 90 días sin refuerzo: ya no entra sola. */
+  stale: boolean;
+  /** Archivos que la sostienen (como se leen: relativos a su proyecto). */
+  evidenceShown: string[];
+  /** Los que ya no existen. */
+  missing: string[];
+  /** Si está en duda: el detalle del cambio (reason: evidence · stale · el veredicto). */
+  doubtWhy: Record<string, any> | null;
   task?: TaskRef;
 };
+
+export type MemNotebook = { ids: string[]; left: string[]; tokens: number; cap: number };
+export type MemSuggestionKind = "merge" | "global" | "core" | "lesson";
+export type MemSuggestion = { id: string; at: number; kind: MemSuggestionKind; notes: string[]; text: string | null; detail: Record<string, any> | null; status: "open" | "applied" | "dismissed" };
+export type MemTend = { at: number; ms: number; evidenced: number; missing: number; stale: number; archived: number; proposed: Record<MemSuggestionKind, number>; calls: number; model: string | null; error?: string };
 
 export type MemEvent = { id: number; noteId: string; at: number; kind: string; session: string | null; detail: Record<string, any> | null; task?: TaskRef };
 export type MemRetro = { sessionFile: string; at: number; model: string; result: RetroResult | null; task?: TaskRef };
@@ -57,6 +77,12 @@ export type MemOverview = {
   events: MemEvent[];
   places: MemPlace[];
   projects: MemProject[];
+  /** El cuaderno de cada proyecto, por clave de memoria (M6). */
+  notebooks?: Record<string, MemNotebook>;
+  /** Lo que Pilas propone al cuidar la memoria. */
+  suggestions?: MemSuggestion[];
+  /** La última vez que la cuidó. */
+  tend?: MemTend | null;
 };
 
 export type ExportFormat = "pilas" | "markdown" | "mcp";
@@ -97,7 +123,7 @@ export const memoryOverview = () => call<MemOverview>("overview");
 export const memoryNote = (id: string) => call<{ note: MemNote; events: MemEvent[] }>("note", { id });
 export const memoryCreate = (input: { text: string; kind: MemKind; scope: "global" | "project"; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null; force?: boolean }) =>
   call<{ status: "saved" | "updated" | "similar"; note: MemNote; score?: number }>("create", input);
-export const memoryUpdate = (id: string, patch: Partial<{ text: string; kind: MemKind; scope: "global" | "project"; project: string | null; tags: string[]; pinned: boolean; expiresAt: number | null }>) =>
+export const memoryUpdate = (id: string, patch: Partial<{ text: string; kind: MemKind; scope: "global" | "project"; project: string | null; tags: string[]; pinned: boolean; expiresAt: number | null; notebookOff: boolean }>) =>
   call<{ note: MemNote }>("update", { id, patch });
 export const memorySetState = (ids: string[], state: MemState) => call<{ changed: string[] }>("state", { ids, state });
 export const memoryRate = (id: string, verdict: "useful" | "irrelevant" | "wrong", session?: string | null) => call<{ state: MemState }>("rate", { id, verdict, session: session ?? null });
@@ -119,6 +145,11 @@ export const memoryImportApply = (opts: { content: string; name?: string; title?
   call<ImportApplied>("import-apply", opts);
 export const memoryImportUndo = (id: string) => call<{ changed: string[] }>("import-undo", { id });
 export const memoryGraph = () => call<MemGraph>("graph");
+/** Aplicar lo que Pilas propone (con tu texto, si lo cambiaste) o descartarlo. */
+export const memorySuggestionApply = (id: string, text?: string) => call<{ note?: MemNote; core?: MemOverview["core"] }>("suggestion-apply", { id, ...(text !== undefined ? { text } : {}) });
+export const memorySuggestionDismiss = (id: string) => call<{ ok: boolean }>("suggestion-dismiss", { id });
+/** Que Pilas la cuide ahora (evidencia, vigencia, propuestas), sin esperar a su rato libre. */
+export const memoryTendNow = () => invoke<MemTend>("memory_tend_now");
 
 // ── Cambios mientras la ves: una marca barata (fecha de la base y su WAL), consultada cada pocos
 //    segundos solo mientras alguien la escucha (Memoria abierta o el número del menú).
@@ -159,7 +190,7 @@ export function memoryTouched() {
   void poll();
 }
 
-/** El número del menú: lo que espera que decidas (en espera, en duda, vencidas). */
+/** El número del menú: lo que espera que decidas (en espera, en duda, vencidas y lo que Pilas propone). */
 export function useMemoryReview(): number {
   const s = useMemoryStamp();
   const [n, setN] = useState(0);
