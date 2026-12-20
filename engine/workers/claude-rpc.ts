@@ -48,7 +48,7 @@ import { projectRoot } from "../lib/project.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
-import { promptText } from "../../src/ui/blocks/spec.ts";
+import { promptText } from "../lib/blocks-spec.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 
