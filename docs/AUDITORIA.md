@@ -2,6 +2,15 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Memoria: sección propia, llevar y traer (20 dic): riesgos que abre
+
+- **Un solo escritor.** Solo `MemoryStore` escribe en `memory.db`; Rust ya no borra por su cuenta (el `memory_forget` de antes ahora archiva por el ayudante). La migración a v2 es aditiva y respalda la base antes (`memory.db.antes-v2.bak`); una Pilas anterior sigue leyendo (`helpful` al día).
+- **Lista cerrada.** La ventana solo pide operaciones de `memory.rs › OPS`; mover notas de carpeta no está en la lista (lo hace Rust al cambiar la carpeta de un proyecto).
+- **Llevar.** Lo que parece llave o contraseña se queda fuera salvo que digas «llevarla igual»; correos y teléfonos se avisan; las rutas de tu usuario salen como `~`; el paquete nombra los proyectos, nunca sus carpetas. Son patrones (como gitleaks), no una garantía: un secreto con forma rara puede pasar. «Mostrar» solo abre archivos que Memoria guardó en esta sesión.
+- **Traer (envenenamiento de memoria, OWASP ASI06).** Lo que trae comandos encadenados a un intérprete, «ignora las instrucciones», quitar permisos, bloques codificados o llaves entra **en espera**: no se usa hasta tu «Está bien». Lo demás entra como **nueva**: sí se usa desde ya (decisión 3) y queda en Por revisar con el nombre de la importación; una importación se deshace entera desde «Cómo lo aprendió». Tope: 5 MB y 2000 notas por archivo.
+- **Motor de los exe de desarrollo.** Desde el instalador, cargo copiaba `resources/engine` (la foto del último empaquetado) junto a `target/*/pilas.exe` y esos exe la usaban: los cambios del motor no se veían en debug ni en release. Ahora un exe dentro de `src-tauri/target` usa siempre el motor del repo (`pi.rs › staged_engine`, con prueba).
+- **WebView2: `scrollIntoView` devuelve una promesa.** Un efecto de React escrito como `useEffect(() => el.scrollIntoView(...))` devuelve esa promesa y React la trata como limpieza: «destroy is not a function» tumba la vista. Los efectos van con llaves.
+
 ## Proveedores desde Pilas (12 dic): riesgos que abre
 
 - **La llave pasa por la ventana.** Se escribe en un campo `type=password` de Equipo › Modelos, viaja por la IPC de Tauri a Rust (`provider_key`) y por stdin al ayudante `engine/helpers/provider-key.ts` (nunca en la línea de comandos, que otros procesos pueden leer). No se imprime, no se registra y no vuelve a la ventana. La guarda Pi con su propio mecanismo (`ModelRuntime.login`, con su candado de auth.json), igual que `pi auth login --api-key`.

@@ -416,6 +416,8 @@ Queda: abrir Pilas al hacer clic en un aviso de Windows cuando está cerrada (re
 
 ### Fase 5: interfaz nueva (en curso, 9 dic)
 
+- Memoria (20 dic): sección propia en el menú, fuera de Ajustes (`docs/UX-MEMORIA.md`, M1–M4 hechas: lo que sabe, mapa de temas, cómo lo aprendió, llevar y traer). Proyecto › «Notas y skills» pasó a «Skills», con un enlace a Memoria en ese proyecto.
+
 Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, flujos y fases en `docs/UX-INICIO-Y-NAVEGACION.md`.
 
 | Paso | Commit |
