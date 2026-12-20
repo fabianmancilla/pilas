@@ -1,0 +1,301 @@
+# UX: Memoria — evaluación, técnicas y una sección propia
+
+Propuesta del 20 dic 2026. Tres partes: cómo está la memoria hoy (medido sobre una copia de la memoria real, sin leer el texto de las notas), qué técnicas vale la pena tomar, y cómo sacarla de Ajustes a una sección propia. Nada de la sección está construido todavía: este documento es la decisión; se construye por fases (§10).
+
+**Principio:** la memoria es un sistema con un solo dueño. Un solo modelo de datos con estados e historial, un solo camino para escribir, un solo lugar para verla y manejarla; lo demás (la tarea, el proyecto, Ctrl+K) son entradas a ese lugar, no copias.
+
+## 1. Cómo está hoy
+
+Radiografía del 19–20 dic: 90 notas (64 lecciones, 8 datos, 18 episodios), la más vieja de hace 12 días; 59 conversaciones guardadas.
+
+### Lo que funciona
+
+- Presupuesto fijo: núcleo ≤ 150 tokens (usa ~50), recuerdo ≤ 800 tokens y 6 notas por turno. El recuerdo es efímero: no engorda la conversación.
+- Búsqueda local y rápida: EmbeddingGemma en CPU, ~15 ms por consulta. En el banco de pruebas (`engine/scripts/memory-test.ts`, 70 notas): R@1 88 %, R@5 100 %.
+- El ciclo de aprendizaje existe completo: la tarea deja rastro de qué recordó (`pilas-recall`), la retrospectiva califica esas notas, escribe lecciones nuevas y corrige las viejas. 70 de 72 lecciones y datos tienen conversación de origen.
+- Aguanta varias tareas a la vez (una base, varios procesos) y los trabajadores de Claude Code y Codex leen del mismo almacén.
+
+### Lo que no funciona
+
+| # | Qué pasa | Evidencia | Causa (en el código) |
+|---|---|---|---|
+| 1 | El recuerdo mete ruido. | De 32 calificaciones que dieron las retrospectivas, 15 fueron «no venía al caso» (17 «ayudó», 0 «incorrecta»). | El corte no separa: es 0.32 absoluto más una ventana de 0.12 bajo la mejor, y en el banco la mejor nota **equivocada** saca 0.37 de mediana (p90 0.47) contra 0.48 de la correcta. `memory.ts › pickWithinBudget`. |
+| 2 | La calificación casi no cuenta. | La nota más usada (43 veces) va en 0 y la segunda (34) en −1; la tercera (20) va en +21. 51 de 72 no tienen calificación. | Cada punto mueve el puntaje ±0.01, con tope de ±0.03 (`memory-store.ts › search`), frente a una ventana de 0.12. Es un contador neto: no distingue «ayudó 2 de 40» de «ayudó 2 de 2». |
+| 3 | Dos tercios de lo aprendido no se usa. | 48 de 72 lecciones y datos con 0 usos; 3 notas concentran 97 de 153 usos. | No hay ciclo de vida: nada caduca, nada se revisa, nada se consolida. |
+| 4 | Los episodios se escriben y nadie los lee. | 18 episodios, 0 usos. El modelo llamó `memory_search` 0 veces en 59 conversaciones (`memory_save` 34, `memory_forget` 0). Las tres herramientas cuestan ~360 tokens fijos en cada llamada. | Los episodios solo salen con `memory_search`; el recuerdo automático pide `lesson` y `fact`. |
+| 5 | Borra sola y sin regreso. | 2 notas están en −2: una calificación más y desaparecen. | `rate` borra al llegar a −3; «Olvidar» borra en el acto; `replaces` sobrescribe. No hay papelera ni historial. |
+| 6 | No une lo parecido. | 4 pares de notas con coseno ≥ 0.80. | Solo detecta duplicados al guardar y con 0.90, dentro del mismo tipo. |
+| 7 | Falla en silencio. | En la Pilas instalada el 19 dic no cargaba el modelo de embeddings: 5 notas quedaron sin vector y la búsqueda cayó a palabras (R@5 73 % en vez de 100 %). | La ventana no avisa: el estado del motor se publica (`engine` en `pilas:memory`) y ningún componente lo muestra. En modo palabras no hay corte: entra todo lo que coincida, hasta 6 notas. |
+| 8 | No se sabe dónde se usó una nota. | La base guarda un contador; el detalle vive dentro de los archivos de sesión (38.5 MB). | `markUsed` solo suma; no hay tabla de eventos. |
+| 9 | Lo que el modelo lee puede acabar en memoria. | `memory_save` lo decide el modelo. | No se guarda el origen (¿lo dijiste tú, lo dedujo Pilas, venía de una página web?). Solo el modo estricto pide permiso. |
+| 10 | Dos dueños del mismo dato. | — | Node escribe (`MemoryStore`); Rust lee y borra con SQL propio (`knowledge.rs`). Dos copias del esquema. |
+| 11 | En la ventana está repartida y casi no se puede tocar. | Cuatro lugares: Ajustes (global, núcleo, retrospectivas), Proyecto › Notas y skills, Proyecto › Historial, panel Memoria de la tarea. | Única acción: «Olvidar», con `window.confirm`. Sin búsqueda, sin corregir, sin enseñar a mano; el núcleo se edita en otro programa. |
+
+Arreglado durante la evaluación (fila 7): el empaquetado del motor quitaba `@img/colour`, que `sharp` necesita y transformers.js carga. `scripts/empaquetar-motor.mjs` ahora poda solo binarios de otra plataforma por nombre y comprueba que el motor empaquetado carga antes de seguir (`4d99ab7`).
+
+No medido: el recuerdo efímero cambia el último mensaje del usuario solo durante su turno; en el turno siguiente ese mensaje va sin el bloque, así que el prefijo deja de coincidir con la caché del proveedor a partir de ahí. Falta medir cuánto cuesta.
+
+## 2. Cómo lo resuelven otros
+
+| Producto o trabajo | Idea que vale la pena tomar | Fuente |
+|---|---|---|
+| GitHub Copilot Memory | Cada recuerdo guarda citas (lugares del código que lo sostienen) y se verifican justo antes de usarlo. En su prueba A/B: 90 % de PR fusionados con memoria contra 83 % sin ella. | [1] |
+| GitHub Copilot Memory | Caduca sin refuerzo: 90 días por omisión (7–180). El plazo se renueva solo con un voto a favor; que lo recuperen no lo renueva. | [2] |
+| Claude Code | Un índice corto que siempre se carga (`MEMORY.md`, primeras 200 líneas o 25 KB) y archivos por tema que se leen cuando hacen falta; `/memory` para revisar y editar. | [3] |
+| ChatGPT | Chat temporal: no crea memoria y puede no usarla. «No vuelvas a mencionar esto» desde el propio resumen. Los controles incluyen búsqueda, orden, prioridad automática e historial de versiones. | [4] |
+| Letta | La memoria es versionada: se ve su historial y los cambios de cada edición. «Dreaming»: subagentes repasan las conversaciones recientes en segundo plano y consolidan lecciones. | [5] |
+| Anthropic, Contextual Retrieval | Indexar cada trozo con su contexto y combinar significado + palabras baja las recuperaciones fallidas 49 %; con reordenamiento, 67 %. Y si la base cabe (< 200 mil tokens), va entera en el prompt con caché. | [6] |
+| VS Code | Tres alcances con nombre: usuario, repositorio y sesión. | [7] |
+| ACE | El contexto es un cuaderno de viñetas con contadores de «ayudó» y «estorbó»; se actualiza por incrementos, nunca reescribiéndolo entero (reescribir lo va borrando). +10.6 % en agentes. | [8] |
+| ReasoningBank | Destilar estrategias también de los fracasos, no solo de lo que salió bien. | [9] |
+| Mem0 | Al escribir, comparar con lo parecido y elegir: agregar, actualizar, borrar o nada. | [10] |
+| A-MEM | Notas con palabras clave, contexto y enlaces entre sí; una nota nueva puede actualizar las viejas. | [11] |
+| LongMemEval | Clave enriquecida con los hechos al indexar y consulta que entiende fechas. Los asistentes comerciales pierden 30 % de exactitud al recordar en uso sostenido. | [12] |
+| Zep | Modelo bitemporal: cuándo pasó y cuándo se supo. Lo que deja de valer se invalida, no se borra. | [13] |
+| Sleep-time compute | Pensar entre consultas, no durante: hasta 5× menos cómputo al responder. | [14] |
+| Generative Agents | Recuperar por relevancia + recencia + importancia; reflexionar para subir de nivel lo anotado. | [15] |
+| «Lessons Outlive Their Failures» | Al repetir 5 fallas pasadas, en 3 de las 4 tareas que el agente terminó la falla ya no ocurrió, con o sin su regla. Las lecciones caducan. | [16] |
+| «When Instruction Files Go Stale» | El agente sigue una instrucción vieja aunque lo correcto esté a la vista, y le cuesta pasos de más. | [17] |
+| Envenenamiento de memoria | Una sola escritura maliciosa influye a largo plazo; entre más escribe y recupera el agente, más expuesto. Las defensas de inyección no lo cubren. | [18] |
+
+## 3. Técnicas para Pilas, por valor
+
+| # | Técnica | Qué arregla (§1) | De dónde | Costo |
+|---|---|---|---|---|
+| 1 | Dos contadores (ayudó / no ayudó) que sí mandan en el orden. Una nota muy usada que nunca ayuda pasa a «en duda» y deja de entrar sola. | 1, 2 | [8] [2] | Bajo |
+| 2 | Corte recalibrado y relativo al conjunto de notas, medido con el banco y con las 32 calificaciones reales. | 1 | propio | Bajo |
+| 3 | Búsqueda híbrida: palabras y significado a la vez, fusionadas (hoy las palabras son solo respaldo). | 1, 7 | [6] | Bajo |
+| 4 | Clave enriquecida: indexar la nota con su proyecto, tipo y de qué tarea salió. | 1, 3 | [6] [12] [11] | Medio (reindexar) |
+| 5 | Invalidar en vez de borrar: estados, papelera e historial por nota. | 5, 8 | [13] [5] [4] | Medio (esquema) |
+| 6 | Reconciliar al escribir desde 0.80: agregar, actualizar, unir o nada. | 6 | [10] | Bajo |
+| 7 | Caducidad sin refuerzo: solo un «ayudó» o tu confirmación renueva. | 3 | [2] [16] [17] | Bajo, tras 5 |
+| 8 | Evidencia verificada: el dato de proyecto guarda el archivo o comando que lo sostiene y se comprueba que siga ahí. | 3 | [1] | Medio |
+| 9 | Consolidar en ratos libres: unir parecidas, subir a «para todo» lo que se repite en varios proyectos, destilar episodios en lecciones. | 3, 4, 6 | [5] [14] [15] | Medio (usa modelo) |
+| 10 | Cuaderno por proyecto: lo más probado, corto, fijo y en caché; el resto por búsqueda. Lo visible desde un proyecto hoy son unos 4 mil tokens. | 1, 4 | [3] [8] [6] | Medio |
+| 11 | Origen y confianza: quién escribió la nota; lo aprendido sin ti espera tu visto bueno. | 9 | [18] | Medio |
+| 12 | Tarea sin memoria: ni usa ni crea notas. | 9 | [4] | Bajo |
+| 13 | Aprender de las fallas: la fricción que ya se registra (`pilas-friction`) como materia de lecciones. | 3 | [9] | Bajo |
+
+Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas y un solo usuario cuesta más de lo que da; de ahí solo tomo la vigencia.
+
+## 4. Conceptos
+
+| Concepto | Qué es | Ejemplo | Estados y quién los cambia |
+|---|---|---|---|
+| Núcleo | Lo que Pilas lleva siempre, en toda tarea. Tope 150 tokens. | «Escribe en español de México.» | Lo editas tú. Pilas puede proponer subir una nota. |
+| Lección | Regla aprendida de la experiencia. | «Las propuestas a clientes van en Word con la plantilla azul.» | nueva → activa → en duda → archivada; fijada (§7) |
+| Dato | Algo estable de ti, tu equipo o el proyecto. | «La contadora pide los CFDI antes del día 5.» | igual que la lección |
+| Alcance | Dónde vale: **para todo** o un proyecto. | «taller» | Lo pone quien la crea; tú la mueves. |
+| Recuerdo | Las notas que entraron a un turno. | «Este turno recordó 2 notas.» | Lo arma Pilas; lo califican la retrospectiva o tú. |
+| Retrospectiva | La revisión al cerrar una conversación: de ahí salen notas, correcciones y calificaciones. | «Aprendió 1 lección, 2 notas ayudaron.» | hecha · omitida · con error (Pilas) |
+| Resumen de conversación | Qué pasó en una conversación (hoy «episodio»). | — | Lo escribe la retrospectiva. Vive en el Historial del proyecto; no se maneja como nota. |
+| Skill | Un procedimiento completo. | «propuesta-word» | Fuera de Memoria: es lo que Pilas sabe hacer, no lo que sabe. |
+
+## 5. Opciones de navegación
+
+- **A · Lugar propio.** «Memoria» en el menú; adentro, todo junto por alcance. (ChatGPT › Administrar memorias, la vista Memory de Letta.)
+- **B · Cada cosa en su lugar.** Lo general en una sección, lo del proyecto dentro del proyecto. (Copilot: ajustes del repositorio y ajustes personales. Es lo de hoy, menos Ajustes.)
+- **C · Bandeja primero.** La memoria es una cola de revisión: «aprendió 3 cosas»; el archivo queda detrás.
+- **D · Donde se usa.** Sin sección: la memoria aparece en la tarea y se maneja ahí. (`/memory` de Claude Code.)
+
+| Lo que quieres hacer | A | B | C | D |
+|---|---|---|---|---|
+| Ver qué sabe de ti y de cada proyecto | ●●● | ●●○ | ●○○ | ●○○ |
+| Corregir lo que recordó mal en una tarea | ●●○ | ●●○ | ●○○ | ●●● |
+| Revisar lo nuevo en un minuto | ●●○ | ●○○ | ●●● | ●●○ |
+| Enseñarle algo a mano | ●●● | ●●○ | ●○○ | ●●○ |
+| Limpiar: parecidas, viejas, sin uso | ●●● | ●●○ | ●●○ | ●○○ |
+| Pasar algo de un proyecto a todos | ●●● | ●○○ | ●○○ | ●○○ |
+| Saber si la memoria funciona | ●●● | ●○○ | ●○○ | ●●○ |
+| Riesgo | Si abre en una tabla de 90 filas, nadie la revisa. | Sigue repartida. | Sin pendientes queda vacía; lo ya aprendido no se ve. | No hay dónde ver todo. |
+
+**Recomendación: A como lugar, C como su parte de arriba, D como entradas.** Ningún modelo gana solo:
+
+- **El lugar (A):** «Memoria» en el menú, entre Equipo y Rutinas. Alcances a la izquierda con su conteo.
+- **Arriba (C):** «Por revisar», solo cuando hay algo. Así la sección abre en lo que te necesita, no en el archivo.
+- **Las entradas (D):** el panel de la tarea, la tarjeta de la conversación cuando Pilas guarda algo, y Ctrl+K llevan a la nota exacta.
+- **B se queda sin navegación:** el proyecto ya no maneja notas; muestra una línea («Pilas sabe 21 cosas de este proyecto ›») que abre Memoria en ese alcance.
+
+## 6. Pantallas
+
+**Memoria › Lo que sabe.** De arriba abajo: estado del motor · Por revisar · Siempre presente (núcleo) · Lo que sabe.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Pilas                                         Memoria                                          ─ □ × │
+├───────────────┬───────────────────┬──────────────────────────────────────────────────────────────────┤
+│ Inicio      2 │ ▸ Todas        72 │ [Lo que sabe]  Cómo lo aprendió      [ Buscar…     ] [+ Enseñar] │
+│ General       │   Para todo    16 │ ● Recuerda por significado               núcleo 50 de 150 tokens │
+│               │   tablero-web  21 │                                                                  │
+│ PROYECTOS     │   taller       20 │ POR REVISAR · 4                                                  │
+│  tablero-web  │   General       7 │ ┌──────────────────────────────────────────────────────────────┐ │
+│  taller       │   dev           6 │ │ NUEVA · lección · tablero-web                    hace 2 h  × │ │
+│  Propuestas   │   pilas         2 │ │ El build de producción falla si falta VITE_API_URL:          │ │
+│               │                   │ │ revisar .env.production antes de publicar.                   │ │
+│ Equipo        │   Papelera      3 │ │ de «Arreglar el deploy» ›             [Corregir] [Está bien] │ │
+│ ▸ Memoria   4 │                   │ └──────────────────────────────────────────────────────────────┘ │
+│ Rutinas       │                   │ ┌──────────────────────────────────────────────────────────────┐ │
+│ Ajustes       │                   │ │ EN DUDA · lección · para todo        34 usos, nunca ayudó  × │ │
+│               │                   │ │ Usa siempre rutas absolutas en los comandos.                 │ │
+│               │                   │ │                             [Archivar] [Corregir] [Sí sirve] │ │
+│               │                   │ └──────────────────────────────────────────────────────────────┘ │
+│               │                   │ ▸ Se parecen · 2 notas dicen casi lo mismo                [Unir] │
+│               │                   │ ▸ Sin usar en 30 días · 1 nota                        [Archivar] │
+│               │                   │                                                                  │
+│               │                   │ SIEMPRE PRESENTE                                        [Editar] │
+│               │                   │   Escribe en español de México; directo, sin relleno.            │
+│               │                   │   Windows 11; en proyectos del usuario se usa npm.               │
+│               │                   │                                                                  │
+│               │                   │ LO QUE SABE · 68           Lecciones 60 · Datos 8 · Más útiles ▾ │
+│               │                   │   Las propuestas a clientes van en Word, plantilla azul.         │
+│               │                   │     Propuestas · ayudó 6 de 7 veces · hace 3 d                   │
+│               │                   │   La contadora pide los CFDI antes del día 5.                    │
+│               │                   │     Para todo · dato · fijada · ayudó 4 de 4 veces               │
+│               │                   │   En este repo las pruebas corren con npm test, no pnpm.         │
+│               │                   │     taller · ayudó 2 de 9 veces · hace 11 d                      │
+└───────────────┴───────────────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+**Una nota abierta.** Se abre en su lugar, sin modal. El texto se edita ahí mismo.
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ LECCIÓN · taller                 [Vale para todo] [Fijar] [Archivar] │
+│                                                                      │
+│ En este repo las pruebas corren con npm test, no pnpm.▏              │
+│                                           Enter guarda · Esc cancela │
+│                                                                      │
+│ Viene de «Arreglar la CI» · 9 dic ›                                  │
+│ Ayudó 2 veces · no venía al caso 1 · usada 9 · última hace 2 d       │
+│                                                                      │
+│ HISTORIA                                                             │
+│   9 dic  Pilas la aprendió en «Arreglar la CI»                     › │
+│  12 dic  La corrigió tras «Migrar a vitest»          ver el cambio › │
+│  18 dic  Usada en «Subir cobertura» · ayudó                        › │
+│  19 dic  Usada en «Logo nuevo» · no venía al caso                  › │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**En la tarea.** El panel deja de ser de solo lectura: calificas con un clic y saltas a la nota.
+
+```
+┌──────────────────────────────────────────────┐
+│ MEMORIA                           Ver todo › │
+│ Este turno recordó 2 notas · 96 tokens       │
+│                                              │
+│ Las pruebas corren con npm test, no pnpm.    │
+│ taller ›                  [No venía al caso] │
+│                                              │
+│ El usuario prefiere commits pequeños.        │
+│ Para todo ›               [No venía al caso] │
+└──────────────────────────────────────────────┘
+```
+
+**Memoria › Cómo lo aprendió.** Las retrospectivas, leídas como bitácora.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Pilas                                         Memoria                                          ─ □ × │
+├───────────────┬───────────────────┬──────────────────────────────────────────────────────────────────┤
+│ Inicio      2 │ ▸ Todas        72 │ Lo que sabe  [Cómo lo aprendió]        Semana: +6 · 2 corregidas │
+│ General       │   Para todo    16 │                                                                  │
+│               │   tablero-web  21 │ HOY                                                              │
+│ PROYECTOS     │   taller       20 │  14:05  «Arreglar el deploy» · tablero-web                     › │
+│  tablero-web  │   General       7 │         Aprendió 1 lección · 2 notas ayudaron · 1 no venía       │
+│  taller       │   dev           6 │  11:40  «Propuesta para Acme» · Propuestas                     › │
+│  Propuestas   │   pilas         2 │         Corrigió 1 lección · propone un skill: propuesta-word    │
+│               │                   │                                                                  │
+│ Equipo        │   Papelera      3 │ AYER                                                             │
+│ ▸ Memoria   4 │                   │  18:22  «Subir cobertura» · taller                             › │
+│ Rutinas       │                   │         Nada nuevo · 1 nota ayudó                                │
+│ Ajustes       │                   │                                                                  │
+│               │                   │ ▸ Sin revisar · 15 conversaciones cortas                         │
+└───────────────┴───────────────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+En todas partes: el menú muestra el número de pendientes en gris (nunca ámbar: revisar la memoria no es urgente) y un punto si la búsqueda por significado no funciona. Ctrl+K: «Memoria», «Enseñar a Pilas…» y buscar notas. Con menos de 900 px los alcances pasan a un selector.
+
+## 7. Reglas
+
+| Elemento | Estados | Quién lo cambia | Dónde se ve |
+|---|---|---|---|
+| Nota | **nueva** → **activa** → **en duda** → **archivada**; aparte, **fijada** | Pilas la crea (nueva). Tú la confirmas, o se confirma sola la primera vez que ayuda (activa). Pilas la pone en duda: 2 «no venía al caso» sin ningún «ayudó», 5 usos sin ayudar, plazo vencido o evidencia que ya no existe. Tú archivas; Pilas archiva lo que lleva 30 días en duda. Tú fijas. | Por revisar (nueva, en duda) · Lo que sabe (activa, fijada) · Papelera (archivada) |
+| Recuerdo | sin calificar · ayudó · no venía al caso · incorrecta | La retrospectiva; tú desde la tarea (tu voto manda) | Panel de la tarea · Historia de la nota |
+| Motor | por significado · por palabras · apagado | Pilas | Arriba en Memoria · punto en el menú |
+| Retrospectiva | hecha · omitida · con error | Pilas | Cómo lo aprendió |
+
+1. Nada se borra de golpe. Archivar manda a la Papelera 30 días; toda acción ofrece Deshacer; no hay diálogos de confirmación.
+2. Una nota en duda o archivada no entra sola a ninguna tarea. Sí se puede buscar.
+3. Que una nota se recupere no la renueva. Solo un «ayudó» o tu confirmación.
+4. Toda nota dice de dónde vino y dónde se usó, con enlace a la conversación.
+5. Los presupuestos están a la vista: núcleo ≤ 150 tokens; recuerdo ≤ 800 tokens y 6 notas por turno.
+6. Un solo camino para escribir: lo que cambien Pilas, la retrospectiva o tú pasa por el mismo almacén y deja un evento.
+7. Si la búsqueda por significado no funciona, Memoria lo dice arriba.
+8. Lo que Pilas aprende sin ti (rutinas, sin supervisión) espera tu «Está bien» antes de usarse.
+
+## 8. Flujos
+
+1. Revisar lo nuevo: Menú › Memoria → Por revisar → «Está bien». Dos clics.
+2. Calificar desde la tarea: panel Memoria → «No venía al caso». Un clic.
+3. Corregir desde la tarea: panel Memoria › la nota → se abre en Memoria lista para editar → Enter.
+4. Enseñar: Ctrl+K › «Enseñar a Pilas…» → escribir → Enter. Vale para el proyecto donde estás; un interruptor la hace para todo.
+5. ¿Por qué hizo eso?: la nota › Historia › la conversación, en el turno donde se usó.
+6. Unir parecidas: Por revisar › «Se parecen» › Unir → texto propuesto, editable → Enter.
+7. Regresar algo: Deshacer en el momento, o Papelera › Restaurar.
+8. De un proyecto a todos: la nota › «Vale para todo».
+
+## 9. Implicaciones
+
+| Para | Hace falta | Hoy |
+|---|---|---|
+| Ver todo junto | Una sola lectura de toda la memoria, con conteos por alcance. | `knowledge_global` y `knowledge_project`, por separado. |
+| Estados, papelera, historia, «dónde se usó» | Esquema v2: `state`, `origin`, `pinned`, `confirmed_at`, contadores separados `useful` y `not_useful`, y una tabla `note_events` (creada, corregida, usada, calificada, archivada, restaurada; con su conversación). | Fila mutable, borrado duro, un contador neto. El uso por conversación solo existe dentro de los archivos de sesión. |
+| Corregir, enseñar y unir desde la ventana | Recalcular el vector, que vive en Node: un ayudante (`engine/helpers/memory-admin.ts`) sobre `MemoryStore`, invocado por Rust. Rust deja de escribir por su cuenta. | Rust borra con SQL directo. |
+| Que una nota editada se encuentre de inmediato | Índice que se repara solo: la nota sin vector se calcula en la siguiente búsqueda. | Solo al arrancar un proceso de Pi (`backfill`). |
+| Estado del motor en Memoria | Que el servicio de embeddings informe su estado a la app. | Se publica por tarea y nadie lo muestra. |
+| Calificar desde la tarea | Un comando nuevo; la retrospectiva respeta lo que ya calificaste. | Solo califica la retrospectiva. |
+| Evidencia verificada (técnica 8) | Guardar la evidencia de cada lección. La retrospectiva ya la pide (`evidence`), pero no se conserva. | No se guarda. |
+
+Sin cambios en Pi ni en los trabajadores: Claude Code y Codex siguen leyendo del mismo almacén (`lessonsFor`). Nada depende del sistema operativo.
+
+## 10. Fases
+
+Cada una se entrega sola.
+
+| Fase | Qué trae | Valor |
+|---|---|---|
+| **F1 · La memoria tiene su lugar** | «Memoria» en el menú: todo junto por alcance, buscar, núcleo editable ahí mismo, estado del motor, Papelera y Deshacer en vez de borrar. Las retrospectivas se mudan a «Cómo lo aprendió». Ajustes deja de mostrar memoria. Base: esquema v2 y un solo camino de escritura. | Ves y limpias todo en un lugar, sin miedo a perder nada. |
+| **F2 · Se puede corregir y enseñar** | Editar, enseñar, mover, unir, fijar. «Por revisar». Historia de cada nota. Entradas desde la tarea (calificar, saltar a la nota), el proyecto y Ctrl+K. | La memoria deja de ser solo de Pilas: también es tuya. |
+| **F3 · Recuerda mejor** | Técnicas 1–4 y 6: contadores que mandan, «en duda» fuera del recuerdo, híbrida, clave enriquecida, corte recalibrado. Medido antes y después. | Menos ruido en cada tarea. |
+| **F4 · Se cuida sola** | Técnicas 7–10 y 13: caducidad, evidencia, consolidación en ratos libres, cuaderno por proyecto. | No crece sin control ni se queda vieja. |
+| **F5 · Confianza** | Técnicas 11 y 12: origen, visto bueno para lo aprendido sin ti, tarea sin memoria. | Lo que entra a la memoria es de fiar. |
+
+## 11. Decisiones
+
+1. **Las retrospectivas se mudan con la memoria; los skills se quedan en Ajustes por ahora.** Las retrospectivas son cómo se formó la memoria. Los skills son capacidades: su lugar natural es Equipo, y eso es otra ronda.
+2. **La pestaña «Notas y skills» del proyecto deja de manejar notas.** Queda como «Skills», con la línea que abre Memoria en ese alcance. Un solo lugar para manejar notas.
+3. **Lo que Pilas aprende contigo se usa de inmediato** y aparece en «Por revisar». Solo lo aprendido sin ti espera tu visto bueno.
+4. **El alcance global se llama «para todo»**, no «general»: General ya es un proyecto.
+
+## Fuentes
+
+1. GitHub Blog, «Building an agentic memory system for GitHub Copilot»: https://github.blog/ai-and-ml/github-copilot/building-an-agentic-memory-system-for-github-copilot/
+2. GitHub Docs, «About GitHub Copilot Memory»: https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-memory
+3. Claude Code Docs, «How Claude remembers your project»: https://code.claude.com/docs/en/memory
+4. OpenAI Help Center, «Memory in ChatGPT»: https://help.openai.com/en/articles/8590148-memory-in-chatgpt
+5. Letta Docs, «Memory & dreaming»: https://docs.letta.com/configuration/memory
+6. Anthropic, «Contextual retrieval in AI systems»: https://www.anthropic.com/research/contextual-retrieval
+7. VS Code, «Use memory with agents in VS Code»: https://code.visualstudio.com/docs/agents/run/memory
+8. «Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models» (2025): https://arxiv.org/abs/2510.04618
+9. «ReasoningBank: Scaling Agent Self-Evolving with Reasoning Memory» (2025): https://arxiv.org/abs/2509.25140
+10. «Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory» (2025): https://arxiv.org/abs/2504.19413
+11. «A-MEM: Agentic Memory for LLM Agents» (2025): https://arxiv.org/abs/2502.12110
+12. «LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory» (2024): https://arxiv.org/abs/2410.10813
+13. «Zep: A Temporal Knowledge Graph Architecture for Agent Memory» (2025): https://arxiv.org/abs/2501.13956
+14. «Sleep-time Compute: Beyond Inference Scaling at Test-time» (2025): https://arxiv.org/abs/2504.13171
+15. «Generative Agents: Interactive Simulacra of Human Behavior» (2023): https://arxiv.org/abs/2304.03442
+16. «Lessons Outlive Their Failures: A Case Study of Rules for AI Coding Agents» (2026): https://arxiv.org/abs/2610.32578
+17. «When Instruction Files Go Stale: Documentation Debt and Hidden Cost in Coding Agents» (2026): https://arxiv.org/abs/2611.09802
+18. «From Untrusted Input to Trusted Memory: A Systematic Study of Memory Poisoning Attacks in LLM Agents» (2026): https://arxiv.org/abs/2606.04329
+
+También consultados: la documentación de la herramienta de memoria de la API de Claude (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) y «A Survey of Agent Memory in the Second Half» (https://arxiv.org/abs/2602.06052).

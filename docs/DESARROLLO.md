@@ -151,6 +151,7 @@ Atajos de la ventana: Ctrl+K (nueva tarea o buscar), Ctrl+B (menú completo o so
 - Herramientas: `memory_search`, `memory_save` (detecta duplicados a partir de 0.90 de similitud y pide `replaces` o `force`) y `memory_forget`. Su costo fijo es de ~360 tokens (prompt base: 4.9K → 5.3K).
 - La UI muestra qué notas se usaron en cada turno y deja ver o borrar todas las notas y editar el núcleo.
 - Pruebas: `node engine/scripts/memory-test.ts` (calidad y respaldo, sin Pi) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
+- Evaluación con datos reales (20 dic), técnicas para mejorarla y la propuesta de una sección «Memoria» fuera de Ajustes: `docs/UX-MEMORIA.md`. Aún no construida.
 
 ## Auto-mejora
 
@@ -230,6 +231,7 @@ Pendiente:
 - [x] Uso de computadora vía cua-driver (MCP). Ver "Control del escritorio".
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
+- [ ] Memoria con sección propia y ciclo de vida de las notas (propuesta del 20 dic y fases F1–F5 en `docs/UX-MEMORIA.md`): hoy está repartida entre Ajustes, el proyecto y la tarea, y solo se puede «Olvidar».
 - [x] Vista previa de creaciones, fase 1 (11 dic): panel a la derecha con páginas, SVG, imágenes y Markdown de la tarea (con sus imágenes y diagramas Mermaid, 12 dic), en vivo mientras se escriben, errores de consola y «Pedir que lo arregle» (`docs/UX-VISTA-PREVIA.md`).
 - [x] Archivos de Office (12 dic): skill `office` que trae Pilas (`engine/skills/office`): crea, edita y revisa PowerPoint, Excel y Word; el Office instalado recalcula, llena índices, mide el texto de cada diapositiva y dibuja las páginas; la vista previa las muestra (`docs/OFFICE.md`).
 - [ ] Vista previa, fases 2–4: versiones y ventana aparte; apps con servidor (`localhost`), PDF y video; «Señalar» en la vista.
