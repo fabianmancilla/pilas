@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "node scripts/empaquetar-motor.mjs"
+  },
+  "bundle": {
+    "resources": {
+      "target/engine-dist/": "resources/engine/"
+    }
+  }
+}

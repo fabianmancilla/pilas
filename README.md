@@ -18,7 +18,7 @@
 </p>
 
 > [!NOTE]
-> **Pilas está en desarrollo.** Todavía no hay instalador: por ahora se prepara en tu computadora con
+> **Pilas está en desarrollo.** Todavía no hay descarga: se prepara en tu computadora con
 > [cuatro pasos](#cómo-probarlo). Funciona en Windows; en macOS ya corre lo principal y algunas partes se
 > siguen adaptando.
 
@@ -103,7 +103,7 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 
 ## Cómo probarlo
 
-Todavía no hay instalador, así que Pilas se prepara en tu computadora. Solo la primera vez tarda unos
+Todavía no hay descarga, así que Pilas se prepara en tu computadora. Solo la primera vez tarda unos
 minutos.
 
 **1. Instala lo necesario**

@@ -12,12 +12,26 @@ use serde_json::Value;
 use tauri::State;
 
 /// Carpeta `engine/` (Pi fijado + extensiones de Pilas).
-/// Override: PILAS_ENGINE_DIR. En desarrollo: `<repo>/engine`.
+/// Override: PILAS_ENGINE_DIR. En desarrollo: `<repo>/engine`. Instalada (Windows): `resources/engine` junto al
+/// exe, que va adentro del instalador (`scripts/empaquetar-motor.mjs`), para no depender del repo.
 pub(crate) fn engine_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("PILAS_ENGINE_DIR") {
         return PathBuf::from(dir);
     }
-    // TODO(release): empaquetar engine/ como recurso de Tauri y resolverlo con app.path().resource_dir().
+    RESOLVED
+        .get_or_init(|| {
+            let beside = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|d| d.join("resources").join("engine")))
+                .filter(|p| p.join("package.json").is_file());
+            beside.unwrap_or_else(repo_engine)
+        })
+        .clone()
+}
+
+static RESOLVED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn repo_engine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("src-tauri tiene carpeta padre")
@@ -816,5 +830,16 @@ mod tests {
         assert_eq!(s["extensions"].as_array().unwrap().len(), 2);
         assert!(s["extensions"][1].as_str().unwrap().ends_with("ext.ts"));
         std::fs::remove_dir_all(&tmp).ok();
+    }
+}
+
+#[cfg(test)]
+mod engine_dir_tests {
+    use super::engine_dir;
+
+    #[test]
+    fn en_desarrollo_es_la_del_repo() {
+        // El exe de las pruebas corre en target/debug: no hay `resources/engine` junto a él.
+        assert!(engine_dir().join("scripts").join("smoke-rpc.mjs").is_file());
     }
 }
