@@ -16,6 +16,11 @@ export type Route =
   | { kind: "project"; id: string; tab?: ProjectTab }
   /** `focus`: dónde abrirla — «proposals» (desde Inicio), «need» (la decisión que te espera), «delivery» (la entrega). */
   | { kind: "task"; id: string; focus?: "proposals" | "need" | "delivery" }
+  /**
+   * Memoria (docs/UX-MEMORIA.md): `tab` lo que sabe · mapa · cómo lo aprendió; `scope` «all», «global»,
+   * «trash» o la clave de un proyecto; `note` la nota abierta; `bring` abre «Traer»; `teach` «Enseñar».
+   */
+  | { kind: "memory"; tab?: "know" | "map" | "learned"; scope?: string; note?: string; bring?: boolean; teach?: boolean }
   /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
   | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
@@ -27,7 +32,7 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}:${r.name ?? ""}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}:${r.name ?? ""}` : ""}${r.kind === "memory" ? `:${r.tab ?? ""}:${r.scope ?? ""}:${r.note ?? ""}:${r.bring ? 1 : 0}:${r.teach ? 1 : 0}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 

@@ -1,12 +1,11 @@
 /**
  * Ajustes (F1.13): lo que vale para todos los proyectos. Modelos (para tareas nuevas y el barato de
- * títulos y retrospectivas), permisos, memoria global con su núcleo, skills globales, las últimas
- * retrospectivas y salir de Pilas. Cada proyecto puede cambiar modelo y permisos en su encabezado.
+ * títulos y retrospectivas), permisos, skills globales y salir de Pilas. La memoria tiene su propia
+ * sección (views/Memory.tsx). Cada proyecto puede cambiar modelo y permisos en su encabezado.
  */
 import { BlockCatalog } from "./BlockCatalog";
 import { PiSection } from "./PiSection";
 import { useEffect, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
@@ -37,7 +36,7 @@ import {
   NOTIFY_KEY,
   TURN_CAPS_KEY,
 } from "../work/api";
-import { NotesSection, RetrosSection, SkillsSection, useKnowledge } from "./Knowledge";
+import { SkillsSection, useKnowledge } from "./Knowledge";
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/models";
@@ -298,7 +297,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
     }, 100);
     return () => clearInterval(t);
   }, [section]);
-  const { k, error, reload } = useKnowledge(knowledgeGlobal, "global");
+  const { k, reload } = useKnowledge(knowledgeGlobal, "global");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
   // El cupo de z.ai solo tiene sentido con z.ai conectado.
@@ -358,7 +357,6 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
     }
   }
 
-  const core = k?.coreText?.trim();
   return (
     <div className="settings">
       <header className="view-head">
@@ -424,28 +422,6 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
             <p className="muted small">{PERM_HELP[perm]}</p>
           </Section>
 
-          <NotesSection
-            title="Memoria global"
-            notes={k?.notes ?? []}
-            error={error ?? k?.memoryError}
-            empty="Sin notas globales todavía. Aquí van las lecciones y datos que sirven en cualquier proyecto."
-            onChanged={() => void reload()}
-          />
-
-          <Section
-            title="Núcleo de la memoria"
-            extra={
-              k?.corePath && (
-                <button className="link" onClick={() => void openPath(k.corePath!).catch(toastError)} title={k.corePath}>
-                  editar
-                </button>
-              )
-            }
-          >
-            <p className="muted small">Va en todas las conversaciones (máx. ~150 tokens): quién eres y cómo te gusta trabajar.</p>
-            {core ? <pre className="core-text">{core}</pre> : <p className="empty-note">Vacío. Edítalo para que Pilas siempre lo tenga presente.</p>}
-          </Section>
-
           <Section title="Pilas">
             <label className="setting-row">
               <span>Tareas trabajando a la vez</span>
@@ -501,7 +477,6 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
             empty="Ninguno todavía. Pilas los escribe cuando aprende un procedimiento (o pídele «guarda esto como skill»)."
             onChanged={() => void reload()}
           />
-          <RetrosSection retros={k?.retros ?? []} onChanged={() => void reload()} />
         </div>
       </div>
     </div>

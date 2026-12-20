@@ -12,6 +12,7 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, replay, type IconName } from "../ui";
 import { kbd } from "../ui/keys";
+import { useMemoryReview } from "../work/memory";
 
 type Live = { working: boolean; attention: number; /** «Qué hace ahora» bajo el nombre del proyecto (solo si algo corre ahí). */ what: string | null; need: boolean; n: number };
 
@@ -195,6 +196,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
     }
   };
   const waiting = waitingTurns(pool.turns);
+  const memoryReview = useMemoryReview();
   const poolText = [`${pool.active} trabajando · máx ${pool.maxActive}`, pool.queued > 0 && `${pool.queued} en cola`].filter(Boolean).join(" · ");
 
   return (
@@ -256,6 +258,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       <div className="nav-bottom">
         <NavLink icon="agent" label="Equipo" tip="Equipo: los agentes y los modelos que hacen el trabajo" current={route.kind === "team"} onClick={() => navigate({ kind: "team" })} />
         <NavLink
+          icon="mem"
+          label="Memoria"
+          tip={memoryReview > 0 ? `Memoria: ${memoryReview} ${memoryReview === 1 ? "nota espera" : "notas esperan"} que decidas` : "Memoria: lo que Pilas sabe, de dónde lo sacó; corregir, enseñar, llevar y traer"}
+          current={route.kind === "memory"}
+          onClick={() => navigate({ kind: "memory" })}
+          extra={memoryReview > 0 ? <Counter value={memoryReview} tone="calm" title="Esperan que decidas" /> : undefined}
+        />
+        <NavLink
           icon="loop"
           label="Rutinas"
           tip={routinesPaused ? "Rutinas (en pausa: no corren a su hora)" : "Rutinas: lo que Pilas hace sola a su hora"}
@@ -264,7 +274,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           onClick={() => navigate({ kind: "routines" })}
           extra={routinesPaused ? <span className="paused-tag">en pausa</span> : undefined}
         />
-        <NavLink icon="gear" label="Ajustes" tip="Ajustes: modelos, permisos, memoria y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
+        <NavLink icon="gear" label="Ajustes" tip="Ajustes: modelos, permisos y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
         <div className="pool-meter" title={[`Hasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`, waiting > 0 && `${waiting} esperando turno`, turnsTitle(pool.turns)].filter(Boolean).join("\n")}>
           <span>{poolText}</span>
           <div className="meter">

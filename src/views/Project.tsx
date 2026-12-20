@@ -696,7 +696,7 @@ function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; 
           Rutinas
         </button>
         <button role="tab" aria-selected={tab === "notes"} tabIndex={tabStop(tab === "notes")} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
-          Notas y skills
+          Skills
         </button>
         <button role="tab" aria-selected={tab === "history"} tabIndex={tabStop(tab === "history")} className={tab === "history" ? "on" : ""} onClick={() => go("history")}>
           Historial

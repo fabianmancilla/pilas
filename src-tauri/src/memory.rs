@@ -8,9 +8,9 @@
 //!   tarea guarda o califica notas mientras la ves.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -39,6 +39,7 @@ const OPS: &[(&str, bool, u64)] = &[
     ("import-apply", true, 900),
     ("import-undo", false, 30),
     ("graph", false, 120),
+    ("backfill", true, 300),
 ];
 
 /// Rutas comparables (Windows): mismas barras, sin barra final, sin mayúsculas.
@@ -167,7 +168,27 @@ pub async fn run(db: &Db, pool: &Pool, op: &str, args: Option<Value>) -> Result<
     let agent = pi::agent_dir()?;
     let mut reply = helpers::run_env(&pi::engine_dir(), &agent, "memory", &input, Duration::from_secs(secs), &env).await?;
     annotate(db, op, &mut reply)?;
+    if op == "export" {
+        if let Some(p) = reply.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            exported().lock().unwrap_or_else(|e| e.into_inner()).insert(norm(p));
+        }
+    }
     Ok(reply)
+}
+
+/// Archivos que Memoria guardó en esta sesión: lo único que `memory_reveal` muestra.
+fn exported() -> &'static Mutex<HashSet<String>> {
+    static SET: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Muestra en el Explorador un archivo que Memoria acaba de guardar (Llevar › Mostrar).
+#[tauri::command]
+pub fn memory_reveal(path: String) -> Result<(), String> {
+    if !exported().lock().unwrap_or_else(|e| e.into_inner()).contains(&norm(&path)) {
+        return Err("ese archivo no lo guardó Memoria".into());
+    }
+    crate::platform::reveal(Path::new(&path))
 }
 
 /// Memoria › todo: una operación del ayudante (`OPS`), con proyectos y tareas anotados.
@@ -196,6 +217,23 @@ pub fn memory_stamp() -> Result<String, String> {
     let core_ms = std::fs::metadata(core).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
     parts.push(core_ms.to_string());
     Ok(parts.join("|"))
+}
+
+/// El número de Memoria en el menú: lo que no se usa hasta que decidas (en espera, en duda y vencidas).
+/// Una lectura directa y barata (sin ayudante); con una base de antes del esquema v2, 0.
+#[tauri::command]
+pub fn memory_review_count() -> Result<i64, String> {
+    let agent = pi::agent_dir()?;
+    let Some(conn) = knowledge::open_memory(&agent)? else { return Ok(0) };
+    let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    Ok(conn
+        .query_row(
+            "SELECT COUNT(*) FROM notes WHERE kind != 'episode' AND state != 'archived' \
+             AND (state IN ('pending', 'doubt') OR (expires_at IS NOT NULL AND expires_at <= ?1))",
+            [now],
+            |r| r.get(0),
+        )
+        .unwrap_or(0))
 }
 
 /// Qué claves cambian cuando un proyecto se va a otra carpeta: `None` si no hay nada que mover (la

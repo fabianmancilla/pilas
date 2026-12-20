@@ -14,6 +14,7 @@ import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
 import { toast, toastError } from "./ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { Select } from "../ui/Select";
+import { memorySearch, type MemHit } from "../work/memory";
 
 const norm = (s: string) =>
   s
@@ -72,6 +73,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
   const [convs, setConvs] = useState<ConversationHit[]>([]);
+  const [mem, setMem] = useState<MemHit[]>([]);
   const [busy, setBusy] = useState(false);
   const ctx = useRef(contextProject());
   const input = useRef<HTMLInputElement>(null);
@@ -95,6 +97,12 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
           .then((list) => alive && setConvs(list))
           .catch(() => alive && setConvs([]));
       else setConvs([]);
+      // Y en la memoria (solo por palabras: Ctrl+K no espera al modelo).
+      if (q.length >= 3)
+        void memorySearch(q, false, true, 4)
+          .then((r) => alive && setMem(r.hits.filter((h) => h.via === "palabras" || h.score >= 0.4)))
+          .catch(() => alive && setMem([]));
+      else setMem([]);
     }, 120);
     return () => {
       alive = false;
@@ -257,6 +265,24 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                     <span className="cmd-hint" title={h.snippet}>
                       «{h.snippet}» · {h.role === "user" ? "tú" : "Pilas"}
                     </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+            {mem.length > 0 && (
+              <Command.Group heading="En la memoria">
+                {mem.map((h) => (
+                  <Command.Item
+                    key={`m-${h.id}`}
+                    value={`m-${h.id}`}
+                    onSelect={() => {
+                      onClose();
+                      navigate({ kind: "memory", tab: "know", scope: "all", note: h.id });
+                    }}
+                  >
+                    <span className="cmd-icon"><Icon name="mem" small /></span>
+                    <span className="cmd-main">{h.text.length > 90 ? `${h.text.slice(0, 90)}…` : h.text}</span>
+                    <span className="cmd-hint">{h.kind === "lesson" ? "lección" : "dato"}</span>
                   </Command.Item>
                 ))}
               </Command.Group>

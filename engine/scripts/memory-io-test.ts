@@ -54,6 +54,10 @@ check(pack.count === 4 && pack.skipped.length === 1 && pack.skipped[0].id === n4
 check(packJson.format === "pilas-memoria" && packJson.scopes.some((s: any) => s.name === "Acme") && !packText.includes("Clientes"), "el paquete lleva alcances por nombre, sin rutas de carpetas");
 check(!packText.includes(homedir()) && packText.includes("~"), "las rutas de tu usuario salen como ~");
 check(pack.projects === 2, "avisa que mezcla dos proyectos");
+const dry = exportNotes(store, { ids: all, format: "markdown", title: "Revisar", scopes: {}, anonymize: true, include: [], dir: join(dir, "out"), dry: true });
+check(dry.path === "" && dry.skipped.length === 1 && dry.count === 4, "revisar antes de llevar no escribe nada");
+const inl = exportNotes(store, { ids: [n5.id], format: "markdown", title: "Copiar", scopes: {}, anonymize: true, include: [], dir: join(dir, "out"), inline: true });
+check(inl.path === "" && !!inl.content?.includes("Escribe en español de México."), "copiar devuelve el texto sin escribir archivo");
 const withKey = exportNotes(store, { ids: [n4.id], format: "pilas", title: "Con llave", scopes: {}, anonymize: true, include: [n4.id], dir: join(dir, "out") });
 check(withKey.count === 1, "con «incluir», la nota con llave sí va");
 const md = exportNotes(store, { ids: [n1.id, n2.id, n5.id], format: "markdown", title: "Acme", scopes: { [acme]: "Acme" }, anonymize: true, include: [], core: "- Responde corto.", dir: join(dir, "out") });

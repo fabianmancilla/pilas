@@ -192,6 +192,9 @@ button.link.spend:hover { text-decoration: underline; }
 .mem-note { border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 6px 8px; font-size: 12px; }
 .mem-note-head { display: flex; gap: 8px; align-items: center; color: var(--muted); font-family: var(--mono); font-size: 11px; margin-bottom: 2px; }
 .mem-id { color: var(--accent); }
+.mem-rate { margin-left: auto; display: inline-flex; gap: 8px; font-family: var(--font); }
+.mem-note-text { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; }
+.mem-note-text:hover { color: var(--accent); }
 .mem-x { margin-left: auto; padding: 0 6px; border: none; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
 .mem-x:hover { color: var(--err); }
 .retro { border-top: 1px dashed var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }

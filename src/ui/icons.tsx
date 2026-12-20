@@ -298,6 +298,49 @@ const PATHS = {
     </>
   ),
   ctx: <path d="M5 6.5h14M5 12h14M5 17.5h9" />,
+  /** Memoria › Mapa: notas unidas. */
+  graph: (
+    <>
+      <circle cx="6" cy="7" r="2.2" />
+      <circle cx="18" cy="7.5" r="2.2" />
+      <circle cx="12" cy="17.5" r="2.2" />
+      <path d="M8.2 7.1h7.6M7.1 9 10.9 15.5M16.9 9.5 13.1 15.6" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M4.5 12.3V5h7.3l7.7 7.7-7.3 7.3z" />
+      <circle cx="8.5" cy="8.8" r="1.2" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M9 4.5h6l-1 5 3 3H7l3-3z" />
+      <path d="M12 12.5v7" />
+    </>
+  ),
+  trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7" />,
+  /** Traer (importar): entra a la bandeja. */
+  download: (
+    <>
+      <path d="M12 4.5v10M7.5 10.5 12 15l4.5-4.5" />
+      <path d="M5 16v3.5h14V16" />
+    </>
+  ),
+  /** Llevar (exportar): sale de la bandeja. */
+  upload: (
+    <>
+      <path d="M12 15V5M7.5 9.5 12 5l4.5 4.5" />
+      <path d="M5 16v3.5h14V16" />
+    </>
+  ),
+  merge: <path d="M7 4.5v5.5l5 4 5-4V4.5M12 14v5.5" />,
+  undo: (
+    <>
+      <path d="M9 7 5 11l4 4" />
+      <path d="M5 11h9a5 5 0 0 1 0 10h-2" />
+    </>
+  ),
   /** Adjuntar (clip). */
   clip: <path d="m15.5 7.5-6.8 6.8a1.6 1.6 0 0 0 2.3 2.3l7-7a3.4 3.4 0 0 0-4.8-4.8l-7.1 7.1a5.2 5.2 0 0 0 7.4 7.4l5.7-5.7" />,
 } satisfies Record<string, ReactNode>;

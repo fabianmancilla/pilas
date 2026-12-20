@@ -68,8 +68,8 @@ function HistoryCard({ e, projectId }: { e: HistoryEntry; projectId: string }) {
             </div>
           ))}
           {skills.length > 0 && (
-            <button className="link small" onClick={() => navigate({ kind: "project", id: projectId, tab: "notes" })}>
-              Propuso {skills.length === 1 ? `el skill «${skills[0].name}»` : `${skills.length} skills`}: revísalo en Notas y skills →
+            <button className="link small" onClick={() => navigate({ kind: "memory", tab: "learned", scope: `project:${projectId}` })}>
+              Propuso {skills.length === 1 ? `el skill «${skills[0].name}»` : `${skills.length} skills`}: revísalo en Memoria › Cómo lo aprendió →
             </button>
           )}
         </div>
@@ -114,8 +114,8 @@ export function ProjectHistory({ project }: { project: Project }) {
       <p className="muted small knowledge-intro">
         Cuando una tarea termina (o su conversación se queda un rato sin uso), Pilas la repasa y deja aquí un resumen: qué se pidió, qué se logró y qué quedó
         pendiente. Lo que aprende queda en{" "}
-        <button className="link" onClick={() => navigate({ kind: "project", id: project.id, tab: "notes" })}>
-          Notas y skills
+        <button className="link" onClick={() => navigate({ kind: "memory", tab: "learned", scope: `project:${project.id}` })}>
+          Memoria
         </button>
         .
       </p>

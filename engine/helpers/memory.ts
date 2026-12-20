@@ -7,7 +7,7 @@
  *   → {"notes":[…],"core":{…},"retros":[…],"imports":[…],…}   ó   {"error":"…"}
  *
  * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
- * move-project · merge · export · import-preview · import-apply · import-undo · graph.
+ * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph.
  * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -164,8 +164,16 @@ async function run(input: Input): Promise<unknown> {
       const query = String(input.query ?? "").trim();
       if (!query) return { hits: [] };
       const pool = store.all({ archived: !!input.archived }).filter((n) => n.kind !== "episode");
-      const hits = await store.rank(query, pool, Number(input.limit) || 60, 8000);
-      return { hits: hits.map((h) => ({ id: h.id, score: +h.score.toFixed(3), via: h.via })) };
+      // waitMs 0: solo por palabras, sin esperar al modelo (Ctrl+K).
+      const wait = typeof input.waitMs === "number" ? input.waitMs : 8000;
+      const hits = await store.rank(query, pool, Number(input.limit) || 60, wait);
+      const byId = new Map(pool.map((n) => [n.id, n]));
+      return {
+        hits: hits.map((h) => {
+          const n = byId.get(h.id)!;
+          return { id: h.id, score: +h.score.toFixed(3), via: h.via, text: n.text, kind: n.kind, scope: n.scope, project: n.project };
+        }),
+      };
     }
     case "probe": {
       const { embedder } = open();
@@ -179,6 +187,12 @@ async function run(input: Input): Promise<unknown> {
         }
       }
       return { ok, mode: embedder.mode, ms: Date.now() - t0, error: ok ? undefined : (embedder.error ?? "el modelo no terminó de cargar") };
+    }
+    case "backfill": {
+      // Notas sin vector (guardadas con el modelo caído): se calculan ya, sin esperar a otra tarea.
+      const { store, embedder } = open();
+      if (!(await embedder.ready(30_000))) throw new Error(embedder.error ?? "el modelo de embeddings no está listo");
+      return { done: await store.backfill() };
     }
     case "move-project": {
       // Cambiaste la carpeta de un proyecto: sus notas (guardadas por carpeta o repositorio) la siguen.
@@ -208,6 +222,8 @@ async function run(input: Input): Promise<unknown> {
         core: input.withCore ? readCore().text : undefined,
         version: typeof input.version === "string" ? input.version : undefined,
         dir: typeof input.dir === "string" && input.dir ? input.dir : undefined,
+        dry: !!input.dry,
+        inline: !!input.inline,
       });
     }
     case "import-preview": {

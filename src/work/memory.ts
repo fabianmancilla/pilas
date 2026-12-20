@@ -1,0 +1,174 @@
+/**
+ * Memoria (docs/UX-MEMORIA.md): lo que la ventana pide al comando `memory` de Rust, que lanza el
+ * ayudante del motor (el único que escribe en la memoria). Sin dependencias de la UI: lo usan la vista
+ * Memoria, el menú (su número) y el panel de la tarea.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { RetroResult } from "./api";
+
+export type MemState = "pending" | "new" | "active" | "doubt" | "archived";
+export type MemKind = "lesson" | "fact" | "episode";
+export type MemOrigin = "tool" | "retro" | "user" | "import" | null;
+export type TaskRef = { id: string; title: string };
+
+export type MemNote = {
+  id: string;
+  kind: MemKind;
+  scope: "global" | "project";
+  project: string | null;
+  text: string;
+  source: string | null;
+  createdAt: number;
+  updatedAt: number;
+  uses: number;
+  lastUsed: number | null;
+  helpful: number;
+  state: MemState;
+  origin: MemOrigin;
+  useful: number;
+  notUseful: number;
+  pinned: boolean;
+  tags: string[];
+  expiresAt: number | null;
+  archivedAt: number | null;
+  /** ¿Tiene vector? Sin él solo se encuentra por palabras. */
+  vector: boolean;
+  task?: TaskRef;
+};
+
+export type MemEvent = { id: number; noteId: string; at: number; kind: string; session: string | null; detail: Record<string, any> | null; task?: TaskRef };
+export type MemRetro = { sessionFile: string; at: number; model: string; result: RetroResult | null; task?: TaskRef };
+export type MemImport = { id: string; at: number; title: string; format: string; count: number; source: string | null };
+/** Una clave de memoria de proyecto con su nombre (y su proyecto de Pilas, si lo hay). */
+export type MemPlace = { key: string; id: string | null; name: string; archived: boolean };
+export type MemProject = { id: string; name: string; key: string; archived: boolean };
+
+export type MemOverview = {
+  notes: MemNote[];
+  episodes: number;
+  core: { path: string; text: string; tokens: number; cap: number };
+  retros: MemRetro[];
+  skippedRetros: number;
+  imports: MemImport[];
+  events: MemEvent[];
+  places: MemPlace[];
+  projects: MemProject[];
+};
+
+export type ExportFormat = "pilas" | "markdown" | "mcp";
+export type Flag = { kind: "secret" | "personal" | "risky"; label: string };
+export type ExportResult = { path: string; filename: string; format: ExportFormat; count: number; skipped: Array<{ id: string; flags: Flag[] }>; personal: Array<{ id: string; flags: Flag[] }>; projects: number; content?: string };
+
+export type ImportCandidate = {
+  key: string;
+  text: string;
+  kind: MemKind;
+  scope: string;
+  tags: string[];
+  flags: Flag[];
+  status: "new" | "known" | "similar";
+  match?: { id: string; text: string; score: number };
+  truncated?: boolean;
+};
+export type ImportScope = { id: string; name: string; kind: "global" | "project" | "other"; count: number; suggest: string | null };
+export type ImportPreview = {
+  format: "pilas" | "mcp" | "json" | "markdown" | "text";
+  title: string;
+  description?: string;
+  scopes: ImportScope[];
+  candidates: ImportCandidate[];
+  core: string | null;
+  counts: { total: number; new: number; known: number; similar: number; risky: number };
+  errors: string[];
+  projects: MemProject[];
+};
+export type ImportApplied = { importId: string; title: string; imported: number; pending: number; skipped: number };
+
+export type MemTopic = { id: number; label: string; words: string[]; size: number };
+export type MemGraph = { topics: MemTopic[]; assign: Record<string, number>; similar: Array<{ a: string; b: string; score: number }>; merged: Array<{ from: string; into: string }>; noVector: string[]; threshold: number };
+
+const call = <T>(op: string, args: object = {}) => invoke<T>("memory", { op, args });
+
+export const memoryOverview = () => call<MemOverview>("overview");
+export const memoryNote = (id: string) => call<{ note: MemNote; events: MemEvent[] }>("note", { id });
+export const memoryCreate = (input: { text: string; kind: MemKind; scope: "global" | "project"; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null; force?: boolean }) =>
+  call<{ status: "saved" | "updated" | "similar"; note: MemNote; score?: number }>("create", input);
+export const memoryUpdate = (id: string, patch: Partial<{ text: string; kind: MemKind; scope: "global" | "project"; project: string | null; tags: string[]; pinned: boolean; expiresAt: number | null }>) =>
+  call<{ note: MemNote }>("update", { id, patch });
+export const memorySetState = (ids: string[], state: MemState) => call<{ changed: string[] }>("state", { ids, state });
+export const memoryRate = (id: string, verdict: "useful" | "irrelevant" | "wrong", session?: string | null) => call<{ state: MemState }>("rate", { id, verdict, session: session ?? null });
+export const memoryForgetNow = (ids: string[]) => call<{ gone: string[] }>("forget", { ids });
+export const memoryCore = (text: string) => call<{ core: MemOverview["core"] }>("core", { text });
+export type MemHit = { id: string; score: number; via: "embeddings" | "palabras"; text: string; kind: MemKind; scope: "global" | "project"; project: string | null };
+/** Buscar en la memoria; `quick` = solo por palabras, sin esperar al modelo (Ctrl+K). */
+export const memorySearch = (query: string, archived = false, quick = false, limit?: number) =>
+  call<{ hits: MemHit[] }>("search", { query, archived, ...(quick ? { waitMs: 0 } : {}), ...(limit ? { limit } : {}) });
+export const memoryProbe = () => call<{ ok: boolean; mode: string; ms?: number; error?: string }>("probe");
+export const memoryBackfill = () => call<{ done: number }>("backfill");
+export const memoryMerge = (ids: string[], text: string) => call<{ note: MemNote }>("merge", { ids, text });
+export const memoryExport = (opts: { ids: string[]; format: ExportFormat; title: string; anonymize: boolean; include?: string[]; withCore?: boolean; dry?: boolean; inline?: boolean }) =>
+  call<ExportResult>("export", opts);
+/** Muestra en su carpeta un archivo que Memoria acaba de guardar (solo esos). */
+export const memoryReveal = (path: string) => invoke<void>("memory_reveal", { path });
+export const memoryImportPreview = (content: string, name?: string) => call<ImportPreview>("import-preview", { content, name });
+export const memoryImportApply = (opts: { content: string; name?: string; title?: string; scopes: Record<string, string | null>; skip?: string[]; choices?: Record<string, "import" | "skip"> }) =>
+  call<ImportApplied>("import-apply", opts);
+export const memoryImportUndo = (id: string) => call<{ changed: string[] }>("import-undo", { id });
+export const memoryGraph = () => call<MemGraph>("graph");
+
+// ── Cambios mientras la ves: una marca barata (fecha de la base y su WAL), consultada cada pocos
+//    segundos solo mientras alguien la escucha (Memoria abierta o el número del menú).
+let stamp = "";
+let timer: ReturnType<typeof setInterval> | undefined;
+const listeners = new Set<() => void>();
+async function poll() {
+  try {
+    const s = await invoke<string>("memory_stamp");
+    if (s !== stamp) {
+      stamp = s;
+      listeners.forEach((l) => l());
+    }
+  } catch {
+    // Pilas de antes (sin el comando): no hay marca.
+  }
+}
+function subscribe(l: () => void) {
+  listeners.add(l);
+  if (!timer) {
+    void poll();
+    timer = setInterval(() => void poll(), 4000);
+  }
+  return () => {
+    listeners.delete(l);
+    if (!listeners.size && timer) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+}
+/** La marca de la memoria: cambia cuando una tarea (o tú) guarda, corrige o califica algo. */
+export function useMemoryStamp(): string {
+  return useSyncExternalStore(subscribe, () => stamp);
+}
+/** Después de un cambio hecho desde la ventana: que todos los que escuchan se enteren ya. */
+export function memoryTouched() {
+  void poll();
+}
+
+/** El número del menú: lo que espera que decidas (en espera, en duda, vencidas). */
+export function useMemoryReview(): number {
+  const s = useMemoryStamp();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    invoke<number>("memory_review_count").then(
+      (v) => alive && setN(v),
+      () => alive && setN(0),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [s]);
+  return n;
+}

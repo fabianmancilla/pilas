@@ -281,29 +281,14 @@ export function ProjectKnowledge({ project }: { project: Project }) {
   return (
     <div className="knowledge">
       <p className="muted small knowledge-intro">
-        Lo que Pilas recuerda y sabe hacer en este proyecto; lo usa en cada una de sus conversaciones. Lo que vale para todo está en{" "}
-        <button className="link" onClick={() => navigate({ kind: "settings" })}>
-          Ajustes
+        Los procedimientos que Pilas sigue paso a paso en este proyecto. Lo que sabe de él (datos, lecciones y cómo los aprendió) está en{" "}
+        <button className="link" onClick={() => navigate({ kind: "memory", tab: "know", scope: k?.key ?? "all" })}>
+          Memoria{k?.notes.length ? ` · ${k.notes.length} ${k.notes.length === 1 ? "nota" : "notas"}` : ""}
         </button>
         .
       </p>
-      <div className="knowledge-cols">
-        <div>
-          <NotesSection
-            title="Memoria del proyecto"
-            notes={k?.notes ?? []}
-            error={error ?? k?.memoryError}
-            empty="Sin notas todavía. Pilas guarda aquí datos y lecciones de este proyecto (o pídele «recuerda que…»)."
-            onChanged={() => void reload()}
-            footer={
-              k?.key && (
-                <div className="note-meta" title="Clave de memoria: la raíz git de la carpeta del proyecto, o la carpeta">
-                  Memoria guardada para <span className="mono">{k.key}</span>
-                </div>
-              )
-            }
-          />
-        </div>
+      {error && <p className="notice-error small">{error}</p>}
+      <div className="knowledge-cols knowledge-cols--one">
         <div>
           <SkillsSection
             title="Skills del proyecto"
@@ -313,7 +298,6 @@ export function ProjectKnowledge({ project }: { project: Project }) {
             empty="Ninguno propio. Los skills son procedimientos que Pilas sigue paso a paso; los de este proyecto viven en .pi/skills de su carpeta."
             onChanged={() => void reload()}
           />
-          <RetrosSection retros={k?.retros ?? []} projectId={project.id} onChanged={() => void reload()} />
         </div>
       </div>
     </div>

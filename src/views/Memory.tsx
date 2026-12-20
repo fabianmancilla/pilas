@@ -1,0 +1,1356 @@
+/**
+ * Memoria (docs/UX-MEMORIA.md §6, §7 y §15): el lugar donde ves y manejas lo que Pilas sabe.
+ * Pestañas: Lo que sabe · Mapa · Cómo lo aprendió. A la izquierda los alcances (todas, para todo, cada
+ * proyecto, Papelera). Traer y llevar actúan sobre lo que estás viendo. Todo pasa por el comando
+ * `memory` de Rust (work/memory.ts); nada se borra de golpe: archivar manda a la Papelera, con Deshacer.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Counter, Icon, IconButton, notify, PopMenu, rovingKeys, Select, StateBadge, tabStop, type StateTone } from "../ui";
+import { fmtAgo, toastError } from "../components/ui";
+import { navigate } from "../nav";
+import { needsRestart } from "../work/api";
+import {
+  memoryBackfill,
+  memoryCore,
+  memoryCreate,
+  memoryForgetNow,
+  memoryGraph,
+  memoryMerge,
+  memoryNote,
+  memoryOverview,
+  memoryProbe,
+  memorySearch,
+  memorySetState,
+  memoryTouched,
+  memoryUpdate,
+  useMemoryStamp,
+  type MemEvent,
+  type MemKind,
+  type MemNote,
+  type MemOverview,
+  type MemState,
+} from "../work/memory";
+import { BringPanel, CarryPanel } from "./MemoryCarry";
+import { LearnedTab } from "./MemoryLearned";
+import { MapTab } from "./MemoryMap";
+import "./Memory.css";
+
+export type MemTab = "know" | "map" | "learned";
+export const GLOBAL_NAME = "Para todo";
+export const normKey = (k: string) => k.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+const DAY = 86_400_000;
+const errText = (e: unknown) => String(e).replace(/^Error: /, "");
+
+export const KIND_NAME: Record<string, string> = { lesson: "Lección", fact: "Dato", episode: "Resumen" };
+const STATE_BADGE: Record<MemState, [StateTone, string] | null> = {
+  new: ["review", "Nueva"],
+  pending: ["need", "Espera tu visto bueno"],
+  doubt: ["need", "En duda"],
+  archived: ["routine", "En la Papelera"],
+  active: null,
+};
+const ORIGIN: Record<string, string> = {
+  tool: "La guardó Pilas en una tarea",
+  retro: "La aprendió al revisar una conversación",
+  user: "La enseñaste tú",
+  import: "Llegó en una importación",
+};
+
+export const expired = (n: MemNote, now = Date.now()) => n.expiresAt !== null && n.expiresAt <= now && n.state !== "archived";
+
+/** La memoria completa, recargada cuando una tarea (o tú) cambia algo. */
+export function useOverview() {
+  const stamp = useMemoryStamp();
+  const [data, setData] = useState<MemOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(
+    () =>
+      memoryOverview().then(
+        (d) => {
+          setData(d);
+          setError(null);
+        },
+        (e) => setError(needsRestart(e) ? "Reinicia Pilas para usar Memoria (Salir desde la bandeja y abrirla otra vez)." : errText(e)),
+      ),
+    [],
+  );
+  useEffect(() => {
+    void reload();
+  }, [stamp, reload]);
+  return { data, error, reload };
+}
+
+/** Nombre del alcance de una nota: «Para todo» o el de su proyecto. */
+export function scopeName(n: Pick<MemNote, "scope" | "project">, data: MemOverview | null): string {
+  if (n.scope === "global" || !n.project) return GLOBAL_NAME;
+  const k = normKey(n.project);
+  return data?.places.find((p) => normKey(p.key) === k)?.name ?? n.project.split(/[\\/]/).filter(Boolean).pop() ?? n.project;
+}
+
+export function inScope(n: MemNote, scope: string): boolean {
+  if (scope === "trash") return n.state === "archived";
+  if (n.state === "archived") return false;
+  if (scope === "all") return true;
+  if (scope === "global") return n.scope === "global";
+  return n.scope === "project" && !!n.project && normKey(n.project) === normKey(scope);
+}
+
+/** Destinos para mover o enseñar: «para todo» y los proyectos (los que tienen notas aunque ya no existan). */
+export function destinations(data: MemOverview | null): Array<{ key: string | null; name: string }> {
+  const out: Array<{ key: string | null; name: string }> = [{ key: null, name: GLOBAL_NAME }];
+  const seen = new Set<string>();
+  for (const p of data?.projects ?? []) {
+    if (p.archived || seen.has(normKey(p.key))) continue;
+    seen.add(normKey(p.key));
+    out.push({ key: p.key, name: p.name });
+  }
+  for (const p of data?.places ?? []) {
+    if (seen.has(normKey(p.key))) continue;
+    seen.add(normKey(p.key));
+    out.push({ key: p.key, name: p.name });
+  }
+  return out;
+}
+
+/** «ayudó 3 de 5 veces» · «sin calificar» */
+function helpText(n: MemNote): string {
+  const rated = n.useful + n.notUseful;
+  if (!rated) return n.uses ? `usada ${n.uses} ${n.uses === 1 ? "vez" : "veces"}, sin calificar` : "sin usar todavía";
+  return `ayudó ${n.useful} de ${rated} ${rated === 1 ? "vez" : "veces"}`;
+}
+
+export function MemoryView({ tab = "know", scope: asked = "all", note, bring, teach }: { tab?: MemTab; scope?: string; note?: string; bring?: boolean; teach?: boolean }) {
+  const { data, error, reload } = useOverview();
+  // «project:<id>»: quien solo sabe el proyecto (la tarea, el historial) abre su clave de memoria.
+  const scope = useMemo(() => {
+    if (!asked.startsWith("project:")) return asked;
+    const p = data?.projects.find((x) => x.id === asked.slice(8));
+    return p ? p.key : "all";
+  }, [asked, data]);
+  const [bringOpen, setBringOpen] = useState(!!bring);
+  useEffect(() => {
+    if (bring) setBringOpen(true);
+  }, [bring]);
+  const go = (patch: { tab?: MemTab; scope?: string; note?: string }) => navigate({ kind: "memory", tab: patch.tab ?? tab, scope: patch.scope ?? scope, note: patch.note });
+  const done = useCallback(() => {
+    memoryTouched();
+    void reload();
+  }, [reload]);
+  const tabs: Array<[MemTab, string, ReactNode]> = [
+    ["know", "Lo que sabe", null],
+    ["map", "Mapa", null],
+    ["learned", "Cómo lo aprendió", null],
+  ];
+  const review = useMemo(() => (data?.notes ?? []).filter((n) => n.state === "pending" || n.state === "doubt" || expired(n)).length, [data]);
+
+  return (
+    <div className="mm">
+      <section className="panel mm-panel" aria-labelledby="mm-title">
+        <div className="mm-head">
+          <div className="mm-title">
+            <h1 id="mm-title">Memoria</h1>
+            <div className="mm-actions">
+              <Button size="sm" icon="download" onClick={() => setBringOpen((v) => !v)} className={bringOpen ? "is-pressed" : undefined}>
+                Traer…
+              </Button>
+            </div>
+          </div>
+          <div className="mm-sub">Lo que Pilas sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa. Corrige, enseña, lleva y trae.</div>
+        </div>
+        <div className="mm-tabs" role="tablist" onKeyDown={rovingKeys}>
+          {tabs.map(([k, label]) => (
+            <button key={k} type="button" className="mm-tab" role="tab" aria-selected={tab === k} tabIndex={tabStop(tab === k)} onClick={() => go({ tab: k })}>
+              {label}
+              {k === "know" && review > 0 && <Counter value={review} tone="calm" title="Esperan que decidas" />}
+            </button>
+          ))}
+        </div>
+        <div className="mm-body">
+          <Scopes data={data} scope={scope} onPick={(s) => go({ scope: s })} />
+          <div className="mm-main">
+            {error && <div className="mm-error"><Icon name="alert" small /> {error}</div>}
+            {bringOpen && (
+              <BringPanel
+                data={data}
+                scope={scope}
+                onClose={() => {
+                  setBringOpen(false);
+                  if (bring) navigate({ kind: "memory", tab, scope });
+                }}
+                onDone={done}
+              />
+            )}
+            {!data && !error && <p className="mm-loading">Cargando la memoria…</p>}
+            {data && tab === "know" && <KnowTab data={data} scope={scope} openId={note} teach={!!teach} onChanged={done} />}
+            {data && tab === "map" && <MapTab data={data} scope={scope} onChanged={done} />}
+            {data && tab === "learned" && <LearnedTab data={data} scope={scope} onChanged={done} />}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ─────────────────────────────── Alcances ───────────────────────────────
+
+function Scopes({ data, scope, onPick }: { data: MemOverview | null; scope: string; onPick: (s: string) => void }) {
+  const notes = (data?.notes ?? []).filter((n) => n.kind !== "episode");
+  const count = (s: string) => notes.filter((n) => inScope(n, s)).length;
+  const places = [...(data?.places ?? [])].map((p) => ({ ...p, n: count(p.key) })).filter((p) => p.n > 0).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  const items: Array<{ key: string; name: string; n: number; icon: "mem" | "tray" | "folder" | "trash"; muted?: boolean }> = [
+    { key: "all", name: "Todas", n: count("all"), icon: "mem" },
+    { key: "global", name: GLOBAL_NAME, n: count("global"), icon: "tray" },
+    ...places.map((p) => ({ key: p.key, name: p.name, n: p.n, icon: "folder" as const, muted: p.archived || !p.id })),
+  ];
+  const trash = count("trash");
+  const on = (k: string) => (k === "all" || k === "global" || k === "trash" ? scope === k : normKey(scope) === normKey(k));
+  const row = (it: (typeof items)[number] | { key: string; name: string; n: number; icon: "trash"; muted?: boolean }) => (
+    <button key={it.key} type="button" className={`mm-scope${it.muted ? " is-muted" : ""}`} aria-current={on(it.key) ? "true" : undefined} onClick={() => onPick(it.key)} title={it.muted ? `${it.name} (ya no es un proyecto abierto en Pilas)` : it.name}>
+      <Icon name={it.icon} small />
+      <span className="mm-scope-name">{it.name}</span>
+      <span className="mm-scope-n">{it.n}</span>
+    </button>
+  );
+  return (
+    <nav className="mm-scopes" aria-label="Alcances">
+      <div className="mm-scopes-list">
+        {items.map(row)}
+        <div className="mm-scopes-gap" />
+        {row({ key: "trash", name: "Papelera", n: trash, icon: "trash" })}
+      </div>
+      {/* Ventana angosta: los alcances en un selector. */}
+      <div className="mm-scopes-select">
+        <Select
+          size="sm"
+          ariaLabel="Alcance"
+          value={items.find((i) => on(i.key))?.key ?? (scope === "trash" ? "trash" : "all")}
+          onChange={onPick}
+          below
+          align="start"
+          options={[...items.map((i) => ({ value: i.key, label: `${i.name} · ${i.n}` })), { value: "trash", label: `Papelera · ${trash}` }]}
+        />
+      </div>
+    </nav>
+  );
+}
+
+// ─────────────────────────────── Lo que sabe ───────────────────────────────
+
+type Sort = "recent" | "useful" | "used" | "unused";
+const SORTS: Array<{ value: Sort; label: string }> = [
+  { value: "recent", label: "Recientes" },
+  { value: "useful", label: "Más útiles" },
+  { value: "used", label: "Más usadas" },
+  { value: "unused", label: "Sin usar" },
+];
+
+const plain = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview; scope: string; openId?: string; teach: boolean; onChanged: () => void }) {
+  const trash = scope === "trash";
+  const [kind, setKind] = useState<"all" | MemKind>("all");
+  const [tag, setTag] = useState<string>("");
+  const [sort, setSort] = useState<Sort>("recent");
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<Map<string, number> | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [open, setOpen] = useState<string | null>(openId ?? null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [teaching, setTeaching] = useState(teach);
+  const [carry, setCarry] = useState<string[] | null>(null);
+  const [merging, setMerging] = useState<string[] | null>(null);
+  const [limit, setLimit] = useState(60);
+  useEffect(() => setOpen(openId ?? null), [openId]);
+  useEffect(() => {
+    if (teach) setTeaching(true);
+  }, [teach]);
+  useEffect(() => setSelected(new Set()), [scope]);
+
+  // Búsqueda: por palabras al instante y, tras una pausa, por significado (el modelo de embeddings).
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) {
+      setHits(null);
+      return;
+    }
+    setSearching(true);
+    const t = setTimeout(() => {
+      memorySearch(q, trash).then(
+        (r) => {
+          setHits(new Map(r.hits.filter((h) => h.via === "palabras" || h.score >= 0.33).map((h) => [h.id, h.score])));
+          setSearching(false);
+        },
+        () => setSearching(false),
+      );
+    }, 350);
+    return () => clearTimeout(t);
+  }, [query, trash]);
+
+  const base = useMemo(() => data.notes.filter((n) => n.kind !== "episode" && inScope(n, scope)), [data, scope]);
+  const tags = useMemo(() => [...new Set(base.flatMap((n) => n.tags))].sort(), [base]);
+  const list = useMemo(() => {
+    let out = base.filter((n) => (kind === "all" || n.kind === kind) && (!tag || n.tags.includes(tag)));
+    const q = plain(query.trim());
+    if (q.length >= 2) {
+      const words = out.filter((n) => plain(n.text).includes(q) || n.tags.some((t) => t.includes(q)));
+      const byMeaning = hits ? out.filter((n) => hits.has(n.id) && !words.includes(n)).sort((a, b) => (hits.get(b.id) ?? 0) - (hits.get(a.id) ?? 0)) : [];
+      return [...words, ...byMeaning];
+    }
+    const cmp: Record<Sort, (a: MemNote, b: MemNote) => number> = {
+      recent: (a, b) => b.updatedAt - a.updatedAt,
+      useful: (a, b) => b.useful - a.useful || b.uses - a.uses,
+      used: (a, b) => b.uses - a.uses || b.updatedAt - a.updatedAt,
+      unused: (a, b) => a.uses - b.uses || a.createdAt - b.createdAt,
+    };
+    out = [...out].sort((a, b) => Number(b.pinned) - Number(a.pinned) || cmp[sort](a, b));
+    return out;
+  }, [base, kind, tag, query, hits, sort]);
+
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const showCore = scope === "all" || scope === "global";
+  const kinds = useMemo(() => {
+    const c = { lesson: 0, fact: 0 };
+    for (const n of base) if (n.kind === "lesson" || n.kind === "fact") c[n.kind]++;
+    return c;
+  }, [base]);
+
+  return (
+    <div className="mm-scroll scroll">
+      <div className="mm-inner">
+        {!trash && <EngineLine data={data} onChanged={onChanged} />}
+        {!trash && <ReviewSection data={data} scope={scope} onOpen={setOpen} onMerge={setMerging} onChanged={onChanged} />}
+        {showCore && <CoreSection core={data.core} onChanged={onChanged} />}
+        {merging && <MergeCard data={data} ids={merging} onClose={() => setMerging(null)} onChanged={onChanged} />}
+        {carry && <CarryPanel data={data} ids={carry} onClose={() => setCarry(null)} />}
+        {teaching && !trash && <TeachCard data={data} scope={scope} onClose={() => setTeaching(false)} onChanged={onChanged} onOpen={setOpen} />}
+
+        <section className="mm-sec" aria-labelledby="mm-know-h">
+          <div className="mm-sec-head">
+            <h2 id="mm-know-h">{trash ? "En la Papelera" : "Lo que sabe"}</h2>
+            <span className="mm-count">{base.length}</span>
+            <span className="rule" />
+            {!trash && !teaching && (
+              <Button size="sm" icon="plus" onClick={() => setTeaching(true)}>
+                Enseñar
+              </Button>
+            )}
+            {list.length > 0 && !carry && !trash && (
+              <IconButton icon="upload" label={`Llevar estas ${list.length} notas (exportar)`} onClick={() => setCarry(list.map((n) => n.id))} />
+            )}
+          </div>
+          {trash && <p className="mm-hint">Lo archivado espera aquí 30 días: no se usa en ninguna tarea y se puede regresar. Después se borra solo.</p>}
+          <div className="mm-tools">
+            <div className="mm-search">
+              <Icon name="search" small />
+              <input className="well" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por palabras o por lo que significa…" aria-label="Buscar en la memoria" />
+              {searching && <span className="spin" aria-hidden="true" />}
+            </div>
+            <div className="mm-seg" role="radiogroup" aria-label="Tipo" onKeyDown={rovingKeys}>
+              {(
+                [
+                  ["all", `Todas`],
+                  ["lesson", `Lecciones ${kinds.lesson}`],
+                  ["fact", `Datos ${kinds.fact}`],
+                ] as Array<["all" | MemKind, string]>
+              ).map(([k, label]) => (
+                <button key={k} type="button" role="radio" aria-checked={kind === k} tabIndex={tabStop(kind === k)} onClick={() => setKind(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {tags.length > 0 && (
+              <Select
+                size="sm"
+                variant="quiet"
+                ariaLabel="Etiqueta"
+                value={tag}
+                onChange={(v) => setTag(v === "*" ? "" : v)}
+                below
+                options={[{ value: "*", label: "Todas las etiquetas" }, ...tags.map((t) => ({ value: t, label: `#${t}`, icon: "tag" as const }))]}
+              />
+            )}
+            {query.trim().length < 2 && <Select size="sm" variant="quiet" ariaLabel="Orden" value={sort} onChange={setSort} below options={SORTS} />}
+          </div>
+          {list.length === 0 ? (
+            <p className="mm-empty">
+              {query.trim()
+                ? searching
+                  ? "Buscando…"
+                  : "Nada coincide."
+                : trash
+                  ? "La Papelera está vacía."
+                  : "Aquí aparece lo que Pilas aprende en tus tareas, lo que le enseñes y lo que traigas de otro lado."}
+            </p>
+          ) : (
+            <div className="mm-list">
+              {list.slice(0, limit).map((n) =>
+                open === n.id ? (
+                  <NoteCard key={n.id} n={n} data={data} onClose={() => setOpen(null)} onChanged={onChanged} />
+                ) : (
+                  <NoteRow key={n.id} n={n} data={data} showScope={scope === "all" || trash} checked={selected.has(n.id)} onCheck={() => toggle(n.id)} onOpen={() => setOpen(n.id)} />
+                ),
+              )}
+              {list.length > limit && (
+                <button type="button" className="linkbtn mm-more" onClick={() => setLimit((l) => l + 200)}>
+                  ver {Math.min(200, list.length - limit)} más de {list.length}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+      {selected.size > 0 && (
+        <SelectionBar
+          data={data}
+          ids={[...selected]}
+          trash={trash}
+          onClear={() => setSelected(new Set())}
+          onCarry={(ids) => setCarry(ids)}
+          onMerge={(ids) => setMerging(ids)}
+          onChanged={onChanged}
+        />
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────── Motor ───────────────────────────────
+
+function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => void }) {
+  const [probe, setProbe] = useState<{ ok: boolean; error?: string; mode?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    memoryProbe().then(
+      (p) => alive && setProbe(p),
+      (e) => alive && setProbe({ ok: false, error: errText(e) }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const missing = data.notes.filter((n) => !n.vector && n.state !== "archived" && n.kind !== "episode").length;
+  const coreTip = `Siempre presente: ${data.core.tokens} de ${data.core.cap} tokens`;
+  return (
+    <div className="mm-engine" role="status">
+      <span className={`mm-dot ${probe === null ? "is-wait" : probe.ok ? "is-ok" : "is-bad"}`} aria-hidden="true" />
+      <span>
+        {probe === null
+          ? "Revisando el modelo que busca por significado…"
+          : probe.ok
+            ? "Recuerda por significado"
+            : `Solo recuerda por palabras: ${probe.error ?? "el modelo no carga"}`}
+      </span>
+      {missing > 0 && probe?.ok && (
+        <button
+          type="button"
+          className="linkbtn"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            memoryBackfill().then(
+              (r) => {
+                setBusy(false);
+                notify(`Listo: ${r.done} ${r.done === 1 ? "nota ya se encuentra" : "notas ya se encuentran"} por significado`);
+                onChanged();
+              },
+              (e) => {
+                setBusy(false);
+                toastError(e);
+              },
+            );
+          }}
+          title="Notas guardadas mientras el modelo no funcionaba: solo se encuentran por palabras"
+        >
+          {busy ? "calculando…" : `${missing} sin calcular · calcular ya`}
+        </button>
+      )}
+      <span className="mm-engine-r" title={coreTip}>
+        núcleo {data.core.tokens} de {data.core.cap} tokens
+      </span>
+    </div>
+  );
+}
+
+// ─────────────────────────────── Por revisar ───────────────────────────────
+
+function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemOverview; scope: string; onOpen: (id: string) => void; onMerge: (ids: string[]) => void; onChanged: () => void }) {
+  const now = Date.now();
+  const notes = data.notes.filter((n) => n.kind !== "episode" && inScope(n, scope));
+  const pending = notes.filter((n) => n.state === "pending");
+  const doubt = notes.filter((n) => n.state === "doubt");
+  const late = notes.filter((n) => expired(n, now) && n.state !== "pending" && n.state !== "doubt");
+  const fresh = notes.filter((n) => n.state === "new" && !expired(n, now)).sort((a, b) => b.createdAt - a.createdAt);
+  const [allNew, setAllNew] = useState(false);
+  const [pairs, setPairs] = useState<Array<{ a: string; b: string; score: number }>>([]);
+  const stamp = useMemoryStamp();
+  // «Se parecen»: pares muy parecidos (del mapa), los dos vivos y en este alcance.
+  useEffect(() => {
+    let alive = true;
+    memoryGraph().then(
+      (g) => alive && setPairs(g.similar.filter((p) => p.score >= 0.86)),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [stamp]);
+  const live = new Map(notes.map((n) => [n.id, n]));
+  const close = pairs.filter((p) => live.has(p.a) && live.has(p.b)).slice(0, 6);
+  const total = pending.length + doubt.length + late.length + fresh.length + close.length;
+  if (!total) return null;
+
+  const act = async (ids: string[], state: MemState, text: string) => {
+    try {
+      const before = ids.map((id) => [id, live.get(id)?.state] as const);
+      await memorySetState(ids, state);
+      onChanged();
+      notify(text, {
+        undo: () => {
+          const groups = new Map<MemState, string[]>();
+          for (const [id, s] of before) if (s) groups.set(s, [...(groups.get(s) ?? []), id]);
+          void Promise.all([...groups].map(([s, g]) => memorySetState(g, s))).then(onChanged, toastError);
+        },
+      });
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const keepCurrent = async (n: MemNote) => {
+    try {
+      await memoryUpdate(n.id, { expiresAt: null });
+      onChanged();
+      notify("Sigue vigente: ya no tiene fecha");
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const shownNew = allNew ? fresh : fresh.slice(0, 3);
+
+  return (
+    <section className="mm-sec mm-review" aria-labelledby="mm-review-h">
+      <div className="mm-sec-head">
+        <h2 id="mm-review-h">Por revisar</h2>
+        <span className="mm-count">{total}</span>
+        <span className="rule" />
+      </div>
+      {pending.map((n) => (
+        <ReviewCard
+          key={n.id}
+          n={n}
+          data={data}
+          tone="need"
+          label="Espera tu visto bueno"
+          why={pendingWhy(n, data)}
+          onOpen={() => onOpen(n.id)}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
+                Archivar
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", "Lista: ya se usa en tus tareas")}>
+                Está bien
+              </Button>
+            </>
+          }
+        />
+      ))}
+      {doubt.map((n) => (
+        <ReviewCard
+          key={n.id}
+          n={n}
+          data={data}
+          tone="need"
+          label="En duda"
+          why={n.useful === 0 ? `no ayudó en ${n.notUseful} ${n.notUseful === 1 ? "tarea" : "tareas"}` : `ayudó ${n.useful}, no venía al caso ${n.notUseful}`}
+          onOpen={() => onOpen(n.id)}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
+                Archivar
+              </Button>
+              <Button size="sm" onClick={() => onOpen(n.id)}>
+                Corregir
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", "De vuelta: se usa otra vez")}>
+                Sí sirve
+              </Button>
+            </>
+          }
+        />
+      ))}
+      {late.map((n) => (
+        <ReviewCard
+          key={n.id}
+          n={n}
+          data={data}
+          tone="routine"
+          label="Venció"
+          why={`valía hasta el ${new Date(n.expiresAt!).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}`}
+          onOpen={() => onOpen(n.id)}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
+                Archivar
+              </Button>
+              <Button size="sm" onClick={() => void keepCurrent(n)}>
+                Sigue vigente
+              </Button>
+            </>
+          }
+        />
+      ))}
+      {close.map((p) => (
+        <div key={`${p.a}|${p.b}`} className="mm-rcard">
+          <div className="mm-rcard-head">
+            <StateBadge tone="review" icon="merge">
+              Se parecen
+            </StateBadge>
+            <span className="mm-why">{Math.round(p.score * 100)} % parecidas</span>
+          </div>
+          <div className="mm-pair">
+            <p>{live.get(p.a)!.text}</p>
+            <p>{live.get(p.b)!.text}</p>
+          </div>
+          <div className="mm-rcard-actions">
+            <Button size="sm" variant="primary" icon="merge" onClick={() => onMerge([p.a, p.b])}>
+              Unir…
+            </Button>
+          </div>
+        </div>
+      ))}
+      {fresh.length > 0 && (
+        <div className="mm-fresh">
+          <div className="mm-fresh-head">
+            <StateBadge tone="review">Nuevas</StateBadge>
+            <span className="mm-why">ya se usan; confírmalas o archívalas</span>
+            <span className="rule" />
+            <Button size="sm" variant="ghost" onClick={() => void act(fresh.map((n) => n.id), "active", `${fresh.length === 1 ? "Confirmada" : `${fresh.length} confirmadas`}`)}>
+              {fresh.length === 1 ? "Está bien" : `Las ${fresh.length} están bien`}
+            </Button>
+          </div>
+          {shownNew.map((n) => (
+            <div key={n.id} className="mm-fresh-row">
+              <button type="button" className="mm-fresh-text" onClick={() => onOpen(n.id)} title="Abrir para corregir">
+                {n.text}
+              </button>
+              <span className="mm-fresh-meta">
+                {KIND_NAME[n.kind]} · {scopeName(n, data)} · {fmtAgo(n.createdAt)}
+              </span>
+              <IconButton icon="trash" label="Archivar" onClick={() => void act([n.id], "archived", "A la Papelera")} />
+              <IconButton icon="check" label="Está bien" onClick={() => void act([n.id], "active", "Confirmada")} />
+            </div>
+          ))}
+          {fresh.length > shownNew.length && (
+            <button type="button" className="linkbtn mm-more" onClick={() => setAllNew(true)}>
+              ver las {fresh.length}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function pendingWhy(n: MemNote, data: MemOverview): string {
+  const ev = data.events.find((e) => e.noteId === n.id && e.kind === "imported");
+  const flags = (ev?.detail?.flags as string[] | undefined) ?? [];
+  const from = ev?.detail?.title ? `llegó en «${ev.detail.title}»` : "llegó de afuera";
+  return flags.length ? `${from} y ${flags.join(", ")}` : from;
+}
+
+function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote; data: MemOverview; tone: StateTone; label: string; why: string; actions: ReactNode; onOpen: () => void }) {
+  return (
+    <div className="mm-rcard">
+      <div className="mm-rcard-head">
+        <StateBadge tone={tone}>{label}</StateBadge>
+        <span className="mm-why">
+          {KIND_NAME[n.kind]} · {scopeName(n, data)} · {why}
+        </span>
+      </div>
+      <button type="button" className="mm-rcard-text" onClick={onOpen} title="Abrir">
+        {n.text}
+      </button>
+      <div className="mm-rcard-actions">{actions}</div>
+    </div>
+  );
+}
+
+// ─────────────────────────────── Siempre presente ───────────────────────────────
+
+function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(core.text);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!editing) setText(core.text);
+  }, [core.text, editing]);
+  const tokens = Math.ceil(text.trim().length / 3.5);
+  const over = tokens > core.cap;
+  const save = async () => {
+    setSaving(true);
+    try {
+      const before = core.text;
+      await memoryCore(text);
+      setEditing(false);
+      onChanged();
+      notify("Guardado: va en todas las conversaciones nuevas", { undo: () => void memoryCore(before).then(onChanged, toastError) });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section className="mm-sec" aria-labelledby="mm-core-h">
+      <div className="mm-sec-head">
+        <h2 id="mm-core-h">Siempre presente</h2>
+        <span className={`mm-count${over ? " is-over" : ""}`} title="Lo que cuesta en cada conversación">
+          {editing ? tokens : core.tokens} de {core.cap} tokens
+        </span>
+        <span className="rule" />
+        {!editing && (
+          <IconButton icon="edit" label="Editar lo que siempre va" onClick={() => setEditing(true)} />
+        )}
+      </div>
+      {editing ? (
+        <div className="mm-core-edit">
+          <textarea
+            className="well mm-textarea"
+            autoFocus
+            rows={Math.max(3, text.split("\n").length + 1)}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setEditing(false);
+                setText(core.text);
+              }
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save();
+            }}
+            aria-label="Lo que siempre va"
+          />
+          <p className={`mm-hint${over ? " is-over" : ""}`}>
+            {over
+              ? `Se pasa por ${tokens - core.cap} tokens: Pilas cortará el final. Deja solo lo que vale para toda tarea y no cambia.`
+              : "Va en cada conversación: quién eres, cómo te gusta trabajar, lo que nunca cambia."}
+          </p>
+          <div className="mm-row-actions">
+            <Button size="sm" variant="ghost" onClick={() => (setEditing(false), setText(core.text))}>
+              Cancelar
+            </Button>
+            <Button size="sm" variant="primary" kbd="Ctrl Enter" sending={saving} onClick={() => void save()}>
+              Guardar
+            </Button>
+          </div>
+        </div>
+      ) : core.text.trim() ? (
+        <pre className="mm-core">{core.text.trim()}</pre>
+      ) : (
+        <p className="mm-empty">
+          Vacío.{" "}
+          <button type="button" className="linkbtn" onClick={() => setEditing(true)}>
+            Escribe lo que Pilas debe tener siempre presente
+          </button>
+          .
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ─────────────────────────────── Una nota ───────────────────────────────
+
+function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote; data: MemOverview; showScope: boolean; checked: boolean; onCheck: () => void; onOpen: () => void }) {
+  const badge = expired(n) ? (["routine", "Venció"] as [StateTone, string]) : STATE_BADGE[n.state];
+  return (
+    <div className={`mm-row${checked ? " is-checked" : ""}`} data-note={n.id}>
+      <input type="checkbox" className="mm-check" checked={checked} onChange={onCheck} aria-label="Elegir" />
+      <button type="button" className="mm-row-main" onClick={onOpen}>
+        <span className="mm-row-text">{n.text}</span>
+        <span className="mm-row-meta">
+          {badge && <StateBadge tone={badge[0]}>{badge[1]}</StateBadge>}
+          {n.pinned && (
+            <span className="mm-pin" title="Fijada: no cambia de estado sola">
+              <Icon name="pin" small />
+            </span>
+          )}
+          <span>{KIND_NAME[n.kind]}</span>
+          {showScope && <span>· {scopeName(n, data)}</span>}
+          <span>· {helpText(n)}</span>
+          {!n.vector && n.state !== "archived" && <span title="Solo se encuentra por palabras">· sin vector</span>}
+          {n.tags.map((t) => (
+            <span key={t} className="mm-tag">
+              #{t}
+            </span>
+          ))}
+        </span>
+      </button>
+      <span className="mm-row-when" title={new Date(n.updatedAt).toLocaleString("es-MX")}>
+        {fmtAgo(n.updatedAt)}
+      </span>
+    </div>
+  );
+}
+
+const toDate = (ms: number | null) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "");
+const fromDate = (v: string) => (v ? new Date(`${v}T23:59:59`).getTime() : null);
+
+function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOverview; onClose: () => void; onChanged: () => void }) {
+  const [text, setText] = useState(n.text);
+  const [events, setEvents] = useState<MemEvent[] | null>(null);
+  const [tagDraft, setTagDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [showBefore, setShowBefore] = useState<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const stamp = useMemoryStamp();
+  useEffect(() => setText(n.text), [n.text]);
+  useEffect(() => {
+    let alive = true;
+    memoryNote(n.id).then(
+      (r) => alive && setEvents(r.events),
+      () => alive && setEvents([]),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [n.id, stamp]);
+  useLayoutEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, []);
+  const dests = destinations(data);
+  const dirty = text.trim() !== n.text;
+  const patch = async (p: Parameters<typeof memoryUpdate>[1], msg?: string) => {
+    setSaving(true);
+    try {
+      const before: Parameters<typeof memoryUpdate>[1] = {};
+      for (const k of Object.keys(p) as Array<keyof typeof p>) (before as any)[k] = k === "scope" ? n.scope : k === "project" ? n.project : (n as any)[k];
+      if (p.scope === "project" || p.scope === "global") before.project = n.project;
+      await memoryUpdate(n.id, p);
+      onChanged();
+      if (msg) notify(msg, { undo: () => void memoryUpdate(n.id, before).then(onChanged, toastError) });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const setState = async (state: MemState, msg: string) => {
+    try {
+      const prev = n.state;
+      await memorySetState([n.id], state);
+      onChanged();
+      notify(msg, { undo: () => void memorySetState([n.id], prev).then(onChanged, toastError) });
+      if (state === "archived") onClose();
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const addTag = () => {
+    const t = tagDraft.trim();
+    if (!t) return;
+    setTagDraft("");
+    void patch({ tags: [...n.tags, t] });
+  };
+  const origin = n.origin ? ORIGIN[n.origin] : "La guardó Pilas";
+  const rated = n.useful + n.notUseful;
+  const trash = n.state === "archived";
+
+  return (
+    <div className="mm-card" ref={ref} data-note={n.id}>
+      <div className="mm-card-head">
+        <Select
+          size="sm"
+          variant="quiet"
+          ariaLabel="Tipo"
+          value={n.kind === "lesson" ? "lesson" : "fact"}
+          onChange={(v) => void patch({ kind: v as MemKind }, `Ahora es ${v === "lesson" ? "una lección" : "un dato"}`)}
+          below
+          align="start"
+          options={[
+            { value: "lesson", label: "Lección", hint: "algo que aprendió haciendo" },
+            { value: "fact", label: "Dato", hint: "algo estable de ti o del proyecto" },
+          ]}
+        />
+        <Select
+          size="sm"
+          variant="quiet"
+          ariaLabel="Vale para"
+          value={n.scope === "global" ? "*" : (dests.find((d) => d.key && n.project && normKey(d.key) === normKey(n.project))?.key ?? "*")}
+          onChange={(v) => void patch(v === "*" ? { scope: "global" } : { scope: "project", project: v }, v === "*" ? "Ahora vale para todo" : `Ahora es de «${dests.find((d) => d.key === v)?.name}»`)}
+          below
+          align="start"
+          options={dests.map((d) => ({ value: d.key ?? "*", label: d.key ? d.name : `${GLOBAL_NAME} (todos los proyectos)`, icon: d.key ? ("folder" as const) : ("tray" as const) }))}
+        />
+        {STATE_BADGE[n.state] && <StateBadge tone={STATE_BADGE[n.state]![0]}>{STATE_BADGE[n.state]![1]}</StateBadge>}
+        <span className="rule" />
+        {!trash && (
+          <IconButton
+            icon="pin"
+            label={n.pinned ? "Quitar fijada" : "Fijar: no cambia de estado sola"}
+            className={n.pinned ? "is-pressed" : undefined}
+            onClick={() => void patch({ pinned: !n.pinned }, n.pinned ? "Ya no está fijada" : "Fijada")}
+          />
+        )}
+        {trash ? (
+          <Button size="sm" icon="undo" onClick={() => void setState("active", "De vuelta")}>
+            Restaurar
+          </Button>
+        ) : (
+          <IconButton icon="trash" label="Archivar (a la Papelera, 30 días)" onClick={() => void setState("archived", "A la Papelera")} />
+        )}
+        <IconButton icon="x" label="Cerrar" onClick={onClose} />
+      </div>
+      <textarea
+        className="well mm-textarea"
+        value={text}
+        rows={Math.max(2, Math.ceil(text.length / 90))}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (dirty) setText(n.text);
+            else onClose();
+          }
+          if (e.key === "Enter" && !e.shiftKey && dirty) {
+            e.preventDefault();
+            void patch({ text }, "Corregida");
+          }
+        }}
+        aria-label="Texto de la nota"
+      />
+      {dirty && (
+        <div className="mm-row-actions">
+          <span className="mm-hint">Enter guarda · Esc deja como estaba</span>
+          <Button size="sm" variant="ghost" onClick={() => setText(n.text)}>
+            Cancelar
+          </Button>
+          <Button size="sm" variant="primary" sending={saving} onClick={() => void patch({ text }, "Corregida")}>
+            Guardar
+          </Button>
+        </div>
+      )}
+      {n.state === "pending" || n.state === "new" || n.state === "doubt" ? (
+        <div className="mm-row-actions">
+          <Button size="sm" variant="primary" icon="check" onClick={() => void setState("active", "Confirmada")}>
+            Está bien
+          </Button>
+        </div>
+      ) : null}
+      <div className="mm-facts">
+        <div className="mm-tags">
+          <Icon name="tag" small />
+          {n.tags.map((t) => (
+            <span key={t} className="mm-tag is-edit">
+              #{t}
+              <button type="button" aria-label={`Quitar #${t}`} onClick={() => void patch({ tags: n.tags.filter((x) => x !== t) })}>
+                <Icon name="x" small />
+              </button>
+            </span>
+          ))}
+          <input
+            className="mm-tag-input"
+            value={tagDraft}
+            placeholder={n.tags.length ? "otra etiqueta" : "agrega una etiqueta (voz, deploy, cliente-acme…)"}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault();
+                addTag();
+              }
+            }}
+            onBlur={addTag}
+            aria-label="Agregar etiqueta"
+          />
+        </div>
+        <label className="mm-expires">
+          <Icon name="clock" small />
+          <span>Vale hasta</span>
+          <input type="date" className="well" value={toDate(n.expiresAt)} onChange={(e) => void patch({ expiresAt: fromDate(e.target.value) }, e.target.value ? "Con fecha: al pasar deja de usarse sola" : "Ya no tiene fecha")} />
+        </label>
+        <p className="mm-fact">
+          {origin}
+          {n.task && (
+            <>
+              {" en "}
+              <button type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: n.task!.id })}>
+                «{n.task.title}»
+              </button>
+            </>
+          )}{" "}
+          · {new Date(n.createdAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}
+        </p>
+        <p className="mm-fact">
+          {rated ? `Ayudó ${n.useful} ${n.useful === 1 ? "vez" : "veces"} · no venía al caso ${n.notUseful}` : "Sin calificar"} · usada {n.uses} {n.uses === 1 ? "vez" : "veces"}
+          {n.lastUsed ? ` · última ${fmtAgo(n.lastUsed)}` : ""}
+          {!n.vector && " · sin vector: solo se encuentra por palabras"}
+        </p>
+      </div>
+      <div className="mm-history">
+        <h3>Historia</h3>
+        {events === null ? (
+          <p className="mm-hint">…</p>
+        ) : events.length === 0 ? (
+          <p className="mm-hint">Sin historia guardada (es de antes de que Memoria la llevara).</p>
+        ) : (
+          <ol>
+            {events.slice(0, 40).map((e) => (
+              <li key={e.id}>
+                <span className="mm-h-when">{new Date(e.at).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}</span>
+                <span className="mm-h-what">
+                  {eventText(e)}
+                  {e.task && (
+                    <>
+                      {" en "}
+                      <button type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: e.task!.id })}>
+                        «{e.task.title}»
+                      </button>
+                    </>
+                  )}
+                  {e.kind === "edited" && typeof e.detail?.before === "string" && (
+                    <>
+                      {" · "}
+                      <button type="button" className="linkbtn" onClick={() => setShowBefore((v) => (v === e.id ? null : e.id))}>
+                        {showBefore === e.id ? "ocultar" : "ver cómo decía"}
+                      </button>
+                      {showBefore === e.id && <q className="mm-before">{e.detail.before}</q>}
+                    </>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const BY: Record<string, string> = { user: "tú", retro: "la retrospectiva", tool: "Pilas", import: "una importación" };
+const STATE_WORD: Record<string, string> = { new: "nueva", active: "confirmada", doubt: "en duda", pending: "en espera", archived: "a la Papelera" };
+function eventText(e: MemEvent): string {
+  const d = e.detail ?? {};
+  const by = BY[d.by as string] ?? "Pilas";
+  switch (e.kind) {
+    case "created":
+      return d.origin === "user" ? "La enseñaste" : d.origin === "retro" ? "Pilas la aprendió al revisar una conversación" : "Pilas la guardó";
+    case "imported":
+      return `Llegó en «${d.title ?? "una importación"}»${Array.isArray(d.flags) && d.flags.length ? ` (${d.flags.join(", ")})` : ""}`;
+    case "edited":
+      return `La corrigió ${by}`;
+    case "used":
+      return "Se usó";
+    case "rated":
+      return d.verdict === "useful" ? `Ayudó${d.reason === "reforzada" ? " (la volvió a aprender)" : ""}` : d.verdict === "wrong" ? "Dijeron que era incorrecta" : "No venía al caso";
+    case "state":
+      return `Pasó a ${STATE_WORD[d.to as string] ?? d.to}${d.by === "user" ? " (tú)" : ""}`;
+    case "scope":
+      return d.to ? "Se movió a un proyecto" : "Ahora vale para todo";
+    case "kind":
+      return d.to === "lesson" ? "Ahora es una lección" : "Ahora es un dato";
+    case "tags":
+      return `Etiquetas: ${(d.to as string[] | undefined)?.map((t) => `#${t}`).join(" ") || "ninguna"}`;
+    case "pinned":
+      return d.to ? "La fijaste" : "Dejó de estar fijada";
+    case "expires":
+      return d.to ? `Vale hasta el ${new Date(d.to as number).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}` : "Ya no tiene fecha";
+    case "merged":
+      return d.into ? "Se unió a otra nota" : `Absorbió ${Array.isArray(d.from) ? d.from.length : 1} ${Array.isArray(d.from) && d.from.length > 1 ? "notas" : "nota"}`;
+    default:
+      return e.kind;
+  }
+}
+
+// ─────────────────────────────── Enseñar ───────────────────────────────
+
+function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverview; scope: string; onClose: () => void; onChanged: () => void; onOpen: (id: string) => void }) {
+  const dests = destinations(data);
+  const start = scope === "all" || scope === "global" || scope === "trash" ? null : (dests.find((d) => d.key && normKey(d.key) === normKey(scope))?.key ?? null);
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState<MemKind>("fact");
+  const [dest, setDest] = useState<string | null>(start);
+  const [tags, setTags] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [similar, setSimilar] = useState<MemNote | null>(null);
+  const save = async (force = false) => {
+    if (!text.trim()) return;
+    setSaving(true);
+    try {
+      const r = await memoryCreate({ text, kind, scope: dest ? "project" : "global", project: dest, tags: tags.split(/[,\s]+/).filter(Boolean), force });
+      if (r.status === "similar") {
+        setSimilar(r.note);
+        return;
+      }
+      onChanged();
+      setText("");
+      setSimilar(null);
+      notify("Aprendido: se usa desde la próxima tarea", { undo: () => void memorySetState([r.note.id], "archived").then(onChanged, toastError) });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mm-card mm-teach">
+      <div className="mm-card-head">
+        <h3>Enseñar a Pilas</h3>
+        <span className="rule" />
+        <IconButton icon="x" label="Cerrar" onClick={onClose} />
+      </div>
+      <textarea
+        className="well mm-textarea"
+        autoFocus
+        rows={3}
+        value={text}
+        placeholder="Una sola idea, completa: «El tono de Acme es cercano y sin tecnicismos», «En este repo las pruebas corren con npm test»."
+        onChange={(e) => {
+          setText(e.target.value);
+          setSimilar(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onClose();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+        aria-label="Lo que Pilas debe saber"
+      />
+      <div className="mm-teach-opts">
+        <Select
+          size="sm"
+          variant="quiet"
+          ariaLabel="Tipo"
+          value={kind}
+          onChange={(v) => setKind(v as MemKind)}
+          below
+          align="start"
+          options={[
+            { value: "fact", label: "Dato", hint: "algo estable de ti, tu equipo o el proyecto" },
+            { value: "lesson", label: "Lección", hint: "una regla aprendida" },
+          ]}
+        />
+        <Select
+          size="sm"
+          variant="quiet"
+          ariaLabel="Vale para"
+          value={dest ?? "*"}
+          onChange={(v) => setDest(v === "*" ? null : v)}
+          below
+          align="start"
+          options={dests.map((d) => ({ value: d.key ?? "*", label: d.key ? d.name : `${GLOBAL_NAME} (todos los proyectos)`, icon: d.key ? ("folder" as const) : ("tray" as const) }))}
+        />
+        <input className="well mm-tags-field" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="etiquetas (opcional)" aria-label="Etiquetas" />
+        <span className="rule" />
+        <Button size="sm" variant="primary" sending={saving} disabled={!text.trim()} onClick={() => void save()}>
+          Enseñar
+        </Button>
+      </div>
+      {similar && (
+        <div className="mm-similar">
+          <Icon name="alert" small />
+          <span>
+            Ya sabe algo casi igual: <q>{similar.text}</q>
+          </span>
+          <button type="button" className="linkbtn" onClick={() => onOpen(similar.id)}>
+            ver esa
+          </button>
+          <button type="button" className="linkbtn" onClick={() => void save(true)}>
+            guardar igual
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────── Unir ───────────────────────────────
+
+function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview; ids: string[]; onClose: () => void; onChanged: () => void }) {
+  const notes = ids.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
+  const longest = [...notes].sort((a, b) => b.text.length - a.text.length)[0]?.text ?? "";
+  const [text, setText] = useState(longest);
+  const [saving, setSaving] = useState(false);
+  const scopes = new Set(notes.map((n) => scopeName(n, data)));
+  const save = async () => {
+    setSaving(true);
+    try {
+      await memoryMerge(ids, text);
+      onChanged();
+      onClose();
+      notify(`Unidas: ${notes.length - 1} ${notes.length === 2 ? "nota quedó" : "notas quedaron"} en la Papelera`);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mm-card mm-merge">
+      <div className="mm-card-head">
+        <h3>Unir {notes.length} notas</h3>
+        <span className="rule" />
+        <IconButton icon="x" label="Cerrar" onClick={onClose} />
+      </div>
+      <ul className="mm-merge-list">
+        {notes.map((n) => (
+          <li key={n.id}>{n.text}</li>
+        ))}
+      </ul>
+      {scopes.size > 1 && <p className="mm-hint is-over">Son de alcances distintos ({[...scopes].join(", ")}): la unida se queda en el de la más vieja.</p>}
+      <textarea className="well mm-textarea" rows={3} value={text} onChange={(e) => setText(e.target.value)} aria-label="Cómo queda" />
+      <div className="mm-row-actions">
+        <span className="mm-hint">Se queda la más vieja (con su historia y sus calificaciones sumadas); las demás van a la Papelera.</span>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Cancelar
+        </Button>
+        <Button size="sm" variant="primary" icon="merge" sending={saving} disabled={!text.trim()} onClick={() => void save()}>
+          Unir
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────── Selección ───────────────────────────────
+
+function SelectionBar({
+  data,
+  ids,
+  trash,
+  onClear,
+  onCarry,
+  onMerge,
+  onChanged,
+}: {
+  data: MemOverview;
+  ids: string[];
+  trash: boolean;
+  onClear: () => void;
+  onCarry: (ids: string[]) => void;
+  onMerge: (ids: string[]) => void;
+  onChanged: () => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const [tagging, setTagging] = useState(false);
+  const [tag, setTag] = useState("");
+  const notes = ids.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
+  const n = notes.length;
+  const plural = n === 1 ? "nota" : "notas";
+  const state = async (s: MemState, text: string) => {
+    try {
+      const before = notes.map((x) => [x.id, x.state] as const);
+      await memorySetState(ids, s);
+      onClear();
+      onChanged();
+      notify(text, {
+        undo: () => {
+          const groups = new Map<MemState, string[]>();
+          for (const [id, st] of before) groups.set(st, [...(groups.get(st) ?? []), id]);
+          void Promise.all([...groups].map(([st, g]) => memorySetState(g, st))).then(onChanged, toastError);
+        },
+      });
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const move = async (key: string | null, name: string) => {
+    try {
+      for (const x of notes) await memoryUpdate(x.id, key ? { scope: "project", project: key } : { scope: "global" });
+      onClear();
+      onChanged();
+      notify(`${n} ${plural} ahora ${key ? `en «${name}»` : "valen para todo"}`);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const addTag = async () => {
+    const t = tag.trim();
+    if (!t) return;
+    try {
+      for (const x of notes) if (!x.tags.includes(t.toLowerCase())) await memoryUpdate(x.id, { tags: [...x.tags, t] });
+      setTag("");
+      setTagging(false);
+      onChanged();
+      notify(`#${t.toLowerCase().replace(/\s+/g, "-")} en ${n} ${plural}`);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  const forgetNow = async () => {
+    try {
+      const r = await memoryForgetNow(ids);
+      onClear();
+      onChanged();
+      notify(`Borradas para siempre: ${r.gone.length}`);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return (
+    <div className="mm-selbar" role="region" aria-label="Notas elegidas">
+      <span className="mm-selbar-n">
+        {n} {n === 1 ? "elegida" : "elegidas"}
+      </span>
+      {trash ? (
+        <>
+          <Button size="sm" icon="undo" onClick={() => void state("active", `${n} de vuelta`)}>
+            Restaurar
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => void forgetNow()}>
+            Borrar para siempre
+          </Button>
+        </>
+      ) : tagging ? (
+        <>
+          <input className="well mm-selbar-tag" autoFocus value={tag} placeholder="etiqueta" onChange={(e) => setTag(e.target.value)} onKeyDown={(e) => (e.key === "Enter" ? void addTag() : e.key === "Escape" ? setTagging(false) : undefined)} aria-label="Etiqueta para las elegidas" />
+          <Button size="sm" variant="primary" onClick={() => void addTag()}>
+            Etiquetar
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button size="sm" variant="ghost" icon="trash" onClick={() => void state("archived", `${n} ${plural} a la Papelera`)}>
+            Archivar
+          </Button>
+          <span className="mm-menu-wrap">
+            <Button size="sm" variant="ghost" icon="folder" onClick={() => setMenu((v) => !v)} className={menu ? "is-pressed" : undefined}>
+              Mover a…
+            </Button>
+            {menu && (
+              <PopMenu
+                onClose={() => setMenu(false)}
+                options={destinations(data).map((d) => ({ key: d.key ?? "*", label: d.name, icon: d.key ? ("folder" as const) : ("tray" as const), onSelect: () => void move(d.key, d.name) }))}
+              />
+            )}
+          </span>
+          <Button size="sm" variant="ghost" icon="tag" onClick={() => setTagging(true)}>
+            Etiquetar
+          </Button>
+          {n >= 2 && (
+            <Button size="sm" variant="ghost" icon="merge" onClick={() => onMerge(ids)}>
+              Unir
+            </Button>
+          )}
+          <Button size="sm" icon="upload" onClick={() => onCarry(ids)}>
+            Llevar…
+          </Button>
+        </>
+      )}
+      <span className="rule" />
+      <IconButton icon="x" label="Soltar la selección" onClick={onClear} />
+    </div>
+  );
+}
+
+export { DAY };

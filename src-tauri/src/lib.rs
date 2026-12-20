@@ -340,6 +340,8 @@ pub fn run() {
             knowledge::memory_forget,
             memory::memory,
             memory::memory_stamp,
+            memory::memory_review_count,
+            memory::memory_reveal,
             knowledge::skill_delete,
             knowledge::skill_apply,
             scheduler::routines_list,

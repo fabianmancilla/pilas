@@ -24,6 +24,7 @@ import { runRetro, type MemorySnapshot, type RetroSnapshot, type SubagentView } 
 import type { Dialog, Item, PermissionsSnapshot, SubagentRecord } from "../pi/store";
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView, type RunState } from "../work/api";
 import { useWork } from "../work/store";
+import { memoryRate } from "../work/memory";
 import { fmtAgo } from "./ui";
 
 /** Una línea con la última retrospectiva guardada de una conversación (memory.db). */
@@ -709,7 +710,8 @@ export const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "d
 
 /**
  * Memoria dentro de la tarea: qué recordó Pilas en el último turno de esta conversación y su
- * retrospectiva. Ver y administrar todo (notas, skills, retrospectivas): Proyecto › Notas y skills.
+ * retrospectiva; cada nota recordada se califica aquí («ayudó» / «no venía al caso») y abre su lugar en
+ * Memoria, donde se ve y se maneja todo (docs/UX-MEMORIA.md).
  */
 export function RecallBlock({
   mem,
@@ -748,6 +750,15 @@ export function RecallBlock({
     };
   }, [runId, rev]);
   const [open, setOpen] = useState(false);
+  const [rated, setRated] = useState<Record<string, "useful" | "irrelevant">>({});
+  const rate = async (id: string, verdict: "useful" | "irrelevant") => {
+    try {
+      await memoryRate(id, verdict, sessionFile);
+      setRated((r) => ({ ...r, [id]: verdict }));
+    } catch (e) {
+      onError(String(e));
+    }
+  };
   const recall = mem?.lastRecall;
   const notes = recall?.notes ?? [];
   const same = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
@@ -758,8 +769,8 @@ export function RecallBlock({
     <div className="memory">
       <div className="side-head">
         <h3>Memoria</h3>
-        <button className="link" onClick={() => navigate({ kind: "project", id: projectId, tab: "notes" })} title="Memoria, skills y retrospectivas del proyecto">
-          Notas y skills →
+        <button className="link" onClick={() => navigate({ kind: "memory", tab: "know", scope: `project:${projectId}` })} title="Lo que Pilas sabe de este proyecto y cómo lo aprendió">
+          Ver memoria →
         </button>
       </div>
       {notes.length > 0 ? (
@@ -772,12 +783,27 @@ export function RecallBlock({
               {notes.map((n) => (
                 <div key={n.id} className="mem-note">
                   <div className="mem-note-head">
-                    <span className="mem-id">{n.id}</span>
                     <span>{KIND_LABEL[n.kind] ?? n.kind}</span>
                     {n.scope === "project" && <span>proyecto</span>}
-                    {n.score !== undefined && <span>{n.score.toFixed(2)}</span>}
+                    {n.score !== undefined && <span title="Qué tan cerca estuvo de lo que pediste">{n.score.toFixed(2)}</span>}
+                    <span className="mem-rate">
+                      {rated[n.id] ? (
+                        <span>{rated[n.id] === "useful" ? "ayudó ✓" : "anotado"}</span>
+                      ) : (
+                        <>
+                          <button className="link small" onClick={() => void rate(n.id, "useful")}>
+                            ayudó
+                          </button>
+                          <button className="link small" onClick={() => void rate(n.id, "irrelevant")}>
+                            no venía al caso
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </div>
-                  <div>{n.text}</div>
+                  <button className="mem-note-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: n.id })} title="Abrir en Memoria para corregirla">
+                    {n.text}
+                  </button>
                 </div>
               ))}
             </div>

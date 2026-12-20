@@ -15,6 +15,7 @@ import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
 import { TeamView } from "./views/Team";
+import { MemoryView } from "./views/Memory";
 import { RoutinesView } from "./views/Routines";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
 import { WelcomeView } from "./views/Welcome";
@@ -82,7 +83,7 @@ export default function App() {
   const ctx = route.kind === "task";
   // La orilla derecha es «Actividad» en todas las vistas (en una tarea, con Contexto y Vista previa como pestañas).
   // Inicio ya es Actividad (su columna trae Corriendo · Entregó · Para hoy · Recientes): no lleva la orilla.
-  const hasNow = !(route.kind === "home" || route.kind === "new-project" || route.kind === "welcome" || route.kind === "team");
+  const hasNow = !(route.kind === "home" || route.kind === "new-project" || route.kind === "welcome" || route.kind === "team" || route.kind === "memory");
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -217,7 +218,7 @@ export default function App() {
       </Toolbar>
       <Sidebar onNewTask={() => setPalette({ mode: "now" })} />
 
-      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" || route.kind === "welcome" ? " main--flush" : ""}`}>
+      <main className={`main${home ? " main--home" : ""}${route.kind === "new-project" || route.kind === "team" || route.kind === "memory" || route.kind === "welcome" ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
@@ -226,6 +227,7 @@ export default function App() {
             {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}
             {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
+            {route.kind === "memory" && <MemoryView tab={route.tab} scope={route.scope} note={route.note} bring={route.bring} teach={route.teach} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} name={route.name} />}
             {route.kind === "welcome" && <WelcomeView />}

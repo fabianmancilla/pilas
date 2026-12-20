@@ -39,6 +39,8 @@ export type ExportResult = {
   personal: Array<{ id: string; flags: Flag[] }>;
   /** Mezcla notas de más de un proyecto (útil para avisar cuando son clientes distintos). */
   projects: number;
+  /** Con `inline`: el contenido, para copiarlo (no se escribe archivo). */
+  content?: string;
 };
 
 function slug(s: string) {
@@ -82,6 +84,10 @@ export function exportNotes(
     core?: string;
     version?: string;
     dir?: string;
+    /** Solo revisar (qué se quedaría fuera y qué lleva datos personales), sin escribir el archivo. */
+    dry?: boolean;
+    /** Devolver el contenido en vez de escribir el archivo (Copiar). */
+    inline?: boolean;
   },
 ): ExportResult {
   if (!["pilas", "markdown", "mcp"].includes(opts.format)) throw new Error("formato desconocido");
@@ -102,6 +108,8 @@ export function exportNotes(
     if (flags.some((f) => f.kind === "personal")) personal.push({ id: n.id, flags });
     keep.push(n);
   }
+  const projects = new Set(keep.filter((n) => n.scope === "project").map((n) => n.project)).size;
+  if (opts.dry) return { path: "", filename: "", format: opts.format, count: keep.length, skipped, personal, projects };
   if (!keep.length) throw new Error("todas las notas elegidas parecen tener llaves: no llevé nada");
 
   // Alcances por nombre (nunca la ruta: el paquete no dice dónde están tus carpetas).
@@ -116,7 +124,6 @@ export function exportNotes(
     }
     groups.get(k)!.push(n);
   }
-  const projects = new Set(keep.filter((n) => n.scope === "project").map((n) => n.project)).size;
   const title = opts.title || (order.length === 1 ? `Memoria · ${order[0]}` : "Memoria de Pilas");
   const now = new Date();
 
@@ -183,6 +190,7 @@ export function exportNotes(
         .join("\n") + "\n";
     ext = ".jsonl";
   }
+  if (opts.inline) return { path: "", filename: "", format: opts.format, count: keep.length, skipped, personal, projects, content };
   const dir = opts.dir ?? downloadsDir();
   mkdirSync(dir, { recursive: true });
   const path = uniquePath(dir, slug(title), ext);
