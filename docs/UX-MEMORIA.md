@@ -76,6 +76,8 @@ No medido: el recuerdo efímero cambia el último mensaje del usuario solo duran
 | 12 | Tarea sin memoria: ni usa ni crea notas. | 9 | [4] | Bajo |
 | 13 | Aprender de las fallas: la fricción que ya se registra (`pilas-friction`) como materia de lecciones. | 3 | [9] | Bajo |
 
+Qué se hizo y qué se midió de 1–4 y 6: §19.
+
 Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas y un solo usuario cuesta más de lo que da; de ahí solo tomo la vigencia.
 
 ## 4. Conceptos
@@ -426,7 +428,7 @@ Cómo lo entendí:
 | **M2 · Llevar y traer** | Exportar lo que estás viendo en los tres formatos, con revisión de secretos y rutas. Importar archivo o texto con vista previa, sin duplicados, asignación de alcances, confianza y deshacer. | hecha (20 dic) |
 | **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic); sin filtros de líneas todavía (§18) |
 | **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | hecha (20 dic) |
-| **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | pendiente |
+| **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | hecha (20 dic, §19): 1, 2, 3 y 6; la 4 medida y descartada |
 | **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | pendiente |
 
 ## 18. Lo construido (20 dic) y lo que falta
@@ -436,7 +438,7 @@ Probado en una Pilas de prueba con una memoria sintética de 28 notas (tienda en
 | Pieza | Dónde | Cómo quedó |
 |---|---|---|
 | Menú | `Sidebar.tsx` | «Memoria» entre Equipo y Rutinas, con el número de lo que espera que decidas (en espera, en duda, vencidas). Ajustes ya no tiene memoria; Proyecto › «Skills» enlaza a Memoria en ese proyecto. |
-| Lo que sabe | `views/Memory.tsx` | Línea del motor (recuerda por significado o solo por palabras, notas sin vector con «calcular ya», tokens del núcleo), Por revisar, Siempre presente, Enseñar (avisa si ya sabe algo casi igual), lista con búsqueda por palabras y por significado, tipo, etiqueta y orden; nota abierta en su lugar con historia y «ver cómo decía»; selección con Archivar, Mover a…, Etiquetar, Unir y Llevar. Todo con Deshacer. |
+| Lo que sabe | `views/Memory.tsx` | Línea del motor (recuerda por significado o solo por palabras, notas sin vector con «calcular ya», tokens del núcleo), Por revisar, Siempre presente, Enseñar (avisa si ya sabe algo parecido, desde 0.80), lista con búsqueda por palabras y por significado, tipo, etiqueta y orden; nota abierta en su lugar con historia y «ver cómo decía»; selección con Archivar, Mover a…, Etiquetar, Unir y Llevar. Todo con Deshacer. |
 | Mapa | `views/MemoryMap.tsx`, `engine/lib/memory-map.ts` | Grafo SVG propio (fuerzas + tirón al centro de su tema), color por tema o por proyecto, tamaño por uso, lecciones más claras, en duda con borde punteado, líneas entre parecidas y punteadas para lo que se unió. Temas a la derecha: elegir uno lo resalta y deja Llevar o volverlo etiqueta. Pasar el ratón resalta las vecinas; doble clic (o «Solo sus vecinas») deja el grafo local: la nota y lo que está a dos pasos. El umbral de las líneas se adapta (percentil 85, entre 0.45 y 0.8) y el número de temas se busca entre √n/2 y n/3: con la memoria real salen 6 temas (26, 17, 9, 8, 4 y 4 notas) en vez de 2. |
 | Cómo lo aprendió | `views/MemoryLearned.tsx` | Lo que corregiste, y por día: retrospectivas (resumen, lo que aprendió, lo que calificó y skills propuestos, que se crean ahí) e importaciones con Deshacer. En un proyecto, solo lo que lo toca. |
 | Llevar | `views/MemoryCarry.tsx`, `engine/lib/memory-io.ts` | Tres formatos; revisión previa sin escribir; «llevarla igual» para una nota con posible llave; Copiar (Markdown) o Guardar en Descargas y «Mostrar» (solo archivos que Memoria guardó). Los alcances van por el nombre del proyecto, nunca por su carpeta. |
@@ -448,8 +450,51 @@ Falta, en orden:
 
 1. **Filtros del mapa** (ver u ocultar líneas, solo en duda o nuevas) y «Unir» desde las vecinas muy parecidas.
 2. **Probar Traer con un archivo de verdad** (soltar y elegir): se probó pegando texto; el archivo usa el mismo camino.
-3. **M5 · Recuerda mejor** y **M6 · Se cuida sola** (§3), medidas antes y después.
+3. **M6 · Se cuida sola** (§3): caducidad sin refuerzo, evidencia, consolidación en ratos libres; y el cuaderno por proyecto (técnica 10), que §19 señala como lo que más ayudaría.
 4. Pasar Equipo › skills como lugar natural de los skills (decisión 1).
+
+## 19. M5 · Recuerda mejor (20 dic): lo medido y lo decidido
+
+Cómo se midió (`node engine/scripts/memory-test.ts --real`, modelo real, sin Pi):
+
+- **Banco sintético** (`bench/embeddings/dataset.json`): 70 notas con distractores, 48 consultas con respuesta y, desde hoy, 14 consultas sin respuesta («receta de chilaquiles», «calendario de Instagram para diciembre»): lo que no debería traer nada.
+- **Tus calificaciones**: las 32 que dieron las retrospectivas (10 conversaciones). Para cada nota calificada se toma la consulta de cada turno en que entró (de la sesión, solo lectura) y se pregunta si hoy volvería a entrar. Sobre una copia temporal, sin la propia calificación del caso y solo con números: 43 pares (nota, turno) de notas que siguen en la memoria.
+
+| | antes | ahora |
+|---|---|---|
+| La correcta, primera (R@1) | 88 % | 90 % |
+| La correcta, entre las 5 primeras (R@5) | 100 % | 100 % |
+| La correcta entra al turno | 100 % | 100 % |
+| Notas de más por turno (ruido) | 1.13 | 0.50 |
+| Consultas sin respuesta: notas que entran | 0 | 0 |
+| **Sin modelo de embeddings** (solo palabras): la correcta entra | 81 % | 63 % |
+| Sin modelo: notas de más por turno | 4.88 | 0.90 |
+| Sin modelo: consultas sin respuesta, notas que entran | 4.21 | 0.21 |
+| **Tus calificaciones**: «ayudó», sigue entrando | 61 % | 58 % |
+| «No venía al caso», sigue entrando | 92 % | 75 % |
+| Notas por turno con tu memoria | 2.50 | 2.06 |
+| Consulta (mediana) | ~15 ms | 15 ms |
+
+Qué quedó (`engine/lib/memory-recall.ts`, un solo lugar para el turno, los subagentes y trabajadores, la retrospectiva y la ventana):
+
+| # (§3) | Técnica | Cómo quedó |
+|---|---|---|
+| 3 | Híbrida | Puntaje = coseno + 0.2 × cobertura de palabras: la parte de lo informativo de la consulta (pesada por qué tan rara es cada palabra) que la nota trae. Términos sin acentos ni palabras vacías, recortados a 5 letras; un término corto vale como inicio de uno largo («verc» → vercel). Sube R@1 y nombres, comandos y versiones pesan aunque el significado los mezcle. |
+| 2 | Corte recalibrado | Piso 0.32 (igual) y ventana de 0.06 bajo la mejor (antes 0.12): lo que más baja el ruido. Sin modelo, antes no había corte (entraba todo lo que compartiera una palabra, hasta 6 notas); ahora piso 0.2 de cobertura, ventana 0.25 y como mucho 4. Pierde algunas correctas parafraseadas, pero deja de meter cinco notas en casi cualquier pregunta. A subagentes y trabajadores: piso 0.35 y como mucho 3, igual que antes, ahora con el mismo puntaje. |
+| 1 | Dos contadores que mandan | Las calificaciones mueven ±0.05 como mucho con (ayudó+1)/(ayudó+no+2): una sola cuenta poco, varias sí; mitad y mitad es neutra (antes contaba el neto: 2 sí y 2 no = 0 igual que nunca calificada, y 20 sí topaba en +0.03). Junto con las reglas de M1 (dos «no» sin ningún «sí» → en duda). No se pudo medir con tus datos: cada nota calificada lo fue en una sola conversación. Se prueba en `memory-recall-test.ts`. |
+| 6 | Reconciliar al escribir | Desde 0.80 de parecido (antes 0.90) `memory_save` no guarda solo: le devuelve al modelo la nota que ya está y le pide decidir (nada, `replaces` con la versión completa o `force` si es otra cosa). La retrospectiva ya ve las parecidas antes de escribir: solo la misma con otras palabras (≥ 0.90) cuenta como «reforzada»; una parecida entra y aparece en Por revisar › Se parecen (ahora desde 0.80, antes 0.86) para unirlas. Importar y Enseñar usan las mismas dos constantes (`memory-rules.ts › SIMILAR_AT`, `SAME_AT`). En tu memoria hay 4 pares entre 0.80 y 0.90 y ninguno arriba. |
+| 4 | Clave enriquecida | **Medida y no adoptada.** Indexar cada nota como «título: lección · proyecto X» (el formato de documento de EmbeddingGemma) no mejoró nada: con tus calificaciones, «ayudó» bajó de 51 % a 46 % con lo demás igual. Tus notas ya traen su contexto escrito; además habría obligado a recalcular todos los vectores. |
+| — | Corte relativo a toda la memoria | **Medido y no adoptado.** Exigir que la nota sobresalga del resto (z ≥ 1.5 sobre los puntajes de todas) bajó «ayudó» de 51 % a 43 % sin bajar «no venía al caso» (45 %). |
+
+Lo que dicen tus calificaciones (y por qué el corte no se afina más): las notas que «no venían al caso» se parecían a la consulta **tanto o más** que las que ayudaron. Sobre 21 pares (conversación, nota): AUC 0.34 del coseno y 0.30 de las palabras (0.5 = no distingue; con 21 casos, no hay señal). Tres razones probables:
+
+1. La retrospectiva califica por conversación, no por turno: una nota que ayudó en un turno queda «ayudó» en todos.
+2. Las lecciones son preventivas: «no aportó» en una conversación donde la trampa no apareció no quiere decir que estorbara.
+3. Lo que más ayudó fueron **datos** (6 de 6 calificados ayudaron, contra 7 de 15 lecciones), largos y de contexto general (el stack del proyecto, cómo trabajas), que se parecen poco a cualquier consulta. Eso es el «cuaderno por proyecto» (técnica 10): lo más probado, fijo y en caché, en vez de competir por parecido.
+
+Por eso el cambio de corte es moderado (menos notas, sobre todo las de relleno) y el peso de lo que aprende pasa a las calificaciones, que ahora también das tú desde la tarea, por turno. Con más calificaciones, el mismo `memory-test.ts --real` dirá si conviene apretar.
+
+Sin cambio de tokens fijos: las herramientas y su texto son los mismos; el bloque de recuerdo baja de 2.5 a 2.1 notas por turno en promedio. Probado con Pi (`smoke`) sobre la memoria sintética de la Pilas de prueba: «Voy a instalar una herramienta que bajé de GitHub…» trajo solo la nota de verificar al publicador (0.52).
 
 ## Fuentes
 

@@ -151,7 +151,7 @@ Atajos de la ventana: Ctrl+K (nueva tarea o buscar), Ctrl+B (menú completo o so
 - Embeddings: EmbeddingGemma-300m q4 en CPU (ver `bench/embeddings`), en **un solo servicio para todos los procesos** (`engine/services/embed.ts`, lo maneja `embed.rs`). Sin Pilas (Pi en una terminal) o si el servicio no responde, el modelo carga dentro del proceso (~1.6 s); si no está disponible, la búsqueda cae a palabras (FTS5). Prueba: `node engine/scripts/embed-test.ts`.
 - Herramientas: `memory_search`, `memory_save` (detecta duplicados a partir de 0.90 de similitud y pide `replaces` o `force`) y `memory_forget`. Su costo fijo es de ~360 tokens (prompt base: 4.9K → 5.3K).
 - La UI muestra qué notas se usaron en cada turno y deja ver o borrar todas las notas y editar el núcleo.
-- Pruebas: `node engine/scripts/memory-test.ts` (calidad y respaldo, sin Pi) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
+- Pruebas: `node engine/scripts/memory-test.ts [--real]` (calidad antes/ahora con el modelo real; `--real` mide con tus calificaciones sobre una copia, solo números; docs/UX-MEMORIA.md §19), `memory-recall-test.ts` (puntaje y corte, sin modelo, en `npm test`) y `SMOKE_CHECK_EPHEMERAL=1 npm run smoke -- <modelo> "<pregunta>"` (con Pi).
 - Evaluación con datos reales (20 dic), técnicas para mejorarla y la sección «Memoria» fuera de Ajustes: `docs/UX-MEMORIA.md` (§18: lo construido y lo que falta). Esquema v2: estados (en espera, nueva, activa, en duda, Papelera), historia por nota, «ayudó» y «no venía al caso» por separado, nada se borra de golpe.
 
 ## Auto-mejora
@@ -232,7 +232,7 @@ Pendiente:
 - [x] Uso de computadora vía cua-driver (MCP). Ver "Control del escritorio".
 - [x] El contador de costo suma el modelo principal, `claude_code` y los subagentes.
 - [x] Markdown en el chat (`src/components/Markdown.tsx`): GFM, resaltado de código con botón copiar, enlaces que se abren en el navegador. El HTML crudo no se interpreta y las imágenes remotas no se cargan solas. Los paneles están aislados con `ErrorBoundary`.
-- [x] Memoria con sección propia y ciclo de vida de las notas (20 dic, `docs/UX-MEMORIA.md` M1–M4): lo que sabe, mapa de temas, cómo lo aprendió, llevar (paquete de Pilas, Markdown para AGENTS.md/CLAUDE.md, MCP) y traer (con vista previa, confianza y deshacer). Falta M5–M6 (recuerda mejor, se cuida sola) y el grafo local.
+- [x] Memoria con sección propia y ciclo de vida de las notas (20 dic, `docs/UX-MEMORIA.md` M1–M4): lo que sabe, mapa de temas, cómo lo aprendió, llevar (paquete de Pilas, Markdown para AGENTS.md/CLAUDE.md, MCP) y traer (con vista previa, confianza y deshacer). M5 (20 dic, §19): recuerdo híbrido (significado + palabras), corte recalibrado, calificaciones que sí pesan y reconciliar desde 0.80, medido antes/ahora con el banco y con tus calificaciones. Falta M6 (se cuida sola).
 - [x] Vista previa de creaciones, fase 1 (11 dic): panel a la derecha con páginas, SVG, imágenes y Markdown de la tarea (con sus imágenes y diagramas Mermaid, 12 dic), en vivo mientras se escriben, errores de consola y «Pedir que lo arregle» (`docs/UX-VISTA-PREVIA.md`).
 - [x] Archivos de Office (12 dic): skill `office` que trae Pilas (`engine/skills/office`): crea, edita y revisa PowerPoint, Excel y Word; el Office instalado recalcula, llena índices, mide el texto de cada diapositiva y dibuja las páginas; la vista previa las muestra (`docs/OFFICE.md`).
 - [ ] Vista previa, fases 2–4: versiones y ventana aparte; apps con servidor (`localhost`), PDF y video; «Señalar» en la vista.
