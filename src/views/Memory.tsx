@@ -23,6 +23,7 @@ import {
   memorySetState,
   memoryTouched,
   memoryUpdate,
+  SIMILAR_AT,
   useMemoryStamp,
   type MemEvent,
   type MemKind,
@@ -285,7 +286,7 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
     const t = setTimeout(() => {
       memorySearch(q, trash).then(
         (r) => {
-          setHits(new Map(r.hits.filter((h) => h.via === "palabras" || h.score >= 0.33).map((h) => [h.id, h.score])));
+          setHits(new Map(r.hits.map((h) => [h.id, h.score])));
           setSearching(false);
         },
         () => setSearching(false),
@@ -502,7 +503,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   useEffect(() => {
     let alive = true;
     memoryGraph().then(
-      (g) => alive && setPairs(g.similar.filter((p) => p.score >= 0.86)),
+      (g) => alive && setPairs(g.similar.filter((p) => p.score >= SIMILAR_AT)),
       () => undefined,
     );
     return () => {
@@ -1166,7 +1167,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
         <div className="mm-similar">
           <Icon name="alert" small />
           <span>
-            Ya sabe algo casi igual: <q>{similar.text}</q>
+            Ya sabe algo parecido: <q>{similar.text}</q>
           </span>
           <button type="button" className="linkbtn" onClick={() => onOpen(similar.id)}>
             ver esa

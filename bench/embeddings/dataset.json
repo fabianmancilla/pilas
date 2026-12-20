@@ -121,5 +121,22 @@
     {"q": "cuánta VRAM reserva el motor de imágenes al arrancar", "gold": ["gm-reserve"]},
     {"q": "qué géneros quiere para las canciones", "gold": ["pref-musica"]},
     {"q": "puedo escribir en la ventana de la app con automatización sin preguntar?", "gold": ["tool-computeruse"]}
+  ],
+  "negatives_description": "Consultas sin respuesta en estas notas (lo que no debería traer nada): para medir el ruido del recuerdo.",
+  "negatives": [
+    "escribe un correo para pedirle vacaciones a mi jefe",
+    "cuánto es el 15% de 2,300 pesos",
+    "recomiéndame una película de suspenso",
+    "dame una receta de chilaquiles verdes",
+    "cuál es la capital de Australia",
+    "redacta un post de LinkedIn sobre liderazgo de equipos",
+    "ideas para el cumpleaños de mi mamá",
+    "explícame qué es el interés compuesto con un ejemplo",
+    "hazme un plan de ejercicio de tres días a la semana",
+    "cuántos días faltan para navidad",
+    "propón tres eslóganes para una cafetería de especialidad",
+    "resume en cinco puntos las causas de la Revolución Mexicana",
+    "qué le escribo a un cliente que no ha pagado su factura",
+    "arma un calendario de publicaciones de Instagram para diciembre"
   ]
 }

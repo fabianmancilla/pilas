@@ -100,7 +100,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
       // Y en la memoria (solo por palabras: Ctrl+K no espera al modelo).
       if (q.length >= 3)
         void memorySearch(q, false, true, 4)
-          .then((r) => alive && setMem(r.hits.filter((h) => h.via === "palabras" || h.score >= 0.4)))
+          .then((r) => alive && setMem(r.hits))
           .catch(() => alive && setMem([]));
       else setMem([]);
     }, 120);

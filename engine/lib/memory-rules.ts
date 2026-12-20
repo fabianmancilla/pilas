@@ -78,6 +78,14 @@ export function normalizeTags(input: unknown): string[] {
   return out;
 }
 
+/**
+ * Reconciliar al escribir (técnica 6 de §3): desde `SIMILAR_AT` de coseno una nota nueva se parece a
+ * una que ya está y quien escribe decide (actualizarla, unirlas o nada); desde `SAME_AT` es la misma
+ * con otras palabras. En tu memoria (20 dic) los pares de notas pasan de 0.80 solo 4 veces.
+ */
+export const SIMILAR_AT = 0.8;
+export const SAME_AT = 0.9;
+
 /** Límites de lo que entra a la memoria desde la ventana o un paquete. */
 export const MAX_NOTE_CHARS = 2000;
 export const MAX_IMPORT_NOTES = 2000;

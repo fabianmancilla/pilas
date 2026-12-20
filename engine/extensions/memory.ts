@@ -3,7 +3,8 @@
  *
  * Capas (ver docs/DESARROLLO.md):
  *   1 Núcleo      ~/.pilas/agent/memory/core.md → sección fija del system prompt (tope ~150 tokens; cacheable)
- *   3 Lecciones   lesson/fact en SQLite → por turno, las más relevantes dentro de PILAS_MEMORY_BUDGET (800 tokens)
+ *   3 Lecciones   lesson/fact en SQLite → por turno, las más relevantes dentro de PILAS_MEMORY_BUDGET (800 tokens);
+ *                 puntaje y corte en lib/memory-recall.ts (docs/UX-MEMORIA.md §19)
  *   4 Episodios   episode en SQLite → solo con memory_search
  * Las capas 0 (sesión), 2 (AGENTS.md) y 5 (skills) las resuelve Pi.
  *
@@ -19,13 +20,11 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { lessonsFor } from "../lib/lessons.ts";
 import { approxTokens, type Hit, type Kind } from "../lib/memory-store.ts";
+import { pickRecall, TURN } from "../lib/memory-recall.ts";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 
 const BUDGET = Number(process.env.PILAS_MEMORY_BUDGET) || 800;
 const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
-const MIN_SCORE = 0.32; // calibrado con engine/scripts/memory-test.ts (nota correcta p10 ≈ 0.35)
-const RELATIVE_WINDOW = 0.12; // no inyectar notas muy por debajo de la mejor
-const MAX_NOTES = 6;
 const WIDGET_KEY = "pilas:memory";
 
 const CORE_SEED = `- Escribe en español de México; directo, sin relleno.
@@ -43,22 +42,6 @@ function readCore(path: string): { text: string; truncated: boolean } {
   const raw = readFileSync(path, "utf8").trim();
   const max = Math.floor(CORE_CAP * 3.5);
   return raw.length > max ? { text: raw.slice(0, max), truncated: true } : { text: raw, truncated: false };
-}
-
-function pickWithinBudget(hits: Hit[]): Hit[] {
-  if (!hits.length) return [];
-  const top = hits[0].score;
-  const out: Hit[] = [];
-  let used = 0;
-  for (const h of hits) {
-    if (out.length >= MAX_NOTES) break;
-    if (h.via === "embeddings" && (h.score < MIN_SCORE || h.score < top - RELATIVE_WINDOW)) continue;
-    const cost = approxTokens(h.text) + 6;
-    if (used + cost > BUDGET) continue;
-    out.push(h);
-    used += cost;
-  }
-  return out;
 }
 
 const fmtNote = (h: { id: string; kind: Kind; scope: string; text: string }) =>
@@ -136,7 +119,7 @@ export default function (pi: ExtensionAPI) {
       const t0 = performance.now();
       try {
         const hits = await store.search(event.prompt, { project: project(), kinds: ["lesson", "fact"], limit: 20, waitMs: 4000 });
-        const chosen = pickWithinBudget(hits);
+        const chosen = pickRecall(hits, TURN, BUDGET);
         if (chosen.length) {
           const block = `<memoria_relevante>\n${chosen.map(fmtNote).join("\n")}\n</memoria_relevante>`;
           recall = { block, hits: chosen, query: event.prompt, tokens: approxTokens(block), ms: Math.round(performance.now() - t0) };
@@ -238,7 +221,7 @@ export default function (pi: ExtensionAPI) {
       publish();
       const text =
         r.status === "similar"
-          ? `No guardé: ya existe una nota parecida (${r.score.toFixed(2)}): [${r.note.id}] ${r.note.text}\nUsa replaces="${r.note.id}" para actualizarla o force=true si es distinta.`
+          ? `No guardé: se parece (${r.score.toFixed(2)}) a [${r.note.id}] ${r.note.text}\nSi ya lo dice, no hagas nada; si la corrige o completa, usa replaces="${r.note.id}" con la versión completa; si es otra cosa, force=true.`
           : `${r.status === "saved" ? "Guardada" : "Actualizada"} [${r.note.id}] (${r.note.kind}, ${r.note.scope}).`;
       return { content: [{ type: "text", text }], details: { status: r.status, id: r.note.id } };
     },

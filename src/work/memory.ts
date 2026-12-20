@@ -7,6 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RetroResult } from "./api";
 
+// Las reglas viven en el motor (también las usa Pi): desde cuánto dos notas «se parecen».
+export { SIMILAR_AT } from "../../engine/lib/memory-rules.ts";
+
 export type MemState = "pending" | "new" | "active" | "doubt" | "archived";
 export type MemKind = "lesson" | "fact" | "episode";
 export type MemOrigin = "tool" | "retro" | "user" | "import" | null;

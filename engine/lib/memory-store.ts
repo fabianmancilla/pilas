@@ -11,7 +11,8 @@
  * Estado, origen, calificaciones, etiquetas y vigencia: memory-rules.ts. Lo que pasa con cada nota
  * queda en `note_events` (la historia que ves en Memoria).
  *
- * Búsqueda: coseno sobre embeddings; si el embedder no está listo, FTS5/BM25 como respaldo.
+ * Búsqueda: híbrida, significado + palabras + calificaciones (memory-recall.ts); si el modelo de
+ * embeddings no está listo, solo palabras.
  */
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
@@ -27,11 +28,15 @@ import {
   normalizeTags,
   RECALLABLE,
   recallable,
+  SIMILAR_AT,
   TRASH_DAYS,
   type Origin,
   type State,
   type Verdict,
 } from "./memory-rules.ts";
+import { approxTokens, fuse, LexicalIndex } from "./memory-recall.ts";
+
+export { approxTokens };
 
 export type Kind = "lesson" | "fact" | "episode";
 export type Scope = "global" | "project";
@@ -67,16 +72,15 @@ export type NoteEvent = { id: number; noteId: string; at: number; kind: EventKin
 export type RetroRecord = { sessionFile: string; at: number; model: string; result: unknown };
 export type ImportRecord = { id: string; at: number; title: string; format: string; count: number; source: string | null };
 
-export type Hit = Note & { score: number; via: "embeddings" | "palabras" };
+/** `score` = puntaje final (memory-recall.ts › fuse); `cos` y `lex` = sus partes (para medir y explicar). */
+export type Hit = Note & { score: number; via: "embeddings" | "palabras"; cos: number | null; lex: number };
 
 export type SaveResult =
   | { status: "saved" | "updated"; note: Note }
   | { status: "similar"; note: Note; score: number };
 
 /** Tokens aproximados (español técnico ≈ 3.5 caracteres por token; conservador). */
-export const approxTokens = (s: string) => Math.ceil(s.length / 3.5);
 
-const DUPLICATE_THRESHOLD = 0.9;
 const EMBED_MODEL_NAME = "embeddinggemma-300m";
 const SCHEMA_VERSION = 2;
 /** Estados que todavía cuentan como «en la memoria» (todo menos la Papelera). */
@@ -92,17 +96,6 @@ function fromBlob(b: Uint8Array): Float32Array {
 
 function newId(): string {
   return Math.random().toString(36).slice(2, 8);
-}
-
-function ftsQuery(text: string): string | null {
-  const words = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[^a-z0-9_]+/)
-    .filter((w) => w.length > 2);
-  if (!words.length) return null;
-  return [...new Set(words)].map((w) => `"${w}"`).join(" OR ");
 }
 
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(",");
@@ -424,6 +417,8 @@ export class MemoryStore {
     source: string | null;
     replaces?: string;
     force?: boolean;
+    /** Desde qué coseno contesta «similar» en vez de guardar (por omisión SIMILAR_AT: decide quien escribe). */
+    similarAt?: number;
     origin?: Origin;
     state?: State;
     tags?: string[];
@@ -465,7 +460,7 @@ export class MemoryStore {
         const s = cosine(vec, v);
         if (!best || s > best.score) best = { id: n.id, score: s };
       }
-      if (best && best.score >= DUPLICATE_THRESHOLD) {
+      if (best && best.score >= (input.similarAt ?? SIMILAR_AT)) {
         return { status: "similar", note: this.get(best.id)!, score: best.score };
       }
     }
@@ -643,8 +638,9 @@ export class MemoryStore {
   }
 
   /**
-   * Búsqueda: embeddings si están listos (espera hasta `waitMs`); si no, palabras (FTS5). Por
-   * omisión solo lo que puede entrar solo a una tarea; `states` amplía (la retrospectiva, la ventana).
+   * Búsqueda híbrida si el modelo de embeddings está listo (espera hasta `waitMs`); si no, solo
+   * palabras. Por omisión solo lo que puede entrar solo a una tarea; `states` amplía (la
+   * retrospectiva, la ventana). Qué entra de verdad a un turno lo decide `pickRecall`.
    */
   async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[] }): Promise<Hit[]> {
     const pool = this.visible(opts.project, opts.kinds, opts.states ?? RECALLABLE);
@@ -654,29 +650,27 @@ export class MemoryStore {
   /** Igual que `search`, sobre las notas que digas (la ventana busca en todas sus notas). */
   async rank(query: string, pool: Note[], limit: number, waitMs = 3000): Promise<Hit[]> {
     if (!pool.length) return [];
+    // `pool` ya es lo visible desde aquí: global + este proyecto (o lo que la ventana pida).
+    const lex = new LexicalIndex(pool).coverage(query);
+    const hits: Hit[] = [];
     if (await this.embedder.ready(waitMs)) {
       const q = await this.embedder.embedQuery(query);
-      const hits: Hit[] = [];
       const vecs = this.vectorsFor(pool.filter((n) => !this.vectors.has(n.id)).map((n) => n.id));
       for (const n of pool) {
         const v = this.vectors.get(n.id) ?? vecs.get(n.id);
-        if (!v) continue;
-        // Empujones pequeños: lo del proyecto actual y lo que las retrospectivas marcaron útil.
-        const score = cosine(q, v) + (n.scope === "project" ? 0.02 : 0) + 0.01 * Math.max(-3, Math.min(3, n.helpful));
-        hits.push({ ...n, score, via: "embeddings" });
+        if (!v) continue; // sin vector todavía: Memoria ofrece «calcular ya» (backfill)
+        const cos = cosine(q, v);
+        const l = lex.get(n.id) ?? 0;
+        hits.push({ ...n, cos, lex: l, score: fuse({ cos, lex: l, project: n.scope === "project", useful: n.useful, notUseful: n.notUseful }), via: "embeddings" });
       }
-      return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+    } else {
+      for (const n of pool) {
+        const l = lex.get(n.id) ?? 0;
+        if (l <= 0) continue;
+        hits.push({ ...n, cos: null, lex: l, score: fuse({ cos: null, lex: l, project: n.scope === "project", useful: n.useful, notUseful: n.notUseful }), via: "palabras" });
+      }
     }
-    const fq = ftsQuery(query);
-    if (!fq) return [];
-    const allowed = new Map(pool.map((n) => [n.id, n]));
-    const rows = this.db
-      .prepare("SELECT notes.id AS id, bm25(notes_fts) AS rank FROM notes_fts JOIN notes ON notes.rowid = notes_fts.rowid WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?")
-      .all(fq, Math.max(limit * 4, 200)) as any[];
-    return rows
-      .filter((r) => allowed.has(r.id))
-      .slice(0, limit)
-      .map((r) => ({ ...allowed.get(r.id)!, score: -r.rank, via: "palabras" as const }));
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
   }
 
   /** Califica una nota que se usó (retrospectiva, o tú desde la tarea). Devuelve su estado nuevo. */

@@ -9,6 +9,7 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { projectRoot } from "./project.ts";
+import { SAME_AT } from "./memory-rules.ts";
 import type { MemoryStore, Note } from "./memory-store.ts";
 import type { SkillStore } from "./skills-store.ts";
 
@@ -222,7 +223,9 @@ export async function runRetro(
     if (!l?.text?.trim()) continue;
     try {
       const replaces = l.replaces && store.get(l.replaces) ? l.replaces : undefined;
-      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro" });
+      // Ya vio las parecidas (LECCIONES EXISTENTES) y no pidió reemplazar: solo la misma con otras
+      // palabras cuenta como «reforzada»; una parecida entra y queda en Memoria › Por revisar › Se parecen.
+      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT });
       if (r.status === "similar") store.judge(r.note.id, "useful", { session: source, by: "retro", reason: "reforzada" }); // ya la sabíamos
       outcome.lessons.push({ status: r.status === "similar" ? `reforzada [${r.note.id}]` : r.status, id: r.note.id, text: l.text.trim() });
     } catch (err) {

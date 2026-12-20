@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { cosine } from "./embedder.ts";
-import { cleanText, MAX_IMPORT_BYTES, MAX_IMPORT_NOTES, MAX_NOTE_CHARS, normalizeTags } from "./memory-rules.ts";
+import { cleanText, MAX_IMPORT_BYTES, MAX_IMPORT_NOTES, MAX_NOTE_CHARS, normalizeTags, SAME_AT, SIMILAR_AT } from "./memory-rules.ts";
 import { anonymizePaths, scanIncoming, scanOutgoing, type Flag } from "./memory-scan.ts";
 import type { Kind, MemoryStore, Note } from "./memory-store.ts";
 
@@ -497,7 +497,7 @@ async function judgeCandidates(store: MemoryStore, p: Parsed): Promise<Candidate
       }
     }
     const match = best ? { id: best.id, text: live.find((n) => n.id === best!.id)!.text, score: +best.score.toFixed(3) } : undefined;
-    out.push({ ...it, flags, status: best && best.score >= 0.9 ? "known" : best && best.score >= 0.8 ? "similar" : "new", ...(match && best!.score >= 0.8 ? { match } : {}) });
+    out.push({ ...it, flags, status: best && best.score >= SAME_AT ? "known" : best && best.score >= SIMILAR_AT ? "similar" : "new", ...(match && best!.score >= SIMILAR_AT ? { match } : {}) });
   }
   return out;
 }
