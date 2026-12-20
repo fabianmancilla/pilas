@@ -19,14 +19,22 @@ pub(crate) fn engine_dir() -> PathBuf {
         return PathBuf::from(dir);
     }
     RESOLVED
-        .get_or_init(|| {
-            let beside = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|d| d.join("resources").join("engine")))
-                .filter(|p| p.join("package.json").is_file());
-            beside.unwrap_or_else(repo_engine)
-        })
+        .get_or_init(|| staged_engine(std::env::current_exe().ok().as_deref(), Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(repo_engine))
         .clone()
+}
+
+/// El motor empaquetado junto al exe, si este es una Pilas instalada. Un exe que corre dentro de
+/// `src-tauri/target` (debug, release, pruebas) usa SIEMPRE el motor del repo: cargo también copia ahí
+/// `resources/engine` (la foto de la última vez que se empaquetó el instalador) y, si se usara, los
+/// cambios del motor no se verían hasta volver a empaquetar.
+fn staged_engine(exe: Option<&Path>, manifest: &Path) -> Option<PathBuf> {
+    let exe = exe?;
+    let low = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let target = format!("{}\\", low(&manifest.join("target")).trim_end_matches('\\'));
+    if low(exe).starts_with(&target) {
+        return None;
+    }
+    exe.parent().map(|d| d.join("resources").join("engine")).filter(|p| p.join("package.json").is_file())
 }
 
 static RESOLVED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -835,11 +843,33 @@ mod tests {
 
 #[cfg(test)]
 mod engine_dir_tests {
-    use super::engine_dir;
+    use super::{engine_dir, staged_engine};
+    use std::path::Path;
 
     #[test]
     fn en_desarrollo_es_la_del_repo() {
-        // El exe de las pruebas corre en target/debug: no hay `resources/engine` junto a él.
+        // El exe de las pruebas corre en target/debug: aunque cargo haya copiado ahí `resources/engine`,
+        // se usa el del repo.
         assert!(engine_dir().join("scripts").join("smoke-rpc.mjs").is_file());
+    }
+
+    #[test]
+    fn el_motor_empaquetado_solo_fuera_de_target() {
+        let base = std::env::temp_dir().join(format!("pilas-engine-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let manifest = base.join("repo").join("src-tauri");
+        let installed = base.join("Pilas");
+        let in_target = manifest.join("target").join("release");
+        for d in [&installed, &in_target] {
+            std::fs::create_dir_all(d.join("resources").join("engine")).unwrap();
+            std::fs::write(d.join("resources").join("engine").join("package.json"), "{}").unwrap();
+        }
+        assert_eq!(staged_engine(Some(&installed.join("pilas.exe")), &manifest), Some(installed.join("resources").join("engine")));
+        assert_eq!(staged_engine(Some(&in_target.join("pilas.exe")), &manifest), None, "en target: el del repo");
+        // Mayúsculas y barras distintas: sigue siendo target.
+        let shouted = in_target.to_string_lossy().to_uppercase().replace('\\', "/");
+        assert_eq!(staged_engine(Some(&Path::new(&shouted).join("pilas.exe")), &manifest), None);
+        assert_eq!(staged_engine(None, &manifest), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
