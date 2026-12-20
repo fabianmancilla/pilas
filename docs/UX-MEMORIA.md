@@ -424,7 +424,7 @@ Cómo lo entendí:
 |---|---|---|
 | **M1 · Su lugar y su base** | Esquema v2, reglas, eventos y el camino único. Memoria en el menú: alcances con conteo, lista con filtros y búsqueda, nota abierta en su lugar (editar, tipo, alcance, etiquetas, fijar, vale hasta, historia), Enseñar, Papelera y Deshacer, núcleo editable ahí mismo, estado del motor y «Cómo lo aprendió». Fuera de Ajustes; el proyecto enlaza a su alcance. | hecha (20 dic) |
 | **M2 · Llevar y traer** | Exportar lo que estás viendo en los tres formatos, con revisión de secretos y rutas. Importar archivo o texto con vista previa, sin duplicados, asignación de alcances, confianza y deshacer. | hecha (20 dic) |
-| **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha en su primera versión; falta grafo local y filtros (§18) |
+| **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic); sin filtros de líneas todavía (§18) |
 | **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | hecha (20 dic) |
 | **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | pendiente |
 | **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | pendiente |
@@ -437,7 +437,7 @@ Probado en una Pilas de prueba con una memoria sintética de 28 notas (tienda en
 |---|---|---|
 | Menú | `Sidebar.tsx` | «Memoria» entre Equipo y Rutinas, con el número de lo que espera que decidas (en espera, en duda, vencidas). Ajustes ya no tiene memoria; Proyecto › «Skills» enlaza a Memoria en ese proyecto. |
 | Lo que sabe | `views/Memory.tsx` | Línea del motor (recuerda por significado o solo por palabras, notas sin vector con «calcular ya», tokens del núcleo), Por revisar, Siempre presente, Enseñar (avisa si ya sabe algo casi igual), lista con búsqueda por palabras y por significado, tipo, etiqueta y orden; nota abierta en su lugar con historia y «ver cómo decía»; selección con Archivar, Mover a…, Etiquetar, Unir y Llevar. Todo con Deshacer. |
-| Mapa | `views/MemoryMap.tsx`, `engine/lib/memory-map.ts` | Grafo SVG propio (fuerzas + tirón al centro de su tema), color por tema o por proyecto, tamaño por uso, lecciones más claras, en duda con borde punteado, líneas entre parecidas y punteadas para lo que se unió. Temas a la derecha: elegir uno lo resalta y deja Llevar o volverlo etiqueta. El umbral de las líneas se adapta (percentil 85, entre 0.45 y 0.8) y el número de temas se busca entre √n/2 y n/3: con la memoria real salen 6 temas (26, 17, 9, 8, 4 y 4 notas) en vez de 2. |
+| Mapa | `views/MemoryMap.tsx`, `engine/lib/memory-map.ts` | Grafo SVG propio (fuerzas + tirón al centro de su tema), color por tema o por proyecto, tamaño por uso, lecciones más claras, en duda con borde punteado, líneas entre parecidas y punteadas para lo que se unió. Temas a la derecha: elegir uno lo resalta y deja Llevar o volverlo etiqueta. Pasar el ratón resalta las vecinas; doble clic (o «Solo sus vecinas») deja el grafo local: la nota y lo que está a dos pasos. El umbral de las líneas se adapta (percentil 85, entre 0.45 y 0.8) y el número de temas se busca entre √n/2 y n/3: con la memoria real salen 6 temas (26, 17, 9, 8, 4 y 4 notas) en vez de 2. |
 | Cómo lo aprendió | `views/MemoryLearned.tsx` | Lo que corregiste, y por día: retrospectivas (resumen, lo que aprendió, lo que calificó y skills propuestos, que se crean ahí) e importaciones con Deshacer. En un proyecto, solo lo que lo toca. |
 | Llevar | `views/MemoryCarry.tsx`, `engine/lib/memory-io.ts` | Tres formatos; revisión previa sin escribir; «llevarla igual» para una nota con posible llave; Copiar (Markdown) o Guardar en Descargas y «Mostrar» (solo archivos que Memoria guardó). Los alcances van por el nombre del proyecto, nunca por su carpeta. |
 | Traer | igual | Soltar, elegir o pegar; la indicación para pedirle su memoria a otro asistente, con Copiar. Cada grupo del archivo (alcance de un paquete o «##» de otro asistente) elige su destino; si se llama como un proyecto tuyo, va ahí solo. |
@@ -446,7 +446,7 @@ Probado en una Pilas de prueba con una memoria sintética de 28 notas (tienda en
 
 Falta, en orden:
 
-1. **Grafo local y filtros del mapa** (doble clic = solo sus vecinas; ver u ocultar proyectos y parecidas).
+1. **Filtros del mapa** (ver u ocultar líneas, solo en duda o nuevas) y «Unir» desde las vecinas muy parecidas.
 2. **Probar Traer con un archivo de verdad** (soltar y elegir): se probó pegando texto; el archivo usa el mismo camino.
 3. **M5 · Recuerda mejor** y **M6 · Se cuida sola** (§3), medidas antes y después.
 4. Pasar Equipo › skills como lugar natural de los skills (decisión 1).

@@ -109,6 +109,9 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   const [selected, setSelected] = useState<string | null>(null);
   const [carry, setCarry] = useState<{ ids: string[]; title: string } | null>(null);
   const [tagging, setTagging] = useState("");
+  // Grafo local (doble clic en una nota): solo ella y sus vecinas a dos pasos. Pasar el ratón resalta vecinas.
+  const [local, setLocal] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     memoryGraph().then(
@@ -126,6 +129,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   useEffect(() => {
     setTopic(null);
     setSelected(null);
+    setLocal(null);
   }, [scope]);
 
   const notes = useMemo(() => data.notes.filter((n) => n.kind !== "episode" && n.state !== "archived" && inScope(n, scope === "trash" ? "all" : scope)), [data, scope]);
@@ -146,7 +150,23 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
     for (const n of placed) m.set(n.id, colorBy === "topic" ? (graph?.assign[n.id] ?? -1) : (scopeIndex.get(scopeName(n, data)) ?? -1));
     return m;
   }, [placed, colorBy, graph, scopeIndex, data]);
-  const pos = useMemo(() => layout(placed.map((n) => n.id), groupOf, edges), [placed, groupOf, edges]);
+  const shown = useMemo(() => {
+    if (!local) return placed;
+    const keep = new Set([local]);
+    for (let hop = 0; hop < 2; hop++) {
+      const frontier = [...keep];
+      for (const e of edges) {
+        if (frontier.includes(e.a)) keep.add(e.b);
+        if (frontier.includes(e.b)) keep.add(e.a);
+      }
+    }
+    return placed.filter((n) => keep.has(n.id));
+  }, [local, placed, edges]);
+  const shownEdges = useMemo(() => {
+    const ids = new Set(shown.map((n) => n.id));
+    return edges.filter((e) => ids.has(e.a) && ids.has(e.b));
+  }, [shown, edges]);
+  const pos = useMemo(() => layout(shown.map((n) => n.id), groupOf, shownEdges), [shown, groupOf, shownEdges]);
 
   const topics = useMemo(() => {
     if (!graph) return [];
@@ -185,7 +205,8 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   if (!graph) return <div className="mm-scroll scroll"><div className="mm-inner"><p className="mm-loading">Acomodando el mapa…</p></div></div>;
 
   const sel = selected ? byId.get(selected) : undefined;
-  const lit = new Set<string>(selected ? [selected, ...neighbors.map((x) => x.id)] : topic !== null ? topicIds(topic) : []);
+  const around = (id: string) => [id, ...edges.filter((e) => e.a === id || e.b === id).map((e) => (e.a === id ? e.b : e.a))];
+  const lit = new Set<string>(selected ? [selected, ...neighbors.map((x) => x.id)] : topic !== null ? topicIds(topic) : hover ? around(hover) : []);
   const missing = notes.length - placed.length;
 
   return (
@@ -196,6 +217,14 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
             {placed.length} {placed.length === 1 ? "nota" : "notas"} · {topics.length} {topics.length === 1 ? "tema" : "temas"} · {edges.length} {edges.length === 1 ? "par parecido" : "pares parecidos"}
             {missing > 0 && ` · ${missing} sin vector (no aparecen)`}
           </span>
+          {local && (
+            <span className="mm-local">
+              Solo alrededor de «{(byId.get(local)?.text ?? "").slice(0, 40)}{(byId.get(local)?.text.length ?? 0) > 40 ? "…" : ""}»
+              <button type="button" className="linkbtn" onClick={() => setLocal(null)}>
+                ver todo
+              </button>
+            </span>
+          )}
           <span className="rule" />
           <span className="mm-why">Color por</span>
           <div className="mm-seg" role="radiogroup" aria-label="Color por" onKeyDown={rovingKeys}>
@@ -221,9 +250,9 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
         ) : (
           <div className="mm-map">
             <Graph
-              notes={placed}
+              notes={shown}
               pos={pos}
-              edges={edges}
+              edges={shownEdges}
               merged={graph.merged}
               color={(id) => groupOf.get(id) ?? -1}
               lit={lit}
@@ -231,6 +260,12 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
               onPick={(id) => {
                 setSelected(id);
                 if (id) setTopic(null);
+              }}
+              onHover={setHover}
+              onLocal={(id) => {
+                setLocal(id);
+                setSelected(id);
+                setTopic(null);
               }}
             />
             <aside className="mm-map-side">
@@ -250,6 +285,11 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
                     usada {sel.uses} {sel.uses === 1 ? "vez" : "veces"}
                   </p>
                   <div className="mm-row-actions">
+                    {local !== sel.id && neighbors.length > 0 && (
+                      <Button size="sm" variant="ghost" icon="graph" onClick={() => setLocal(sel.id)} title="Doble clic en un punto hace lo mismo">
+                        Solo sus vecinas
+                      </Button>
+                    )}
                     <Button size="sm" onClick={() => navigate({ kind: "memory", tab: "know", scope, note: sel.id })}>
                       Abrir
                     </Button>
@@ -338,6 +378,8 @@ function Graph({
   lit,
   selected,
   onPick,
+  onHover,
+  onLocal,
 }: {
   notes: MemNote[];
   pos: Map<string, P>;
@@ -347,6 +389,8 @@ function Graph({
   lit: Set<string>;
   selected: string | null;
   onPick: (id: string | null) => void;
+  onHover: (id: string | null) => void;
+  onLocal: (id: string) => void;
 }) {
   const W = 1000;
   const H = 640;
@@ -424,6 +468,15 @@ function Graph({
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onMouseOver={(e) => {
+          if (drag.current) return;
+          onHover((e.target as Element).closest?.("[data-id]")?.getAttribute("data-id") ?? null);
+        }}
+        onMouseLeave={() => onHover(null)}
+        onDoubleClick={(e) => {
+          const id = (e.target as Element).closest?.("[data-id]")?.getAttribute("data-id");
+          if (id) onLocal(id);
+        }}
       >
         <g className="mm-edges">
           {edges.map((e) => {
@@ -473,7 +526,7 @@ function Graph({
           lección
         </span>
         <span>tamaño = cuánto se usa</span>
-        <span>rueda = acercar · arrastrar = mover</span>
+        <span>rueda = acercar · arrastrar = mover · doble clic = solo sus vecinas</span>
         {(view.w !== W || view.x !== 0 || view.y !== 0) && (
           <button type="button" className="linkbtn" onClick={() => setView({ x: 0, y: 0, w: W, h: H })}>
             ver todo
