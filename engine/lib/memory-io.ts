@@ -379,7 +379,13 @@ export function parseImport(content: string, name?: string): Parsed {
         continue;
       }
       const k = kindFromHeading(title);
-      if (k) kind = k;
+      if (!ours && level === 2) {
+        // Otro asistente: cada sección de nivel 2 es un grupo con destino propio («## Acme» va al
+        // proyecto Acme si tienes uno así) y además etiqueta sus notas.
+        sid = scope(`h:${title}`, title, "other");
+        kind = k;
+        section = title;
+      } else if (k) kind = k;
       else if (!ours) section = title;
       continue;
     }
@@ -412,10 +418,11 @@ export function parseImport(content: string, name?: string): Parsed {
   }
   flush();
   const isMd = /^#{1,6}\s|^\s*[-*+]\s/m.test(body);
-  // El nombre del alcance suelto: el título del archivo.
+  // Sin título ni archivo (lo pegaste): «Pegado el 20 dic».
+  const fallback = name ? titleFromName(name) : `Pegado el ${new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" })}`;
   const all = scopes.get("all");
-  if (all) all.name = h1 || titleFromName(name) || (isMd ? "Markdown" : "Texto pegado");
-  return finish(isMd ? "markdown" : "text", h1 || titleFromName(name) || (isMd ? "Markdown" : "Texto pegado"), undefined, coreLines.length ? coreLines.join("\n") : undefined);
+  if (all) all.name = h1 || fallback;
+  return finish(isMd ? "markdown" : "text", h1 || fallback, undefined, coreLines.length ? coreLines.join("\n") : undefined);
 
   function mcpRecords(recs: any[]) {
     const other = () => scope("otros", "Personas, cosas y relaciones", "other");

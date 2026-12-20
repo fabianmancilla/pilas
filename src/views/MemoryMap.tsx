@@ -341,7 +341,7 @@ function Graph({
 }: {
   notes: MemNote[];
   pos: Map<string, P>;
-  edges: Array<{ a: string; b: string; score: number }>;
+  edges: Array<{ a: string; b: string; score: number; w: number }>;
   merged: Array<{ from: string; into: string }>;
   color: (id: string) => number;
   lit: Set<string>;
@@ -371,7 +371,9 @@ function Graph({
     return { x: (p.x - box.x0) * box.s + box.ox, y: (p.y - box.y0) * box.s + box.oy };
   };
   const [view, setView] = useState({ x: 0, y: 0, w: W, h: H });
-  useEffect(() => setView({ x: 0, y: 0, w: W, h: H }), [pos]);
+  useEffect(() => {
+    setView({ x: 0, y: 0, w: W, h: H });
+  }, [pos]);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const toView = (clientX: number, clientY: number) => {
@@ -408,7 +410,7 @@ function Graph({
   };
   const dim = lit.size > 0;
   const zoom = W / view.w;
-  const r = (n: MemNote) => (4 + Math.min(7, Math.sqrt(n.uses) * 1.6)) / Math.sqrt(zoom);
+  const r = (n: MemNote) => (11 + Math.min(12, Math.sqrt(n.uses) * 3)) / Math.sqrt(zoom);
   const ids = new Set(notes.map((n) => n.id));
 
   return (
@@ -428,7 +430,7 @@ function Graph({
             const a = at(e.a);
             const b = at(e.b);
             const on = !dim || (lit.has(e.a) && lit.has(e.b));
-            return <line key={`${e.a}|${e.b}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={on ? undefined : "is-dim"} style={{ strokeWidth: (0.6 + (e.score - 0.7) * 6) / Math.sqrt(zoom) }} />;
+            return <line key={`${e.a}|${e.b}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={on ? undefined : "is-dim"} style={{ strokeWidth: (1.2 + e.w * 1.6) / Math.sqrt(zoom) }} />;
           })}
           {merged
             .filter((m) => ids.has(m.from) && ids.has(m.into))

@@ -264,11 +264,15 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
   const [carry, setCarry] = useState<string[] | null>(null);
   const [merging, setMerging] = useState<string[] | null>(null);
   const [limit, setLimit] = useState(60);
-  useEffect(() => setOpen(openId ?? null), [openId]);
+  useEffect(() => {
+    setOpen(openId ?? null);
+  }, [openId]);
   useEffect(() => {
     if (teach) setTeaching(true);
   }, [teach]);
-  useEffect(() => setSelected(new Set()), [scope]);
+  useEffect(() => {
+    setSelected(new Set());
+  }, [scope]);
 
   // Búsqueda: por palabras al instante y, tras una pausa, por significado (el modelo de embeddings).
   useEffect(() => {
@@ -373,7 +377,7 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
                 size="sm"
                 variant="quiet"
                 ariaLabel="Etiqueta"
-                value={tag}
+                value={tag || "*"}
                 onChange={(v) => setTag(v === "*" ? "" : v)}
                 below
                 options={[{ value: "*", label: "Todas las etiquetas" }, ...tags.map((t) => ({ value: t, label: `#${t}`, icon: "tag" as const }))]}
@@ -814,7 +818,9 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
   const [showBefore, setShowBefore] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const stamp = useMemoryStamp();
-  useEffect(() => setText(n.text), [n.text]);
+  useEffect(() => {
+    setText(n.text);
+  }, [n.text]);
   useEffect(() => {
     let alive = true;
     memoryNote(n.id).then(
@@ -1046,13 +1052,13 @@ function eventText(e: MemEvent): string {
     case "imported":
       return `Llegó en «${d.title ?? "una importación"}»${Array.isArray(d.flags) && d.flags.length ? ` (${d.flags.join(", ")})` : ""}`;
     case "edited":
-      return `La corrigió ${by}`;
+      return d.by === "user" ? "La corregiste" : `La corrigió ${by}`;
     case "used":
       return "Se usó";
     case "rated":
       return d.verdict === "useful" ? `Ayudó${d.reason === "reforzada" ? " (la volvió a aprender)" : ""}` : d.verdict === "wrong" ? "Dijeron que era incorrecta" : "No venía al caso";
     case "state":
-      return `Pasó a ${STATE_WORD[d.to as string] ?? d.to}${d.by === "user" ? " (tú)" : ""}`;
+      return d.by === "user" ? `La pasaste a ${STATE_WORD[d.to as string] ?? d.to}` : `Pasó a ${STATE_WORD[d.to as string] ?? d.to}`;
     case "scope":
       return d.to ? "Se movió a un proyecto" : "Ahora vale para todo";
     case "kind":

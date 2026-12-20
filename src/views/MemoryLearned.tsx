@@ -197,6 +197,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
           {feedback.length > 0 && (
             <div className="mm-tl-rated">
               <span className="mm-tl-tag">Calificó</span>
+              <span className="mm-tl-rates">
               {feedback.map((f, i) => {
                 const n = byId.get(f.id);
                 const v = VERDICT[f.verdict] ?? ["routine", f.verdict];
@@ -213,6 +214,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
                   </span>
                 );
               })}
+              </span>
             </div>
           )}
           {skills.map((c, i) => (
@@ -293,17 +295,16 @@ function ImportEntry({ i, notes, data, onChanged }: { i: MemImport; notes: strin
           {new Date(i.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })} · {FORMAT[i.format] ?? i.format}
           {i.source ? ` · ${i.source}` : ""} · {i.count} {i.count === 1 ? "nota" : "notas"}
         </span>
-        <span className="rule" />
-        {live.length > 0 && (
+      </div>
+      {live.length > 0 ? (
+        <div className="mm-row-actions">
+          <button type="button" className="mm-tl-link mm-tl-grow" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: live[0]!.id })}>
+            {live.length} {live.length === 1 ? "sigue" : "siguen"} en la memoria
+          </button>
           <Button size="sm" variant="ghost" icon="undo" sending={busy} onClick={() => void undo()} title="Manda a la Papelera lo que trajo (30 días para regresarlo)">
             Deshacer
           </Button>
-        )}
-      </div>
-      {live.length > 0 ? (
-        <button type="button" className="mm-tl-link" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: live[0]!.id })}>
-          {live.length} {live.length === 1 ? "sigue" : "siguen"} en la memoria
-        </button>
+        </div>
       ) : (
         <p className="mm-hint">Ya no queda nada de esta importación (deshecha o archivada).</p>
       )}

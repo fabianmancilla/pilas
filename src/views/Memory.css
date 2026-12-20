@@ -1001,9 +1001,17 @@
 }
 .mm-tl-rated {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 8px;
+}
+.mm-tl-rates {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.mm-tl-grow {
+  flex: 1;
+  min-width: 0;
 }
 .mm-tl-rate {
   display: inline-flex;

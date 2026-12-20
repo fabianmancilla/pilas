@@ -3,8 +3,10 @@
  * nota absorbió a cuál. Todo con los vectores que ya están en la base: no llama a ningún modelo.
  *
  * - Temas: k-medias esféricas (coseno) con arranque k-means++ determinista; el número de temas se
- *   elige por silueta (2…12). Cada tema se nombra con sus palabras más distintivas (TF-IDF).
- * - Parecidas: para cada nota, hasta 3 vecinas con coseno ≥ `similar` (0.78 por omisión).
+ *   elige por silueta entre √n/2 y n/3 (tope 12). Cada tema se nombra con sus palabras más distintivas.
+ * - Parecidas: para cada nota, hasta 3 vecinas con coseno ≥ el umbral. Sin `similar`, el umbral se adapta
+ *   a la memoria (el percentil 85 de todos los pares, entre 0.45 y 0.8): cada modelo de embeddings
+ *   reparte los cosenos distinto y un umbral fijo deja el mapa sin líneas o lleno de ellas.
  */
 import type { MemoryStore, Note } from "./memory-store.ts";
 
@@ -159,7 +161,6 @@ function silhouette(sim: (i: number, j: number) => number, assign: number[], k: 
 }
 
 export function memoryMap(store: MemoryStore, opts: { similar?: number } = {}): MemoryMap {
-  const threshold = opts.similar ?? 0.78;
   const notes = store.all().filter((n) => n.kind !== "episode");
   const raw = store.vectorsFor(notes.map((n) => n.id));
   const withVec: Note[] = notes.filter((n) => raw.has(n.id));
@@ -172,6 +173,13 @@ export function memoryMap(store: MemoryStore, opts: { similar?: number } = {}): 
     for (let j = i + 1; j < n; j++) M[i * n + j] = M[j * n + i] = dot(vs[i], vs[j]);
   }
   const sim = (i: number, j: number) => M[i * n + j];
+  let threshold = opts.similar ?? 0.78;
+  if (opts.similar === undefined && n >= 3) {
+    const all: number[] = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) all.push(M[i * n + j]);
+    all.sort((a, b) => a - b);
+    threshold = +Math.min(0.8, Math.max(0.45, all[Math.floor(0.85 * (all.length - 1))])).toFixed(3);
+  }
 
   // Parecidas: hasta 3 vecinas por nota, sin repetir el par.
   const pairs = new Map<string, { a: string; b: string; score: number }>();
@@ -203,19 +211,21 @@ export function memoryMap(store: MemoryStore, opts: { similar?: number } = {}): 
     let bestK = 1;
     let bestS = -Infinity;
     let bestA: number[] = new Array(n).fill(0);
+    // Con textos cortos la silueta es baja para todo k y casi siempre gana k=2 (dos temas enormes que no
+    // sirven para llevar «un tema»): se busca entre √n/2 y n/3, con un tope de 12.
     const maxK = Math.min(12, Math.floor(n / 3));
-    for (let k = 2; k <= maxK; k++) {
+    const minK = Math.min(maxK, Math.max(2, Math.round(Math.sqrt(n) / 2)));
+    for (let k = minK; k <= maxK; k++) {
       const a = kmeans(vs, k);
       const s = silhouette(sim, a, k, sample);
-      // Más temas solo si separan claramente mejor.
-      if (s > bestS + 0.01) {
+      if (s > bestS) {
         bestS = s;
         bestK = k;
         bestA = a;
       }
     }
-    // Grupos sin estructura (silueta muy baja): un solo tema.
-    if (bestS < 0.02) {
+    // Sin estructura alguna (silueta negativa): un solo tema.
+    if (bestS < 0) {
       bestK = 1;
       bestA = new Array(n).fill(0);
     }

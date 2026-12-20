@@ -48,7 +48,10 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), []);
+  // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, []);
   // Revisión previa (sin escribir nada): qué se queda fuera y qué avisar.
   useEffect(() => {
     let alive = true;
@@ -215,7 +218,10 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
   const [drag, setDrag] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), []);
+  // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, []);
   const here = scope !== "all" && scope !== "global" && scope !== "trash" ? (data?.places.find((p) => normKey(p.key) === normKey(scope))?.key ?? scope) : null;
 
   const review = async (content: string, name?: string) => {
