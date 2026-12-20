@@ -85,18 +85,39 @@ if (r.status !== 0) {
   process.exit(1);
 }
 
-// 3) Fuera lo que Windows no carga.
+// 3) Fuera lo que Windows no carga. Solo rutas NOMBRADAS de binarios de otra plataforma: nunca «todo menos X»
+//    (así se fue `@img/colour`, que sharp necesita en todas, y la memoria se quedó sin embeddings).
 const nm = join(DEST, "node_modules");
 function rmrf(p) {
   if (existsSync(p)) rmSync(p, { recursive: true, force: true });
 }
+const OTHER_OS = /^(darwin|linux|linuxmusl|freebsd|android|wasm32|webcontainers)\b/;
 for (const p of ["darwin", "linux"]) rmrf(join(nm, "onnxruntime-node", "bin", "napi-v6", p));
 for (const e of readdirSync(join(nm, "@img"))) {
-  if (!e.startsWith("sharp-win32")) rmrf(join(nm, "@img", e));
+  // Paquetes de plataforma de sharp: `sharp-<so>-<cpu>` y `sharp-libvips-<so>-<cpu>`.
+  const os = e.match(/^sharp-(?:libvips-)?(.+)$/)?.[1];
+  if (os && OTHER_OS.test(os)) rmrf(join(nm, "@img", e));
 }
 const tui = join(nm, "@earendil-works", "pi-tui", "native");
 for (const e of readdirSync(tui)) {
-  if (e !== "win32") rmrf(join(tui, e));
+  if (OTHER_OS.test(e)) rmrf(join(tui, e));
+}
+
+// 4) Lo empaquetado tiene que cargar: se importa, desde esa carpeta y en otro proceso, lo que toca la poda
+//    (transformers.js arrastra sharp y onnxruntime-node). Sin esto, un motor a medias llegaba al instalador y
+//    solo se notaba usando Pilas (la memoria buscaba por palabras en vez de por significado).
+const LOADS = ["@huggingface/transformers"];
+const probe = LOADS.map((m) => `await import(${JSON.stringify(m)});`).join("") + 'console.log("carga ok");';
+const check = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: DEST, encoding: "utf8" });
+if (check.status !== 0 || !check.stdout.includes("carga ok")) {
+  console.error(`El motor empaquetado no carga (${LOADS.join(", ")}):\n${(check.stderr || check.stdout).trim().split("\n").slice(-6).join("\n")}`);
+  process.exit(1);
+}
+for (const f of [join(nm, "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"), join(nm, "@tintinweb", "pi-subagents", "src", "index.ts")]) {
+  if (!existsSync(f)) {
+    console.error(`Al motor empaquetado le falta ${f}`);
+    process.exit(1);
+  }
 }
 
 function size(p) {
