@@ -14,6 +14,10 @@
 // 3) Fuera lo que Windows no carga: los binarios de onnxruntime-node de macOS y Linux (~155 MB) y los
 //    prebuilds de `@img/sharp-*` y `pi-tui` de otras plataformas.
 //
+// La carpeta destino existe en el repo con un solo archivo, `.vacia` (versionado): tauri-build revisa los
+// recursos al compilar cualquier cosa (`cargo check`, `cargo test`, la CI en macOS…) y falla si la carpeta de
+// `resources` no existe. Aquí solo se borra lo demás (ese archivo viaja en el instalador: 427 bytes, sin efecto).
+//
 // Para actualizar el motor instalado: `tauri build` de nuevo (revisa siempre el lockfile actual).
 
 import { spawnSync } from "node:child_process";
@@ -24,6 +28,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "engine");
 const DEST = join(ROOT, "src-tauri", "target", "engine-dist");
+const KEEP = new Set([".vacia"]);
 
 if (!existsSync(join(SRC, "package-lock.json"))) {
   console.error("Falta engine/package-lock.json: corre «npm install» en engine/ y confirma el lockfile.");
@@ -59,8 +64,10 @@ if (outside.length) {
 }
 
 const t0 = Date.now();
-rmSync(DEST, { recursive: true, force: true });
 mkdirSync(DEST, { recursive: true });
+for (const e of readdirSync(DEST)) {
+  if (!KEEP.has(e)) rmSync(join(DEST, e), { recursive: true, force: true });
+}
 // Todo el motor menos su node_modules (el del repo es el de desarrollo; el del instalador se instala aparte).
 cpSync(SRC, DEST, {
   recursive: true,
