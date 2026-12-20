@@ -16,6 +16,8 @@ const MAX_PATHS = 6;
 // o configuración (package.json, vercel.json): estos dos últimos, en la raíz del proyecto.
 const WIN = /[A-Za-z]:[\\/][^\s"'`<>|*?,;()[\]{}]+/g;
 const HOME = /~[\\/][^\s"'`<>|*?,;()[\]{}]+/g;
+// macOS y Linux: absolutas con al menos dos tramos (/Users/x/repo; «/api» sola no cuenta).
+const POSIX = /(?:^|[\s"'(«])(\/[\w@.-]+(?:\/[\w@.-]+)+)/g;
 const REL = /(?:^|[\s"'(«])((?:\.{1,2}[\\/])?(?:[\w@.-]+[\\/])+[\w@.-]+)/g;
 const TICKED = /`([\w@.-]+\.[A-Za-z0-9]{1,8})`/g;
 const BARE = /(?:^|[\s"'(«])([\w@-]+(?:\.[\w@-]+)*\.(?:json|jsonc|ts|tsx|js|mjs|cjs|rs|toml|ya?ml|md|py|css|html|env|lock|ini|ps1|sh|sql|xml|gradle|csproj|sln))(?=$|[\s"'),.;:!?»])/g;
@@ -36,7 +38,7 @@ export function citedPaths(text: string, base: string | null): string[] {
     if (p.length < 3 || /^[a-z]+:\/\//i.test(p) || p.includes("://")) return;
     let abs: string;
     if (p.startsWith("~")) abs = join(homedir(), p.slice(2));
-    else if (isAbsolute(p) && /^[A-Za-z]:/.test(p)) abs = p;
+    else if (isAbsolute(p) && (/^[A-Za-z]:/.test(p) || (process.platform !== "win32" && p.startsWith("/")))) abs = p;
     else if (relativeOk && base) abs = resolve(base, p);
     else return;
     abs = normalize(abs);
@@ -46,7 +48,8 @@ export function citedPaths(text: string, base: string | null): string[] {
   const scrubbed = text.replace(/https?:\/\/\S+/g, " ");
   for (const m of scrubbed.matchAll(WIN)) consider(m[0], false);
   for (const m of scrubbed.matchAll(HOME)) consider(m[0], false);
-  for (const m of scrubbed.matchAll(REL)) if (!/^[A-Za-z]:/.test(m[1])) consider(m[1], true);
+  if (process.platform !== "win32") for (const m of scrubbed.matchAll(POSIX)) consider(m[1], false);
+  for (const m of scrubbed.matchAll(REL)) if (!/^[A-Za-z]:/.test(m[1]) && !m[1].startsWith("/")) consider(m[1], true);
   for (const m of scrubbed.matchAll(TICKED)) consider(m[1], true);
   for (const m of scrubbed.matchAll(BARE)) consider(m[1], true);
   return [...out].slice(0, MAX_PATHS);

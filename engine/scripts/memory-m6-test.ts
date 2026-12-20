@@ -14,9 +14,10 @@ import { SkillStore } from "../lib/skills-store.ts";
 import { fakeEmbedder } from "./fixtures/fake-embedder.ts";
 
 let failed = 0;
+const fails: string[] = [];
 const check = (ok: boolean, what: string) => {
   console.log(`${ok ? "OK   " : "FALLA"} ${what}`);
-  if (!ok) failed++;
+  if (!ok) (failed++, fails.push(what));
 };
 
 const dir = join(tmpdir(), `pilas-memory-m6-${process.pid}`);
@@ -174,5 +175,6 @@ check(store.get(inBook.id)!.notUseful === before.notUseful, "del cuaderno solo c
 
 store.db.close();
 rmSync(dir, { recursive: true, force: true });
-console.log(failed ? `\n${failed} FALLA(S)` : "\ntodo bien");
+// Al final también, porque `npm test` solo muestra las últimas líneas de lo que falla.
+console.log(failed ? `\n${failed} FALLA(S):\n${fails.map((f) => `  - ${f}`).join("\n")}` : "\ntodo bien");
 process.exit(failed ? 1 : 0);
