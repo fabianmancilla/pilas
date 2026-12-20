@@ -218,6 +218,14 @@ struct Inner {
     plan_seen: HashMap<String, u64>,
 }
 
+pub struct HelperCtx {
+    pub engine: PathBuf,
+    pub agent_dir: PathBuf,
+    pub extra_env: Vec<(String, String)>,
+    /// Apagado con las retrospectivas (pruebas, `PILAS_RETRO=0`) o al cerrar Pilas.
+    pub enabled: bool,
+}
+
 pub struct Pool {
     db: Arc<Db>,
     cfg: PoolConfig,
@@ -257,6 +265,10 @@ impl Pool {
                 }
             }
         });
+        // La memoria se cuida sola en ratos libres (tend.rs, M6).
+        if pool.cfg.retro {
+            crate::tend::spawn(Arc::downgrade(&pool), pool.db.clone());
+        }
         let weak = Arc::downgrade(&pool);
         let every = pool.cfg.reap_every;
         tauri::async_runtime::spawn(async move {
@@ -971,6 +983,20 @@ impl Pool {
     #[cfg(test)]
     pub fn retro_catch_up(&self) -> usize {
         self.retro.catch_up()
+    }
+
+    /// Nada trabajando, esperándote ni en cola, y ninguna retrospectiva: un rato libre (tend.rs).
+    pub fn quiet(&self) -> bool {
+        let idle = {
+            let i = self.lock();
+            i.admitted.is_empty() && i.queue.is_empty()
+        };
+        idle && self.retro.jobs().is_empty()
+    }
+
+    /// Lo que necesita un ayudante de fondo que no es una ejecución (tend.rs).
+    pub fn helper_ctx(&self) -> HelperCtx {
+        HelperCtx { engine: self.cfg.engine.clone(), agent_dir: self.cfg.agent_dir.clone(), extra_env: self.cfg.extra_env.clone(), enabled: self.cfg.retro && self.retro.enabled() }
     }
 
     /// Variables del servicio de embeddings para un ayudante que los usa (Memoria); lo arranca si hace falta.

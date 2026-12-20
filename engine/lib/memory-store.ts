@@ -25,6 +25,9 @@ import {
   initialState,
   isState,
   MAX_NOTE_CHARS,
+  NOTEBOOK_CAP,
+  notebookEligible,
+  notebookOrder,
   normalizeTags,
   RECALLABLE,
   recallable,
@@ -35,10 +38,13 @@ import {
   type Verdict,
 } from "./memory-rules.ts";
 import { approxTokens, fuse, LexicalIndex } from "./memory-recall.ts";
+import { citedPaths, missingEvidence } from "./memory-evidence.ts";
 
 export { approxTokens };
 
 export type Kind = "lesson" | "fact" | "episode";
+/** Quién hace un cambio: quien escribe (Origin) o Pilas cuidando la memoria sola (memory-tend.ts). */
+export type By = Origin | "pilas";
 export type Scope = "global" | "project";
 
 export type Note = {
@@ -64,12 +70,21 @@ export type Note = {
   /** Vale hasta (ms): al pasar deja de usarse sola. */
   expiresAt: number | null;
   archivedAt: number | null;
+  /** La sacaste del cuaderno de su proyecto (no entra aunque califique). */
+  notebookOff: boolean;
+  /** Último refuerzo: creada, corregida, «ayudó» o tu confirmación (memory-rules.ts › stale). */
+  reinforcedAt: number;
+  /** Archivos o carpetas que la sostienen (memory-evidence.ts): si dejan de existir, queda en duda. */
+  evidence: string[];
 };
 
-export type EventKind = "created" | "edited" | "used" | "rated" | "state" | "scope" | "kind" | "pinned" | "tags" | "expires" | "merged" | "imported";
+export type EventKind = "created" | "edited" | "used" | "rated" | "state" | "scope" | "kind" | "pinned" | "tags" | "expires" | "merged" | "imported" | "notebook" | "evidence";
 export type NoteEvent = { id: number; noteId: string; at: number; kind: EventKind; session: string | null; detail: Record<string, unknown> | null };
 
 export type RetroRecord = { sessionFile: string; at: number; model: string; result: unknown };
+/** Lo que Pilas propone al cuidar la memoria (memory-tend.ts): nada cambia hasta que lo aplicas. */
+export type SuggestionKind = "merge" | "global" | "core" | "lesson";
+export type Suggestion = { id: string; at: number; kind: SuggestionKind; notes: string[]; text: string | null; detail: Record<string, unknown> | null; status: "open" | "applied" | "dismissed" };
 export type ImportRecord = { id: string; at: number; title: string; format: string; count: number; source: string | null };
 
 /** `score` = puntaje final (memory-recall.ts › fuse); `cos` y `lex` = sus partes (para medir y explicar). */
@@ -79,10 +94,9 @@ export type SaveResult =
   | { status: "saved" | "updated"; note: Note }
   | { status: "similar"; note: Note; score: number };
 
-/** Tokens aproximados (español técnico ≈ 3.5 caracteres por token; conservador). */
-
 const EMBED_MODEL_NAME = "embeddinggemma-300m";
-const SCHEMA_VERSION = 2;
+/** v2: estados, historia, Papelera (M1) · v3: cuaderno, vigencia, evidencia y sugerencias (M6). */
+const SCHEMA_VERSION = 3;
 /** Estados que todavía cuentan como «en la memoria» (todo menos la Papelera). */
 const LIVE: readonly State[] = ["pending", "new", "active", "doubt"];
 
@@ -99,6 +113,31 @@ function newId(): string {
 }
 
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(",");
+
+function suggestionRow(r: any): Suggestion {
+  let detail: Record<string, unknown> | null = null;
+  try {
+    detail = r.detail ? JSON.parse(r.detail) : null;
+  } catch {
+    detail = null;
+  }
+  return { id: r.id, at: r.at, kind: r.kind, notes: parseList(r.notes), text: r.text ?? null, detail, status: r.status };
+}
+
+/** La evidencia que se guarda con una nota (los resúmenes de conversación no llevan). */
+function evidenceJson(text: string, kind: Kind, project: string | null): string {
+  return JSON.stringify(kind === "episode" ? [] : citedPaths(text, project));
+}
+
+function parseList(s: unknown): string[] {
+  if (typeof s !== "string" || !s) return [];
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Reintenta `fn` si SQLite responde «database is locked»: con varios procesos Pi arrancando a la vez,
@@ -158,13 +197,13 @@ export class MemoryStore {
     }
   }
 
-  /** Antes de pasar una memoria con notas al esquema v2, una copia al lado (una sola vez). */
+  /** Antes de pasar una memoria con notas a un esquema nuevo, una copia al lado (una vez por versión). */
   private backupBeforeV2() {
     try {
       const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
       if (v >= SCHEMA_VERSION) return;
       const has = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'").get();
-      const bak = `${this.path}.antes-v2.bak`;
+      const bak = `${this.path}.antes-v${SCHEMA_VERSION}.bak`;
       if (!has || existsSync(bak)) return;
       this.db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
     } catch {
@@ -215,6 +254,10 @@ export class MemoryStore {
     add("tags", "TEXT");
     add("expires_at", "INTEGER");
     add("archived_at", "INTEGER");
+    // Esquema v3 (M6, §20): también aditivo.
+    add("notebook_off", "INTEGER NOT NULL DEFAULT 0");
+    add("reinforced_at", "INTEGER");
+    add("evidence", "TEXT");
     this.db.exec(`CREATE TABLE IF NOT EXISTS retros (
       session_file TEXT PRIMARY KEY,
       at INTEGER NOT NULL,
@@ -243,13 +286,32 @@ export class MemoryStore {
       format TEXT NOT NULL,
       count INTEGER NOT NULL,
       source TEXT
-    )`);
+    );
+    CREATE TABLE IF NOT EXISTS suggestions (
+      id TEXT PRIMARY KEY,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      text TEXT,
+      detail TEXT,
+      key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      resolved_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS suggestions_key ON suggestions(key);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`);
     const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
-    if (v < SCHEMA_VERSION) {
+    if (v < 2) {
       // La calificación neta de antes se reparte en los dos contadores.
       this.db.exec("UPDATE notes SET useful = MAX(helpful, 0), not_useful = MAX(-helpful, 0) WHERE useful = 0 AND not_useful = 0 AND helpful != 0");
-      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     }
+    if (v < 3) {
+      // Último refuerzo: el último «ayudó» o confirmación tuya que conste; si no, el último cambio.
+      this.db.exec(`UPDATE notes SET reinforced_at = MAX(updated_at, COALESCE((SELECT MAX(at) FROM note_events e WHERE e.note_id = notes.id
+        AND ((e.kind = 'rated' AND json_extract(e.detail, '$.verdict') = 'useful') OR (e.kind = 'state' AND json_extract(e.detail, '$.to') = 'active' AND json_extract(e.detail, '$.by') = 'user'))), 0))
+        WHERE reinforced_at IS NULL`);
+    }
+    if (v < SCHEMA_VERSION) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
   /** Lo que lleva más de TRASH_DAYS en la Papelera se borra de verdad (con su historia). */
@@ -295,6 +357,10 @@ export class MemoryStore {
       tags,
       expiresAt: r.expires_at ?? null,
       archivedAt: r.archived_at ?? null,
+      notebookOff: !!r.notebook_off,
+      // Una Pilas anterior guarda sin esta columna: cuenta su último cambio.
+      reinforcedAt: r.reinforced_at ?? r.updated_at,
+      evidence: parseList(r.evidence),
     };
   }
 
@@ -441,9 +507,9 @@ export class MemoryStore {
       if (!old) throw new Error(`no existe la nota ${input.replaces}`);
       this.db
         .prepare(
-          "UPDATE notes SET text = ?, kind = ?, scope = ?, project = ?, source = COALESCE(?, source), updated_at = ?, embedding = ?, embed_model = ? WHERE id = ?",
+          "UPDATE notes SET text = ?, kind = ?, scope = ?, project = ?, source = COALESCE(?, source), updated_at = ?, reinforced_at = ?, embedding = ?, embed_model = ?, evidence = ? WHERE id = ?",
         )
-        .run(text, input.kind, input.scope, project, input.source, now, vec ? toBlob(vec) : null, vec ? EMBED_MODEL_NAME : null, old.id);
+        .run(text, input.kind, input.scope, project, input.source, now, now, vec ? toBlob(vec) : null, vec ? EMBED_MODEL_NAME : null, evidenceJson(text, input.kind, project), old.id);
       if (old.state === "archived" || old.state === "doubt") this.setStateRow(old.id, initialState(origin), now);
       if (vec) this.vectors.set(old.id, vec);
       else this.vectors.delete(old.id);
@@ -470,8 +536,8 @@ export class MemoryStore {
     const tags = normalizeTags(input.tags ?? []);
     this.db
       .prepare(
-        `INSERT INTO notes (id, kind, scope, project, text, source, created_at, updated_at, embedding, embed_model, state, origin, pinned, tags, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO notes (id, kind, scope, project, text, source, created_at, updated_at, reinforced_at, embedding, embed_model, state, origin, pinned, tags, expires_at, evidence)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -482,6 +548,7 @@ export class MemoryStore {
         input.source,
         now,
         now,
+        now,
         vec ? toBlob(vec) : null,
         vec ? EMBED_MODEL_NAME : null,
         state,
@@ -489,6 +556,7 @@ export class MemoryStore {
         input.pinned ? 1 : 0,
         tags.length ? JSON.stringify(tags) : null,
         input.expiresAt ?? null,
+        evidenceJson(text, input.kind, project),
       );
     if (vec) this.vectors.set(id, vec);
     this.vecAt.set(id, now);
@@ -499,7 +567,7 @@ export class MemoryStore {
   /** Cambios desde la ventana (o un ayudante). Solo lo que venga en `patch`; cada cambio deja su evento. */
   async update(
     id: string,
-    patch: { text?: string; kind?: Kind; scope?: Scope; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null },
+    patch: { text?: string; kind?: Kind; scope?: Scope; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null; notebookOff?: boolean },
     by: Origin = "user",
   ): Promise<Note> {
     const old = this.get(id);
@@ -517,6 +585,7 @@ export class MemoryStore {
       if (text !== old.text) {
         const vec = await this.embed(text);
         set("text = ?", text);
+        set("reinforced_at = ?", now);
         set("embedding = ?", vec ? toBlob(vec) : null);
         set("embed_model = ?", vec ? EMBED_MODEL_NAME : null);
         if (vec) this.vectors.set(id, vec);
@@ -544,6 +613,7 @@ export class MemoryStore {
     }
     if (patch.pinned !== undefined && patch.pinned !== old.pinned) {
       set("pinned = ?", patch.pinned ? 1 : 0);
+      if (patch.pinned) set("reinforced_at = ?", now);
       this.event(id, "pinned", { to: patch.pinned, by }, null, now);
       // Fijarla es confirmarla.
       if (patch.pinned && (old.state === "new" || old.state === "pending" || old.state === "doubt")) {
@@ -551,11 +621,20 @@ export class MemoryStore {
         this.event(id, "state", { from: old.state, to: "active", by }, null, now);
       }
     }
+    if (patch.notebookOff !== undefined && patch.notebookOff !== old.notebookOff) {
+      set("notebook_off = ?", patch.notebookOff ? 1 : 0);
+      this.event(id, "notebook", { to: !patch.notebookOff, by }, null, now);
+    }
     if (patch.expiresAt !== undefined && patch.expiresAt !== old.expiresAt) {
       set("expires_at = ?", patch.expiresAt);
       this.event(id, "expires", { from: old.expiresAt, to: patch.expiresAt, by }, null, now);
     }
     if (!sets.length) return old;
+    if (patch.text !== undefined || patch.scope !== undefined || patch.project !== undefined) {
+      const after = { text: patch.text !== undefined ? cleanText(patch.text).slice(0, MAX_NOTE_CHARS) : old.text, scope: patch.scope ?? old.scope };
+      const project = after.scope === "project" ? (patch.project ?? old.project) : null;
+      set("evidence = ?", evidenceJson(after.text, patch.kind ?? old.kind, project));
+    }
     set("updated_at = ?", now);
     this.db.prepare(`UPDATE notes SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
     this.vecAt.set(id, now);
@@ -568,26 +647,28 @@ export class MemoryStore {
   }
 
   /** Cambia el estado de varias notas (confirmar, poner en duda, archivar, restaurar). Devuelve las que cambiaron. */
-  setState(ids: string[], state: State, opts: { by?: Origin; session?: string | null; reason?: string } = {}): string[] {
+  setState(ids: string[], state: State, opts: { by?: By; session?: string | null; reason?: string; detail?: Record<string, unknown> } = {}): string[] {
     const now = Date.now();
     const changed: string[] = [];
     for (const id of ids) {
       const n = this.get(id);
       if (!n || n.state === state) continue;
       this.setStateRow(id, state, now);
-      this.event(id, "state", { from: n.state, to: state, by: opts.by ?? "user", ...(opts.reason ? { reason: opts.reason } : {}) }, opts.session ?? null, now);
+      // Tu confirmación (o que la regreses) cuenta como refuerzo.
+      if (state === "active" && (opts.by ?? "user") === "user") this.db.prepare("UPDATE notes SET reinforced_at = ? WHERE id = ?").run(now, id);
+      this.event(id, "state", { from: n.state, to: state, by: opts.by ?? "user", ...(opts.reason ? { reason: opts.reason } : {}), ...opts.detail }, opts.session ?? null, now);
       changed.push(id);
     }
     return changed;
   }
 
   /** A la Papelera (30 días). Lo que pedía «borrar» ahora archiva: siempre se puede regresar. */
-  archive(ids: string[], opts: { by?: Origin; session?: string | null; reason?: string } = {}): string[] {
+  archive(ids: string[], opts: { by?: By; session?: string | null; reason?: string } = {}): string[] {
     return this.setState(ids, "archived", opts);
   }
 
   /** De la Papelera (o de en duda) a activa. */
-  restore(ids: string[], opts: { by?: Origin } = {}): string[] {
+  restore(ids: string[], opts: { by?: By } = {}): string[] {
     return this.setState(ids, "active", opts);
   }
 
@@ -624,6 +705,99 @@ export class MemoryStore {
     this.vectors.delete(id);
     this.vecAt.delete(id);
     return note;
+  }
+
+  /**
+   * El cuaderno de un proyecto (memory-rules.ts › notebookEligible): lo que entra, en orden, hasta el
+   * tope de tokens; `left` = lo que califica pero no cabe. Lo que se apoya en archivos que ya no
+   * existen queda fuera y en duda (`usable`), justo antes de usarlo.
+   */
+  notebook(project: string | null, opts: { cap?: number } = {}): { notes: Note[]; left: Note[]; tokens: number; cap: number } {
+    const cap = opts.cap ?? NOTEBOOK_CAP;
+    if (!project) return { notes: [], left: [], tokens: 0, cap };
+    const now = Date.now();
+    const rows = this.db.prepare("SELECT * FROM notes WHERE scope = 'project' AND project = ? AND kind != 'episode' AND state IN ('new', 'active')").all(project) as any[];
+    const candidates = this.usable(rows.map((r) => this.row(r)).filter((n) => notebookEligible(n, now))).sort(notebookOrder);
+    const notes: Note[] = [];
+    const left: Note[] = [];
+    let tokens = 0;
+    for (const n of candidates) {
+      const cost = approxTokens(n.text) + 4;
+      if (tokens + cost > cap) left.push(n);
+      else {
+        notes.push(n);
+        tokens += cost;
+      }
+    }
+    return { notes, left, tokens, cap };
+  }
+
+  /**
+   * Evidencia verificada justo antes de usar (técnica 8): devuelve las que siguen en pie; las que
+   * citan archivos que ya no existen pasan a «en duda» con el motivo y no se usan.
+   */
+  usable<T extends Note>(notes: T[], session: string | null = null): T[] {
+    const out: T[] = [];
+    for (const n of notes) {
+      const missing = n.evidence.length ? missingEvidence(n) : [];
+      if (!missing.length) out.push(n);
+      else if (n.state !== "doubt" && n.state !== "archived") this.setState([n.id], "doubt", { by: "pilas", session, reason: "evidence", detail: { missing } });
+    }
+    return out;
+  }
+
+  /** Guarda la evidencia de una nota (la pone al día el cuidado de la memoria para notas de antes). */
+  setEvidence(id: string, paths: string[]) {
+    this.db.prepare("UPDATE notes SET evidence = ? WHERE id = ?").run(JSON.stringify(paths), id);
+    if (paths.length) this.event(id, "evidence", { paths, by: "pilas" });
+  }
+
+  /** Notas a las que todavía no se les buscó evidencia (de antes del esquema v3 o de una Pilas anterior). */
+  withoutEvidence(): Note[] {
+    return (this.db.prepare("SELECT * FROM notes WHERE evidence IS NULL AND kind != 'episode' AND state != 'archived'").all() as any[]).map((r) => this.row(r));
+  }
+
+  // ── Sugerencias (memory-tend.ts) y datos sueltos ──
+
+  /** Propone algo; si ya se propuso lo mismo (misma `key`, abierta o resuelta), no lo repite. */
+  suggest(s: { kind: SuggestionKind; notes: string[]; text: string | null; detail?: Record<string, unknown>; key: string }): Suggestion | undefined {
+    if (this.db.prepare("SELECT 1 FROM suggestions WHERE key = ?").get(s.key)) return undefined;
+    const id = newId();
+    this.db
+      .prepare("INSERT INTO suggestions (id, at, kind, notes, text, detail, key) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(id, Date.now(), s.kind, JSON.stringify(s.notes), s.text, s.detail ? JSON.stringify(s.detail) : null, s.key);
+    return this.suggestion(id);
+  }
+
+  hasSuggestion(key: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM suggestions WHERE key = ?").get(key);
+  }
+
+  suggestion(id: string): Suggestion | undefined {
+    const r = this.db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as any;
+    return r ? suggestionRow(r) : undefined;
+  }
+
+  suggestions(status: Suggestion["status"] = "open"): Suggestion[] {
+    return (this.db.prepare("SELECT * FROM suggestions WHERE status = ? ORDER BY at DESC").all(status) as any[]).map(suggestionRow);
+  }
+
+  resolveSuggestion(id: string, status: "applied" | "dismissed") {
+    this.db.prepare("UPDATE suggestions SET status = ?, resolved_at = ? WHERE id = ?").run(status, Date.now(), id);
+  }
+
+  meta(key: string): string | undefined {
+    return (this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as any)?.value ?? undefined;
+  }
+
+  setMeta(key: string, value: string) {
+    this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  /** Desde cuándo está en duda (su último cambio a «en duda»; si no consta, su último cambio). */
+  doubtSince(n: Note): number {
+    const r = this.db.prepare("SELECT MAX(at) AS at FROM note_events WHERE note_id = ? AND kind = 'state' AND json_extract(detail, '$.to') = 'doubt'").get(n.id) as any;
+    return r?.at ?? n.updatedAt;
   }
 
   /** Calcula embeddings pendientes (notas guardadas mientras el modelo no estaba listo). */
@@ -674,7 +848,7 @@ export class MemoryStore {
   }
 
   /** Califica una nota que se usó (retrospectiva, o tú desde la tarea). Devuelve su estado nuevo. */
-  judge(id: string, verdict: Verdict, opts: { session?: string | null; by?: Origin; reason?: string } = {}): State | "missing" {
+  judge(id: string, verdict: Verdict, opts: { session?: string | null; by?: By; reason?: string } = {}): State | "missing" {
     const n = this.get(id);
     if (!n) return "missing";
     const r = afterRating(n, verdict);
@@ -682,6 +856,7 @@ export class MemoryStore {
     this.db
       .prepare("UPDATE notes SET useful = ?, not_useful = ?, helpful = ?, state = ?, archived_at = CASE WHEN ? = 'archived' THEN archived_at ELSE NULL END WHERE id = ?")
       .run(r.useful, r.notUseful, r.useful - r.notUseful, r.state, r.state, id);
+    if (verdict === "useful") this.db.prepare("UPDATE notes SET reinforced_at = ? WHERE id = ?").run(now, id);
     this.event(id, "rated", { verdict, by: opts.by ?? "retro", ...(opts.reason ? { reason: opts.reason } : {}) }, opts.session ?? null, now);
     if (r.state !== n.state) this.event(id, "state", { from: n.state, to: r.state, by: opts.by ?? "retro", reason: verdict }, opts.session ?? null, now);
     return r.state;

@@ -7,7 +7,8 @@
  *   → {"notes":[…],"core":{…},"retros":[…],"imports":[…],…}   ó   {"error":"…"}
  *
  * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
- * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph.
+ * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph ·
+ * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts).
  * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -15,9 +16,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Embedder } from "../lib/embedder.ts";
 import { exportNotes, previewImport, applyImport, type ExportFormat, type ImportChoice } from "../lib/memory-io.ts";
+import { missingEvidence, showPath } from "../lib/memory-evidence.ts";
 import { memoryMap } from "../lib/memory-map.ts";
+import { applySuggestion, lastTend, tend, type CoreIO } from "../lib/memory-tend.ts";
 import { TURN } from "../lib/memory-recall.ts";
-import { isState, normalizeTags, type Verdict } from "../lib/memory-rules.ts";
+import { isState, normalizeTags, stale, type Verdict } from "../lib/memory-rules.ts";
 import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
 
 const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
@@ -51,9 +54,25 @@ const scopeOf = (s: unknown): Scope => (s === "project" ? "project" : "global");
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : typeof v === "string" ? [v] : []);
 const expires = (v: unknown): number | null | undefined => (v === null ? null : typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** Lo que ve la ventana de cada nota (sin el vector). */
-function out(n: Note, s: MemoryStore) {
-  return { ...n, vector: s.hasVector(n.id) };
+/**
+ * Lo que ve la ventana de cada nota (sin el vector): si va en el cuaderno de su proyecto, si se quedó
+ * sin refuerzo, su evidencia (como se lee: relativa al proyecto) y, si está en duda, por qué.
+ */
+function out(n: Note, s: MemoryStore, notebook?: Set<string>) {
+  let doubtWhy: Record<string, unknown> | null = null;
+  if (n.state === "doubt") {
+    const e = s.events(n.id, 40).find((x) => x.kind === "state" && x.detail?.to === "doubt");
+    doubtWhy = e?.detail ?? null;
+  }
+  return {
+    ...n,
+    vector: s.hasVector(n.id),
+    inNotebook: !!notebook?.has(n.id),
+    stale: stale(n),
+    evidenceShown: n.evidence.map((p) => showPath(p, n.scope === "project" ? n.project : null)),
+    missing: n.evidence.length ? missingEvidence(n).map((p) => showPath(p, n.scope === "project" ? n.project : null)) : [],
+    doubtWhy,
+  };
 }
 
 function readCore() {
@@ -75,14 +94,33 @@ function writeCore(text: string) {
 
 const norm = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
+const coreIO = (): CoreIO => ({ cap: CORE_CAP, read: () => readCore().text, write: (t: string) => void writeCore(t) });
+
+/** El cuaderno de cada proyecto que tiene notas (qué entra, qué no cabe, cuántos tokens). */
+function notebooks(store: MemoryStore, notes: Note[]) {
+  const out: Record<string, { ids: string[]; left: string[]; tokens: number; cap: number }> = {};
+  for (const p of new Set(notes.filter((n) => n.scope === "project" && n.project).map((n) => n.project!))) {
+    const nb = store.notebook(p);
+    out[p] = { ids: nb.notes.map((n) => n.id), left: nb.left.map((n) => n.id), tokens: nb.tokens, cap: nb.cap };
+  }
+  return out;
+}
+
 async function run(input: Input): Promise<unknown> {
   const op = input.op ?? "";
   switch (op) {
     case "overview": {
       const { store } = open();
-      const notes = store.all({ archived: true }).filter((n) => n.kind !== "episode");
+      let notes = store.all({ archived: true }).filter((n) => n.kind !== "episode");
+      const books = notebooks(store, notes);
+      // Armar el cuaderno pudo poner en duda lo que cita archivos que ya no existen: releer.
+      notes = store.all({ archived: true }).filter((n) => n.kind !== "episode");
+      const inBook = new Set(Object.values(books).flatMap((b) => b.ids));
       return {
-        notes: notes.map((n) => out(n, store)),
+        notes: notes.map((n) => out(n, store, inBook)),
+        notebooks: books,
+        suggestions: store.suggestions("open"),
+        tend: lastTend(store),
         episodes: store.count().episode,
         core: readCore(),
         retros: store.retros(Number(input.retros) || 80),
@@ -130,6 +168,7 @@ async function run(input: Input): Promise<unknown> {
           tags: p.tags !== undefined ? normalizeTags(p.tags) : undefined,
           pinned: typeof p.pinned === "boolean" ? p.pinned : undefined,
           expiresAt: expires(p.expiresAt),
+          notebookOff: typeof p.notebookOff === "boolean" ? p.notebookOff : undefined,
         },
         "user",
       );
@@ -253,6 +292,21 @@ async function run(input: Input): Promise<unknown> {
       const { store } = open();
       const changed = store.archive(store.importedBy(String(input.id ?? "")), { by: "user", reason: "importación deshecha" });
       return { changed };
+    }
+    case "suggestion-apply": {
+      const { store } = open();
+      const r = await applySuggestion(store, String(input.id ?? ""), { text: typeof input.text === "string" ? input.text : undefined, core: coreIO() });
+      return { note: r.note ? out(r.note, store) : undefined, core: r.core !== undefined ? readCore() : undefined };
+    }
+    case "suggestion-dismiss": {
+      const { store } = open();
+      store.resolveSuggestion(String(input.id ?? ""), "dismissed");
+      return { ok: true };
+    }
+    case "tend": {
+      // Solo lo que no necesita modelo (evidencia, vigencia, Papelera, Siempre presente).
+      const { store } = open();
+      return tend(store, { core: coreIO() });
     }
     case "graph": {
       const { store } = open();

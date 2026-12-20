@@ -84,6 +84,7 @@ export function digest(entries: Entry[]) {
   const lines: string[] = [];
   const frictions: any[] = [];
   const usedIds = new Set<string>();
+  const notebookIds = new Set<string>();
   const usedSkills = new Set<string>();
   let userTurns = 0;
   for (const e of entries) {
@@ -98,6 +99,10 @@ export function digest(entries: Entry[]) {
     }
     if (e.type === "custom" && e.customType === "pilas-recall") {
       for (const id of e.data?.ids ?? []) usedIds.add(id);
+      continue;
+    }
+    if (e.type === "custom" && e.customType === "pilas-notebook") {
+      for (const id of e.data?.ids ?? []) notebookIds.add(id);
       continue;
     }
     if (e.type !== "message" || !e.message) continue;
@@ -124,7 +129,7 @@ export function digest(entries: Entry[]) {
     const tail = transcript.slice(-MAX_TRANSCRIPT_CHARS * 0.6);
     transcript = `${head}\n[… se omitió la parte media de la sesión …]\n${tail}`;
   }
-  return { transcript, frictions, usedIds: [...usedIds], usedSkills: [...usedSkills], userTurns };
+  return { transcript, frictions, usedIds: [...usedIds], notebookIds: [...notebookIds].filter((id) => !usedIds.has(id)), usedSkills: [...usedSkills], userTurns };
 }
 
 /**
@@ -177,7 +182,7 @@ export async function runRetro(
   opts: { force: boolean; minTurns?: number },
 ): Promise<RetroOutcome | undefined> {
   const { store, skills } = deps;
-  const { transcript, frictions, usedIds, usedSkills, userTurns } = digest(src.entries);
+  const { transcript, frictions, usedIds, notebookIds, usedSkills, userTurns } = digest(src.entries);
   if (!opts.force && userTurns < (opts.minTurns ?? MIN_USER_TURNS)) return undefined;
   const outcome: RetroOutcome = { sessionFile: src.sessionFile, at: Date.now(), model: deps.model, lessons: [], feedback: [], skills: [], frictions: frictions.length, userTurns };
 
@@ -189,6 +194,7 @@ export async function runRetro(
 
   const project = projectRoot(src.cwd);
   const used: Note[] = usedIds.map((id) => store.get(id)).filter(Boolean) as Note[];
+  const book: Note[] = notebookIds.map((id) => store.get(id)).filter(Boolean) as Note[];
   const queryText = transcript.split("\n").filter((l) => l.startsWith("USUARIO") || l.startsWith("!!")).join(" ").slice(0, 1500);
   // Parecidas entre todo lo vivo (también en duda o en espera): así la retrospectiva las puede corregir.
   const related = await store.search(queryText || transcript.slice(0, 1500), { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 10_000, states: ["pending", "new", "active", "doubt"] });
@@ -205,6 +211,7 @@ export async function runRetro(
     `SKILLS USADOS en la sesión (contenido):\n${usedSkillText || "(ninguno)"}`,
     `LECCIONES EXISTENTES (parecidas):\n${related.map((n) => `- [${n.id}] ${n.text}`).join("\n") || "(ninguna)"}`,
     `NOTAS USADAS en la sesión:\n${used.map((n) => `- [${n.id}] ${n.text}`).join("\n") || "(ninguna)"}`,
+    ...(book.length ? [`CUADERNO DEL PROYECTO (estuvo presente toda la sesión; en feedback, solo las que resultaron incorrectas):\n${book.map((n) => `- [${n.id}] ${n.text}`).join("\n")}`] : []),
     `SESIÓN:\n${transcript}`,
   ].join("\n\n");
 
@@ -225,7 +232,8 @@ export async function runRetro(
       const replaces = l.replaces && store.get(l.replaces) ? l.replaces : undefined;
       // Ya vio las parecidas (LECCIONES EXISTENTES) y no pidió reemplazar: solo la misma con otras
       // palabras cuenta como «reforzada»; una parecida entra y queda en Memoria › Por revisar › Se parecen.
-      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT });
+      const evidence = typeof l.evidence === "string" && l.evidence.trim() ? { evidence: clip(l.evidence, 300) } : undefined;
+      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT, detail: evidence });
       if (r.status === "similar") store.judge(r.note.id, "useful", { session: source, by: "retro", reason: "reforzada" }); // ya la sabíamos
       outcome.lessons.push({ status: r.status === "similar" ? `reforzada [${r.note.id}]` : r.status, id: r.note.id, text: l.text.trim() });
     } catch (err) {
@@ -233,7 +241,9 @@ export async function runRetro(
     }
   }
   for (const f of json.feedback ?? []) {
-    if (!usedIds.includes(f.id)) continue; // solo se juzgan notas que de verdad se usaron
+    // Solo se juzgan notas que de verdad se usaron; del cuaderno, solo si resultaron incorrectas
+    // (siempre está presente: «no venía al caso» en una conversación no dice nada de ella).
+    if (!usedIds.includes(f.id) && !(notebookIds.includes(f.id) && f.verdict === "wrong")) continue;
     let result: string;
     if (f.verdict === "useful" || f.verdict === "irrelevant") {
       const s = store.judge(f.id, f.verdict, { session: source, by: "retro" });

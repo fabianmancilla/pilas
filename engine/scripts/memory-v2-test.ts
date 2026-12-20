@@ -47,7 +47,7 @@ const a1 = migrated.get("a1")!;
 const a2 = migrated.get("a2")!;
 check(a1.useful === 3 && a1.notUseful === 0 && a1.state === "active", "v1 → v2: +3 pasa a 3 «ayudó», activa");
 check(a2.useful === 0 && a2.notUseful === 2 && a2.helpful === -2, "v1 → v2: −2 pasa a 2 «no»; helpful sigue igual para una Pilas anterior");
-check(existsSync(`${oldPath}.antes-v2.bak`), "respaldo antes de migrar");
+check(existsSync(`${oldPath}.antes-v3.bak`), "respaldo antes de migrar");
 const again = new MemoryStore(oldPath, fakeEmbedder()); // segunda apertura: no repite nada
 check(again.get("a1")!.useful === 3, "abrir de nuevo no vuelve a migrar");
 migrated.db.close();

@@ -3,6 +3,7 @@
  *
  * Capas (ver docs/DESARROLLO.md):
  *   1 Núcleo      ~/.pilas/agent/memory/core.md → sección fija del system prompt (tope ~150 tokens; cacheable)
+ *   1b Cuaderno   lo comprobado del proyecto actual → otra sección fija (tope 600 tokens; docs/UX-MEMORIA.md §20)
  *   3 Lecciones   lesson/fact en SQLite → por turno, las más relevantes dentro de PILAS_MEMORY_BUDGET (800 tokens);
  *                 puntaje y corte en lib/memory-recall.ts (docs/UX-MEMORIA.md §19)
  *   4 Episodios   episode en SQLite → solo con memory_search
@@ -56,6 +57,9 @@ export default function (pi: ExtensionAPI) {
   let sessionFile: string | null = null;
   let recall: { block: string; hits: Hit[]; query: string; tokens: number; ms: number } | undefined;
   let core = readCore(corePath);
+  // Cuaderno del proyecto: qué notas van fijas en el prompt (no compiten en el recuerdo de cada turno).
+  let notebook: { ids: Set<string>; tokens: number; cap: number } = { ids: new Set(), tokens: 0, cap: 0 };
+  let notebookLogged = "";
 
   const project = () => projectRoot(cwd);
 
@@ -80,6 +84,7 @@ export default function (pi: ExtensionAPI) {
       coreTokens: approxTokens(core.text),
       coreTruncated: core.truncated,
       project: project(),
+      notebook: { ids: [...notebook.ids], tokens: notebook.tokens, cap: notebook.cap },
       lastRecall: recall
         ? { query: recall.query, tokens: recall.tokens, ms: recall.ms, notes: recall.hits.map((h) => ({ id: h.id, kind: h.kind, scope: h.scope, text: h.text, score: +h.score.toFixed(3), via: h.via })) }
         : null,
@@ -113,13 +118,29 @@ export default function (pi: ExtensionAPI) {
     // Capa 1: núcleo como sección estable del system prompt (Pi solo parcha si cambia).
     core = readCore(corePath);
     if (core.text) event.systemPromptOptions.sections["memoria_usuario"] = core.text;
+    // Capa 1b: el cuaderno de este proyecto, también fijo (solo cambia cuando cambia la memoria).
+    try {
+      const nb = store.notebook(project());
+      notebook = { ids: new Set(nb.notes.map((n) => n.id)), tokens: nb.tokens, cap: nb.cap };
+      if (nb.notes.length) event.systemPromptOptions.sections["cuaderno_proyecto"] = `Cuaderno de este proyecto (lo comprobado):\n${nb.notes.map((n) => `- [${n.id}] ${n.text}`).join("\n")}`;
+      const key = [...notebook.ids].join(",");
+      if (key !== notebookLogged) {
+        notebookLogged = key;
+        // Rastro para la retrospectiva: qué estuvo presente (no entra al contexto del modelo).
+        if (key) pi.appendEntry("pilas-notebook", { ids: [...notebook.ids] });
+      }
+    } catch (err) {
+      ctx.ui.notify(`Memoria: no pude armar el cuaderno (${err instanceof Error ? err.message : err})`, "warning");
+    }
 
     recall = undefined;
     if (event.messageType === "user" && event.prompt?.trim() && !event.prompt.trim().startsWith("/")) {
       const t0 = performance.now();
       try {
         const hits = await store.search(event.prompt, { project: project(), kinds: ["lesson", "fact"], limit: 20, waitMs: 4000 });
-        const chosen = pickRecall(hits, TURN, BUDGET);
+        // Lo que ya va en el cuaderno no se repite; lo que cita archivos que ya no existen queda en duda.
+        const session = sessionFile ?? ctx.sessionManager.getSessionFile() ?? null;
+        const chosen = pickRecall(store.usable(hits.filter((h) => !notebook.ids.has(h.id)), session), TURN, BUDGET);
         if (chosen.length) {
           const block = `<memoria_relevante>\n${chosen.map(fmtNote).join("\n")}\n</memoria_relevante>`;
           recall = { block, hits: chosen, query: event.prompt, tokens: approxTokens(block), ms: Math.round(performance.now() - t0) };

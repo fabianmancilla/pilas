@@ -46,6 +46,7 @@ mod sessions;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod shellenv;
 mod system;
+mod tend;
 mod titles;
 mod tray;
 mod visor;
@@ -342,6 +343,7 @@ pub fn run() {
             memory::memory_stamp,
             memory::memory_review_count,
             memory::memory_reveal,
+            tend::memory_tend_now,
             knowledge::skill_delete,
             knowledge::skill_apply,
             scheduler::routines_list,

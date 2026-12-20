@@ -31,9 +31,46 @@ export function initialState(origin: Origin): State {
   return origin === "user" ? "active" : "new";
 }
 
-/** ¿Puede entrar sola a una tarea? */
-export function recallable(n: { state: State; expiresAt: number | null }, now = Date.now()): boolean {
-  return (RECALLABLE as readonly string[]).includes(n.state) && !(n.expiresAt !== null && n.expiresAt <= now);
+/**
+ * Vigencia sin refuerzo (técnica 7, §20): lo que Pilas aprendió sola deja de usarse sola a los 90 días
+ * sin un «ayudó», tu confirmación o una corrección. Lo que enseñaste tú y lo fijado no vence. Usarla no
+ * la renueva (§7, regla 3).
+ */
+export const STALE_DAYS = 90;
+/** Lo que lleva tanto en duda pasa a la Papelera (§7). */
+export const DOUBT_DAYS = 30;
+
+type Aging = { origin?: Origin | null; pinned?: boolean; reinforcedAt?: number };
+/** ¿Se quedó sin refuerzo? (sin `reinforcedAt`, nunca: notas de una Pilas anterior hasta migrar). */
+export function stale(n: Aging, now = Date.now()): boolean {
+  if (n.pinned || n.origin === "user" || n.reinforcedAt === undefined) return false;
+  return now - n.reinforcedAt > STALE_DAYS * DAY_MS;
+}
+
+/** ¿Puede entrar sola a una tarea? Nueva o activa, sin vencer y con refuerzo reciente. */
+export function recallable(n: { state: State; expiresAt: number | null } & Aging, now = Date.now()): boolean {
+  return (RECALLABLE as readonly string[]).includes(n.state) && !(n.expiresAt !== null && n.expiresAt <= now) && !stale(n, now);
+}
+
+/**
+ * Cuaderno por proyecto (técnica 10, §20): lo comprobado de un proyecto va en cada tarea de ese
+ * proyecto (sección fija del prompt, en caché) y deja de competir en la búsqueda de cada turno.
+ * Entra, de las notas del proyecto que se pueden usar: lo fijado, lo que enseñaste tú y lo que ya
+ * ayudó más de lo que estorbó; nunca lo que sacaste del cuaderno. Va primero lo fijado, luego lo que
+ * más ha ayudado y lo más usado, hasta el tope. Nada de esto toca «Siempre presente» (el núcleo, que
+ * solo escribes tú).
+ */
+// La ventana también importa este archivo: sin `process` (no existe en el navegador), el valor fijo.
+export const NOTEBOOK_CAP = Number((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.PILAS_NOTEBOOK_CAP) || 600;
+
+type NotebookNote = { kind: string; scope: string; state: State; expiresAt: number | null; pinned: boolean; origin: Origin | null; useful: number; notUseful: number; uses: number; notebookOff?: boolean; reinforcedAt?: number };
+export function notebookEligible(n: NotebookNote, now = Date.now()): boolean {
+  if (n.kind === "episode" || n.scope !== "project" || n.notebookOff) return false;
+  if (!recallable(n, now)) return false;
+  return n.pinned || n.origin === "user" || (n.useful >= 1 && n.useful > n.notUseful);
+}
+export function notebookOrder(a: NotebookNote, b: NotebookNote): number {
+  return Number(b.pinned) - Number(a.pinned) || b.useful - b.notUseful - (a.useful - a.notUseful) || Number(b.origin === "user") - Number(a.origin === "user") || b.uses - a.uses;
 }
 
 export type Rated = { state: State; useful: number; notUseful: number };

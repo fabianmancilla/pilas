@@ -12,10 +12,10 @@
  * lo tiene, el servicio de embeddings compartido (PILAS_EMBED_URL / PILAS_EMBED_TOKEN).
  */
 import { join } from "node:path";
-import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { pickModel } from "../lib/fallback-model.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { helperModel } from "../lib/helper-model.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
-import { needsRetro, retroSessionFile, textOf, type Complete } from "../lib/retro-core.ts";
+import { needsRetro, retroSessionFile } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
 
 type Input = { sessionFile?: string; model?: string; fallbackModel?: string | null; force?: boolean; cwd?: string | null };
@@ -40,27 +40,10 @@ async function main() {
   if (!input.force && !needsRetro(store, sessionFile)) return reply({ status: "al día", ms: Date.now() - started });
 
   const dir = getAgentDir();
-  const runtime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: join(dir, "models.json"), refreshOnCreate: false });
-  const registry = new ModelRegistry(runtime);
-  // Sin esto `hasConfiguredAuth` aún no sabe de las cuentas (auth.json) ni de los modelos de models.json.
-  await registry.refresh();
-  // Solo un modelo con cuenta (el barato puede no tenerla: entonces el de la ejecución).
-  const pick = (spec?: string | null) => {
-    if (!spec) return undefined;
-    const [provider, ...rest] = spec.split("/");
-    const m = registry.find(provider, rest.join("/"));
-    return m && registry.hasConfiguredAuth(m) ? m : undefined;
-  };
-  const wanted = input.model || process.env.PILAS_RETRO_MODEL || "";
   // El barato; si no tiene cuenta, el de la ejecución; si no, el predeterminado o el primero con cuenta.
-  const model = pick(wanted) ?? pick(input.fallbackModel) ?? pickModel(registry, dir);
-  if (!model) throw new Error("no hay ningún modelo con cuenta para la retrospectiva");
-  const name = `${model.provider}/${model.id}`;
-  const complete: Complete = async (systemPrompt, prompt) => {
-    const r = await registry.complete(model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });
-    if (r.stopReason === "error") throw new Error(r.errorMessage ?? "error del modelo");
-    return { text: textOf(r.content), model: name };
-  };
+  const picked = await helperModel({ model: input.model, fallbackModel: input.fallbackModel, envVar: "PILAS_RETRO_MODEL" });
+  if (!picked) throw new Error("no hay ningún modelo con cuenta para la retrospectiva");
+  const { complete, name } = picked;
   // Sin esperar aquí a los embeddings: buscar y guardar los esperan cuando de verdad hacen falta
   // (servicio compartido o modelo local); una conversación omitida (corta o de subagente) no los usa.
   const skills = new SkillStore(join(dir, "skills"));

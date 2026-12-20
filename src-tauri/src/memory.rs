@@ -40,6 +40,9 @@ const OPS: &[(&str, bool, u64)] = &[
     ("import-undo", false, 30),
     ("graph", false, 120),
     ("backfill", true, 300),
+    // M6: aplicar una propuesta puede reescribir una nota (su vector); descartarla, no.
+    ("suggestion-apply", true, 60),
+    ("suggestion-dismiss", false, 15),
 ];
 
 /// Rutas comparables (Windows): mismas barras, sin barra final, sin mayúsculas.
@@ -219,21 +222,24 @@ pub fn memory_stamp() -> Result<String, String> {
     Ok(parts.join("|"))
 }
 
-/// El número de Memoria en el menú: lo que no se usa hasta que decidas (en espera, en duda y vencidas).
-/// Una lectura directa y barata (sin ayudante); con una base de antes del esquema v2, 0.
+/// El número de Memoria en el menú: lo que no se usa hasta que decidas (en espera, en duda y vencidas)
+/// y lo que Pilas propone (M6). Una lectura directa y barata (sin ayudante); con una base de antes
+/// del esquema v2, 0 (y sin propuestas antes del v3).
 #[tauri::command]
 pub fn memory_review_count() -> Result<i64, String> {
     let agent = pi::agent_dir()?;
     let Some(conn) = knowledge::open_memory(&agent)? else { return Ok(0) };
     let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    Ok(conn
+    let notes: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM notes WHERE kind != 'episode' AND state != 'archived' \
              AND (state IN ('pending', 'doubt') OR (expires_at IS NOT NULL AND expires_at <= ?1))",
             [now],
             |r| r.get(0),
         )
-        .unwrap_or(0))
+        .unwrap_or(0);
+    let proposals: i64 = conn.query_row("SELECT COUNT(*) FROM suggestions WHERE status = 'open'", [], |r| r.get(0)).unwrap_or(0);
+    Ok(notes + proposals)
 }
 
 /// Qué claves cambian cuando un proyecto se va a otra carpeta: `None` si no hay nada que mover (la
