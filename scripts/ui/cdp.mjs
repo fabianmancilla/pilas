@@ -1,16 +1,23 @@
 // Driver mínimo de CDP para probar la ventana de Pilas (WebView2 con --remote-debugging-port).
 // Uso: node cdp.mjs <puerto> <comando> [args]
 //   eval "<expresión JS>"            → imprime el valor (JSON)
-//   shot <archivo.png> [ancho alto]  → captura (con viewport forzado si se da tamaño)
+//   shot <archivo.png> [ancho alto]  → captura (con viewport forzado si se da tamaño; ojo: fuerza escala 1 y
+//                                      un iframe de otro origen se sigue acomodando a la escala real: sin tamaño, tal cual)
 //   key "<combo>"                    → p. ej. "Enter", "Control+k", "Escape", "Control+Enter"
 //   type "<texto>"                   → inserta texto en el elemento con foco
 //   move <x> <y>                     → mueve el ratón (para probar estados :hover)
+//   click <x> <y>                    → un clic de verdad del ratón (también dentro de un iframe de otro origen)
 //   file "<selector>" <ruta>…        → pone archivos de verdad en un <input type=file> (como elegirlos)
 //   drop <x> <y> <ruta>…             → suelta archivos de verdad en ese punto (como arrastrarlos del Explorador)
 //   reset                            → quita el viewport forzado
 const [port, cmd, ...args] = process.argv.slice(2);
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = list.find((t) => t.type === "page" && /localhost:1420/.test(t.url)) ?? list.find((t) => t.type === "page");
+// La ventana principal; con CDP_VENTANA=<texto>, la que tenga eso en su dirección (p. ej. «#vista?» para
+// una ventana aparte de la vista previa).
+const want = process.env.CDP_VENTANA;
+const page =
+  list.find((t) => t.type === "page" && /localhost:1420/.test(t.url) && (want ? t.url.includes(want) : !t.url.includes("#vista?"))) ??
+  list.find((t) => t.type === "page" && (!want || t.url.includes(want)));
 if (!page) throw new Error("no hay página");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r, j) => {
@@ -81,6 +88,12 @@ if (cmd === "eval") {
   out = "ok";
 } else if (cmd === "move") {
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: +args[0], y: +args[1] });
+  out = "ok";
+} else if (cmd === "click") {
+  const [x, y] = [+args[0], +args[1]];
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   out = "ok";
 } else if (cmd === "file") {
   const [selector, ...files] = args;
