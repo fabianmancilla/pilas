@@ -32,6 +32,9 @@ export function Turn({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
+  // Sin hora de fin conocida (0 en conversaciones sin marca de tiempo) cuenta como abierto: con `end && …`
+  // React pintaba un «0» suelto en la línea y debajo del turno.
+  const done = !!end && end > 0;
   return (
     <section className={`turn${open ? " open" : ""}`}>
       <button type="button" className="turn-cap" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -40,17 +43,17 @@ export function Turn({
         {start > 0 && (
           <span>
             {hm(start)}
-            {end ? ` → ${hm(end)}` : ""}
+            {done ? ` → ${hm(end!)}` : ""}
           </span>
         )}
-        {end && start > 0 && <span>{span(end - start)}</span>}
+        {done && start > 0 && <span>{span(end! - start)}</span>}
         {steps > 0 && <span>{steps} pasos</span>}
         {files.length > 0 && <span>{`${files.length} archivo${files.length > 1 ? "s" : ""}`}</span>}
         <span className="rule" />
       </button>
       <div className="turn-body" hidden={!open}>
         {children}
-        {end && (steps > 0 || files.length > 0) && <Delivery steps={steps} files={files} onOpenResults={onOpenResults} />}
+        {done && (steps > 0 || files.length > 0) && <Delivery steps={steps} files={files} onOpenResults={onOpenResults} />}
       </div>
     </section>
   );
