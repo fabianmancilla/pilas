@@ -542,7 +542,7 @@ Decisiones:
 Falta:
 
 1. ~~Técnica 13~~: hecha en M7 (§21).
-2. Que la evidencia sostenga también comandos (`npm run build`, `pnpm db:generate`) contra `package.json` y no solo archivos.
+2. ~~Que la evidencia sostenga también comandos~~: hecha (21 dic). Los scripts de `package.json` que la nota manda correr (`npm run build`, `npm test`, `pnpm db:generate`, `yarn lint`, `bun run dev`) cuentan como evidencia si existían al guardarla; si el script desaparece del `package.json`, la nota pasa a «en duda»: «ya no existe package.json › build». `npm install`, `pnpm add` y lo que no sea un script del archivo no cuentan. Las notas de antes los suman una vez, en la pasada diaria, sin recalcular sus archivos. Solo el `package.json` de la raíz del proyecto (no los de un monorepo).
 3. Filtros del mapa y probar Traer con un archivo de verdad (§18).
 
 ## 21. M7 · Confianza (20 dic): de dónde viene lo que guarda, tarea sin memoria y la fricción

@@ -38,7 +38,7 @@ import {
   type Verdict,
 } from "./memory-rules.ts";
 import { approxTokens, fuse, LexicalIndex } from "./memory-recall.ts";
-import { citedPaths, missingEvidence } from "./memory-evidence.ts";
+import { citedEvidence, missingEvidence } from "./memory-evidence.ts";
 import { saveTrust } from "./memory-taint.ts";
 
 export { approxTokens };
@@ -128,7 +128,7 @@ function suggestionRow(r: any): Suggestion {
 
 /** La evidencia que se guarda con una nota (los resúmenes de conversación no llevan). */
 function evidenceJson(text: string, kind: Kind, project: string | null): string {
-  return JSON.stringify(kind === "episode" ? [] : citedPaths(text, project));
+  return JSON.stringify(kind === "episode" ? [] : citedEvidence(text, project));
 }
 
 function parseList(s: unknown): string[] {

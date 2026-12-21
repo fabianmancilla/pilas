@@ -758,11 +758,22 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   );
 }
 
+/** Lo que sostenía una nota, en corto: el nombre del archivo, o `package.json › build` si era un script
+ *  (memory-evidence.ts los guarda como `script:<package.json>#<nombre>`). */
+function evidShort(p: string): string {
+  if (p.startsWith("script:")) {
+    const body = p.slice("script:".length);
+    const at = body.lastIndexOf("#");
+    return `${body.slice(0, at).split(/[\\/]/).pop()} › ${body.slice(at + 1)}`;
+  }
+  return p.split(/[\\/]/).pop() ?? p;
+}
+
 /** Por qué está en duda, en palabras: lo dice el cambio que la puso ahí. */
 function doubtWhy(n: MemNote): string {
   const w = n.doubtWhy;
   if (w?.reason === "evidence") {
-    const gone = n.missing.length ? n.missing : ((w.missing as string[] | undefined) ?? []);
+    const gone = n.missing.length ? n.missing : ((w.missing as string[] | undefined) ?? []).map(evidShort);
     return gone.length ? `ya no existe ${gone.join(", ")}` : "uno de sus archivos no estaba (ya volvió)";
   }
   if (w?.reason === "stale") return `${STALE_DAYS} días sin que ayudara ni la confirmaras; ya no entra sola`;
@@ -1349,7 +1360,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
         </p>
         {!trash && n.scope === "project" && n.kind !== "episode" && <NotebookFact n={n} data={data} patch={patch} />}
         {n.evidenceShown.length > 0 && (
-          <p className="mm-fact" title="Se comprueba que sigan ahí justo antes de usarla; si falta uno, queda en duda">
+          <p className="mm-fact" title="Archivos y scripts de package.json: se comprueba que sigan ahí justo antes de usarla; si falta uno, queda en duda">
             Se apoya en{" "}
             {n.evidenceShown.map((p, i) => (
               <span key={p}>
@@ -1458,7 +1469,7 @@ function eventText(e: MemEvent): string {
       if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : d.reason === "trusted" ? "Lista: confiaste en lo que leyó" : `La pasaste a ${to}`;
       if (d.reason === "external") return `Pasó a ${to}: la corrigió una conversación que leyó ${listShort((d.sources as string[] | undefined) ?? ["algo de fuera"])}`;
       if (d.reason === "risky") return `Pasó a ${to}: ${(d.flags as string[] | undefined)?.join(", ") ?? "parecía riesgosa"}`;
-      if (d.reason === "evidence") return `Pasó a ${to}: ya no existe ${Array.isArray(d.missing) ? (d.missing as string[]).map((p) => p.split(/[\\/]/).pop()).join(", ") : "un archivo que cita"}`;
+      if (d.reason === "evidence") return `Pasó a ${to}: ya no existe ${Array.isArray(d.missing) ? (d.missing as string[]).map(evidShort).join(", ") : "un archivo que cita"}`;
       if (d.reason === "stale") return `Pasó a ${to}: ${STALE_DAYS} días sin refuerzo`;
       if (d.reason === "doubt-30") return "A la Papelera: llevaba un mes en duda";
       return `Pasó a ${to}`;

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { citedPaths, clearEvidenceCache } from "../lib/memory-evidence.ts";
+import { citedPaths, citedScripts, clearEvidenceCache, missingEvidence, showPath } from "../lib/memory-evidence.ts";
 import { DAY_MS, NOTEBOOK_CAP, recallable, stale, STALE_DAYS } from "../lib/memory-rules.ts";
 import { MemoryStore, SCHEMA_VERSION } from "../lib/memory-store.ts";
 import { applySuggestion, tend, type CoreIO } from "../lib/memory-tend.ts";
@@ -53,6 +53,20 @@ const cited = citedPaths("Publica con `vercel.json` y revisa src/deploy.ts; igno
 check(cited.length === 2 && cited.every((p) => p.startsWith(repo)), "evidencia: solo las rutas que existen (relativas al proyecto y entre comillas invertidas)");
 check(citedPaths("La config está en vercel.json, no en otro.json.", repo).length === 1, "evidencia: un nombre de archivo suelto cuenta si existe en la raíz del proyecto");
 check(citedPaths(`El motor vive en ${join(repo, "src")}`, null).length === 1 && citedPaths("revisa src/deploy.ts", null).length === 0, "evidencia: sin proyecto, solo rutas absolutas");
+
+// Comandos: los scripts de package.json que la nota manda correr (y que existen).
+writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { build: "vite build", "db:generate": "prisma generate", test: "vitest" } }));
+const sc = citedScripts("Antes de publicar corre `npm run build` y luego pnpm db:generate; npm test al final. npm install, npm run nada y yarn add x no cuentan.", repo);
+check(sc.length === 3 && sc.every((s) => s.startsWith("script:")), "evidencia: los scripts de package.json que cita (npm run, pnpm directo, npm test)");
+check(citedScripts("npm run build", null).length === 0 && citedScripts("npm run build", other).length === 0, "evidencia: sin proyecto o sin package.json, ningún script");
+check(citedScripts("Usa npm build para compilar.", repo).length === 0, "evidencia: «npm build» sin run no es el script build");
+check(showPath(sc[0], repo) === "package.json › build", "evidencia: un script se muestra como package.json › build");
+writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { "db:generate": "prisma generate", test: "vitest" } }));
+clearEvidenceCache();
+const gone = missingEvidence({ evidence: sc });
+check(gone.length === 1 && gone[0].endsWith("#build"), "evidencia: si el script desaparece de package.json, falta ese y solo ese");
+writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { build: "vite build", "db:generate": "prisma generate", test: "vitest" } }));
+clearEvidenceCache();
 
 const store = new MemoryStore(join(dir, "memory.db"), fakeEmbedder());
 const fact = (text: string, extra: Record<string, unknown> = {}) =>
@@ -126,7 +140,11 @@ const complete: Complete = async (system, prompt) => {
   if (system.startsWith("Unes")) return { text: "Texto unido por el modelo.", model: "falso/m" };
   return { text: '["Antes de publicar, revisa que VITE_API_URL esté en .env.production."]', model: "falso/m" };
 };
+// Una nota de antes de que contaran los scripts: la pasada los suma una vez, sin tocar sus archivos.
+const oldNote = await fact("Para revisar la tienda corre npm run build antes de subir.");
+store.setEvidence(oldNote.note.id, []);
 const r1 = await tend(store, { complete, model: "falso/m", core });
+check(store.get(oldNote.note.id)!.evidence.some((e) => e.endsWith("#build")) && !!store.meta("evidence.scripts"), "la pasada diaria suma una vez los scripts que citan las notas de antes");
 check(r1.archived >= 1 && store.get(doubtful.note.id)!.state === "archived", "lo que lleva 30 días en duda pasa a la Papelera");
 check(r1.proposed.core === 1, "propone pasar a Siempre presente lo «para todo» que ayudó muchas veces");
 check(r1.proposed.merge >= 1 && r1.proposed.global === 1, "propone unir lo parecido y volver «para todo» lo repetido en dos proyectos");

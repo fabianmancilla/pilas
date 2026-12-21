@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cosine } from "./embedder.ts";
-import { citedPaths, missingEvidence } from "./memory-evidence.ts";
+import { citedEvidence, citedScripts, missingEvidence } from "./memory-evidence.ts";
 import { approxTokens } from "./memory-recall.ts";
 import { DAY_MS, DOUBT_DAYS, SIMILAR_AT, stale } from "./memory-rules.ts";
 import type { MemoryStore, Note, Suggestion } from "./memory-store.ts";
@@ -164,9 +164,21 @@ export async function tend(
 
   // 1. Evidencia de las notas de antes.
   for (const n of store.withoutEvidence()) {
-    const paths = citedPaths(n.text, n.scope === "project" ? n.project : null);
+    const paths = citedEvidence(n.text, n.scope === "project" ? n.project : null);
     store.setEvidence(n.id, paths);
     if (paths.length) r.evidenced++;
+  }
+  // Una vez: los scripts de package.json que citan las notas de antes de que contaran (se suman a sus
+  // archivos; lo que ya tenían no se recalcula, para no perder un archivo que falte desde entonces).
+  if (!store.meta("evidence.scripts")) {
+    for (const n of store.all()) {
+      if (n.kind === "episode" || n.state === "archived" || n.scope !== "project") continue;
+      const scripts = citedScripts(n.text, n.project).filter((s) => !n.evidence.includes(s));
+      if (!scripts.length) continue;
+      store.setEvidence(n.id, [...n.evidence, ...scripts]);
+      r.evidenced++;
+    }
+    store.setMeta("evidence.scripts", String(now));
   }
   // 2. Lo que se apoya en algo que ya no existe, y lo que se quedó sin refuerzo.
   for (const n of store.all()) {
