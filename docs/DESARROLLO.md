@@ -228,7 +228,7 @@ Verificado el 7 dic 2026:
 
 Pendiente:
 - [x] Subagentes en paralelo (`pi-subagents` + `pilas-bridge.ts`). Verificado con el motor: 2 en paralelo, corregir a mitad de la tarea y detener. Ajustes en `~/.pilas/agent/subagents.json` (descripción `compact` y workflows como skill): el prompt base pasa de ~10.4K a ~4.9K tokens. Pruebas: `SMOKE_STEER="..."`, `SMOKE_STOP=1` y `SMOKE_LINGER=ms` en `smoke-rpc.mjs`.
-- [ ] Revisar el panel de subagentes en la UI (hecho, pero sin prueba visual).
+- [x] Revisar el panel de subagentes en la UI (21 dic, en la copia de prueba con dos Explore en paralelo en GLM-5-Turbo: tarjeta del grupo «2 subagentes en paralelo · 1 trabajando · 1 listo», cada uno con su estado, último paso, Corregir/Detener y sus pasos; Contexto › «Corriendo ahora» y «Agentes que terminaron»). Se arreglaron dos cosas que solo se veían en pantalla: el resultado de un subagente mostraba el Markdown crudo («## Resultado», guiones) y un turno que acababa en una respuesta decía «0 s».
 - [x] Razonamiento por modelo (21 dic, `docs/UX-RAZONAMIENTO.md`): junto al modelo en la tarea (en vivo), el proyecto, la rutina, el intento nuevo y Equipo › Modelos; solo los niveles que cambian la petición; Claude Code y Codex con su `effort`. Falta probar Codex en vivo.
 - [x] Memoria con presupuesto fijo de tokens (`engine/extensions/memory.ts`, `engine/lib/`). Detalles abajo.
 - [x] Episodios automáticos: la retrospectiva guarda uno por sesión.
