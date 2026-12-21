@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { Section, toast, toastError } from "../components/ui";
+import { Button } from "../ui";
 import { piCheck, piNewer, piStatus, piTry, piUse, type PiCheck, type PiStatus, type PiTest } from "../work/api";
 
 const STEPS: [string, string][] = [
@@ -126,7 +127,7 @@ export function PiSection() {
       extra={
         <span className="muted small">
           {s.checkedAt ? `revisado ${ago(s.checkedAt)} · ` : ""}
-          <button className="link" disabled={checking || !!s.busy} onClick={check}>
+          <button type="button" className="linkbtn" disabled={checking || !!s.busy} onClick={check}>
             {checking ? "buscando…" : "buscar versión nueva"}
           </button>
         </span>
@@ -140,7 +141,7 @@ export function PiSection() {
           {s.previous && s.previous !== s.current && s.previous !== candidate && !s.busy && (
             <>
               {" · "}
-              <button className="link" onClick={() => use(s.previous!, `Las tareas nuevas usan Pi ${s.previous}`)} title="Las tareas que están trabajando terminan con la de ahora">
+              <button type="button" className="linkbtn" onClick={() => use(s.previous!, `Las tareas nuevas usan Pi ${s.previous}`)} title="Las tareas que están trabajando terminan con la de ahora">
                 volver a {s.previous}
               </button>
             </>
@@ -157,13 +158,13 @@ export function PiSection() {
             {s.busy ? (
               <span className="muted small">Probando…</span>
             ) : test?.ok ? (
-              <button className="primary" onClick={() => use(candidate, `Las tareas nuevas usan Pi ${candidate}; las que trabajan terminan con la ${current}`)}>
+              <Button size="sm" variant="primary" onClick={() => use(candidate, `Las tareas nuevas usan Pi ${candidate}; las que trabajan terminan con la ${current}`)}>
                 Usar {candidate}
-              </button>
+              </Button>
             ) : (
-              <button className={test ? "" : "primary"} onClick={() => tryIt(candidate)}>
+              <Button size="sm" variant={test ? "secondary" : "primary"} onClick={() => tryIt(candidate)}>
                 {test ? "Probar otra vez" : `Probar ${candidate}`}
-              </button>
+              </Button>
             )}
           </div>
           {s.busy || test ? (

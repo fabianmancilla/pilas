@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
-import { ViewBody, ViewPanel } from "../ui";
+import { Button, ViewBody, ViewPanel } from "../ui";
 import { navigate } from "../nav";
 import {
   getSetting,
@@ -130,7 +130,7 @@ function WindowsSection() {
         <span>Atajo de la captura rápida</span>
         <span className="shortcut-edit">
           <input
-            className={`shortcut-input ${recording !== null ? "rec" : ""}`}
+            className={`well shortcut-input${recording !== null ? " rec" : ""}`}
             readOnly
             value={recording !== null ? showShortcut(recording) || "Presiona el atajo…" : showShortcut(s.shortcut) || "sin atajo"}
             onFocus={() => setRecording("")}
@@ -149,11 +149,11 @@ function WindowsSection() {
             title="Haz clic y presiona la combinación (Esc cancela)"
           />
           {s.shortcut ? (
-            <button className="link" onClick={() => void saveShortcut("")}>
+            <button type="button" className="linkbtn" onClick={() => void saveShortcut("")}>
               quitar
             </button>
           ) : (
-            <button className="link" onClick={() => void saveShortcut(s.shortcutDefault)}>
+            <button type="button" className="linkbtn" onClick={() => void saveShortcut(s.shortcutDefault)}>
               usar {showShortcut(s.shortcutDefault)}
             </button>
           )}
@@ -200,7 +200,7 @@ function SpendSection() {
             {rows.map((r) => (
               <tr key={r.projectId}>
                 <td>
-                  <button className="link" onClick={() => navigate({ kind: "project", id: r.projectId })}>
+                  <button type="button" className="linkbtn" onClick={() => navigate({ kind: "project", id: r.projectId })}>
                     {r.name}
                   </button>
                 </td>
@@ -251,7 +251,7 @@ function DesktopSection() {
           {r.ok ? (
             <span className="muted small">activado</span>
           ) : (
-            <button className="link attn" onClick={() => void desktopOpenSettings(r.key).catch(toastError)}>
+            <button type="button" className="linkbtn is-attn" onClick={() => void desktopOpenSettings(r.key).catch(toastError)}>
               Abrir Ajustes del Sistema
             </button>
           )}
@@ -263,7 +263,7 @@ function DesktopSection() {
         </p>
       ))}
       <div>
-        <button className="link" onClick={() => void check(true)}>
+        <button type="button" className="linkbtn" onClick={() => void check(true)}>
           Revisar otra vez
         </button>
       </div>
@@ -371,7 +371,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
           <Section title="Modelos">
             <p className="muted small">
               Cuáles ves, el de las tareas nuevas y el barato están en{" "}
-              <button className="link" onClick={() => navigate({ kind: "team", tab: "models" })}>
+              <button type="button" className="linkbtn" onClick={() => navigate({ kind: "team", tab: "models" })}>
                 Equipo › Modelos
               </button>
               .
@@ -381,7 +381,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
                 <label className="setting-row">
                   <span>Peticiones a la vez a z.ai (por modelo)</span>
                   <input
-                    className="cap-input"
+                    className="well cap-input"
                     type="number"
                     min={1}
                     max={20}
@@ -426,7 +426,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
             <label className="setting-row">
               <span>Tareas trabajando a la vez</span>
               <input
-                className="cap-input"
+                className="well cap-input"
                 type="number"
                 min={1}
                 max={8}
@@ -454,15 +454,15 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
             <p className="muted small">
               Solo cuando una tarea te pregunta algo, pide permiso o falla (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
               aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
-              <button className="link" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
+              <button type="button" className="linkbtn" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
                 Probar
               </button>
             </p>
             <p className="muted small">Cerrar la ventana no sale: Pilas sigue en la bandeja de Windows (junto al reloj) para terminar lo que esté haciendo.</p>
             <div>
-              <button className="danger" onClick={() => void quitApp(false).catch(toastError)}>
+              <Button size="sm" variant="danger" onClick={() => void quitApp(false).catch(toastError)}>
                 Salir de Pilas
-              </button>
+              </Button>
             </div>
           </Section>
           <PiSection />
