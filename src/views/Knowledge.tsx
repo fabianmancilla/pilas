@@ -4,7 +4,7 @@
  * global. Olvidar una nota, borrar un skill (con respaldo) y aplicar un borrador de la retrospectiva.
  */
 import { Icon } from "../ui/icons";
-import { rovingKeys, tabStop } from "../ui";
+import { Segmented } from "../ui";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
@@ -78,13 +78,14 @@ export function NotesSection({ title, notes, error, empty, onChanged, footer }: 
       count={notes.length}
       extra={
         notes.length > 0 && (
-          <div className="seg small" role="tablist" onKeyDown={rovingKeys} aria-label="Tipo de nota">
-            {KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={kind === k} tabIndex={tabStop(kind === k)} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
-                {label} {counts[k] ?? 0}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            size="sm"
+            role="tablist"
+            label="Tipo de nota"
+            value={kind}
+            onChange={setKind}
+            options={KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => ({ value: k, label: `${label} ${counts[k] ?? 0}` }))}
+          />
         )
       }
     >

@@ -9,7 +9,7 @@
  * riesgoso → eliges a dónde va cada parte → entra como «nueva» (lo riesgoso, en espera) → Deshacer.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Icon, IconButton, notify, rovingKeys, Select, StateBadge, tabStop } from "../ui";
+import { Button, Icon, IconButton, notify, Segmented, Select, StateBadge } from "../ui";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {
@@ -101,13 +101,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
         </label>
         <div className="mm-field">
           <span>Para</span>
-          <div className="mm-seg" role="radiogroup" aria-label="Formato" onKeyDown={rovingKeys}>
-            {FORMATS.map((f) => (
-              <button key={f.value} type="button" role="radio" aria-checked={format === f.value} tabIndex={tabStop(format === f.value)} onClick={() => setFormat(f.value)}>
-                {f.label}
-              </button>
-            ))}
-          </div>
+          <Segmented label="Formato" value={format} onChange={setFormat} options={FORMATS.map((f) => ({ value: f.value, label: f.label }))} />
         </div>
       </div>
       <p className="mm-hint">{fmt.hint}</p>

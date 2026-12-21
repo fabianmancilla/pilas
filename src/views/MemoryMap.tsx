@@ -5,7 +5,7 @@
  * etiqueta. Al elegir un punto, la nota con sus vecinas.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
-import { Button, Icon, IconButton, notify, rovingKeys, StateBadge, tabStop } from "../ui";
+import { Button, Icon, IconButton, notify, Segmented, StateBadge } from "../ui";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { memoryGraph, memoryUpdate, useMemoryStamp, type MemGraph, type MemNote, type MemOverview } from "../work/memory";
@@ -227,18 +227,15 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
           )}
           <span className="rule" />
           <span className="mm-why">Color por</span>
-          <div className="mm-seg" role="radiogroup" aria-label="Color por" onKeyDown={rovingKeys}>
-            {(
-              [
-                ["topic", "Tema"],
-                ["project", "Proyecto"],
-              ] as Array<[ColorBy, string]>
-            ).map(([k, label]) => (
-              <button key={k} type="button" role="radio" aria-checked={colorBy === k} tabIndex={tabStop(colorBy === k)} onClick={() => setColorBy(k)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Color por"
+            value={colorBy}
+            onChange={setColorBy}
+            options={[
+              { value: "topic", label: "Tema" },
+              { value: "project", label: "Proyecto" },
+            ]}
+          />
         </div>
         {carry && <CarryPanel data={data} ids={carry.ids} title={carry.title} onClose={() => setCarry(null)} />}
         {placed.length < 3 ? (

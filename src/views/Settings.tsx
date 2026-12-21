@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
+import { ViewBody, ViewPanel } from "../ui";
 import { navigate } from "../nav";
 import {
   getSetting,
@@ -278,7 +279,7 @@ function PlatformLine() {
   }, []);
   if (!info) return null;
   return (
-    <div className="view-sub muted" data-platform={info.name}>
+    <div className="settings-platform" data-platform={info.name}>
       Pilas para {info.name} · {info.arch}
     </div>
   );
@@ -293,7 +294,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
     const t = setInterval(() => {
       const el = document.getElementById(`ajustes-${section}`);
       if (el || ++n > 20) clearInterval(t);
-      el?.closest(".section")?.scrollIntoView({ block: "start", behavior: "smooth" });
+      el?.closest(".vsec")?.scrollIntoView({ block: "start", behavior: "smooth" });
     }, 100);
     return () => clearInterval(t);
   }, [section]);
@@ -358,14 +359,13 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
   }
 
   return (
-    <div className="settings">
-      <header className="view-head">
-        <div className="view-title">
-          <h1>Ajustes</h1>
-          <div className="view-sub muted">Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su encabezado).</div>
-          <PlatformLine />
-        </div>
-      </header>
+    <ViewPanel
+      id="settings"
+      title="Ajustes"
+      sub="Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su encabezado)."
+      meta={<PlatformLine />}
+    >
+      <ViewBody wide>
       <div className="knowledge-cols">
         <div>
           <Section title="Modelos">
@@ -479,6 +479,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
           />
         </div>
       </div>
-    </div>
+      </ViewBody>
+    </ViewPanel>
   );
 }

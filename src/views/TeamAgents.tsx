@@ -9,7 +9,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, rovingKeys, Select, tabStop } from "../ui";
+import { Button, Icon, notify, rovingKeys, Segmented, Select, tabStop } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -515,13 +515,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         </div>
         <div className="form-field">
           <label id="f-think-lbl">Pensamiento</label>
-          <div className="ag-seg" role="radiogroup" aria-labelledby="f-think-lbl" onKeyDown={rovingKeys}>
-            {THINK.map((t) => (
-              <button key={t} type="button" role="radio" aria-checked={(def.thinking ?? "medio") === t} tabIndex={tabStop((def.thinking ?? "medio") === t)} onClick={() => set({ thinking: t })}>
-                {t}
-              </button>
-            ))}
-          </div>
+          <Segmented block labelledBy="f-think-lbl" value={def.thinking ?? "medio"} onChange={(t) => set({ thinking: t })} options={THINK.map((t) => ({ value: t, label: t }))} />
         </div>
       </div>
       <div className="form-field">

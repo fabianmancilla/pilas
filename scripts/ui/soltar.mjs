@@ -57,7 +57,7 @@ else out.push(await send("Input.dispatchDragEvent", { type: "dragCancel", ...at 
 await new Promise((r) => setTimeout(r, 900));
 const after = await send("Runtime.evaluate", {
   expression:
-    "JSON.stringify({ app: document.querySelector('.app').className, h1: document.querySelector('.np h1, .view-title h1')?.textContent, chosen: document.querySelector('.np-chosen')?.textContent ?? null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent), errs: window.__errs ?? null })",
+    "JSON.stringify({ app: document.querySelector('.app').className, h1: document.querySelector('.np h1, .vp-title h1')?.textContent, chosen: document.querySelector('.np-chosen')?.textContent ?? null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent), errs: window.__errs ?? null })",
   returnByValue: true,
 });
 console.log(JSON.stringify({ consoleErrors, errors: out.filter((r) => r.error).map((r) => r.error), during: during.result?.result?.value, after: JSON.parse(after.result?.result?.value ?? "{}") }, null, 1));

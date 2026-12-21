@@ -7,7 +7,7 @@
  * propone al cuidarla (Por revisar › Pilas propone): nada de eso cambia sin ti.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, IconButton, notify, PopMenu, rovingKeys, Select, StateBadge, tabStop, ViewPanel, ViewTabs, type StateTone } from "../ui";
+import { Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, ViewPanel, ViewTabs, type StateTone } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { needsRestart } from "../work/api";
@@ -367,19 +367,16 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
               <input className="well" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por palabras o por lo que significa…" aria-label="Buscar en la memoria" />
               {searching && <span className="spin" aria-hidden="true" />}
             </div>
-            <div className="mm-seg" role="radiogroup" aria-label="Tipo" onKeyDown={rovingKeys}>
-              {(
-                [
-                  ["all", `Todas`],
-                  ["lesson", `Lecciones ${kinds.lesson}`],
-                  ["fact", `Datos ${kinds.fact}`],
-                ] as Array<["all" | MemKind, string]>
-              ).map(([k, label]) => (
-                <button key={k} type="button" role="radio" aria-checked={kind === k} tabIndex={tabStop(kind === k)} onClick={() => setKind(k)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Tipo"
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: "all", label: "Todas" },
+                { value: "lesson", label: `Lecciones ${kinds.lesson}` },
+                { value: "fact", label: `Datos ${kinds.fact}` },
+              ]}
+            />
             {tags.length > 0 && (
               <Select
                 size="sm"

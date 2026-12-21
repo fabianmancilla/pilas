@@ -230,7 +230,7 @@
 /* ----- Tablero: columnas hundidas y tarjetas de papel ----- */
 .pj-board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(200px, 1fr));
+  grid-template-columns: repeat(5, minmax(168px, 1fr));
   gap: 12px;
   align-items: start;
   overflow-x: auto;

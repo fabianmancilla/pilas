@@ -4,7 +4,7 @@
  * primera vez; la lista es `work/providers.ts`.
  */
 import { useState } from "react";
-import { Button, notify, rovingKeys, StateBadge, tabStop } from "../ui";
+import { Button, notify, Segmented, StateBadge } from "../ui";
 import { needsRestart, providerKey, providerOAuth, providerOAuthAnswer, providerOAuthCancel } from "../work/api";
 import { reloadModels } from "../work/models";
 import { HIGHSPEED, ZAI_REGIONS, type Connectable, type ZaiRegion } from "../work/providers";
@@ -248,22 +248,15 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
       {joining === x.id && (
         <div className="prov-join" onKeyDown={(e) => e.key === "Escape" && !testing && openJoin(null)}>
           {region && (
-            <div className="seg small prov-region" role="radiogroup" onKeyDown={rovingKeys} aria-label="Dónde contrataste el plan">
-              {ZAI_REGIONS.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={zaiRegion === r.id}
-                  tabIndex={tabStop(zaiRegion === r.id)}
-                  className={zaiRegion === r.id ? "on" : ""}
-                  disabled={testing}
-                  onClick={() => setZaiRegion(r.id)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              size="sm"
+              className="prov-region"
+              label="Dónde contrataste el plan"
+              value={zaiRegion}
+              onChange={setZaiRegion}
+              disabled={testing}
+              options={ZAI_REGIONS.map((r) => ({ value: r.id, label: r.label }))}
+            />
           )}
           <input
             className="well"

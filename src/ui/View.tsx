@@ -119,25 +119,51 @@ export function ViewTabs<K extends string>({
 
 /** Elegir uno entre pocos que cambian cómo se ve o qué se arma (Lista · Tablero; Cada día · Ciertos días…):
  *  un carril tallado con la opción elegida en relieve. Teclado: ←/→ eligen. */
+export type SegmentedOption<V extends string> = {
+  value: V;
+  /** Sin `label`, solo el ícono: entonces `ariaLabel` (o `title`) dice qué es. */
+  label?: ReactNode;
+  icon?: IconName;
+  title?: string;
+  ariaLabel?: string;
+};
+
 export function Segmented<V extends string>({
   value,
   options,
   onChange,
   label,
+  labelledBy,
   size = "md",
   role = "radiogroup",
+  block,
+  disabled,
+  className,
 }: {
   value: V;
-  options: { value: V; label: ReactNode; icon?: IconName; title?: string }[];
+  options: SegmentedOption<V>[];
   onChange: (v: V) => void;
-  label: string;
+  /** Qué se elige (lector de pantalla); o `labelledBy` si ya hay un rótulo visible. */
+  label?: string;
+  labelledBy?: string;
   size?: "md" | "sm";
   /** `tablist` cuando cambia qué se ve (Lista · Tablero); `radiogroup` cuando es un dato de un formulario. */
   role?: "radiogroup" | "tablist";
+  /** Ocupa todo el ancho, con las opciones repartidas (un campo de formulario). */
+  block?: boolean;
+  disabled?: boolean;
+  className?: string;
 }) {
   const item = role === "tablist" ? "tab" : "radio";
   return (
-    <div className={`segmented${size === "sm" ? " segmented--sm" : ""}`} role={role} aria-label={label} onKeyDown={(e: KeyboardEvent<HTMLElement>) => rovingKeys(e)}>
+    <div
+      className={["segmented", size === "sm" && "segmented--sm", block && "segmented--block", className].filter(Boolean).join(" ")}
+      role={role}
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      aria-disabled={disabled || undefined}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => rovingKeys(e)}
+    >
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -147,8 +173,10 @@ export function Segmented<V extends string>({
             role={item}
             {...(role === "tablist" ? { "aria-selected": on } : { "aria-checked": on })}
             tabIndex={tabStop(on)}
-            className={on ? "is-on" : undefined}
-            title={o.title}
+            className={[on && "is-on", o.label === undefined && "is-icon"].filter(Boolean).join(" ") || undefined}
+            title={o.title ?? (o.label === undefined ? o.ariaLabel : undefined)}
+            aria-label={o.ariaLabel}
+            disabled={disabled}
             onClick={() => onChange(o.value)}
           >
             {o.icon && <Icon name={o.icon} small />}

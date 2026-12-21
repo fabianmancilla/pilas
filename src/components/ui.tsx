@@ -1,7 +1,7 @@
 /** Piezas pequeñas compartidas por las vistas: texto editable, avisos flotantes, estado, fechas. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
-import { notify, StateIcon, type TaskState } from "../ui";
+import { notify, StateIcon, ViewSection, type TaskState } from "../ui";
 import { modKey } from "../ui/keys";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
@@ -224,17 +224,12 @@ export function useTick(ms: number, on = true) {
 }
 
 /** Sección con título en versalitas y contador. */
+/** Un grupo con rótulo: el `ViewSection` del sistema (ui/View.tsx) con el nombre de siempre; `.section`
+ *  solo separa uno del siguiente. */
 export function Section({ title, count, extra, children }: { title: string; count?: number; extra?: ReactNode; children: ReactNode }) {
   return (
-    <section className="section">
-      <div className="section-head">
-        <h2>
-          {title}
-          {count !== undefined && <span className="count">{count}</span>}
-        </h2>
-        {extra}
-      </div>
+    <ViewSection className="section" title={title} count={count} end={extra}>
       {children}
-    </section>
+    </ViewSection>
   );
 }

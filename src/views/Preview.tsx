@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconButton } from "../ui/Button";
+import { Segmented, type SegmentedOption } from "../ui/View";
 import { Icon, type IconName } from "../ui/icons";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
@@ -17,6 +18,10 @@ import { hm } from "../ui/work/time";
 import "./Preview.css";
 
 type Dev = "fit" | "390" | "820" | "1280";
+const VIEW_OPTS: SegmentedOption<"vista" | "codigo">[] = [
+  { value: "vista", label: "Vista" },
+  { value: "codigo", label: "Código" },
+];
 const DEVS: [Dev, string, IconName][] = [
   ["fit", "Ajustar al panel", "fit"],
   ["390", "Teléfono · 390", "phone"],
@@ -252,13 +257,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
         {picker}
         <span className="grow" />
         {cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
-          <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
-            {(["vista", "codigo"] as const).map((v) => (
-              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)}>
-                {v === "vista" ? "Vista" : "Código"}
-              </button>
-            ))}
-          </span>
+          <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />
         )}
         <IconButton icon="x" label="Cerrar la vista previa (Esc)" onClick={onClose} />
       </div>
@@ -266,22 +265,10 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
       <div className="pv-bar">
         {modal && picker}
         {modal && cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
-          <span className="pv-seg" role="radiogroup" aria-label="Qué ver">
-            {(["vista", "codigo"] as const).map((v) => (
-              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)}>
-                {v === "vista" ? "Vista" : "Código"}
-              </button>
-            ))}
-          </span>
+          <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />
         )}
         {view === "vista" && cur.kind === "page" ? (
-          <span className="pv-seg" role="radiogroup" aria-label="Ancho del lienzo">
-            {DEVS.map(([d, label, icon]) => (
-              <button key={d} type="button" role="radio" aria-checked={dev === d} title={label} aria-label={label} onClick={() => setDev(d)}>
-                <Icon name={icon} small />
-              </button>
-            ))}
-          </span>
+          <Segmented size="sm" label="Ancho del lienzo" value={dev} onChange={setDev} options={DEVS.map(([d, label, icon]) => ({ value: d, icon, ariaLabel: label }))} />
         ) : (
           <span className="pv-hint">
             {cur.kind === "image" || cur.kind === "pdf"
