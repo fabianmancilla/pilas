@@ -414,6 +414,16 @@ Pedidas por el usuario al cerrar F4 («comienza con las mejoras conocidas»), un
 
 Queda: abrir Pilas al hacer clic en un aviso de Windows cuando está cerrada (requiere registrar un enlace `pilas://` en Windows; se pregunta antes).
 
+### Razonamiento por modelo ✅ (21 dic)
+
+Detalle en `docs/UX-RAZONAMIENTO.md`.
+
+| Fase | Commit |
+|---|---|
+| Motor: niveles que cambian de verdad la petición, ayudantes con el nivel más bajo, `--effort` (Claude Code) y `model_reasoning_effort` (Codex), banco remoto por nivel | `9a7e5ca` |
+| Rust: nivel por intento, proyecto y rutina (migración 10), en vivo con `set_thinking_level`, predeterminado por modelo (`modelThinkingLevels`) | `0452508` |
+| Ventana: junto al modelo en la tarea, proyecto, rutina, otro intento y Equipo › Modelos | `24ceb02` |
+
 ### Fase 5: interfaz nueva (en curso, 9 dic)
 
 - Memoria (20 dic): sección propia en el menú, fuera de Ajustes (`docs/UX-MEMORIA.md`, M1–M4 hechas: lo que sabe, mapa de temas, cómo lo aprendió, llevar y traer; M5, recuerda mejor, medida antes y después en §19; M6, se cuida sola: cuaderno por proyecto, vigencia, evidencia y propuestas en ratos libres, en §20; M7, confianza: lo aprendido tras leer de fuera espera tu visto bueno, tarea sin memoria y lecciones de la fricción, en §21). Proyecto › «Notas y skills» pasó a «Skills», con un enlace a Memoria en ese proyecto.

@@ -2,6 +2,15 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Razonamiento por modelo (21 dic): riesgos que abre
+
+- **La agrupación es por petición.** `engine/lib/thinking.ts` junta los niveles que mandan la misma petición; si un proveedor decidiera el presupuesto en el servidor con la misma petición, se verían menos niveles de los que hay. Si el proveedor no pasa por `fetch` (otro SDK), se muestran los de Pi sin agrupar.
+- **`fetch` prestado.** Mientras arma cada petición, el ayudante reemplaza `globalThis.fetch` y lo restaura en `finally`; corre en su propio proceso (`helpers/thinking.ts`), uno por uno, así que no toca a ninguna conversación. Prueba: «fetch vuelve a ser el de siempre».
+- **Ayudantes con nivel explícito.** Títulos, borrador de agentes, retrospectiva y cuidado de la memoria ahora piden el nivel más bajo que admite el modelo (en GLM-5.4: «bajo», que razona un poco) en vez de «sin razonar» (que z.ai documenta como error en 5.4/5.3). Algo más lentos en esos modelos; a cambio no dependen de una tolerancia del plan de código.
+- **Claude Code reinicia al cambiar el nivel.** `--effort` solo se pasa al arrancar: cambiarlo suelta el proceso y el siguiente mensaje sigue la misma sesión con otro (igual que al cambiar de modelo). Mientras trabaja se rechaza (la ventana lo deshabilita).
+- **Migración 10** (`pilas.db`): tres columnas nuevas, aditivas y nulas (`runs.thinking`, `projects.default_thinking`, `routines.thinking`). Una Pilas anterior ignora el campo; la ventana avisa «Reinicia Pilas» si el Rust no lo devuelve.
+- **Codex sin prueba en vivo.** Cubierto por el CLI falso (`-c model_reasoning_effort=high`, «auto» lo quita) y el catálogo de prueba; falta una tarea real con Codex.
+
 ## Memoria: sección propia, llevar y traer (20 dic): riesgos que abre
 
 - **Un solo escritor.** Solo `MemoryStore` escribe en `memory.db`; Rust ya no borra por su cuenta (el `memory_forget` de antes ahora archiva por el ayudante). La migración a v2 es aditiva y respalda la base antes (`memory.db.antes-v2.bak`); una Pilas anterior sigue leyendo (`helpful` al día).

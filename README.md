@@ -95,6 +95,10 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 | Modelos en tu computadora | Con LM Studio u Ollama, o con el motor propio de Pilas (por ahora en Macs con Apple Silicon y en PCs con Ryzen AI Max). |
 | Tus propios agentes | Los describes en una frase, los pruebas con varios modelos a la vez y los usas en cualquier tarea. |
 
+Junto al modelo eliges **cuánto razona** (bajo, alto, máximo…): solo aparecen los niveles que de verdad cambian
+algo en ese modelo, cada modelo tiene su predeterminado (Equipo › Modelos) y puedes cambiarlo a mitad de la
+tarea, en el proyecto o en una rutina.
+
 ## Tus datos se quedan contigo
 
 - Pilas guarda todo en tu computadora, en la carpeta `.pilas` de tu usuario: proyectos, conversaciones,
