@@ -17,12 +17,13 @@ import {
   providersWithKey,
   setDefaultModel,
   setEnabledModels,
+  setModelThinking,
   setSetting,
   type ModelInfo,
   type ModelUsage,
 } from "../work/api";
 import { navigate } from "../nav";
-import { reloadModels, useModels } from "../work/models";
+import { reloadModels, thinkingLabel, useModels } from "../work/models";
 import { claudeModelName, CLI_PROVIDERS } from "../work/workers";
 import { runClaudeUpdate, useClaudeUpdate } from "../work/claude-update";
 import { claudeUpdateNotice } from "../work/claude-update-text";
@@ -348,6 +349,7 @@ function ModelsTab() {
                           {role && <span className="m-role">{role}</span>}
                           {m.images && <span className="m-fact">imágenes</span>}
                         </b>
+                        {m.thinking && m.thinking.levels.length > 1 && <ModelThinking m={m} />}
                       </span>
                       <span className="m-num">
                         {ctxLabel(m.context)}
@@ -371,6 +373,41 @@ function ModelsTab() {
 
       </div>
     </div>
+  );
+}
+
+/** Razonamiento con el que arranca este modelo (docs/UX-RAZONAMIENTO.md): `modelThinkingLevels` de Pi, que
+ *  lo aplica en cada tarea nueva y al cambiar de modelo; cada tarea puede pedir otro. Solo los niveles que
+ *  cambian algo en ESE modelo. En Claude Code y Codex, sin elegir decide el CLI. */
+function ModelThinking({ m }: { m: ModelInfo }) {
+  const t = m.thinking!;
+  const k = `${m.provider}/${m.id}`;
+  const who = m.provider === "codex-cli" ? "Codex" : "Claude Code";
+  const options = [
+    ...(t.cli ? [{ value: "", label: "razonamiento automático", hint: `lo decide ${who}` }] : []),
+    ...t.levels.map((l) => ({ value: l, label: thinkingLabel(l, t), hint: t.cli && l === t.cliDefault ? `el de ${who}` : undefined })),
+  ];
+  async function pick(v: string) {
+    try {
+      await setModelThinking(k, v || null);
+      await reloadModels();
+      notify(`${m.id}: ${v ? thinkingLabel(v, t) : "razonamiento automático"} en las tareas nuevas y al cambiar a este modelo`);
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para elegir el razonamiento de cada modelo" : String(e), { tone: "error" });
+    }
+  }
+  return (
+    <Select
+      variant="quiet"
+      size="sm"
+      align="start"
+      className="m-think"
+      ariaLabel={`Razonamiento de ${m.id}`}
+      title="Con cuánto razonamiento empiezan las tareas con este modelo (cada tarea puede cambiarlo junto al modelo)"
+      value={t.start ?? ""}
+      options={options}
+      onChange={(v) => void pick(v)}
+    />
   );
 }
 

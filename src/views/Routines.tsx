@@ -37,7 +37,7 @@ import {
 } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { bumpRoutines, noteTask, useWork } from "../work/store";
-import { ModelSelect } from "../work/models";
+import { ModelSelect, ThinkingSelect, thinkingFor, useModels } from "../work/models";
 import { usePrices } from "../work/billing";
 import { fmtAgo, toast, toastError, useTick } from "../components/ui";
 
@@ -436,6 +436,8 @@ type Form = {
   output: "inbox" | "file";
   missed: "once" | "skip";
   model: string;
+  /** Razonamiento de su modelo; "" = el del modelo. */
+  thinking: string;
 };
 
 function RoutineEditor({
@@ -461,8 +463,10 @@ function RoutineEditor({
     output: routine?.output ?? "inbox",
     missed: routine?.missed ?? "once",
     model: routine?.model ?? "",
+    thinking: routine?.thinking ?? "",
   });
   const [form, setForm] = useState<Form>(initial);
+  const catalog = useModels();
   const saved = useMemo(initial, [routine?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !routine || JSON.stringify(form) !== JSON.stringify(saved);
   const [busy, setBusy] = useState(false);
@@ -471,6 +475,9 @@ function RoutineEditor({
   const preview = useSchedulePreview(form.when);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const project = projects.find((p) => p.id === form.projectId);
+  // Razonamiento (docs/UX-RAZONAMIENTO.md): con el modelo del proyecto, sin elegir, vale el del proyecto.
+  const effModel = form.model || project?.defaultModel || catalog?.defaultModel || "";
+  const projectThinking = !form.model || form.model === project?.defaultModel ? (project?.defaultThinking ?? "") : "";
   const scheduleOk = !!preview?.cron && !preview.error;
   const canSave = !!form.prompt.trim() && scheduleOk && !busy;
 
@@ -495,6 +502,7 @@ function RoutineEditor({
     output: form.output,
     missed: form.missed,
     model: form.model || null,
+    thinking: form.thinking || null,
     ...(enabled === undefined ? {} : { enabled }),
   });
 
@@ -619,8 +627,20 @@ function RoutineEditor({
         </label>
         <label className="field">
           <span>Quién lo hace</span>
-          <ModelSelect value={form.model} onChange={(v) => set("model", v)} fallback={project?.defaultModel} clearable projectId={project?.id} />
+          <ModelSelect value={form.model} onChange={(v) => setForm((f) => ({ ...f, model: v, thinking: "" }))} fallback={project?.defaultModel} clearable projectId={project?.id} />
         </label>
+        {thinkingFor(catalog, effModel) && (
+          <label className="field">
+            <span>Razonamiento</span>
+            {/* Sin elegir: el del proyecto si usa su modelo (db.rs › run_create), si no el del modelo. */}
+            <ThinkingSelect
+              model={effModel}
+              value={form.thinking || projectThinking}
+              onChange={(v) => set("thinking", v === "" && projectThinking ? (thinkingFor(catalog, effModel)?.start ?? "") : v)}
+              below
+            />
+          </label>
+        )}
       </div>
       <p className="hint">
         {form.permission === "mirar"

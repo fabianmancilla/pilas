@@ -36,7 +36,7 @@ import {
   type TaskStatus,
 } from "../work/api";
 import { byLastTouched } from "../work/order";
-import { ModelSelect } from "../work/models";
+import { ModelSelect, ThinkingSelect } from "../work/models";
 import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
@@ -586,6 +586,8 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
     <div className="project-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
       <span className="muted small">Sus tareas usan</span>
       <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Quién hace las tareas de este proyecto" projectId={project.id} />
+      {/* Va con SU modelo (db.rs › run_create): sin modelo propio, cada tarea usa el del modelo. */}
+      {project.defaultModel && <ThinkingSelect quiet model={project.defaultModel} value={project.defaultThinking ?? ""} onChange={(v) => save({ defaultThinking: v })} />}
       <Select
         variant="quiet"
         className="proj-perm"

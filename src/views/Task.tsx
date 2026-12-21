@@ -40,7 +40,7 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { silenceText, useRunSilence } from "../work/presence";
 import { MilestoneSelect } from "./Roadmap";
-import { ModelSelect, useModels } from "../work/models";
+import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel, useModels } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { seesImages, shortWithAttachments } from "../work/attachments";
 import { workerLabel } from "../work/workers";
@@ -228,6 +228,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useDraft(id);
   const [draftModel, setDraftModel] = useState("");
+  /** Razonamiento elegido antes de empezar (docs/UX-RAZONAMIENTO.md); null = sin elegir. */
+  const [draftThinking, setDraftThinking] = useState<string | null>(null);
   const [draftPerm, setDraftPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode | null>(null);
   const [busy, setBusy] = useState(false);
@@ -495,6 +497,13 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // Al continuar sin elegir otro, sigue el modelo de la conversación (task_run hace lo mismo).
   const modelValue = openRunForOptions ? (openRunForOptions.model ?? "") : draftModel || (canContinue ? (last?.model ?? "") : "");
   const blind = !seesImages(modelValue || project?.defaultModel, catalog);
+  // Razonamiento: el del intento abierto; si no, lo elegido aquí; al continuar sin otro modelo, el de la
+  // conversación; si no, el del proyecto cuando el modelo es el suyo (db.rs › run_create hace lo mismo).
+  const effectiveModel = modelValue || project?.defaultModel || catalog?.defaultModel || "";
+  const projectThinking = !modelValue || modelValue === project?.defaultModel ? (project?.defaultThinking ?? "") : "";
+  const thinkingValue = openRunForOptions
+    ? (openRunForOptions.thinking ?? "")
+    : (draftThinking ?? (canContinue && !draftModel ? (last?.thinking ?? "") : projectThinking));
 
   async function act(fn: () => Promise<unknown>) {
     if (busy) return;
@@ -511,6 +520,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const options = () => ({
     model: openRunForOptions ? undefined : draftModel || undefined,
     permissionMode: openRunForOptions ? undefined : (draftPerm ?? undefined),
+    thinking: openRunForOptions ? undefined : (draftThinking ?? undefined),
   });
 
   async function started(r: { run: Run; task: Task }, previousSession?: string | null) {
@@ -541,7 +551,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
         await started(await taskRun({ taskId: id, message: text || undefined, ...options(), ...extra }));
       } else if (last.state === "closed") {
         const prevSession = [...runs!].reverse().find((r) => r.sessionFile)?.sessionFile;
-        await started(await taskRun({ taskId: id, message: text, continueLast: true, model: draftModel || undefined, permissionMode: draftPerm ?? undefined, ...extra }), prevSession);
+        await started(await taskRun({ taskId: id, message: text, continueLast: true, model: draftModel || undefined, permissionMode: draftPerm ?? undefined, thinking: draftThinking ?? undefined, ...extra }), prevSession);
       } else {
         await runPrompt(last.id, text, working && mode === "prompt" ? "steer" : mode, files.length ? files : undefined);
         if (given === undefined) setDraft("");
@@ -598,8 +608,27 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   }
 
   async function pickModel(v: string) {
-    if (!openRunForOptions) return setDraftModel(v);
+    if (!openRunForOptions) {
+      // El nivel era de ese modelo: con otro, el del modelo nuevo.
+      setDraftThinking(null);
+      return setDraftModel(v);
+    }
     if (v) await runSetOptions(openRunForOptions.id, { model: v }).catch(toastError);
+  }
+  async function pickThinking(v: string) {
+    if (!openRunForOptions) {
+      // «El del modelo» con un proyecto que trae otro nivel: se pide el del modelo explícito.
+      const t = thinkingFor(catalog, effectiveModel);
+      return setDraftThinking(v === "" && projectThinking && t?.start ? t.start : v);
+    }
+    const run = await runSetOptions(openRunForOptions.id, { thinking: v }).catch(toastError);
+    if (!run) return;
+    // Una Pilas abierta desde antes ignora el campo sin error: se compara lo devuelto.
+    if (run.thinking === undefined) return notify("Reinicia Pilas para cambiar el razonamiento", { tone: "error" });
+    const t = thinkingFor(catalog, effectiveModel);
+    const shown = v || (t?.cli ? "" : (t?.start ?? ""));
+    const what = shown ? thinkingLabel(shown, t) : "razonamiento automático";
+    notify(`${what[0].toUpperCase()}${what.slice(1)} desde el siguiente mensaje`);
   }
   async function pickPerm(m: PermMode) {
     if (!openRunForOptions) return setDraftPerm(m);
@@ -1029,6 +1058,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                   </div>
                   <div className="compose-foot">
                     <ModelSelect quiet value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
+                    <ThinkingSelect quiet model={effectiveModel} value={thinkingValue} onChange={(v) => void pickThinking(v)} disabled={busy || starting} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
                     <Select<"on" | "off">
                       variant="quiet"

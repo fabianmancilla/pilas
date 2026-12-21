@@ -220,6 +220,14 @@
   color: var(--faint);
 }
 /* Etiquetas planas */
+/* Razonamiento del modelo, debajo del nombre (docs/UX-RAZONAMIENTO.md): texto quieto, sin otra columna. */
+.m-think {
+  display: block;
+  margin: 1px 0 0 -5px;
+}
+.m-row.off .m-think {
+  display: none;
+}
 .m-role,
 .m-fact {
   display: inline-flex;

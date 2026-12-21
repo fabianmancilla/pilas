@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { Select, type SelectOption } from "../ui";
 import { filterModels } from "../pi/bridge";
-import { listModels, type ModelCatalog, type ModelInfo } from "./api";
+import { listModels, type ModelCatalog, type ModelInfo, type ThinkingInfo } from "./api";
 import { checkClaudeUpdate } from "./claude-update";
 import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, setClaudeNames, useAgentList, workerLabel } from "./workers";
 
@@ -60,6 +60,85 @@ export function visibleModels(c: ModelCatalog | null, current?: string | null): 
     list.unshift({ provider, id: rest.join("/"), context: "", reasoning: false, images: false });
   }
   return list;
+}
+
+// ─────────────── Razonamiento (docs/UX-RAZONAMIENTO.md) ───────────────
+
+const SHORT: Record<string, string> = { off: "no", minimal: "mínimo", low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo", ultra: "ultra" };
+const HINT: Record<string, string> = { off: "responde directo", minimal: "lo justo", low: "más rápido", xhigh: "más lento", max: "lo más profundo y lo más lento", ultra: "reparte el trabajo en subagentes" };
+
+/** «bajo», «alto», «máximo»…; en un modelo de «no»/«sí», «sí». */
+export function thinkingShort(level: string, t?: ThinkingInfo | null): string {
+  if (t?.switch) return level === "off" ? "no" : "sí";
+  return SHORT[level] ?? level;
+}
+
+/** Como se lee junto al modelo: «razonamiento alto», «sin razonamiento», «con razonamiento». */
+export function thinkingLabel(level: string, t?: ThinkingInfo | null): string {
+  if (level === "off") return "sin razonamiento";
+  if (t?.switch) return "con razonamiento";
+  return `razonamiento ${SHORT[level] ?? level}`;
+}
+
+/** Qué se puede elegir en `model` (un `proveedor/id`, `claude-code/…` o `codex-cli/…`); null en los
+ *  agentes (su nivel está en el agente) y en los modelos sin nada que elegir. */
+export function thinkingFor(c: ModelCatalog | null, model: string | null | undefined): ThinkingInfo | null {
+  if (!c || !model || isAgent(model)) return null;
+  const [provider, ...rest] = model.split("/");
+  const t = c.models.find((m) => m.provider === provider && m.id === rest.join("/"))?.thinking;
+  return t && t.levels.length > 1 ? t : null;
+}
+
+/** Razonamiento junto al modelo: solo los niveles que cambian algo en ese modelo (los de Pi que mandan
+ *  lo mismo van juntos). `value` = el elegido para esto (`""` = el del modelo). Elegir el del modelo
+ *  vuelve a `""`. En Claude Code y Codex, `""` = que decida el CLI (o el guardado en Equipo › Modelos). */
+export function ThinkingSelect({
+  model,
+  value,
+  onChange,
+  quiet,
+  disabled,
+  below,
+  className,
+}: {
+  model: string | null | undefined;
+  value: string;
+  onChange: (v: string) => void;
+  quiet?: boolean;
+  disabled?: boolean;
+  below?: boolean;
+  className?: string;
+}) {
+  const c = useModels();
+  const t = thinkingFor(c, model);
+  if (!t) return null;
+  const who = model?.startsWith(CODEX_PREFIX) ? "Codex" : "Claude Code";
+  const start = t.start;
+  const options: SelectOption<string>[] = [];
+  if (t.cli) options.push({ value: "", label: start ? thinkingLabel(start, t) : "razonamiento automático", hint: start ? "predeterminado" : `lo decide ${who}` });
+  for (const l of t.levels) {
+    if (t.cli && l === start) continue;
+    options.push({ value: l, label: thinkingLabel(l, t), hint: !t.cli && l === start ? "predeterminado" : HINT[l] });
+  }
+  const shown = value ? (t.alias[value] ?? value) : t.cli ? "" : (start ?? "");
+  if (shown && !options.some((o) => o.value === shown)) options.push({ value: shown, label: thinkingLabel(shown, t) });
+  const title = t.cli
+    ? `Cuánto piensa ${who} antes de actuar. Más razonamiento = más lento y más uso de tu plan.`
+    : "Cuánto piensa el modelo antes de responder: más razonamiento suele acertar más en lo difícil, pero tarda más. El predeterminado de cada modelo se cambia en Equipo › Modelos.";
+  return (
+    <Select
+      variant={quiet ? "quiet" : "button"}
+      align="start"
+      className={["thinking-select", className].filter(Boolean).join(" ")}
+      ariaLabel="Razonamiento"
+      value={shown}
+      options={options}
+      onChange={(v) => onChange(!t.cli && v === start ? "" : v)}
+      disabled={disabled}
+      title={title}
+      below={below}
+    />
+  );
 }
 
 /** Selector de quién lo hace: un modelo, o un agente de Equipo (`agente/<nombre>`; los de un proyecto

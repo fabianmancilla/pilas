@@ -27,7 +27,7 @@ import {
   type Task,
 } from "../work/api";
 import { useWork } from "../work/store";
-import { ModelSelect, useModels } from "../work/models";
+import { ModelSelect, ThinkingSelect, useModels } from "../work/models";
 import { workerLabel } from "../work/workers";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
@@ -427,6 +427,8 @@ export function AttemptDialog({
   }, [hasClaude, last?.via, last?.model]);
   const [scratch, setScratch] = useState(true);
   const [text, setText] = useState(draft);
+  /** Razonamiento del intento nuevo (docs/UX-RAZONAMIENTO.md); "" = el del modelo. Con el mismo modelo, el de antes. */
+  const [thinking, setThinking] = useState(last?.thinking ?? "");
   const [applied, setApplied] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -446,6 +448,7 @@ export function AttemptDialog({
         message: text.trim() || undefined,
         model: model || undefined,
         permissionMode: last?.permissionMode ?? undefined,
+        thinking: thinking || undefined,
         via: null,
         undoPrevious: !!applied && scratch,
       });
@@ -462,7 +465,8 @@ export function AttemptDialog({
       <h2>Otro intento (el {next})</h2>
       <div className="dlg-field">
         <span className="field-label">Quién lo hace</span>
-        <ModelSelect value={model} onChange={setModel} fallback={project?.defaultModel} clearable projectId={project?.id} />
+        <ModelSelect value={model} onChange={(v) => (setModel(v), setThinking(""))} fallback={project?.defaultModel} clearable projectId={project?.id} />
+        <ThinkingSelect model={model || project?.defaultModel || catalog?.defaultModel} value={thinking} onChange={setThinking} below />
       </div>
       {applied === null ? (
         <p className="muted small">Revisando los cambios de los intentos anteriores…</p>

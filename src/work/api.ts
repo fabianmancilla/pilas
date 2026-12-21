@@ -47,6 +47,8 @@ export type Project = {
   archivedAt: number | null;
   /** Ejecuciones a la vez; null = automático (una por repositorio git hasta las copias aisladas). */
   maxParallel: number | null;
+  /** Razonamiento de su modelo (docs/UX-RAZONAMIENTO.md); null = el del modelo. Falta con un Rust de antes. */
+  defaultThinking?: string | null;
 };
 
 export type ProjectPatch = Partial<{
@@ -61,6 +63,8 @@ export type ProjectPatch = Partial<{
   maxParallel: number;
   /** Otra carpeta de trabajo (que ya exista). Las tareas que ya corren terminan en la suya. */
   folder: string;
+  /** Razonamiento de su modelo; "" = el del modelo. Al cambiar el modelo se borra solo. */
+  defaultThinking: string;
 }>;
 
 /** El proyecto (activo o archivado) que ya trabaja en una carpeta. */
@@ -340,6 +344,8 @@ export type Run = {
   tokensOutBase: number;
   /** Rutinas sin supervisión: lo que necesitaba permiso y se negó («Permitir y repetir»). */
   denied: Denied[];
+  /** Razonamiento elegido para este intento; null = el de su modelo. Falta con un Rust de antes. */
+  thinking?: string | null;
 };
 
 /** Un permiso que una rutina sin supervisión no tuvo (`key` como en engine/lib/policy.ts). */
@@ -481,6 +487,8 @@ export type QuickStart = {
   title?: string;
   model?: string;
   permissionMode?: string;
+  /** Razonamiento (docs/UX-RAZONAMIENTO.md); sin él, el del modelo. */
+  thinking?: string;
   attach?: boolean;
   /** Lo que pegaste o adjuntaste (src-tauri/src/attachments.rs). */
   attachments?: AttachmentPayload[];
@@ -561,8 +569,9 @@ export const runDialogReply = (runId: string, dialogId: string, reply: Record<st
   invoke<void>("run_dialog_reply", { runId, dialogId, reply });
 export const runAttach = (runId: string) => invoke<void>("run_attach", { runId });
 export const runDetach = (runId: string) => invoke<void>("run_detach", { runId });
-export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string }) =>
-  invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null });
+/** `thinking`: el razonamiento ("" = volver al del modelo); con otro `model` y sin él, vuelve al del modelo nuevo. */
+export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string; thinking?: string }) =>
+  invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, thinking: opts.thinking ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
 /** Deshacer «Marcar hecha» (Inicio): la ejecución y su tarea vuelven a revisión, con su aviso. */
 export const runReopen = (runId: string) => invoke<RunAndTask>("run_reopen", { runId });
@@ -573,10 +582,10 @@ export const runDiscard = (runId: string, undo = false) => invoke<RunAndTask>("r
  *  "claude_code"` = el modelo le pasa el trabajo a Claude Code. */
 export const runNewAttempt = (
   taskId: string,
-  opts: { message?: string; model?: string; permissionMode?: string; via?: string | null; undoPrevious?: boolean } = {},
+  opts: { message?: string; model?: string; permissionMode?: string; via?: string | null; undoPrevious?: boolean; thinking?: string } = {},
 ) =>
   invoke<{ run: Run; reverted?: RevertReport } | Run>("run_new_attempt", {
-    run: { taskId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, via: opts.via ?? null },
+    run: { taskId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, via: opts.via ?? null, thinking: opts.thinking || null },
     message: opts.message ?? null,
     undoPrevious: opts.undoPrevious ?? false,
   }).then((r) => ("run" in r ? r : { run: r })); // una Pilas de antes devuelve la ejecución sola
@@ -596,6 +605,8 @@ export type TaskRunInput = {
   message?: string;
   model?: string;
   permissionMode?: string;
+  /** Razonamiento (docs/UX-RAZONAMIENTO.md); sin él, el del modelo (al continuar, el de la conversación). */
+  thinking?: string;
   /** Seguir la conversación del último intento (tarea hecha o importada). */
   continueLast?: boolean;
   attach?: boolean;
@@ -689,7 +700,21 @@ export type ImportReportView = {
   errors: string[];
 };
 
-export type ModelInfo = { provider: string; id: string; context: string; reasoning: boolean; images: boolean };
+export type ModelInfo = { provider: string; id: string; context: string; reasoning: boolean; images: boolean; thinking?: ThinkingInfo };
+/** Qué razonamiento se puede elegir en un modelo (src-tauri/src/pi.rs › Thinking; docs/UX-RAZONAMIENTO.md). */
+export type ThinkingInfo = {
+  /** Los que cambian de verdad la petición, de menos a más (`off` … `max`; Codex puede traer otros). */
+  levels: string[];
+  /** Solo «no» y «sí». */
+  switch: boolean;
+  /** Nivel de Pi → el que lo representa (en GLM-5-Turbo «medium» = «high»). */
+  alias: Record<string, string>;
+  /** Con el que arranca hoy; null = lo decide el CLI (Claude Code, Codex). */
+  start: string | null;
+  /** Claude Code o Codex: sin elegir, decide el CLI. */
+  cli: boolean;
+  cliDefault: string | null;
+};
 export type ModelCatalog = {
   models: ModelInfo[];
   defaultModel: string | null;
@@ -705,6 +730,8 @@ export const listModels = (refresh = false) => invoke<ModelCatalog>("models_list
 export const setDefaultModel = (model: string) => invoke<void>("models_set_default", { model });
 /** Qué modelos aparecen en los selectores (`enabledModels`, lista explícita; nunca vacía). */
 export const setEnabledModels = (models: string[]) => invoke<void>("models_set_enabled", { models });
+/** Razonamiento predeterminado de un modelo (`modelThinkingLevels`); null = el de siempre. */
+export const setModelThinking = (model: string, level: string | null) => invoke<void>("models_set_thinking", { model, level });
 /** Uso de cada modelo desde `since` (ms): tareas distintas; `model` vacío = sin modelo propio. */
 export type ModelUsage = { model: string; tasks: number; last: number };
 export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage", { since });
@@ -1022,6 +1049,8 @@ export type Routine = {
   deletedAt: number | null;
   /** `review`: la revisión semanal (F4.4), global: Pilas le agrega la semana de cada proyecto y su ruta. */
   kind: "prompt" | "review";
+  /** Razonamiento de su modelo; null = el del modelo. */
+  thinking?: string | null;
 };
 /** Con lo que la lista necesita: última corrida, si corre ahora y las próximas 3 horas. */
 export type RoutineView = Routine & { last: Run | null; running: boolean; next: number[] };
@@ -1040,6 +1069,8 @@ export type RoutineSave = {
   output?: Routine["output"];
   missed?: Routine["missed"];
   model?: string | null;
+  /** Razonamiento de su modelo; "" = el del modelo. */
+  thinking?: string | null;
 };
 /** Aviso de una corrida (`payload`): cómo terminó, lo negado, el archivo con el resultado y (revisión
  *  semanal) las propuestas que dejó, una por proyecto. */
