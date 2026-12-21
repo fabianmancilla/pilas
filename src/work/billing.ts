@@ -5,7 +5,7 @@
  */
 import { useMemo } from "react";
 import type { AgentItem, ModelCatalog } from "./api";
-import { useModels } from "./models";
+import { useModels } from "./catalog";
 import { AGENT_PREFIX, isCliWorker, useAgentList } from "./workers";
 
 export type Prices = {

@@ -426,6 +426,10 @@ Detalle en `docs/UX-RAZONAMIENTO.md`.
 | Compacto en la caja de la tarea (`short` e ícono en el `Select` del sistema) | `9cbd2e7` |
 | Medición: GLM-5.4 bajo 25/27 en 25 min contra alto 26/27 en 117 min (UX-RAZONAMIENTO §7) | este commit |
 
+### Modelos de Claude al día ✅ (21 dic)
+
+Los modelos nuevos de Anthropic aparecen solos y «Opus», «Sonnet»… pasan al más nuevo aunque Claude Code no se haya actualizado. Detalle en `docs/UX-EQUIPO.md` › Modelos de Claude al día.
+
 ### Fase 5: interfaz nueva (en curso, 9 dic)
 
 - Memoria (20 dic): sección propia en el menú, fuera de Ajustes (`docs/UX-MEMORIA.md`, M1–M4 hechas: lo que sabe, mapa de temas, cómo lo aprendió, llevar y traer; M5, recuerda mejor, medida antes y después en §19; M6, se cuida sola: cuaderno por proyecto, vigencia, evidencia y propuestas en ratos libres, en §20; M7, confianza: lo aprendido tras leer de fuera espera tu visto bueno, tarea sin memoria y lecciones de la fricción, en §21). Proyecto › «Notas y skills» pasó a «Skills», con un enlace a Memoria en ese proyecto.

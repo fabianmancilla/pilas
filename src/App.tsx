@@ -26,7 +26,7 @@ import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
 import { listen } from "@tauri-apps/api/event";
 import { queueAsk } from "./work/vistaAsk";
-import { useModels } from "./work/models";
+import { useModels } from "./work/catalog";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { ACTIVE_STATES } from "./pi/runViews";

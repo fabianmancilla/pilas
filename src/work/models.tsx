@@ -1,54 +1,9 @@
-/** Catálogo de modelos (una consulta por sesión de Pilas; Rust lo guarda en memoria). */
-import { useEffect, useSyncExternalStore } from "react";
+/** Elegir modelo y razonamiento (el catálogo, en catalog.ts). */
 import { Select, type SelectOption } from "../ui";
 import { filterModels } from "../pi/bridge";
-import { listModels, type ModelCatalog, type ModelInfo, type ThinkingInfo } from "./api";
-import { checkClaudeUpdate } from "./claude-update";
-import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, setClaudeNames, useAgentList, workerLabel } from "./workers";
-
-let catalog: ModelCatalog | null = null;
-let loading: Promise<void> | null = null;
-const listeners = new Set<() => void>();
-
-/** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado). `refresh`: pregunta otra
- * vez a Pi (proveedor recién conectado); si no, Rust lo da de memoria con los ajustes al día. */
-export function reloadModels(refresh = false) {
-  loading = null;
-  return load(refresh);
-}
-
-/** El catálogo tal como está ahora (fuera de React). */
-export const currentModels = () => catalog;
-
-function load(refresh = false) {
-  loading ??= listModels(refresh)
-    .then((c) => {
-      setClaudeNames(c.claudeNames);
-      catalog = c;
-      listeners.forEach((l) => l());
-      // Una vez por sesión: ¿hay Claude Code nuevo? y, si cambió el CLI, a qué modelo apunta cada alias.
-      void checkClaudeUpdate();
-    })
-    .catch(() => {
-      loading = null; // se reintenta en el siguiente uso
-    });
-  return loading;
-}
-
-export function useModels(): ModelCatalog | null {
-  useEffect(() => {
-    if (!catalog) void load();
-  }, []);
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => {
-        listeners.delete(l);
-      };
-    },
-    () => catalog,
-  );
-}
+import type { ModelCatalog, ModelInfo, ThinkingInfo } from "./api";
+import { useModels } from "./catalog";
+import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, useAgentList, workerLabel } from "./workers";
 
 /** Modelos permitidos (`enabledModels`) + el actual aunque quede fuera del filtro. */
 export function visibleModels(c: ModelCatalog | null, current?: string | null): ModelInfo[] {

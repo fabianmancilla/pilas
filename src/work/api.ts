@@ -424,6 +424,8 @@ export type AppEvent =
   | { kind: "notice"; items: InboxItem[] }
   /** Cambió una rutina o la pausa de todas (bandeja): la vista Rutinas recarga. */
   | { kind: "routinesChanged"; paused: boolean }
+  /** Cambiaron los modelos de Claude Code que se ofrecen (claude_models.rs). */
+  | { kind: "modelsChanged" }
   /** El atajo global (system.rs) trajo la ventana al frente: abrir la captura rápida. */
   | { kind: "quickCapture" }
   /** Soltaste algo del Explorador sobre la ventana (folders.rs): las carpetas y cuántos archivos. */
@@ -732,7 +734,7 @@ export type ModelCatalog = {
   enabledPatterns: string[];
   /** Proveedores que se pagan por uso (billing.rs): solo de ellos se muestran precios. Falta con un Rust de antes. */
   payPerUse?: string[];
-  /** Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.5»). Falta con un Rust de antes. */
+  /** Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.6»; claude_models.rs). Falta con un Rust de antes. */
   claudeNames?: Record<string, string>;
 };
 /** Catálogo sin abrir sesión (la primera vez tarda ~3 s; luego, en memoria). */
@@ -901,9 +903,12 @@ export const codexStatus = () => invoke<CodexStatus>("codex_status");
 export type ClaudeStatus = { installed: boolean; path: string | null; version: string | null; loggedIn: boolean | null; method: string | null; account: string | null; plan: string | null; error: string | null };
 export const claudeStatus = () => invoke<ClaudeStatus>("claude_status");
 /** Claude Code al día (src-tauri/src/claude_update.rs): versión instalada, la última publicada (una consulta al
- *  día; `null` sin red), si hay una más nueva y el nombre con versión de cada modelo según el CLI instalado. */
-export type ClaudeUpdateInfo = { installed: boolean; version: string | null; latest: string | null; available: boolean; claudeNames: Record<string, string> };
+ *  día; `null` sin red) y si hay una más nueva. */
+export type ClaudeUpdateInfo = { installed: boolean; version: string | null; latest: string | null; available: boolean };
 export const claudeUpdateCheck = () => invoke<ClaudeUpdateInfo>("claude_update_check");
+/** Pone al día los modelos de Claude si lo último es de hace más de 10 minutos (claude_models.rs); si algo
+ *  cambió llega `modelsChanged`. Pilas lo hace sola al arrancar y mientras esté abierta. */
+export const claudeModelsRefresh = () => invoke<void>("claude_models_refresh");
 /** «Actualizar Claude Code»: corre `claude update` (solo al pulsarlo). Falla con un texto legible. */
 export type ClaudeUpdateResult = { before: string | null; after: string | null; output: string; info: ClaudeUpdateInfo };
 export const claudeUpdate = () => invoke<ClaudeUpdateResult>("claude_update");

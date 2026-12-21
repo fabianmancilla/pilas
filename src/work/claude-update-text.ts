@@ -11,13 +11,13 @@ export function claudeUpdateNotice(info: ClaudeUpdateInfo | null | undefined, ru
   if (run.state === "error") return { tone: "error", text: run.error.split("\n")[0], detail: run.error.split("\n").slice(1).join("\n") || undefined, button: "Reintentar" };
   if (run.state === "done") {
     const { before, after, output } = run.result;
-    if (after && before !== after) return { tone: "ok", text: `Claude Code se actualizó a la ${after} (tenías la ${before ?? "anterior"}). Los modelos ya muestran su versión nueva.` };
+    if (after && before !== after) return { tone: "ok", text: `Claude Code se actualizó a la ${after} (tenías la ${before ?? "anterior"}).` };
     return { tone: "ok", text: `Claude Code sigue en la ${after ?? before ?? "misma versión"}: no había nada que instalar.`, detail: output || undefined };
   }
   if (!info?.installed || !info.available || !info.latest || !info.version) return null;
   return {
     tone: "info",
-    text: `Hay una versión nueva de Claude Code (${info.latest}; tienes ${info.version}). Trae los modelos más nuevos.`,
+    text: `Hay una versión nueva de Claude Code (${info.latest}; tienes ${info.version}). Los modelos nuevos ya los tienes sin actualizar.`,
     button: "Actualizar Claude Code",
   };
 }

@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import type { ClaudeUpdateInfo, ClaudeUpdateResult } from "../../src/work/api.ts";
 import { claudeUpdateNotice } from "../../src/work/claude-update-text.ts";
 
-const info = (p: Partial<ClaudeUpdateInfo>): ClaudeUpdateInfo => ({ installed: true, version: "2.1.319", latest: "2.1.346", available: true, claudeNames: {}, ...p });
+const info = (p: Partial<ClaudeUpdateInfo>): ClaudeUpdateInfo => ({ installed: true, version: "2.1.319", latest: "2.1.346", available: true, ...p });
 const idle = { state: "idle" } as const;
 const done = (p: Partial<ClaudeUpdateResult>) => ({ state: "done", result: { before: "2.1.319", after: "2.1.346", output: "", info: info({ available: false }), ...p } }) as const;
 
 // Hay una más nueva: el aviso con las dos versiones y el botón.
 const n = claudeUpdateNotice(info({}), idle);
-assert.equal(n?.text, "Hay una versión nueva de Claude Code (2.1.346; tienes 2.1.319). Trae los modelos más nuevos.");
+assert.equal(n?.text, "Hay una versión nueva de Claude Code (2.1.346; tienes 2.1.319). Los modelos nuevos ya los tienes sin actualizar.");
 assert.equal(n?.button, "Actualizar Claude Code");
 assert.equal(n?.tone, "info");
 

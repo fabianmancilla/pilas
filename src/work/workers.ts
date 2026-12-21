@@ -11,20 +11,18 @@ export const AGENT_PREFIX = "agente/";
 export const CLAUDE_PREFIX = "claude-code/";
 /** Codex CLI hace la tarea entera (engine/workers/codex-rpc.ts). No es `openai-codex/…` (ChatGPT dentro de Pi). */
 export const CODEX_PREFIX = "codex-cli/";
-/** Alias que entiende `claude --model` (cada uno apunta al más nuevo de su familia). */
-export const CLAUDE_MODELS: [string, string][] = [
-  ["opus", "Opus"],
-  ["sonnet", "Sonnet"],
-  ["haiku", "Haiku"],
-  ["fable", "Fable"],
-];
-/** Nombre con versión de cada alias («Opus 5.5»): llega con el catálogo de modelos (worker.rs `claude_names`). */
+/** Nombre con versión de cada modelo de Claude Code («Opus 5.6»): llega con el catálogo (src-tauri/src/claude_models.rs). */
 let claudeNames: Record<string, string> = {};
 export function setClaudeNames(names: Record<string, string> | undefined) {
   if (names) claudeNames = names;
 }
-/** «Opus 5.5» (o «Opus» con un Rust de antes, que no manda versiones). */
-export const claudeModelName = (alias: string) => claudeNames[alias] ?? CLAUDE_MODELS.find(([k]) => k === alias)?.[1] ?? alias;
+/** «Opus 5.6». Uno que ya no está en el catálogo (una tarea de antes) se lee de su propio nombre:
+ *  `claude-opus-5-5` → «Opus 5.5», `opus` → «Opus». */
+export function claudeModelName(id: string): string {
+  if (claudeNames[id]) return claudeNames[id];
+  const m = /^(?:claude-)?([a-z]+)((?:-\d{1,2})*)(?:-\d{8})?$/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)}${m[2] ? ` ${m[2].slice(1).replace(/-/g, ".")}` : ""}` : id;
+}
 
 let list: AgentItem[] | null = null;
 let loading: Promise<AgentItem[]> | null = null;
@@ -78,7 +76,7 @@ export function workerLabel(value: string, agents: AgentItem[] | null = list, sh
   if (isClaude(value)) {
     const id = value.slice(CLAUDE_PREFIX.length);
     const name = claudeModelName(id);
-    return short ? `Claude Code · ${name}` : `Claude Code · ${name}`;
+    return `Claude Code · ${name}`;
   }
   if (isCodex(value)) return `Codex · ${value.slice(CODEX_PREFIX.length)}`;
   if (isAgent(value)) {

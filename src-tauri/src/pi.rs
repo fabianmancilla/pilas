@@ -272,7 +272,7 @@ pub async fn models_set_enabled(models: Vec<String>) -> Result<(), String> {
     if !claude.is_empty() || claude_bin().is_some() {
         obj.insert(CLAUDE_VISIBLE_KEY.into(), Value::Array(claude.into_iter().map(Value::String).collect()));
         // Los que existían al elegir: uno que llegue después (otro modelo de Claude) sale a la vista.
-        let known = crate::worker::CLAUDE_MODELS.iter().map(|(id, _)| Value::String(format!("{}{id}", crate::worker::CLAUDE_PREFIX))).collect();
+        let known = crate::claude_models::current_keys(&agent).into_iter().map(Value::String).collect();
         obj.insert(CLAUDE_KNOWN_KEY.into(), Value::Array(known));
     }
     if !codex.is_empty() || crate::codex::codex_bin().is_some() {
@@ -661,7 +661,7 @@ pub struct ModelCatalog {
     pub enabled_patterns: Vec<String>,
     /// Proveedores del catálogo que se pagan por uso (billing.rs): solo de ellos se muestran precios.
     pub pay_per_use: Vec<String>,
-    /// Nombre con versión de cada modelo de Claude Code según el CLI instalado (`opus` → «Opus 5.5»; worker.rs `claude_names`).
+    /// Nombre con versión de cada modelo de Claude Code (`opus` → «Opus 5.6»; claude_models.rs).
     pub claude_names: std::collections::BTreeMap<String, String>,
 }
 
@@ -733,7 +733,7 @@ impl ModelsCache {
 }
 
 #[tauri::command]
-pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -> Result<ModelCatalog, String> {
+pub async fn models_list(cache: State<'_, ModelsCache>, pool: State<'_, std::sync::Arc<crate::pool::Pool>>, refresh: Option<bool>) -> Result<ModelCatalog, String> {
     let agent = agent_dir()?;
     let cached = cache.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let models = match cached.filter(|_| !refresh.unwrap_or(false)) {
@@ -761,19 +761,34 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     let list = |k: &str| -> Option<Vec<String>> { settings.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()) };
     let mut models = models;
     let mut enabled_patterns = list("enabledModels").unwrap_or_default();
-    // Claude Code (si está instalado): la tarea entera la hace su CLI (worker.rs). A la vista los que
-    // guardaste en `pilasClaudeModels` (todos mientras no elijas).
-    if claude_bin().is_some() {
+    let mut claude_names = std::collections::BTreeMap::new();
+    // Claude Code (si está instalado): la tarea entera la hace su CLI (worker.rs), con los modelos que hay
+    // hoy (claude_models.rs). A la vista los que guardaste en `pilasClaudeModels` (mientras no elijas, todos
+    // menos los de versión fija, que esperan en «Ver ocultos»).
+    if let Some(bin) = claude_bin() {
+        if enabled_patterns.is_empty() {
+            // «Todos», dicho uno por uno: si no, los de versión fija también saldrían.
+            enabled_patterns = models.iter().map(|m| format!("{}/{}", m.provider, m.id)).collect();
+        }
         let visible = list(CLAUDE_VISIBLE_KEY);
         let known = list(CLAUDE_KNOWN_KEY);
-        let effort = tauri::async_runtime::spawn_blocking(claude_effort_levels).await.unwrap_or_default();
-        let effort = (effort.len() > 1).then(|| Thinking { levels: effort, cli: true, ..Default::default() });
-        for (id, _) in crate::worker::CLAUDE_MODELS {
-            let key = format!("{}{id}", crate::worker::CLAUDE_PREFIX);
-            if !enabled_patterns.is_empty() && claude_visible(&key, visible.as_deref(), known.as_deref()) {
+        let (effort, cli) = tauri::async_runtime::spawn_blocking(move || (claude_effort_levels(), crate::claude_update::installed_version(&bin))).await.unwrap_or_default();
+        let known_models = crate::claude_models::load(&agent);
+        if cli.as_deref().is_some_and(|v| v != known_models.cli) {
+            // Primera vez, o Claude Code se actualizó: la lista se pide ya; al llegar, la ventana se repinta.
+            let pool = pool.inner().clone();
+            tauri::async_runtime::spawn(async move { crate::claude_models::sync(&pool, None).await });
+        }
+        for e in known_models.entries(cli.as_deref()) {
+            let key = format!("{}{}", crate::worker::CLAUDE_PREFIX, e.value);
+            if claude_visible(&key, visible.as_deref(), known.as_deref(), e.pinned) {
                 enabled_patterns.push(key);
             }
-            models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true, thinking: effort.clone() });
+            // Los niveles de ESE modelo; si no se saben, los del `--help` del CLI.
+            let levels = e.efforts.unwrap_or_else(|| effort.clone());
+            let thinking = (levels.len() > 1).then(|| Thinking { levels, cli: true, ..Default::default() });
+            claude_names.insert(e.value.clone(), e.name);
+            models.push(ModelInfo { provider: "claude-code".into(), id: e.value, context: e.context, reasoning: true, images: true, thinking });
         }
     }
     // Codex CLI (si está instalado): igual que Claude Code, con los modelos de su catálogo (codex.rs).
@@ -799,9 +814,6 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     let mut pay_per_use: Vec<String> = models.iter().map(|m| m.provider.clone()).filter(|p| billing.provider_pays(p)).collect();
     pay_per_use.sort();
     pay_per_use.dedup();
-    // Con la versión del CLI instalado (recordada mientras el binario no cambie): nunca la de otro CLI.
-    let cli = tauri::async_runtime::spawn_blocking(|| claude_bin().and_then(|b| crate::claude_update::installed_version(&b))).await.ok().flatten();
-    let claude_names = crate::worker::claude_names(&agent, cli.as_deref()).into_iter().collect();
     Ok(ModelCatalog { models, default_model: s("defaultProvider").zip(s("defaultModel")).map(|(p, m)| format!("{p}/{m}")), enabled_patterns, pay_per_use, claude_names })
 }
 
@@ -813,11 +825,14 @@ const CLAUDE_KNOWN_KEY: &str = "pilasClaudeModelsKnown";
 const CLAUDE_KNOWN_BEFORE: [&str; 3] = ["claude-code/opus", "claude-code/sonnet", "claude-code/haiku"];
 
 /// ¿Va a la vista este modelo de Claude Code? Sin lista elegida, todos. Con lista, los elegidos y los
-/// que no existían cuando se eligió (un modelo nuevo no queda oculto porque nadie lo pudo elegir).
-fn claude_visible(key: &str, visible: Option<&[String]>, known: Option<&[String]>) -> bool {
-    let Some(visible) = visible else { return true };
-    if visible.iter().any(|v| v == key) {
+/// que no existían cuando se eligió (un modelo nuevo no queda oculto porque nadie lo pudo elegir). Los de
+/// versión fija (`pinned`: «Opus 5.5» cuando «Opus» ya es el 5.6), solo si se eligieron.
+fn claude_visible(key: &str, visible: Option<&[String]>, known: Option<&[String]>, pinned: bool) -> bool {
+    if visible.is_some_and(|v| v.iter().any(|x| x == key)) {
         return true;
+    }
+    if pinned || visible.is_none() {
+        return !pinned;
     }
     match known {
         Some(k) => !k.iter().any(|v| v == key),
@@ -897,16 +912,20 @@ mod tests {
     fn modelos_de_claude_a_la_vista() {
         let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // Sin lista: todos.
-        assert!(claude_visible("claude-code/fable", None, None));
+        assert!(claude_visible("claude-code/fable", None, None, false));
         // Lista de antes (sin «conocidos»): Fable no existía, sale; Haiku sí existía y no se eligió, no sale.
         let before = v(&["claude-code/opus", "claude-code/sonnet"]);
-        assert!(claude_visible("claude-code/fable", Some(&before), None));
-        assert!(!claude_visible("claude-code/haiku", Some(&before), None));
-        assert!(claude_visible("claude-code/opus", Some(&before), None));
+        assert!(claude_visible("claude-code/fable", Some(&before), None, false));
+        assert!(!claude_visible("claude-code/haiku", Some(&before), None, false));
+        assert!(claude_visible("claude-code/opus", Some(&before), None, false));
         // Lista con «conocidos»: ocultar Fable a propósito se respeta; uno más nuevo sale.
         let known = v(&["claude-code/opus", "claude-code/sonnet", "claude-code/haiku", "claude-code/fable"]);
-        assert!(!claude_visible("claude-code/fable", Some(&before), Some(&known)));
-        assert!(claude_visible("claude-code/otro", Some(&before), Some(&known)));
+        assert!(!claude_visible("claude-code/fable", Some(&before), Some(&known), false));
+        assert!(claude_visible("claude-code/otro", Some(&before), Some(&known), false));
+        // Los de versión fija, solo si los encendiste (con o sin lista).
+        assert!(!claude_visible("claude-code/claude-opus-5-5", None, None, true));
+        assert!(!claude_visible("claude-code/claude-opus-5-5", Some(&before), Some(&known), true));
+        assert!(claude_visible("claude-code/claude-opus-5-5", Some(&v(&["claude-code/claude-opus-5-5"])), Some(&known), true));
     }
 
     #[test]

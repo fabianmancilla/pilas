@@ -2,6 +2,14 @@
 
 Revisión de huecos, máquinas de estado implícitas y preparación para lo que sigue.
 
+## Modelos de Claude al día (21 dic): riesgos que abre
+
+- **La página puede cambiar de forma.** Los publicados salen de una tabla en Markdown de `platform.claude.com` (`claude_models.rs › parse_page`). Si cambia, no se inventa nada: queda lo último que se supo y lo que lista el CLI; se perdería ver un modelo antes de que el CLI lo traiga. Solo se aceptan nombres con la forma `claude-<familia>-<versión>`, que van como argumento, nunca por un shell.
+- **Gasta un poco sin que lo pidas.** Una petición de ~560 tokens por modelo nuevo, una vez; si la cuenta no lo tiene, una al día mientras siga publicado.
+- **«Opus» cambia de modelo solo.** Es lo pedido y lo que hace el propio Claude Code; se avisa en Inicio y la versión anterior se puede encender. Una conversación que ya está corriendo cambia al reiniciarse su proceso.
+- **Un CLI que no conoce el modelo** lo corre, pero sin lo que tenga preparado para él (la 2.1.333 anota un modelo asesor con Opus 5.5 y ninguno con 5.6). Actualizar Claude Code sigue conviniendo.
+- **Solo Claude Code.** Los modelos de Anthropic con llave de API (dentro de Pi) y los de otros proveedores siguen llegando con la versión de Pi.
+
 ## Razonamiento por modelo (21 dic): riesgos que abre
 
 - **La agrupación es por petición.** `engine/lib/thinking.ts` junta los niveles que mandan la misma petición; si un proveedor decidiera el presupuesto en el servidor con la misma petición, se verían menos niveles de los que hay. Si el proveedor no pasa por `fetch` (otro SDK), se muestran los de Pi sin agrupar.

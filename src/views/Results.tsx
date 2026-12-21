@@ -27,7 +27,8 @@ import {
   type Task,
 } from "../work/api";
 import { useWork } from "../work/store";
-import { ModelSelect, ThinkingSelect, useModels } from "../work/models";
+import { useModels } from "../work/catalog";
+import { ModelSelect, ThinkingSelect } from "../work/models";
 import { workerLabel } from "../work/workers";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";

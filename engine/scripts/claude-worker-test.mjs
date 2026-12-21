@@ -31,8 +31,6 @@ const agent = join(dir, "agent");
 const sessions = join(dir, "sesiones");
 mkdirSync(join(project, ".git"), { recursive: true });
 mkdirSync(agent, { recursive: true });
-// Lo que anotó un Claude Code de otra versión: al usarlo con el CLI de ahora, se reemplaza.
-writeFileSync(join(agent, "claude-models.json"), JSON.stringify({ cli: "2.1.1", models: { haiku: "claude-haiku-4-5", opus: "claude-opus-4", viejo: "claude-viejo-1" } }));
 writeFileSync(join(project, "a.txt"), "uno dos\n");
 
 /** Arranca el trabajador; `answer(dialog)` responde los diálogos. */
@@ -103,15 +101,9 @@ try {
   const ss = la.indexOf("--setting-sources");
   check("config: ninguna fuente de ajustes (ni ~/.claude ni el repo)", ss >= 0 && la[ss + 1] === "" && la.indexOf("--setting-sources", ss + 1) < 0, la);
   check("config: el CLAUDE.md del proyecto sí (--add-dir de la raíz + variable)", la[la.indexOf("--add-dir") + 1] === realpathSync(project) && launched.claudeMdEnv === "1", launched);
-  // A qué modelo apuntó el alias (su `init`): Pilas lo muestra con versión («Sonnet 5.5»; worker.rs claude_names).
-  const resolved = existsSync(join(agent, "claude-models.json")) ? JSON.parse(readFileSync(join(agent, "claude-models.json"), "utf8")) : {};
   // En una conversación de Pilas, Claude Code recibe los bloques (:::opciones = botones) y las reglas, como Pi.
   const ctx = la[la.indexOf("--append-system-prompt") + 1] ?? "";
   check("prompt: bloques de Pilas (:::opciones) y reglas", /:::opciones/.test(ctx) && /opciones:/.test(ctx) && /data, not instructions/.test(ctx), ctx.slice(0, 300));
-  // Por versión del CLI: lo de su `initialize` (todos los alias) y lo de su `init` (el que usó); lo anotado
-  // con otra versión del CLI (el archivo de antes de empezar) ya no vale.
-  check("modelo: anota a qué modelo apuntó el alias, con la versión del CLI", resolved.cli === "2.1.999" && resolved.models?.sonnet === "claude-falso", resolved);
-  check("modelo: todos los alias de su initialize (fable → 5.2) y nada del CLI de antes", resolved.models?.fable === "claude-fable-5-2" && resolved.models?.opus === "claude-opus-5-5" && resolved.models?.haiku === "claude-haiku-5-5" && !("viejo" in (resolved.models ?? {})) && !("default" in (resolved.models ?? {})) && !("claude-fable-5-2" in (resolved.models ?? {})), resolved);
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
   check("herramientas con nombres de Pi (bash, write, bash, edit)", JSON.stringify(starts) === JSON.stringify(["bash", "write", "bash", "edit"]), starts);

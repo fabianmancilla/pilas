@@ -155,6 +155,8 @@ pub enum AppEvent {
     },
     /// Cambió una rutina o la pausa de todas (scheduler.rs, bandeja): la vista Rutinas recarga.
     RoutinesChanged { paused: bool },
+    /// Cambiaron los modelos de Claude Code que se ofrecen (claude_models.rs): la ventana los vuelve a leer.
+    ModelsChanged,
     /// El atajo global (system.rs): la ventana ya está al frente; abre la captura rápida.
     QuickCapture,
     /// Soltaste algo del Explorador sobre la ventana (folders.rs): las carpetas, con su ruta, y
@@ -1371,6 +1373,11 @@ impl Pool {
             }
         }
         env.extend(self.cfg.extra_env.iter().cloned());
+        // «opus», «sonnet»… llegan al más nuevo aunque el Claude Code instalado todavía no lo conozca
+        // (claude_models.rs): en la tarea de Claude Code y en la herramienta `claude_code` de Pi.
+        if !matches!(worker, crate::worker::Worker::Codex { .. }) {
+            env.extend(crate::claude_models::alias_env(&self.cfg.agent_dir));
+        }
         // Un agente como quien hace la tarea (Equipo): sus instrucciones, herramientas y pensamiento; si
         // solo puede mirar, la conversación arranca en modo mirar (después de lo demás: manda).
         let mut args = vec![];

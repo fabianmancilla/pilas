@@ -38,7 +38,8 @@ import {
 } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { bumpRoutines, noteTask, useWork } from "../work/store";
-import { ModelSelect, ThinkingSelect, thinkingFor, useModels } from "../work/models";
+import { useModels } from "../work/catalog";
+import { ModelSelect, ThinkingSelect, thinkingFor } from "../work/models";
 import { usePrices } from "../work/billing";
 import { fmtAgo, toast, toastError, useTick } from "../components/ui";
 

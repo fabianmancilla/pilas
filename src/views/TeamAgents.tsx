@@ -30,7 +30,7 @@ import {
   type TestResult,
   type TestRun,
 } from "../work/api";
-import { useModels } from "../work/models";
+import { useModels } from "../work/catalog";
 import { useWork } from "../work/store";
 import { agentsNeedRestart, CLI_PROVIDERS, reloadAgents, useAgentList } from "../work/workers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";

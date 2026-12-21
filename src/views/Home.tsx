@@ -37,7 +37,7 @@ import { kbd } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
-import { useModels } from "../work/models";
+import { useModels } from "../work/catalog";
 import { ActivityBody } from "./NowPanel";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { needsPiModel } from "../work/onboarding";
@@ -190,11 +190,12 @@ const openTask = (item: InboxItem, focus?: "proposals") => {
   if (to) navigate(to);
 };
 
-/** Adónde lleva un aviso sin tarea (`payload: {open: "settings", section}`). */
+/** Adónde lleva un aviso sin tarea (`payload: {open: "settings", section}` o `{open: "team", tab}`). */
 function linkOf(item: InboxItem): Route | null {
   if (item.taskId || !item.payload) return null;
   try {
-    const p = JSON.parse(item.payload) as { open?: string; section?: "pi" };
+    const p = JSON.parse(item.payload) as { open?: string; section?: "pi"; tab?: "agents" | "models" };
+    if (p.open === "team") return { kind: "team", tab: p.tab };
     return p.open === "settings" ? { kind: "settings", section: p.section } : null;
   } catch {
     return null;
@@ -418,7 +419,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
       if (to)
         return (
           <Button variant="primary" onClick={() => navigate(to)}>
-            Abrir Ajustes
+            {to.kind === "team" ? "Ver modelos" : "Abrir Ajustes"}
           </Button>
         );
       return item.taskId ? open : null;

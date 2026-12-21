@@ -3,6 +3,7 @@ mod agents;
 mod attachments;
 mod billing;
 mod claude;
+mod claude_models;
 mod claude_update;
 mod codex;
 mod worker;
@@ -144,6 +145,7 @@ pub fn run() {
             app.manage(pi_update::PiUpdate::default());
             app.manage(Arc::new(agents::AgentTests::default()));
             pi_update::start(db.clone(), pool.clone());
+            claude_models::start(pool.clone());
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
             app.manage(scheduler::Scheduler::start(db.clone(), pool));
             app.manage(work::SessionsRoot(sessions_root.clone()));
@@ -265,6 +267,7 @@ pub fn run() {
             pi::models_set_thinking,
             codex::codex_status,
             claude::claude_status,
+            claude_models::claude_models_refresh,
             claude_update::claude_update_check,
             claude_update::claude_update,
             pi::provider_key,

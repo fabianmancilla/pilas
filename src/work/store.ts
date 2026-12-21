@@ -34,6 +34,7 @@ import {
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
 import { currentRoute, navigate } from "../nav";
+import { reloadModels } from "./catalog";
 import { folderDropped } from "./drop";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
 // ayuda no vuelve a ejecutar esta tienda en caliente.
@@ -417,6 +418,9 @@ function onEvent(ev: AppEvent) {
       return;
     case "routinesChanged":
       set({ routines: { rev: state.routines.rev + 1, paused: ev.paused } });
+      return;
+    case "modelsChanged":
+      void reloadModels();
       return;
     case "quickCapture":
       set({ capture: state.capture + 1 });

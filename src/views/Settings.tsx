@@ -40,7 +40,7 @@ import {
 import { SkillsSection, useKnowledge } from "./Knowledge";
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
-import { useModels } from "../work/models";
+import { useModels } from "../work/catalog";
 
 /** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
 const DEFAULT_ZAI_CAP = 5;

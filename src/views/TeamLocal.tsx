@@ -36,7 +36,7 @@ import {
   type LocalTrial,
   type ModelInfo,
 } from "../work/api";
-import { reloadModels } from "../work/models";
+import { reloadModels } from "../work/catalog";
 
 import { ctxLabel, engineBuild, engineOrg, errText, gb, size, tps } from "./localFormat";
 import { AdjustCard, saved } from "./TeamLocalAdjust";

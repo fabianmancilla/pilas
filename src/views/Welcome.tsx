@@ -20,7 +20,7 @@ import {
   type CodexStatus,
   type LocalModels,
 } from "../work/api";
-import { reloadModels, useModels } from "../work/models";
+import { reloadModels, useModels } from "../work/catalog";
 import { isConnected, onboardingGroups } from "../work/providers";
 import { claudeRow, cliNote, codexRow, dismissOnboarding, footState, hasPiModel, localRow, type FoundRow } from "../work/onboarding";
 import { CLI_PROVIDERS } from "../work/workers";

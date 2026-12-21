@@ -9,6 +9,7 @@ import { Button, Icon, notify, type IconName, Select, ViewPanel, ViewTabs } from
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
+  claudeModelsRefresh,
   getSetting,
   modelsUsage,
   needsRestart,
@@ -23,7 +24,8 @@ import {
   type ModelUsage,
 } from "../work/api";
 import { navigate } from "../nav";
-import { reloadModels, thinkingLabel, useModels } from "../work/models";
+import { reloadModels, useModels } from "../work/catalog";
+import { thinkingLabel } from "../work/models";
 import { claudeModelName, CLI_PROVIDERS } from "../work/workers";
 import { runClaudeUpdate, useClaudeUpdate } from "../work/claude-update";
 import { claudeUpdateNotice } from "../work/claude-update-text";
@@ -56,6 +58,8 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
   ollama: { title: "Ollama", icon: "chip" },
 };
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
+/** Como se lee: «Opus 5.6» en Claude Code; en los demás, su id. */
+const nameOf = (m: { provider: string; id: string }) => (m.provider === "claude-code" ? claudeModelName(m.id) : m.id);
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "models"; agent?: string; model?: string }) {
@@ -98,6 +102,8 @@ function ModelsTab() {
       .then((l) => setSigned(new Map(l.map((x) => [x.provider, x.account]))))
       .catch(() => undefined);
   }, [c]);
+  // Los de Claude, de hace menos de 10 minutos; si llegó uno nuevo, la lista se repinta sola.
+  useEffect(() => void claudeModelsRefresh().catch(() => undefined), []);
   useEffect(() => {
     void getSetting(CHEAP_MODEL_KEY).then((v) => setCheap(v ?? "")).catch(() => undefined);
     void modelsUsage(Date.now() - 30 * DAY)
@@ -147,7 +153,7 @@ function ModelsTab() {
       await setEnabledModels(next);
       setTouched((t) => new Set(t).add(k));
       await reloadModels();
-      notify(on ? `${m.id} vuelve a los selectores` : `${m.id} ya no aparece en los selectores (ni para los subagentes)`, {
+      notify(on ? `${nameOf(m)} vuelve a los selectores` : `${nameOf(m)} ya no aparece en los selectores (ni para los subagentes)`, {
         undo: () => void setEnabledModels([...shown]).then(() => reloadModels()),
       });
     } catch (e) {
@@ -326,13 +332,13 @@ function ModelsTab() {
                         className="sw"
                         role="switch"
                         aria-checked={on}
-                        aria-label={`Mostrar ${m.id} en los selectores`}
+                        aria-label={`Mostrar ${nameOf(m)} en los selectores`}
                         title={on ? "Aparece en los selectores (clic: ocultar)" : "Oculto (clic: mostrar en los selectores)"}
                         onClick={() => void toggle(m)}
                       />
                       <span className="m-name">
                         <b>
-                          <span>{provider === "claude-code" ? claudeModelName(m.id) : m.id}</span>
+                          <span title={provider === "claude-code" ? m.id : undefined}>{nameOf(m)}</span>
                           {role && <span className="m-role">{role}</span>}
                           {m.images && <span className="m-fact">imágenes</span>}
                         </b>
@@ -378,7 +384,7 @@ function ModelThinking({ m }: { m: ModelInfo }) {
     try {
       await setModelThinking(k, v || null);
       await reloadModels();
-      notify(`${m.id}: ${v ? thinkingLabel(v, t) : "razonamiento automático"} en las tareas nuevas y al cambiar a este modelo`);
+      notify(`${nameOf(m)}: ${v ? thinkingLabel(v, t) : "razonamiento automático"} en las tareas nuevas y al cambiar a este modelo`);
     } catch (e) {
       notify(needsRestart(e) ? "Reinicia Pilas para elegir el razonamiento de cada modelo" : String(e), { tone: "error" });
     }
@@ -389,7 +395,7 @@ function ModelThinking({ m }: { m: ModelInfo }) {
       size="sm"
       align="start"
       className="m-think"
-      ariaLabel={`Razonamiento de ${m.id}`}
+      ariaLabel={`Razonamiento de ${nameOf(m)}`}
       title="Con cuánto razonamiento empiezan las tareas con este modelo (cada tarea puede cambiarlo junto al modelo)"
       value={t.start ?? ""}
       options={options}

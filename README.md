@@ -91,7 +91,7 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 |---|---|
 | Proveedores de IA de pago por uso | Pegas tu llave en Pilas: Anthropic, OpenAI, Google, OpenRouter, z.ai, DeepSeek, Moonshot, Mistral, xAI o Groq. |
 | Tu cuenta o suscripción | «Iniciar sesión» con ChatGPT/Codex, GitHub Copilot, Kimi Code, xAI, OpenRouter o Meta. |
-| Claude Code y Codex | Si ya los tienes instalados y con tu sesión iniciada, Pilas les puede pasar la tarea completa. |
+| Claude Code y Codex | Si ya los tienes instalados y con tu sesión iniciada, Pilas les puede pasar la tarea completa. Los modelos nuevos de Claude aparecen solos, sin actualizar nada. |
 | Modelos en tu computadora | Con LM Studio u Ollama, o con el motor propio de Pilas (por ahora en Macs con Apple Silicon y en PCs con Ryzen AI Max). |
 | Tus propios agentes | Los describes en una frase, los pruebas con varios modelos a la vez y los usas en cualquier tarea. |
 

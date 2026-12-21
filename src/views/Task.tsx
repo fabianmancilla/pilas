@@ -40,7 +40,8 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { silenceText, useRunSilence } from "../work/presence";
 import { MilestoneSelect } from "./Roadmap";
-import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel, useModels } from "../work/models";
+import { useModels } from "../work/catalog";
+import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { seesImages, shortWithAttachments } from "../work/attachments";
 import { workerLabel } from "../work/workers";

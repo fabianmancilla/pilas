@@ -36,7 +36,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
@@ -574,51 +574,10 @@ async function runSubagent(req: { description?: unknown; task?: unknown; model?:
   return subs.run({ ...req, toolUseId }, signal);
 }
 
-/** Versión del CLI que corre (su respuesta a `initialize` o su `init`): lo anotado vale solo para ella. */
-let cliVersion: string | undefined;
-
-/** Anota a qué modelo apunta cada alias (`opus` → `claude-opus-5-5`) en `<agente>/claude-models.json`, POR
- *  VERSIÓN del CLI (`{cli, models}`): con eso Pilas muestra la versión que de verdad da el CLI instalado
- *  («Opus 5.5»; src-tauri/src/worker.rs `claude_names`). Si el CLI cambió de versión, lo de antes se descarta. */
-function noteResolved(version: string | undefined, found: Record<string, unknown>) {
-  if (!agentDir || !version || !/^\d+(\.\d+)+$/.test(version)) return;
-  const ok = Object.entries(found).filter((e): e is [string, string] => /^[a-z]+$/.test(e[0]) && e[0] !== "default" && typeof e[1] === "string" && /^claude-[a-z0-9-]+$/.test(e[1]));
-  if (!ok.length) return;
-  const file = join(agentDir, "claude-models.json");
-  try {
-    let prev: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(readFileSync(file, "utf8"));
-      if (parsed?.cli === version && parsed.models && typeof parsed.models === "object" && !Array.isArray(parsed.models)) prev = parsed.models;
-    } catch {
-      /* no existe o está dañado: se rehace */
-    }
-    if (ok.every(([a, id]) => prev[a] === id) && Object.keys(prev).length) return;
-    const models = { ...prev, ...Object.fromEntries(ok) };
-    mkdirSync(agentDir, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ cli: version, models }, null, 2)}\n`);
-    renameSync(tmp, file);
-  } catch (e) {
-    process.stderr.write(`[claude-rpc] no pude anotar el modelo: ${e instanceof Error ? e.message : e}\n`);
-  }
-}
-
-/** La respuesta a `initialize` trae la versión del CLI y a qué modelo apunta cada alias (`models`:
- *  `value` → `resolvedModel`): se anotan todos de una vez. */
-function onInitialized(r: any) {
-  if (typeof r?.claude_code_version === "string") cliVersion = r.claude_code_version;
-  const found: Record<string, unknown> = {};
-  for (const m of Array.isArray(r?.models) ? r.models : []) if (typeof m?.value === "string") found[m.value] = m.resolvedModel;
-  noteResolved(cliVersion, found);
-}
-
 function onSystem(p: Proc, ev: any) {
   const id = typeof ev.task_id === "string" && ev.task_id ? ev.task_id : undefined;
   switch (ev.subtype) {
     case "init":
-      if (typeof ev.claude_code_version === "string") cliVersion = ev.claude_code_version;
-      if (typeof ev.model === "string") noteResolved(cliVersion, { [model]: ev.model });
       autoTurn(p, true);
       return;
     case "task_started":
@@ -949,7 +908,6 @@ function onClaude(p: Proc, ev: any) {
       onSystem(p, ev);
       break;
     case "control_response":
-      if (ev.response?.request_id === "pilas-init" && ev.response?.subtype === "success") onInitialized(ev.response.response);
       pendingCtl.get(String(ev.response?.request_id ?? ""))?.(ev.response);
       break;
     case "stream_event": {

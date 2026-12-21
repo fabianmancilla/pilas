@@ -1,13 +1,11 @@
 /**
  * Claude Code al día (src-tauri/src/claude_update.rs): se revisa una vez por sesión de Pilas (Rust pregunta
- * la última versión a lo más una vez al día y, si el CLI cambió, a qué modelo apunta cada alias) y el
- * aviso de Equipo › Modelos ofrece «Actualizar Claude Code». Nunca se actualiza solo.
+ * la última versión a lo más una vez al día) y el aviso de Equipo › Modelos ofrece «Actualizar Claude Code».
+ * Nunca se actualiza solo. Los modelos no dependen de esto: claude_models.rs.
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { claudeUpdate, claudeUpdateCheck, type ClaudeUpdateInfo } from "./api";
 import type { ClaudeUpdateRun } from "./claude-update-text";
-import { currentModels, reloadModels } from "./models";
-import { setClaudeNames } from "./workers";
 
 type State = { info: ClaudeUpdateInfo | null; run: ClaudeUpdateRun };
 let state: State = { info: null, run: { state: "idle" } };
@@ -18,21 +16,11 @@ const set = (s: Partial<State>) => {
   listeners.forEach((l) => l());
 };
 
-/** Los nombres con versión cambiaron (CLI nuevo): los selectores se vuelven a pintar. */
-function applyNames(names: Record<string, string> | undefined) {
-  if (!names || !Object.keys(names).length || JSON.stringify(names) === JSON.stringify(currentModels()?.claudeNames ?? null)) return;
-  setClaudeNames(names);
-  void reloadModels();
-}
-
 /** Una vez por sesión (o `force`). Sin Claude Code, con un Rust de antes o sin red: silencio. */
 export function checkClaudeUpdate(force = false): Promise<void> {
   if (checking && !force) return checking;
   checking = claudeUpdateCheck()
-    .then((info) => {
-      set({ info });
-      applyNames(info.claudeNames);
-    })
+    .then((info) => set({ info }))
     .catch(() => undefined);
   return checking;
 }
@@ -43,7 +31,6 @@ export async function runClaudeUpdate() {
   try {
     const result = await claudeUpdate();
     set({ info: result.info, run: { state: "done", result } });
-    applyNames(result.info.claudeNames);
   } catch (e) {
     set({ run: { state: "error", error: String(e).replace(/^Error: /, "") } });
   }
