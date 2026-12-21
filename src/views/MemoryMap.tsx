@@ -8,9 +8,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEven
 import { Button, Icon, IconButton, notify, Segmented, StateBadge } from "../ui";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { memoryGraph, memoryUpdate, useMemoryStamp, type MemGraph, type MemNote, type MemOverview } from "../work/memory";
+import { memoryGraph, memoryUpdate, SIMILAR_AT, useMemoryStamp, type MemGraph, type MemNote, type MemOverview } from "../work/memory";
 import { CarryPanel } from "./MemoryCarry";
-import { inScope, KIND_NAME, scopeName } from "./Memory";
+import { inScope, KIND_NAME, MergeCard, scopeName } from "./Memory";
 
 const PALETTE = 12;
 type ColorBy = "topic" | "project";
@@ -112,6 +112,10 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   // Grafo local (doble clic en una nota): solo ella y sus vecinas a dos pasos. Pasar el ratón resalta vecinas.
   const [local, setLocal] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  // Filtros: qué notas se ven (todas, solo las nuevas o solo las que están en duda) y si se ven las líneas.
+  const [only, setOnly] = useState<"all" | "new" | "doubt">("all");
+  const [lines, setLines] = useState(true);
+  const [merging, setMerging] = useState<string[] | null>(null);
   useEffect(() => {
     let alive = true;
     memoryGraph().then(
@@ -130,6 +134,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
     setTopic(null);
     setSelected(null);
     setLocal(null);
+    setMerging(null);
   }, [scope]);
 
   const notes = useMemo(() => data.notes.filter((n) => n.kind !== "episode" && n.state !== "archived" && inScope(n, scope === "trash" ? "all" : scope)), [data, scope]);
@@ -167,6 +172,14 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
     return edges.filter((e) => ids.has(e.a) && ids.has(e.b));
   }, [shown, edges]);
   const pos = useMemo(() => layout(shown.map((n) => n.id), groupOf, shownEdges), [shown, groupOf, shownEdges]);
+  // El filtro no vuelve a acomodar el mapa: cada nota se queda donde estaba y las demás se esconden.
+  const visible = useMemo(() => (only === "all" ? shown : shown.filter((n) => n.state === only)), [shown, only]);
+  const visibleEdges = useMemo(() => {
+    if (!lines) return [];
+    const ids = new Set(visible.map((n) => n.id));
+    return shownEdges.filter((e) => ids.has(e.a) && ids.has(e.b));
+  }, [visible, shownEdges, lines]);
+  const counts = useMemo(() => ({ new: shown.filter((n) => n.state === "new").length, doubt: shown.filter((n) => n.state === "doubt").length }), [shown]);
 
   const topics = useMemo(() => {
     if (!graph) return [];
@@ -226,6 +239,31 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
             </span>
           )}
           <span className="rule" />
+          <Segmented
+            size="sm"
+            label="Qué notas se ven"
+            value={only}
+            onChange={(v) => {
+              setOnly(v);
+              setSelected(null);
+            }}
+            options={[
+              { value: "all", label: "Todas" },
+              { value: "new", label: `Nuevas ${counts.new}`, title: "Lo que Pilas guardó hace poco y nadie revisó" },
+              { value: "doubt", label: `En duda ${counts.doubt}`, title: "Lo que ya no entra solo: su archivo no está, nadie la confirmó en 90 días o no ayudó" },
+            ]}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="graph"
+            className={lines ? "is-pressed" : undefined}
+            aria-pressed={lines}
+            title={lines ? "Esconder las líneas entre notas parecidas" : "Ver las líneas entre notas parecidas"}
+            onClick={() => setLines((v) => !v)}
+          >
+            Líneas
+          </Button>
           <span className="mm-why">Color por</span>
           <Segmented
             label="Color por"
@@ -238,6 +276,17 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
           />
         </div>
         {carry && <CarryPanel data={data} ids={carry.ids} title={carry.title} onClose={() => setCarry(null)} />}
+        {merging && (
+          <MergeCard
+            data={data}
+            ids={merging}
+            onClose={() => setMerging(null)}
+            onChanged={() => {
+              setSelected(null);
+              onChanged();
+            }}
+          />
+        )}
         {placed.length < 3 ? (
           <p className="mm-empty">
             {notes.length === 0
@@ -246,10 +295,11 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
           </p>
         ) : (
           <div className="mm-map">
+            {visible.length === 0 && <p className="mm-map-none">{only === "doubt" ? "Nada en duda aquí." : "Nada nuevo por revisar aquí."}</p>}
             <Graph
-              notes={shown}
+              notes={visible}
               pos={pos}
-              edges={shownEdges}
+              edges={visibleEdges}
               merged={graph.merged}
               color={(id) => groupOf.get(id) ?? -1}
               lit={lit}
@@ -301,6 +351,12 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
                               {byId.get(x.id)?.text}
                             </button>
                             <span className="mm-why">{Math.round(x.score * 100)} %</span>
+                            {/* Casi lo mismo: unirlas desde aquí (con el texto que quede a la vista antes de guardar). */}
+                            {x.score >= SIMILAR_AT && (
+                              <Button size="sm" variant="ghost" icon="merge" title="Dicen casi lo mismo: unirlas en una" onClick={() => setMerging([sel.id, x.id])}>
+                                Unir…
+                              </Button>
+                            )}
                           </li>
                         ))}
                       </ul>

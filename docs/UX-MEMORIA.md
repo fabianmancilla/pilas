@@ -449,7 +449,7 @@ Probado en una Pilas de prueba con una memoria sintética de 28 notas (tienda en
 
 Falta, en orden:
 
-1. **Filtros del mapa** (ver u ocultar líneas, solo en duda o nuevas) y «Unir» desde las vecinas muy parecidas.
+1. ~~Filtros del mapa y «Unir» desde las vecinas~~: hecho (21 dic). En la barra del mapa, «Todas · Nuevas N · En duda N» (las demás se esconden sin que el mapa se vuelva a acomodar: cada nota se queda donde estaba) y «Líneas» para ver u ocultar los pares parecidos. En «Se parece a» de una nota elegida, las vecinas desde el umbral de «Se parecen» (`SIMILAR_AT`) llevan «Unir…», que abre la misma tarjeta de unir de Lo que sabe, encima del mapa.
 2. **Probar Traer con un archivo de verdad** (soltar y elegir): se probó pegando texto; el archivo usa el mismo camino.
 3. ~~M6 · Se cuida sola~~: hecha (§20).
 4. Pasar Equipo › skills como lugar natural de los skills (decisión 1).
@@ -543,7 +543,7 @@ Falta:
 
 1. ~~Técnica 13~~: hecha en M7 (§21).
 2. ~~Que la evidencia sostenga también comandos~~: hecha (21 dic). Los scripts de `package.json` que la nota manda correr (`npm run build`, `npm test`, `pnpm db:generate`, `yarn lint`, `bun run dev`) cuentan como evidencia si existían al guardarla; si el script desaparece del `package.json`, la nota pasa a «en duda»: «ya no existe package.json › build». `npm install`, `pnpm add` y lo que no sea un script del archivo no cuentan. Las notas de antes los suman una vez, en la pasada diaria, sin recalcular sus archivos. Solo el `package.json` de la raíz del proyecto (no los de un monorepo).
-3. Filtros del mapa y probar Traer con un archivo de verdad (§18).
+3. ~~Filtros del mapa~~ (hecho, §18) y probar Traer con un archivo de verdad (§18).
 
 ## 21. M7 · Confianza (20 dic): de dónde viene lo que guarda, tarea sin memoria y la fricción
 

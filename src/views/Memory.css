@@ -1055,10 +1055,24 @@
   color: var(--accent);
 }
 .mm-map {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 280px;
   gap: 14px;
   align-items: start;
+}
+/* El filtro dejó el mapa vacío: lo dice encima, sin mover nada. */
+.mm-map-none {
+  position: absolute;
+  z-index: 1;
+  top: 42%;
+  left: 0;
+  width: calc(100% - 294px);
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  pointer-events: none;
 }
 .mm-graph {
   position: relative;
@@ -1165,7 +1179,11 @@
 .mm-neigh li {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.mm-neigh li > .btn {
+  align-self: center;
 }
 .mm-neigh .mm-tl-link {
   flex: 1;
@@ -1261,6 +1279,10 @@ button.mm-topic:hover {
   }
   .mm-map {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .mm-map-none {
+    top: 160px;
+    width: 100%;
   }
   .mm-pair {
     grid-template-columns: 1fr;

@@ -1599,7 +1599,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
 
 // ─────────────────────────────── Unir ───────────────────────────────
 
-function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview; ids: string[]; onClose: () => void; onChanged: () => void }) {
+export function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview; ids: string[]; onClose: () => void; onChanged: () => void }) {
   const notes = ids.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
   const longest = [...notes].sort((a, b) => b.text.length - a.text.length)[0]?.text ?? "";
   const [text, setText] = useState(longest);
