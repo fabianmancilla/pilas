@@ -193,6 +193,7 @@ impl Scheduler {
                 NewRun {
                     task_id: task.id.clone(),
                     model: r.model.clone(),
+                    thinking: r.thinking.clone(),
                     permission_mode: Some(r.permission.clone()),
                     origin: Some("routine".into()),
                     routine_id: Some(r.id.clone()),
@@ -333,6 +334,8 @@ pub struct RoutineSave {
     pub output: Option<String>,
     pub missed: Option<String>,
     pub model: Option<String>,
+    /// Razonamiento de su modelo; `""` = el del modelo.
+    pub thinking: Option<String>,
 }
 
 #[tauri::command]
@@ -358,6 +361,7 @@ pub async fn routine_save(db: DbState<'_>, sched: SchedState<'_>, input: Routine
             missed: input.missed,
             model: input.model,
             kind: None,
+            thinking: input.thinking,
         },
         next,
     )?;
@@ -543,6 +547,7 @@ mod tests {
             updated_at: 0,
             deleted_at: None,
             kind: "prompt".into(),
+            thinking: None,
         }
     }
 

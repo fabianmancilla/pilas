@@ -7,7 +7,7 @@ use std::{
     sync::Mutex as StdMutex,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
@@ -212,6 +212,43 @@ pub async fn models_set_default(model: String) -> Result<(), String> {
     obj.insert("defaultModel".into(), Value::String(id.to_string()));
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     write_atomic(&agent.join("settings.json"), &text)
+}
+
+/// Razonamiento predeterminado de un modelo (Equipo › Modelos; docs/UX-RAZONAMIENTO.md): `modelThinkingLevels`
+/// de Pi, que lo aplica al arrancar y al cambiar de modelo. Claude Code y Codex usan la misma lista
+/// (`claude-code/opus`), pero eso lo pasa Pilas (pool.rs). `None` = el de siempre.
+#[tauri::command]
+pub async fn models_set_thinking(model: String, level: Option<String>) -> Result<(), String> {
+    let model = model.trim().to_string();
+    if !model.contains('/') {
+        return Err("modelo inválido: usa proveedor/id".into());
+    }
+    let level = crate::db::thinking_level(level.as_deref())?;
+    let agent = agent_dir()?;
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut json = read_settings(&agent)?;
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    let map = obj.entry("modelThinkingLevels").or_insert_with(|| Value::Object(Default::default()));
+    let map = map.as_object_mut().ok_or("modelThinkingLevels no es un objeto")?;
+    match level {
+        Some(l) => {
+            map.insert(model, Value::String(l));
+        }
+        None => {
+            map.remove(&model);
+        }
+    }
+    if map.is_empty() {
+        obj.remove("modelThinkingLevels");
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    write_atomic(&agent.join("settings.json"), &text)
+}
+
+/// El razonamiento guardado para `key` en `modelThinkingLevels` (los CLI no leen los ajustes de Pi).
+pub fn thinking_setting(agent_dir: &Path, key: &str) -> Option<String> {
+    let s = read_settings(agent_dir).ok()?;
+    s.get("modelThinkingLevels")?.get(key)?.as_str().map(String::from).filter(|v| !v.is_empty())
 }
 
 /// Qué modelos aparecen en los selectores (Equipo › Modelos): `enabledModels` de Pi, lista explícita
@@ -535,6 +572,82 @@ pub struct ModelInfo {
     pub context: String,
     pub reasoning: bool,
     pub images: bool,
+    /// Qué razonamiento se puede elegir (docs/UX-RAZONAMIENTO.md). Falta si no hay nada que elegir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<Thinking>,
+}
+
+/// Razonamiento de un modelo. De Pi: lo que de verdad cambia la petición (engine/lib/thinking.ts, sin
+/// mandar nada): `levels` en orden, `switch` si solo es «no»/«sí» y `alias` (nivel de Pi → el que lo
+/// representa: en GLM-5-Turbo «medium» manda lo mismo que «high»). De Claude Code y Codex: los de su CLI
+/// (`cli`; sin elegir, decide el CLI). `start`: con el que arranca hoy (`None` = lo decide el CLI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Thinking {
+    pub levels: Vec<String>,
+    pub switch: bool,
+    pub alias: std::collections::BTreeMap<String, String>,
+    pub start: Option<String>,
+    pub cli: bool,
+    /// Codex: el nivel del modelo cuando no eliges (de su catálogo).
+    pub cli_default: Option<String>,
+}
+
+/// Los niveles de Pi, de menos a más.
+pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn level_rank(l: &str) -> usize {
+    THINKING_LEVELS.iter().position(|x| *x == l).unwrap_or(THINKING_LEVELS.len())
+}
+
+/// El elegible más cercano a `want` (empate: el de arriba, como Pi: «medium» → «high» en GLM-5.4).
+pub fn nearest_level(levels: &[String], want: &str) -> Option<String> {
+    if levels.iter().any(|l| l == want) {
+        return Some(want.to_string());
+    }
+    let w = level_rank(want) as i64;
+    levels.iter().min_by_key(|l| ((level_rank(l) as i64 - w).abs(), std::cmp::Reverse(level_rank(l)))).cloned()
+}
+
+/// Con qué nivel arranca hoy `key` (ver `Thinking::start`).
+pub fn thinking_start(t: &Thinking, settings: &Value, key: &str) -> Option<String> {
+    let saved = settings.get("modelThinkingLevels").and_then(|m| m.get(key)).and_then(Value::as_str).filter(|v| !v.is_empty());
+    if t.cli {
+        return saved.filter(|s| t.levels.iter().any(|l| l == s)).map(String::from).or_else(|| t.cli_default.clone());
+    }
+    let want = saved.or_else(|| settings.get("defaultThinkingLevel").and_then(Value::as_str)).unwrap_or("medium");
+    t.alias.get(want).cloned().or_else(|| nearest_level(&t.levels, want))
+}
+
+/// Los niveles de `--effort` que anuncia `claude --help` («(low, medium, high, xhigh, max)»).
+pub fn parse_effort_help(help: &str) -> Vec<String> {
+    let mut lines = help.lines().skip_while(|l| !l.trim_start().starts_with("--effort"));
+    let Some(first) = lines.next() else { return vec![] };
+    let mut text = first.to_string();
+    for l in lines.take_while(|l| !l.trim_start().starts_with('-')) {
+        text.push(' ');
+        text.push_str(l.trim());
+    }
+    let Some(inner) = text.split_once('(').and_then(|(_, r)| r.split_once(')')).map(|(i, _)| i.to_string()) else { return vec![] };
+    inner.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty() && w.len() <= 12 && w.chars().all(|c| c.is_ascii_lowercase())).collect()
+}
+
+static CLAUDE_EFFORT: StdMutex<Option<(PathBuf, Vec<String>)>> = StdMutex::new(None);
+
+/// Los niveles de `--effort` del Claude Code instalado (se leen una vez por binario).
+pub fn claude_effort_levels() -> Vec<String> {
+    let Some(bin) = claude_bin() else { return vec![] };
+    let mut cache = CLAUDE_EFFORT.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((b, l)) = cache.as_ref().filter(|(b, _)| *b == bin) {
+        let _ = b;
+        return l.clone();
+    }
+    let levels = match crate::codex::run(&bin, &["--help"], std::time::Duration::from_secs(15)) {
+        Ok((_, out, _)) => parse_effort_help(&out),
+        Err(_) => vec![],
+    };
+    *cache = Some((bin, levels.clone()));
+    levels
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -569,6 +682,7 @@ fn parse_model_table(text: &str) -> Vec<ModelInfo> {
                 context: f[2].to_string(),
                 reasoning: f[4] == "yes",
                 images: f[5] == "yes",
+                thinking: None,
             })
         })
         .collect()
@@ -626,9 +740,18 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
         Some(m) => m,
         None => {
             let (engine, agent2) = (engine_dir(), agent.clone());
-            let m = tauri::async_runtime::spawn_blocking(move || list_models(&engine, &agent2))
-                .await
-                .map_err(|e| e.to_string())??;
+            let list = tauri::async_runtime::spawn_blocking(move || list_models(&engine, &agent2));
+            // A la vez: qué razonamiento se puede elegir en cada modelo (no manda nada a ningún proveedor).
+            let (engine3, empty) = (engine_dir(), serde_json::json!({}));
+            let opts = crate::helpers::run(&engine3, &agent, "thinking", &empty, std::time::Duration::from_secs(40));
+            let (list, opts) = tokio::join!(list, opts);
+            let mut m = list.map_err(|e| e.to_string())??;
+            if let Ok(o) = opts {
+                for info in m.iter_mut() {
+                    let key = format!("{}/{}", info.provider, info.id);
+                    info.thinking = o.get("models").and_then(|x| x.get(&key)).and_then(|t| serde_json::from_value::<Thinking>(t.clone()).ok()).filter(|t| t.levels.len() > 1);
+                }
+            }
             *cache.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(m.clone());
             m
         }
@@ -643,12 +766,14 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
     if claude_bin().is_some() {
         let visible = list(CLAUDE_VISIBLE_KEY);
         let known = list(CLAUDE_KNOWN_KEY);
+        let effort = tauri::async_runtime::spawn_blocking(claude_effort_levels).await.unwrap_or_default();
+        let effort = (effort.len() > 1).then(|| Thinking { levels: effort, cli: true, ..Default::default() });
         for (id, _) in crate::worker::CLAUDE_MODELS {
             let key = format!("{}{id}", crate::worker::CLAUDE_PREFIX);
             if !enabled_patterns.is_empty() && claude_visible(&key, visible.as_deref(), known.as_deref()) {
                 enabled_patterns.push(key);
             }
-            models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true });
+            models.push(ModelInfo { provider: "claude-code".into(), id: id.into(), context: "200K".into(), reasoning: true, images: true, thinking: effort.clone() });
         }
     }
     // Codex CLI (si está instalado): igual que Claude Code, con los modelos de su catálogo (codex.rs).
@@ -659,7 +784,15 @@ pub async fn models_list(cache: State<'_, ModelsCache>, refresh: Option<bool>) -
             if !enabled_patterns.is_empty() && visible.as_ref().is_none_or(|v| v.contains(&key)) {
                 enabled_patterns.push(key);
             }
-            models.push(ModelInfo { provider: "codex-cli".into(), id, context, reasoning: true, images: true });
+            let thinking = crate::codex::reasoning_of(&id).filter(|(l, _)| l.len() > 1).map(|(levels, cli_default)| Thinking { levels, cli: true, cli_default, ..Default::default() });
+            models.push(ModelInfo { provider: "codex-cli".into(), id, context, reasoning: true, images: true, thinking });
+        }
+    }
+    // Con qué nivel arranca hoy cada uno (cambia con Equipo › Modelos sin volver a preguntar a Pi).
+    for m in models.iter_mut() {
+        let key = format!("{}/{}", m.provider, m.id);
+        if let Some(t) = m.thinking.as_mut() {
+            t.start = thinking_start(t, &settings, &key);
         }
     }
     let billing = crate::billing::Billing::load(&agent);
@@ -721,6 +854,44 @@ pub(crate) fn claude_bin() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Razonamiento (docs/UX-RAZONAMIENTO.md): el nivel con el que arranca cada modelo, como lo pone Pi.
+    #[test]
+    fn razonamiento_con_el_que_arranca() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // GLM-5.4: bajo · alto · máximo. «medium» (el de Pi por omisión) → alto, «xhigh» → máximo, «off» → bajo.
+        assert_eq!(nearest_level(&s(&["low", "high", "max"]), "medium").as_deref(), Some("high"));
+        assert_eq!(nearest_level(&s(&["low", "high", "max"]), "xhigh").as_deref(), Some("max"));
+        assert_eq!(nearest_level(&s(&["low", "high", "max"]), "off").as_deref(), Some("low"));
+        assert_eq!(nearest_level(&[], "high"), None);
+        let glm54 = Thinking { levels: s(&["low", "high", "max"]), alias: [("low", "low"), ("high", "high"), ("max", "max")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), ..Default::default() };
+        let turbo = Thinking {
+            levels: s(&["off", "high"]),
+            switch: true,
+            alias: [("off", "off"), ("minimal", "high"), ("low", "high"), ("medium", "high"), ("high", "high")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            ..Default::default()
+        };
+        let none = serde_json::json!({});
+        assert_eq!(thinking_start(&glm54, &none, "zai/glm-5.4").as_deref(), Some("high"));
+        assert_eq!(thinking_start(&turbo, &none, "zai/glm-5-turbo").as_deref(), Some("high"), "«medium» manda lo mismo que «high»");
+        let saved = serde_json::json!({"defaultThinkingLevel": "low", "modelThinkingLevels": {"zai/glm-5.4": "max", "claude-code/opus": "xhigh"}});
+        assert_eq!(thinking_start(&glm54, &saved, "zai/glm-5.4").as_deref(), Some("max"));
+        assert_eq!(thinking_start(&turbo, &saved, "zai/glm-5-turbo").as_deref(), Some("high"), "el general «low» también es «sí»");
+        // Los CLI: lo guardado si lo admiten; si no, lo que diga el CLI (Codex trae el suyo).
+        let claude = Thinking { levels: s(&["low", "medium", "high", "xhigh", "max"]), cli: true, ..Default::default() };
+        assert_eq!(thinking_start(&claude, &saved, "claude-code/opus").as_deref(), Some("xhigh"));
+        assert_eq!(thinking_start(&claude, &saved, "claude-code/sonnet"), None);
+        let codex = Thinking { levels: s(&["low", "medium", "high"]), cli: true, cli_default: Some("medium".into()), ..Default::default() };
+        assert_eq!(thinking_start(&codex, &serde_json::json!({"modelThinkingLevels": {"codex-cli/gpt-a": "ultra"}}), "codex-cli/gpt-a").as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn niveles_de_effort_de_claude_code() {
+        let help = "Options:\n  --disallowedTools <tools...>          Comma\n                                        Edit\")\n  --effort <level>                      Effort level for the current session\n                                        (low, medium, high, xhigh, max)\n  --environment <environment_id>        Create a new cloud session (a, b)\n";
+        assert_eq!(parse_effort_help(help), vec!["low", "medium", "high", "xhigh", "max"]);
+        assert!(parse_effort_help("Options:\n  --model <m>   (opus, sonnet)\n").is_empty());
+        assert!(parse_effort_help("  --effort <level>   Effort level\n  --other (a, b)\n").is_empty(), "sin lista propia no toma la de otra opción");
+    }
 
     #[test]
     fn modelos_de_claude_a_la_vista() {

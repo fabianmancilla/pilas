@@ -114,6 +114,23 @@ impl Worker {
             Worker::Claude { .. } | Worker::Codex { .. } => None,
         }
     }
+
+    /// El razonamiento que trae el agente (`thinking:` de su archivo), en el nombre de Pi.
+    pub fn agent_thinking(&self) -> Option<String> {
+        match self {
+            Worker::Pi { agent: Some(def), .. } => def.thinking.as_deref().and_then(agents::thinking_en).map(String::from),
+            _ => None,
+        }
+    }
+
+    /// La clave de `modelThinkingLevels` de un CLI (`claude-code/opus`): ellos no leen los ajustes de Pi.
+    pub fn cli_key(&self) -> Option<String> {
+        match self {
+            Worker::Claude { model } => Some(format!("{CLAUDE_PREFIX}{model}")),
+            Worker::Codex { model } => Some(format!("{CODEX_PREFIX}{model}")),
+            Worker::Pi { .. } => None,
+        }
+    }
 }
 
 /// El agente `name`: primero el del proyecto (`<carpeta>/.pi/agents`), luego el de todos.

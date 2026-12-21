@@ -170,6 +170,49 @@ pub fn parse_models(json: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// Razonamiento por modelo del catálogo de Codex: `supported_reasoning_levels` (texto u objetos con
+/// `effort`) y `default_reasoning_level` (docs/UX-RAZONAMIENTO.md). Lo que no se entiende, se omite.
+pub fn parse_reasoning(json: &str) -> std::collections::BTreeMap<String, (Vec<String>, Option<String>)> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return out };
+    let word = |s: &str| (!s.is_empty() && s.len() <= 12 && s.chars().all(|c| c.is_ascii_lowercase())).then(|| s.to_string());
+    for m in v.get("models").and_then(Value::as_array).into_iter().flatten() {
+        let Some(slug) = m.get("slug").and_then(Value::as_str) else { continue };
+        let levels: Vec<String> = m
+            .get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.as_str().or_else(|| l.get("effort").and_then(Value::as_str)).and_then(word))
+            .collect();
+        if levels.is_empty() {
+            continue;
+        }
+        let default = m.get("default_reasoning_level").and_then(Value::as_str).and_then(word).filter(|d| levels.contains(d));
+        out.insert(slug.to_string(), (levels, default));
+    }
+    out
+}
+
+static REASONING: Mutex<Option<std::collections::BTreeMap<String, (Vec<String>, Option<String>)>>> = Mutex::new(None);
+
+/// Niveles de razonamiento de un modelo de Codex (`predeterminado`: los que admiten todos).
+pub fn reasoning_of(model: &str) -> Option<(Vec<String>, Option<String>)> {
+    let _ = models(); // llena el catálogo la primera vez
+    let all = REASONING.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default();
+    if model != DEFAULT_MODEL {
+        return all.get(model).cloned();
+    }
+    let mut common: Option<Vec<String>> = None;
+    for (levels, _) in all.values() {
+        common = Some(match common {
+            None => levels.clone(),
+            Some(c) => c.into_iter().filter(|l| levels.contains(l)).collect(),
+        });
+    }
+    common.filter(|c| !c.is_empty()).map(|c| (c, None))
+}
+
 static MODELS: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
 
 /// «predeterminado» y los del catálogo de Codex (se piden una vez por sesión de Pilas).
@@ -182,6 +225,7 @@ pub fn models() -> Vec<(String, String)> {
     if let Some(bin) = codex_bin() {
         if let Ok((Some(0), out, _)) = run(&bin, &["debug", "models"], Duration::from_secs(15)) {
             list.extend(parse_models(&out).into_iter().filter(|(id, _)| id != DEFAULT_MODEL));
+            *REASONING.lock().unwrap_or_else(|p| p.into_inner()) = Some(parse_reasoning(&out));
         }
     }
     *cache = Some(list.clone());
@@ -214,6 +258,21 @@ mod tests {
         ]}"#;
         assert_eq!(parse_models(json), vec![("gpt-5.6-luna".to_string(), "272K".to_string()), ("gpt-grande".to_string(), "1M".to_string())]);
         assert!(parse_models("no es json").is_empty());
+    }
+
+    #[test]
+    fn razonamiento_del_catalogo() {
+        let json = r#"{"models":[
+            {"slug":"gpt-a","supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"}],"default_reasoning_level":"medium"},
+            {"slug":"gpt-b","supported_reasoning_levels":["low","high","ultra","Raro; rm"],"default_reasoning_level":"xhigh"},
+            {"slug":"gpt-c"}
+        ]}"#;
+        let r = parse_reasoning(json);
+        assert_eq!(r["gpt-a"], (vec!["low".to_string(), "medium".into(), "high".into()], Some("medium".to_string())));
+        // Un predeterminado que no está en la lista no cuenta; lo raro se omite.
+        assert_eq!(r["gpt-b"], (vec!["low".to_string(), "high".into(), "ultra".into()], None));
+        assert!(!r.contains_key("gpt-c"));
+        assert!(parse_reasoning("no es json").is_empty());
     }
 
     /// Con el Codex instalado en esta máquina: `cargo test --lib codex_real -- --ignored --nocapture`.

@@ -307,6 +307,8 @@ pub struct QuickStart {
     pub message: String,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    /// Razonamiento (docs/UX-RAZONAMIENTO.md); sin él, el del modelo.
+    pub thinking: Option<String>,
     /// La UI la abre en cuanto se crea (por defecto, sí).
     pub attach: Option<bool>,
     /// Lo que pegaste o adjuntaste (attachments.rs).
@@ -351,7 +353,7 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
         _ => message.to_string(),
     };
     let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, Some(&files))?;
-    let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, permission_mode: input.permission_mode, ..Default::default() };
+    let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, thinking: input.thinking, permission_mode: input.permission_mode, ..Default::default() };
     let run = pool.start_with(new_run, message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task, reverted: None })
@@ -359,8 +361,8 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
 
 /// Modelo y permisos de una ejecución (se aplican ya si su proceso vive; si no, al reanudar).
 #[tauri::command]
-pub async fn run_set_options(pool: PoolState<'_>, run_id: String, model: Option<String>, permission_mode: Option<String>) -> Result<Run, String> {
-    pool.set_options(&run_id, model, permission_mode).await
+pub async fn run_set_options(pool: PoolState<'_>, run_id: String, model: Option<String>, permission_mode: Option<String>, thinking: Option<String>) -> Result<Run, String> {
+    pool.set_options(&run_id, model, permission_mode, thinking).await
 }
 
 /// "Proyecto: Nombre — objetivo" (nada para General).
@@ -449,6 +451,8 @@ pub struct TaskRun {
     pub message: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    /// Razonamiento; sin él, el del modelo (al continuar sin elegir modelo, el de la conversación).
+    pub thinking: Option<String>,
     /// Seguir la conversación del último intento (tarea hecha o importada) en vez de empezar otra.
     pub continue_last: bool,
     pub attach: Option<bool>,
@@ -472,23 +476,25 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
     if task.source == "routine" {
         pool.promote_routine_task(&task.id, None, "continuó")?;
     }
-    let (session_file, cwd, message, model) = if input.continue_last {
+    let (session_file, cwd, message, model, thinking) = if input.continue_last {
         let last = runs.iter().rev().find(|r| r.session_file.as_deref().is_some_and(|f| Path::new(f).is_file()));
         let last = last.ok_or("esta tarea no tiene una conversación que continuar")?;
         let has_files = input.attachments.as_ref().is_some_and(|a| !a.is_empty());
         let message = input.message.as_deref().map(str::trim).filter(|m| !m.is_empty() || has_files).ok_or("escribe cómo seguimos")?;
         // Si la carpeta de entonces ya no existe, la del proyecto.
         let cwd = Some(last.cwd.clone()).filter(|c| Path::new(c).is_dir());
-        // Sin elegir otro, la conversación sigue con su modelo (p. ej. el barato de una rutina).
+        // Sin elegir otro, la conversación sigue con su modelo (p. ej. el barato de una rutina) y su razonamiento.
+        let thinking = if input.model.is_none() { input.thinking.or_else(|| last.thinking.clone()) } else { input.thinking };
         let model = input.model.or_else(|| last.model.clone());
-        (last.session_file.clone(), cwd, message.to_string(), model)
+        (last.session_file.clone(), cwd, message.to_string(), model, thinking)
     } else {
-        (None, None, crate::roadmap::first_message(&db, &pool, &project, &task, input.message.as_deref())?, input.model)
+        (None, None, crate::roadmap::first_message(&db, &pool, &project, &task, input.message.as_deref())?, input.model, input.thinking)
     };
     let new_run = NewRun {
         task_id: task.id.clone(),
         cwd,
         model,
+        thinking,
         permission_mode: input.permission_mode,
         session_file,
         from_scratch: pool.task_is_clean(&task.id),

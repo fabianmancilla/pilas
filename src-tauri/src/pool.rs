@@ -780,9 +780,19 @@ impl Pool {
         Ok(())
     }
 
+    /// El razonamiento que hay que pedirle al proceso de `run`: el del intento; si no, el del agente; si no
+    /// (y es un CLI, que no lee `modelThinkingLevels`), el guardado para ese CLI. `None` = el que ya puso Pi.
+    fn thinking_of(&self, run: &Run, worker: &crate::worker::Worker) -> Option<String> {
+        run.thinking
+            .clone()
+            .or_else(|| worker.agent_thinking())
+            .or_else(|| worker.cli_key().and_then(|k| crate::pi::thinking_setting(&self.cfg.agent_dir, &k)))
+    }
+
     /// Modelo y permisos de una ejecución: se guardan (valen al reanudar) y, si el proceso está
-    /// vivo, se aplican ya.
-    pub async fn set_options(&self, run_id: &str, model: Option<String>, permission_mode: Option<String>) -> R<Run> {
+    /// vivo, se aplican ya. `thinking`: el razonamiento (`""` = volver al del modelo); con otro modelo y
+    /// sin nivel, vuelve al del modelo nuevo.
+    pub async fn set_options(&self, run_id: &str, model: Option<String>, permission_mode: Option<String>, thinking: Option<String>) -> R<Run> {
         if let Some(m) = &permission_mode {
             if !["seguro", "estricto", "auto", "mirar"].contains(&m.as_str()) {
                 return Err(format!("modo de permisos desconocido: {m}"));
@@ -820,10 +830,43 @@ impl Pool {
             }
             self.retire(run_id);
         }
+        let model_changed = model.is_some() && model != before.model;
+        // Lo que queda guardado: con otro modelo y sin nivel, el del modelo nuevo (el nivel era del anterior).
+        let new_thinking: Option<Option<String>> = match thinking.as_deref() {
+            Some(t) => Some(crate::db::thinking_level(Some(t))?),
+            None if model_changed => Some(None),
+            None => None,
+        };
         if let Some(proc) = self.proc_of(run_id) {
             if let (Some(p), Some(id)) = (&provider, &model_id) {
                 let resp = proc.request(json!({"type": "set_model", "provider": p, "modelId": id}), Duration::from_secs(30)).await?;
                 ok_or_error(&resp)?;
+            }
+            if let Some(level) = &new_thinking {
+                let mut probe = before.clone();
+                if model.is_some() {
+                    probe.model = model.clone();
+                }
+                probe.thinking = level.clone();
+                let worker = self.worker_of(&probe)?;
+                match self.thinking_of(&probe, &worker) {
+                    Some(l) => {
+                        let resp = proc.request(json!({"type": "set_thinking_level", "level": l}), Duration::from_secs(15)).await?;
+                        ok_or_error(&resp)?;
+                    }
+                    // Volver al del modelo: Pi lo pone de nuevo al elegir el modelo (aunque sea el mismo).
+                    None if level.is_none() && !model_changed => {
+                        if let Some((p, id)) = worker.pi_model().and_then(|m| m.split_once('/')) {
+                            let resp = proc.request(json!({"type": "set_model", "provider": p, "modelId": id}), Duration::from_secs(30)).await?;
+                            ok_or_error(&resp)?;
+                        } else if worker.cli_key().is_some() {
+                            // Un CLI sin nivel guardado: que decida él.
+                            let resp = proc.request(json!({"type": "set_thinking_level", "level": "auto"}), Duration::from_secs(15)).await?;
+                            ok_or_error(&resp)?;
+                        }
+                    }
+                    None => {}
+                }
             }
             if let Some(m) = &permission_mode {
                 // Solo esta conversación: el modo global es el de Ajustes (permissions.json).
@@ -832,7 +875,7 @@ impl Pool {
             }
             self.touch(run_id);
         }
-        let run = self.db.run_update(run_id, &RunPatch { model, permission_mode, ..Default::default() })?;
+        let run = self.db.run_update(run_id, &RunPatch { model, permission_mode, thinking: new_thinking, ..Default::default() })?;
         self.emit(AppEvent::RunChanged { run: run.clone() });
         // En cola con otro trabajador: su lugar (modelo local o no) se recalcula.
         if self.lock().queue.iter().any(|id| id == run_id) {
@@ -1234,6 +1277,14 @@ impl Pool {
                 .request(json!({"type": "set_model", "provider": provider, "modelId": model_id}), Duration::from_secs(30))
                 .await?;
             ok_or_error(&resp)?;
+        }
+        // Razonamiento (docs/UX-RAZONAMIENTO.md): `set_model` deja el del modelo (`modelThinkingLevels`),
+        // así que el del intento o el del agente van después. Los CLI no leen los ajustes de Pi: el suyo
+        // también se manda. Si falla, la tarea sigue con el del modelo.
+        if let Some(level) = self.thinking_of(&run, &worker) {
+            if let Err(e) = proc.request(json!({"type": "set_thinking_level", "level": level}), Duration::from_secs(15)).await {
+                eprintln!("[pilas] razonamiento {level} en {run_id}: {e}");
+            }
         }
         if continues {
             if let Ok(stats) = proc.request(json!({"type": "get_session_stats"}), Duration::from_secs(15)).await {

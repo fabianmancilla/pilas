@@ -256,6 +256,7 @@ pub fn run() {
             work::task_delete,
             pi_update::pi_status,
             pi::models_set_enabled,
+            pi::models_set_thinking,
             codex::codex_status,
             claude::claude_status,
             claude_update::claude_update_check,

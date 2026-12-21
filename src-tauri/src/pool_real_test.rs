@@ -318,7 +318,7 @@ fn pool_con_pi_real() {
         wait_run(&db, &ra.id, "proceso de A apagado", |_| pool.pid_of(&ra.id).is_none(), 30).await;
         lap("A apagada por inactividad");
         pool.attach(&ra.id);
-        let ra_opts = pool.set_options(&ra.id, None, Some("estricto".into())).await.unwrap();
+        let ra_opts = pool.set_options(&ra.id, None, Some("estricto".into()), None).await.unwrap();
         assert_eq!(ra_opts.permission_mode.as_deref(), Some("estricto"));
         assert!(pool.pid_of(&ra.id).is_none(), "cambiar opciones no debe arrancar el proceso");
         pool.prompt(&ra.id, "¿Qué palabra respondiste en tu mensaje anterior? Responde solo esa palabra.", PromptMode::Prompt)
@@ -340,7 +340,7 @@ fn pool_con_pi_real() {
         let global = crate::pi::agent_dir().unwrap().join("permissions.json");
         let before = std::fs::read_to_string(&global).ok();
         assert!(pool.rpc(&ra.id, serde_json::json!({"type": "get_state"}), Duration::from_secs(60)).await.is_ok());
-        pool.set_options(&ra.id, None, Some("auto".into())).await.unwrap();
+        pool.set_options(&ra.id, None, Some("auto".into()), None).await.unwrap();
         let after = std::fs::read_to_string(&global).ok();
         if after != before {
             match &before {

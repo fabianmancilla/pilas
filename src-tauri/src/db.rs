@@ -270,7 +270,19 @@ const MIGRATIONS: &[&str] = &[
     // 9 — M7 de Memoria (docs/UX-MEMORIA.md §21): tarea sin memoria (ni usa ni guarda notas; pool.rs
     //     lo pasa a Pi como PILAS_MEMORY=0 y lo cambia en vivo con /pilas-memory).
     "ALTER TABLE tasks ADD COLUMN memory_off INTEGER NOT NULL DEFAULT 0;",
+    // 10 — Razonamiento (docs/UX-RAZONAMIENTO.md): el nivel elegido para un intento (NULL = el de su
+    //      modelo, que Pi toma de `modelThinkingLevels`), el del proyecto (va con su modelo) y el de una rutina.
+    "ALTER TABLE runs ADD COLUMN thinking TEXT; ALTER TABLE projects ADD COLUMN default_thinking TEXT; ALTER TABLE routines ADD COLUMN thinking TEXT;",
 ];
+
+/// Un nivel de razonamiento (`off` … `max` de Pi; Codex trae alguno más, como `ultra`): `""` = ninguno.
+pub fn thinking_level(v: Option<&str>) -> R<Option<String>> {
+    let Some(v) = v.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
+    if v.len() > 12 || !v.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err(format!("nivel de razonamiento desconocido: {v}"));
+    }
+    Ok(Some(v.to_string()))
+}
 
 // ─────────────────────────── Tipos ───────────────────────────
 
@@ -311,10 +323,13 @@ pub struct Project {
     pub archived_at: Option<i64>,
     /// Ejecuciones a la vez; `None` = automático (sin límite propio; solo el global de Ajustes).
     pub max_parallel: Option<i64>,
+    /// Razonamiento de su modelo (`None` = el del modelo). Va con `default_model`: al cambiar el modelo se borra.
+    #[serde(default)]
+    pub default_thinking: Option<String>,
 }
 
 const PROJECT_COLS: &str =
-    "id, name, goal, folder, default_model, permission_mode, position, created_at, archived_at, max_parallel";
+    "id, name, goal, folder, default_model, permission_mode, position, created_at, archived_at, max_parallel, default_thinking";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -328,6 +343,7 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         created_at: r.get(7)?,
         archived_at: r.get(8)?,
         max_parallel: r.get(9)?,
+        default_thinking: r.get(10)?,
     })
 }
 
@@ -346,6 +362,8 @@ pub struct ProjectPatch {
     /// Otra carpeta de trabajo, que ya exista. Las ejecuciones guardan la suya (`runs.cwd`): las que ya
     /// existen terminan donde empezaron y las nuevas trabajan en esta.
     pub folder: Option<String>,
+    /// Razonamiento de su modelo; `""` = el del modelo.
+    pub default_thinking: Option<String>,
 }
 
 /// La carpeta que Pilas le haría a un proyecto nuevo (Proyecto nuevo la muestra mientras escribes).
@@ -505,6 +523,9 @@ pub struct Run {
     pub tokens_out_base: i64,
     /// Rutinas sin supervisión: lo que necesitaba permiso y se negó (queda para «Permitir y repetir»).
     pub denied: Vec<Denied>,
+    /// Razonamiento elegido para este intento (`None` = el de su modelo: lo pone Pi o el CLI).
+    #[serde(default)]
+    pub thinking: Option<String>,
 }
 
 /// Un permiso que una rutina sin supervisión no tuvo (`key` como en engine/lib/policy.ts).
@@ -547,7 +568,7 @@ pub struct TaskTrash {
 const RUN_COLS: &str = "id, task_id, attempt, state, model, permission_mode, session_file, cwd, worktree, base_branch, \
                         activity, plan_json, tokens_in, tokens_out, cost, summary, error, origin, routine_id, unattended, \
                         created_at, started_at, ended_at, via, from_scratch, cost_base, extra_cost, tokens_in_base, tokens_out_base, \
-                        denied";
+                        denied, thinking";
 
 /// Costo propio de una ejecución en SQL (igual que `Run::own_cost`).
 const OWN_COST_SQL: &str = "(MAX(r.cost - r.cost_base, 0) + r.extra_cost)";
@@ -584,6 +605,7 @@ fn run_row(r: &Row) -> rusqlite::Result<Run> {
         tokens_in_base: r.get(27)?,
         tokens_out_base: r.get(28)?,
         denied: r.get::<_, Option<String>>(29)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+        thinking: r.get(30)?,
     })
 }
 
@@ -620,6 +642,8 @@ pub struct NewRun {
     /// Lo decide Rust al crearla (no la ventana): no hay cambios de intentos anteriores aplicados.
     #[serde(skip)]
     pub from_scratch: bool,
+    /// Razonamiento (`off` … `max`); sin él, el del proyecto si el modelo es el del proyecto, si no el del modelo.
+    pub thinking: Option<String>,
     /// Corrida de una rutina (scheduler.rs): solo Rust la crea así.
     #[serde(skip)]
     pub routine_id: Option<String>,
@@ -680,6 +704,8 @@ pub struct RunPatch {
     pub error: Option<Option<String>>,
     /// Plan de la ejecución (`{steps, done}` en JSON; F2.8, herramienta `task_plan`).
     pub plan_json: Option<Option<String>>,
+    /// Razonamiento del intento; `Some(None)` = volver al del modelo.
+    pub thinking: Option<Option<String>>,
 }
 
 // ─────────────────────────── Rutinas (F3) ───────────────────────────
@@ -713,10 +739,12 @@ pub struct Routine {
     /// `prompt` (lo que escribiste) | `review`: la revisión semanal (F4.4), a la que Pilas le agrega la
     /// semana de cada proyecto y su ruta; propone cambios con `plan_propose`.
     pub kind: String,
+    /// Razonamiento de su modelo (`None` = el del modelo).
+    pub thinking: Option<String>,
 }
 
 const ROUTINE_COLS: &str = "id, project_id, title, prompt, schedule, schedule_text, enabled, permission, output, missed, model, \
-                            allowed, last_run_at, next_run_at, created_at, updated_at, deleted_at, kind";
+                            allowed, last_run_at, next_run_at, created_at, updated_at, deleted_at, kind, thinking";
 
 fn routine_row(r: &Row) -> rusqlite::Result<Routine> {
     Ok(Routine {
@@ -738,6 +766,7 @@ fn routine_row(r: &Row) -> rusqlite::Result<Routine> {
         updated_at: r.get(15)?,
         deleted_at: r.get(16)?,
         kind: r.get(17)?,
+        thinking: r.get(18)?,
     })
 }
 
@@ -763,6 +792,8 @@ pub struct RoutineInput {
     pub model: Option<String>,
     /// Solo al crearla: `prompt` (por defecto) | `review` (revisión semanal).
     pub kind: Option<String>,
+    /// Razonamiento de su modelo; `None`/`""` = el del modelo.
+    pub thinking: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -985,10 +1016,11 @@ impl Db {
             created_at: now_ms(),
             archived_at: None,
             max_parallel: None,
+            default_thinking: None,
         };
         conn.execute(
-            &format!("INSERT INTO projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
-            params![p.id, p.name, p.goal, p.folder, p.default_model, p.permission_mode, p.position, p.created_at, p.archived_at, p.max_parallel],
+            &format!("INSERT INTO projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+            params![p.id, p.name, p.goal, p.folder, p.default_model, p.permission_mode, p.position, p.created_at, p.archived_at, p.max_parallel, p.default_thinking],
         )
         .map_err(err)?;
         Ok(p)
@@ -1068,7 +1100,15 @@ impl Db {
             p.goal = goal.trim().to_string();
         }
         if let Some(m) = &patch.default_model {
-            p.default_model = Some(m.trim().to_string()).filter(|m| !m.is_empty());
+            let m = Some(m.trim().to_string()).filter(|m| !m.is_empty());
+            // El nivel era de ese modelo: con otro, vuelve al del modelo nuevo (salvo que venga uno).
+            if m != p.default_model {
+                p.default_thinking = None;
+            }
+            p.default_model = m;
+        }
+        if let Some(t) = &patch.default_thinking {
+            p.default_thinking = thinking_level(Some(t))?;
         }
         if let Some(mode) = &patch.permission_mode {
             let mode = mode.trim();
@@ -1087,8 +1127,8 @@ impl Db {
             p.max_parallel = Some(n).filter(|n| *n > 0);
         }
         conn.execute(
-            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6, max_parallel = ?7, folder = ?8 WHERE id = ?1",
-            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position, p.max_parallel, p.folder],
+            "UPDATE projects SET name = ?2, goal = ?3, default_model = ?4, permission_mode = ?5, position = ?6, max_parallel = ?7, folder = ?8, default_thinking = ?9 WHERE id = ?1",
+            params![p.id, p.name, p.goal, p.default_model, p.permission_mode, p.position, p.max_parallel, p.folder, p.default_thinking],
         )
         .map_err(err)?;
         Ok(p)
@@ -1372,12 +1412,19 @@ impl Db {
         let attempt: i64 = tx
             .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM runs WHERE task_id = ?1", [&task.id], |r| r.get(0))
             .map_err(err)?;
+        let model = input.model.clone().or(project.default_model.clone()).filter(|m| !m.is_empty());
+        // El nivel del proyecto es de SU modelo: solo vale si la ejecución usa ese modelo.
+        let thinking = match thinking_level(input.thinking.as_deref())? {
+            Some(t) => Some(t),
+            None if model.is_some() && model == project.default_model => project.default_thinking.clone(),
+            None => None,
+        };
         let run = Run {
             id: new_id("r"),
             task_id: task.id.clone(),
             attempt,
             state: RunState::Queued,
-            model: input.model.clone().or(project.default_model.clone()).filter(|m| !m.is_empty()),
+            model,
             permission_mode,
             session_file: input.session_file.clone().filter(|s| !s.trim().is_empty()),
             cwd,
@@ -1403,6 +1450,7 @@ impl Db {
             tokens_in_base: 0,
             tokens_out_base: 0,
             denied: Vec::new(),
+            thinking,
         };
         insert_run(&tx, &run)?;
         let task = apply_task_event(&tx, &task.id, TaskEvent::RunStarted, None)?;
@@ -1601,10 +1649,13 @@ impl Db {
         if let Some(plan) = &p.plan_json {
             run.plan_json = plan.clone();
         }
+        if let Some(t) = &p.thinking {
+            run.thinking = thinking_level(t.as_deref())?;
+        }
         conn.execute(
             "UPDATE runs SET activity = ?2, session_file = ?3, model = ?4, tokens_in = ?5, tokens_out = ?6, \
-             cost = ?7, summary = ?8, error = ?9, permission_mode = ?10, plan_json = ?11 WHERE id = ?1",
-            params![id, run.activity, run.session_file, run.model, run.tokens_in, run.tokens_out, run.cost, run.summary, run.error, run.permission_mode, run.plan_json],
+             cost = ?7, summary = ?8, error = ?9, permission_mode = ?10, plan_json = ?11, thinking = ?12 WHERE id = ?1",
+            params![id, run.activity, run.session_file, run.model, run.tokens_in, run.tokens_out, run.cost, run.summary, run.error, run.permission_mode, run.plan_json, run.thinking],
         )
         .map_err(err)?;
         Ok(run)
@@ -1761,6 +1812,7 @@ impl Db {
         let kind = pick(&input.kind, "prompt", &["prompt", "review"], "tipo de rutina")?;
         let project_id = input.project_id.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| GENERAL.to_string());
         let model = input.model.clone().filter(|m| !m.trim().is_empty());
+        let thinking = thinking_level(input.thinking.as_deref())?;
         let mut conn = self.lock();
         let tx = conn.transaction().map_err(err)?;
         let project = get_project(&tx, &project_id)?.ok_or("el proyecto no existe")?;
@@ -1777,8 +1829,8 @@ impl Db {
                 let enabled = input.enabled.unwrap_or(old.enabled);
                 tx.execute(
                     "UPDATE routines SET project_id = ?2, title = ?3, prompt = ?4, schedule = ?5, schedule_text = ?6, enabled = ?7, \
-                     permission = ?8, output = ?9, missed = ?10, model = ?11, next_run_at = ?12, updated_at = ?13 WHERE id = ?1",
-                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now],
+                     permission = ?8, output = ?9, missed = ?10, model = ?11, next_run_at = ?12, updated_at = ?13, thinking = ?14 WHERE id = ?1",
+                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now, thinking],
                 )
                 .map_err(err)?;
                 id.clone()
@@ -1787,8 +1839,8 @@ impl Db {
                 let id = new_id("rt");
                 let enabled = input.enabled.unwrap_or(true);
                 tx.execute(
-                    &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', NULL, ?12, ?13, ?13, NULL, ?14)"),
-                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now, kind],
+                    &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', NULL, ?12, ?13, ?13, NULL, ?14, ?15)"),
+                    params![id, project_id, title, prompt, input.schedule.trim(), input.schedule_text.trim(), enabled as i64, permission, output, missed, model, next_run_at, now, kind, thinking],
                 )
                 .map_err(err)?;
                 id
@@ -2388,13 +2440,13 @@ fn insert_run(conn: &Connection, r: &Run) -> R<()> {
     conn.execute(
         &format!(
             "INSERT INTO runs ({RUN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)"
+             ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)"
         ),
         params![
             r.id, r.task_id, r.attempt, r.state, r.model, r.permission_mode, r.session_file, r.cwd, r.worktree,
             r.base_branch, r.activity, r.plan_json, r.tokens_in, r.tokens_out, r.cost, r.summary, r.error, r.origin,
             r.routine_id, r.unattended as i64, r.created_at, r.started_at, r.ended_at, r.via, r.from_scratch as i64,
-            r.cost_base, r.extra_cost, r.tokens_in_base, r.tokens_out_base, denied_json(&r.denied)
+            r.cost_base, r.extra_cost, r.tokens_in_base, r.tokens_out_base, denied_json(&r.denied), r.thinking
         ],
     )
     .map_err(err)?;
@@ -2682,6 +2734,32 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    /// Razonamiento (docs/UX-RAZONAMIENTO.md): el del proyecto va con SU modelo, el del intento se guarda y
+    /// se puede borrar, y al cambiar el modelo del proyecto el nivel vuelve al del modelo.
+    #[test]
+    fn razonamiento_del_intento_y_del_proyecto() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let p = db.project_create("Razona", "", None).unwrap();
+        let p = db.project_update(&p.id, &ProjectPatch { default_model: Some("zai/glm-5.4".into()), default_thinking: Some("max".into()), ..Default::default() }).unwrap();
+        assert_eq!(p.default_thinking.as_deref(), Some("max"));
+        let t = new_task(&db, Some(&p.id), "Pensar mucho");
+        let (r, _) = db.run_create(&NewRun { task_id: t.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!((r.model.as_deref(), r.thinking.as_deref()), (Some("zai/glm-5.4"), Some("max")), "con el modelo del proyecto, su nivel");
+        let r = db.run_update(&r.id, &RunPatch { thinking: Some(Some("low".into())), ..Default::default() }).unwrap();
+        assert_eq!(db.run_get(&r.id).unwrap().unwrap().thinking.as_deref(), Some("low"));
+        let r = db.run_update(&r.id, &RunPatch { thinking: Some(None), ..Default::default() }).unwrap();
+        assert_eq!(r.thinking, None);
+        assert!(db.run_update(&r.id, &RunPatch { thinking: Some(Some("MAX; drop".into())), ..Default::default() }).is_err());
+        // Otro modelo en el intento: el nivel del proyecto no aplica.
+        let t2 = new_task(&db, Some(&p.id), "Otro");
+        let (r2, _) = db.run_create(&NewRun { task_id: t2.id.clone(), model: Some("zai/glm-5-turbo".into()), ..Default::default() }).unwrap();
+        assert_eq!(r2.thinking, None);
+        // Cambiar el modelo del proyecto borra su nivel (era del anterior).
+        let p = db.project_update(&p.id, &ProjectPatch { default_model: Some("zai/glm-5-turbo".into()), ..Default::default() }).unwrap();
+        assert_eq!(p.default_thinking, None);
     }
 
     /// Tarea sin memoria (Memoria M7): empieza con memoria, el cambio se guarda y lo demás no se toca.
