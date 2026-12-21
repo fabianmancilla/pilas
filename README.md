@@ -74,7 +74,7 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 
 - Crea, edita y revisa archivos de **Word, Excel y PowerPoint**; con el Office que tengas instalado, también
   revisa cómo quedó cada página y recalcula las fórmulas.
-- **Vista previa** en vivo de lo que va creando: páginas web, imágenes, diagramas y documentos.
+- **Vista previa** en vivo de lo que va creando: páginas web, imágenes, diagramas, documentos, videos y apps que levanta en `localhost`; con sus versiones (comparar con la anterior), en una ventana aparte si quieres, y «Señalar» algo de la página para decir qué cambiar.
 - **Dictado por voz** que corre en tu computadora.
 - Puede **usar tu escritorio** (abrir apps, hacer clic, escribir), siempre con tu permiso.
 - **Memoria** con su propia sección: ves qué sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa;

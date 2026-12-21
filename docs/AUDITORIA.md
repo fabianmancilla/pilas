@@ -37,6 +37,15 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - **Guardián.** Los scripts que trae Pilas en `engine/skills/` no se leen renglón por renglón (`policy.ts › builtinScript`): el lanzador menciona `uv pip install` y, leído suelto, en modo seguro pedía permiso de «instalar software» en cada llamada. El comando sigue pasando por las reglas y cambiar esos archivos es escribir fuera del proyecto. En «Solo mirar» cada helper pide permiso (pendiente: dejar pasar los que solo leen).
 - **Código de terceros.** Los helpers base son del skill «microsoft-office» de Nous Research (MIT; `LICENSE` y `NOTICE.md` en la carpeta), autorizado por el usuario el 12 dic.
 
+## Vista previa, fases 2–4 (21 dic): riesgos que abre
+
+- **Apps en `localhost`** corren con `allow-same-origin`: su origen es el de su servidor (`http://localhost:<puerto>`), distinto del de Pilas (`http://tauri.localhost`; en desarrollo `localhost:1420`, que se excluye explícitamente en `creations.ts › localApps`), así que no llegan al DOM ni a la IPC. Riesgo que queda: una dirección que el agente menciona puede ser cualquier servicio local (no se cargan las de API: `/api`, `/v1`…); solo se abre si la eliges en el visor.
+- **Versiones**: `?ver=<hash>` lee del diario de cambios, pero solo si ese hash aparece en el historial de ESE archivo; un hash de otro archivo da 404 (probado en `version_bytes`).
+- **Ventana aparte**: la capacidad `default` ahora cubre `vista-*` (mismos permisos que la principal). La ventana solo monta la vista previa (`main.tsx` no carga la app ahí). Pendiente: una capacidad más angosta para esas ventanas (solo lo que usa el visor).
+- **Señalar**: el espía de cada página ahora también escucha `{pilasSenalar}` de `parent` (comprueba `e.source === parent`). Lo que manda (`picked`) solo llena tu mensaje; no se envía solo.
+- **Video**: un video de fuera de la carpeta (visor) puede pesar hasta 4 GB porque se entrega por trozos de 8 MB (`Range`); el resto sigue con 50 MB.
+- Sigue pendiente lo de la fase 1: una página que se cuelga comparte proceso con la ventana.
+
 ## Vista previa, fase 1 (11 dic): riesgos que abre
 
 - Las páginas de una tarea corren con scripts en la ventana de Pilas. Aisladas por `sandbox` sin `allow-same-origin` (origen opaco: no llegan a la IPC de Tauri ni al DOM de Pilas) y el protocolo solo sirve la carpeta de esa ejecución. Pueden usar internet (CDN, fuentes) — decisión del 11 dic; el interruptor «Sin internet» queda pendiente.

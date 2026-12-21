@@ -1,6 +1,6 @@
 # Vista previa (panel de creaciones / «artifacts»)
 
-Propuesta del 11 dic. Estado: **fase 1 hecha (11 dic)**; maqueta aprobada `pilas-diseno/Vista previa v1.html`. Decisiones de §9 tomadas como se recomendaron. Pedido: «necesitamos un panel de artifacts en el sistema…
+Propuesta del 11 dic. Estado: **fase 1 hecha (11 dic)**; **fases 2–4 hechas (21 dic, §13)**; maqueta aprobada `pilas-diseno/Vista previa v1.html`. Decisiones de §9 tomadas como se recomendaron. Pedido: «necesitamos un panel de artifacts en el sistema…
 para poder previsualizar creaciones en tiempo real».
 
 ## 1. En una línea
@@ -136,9 +136,9 @@ Partes del panel:
 | Fase | Qué verías | Cómo |
 |---|---|---|
 | 1 | Panel a la derecha con HTML, SVG, Markdown e imágenes de la tarea; se arma en vivo; Vista/Código; anchos; errores de consola y «Pedir que lo arregle»; miniatura en la tarjeta del archivo | protocolo + iframe aislado + `draft` del store |
-| 2 | Versiones (‹ ›, comparar con la anterior), «Ventana aparte», recarga con cambios hechos por fuera | diario de cambios + ventana Tauri + fecha del archivo |
-| 3 | Apps con servidor (`localhost`) y PDF/video | procesos de fondo de la tarea |
-| 4 | «Señalar» en la vista: haces clic en un elemento y escribes qué cambiar; va en tu mensaje con su selector | script de selección en el iframe |
+| 2 ✅ | Versiones (‹ ›, comparar con la anterior), «Ventana aparte», recarga con cambios hechos por fuera | diario de cambios + ventana Tauri + fecha del archivo |
+| 3 ✅ | Apps con servidor (`localhost`) y PDF/video | la dirección que aparece en la conversación + prueba del puerto |
+| 4 ✅ | «Señalar» en la vista: haces clic en un elemento y escribes qué cambiar; va en tu mensaje con su selector | script de selección en el iframe |
 
 Nada se descarga ni se instala en ninguna fase.
 
@@ -242,3 +242,77 @@ pedirle que los abriera y se abrían por fuera.
   páginas y Markdown, recursos de su carpeta (CSS, JS, imágenes, fuentes, hasta 25 MB; nunca de la raíz ni
   de toda tu carpeta personal). La página aislada (origen `null`) recibe CORS solo para CSS/JS/fuentes: no
   puede leer imágenes ni documentos con `fetch`. Todo con `nosniff`.
+
+## 13. Fases 2–4 (21 dic)
+
+Todo vive en el mismo visor (`components/Viewer.tsx` → `views/Preview.tsx`); nada nuevo bloquea la pantalla
+y nada se descarga ni se instala.
+
+**Versiones (fase 2).** Salen del diario de cambios que ya existía (`changes.rs`: cada `edit`/`write`
+guarda el contenido de antes y de después, hasta 2 MB, 30 días). `preview_versions` arma la lista: el
+archivo antes de la primera tarea (si existía), lo que dejó cada cambio y, si lo que hay en disco no es lo
+último del diario, «cambió por fuera»; sin repetir seguidas, solo las que tienen copia, las últimas 30.
+- En la barra: `‹ v3 de 5 ›` y **Comparar** (lado a lado con la anterior, cada lado con su rótulo
+  «Antes · v2 · 15:20 · tarea» / «Ahora · v3 · …»; en Vista o en Código).
+- Viendo una versión vieja, el pie lo dice en ámbar («Viendo v1 · 15:20 · …: no es lo que hay ahora») con
+  **Ver la actual**. No hay «restaurar»: deshacer ya está en Resultados (por intento y por archivo).
+- `pilas-vista` entrega una versión con `?ver=<hash>` **solo si ese hash está en el diario de ESE archivo**
+  (antes o después de algún cambio): no sirve para leer copias de otros archivos. Las rutas relativas de una
+  versión vieja (CSS, imágenes) se resuelven contra lo que hay ahora en la carpeta.
+
+**Cambios hechos por fuera (fase 2).** Mientras el visor se ve, `preview_stat` mira cada 1.5 s la fecha y
+el tamaño del archivo; si cambian (un comando, otro programa, tú), se vuelve a cargar y el pie dice
+«Cambió por fuera · 15:26». El primer vistazo solo toma la referencia (abrirlo no lo recarga). Si el archivo
+desaparece: «Ya no existe: se borró o se movió». Office se vuelve a dibujar igual.
+
+**Ventana aparte (fase 2).** Un botón en la barra abre el archivo (o la app) en su propia ventana para otro
+monitor o junto al editor, y cierra el visor. Una ventana por archivo (si ya está abierta, se trae al
+frente). Es la misma interfaz montando solo `views/PreviewWindow.tsx` (`#vista?run=…&rel=…&kind=…&task=…`,
+`main.tsx`: nada de la app corre ahí). Se recarga sola con los cambios, tiene versiones y Señalar, y lo que
+pides desde ahí («Pedir que lo arregle», «Señalar») va a **tu mensaje en esa tarea** en la ventana principal
+(`preview_to_main` → evento `vista-ask` → `work/vistaAsk.ts`), que se abre en esa tarea y pasa al frente.
+Cerrarla la cierra de verdad: solo la ventana principal se oculta al cerrar (`lib.rs`). Permisos: la
+capacidad `default` cubre `main` y `vista-*`.
+
+**Apps en `localhost` (fase 3).** No hay procesos de fondo propios: el modelo levanta el servidor como
+siempre y Pilas toma la dirección de lo que se dijo — la salida de un comando («Local: http://localhost:5173/»)
+o el texto del agente. `127.0.0.1`, `0.0.0.0` y `[::1]` cuentan como `localhost`; una por puerto; no las de
+API (`/api`, `/v1`, `/health`…) ni el origen de la propia ventana (en desarrollo Pilas corre en
+`localhost:1420`). Aparece en el selector como «App · localhost:5173» (al final, después de los archivos).
+- Se ve en un iframe con su propio origen (`allow-same-origin` para que sus llamadas a su servidor
+  funcionen; no llega a Pilas porque es otro origen), con los mismos anchos (teléfono, tableta, escritorio),
+  **Recargar**, abrir en el navegador y ventana aparte.
+- `preview_probe` prueba el puerto cada 3 s (IPv4 e IPv6: Vite y Node recientes escuchan solo en `::1`).
+  Si no responde, en lugar de la página de error del navegador: «localhost:8765 no responde. El servidor no
+  está corriendo: se cerró o todavía está arrancando» con **Probar otra vez**.
+- Sin espía de errores ni Señalar: es otro origen y no se le puede anteponer nada.
+
+**Video (fase 3).** `.mp4` y `.webm` (lo que reproduce el webview) como creación, como mención en la
+conversación (tarjeta «Video · 92 KB») y en el visor con los controles del reproductor. `pilas-vista`
+entrega video y audio por partes (`Range` → 206 con `Content-Range`, trozos de hasta 8 MB, sin leer el
+archivo entero), así que se puede adelantar; un video de fuera de la carpeta puede pesar hasta 4 GB (lo demás,
+50 MB). PDF ya estaba (§12).
+
+**Señalar (fase 4).** En una página (Vista, la versión que se ve, cuando terminó de escribirse), **Señalar**
+pone la página en modo «elige algo»: el elemento bajo el ratón se marca y el clic no le llega a la página. Al
+elegir, el pie muestra su selector (`header › button.boton-comprar`) y su texto, con un campo «Qué cambiar
+aquí»; Enter (o «A mi mensaje») lo **suma** a lo que estés escribiendo:
+«En sitio/index.html, `body > header > button.boton-comprar` («Agregar al carrito»): Que diga Comprar ahora».
+No se manda solo: puedes señalar varias cosas («2 cosas van en tu mensaje · Señalar otra») y enviar al final.
+Esc cancela. El script es parte del espía que ya se anteponía a cada página (`preview.rs › SPY`): solo
+habla con `parent` por `postMessage`; el selector usa `#id` si hay, si no etiqueta + hasta dos clases +
+`:nth-of-type`, hasta 5 niveles.
+
+**Pruebas.** `cargo test --lib preview::` (trozos de video, versiones del diario, el espía trae Señalar),
+`visor::` (video, tope por tipo), `node scripts/ui/conversacion-test.ts` (video, `?ver=`, apps en localhost)
+y `scripts/ui/visor-test.ts` (menciones de video). En vivo en la copia de prueba con glm-5-turbo: una página
+con tres versiones (v1 tenía «Comprar»; Comparar v2|v3 mostró el pie nuevo solo a la derecha), un cambio
+hecho por fuera (se recargó sola, v4 de 4), Señalar con clics de verdad dentro del iframe (dos cosas a tu
+mensaje), la ventana aparte (Señalar desde ahí llegó a la tarea en la ventana principal; WM_CLOSE la cerró de
+verdad sin cerrar Pilas), un video de 6 s adelantado al segundo 4 y una app en `localhost:8765` (responde →
+se ve; servidor apagado → «no responde»).
+
+**Para probar en pantalla con CDP**: `cdp.mjs shot` con tamaño fuerza escala 1 y un iframe de otro origen se
+sigue acomodando a la escala real (con 150 % la página se veía corrida a la derecha): para la vista previa,
+`shot` sin tamaño. `click x y` da clics de verdad (también dentro del iframe) y `CDP_VENTANA='#vista?'`
+apunta a una ventana aparte.
