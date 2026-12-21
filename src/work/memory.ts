@@ -52,6 +52,8 @@ export type MemNote = {
   missing: string[];
   /** Si está en duda: el detalle del cambio (reason: evidence · stale · el veredicto). */
   doubtWhy: Record<string, any> | null;
+  /** Si espera tu visto bueno: por qué (reason: external con `sources` · risky con `flags` · importación). */
+  pendingWhy?: Record<string, any> | null;
   task?: TaskRef;
 };
 
@@ -83,6 +85,8 @@ export type MemOverview = {
   suggestions?: MemSuggestion[];
   /** La última vez que la cuidó. */
   tend?: MemTend | null;
+  /** Fuentes de fuera en las que confías (M7): lo que se aprende de ellas no espera. */
+  trusted?: string[];
 };
 
 export type ExportFormat = "pilas" | "markdown" | "mcp";
@@ -148,6 +152,8 @@ export const memoryGraph = () => call<MemGraph>("graph");
 /** Aplicar lo que Pilas propone (con tu texto, si lo cambiaste) o descartarlo. */
 export const memorySuggestionApply = (id: string, text?: string) => call<{ note?: MemNote; core?: MemOverview["core"] }>("suggestion-apply", { id, ...(text !== undefined ? { text } : {}) });
 export const memorySuggestionDismiss = (id: string) => call<{ ok: boolean }>("suggestion-dismiss", { id });
+/** Confiar (o dejar de confiar) en fuentes de fuera; al confiar, lo que esperaba solo por ellas se usa ya. */
+export const memoryTrust = (sources: string[], trusted: boolean) => call<{ trusted: string[]; approved: string[] }>("trust", { sources, trusted });
 /** Que Pilas la cuide ahora (evidencia, vigencia, propuestas), sin esperar a su rato libre. */
 export const memoryTendNow = () => invoke<MemTend>("memory_tend_now");
 

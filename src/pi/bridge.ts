@@ -109,6 +109,10 @@ export type MemorySnapshot = {
   coreTokens: number;
   coreTruncated: boolean;
   project: string;
+  /** Tarea sin memoria (M7): no usa ni guarda notas. */
+  off?: boolean;
+  /** Cuántas fuentes de fuera leyó la conversación (lo que guarde espera tu visto bueno). */
+  external?: number;
   lastRecall: { query: string; tokens: number; ms: number; notes: MemoryNoteView[] } | null;
 };
 

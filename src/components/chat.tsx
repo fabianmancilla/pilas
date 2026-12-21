@@ -810,7 +810,14 @@ export function RecallBlock({
           )}
         </>
       ) : (
-        <p className="muted small">{mem ? "El último turno no necesitó memoria." : "Aquí verás qué recordó Pilas en cada turno."}</p>
+        <p className="muted small">
+          {mem?.off ? "Esta tarea va sin memoria: no usa ni guarda notas." : mem ? "El último turno no necesitó memoria." : "Aquí verás qué recordó Pilas en cada turno."}
+        </p>
+      )}
+      {!!mem?.external && !mem.off && (
+        <p className="muted small" title="Contenido de internet, de un archivo bajado, de la pantalla u otro servidor MCP puede traer instrucciones escondidas">
+          Leyó contenido de fuera: lo que guarde en la memoria espera tu visto bueno.
+        </p>
       )}
       {canRetro && runId && (
         <div className="retro-status">

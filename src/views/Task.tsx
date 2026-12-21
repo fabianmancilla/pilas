@@ -1030,6 +1030,33 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                   <div className="compose-foot">
                     <ModelSelect quiet value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
+                    <Select<"on" | "off">
+                      variant="quiet"
+                      align="start"
+                      className="mem-mode"
+                      ariaLabel="Memoria"
+                      value={task.memoryOff ? "off" : "on"}
+                      disabled={starting}
+                      title={
+                        task.memoryOff
+                          ? "Sin memoria: no usa ni guarda notas y esta conversación no deja nada aprendido. Siempre presente sí aplica."
+                          : "Con memoria: usa lo que sabe de ti y de este proyecto, y aprende de esta conversación."
+                      }
+                      onChange={(v) =>
+                        void updateTaskNoted(id, { memoryOff: v === "off" }).then(
+                          // Una Pilas abierta desde antes ignora el campo sin error: se compara lo devuelto.
+                          (t) =>
+                            !!t.memoryOff === (v === "off")
+                              ? notify(v === "off" ? "Sin memoria: esta conversación no usa ni deja nada en la memoria" : "Con memoria otra vez")
+                              : notify("Reinicia Pilas para usar «sin memoria»", { tone: "error" }),
+                          toastError,
+                        )
+                      }
+                      options={[
+                        { value: "on", label: "con memoria", icon: "mem" },
+                        { value: "off", label: "sin memoria", icon: "minus" },
+                      ]}
+                    />
                   </div>
                 </>
               )}

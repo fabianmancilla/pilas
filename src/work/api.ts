@@ -111,6 +111,8 @@ export type Task = {
   doneAt: number | null;
   /** `planning`: conversación de «Planifica conmigo» (F4.3); `review`: corrida de la revisión semanal (F4.4). */
   kind: "work" | "planning" | "review";
+  /** Sin memoria (Memoria M7): no usa ni guarda notas; su conversación no deja nada aprendido. */
+  memoryOff?: boolean;
 };
 
 export type NewTask = {
@@ -138,6 +140,8 @@ export type TaskPatch = Partial<{
   projectId: string;
   /** Hito del proyecto; "" = sin hito. */
   milestoneId: string;
+  /** Sin memoria (M7). */
+  memoryOff: boolean;
 }>;
 
 export type TaskFilter = {

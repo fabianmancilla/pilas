@@ -26,6 +26,7 @@ import {
   memorySuggestionApply,
   memorySuggestionDismiss,
   memoryTendNow,
+  memoryTrust,
   memoryTouched,
   memoryUpdate,
   NOTEBOOK_CAP,
@@ -441,6 +442,31 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
 
 // ─────────────────────────────── Motor ───────────────────────────────
 
+/** Las fuentes de fuera en las que confías: elegir una deja de confiar en ella (con Deshacer). */
+function TrustedMenu({ trusted, onChanged }: { trusted: string[]; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const untrust = (s: string) =>
+    void memoryTrust([s], false).then(() => {
+      onChanged();
+      notify(`Ya no confías en ${s}: lo que se aprenda de ahí esperará tu visto bueno`, { undo: () => void memoryTrust([s], true).then(onChanged, toastError) });
+    }, toastError);
+  return (
+    <span className="mm-menu-wrap mm-engine-trust">
+      <button type="button" className="linkbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)} title="Lo que Pilas aprenda de estas fuentes no espera tu visto bueno">
+        confías en {trusted.length} {trusted.length === 1 ? "fuente" : "fuentes"}
+      </button>
+      {open && (
+        <PopMenu
+          below
+          align="start"
+          onClose={() => setOpen(false)}
+          options={trusted.map((s) => ({ key: s, label: s, hint: "dejar de confiar", onSelect: () => untrust(s) }))}
+        />
+      )}
+    </span>
+  );
+}
+
 /** Lo que hizo una pasada de cuidado, en una frase. */
 function tendSummary(t: MemTend): string {
   const p = t.proposed ?? { merge: 0, global: 0, core: 0, lesson: 0 };
@@ -522,19 +548,23 @@ function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => v
           {busy ? "calculando…" : `${missing} sin calcular · calcular ya`}
         </button>
       )}
-      <span className="mm-engine-tend" title={tendTip}>
-        {tending ? "revisándola…" : t ? `revisada ${fmtAgo(t.at)}` : "sin revisar todavía"}
-        {!tending && (
-          <>
-            {" · "}
-            <button type="button" className="linkbtn" onClick={tendNow}>
-              revisar ahora
-            </button>
-          </>
-        )}
-      </span>
-      <span className="mm-engine-r" title={coreTip}>
-        núcleo {data.core.tokens} de {data.core.cap} tokens
+      {/* A la derecha, juntos: si no caben, bajan como grupo (no uno suelto en otra línea). */}
+      <span className="mm-engine-meta">
+        {(data.trusted?.length ?? 0) > 0 && <TrustedMenu trusted={data.trusted!} onChanged={onChanged} />}
+        <span className="mm-engine-tend" title={tendTip}>
+          {tending ? "revisándola…" : t ? `revisada ${fmtAgo(t.at)}` : "sin revisar todavía"}
+          {!tending && (
+            <>
+              {" · "}
+              <button type="button" className="linkbtn" onClick={tendNow}>
+                revisar ahora
+              </button>
+            </>
+          )}
+        </span>
+        <span className="mm-engine-r" title={coreTip}>
+          núcleo {data.core.tokens} de {data.core.cap} tokens
+        </span>
       </span>
     </div>
   );
@@ -605,27 +635,33 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         <span className="mm-count">{total}</span>
         <span className="rule" />
       </div>
-      {pending.map((n) => (
-        <ReviewCard
-          key={n.id}
-          n={n}
-          data={data}
-          tone="need"
-          label="Espera tu visto bueno"
-          why={pendingWhy(n, data)}
-          onOpen={() => onOpen(n.id)}
-          actions={
-            <>
-              <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
-                Archivar
-              </Button>
-              <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", "Lista: ya se usa en tus tareas")}>
-                Está bien
-              </Button>
-            </>
-          }
-        />
-      ))}
+      {pending.map((n) => {
+        const w = n.pendingWhy;
+        // Solo por lo que leyó (sin nada que parezca veneno): se puede confiar en esas fuentes.
+        const sources: string[] = w?.reason === "external" && !(Array.isArray(w.flags) && w.flags.length) ? ((w.sources as string[] | undefined) ?? []).filter((s) => !(data.trusted ?? []).includes(s)) : [];
+        return (
+          <ReviewCard
+            key={n.id}
+            n={n}
+            data={data}
+            tone="need"
+            label="Espera tu visto bueno"
+            why={pendingWhy(n, data)}
+            onOpen={() => onOpen(n.id)}
+            actions={
+              <>
+                <Button size="sm" variant="ghost" onClick={() => void act([n.id], "archived", "A la Papelera")}>
+                  Archivar
+                </Button>
+                {sources.length > 0 && <TrustButton sources={sources} onChanged={onChanged} />}
+                <Button size="sm" variant="primary" onClick={() => void act([n.id], "active", "Lista: ya se usa en tus tareas")}>
+                  Está bien
+                </Button>
+              </>
+            }
+          />
+        );
+      })}
       {proposed.map((s) => (
         <SuggestionCard key={s.id} s={s} data={data} onOpen={onOpen} onChanged={onChanged} />
       ))}
@@ -746,7 +782,7 @@ function suggestionInScope(s: MemSuggestion, data: MemOverview, scope: string): 
   if (scope === "all") return true;
   if (scope === "trash") return false;
   if (s.kind === "core") return scope === "global";
-  if (s.kind === "lesson") return typeof s.detail?.project === "string" && normKey(s.detail.project) === normKey(scope);
+  if (s.kind === "lesson") return typeof s.detail?.project === "string" ? normKey(s.detail.project) === normKey(scope) : scope === "global";
   return s.notes.some((id) => {
     const n = data.notes.find((x) => x.id === id);
     return !!n && inScope(n, scope);
@@ -777,7 +813,11 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
         ? `lo mismo en ${[...new Set(notes.map((n) => `«${scopeName(n, data)}»`))].join(" y ")}`
         : s.kind === "core"
           ? `ayudó ${s.detail?.useful ?? notes[0]?.useful ?? 0} veces en tus tareas; así va en todas sin buscarla`
-          : `se repite en ${s.notes.length} conversaciones de «${scopeName({ scope: "project", project: String(s.detail?.project ?? "") }, data)}»`;
+          : s.detail?.from === "friction"
+            ? `el mismo error en ${s.detail.sessions} conversaciones${s.detail.project ? ` de «${scopeName({ scope: "project", project: String(s.detail.project) }, data)}»` : ""}`
+            : s.detail?.from === "corrections"
+              ? `lo corregiste ${s.detail.count} veces en «${scopeName({ scope: "project", project: String(s.detail.project ?? "") }, data)}»`
+              : `se repite en ${s.notes.length} conversaciones de «${scopeName({ scope: "project", project: String(s.detail?.project ?? "") }, data)}»`;
   const apply = async () => {
     setBusy(true);
     const before = data.core.text;
@@ -811,6 +851,11 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
         </StateBadge>
         <span className="mm-why">{why}</span>
       </div>
+      {s.detail?.from === "friction" && typeof s.detail.example === "string" && (
+        <p className="mm-hint mm-prop-example" title="Uno de los errores, como quedó en la conversación">
+          {s.detail.example}
+        </p>
+      )}
       {(s.kind === "merge" || s.kind === "global") && notes.length > 1 && (
         <div className="mm-pair">
           {notes.map((n) => (
@@ -855,7 +900,41 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
   );
 }
 
+/** Una lista corta para leer: «a, b y 3 más». */
+const listShort = (xs: string[], max = 2) => (xs.length <= max ? xs.join(" y ") : `${xs.slice(0, max).join(", ")} y ${xs.length - max} más`);
+
+/**
+ * Confiar en las fuentes de fuera de una nota que espera: lo que se aprenda de ellas ya no espera, y lo
+ * que esperaba solo por ellas se usa desde ya (con Deshacer).
+ */
+function TrustButton({ sources, onChanged }: { sources: string[]; onChanged: () => void }) {
+  const trust = async () => {
+    try {
+      const r = await memoryTrust(sources, true);
+      onChanged();
+      const n = r.approved.length;
+      notify(`Confías en ${listShort(sources)}${n ? `: ${n} ${n === 1 ? "nota que esperaba solo por eso ya se usa" : "notas que esperaban solo por eso ya se usan"}` : ""}`, {
+        undo: () =>
+          void memoryTrust(sources, false)
+            .then(() => (r.approved.length ? memorySetState(r.approved, "pending") : undefined))
+            .then(onChanged, toastError),
+      });
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return (
+    <Button size="sm" variant="ghost" icon="shield" onClick={() => void trust()} title={`Lo que Pilas aprenda de ${sources.join(", ")} ya no esperará tu visto bueno`}>
+      {sources.length === 1 ? `Confiar en ${sources[0]}` : `Confiar en estas ${sources.length} fuentes`}
+    </Button>
+  );
+}
+
 function pendingWhy(n: MemNote, data: MemOverview): string {
+  const w = n.pendingWhy;
+  const also = Array.isArray(w?.flags) && w.flags.length ? ` y ${(w.flags as string[]).join(", ")}` : "";
+  if (w?.reason === "external") return `la conversación leyó ${listShort((w.sources as string[] | undefined) ?? ["algo de fuera"])}${also}`;
+  if (w?.reason === "risky") return `parece riesgosa: ${(w.flags as string[] | undefined)?.join(", ") ?? "revísala"}`;
   const ev = data.events.find((e) => e.noteId === n.id && e.kind === "imported");
   const flags = (ev?.detail?.flags as string[] | undefined) ?? [];
   const from = ev?.detail?.title ? `llegó en «${ev.detail.title}»` : "llegó de afuera";
@@ -1367,8 +1446,12 @@ function eventText(e: MemEvent): string {
   const d = e.detail ?? {};
   const by = BY[d.by as string] ?? "Pilas";
   switch (e.kind) {
-    case "created":
-      return d.origin === "user" ? "La enseñaste" : d.origin === "retro" ? "Pilas la aprendió al revisar una conversación" : "Pilas la guardó";
+    case "created": {
+      const base = d.origin === "user" ? "La enseñaste" : d.origin === "retro" ? "Pilas la aprendió al revisar una conversación" : "Pilas la guardó";
+      if (d.reason === "external") return `${base}, en espera: la conversación leyó ${listShort((d.sources as string[] | undefined) ?? ["algo de fuera"])}`;
+      if (d.reason === "risky") return `${base}, en espera: ${(d.flags as string[] | undefined)?.join(", ") ?? "parecía riesgosa"}`;
+      return base;
+    }
     case "imported":
       return `Llegó en «${d.title ?? "una importación"}»${Array.isArray(d.flags) && d.flags.length ? ` (${d.flags.join(", ")})` : ""}`;
     case "edited":
@@ -1379,7 +1462,9 @@ function eventText(e: MemEvent): string {
       return d.verdict === "useful" ? `Ayudó${d.reason === "reforzada" ? " (la volvió a aprender)" : ""}` : d.verdict === "wrong" ? "Dijeron que era incorrecta" : "No venía al caso";
     case "state": {
       const to = STATE_WORD[d.to as string] ?? d.to;
-      if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : `La pasaste a ${to}`;
+      if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : d.reason === "trusted" ? "Lista: confiaste en lo que leyó" : `La pasaste a ${to}`;
+      if (d.reason === "external") return `Pasó a ${to}: la corrigió una conversación que leyó ${listShort((d.sources as string[] | undefined) ?? ["algo de fuera"])}`;
+      if (d.reason === "risky") return `Pasó a ${to}: ${(d.flags as string[] | undefined)?.join(", ") ?? "parecía riesgosa"}`;
       if (d.reason === "evidence") return `Pasó a ${to}: ya no existe ${Array.isArray(d.missing) ? (d.missing as string[]).map((p) => p.split(/[\\/]/).pop()).join(", ") : "un archivo que cita"}`;
       if (d.reason === "stale") return `Pasó a ${to}: ${STALE_DAYS} días sin refuerzo`;
       if (d.reason === "doubt-30") return "A la Papelera: llevaba un mes en duda";
