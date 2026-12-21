@@ -1163,7 +1163,7 @@ fn claude_code_trabajo_de_fondo() {
         let tr = task_states.iter().position(|s| *s == TaskStatus::Review).unwrap();
         assert!(task_states[tr..].contains(&TaskStatus::Doing) && task_states.last() == Some(&TaskStatus::Review), "{task_states:?}");
         let reviews = db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_deref() == Some(back.id.as_str()) && i.kind == "review").count();
-        assert_eq!(reviews, 1, "un solo aviso de revisión abierto (el viejo se resolvió)");
+        assert_eq!(reviews, 0, "un turno terminado es una entrega: no deja aviso de revisión");
         lap("retomó solo: trabajando → revisión, su tarea haciendo → revisión");
         // Sin nada vivo, el reaper sí la apaga.
         let t1 = Instant::now();
