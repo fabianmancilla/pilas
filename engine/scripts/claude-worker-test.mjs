@@ -191,6 +191,20 @@ try {
   check("tokens de los mensajes (2 × 100 de entrada)", s6.data.tokens.input === 200 && s6.data.tokens.cacheRead === 100, s6.data.tokens);
   await w6.stop();
 
+  // 5b. Razonamiento (docs/UX-RAZONAMIENTO.md): `--effort` del nivel elegido; «auto» = que decida Claude Code.
+  const argsEffort = join(dir, "args-effort.log");
+  const we = start(["--session-id", "r-effort"], [], () => ({ value: "Rechazar" }), { FAKE_CLAUDE_ARGS_LOG: argsEffort });
+  const se0 = await we.req({ type: "set_thinking_level", level: "xhigh" });
+  await we.turn("uno");
+  const stE = await we.req({ type: "get_state" });
+  await we.req({ type: "set_thinking_level", level: "auto" });
+  await we.turn("dos");
+  const runsE = readLines(argsEffort).map((l) => l.args);
+  const effortOfArgs = (a) => (a.includes("--effort") ? a[a.indexOf("--effort") + 1] : null);
+  check("razonamiento: --effort xhigh y get_state lo dice", se0.success && effortOfArgs(runsE[0] ?? []) === "xhigh" && stE.data.thinkingLevel === "xhigh", { se0, runsE: runsE.map(effortOfArgs), st: stE.data?.thinkingLevel });
+  check("razonamiento: «auto» arranca otro proceso sin --effort", runsE.length === 2 && effortOfArgs(runsE[1]) === null, runsE.map(effortOfArgs));
+  await we.stop();
+
   // 6. Dos mensajes seguidos mientras arranca Claude Code: los dos se contestan y el turno termina.
   const w7 = start(["--session-id", "r-7"], [], () => ({ value: "Rechazar" }));
   const settled7 = new Promise((r) => {

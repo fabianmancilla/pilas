@@ -1,7 +1,7 @@
 // Lo común de los bancos del agente (correr.mjs, bloques.mjs): Pi en modo RPC con las extensiones de
 // Pilas contra un llama-server local, con el entorno que ve Pi dentro de Pilas.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync, appendFileSync, cpSync, readdirSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, cpSync, readdirSync, existsSync, linkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -47,9 +47,18 @@ export function delRegistro() {
   });
 }
 
-/** configs.json o «registro», filtradas por --configs. */
+/** Modelos remotos con un nivel de razonamiento: «remoto:zai/glm-5.4@max,zai/glm-5-turbo@off». Usan las
+ * cuentas de ~/.pilas/agent (enlaces duros a auth.json y models.json; nunca se copian ni se muestran). */
+export function remotos(lista) {
+  return lista.split(",").filter(Boolean).map((s) => {
+    const [modelo, thinking = "medium"] = s.split("@");
+    return { nombre: `${modelo.split("/").pop()}@${thinking}`, remoto: modelo, thinking };
+  });
+}
+
+/** configs.json, «registro» o «remoto:…», filtradas por --configs. */
 export function leerConfigs(fuente) {
-  const all = fuente === "registro" ? delRegistro() : JSON.parse(readFileSync(fuente, "utf8"));
+  const all = fuente === "registro" ? delRegistro() : fuente.startsWith("remoto:") ? remotos(fuente.slice(7)) : JSON.parse(readFileSync(fuente, "utf8"));
   return all.filter((c) => !arg("--configs") || arg("--configs").split(",").includes(c.nombre));
 }
 
@@ -57,6 +66,16 @@ export function agentDir(c) {
   const d = join(SCRATCH, "agent-" + c.nombre);
   mkdirSync(d, { recursive: true });
   const real = join(homedir(), ".pilas", "agent");
+  if (c.remoto) {
+    const [provider, ...id] = c.remoto.split("/");
+    writeFileSync(join(d, "settings.json"), JSON.stringify({
+      defaultProvider: provider, defaultModel: id.join("/"), defaultThinkingLevel: c.thinking,
+      extensions: [join(ENGINE, "guard", "index.ts")], defaultTools: ["+tool_search"], retry: { maxRetries: 3, baseDelayMs: 2000 },
+    }, null, 2));
+    if (existsSync(join(real, "subagents.json"))) cpSync(join(real, "subagents.json"), join(d, "subagents.json"));
+    for (const f of ["auth.json", "models.json"]) if (!existsSync(join(d, f)) && existsSync(join(real, f))) linkSync(join(real, f), join(d, f));
+    return d;
+  }
   writeFileSync(join(d, "settings.json"), JSON.stringify({
     defaultProvider: "banco", defaultModel: "m", defaultThinkingLevel: c.thinking,
     extensions: [join(ENGINE, "guard", "index.ts")], defaultTools: ["+tool_search"], retry: { maxRetries: 2, baseDelayMs: 1000 },
@@ -70,6 +89,7 @@ export function agentDir(c) {
 }
 
 export async function servidor(c) {
+  if (c.remoto) return { srv: null, st: { parseErr: 0, tail: "", acc: 0, gen: 0 }, arranque: 0 };
   const log = join(SCRATCH, `servidor-${c.nombre}.log`);
   writeFileSync(log, "");
   const srv = spawn(c.exe, [...c.args, "--host", "127.0.0.1", "--port", String(PORT), "--no-webui", "--jinja"], { stdio: ["ignore", "pipe", "pipe"] });
@@ -91,6 +111,7 @@ export async function servidor(c) {
 }
 
 export async function apagar(srv) {
+  if (!srv) return;
   srv.kill(); spawnSync("taskkill", ["/T", "/F", "/PID", String(srv.pid)]); await sleep(5000);
 }
 
@@ -134,9 +155,11 @@ export async function correrPi(c, agent, prompt, dir, st, { limiteMs = 15 * 6000
   });
   const t0 = Date.now(), parse0 = st.parseErr, acc0 = st.acc, gen0 = st.gen;
   await req({ type: "get_state" });
-  const sm = await req({ type: "set_model", provider: "banco", modelId: "m" });
+  const [provider, ...mid] = (c.remoto ?? "banco/m").split("/");
+  const sm = await req({ type: "set_model", provider, modelId: mid.join("/") });
   if (!sm.success) throw new Error("set_model: " + JSON.stringify(sm).slice(0, 300));
   await req({ type: "set_thinking_level", level: c.thinking });
+  r.razonamiento = (await req({ type: "get_state" })).data?.thinkingLevel;
   await req({ type: "prompt", message: prompt });
   const fin = await Promise.race([listo, sleep(limiteMs).then(() => null)]);
   if (!fin) { r.abortada = true; await Promise.race([req({ type: "abort" }), sleep(15000)]); await Promise.race([listo, sleep(30000)]); }

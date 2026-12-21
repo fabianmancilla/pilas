@@ -190,6 +190,20 @@ try {
   check("retoma de otro modelo: le pasa la conversación", t3.data.text.startsWith("listo: Esta conversación la venía haciendo otro") && t3.data.text.includes("Hola GLM"), t3.data);
   await w3.stop();
 
+  // 2b. Razonamiento (docs/UX-RAZONAMIENTO.md): `-c model_reasoning_effort=<nivel>`; «auto» = el del modelo.
+  const we = start(["--session-id", "r-effort"], [], () => ({ value: "Rechazar" }));
+  const se = await we.req({ type: "set_thinking_level", level: "high" });
+  await we.turn("uno");
+  const effortArg = (a) => a.find((x) => typeof x === "string" && x.startsWith("model_reasoning_effort=")) ?? null;
+  const e1 = effortArg(lastArgs());
+  const stE = await we.req({ type: "get_state" });
+  await we.req({ type: "set_thinking_level", level: "auto" });
+  await we.turn("dos");
+  const e2 = effortArg(lastArgs());
+  check("razonamiento: -c model_reasoning_effort=high y get_state lo dice", se.success && e1 === "model_reasoning_effort=high" && stE.data.thinkingLevel === "high", { e1, st: stE.data?.thinkingLevel });
+  check("razonamiento: «auto» ya no lo pasa", e2 === null, e2);
+  await we.stop();
+
   // 3. Errores: Codex no instalado, sin sesión, error de la API.
   const w4 = start(["--session-id", "r-4"], [], () => ({ value: "Rechazar" }), { PILAS_CODEX_BIN: join(dir, "no-existe", "codex") });
   const r4 = await w4.turn("hola");

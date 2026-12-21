@@ -25,6 +25,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 import { SkillStore } from "../lib/skills-store.ts";
+import { completeQuick } from "../lib/thinking.ts";
 import {
   clip,
   MIN_USER_TURNS,
@@ -76,7 +77,7 @@ export default function (pi: ExtensionAPI) {
     if (!model) throw new Error("no hay modelo disponible para la retrospectiva");
     const name = `${model.provider}/${model.id}`;
     const complete: Complete = async (systemPrompt, prompt) => {
-      const reply = await ctx.modelRegistry.complete(model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });
+      const reply = await completeQuick(ctx.modelRegistry, model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });
       if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "error del modelo");
       return { text: textOf(reply.content), model: name };
     };

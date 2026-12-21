@@ -62,6 +62,15 @@ const resumeFile = arg("--session");
 let sessionId = arg("--session-id") ?? `cx-${Date.now()}`;
 const title = arg("--name");
 let model = arg("--codex-model") ?? "predeterminado";
+/** Razonamiento (`model_reasoning_effort` de Codex; docs/UX-RAZONAMIENTO.md). Sin él, el del modelo en el
+ *  catálogo de Codex. Lo pone Pilas con `set_thinking_level` (pool.rs); vale desde el siguiente mensaje. */
+let effort: string | undefined = effortOf(arg("--effort"));
+
+/** Un nivel de razonamiento para un CLI: `auto`, `off` o vacío = que decida el CLI. */
+function effortOf(level: unknown): string | undefined {
+  const l = String(level ?? "").trim();
+  return /^[a-z]{2,12}$/.test(l) && l !== "auto" && l !== "off" ? l : undefined;
+}
 const CODEX_BIN = process.env.PILAS_CODEX_BIN || "codex";
 const PROVIDER = "codex-cli";
 const HOOK = fileURLToPath(new URL("../guard/codex-hook.mjs", import.meta.url));
@@ -716,6 +725,8 @@ async function runProc(t: Turn, item: Queued): Promise<void> {
   const hooks = { start: hookCommand(node, HOOK, "start"), gate: hookCommand(node, HOOK, "gate"), post: hookCommand(node, HOOK, "post") };
   const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox() })];
   if (model && model !== "predeterminado") base.push("-m", model);
+  // Sin comillas: Codex toma como texto lo que no es TOML (y así no hay nada que escapar en el shell).
+  if (effort) base.push("-c", `model_reasoning_effort=${effort}`);
   const args = execArgs(base, codexThread, pics.paths);
   const { bin, argv, shell } = cliCommand(CODEX_BIN, args, "@openai/codex");
   await new Promise<void>((resolve) => {
@@ -879,7 +890,7 @@ async function onCommand(c: any) {
       return respond(id, type, {
         // `input`: Codex ve imágenes (`--image`; Pilas las manda dentro del mensaje, src-tauri/src/attachments.rs).
         model: { provider: PROVIDER, id: model, name: `Codex · ${model}`, input: ["text", "image"] },
-        thinkingLevel: "off",
+        thinkingLevel: effort ?? "off",
         isStreaming: !!turn,
         sessionFile,
         sessionId,
@@ -887,6 +898,10 @@ async function onCommand(c: any) {
         messageCount: messages.length,
         pendingMessageCount: turn?.queue.length ?? 0,
       });
+    case "set_thinking_level":
+      // Un proceso por mensaje: el nivel nuevo vale desde el siguiente.
+      effort = effortOf(c.level);
+      return respond(id, type);
     case "set_model": {
       if (c.provider !== PROVIDER) return respond(id, type, undefined, "Esta conversación la hace Codex: elige uno de sus modelos (o cambia quién lo hace).");
       if (c.modelId !== model) {

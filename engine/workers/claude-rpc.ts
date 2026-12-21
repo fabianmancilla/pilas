@@ -65,6 +65,15 @@ const resumeFile = arg("--session");
 let sessionId = arg("--session-id") ?? `cc-${Date.now()}`;
 const title = arg("--name");
 let model = arg("--claude-model") ?? "sonnet";
+/** Razonamiento (`--effort` de Claude Code; docs/UX-RAZONAMIENTO.md). Sin él, decide Claude Code. Lo pone
+ *  Pilas con `set_thinking_level` antes del primer mensaje (pool.rs) y al cambiarlo. */
+let effort: string | undefined = effortOf(arg("--effort"));
+
+/** Un nivel de razonamiento para un CLI: `auto`, `off` o vacío = que decida el CLI. */
+function effortOf(level: unknown): string | undefined {
+  const l = String(level ?? "").trim();
+  return /^[a-z]{2,12}$/.test(l) && l !== "auto" && l !== "off" ? l : undefined;
+}
 const CLAUDE_BIN = process.env.PILAS_CLAUDE_BIN || "claude";
 const PROVIDER = "claude-code";
 const cwd = process.cwd();
@@ -747,7 +756,7 @@ function startProc(): Proc {
   p.ready = (async () => {
     const extra = await changes.start();
     const iso = claudeIsolation(cwd);
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, "--append-system-prompt", CONTEXT, ...extra];
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", CONTEXT, ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
     const { bin, argv, shell } = command(args);
     let stderr = "";
@@ -1155,7 +1164,7 @@ async function onCommand(c: any) {
       return respond(id, type, {
         // `input`: Claude Code ve imágenes (Pilas las manda dentro del mensaje; src-tauri/src/attachments.rs).
         model: { provider: PROVIDER, id: model, name: `Claude Code · ${model}`, input: ["text", "image"] },
-        thinkingLevel: "off",
+        thinkingLevel: effort ?? "off",
         isStreaming: !!turn,
         sessionFile,
         sessionId,
@@ -1163,6 +1172,21 @@ async function onCommand(c: any) {
         messageCount: messages.length,
         pendingMessageCount: 0,
       });
+    case "set_thinking_level": {
+      const next = effortOf(c.level);
+      if (next !== effort) {
+        if (turn) return respond(id, type, undefined, "cambia el razonamiento cuando termine lo que está haciendo");
+        effort = next;
+        // Como con el modelo: el proceso viejo se suelta y el siguiente mensaje arranca otro con el nivel nuevo.
+        const old = proc;
+        proc = undefined;
+        if (old) {
+          old.c?.stdin?.end();
+          setTimeout(() => killTree(old.c), 5000);
+        }
+      }
+      return respond(id, type);
+    }
     case "set_model": {
       if (c.provider !== PROVIDER) return respond(id, type, undefined, "Esta conversación la hace Claude Code: elige Opus, Sonnet, Haiku o Fable (o cambia quién lo hace).");
       if (c.modelId !== model) {

@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { pickModel } from "./fallback-model.ts";
+import { completeQuick } from "./thinking.ts";
 import { textOf, type Complete } from "./retro-core.ts";
 
 /** ¿Corre en esta máquina? (como `pi.rs › is_local_model`): proveedor local o una URL a esta máquina. */
@@ -38,7 +39,8 @@ export async function helperModel(opts: { model?: string | null; fallbackModel?:
   if (!model) return undefined;
   const name = `${model.provider}/${model.id}`;
   const complete: Complete = async (systemPrompt, prompt) => {
-    const r = await registry.complete(model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });
+    // El nivel más bajo que admite el modelo, explícito (engine/lib/thinking.ts › quickReasoning).
+    const r = await completeQuick(registry, model, { systemPrompt, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] });
     if (r.stopReason === "error") throw new Error(r.errorMessage ?? "error del modelo");
     return { text: textOf(r.content), model: name };
   };

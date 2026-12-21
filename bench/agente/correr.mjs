@@ -8,6 +8,8 @@
 // configs.json: [{ "nombre", "exe", "args": [...llama-server], "thinking": "off"|"high", "thinkingFormat": "qwen-chat-template" }]
 // o «registro»: los modelos locales de Pilas tal como corren (pi.mjs › delRegistro), p. ej.
 //   node bench/agente/correr.mjs registro --configs qwen4-35b-a3b,glm-4.7-flash --nivel dificil
+// o «remoto:» con un nivel de razonamiento por modelo (sin servidor; cuentas de ~/.pilas/agent), p. ej.
+//   node bench/agente/correr.mjs remoto:zai/glm-5.4@low,zai/glm-5.4@max --nivel experto
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";

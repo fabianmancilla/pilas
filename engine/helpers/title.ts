@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { pickModel } from "../lib/fallback-model.ts";
+import { completeQuick } from "../lib/thinking.ts";
 
 const SYSTEM = [
   "Pones títulos a tareas de una lista de pendientes.",
@@ -64,7 +65,7 @@ async function main() {
   const model = pickModel(registry, dir, wanted);
   if (!model) throw new Error(wanted ? `no encontré el modelo ${wanted} ni otro con cuenta` : "no hay ningún modelo con cuenta");
 
-  const reply = await registry.complete(model, {
+  const reply = await completeQuick(registry, model, {
     systemPrompt: SYSTEM,
     messages: [{ role: "user", content: text.slice(0, 4000), timestamp: Date.now() }],
   });
