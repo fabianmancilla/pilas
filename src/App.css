@@ -28,7 +28,6 @@ select, input, textarea {
   padding: 6px 10px;
 }
 
-
 kbd {
   font-family: var(--mono);
   font-size: 11px;
@@ -303,7 +302,6 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 .link-row { border: none; background: none; padding: 0; text-align: left; cursor: pointer; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
-
 .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #e8edf5; color: var(--muted); white-space: nowrap; }
 .chip.late { background: #fdecec; color: var(--err); }
 /* El hito de una fila no le quita el lugar al título: se corta él (dice su nombre al pasar el ratón). */
@@ -368,7 +366,6 @@ table.diff tr.del td.sg { color: var(--err); }
 .pill.st-review, .pill.run-review, .pill.st-done { color: var(--ok); border-color: #bfe5cf; background: #eefaf3; }
 .pill.run-needs_you { color: #fff; background: var(--warn); border-color: var(--warn); }
 .pill.run-failed { color: var(--err); border-color: #f1c4c4; background: #fdf0f0; }
-
 
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: #fff; }
@@ -448,17 +445,14 @@ h1 .editable-input { font-size: inherit; font-weight: 700; letter-spacing: inher
 .setting-row select { width: 280px; max-width: 55%; }
 .setting-row .cap-input { width: 72px; height: 30px; text-align: right; }
 .setting-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
-.core-text { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 .warn { color: var(--warn); }
 button.link.recall-toggle { text-align: left; text-decoration: none; }
-/* Alta rápida que crece (Shift+Enter: otra línea); los botones aparecen al escribir. */
 
 .card-title { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 
 /* ---------- Tarea ---------- */
 .task { container: tarea / inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 /* Columna angosta (menú y Contexto abiertos a 900 px, vista previa): proyecto e hito caben en un renglón. */
-@container tarea (max-width: 560px) { .task-fields :is(.project-move, .milestone-move) { max-width: 150px; } }
 .task-head { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .crumbs .link { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; text-decoration: none; }
@@ -516,7 +510,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .cmd-hint { min-width: 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-foot { padding: 8px 16px; border-top: 1px solid var(--border); }
 
-
 /* ---------- Ventanas angostas (mínimo 900 px) ---------- */
 @media (max-width: 1180px) {
   .task-body { grid-template-columns: minmax(0, 1fr) 300px; }
@@ -530,7 +523,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
   .live-dot, .caret, .dot { animation: none !important; }
 }
 /* ---------- Restos compartidos (Rutinas vive en views/Routines.css) ---------- */
-.pill.on { color: var(--ok); border-color: #bfe5cf; background: #eefaf3; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .field > span { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .field textarea { resize: vertical; min-height: 64px; }
@@ -545,12 +537,6 @@ button.link.attn { color: var(--warn); font-weight: 600; }
 .shortcut-input { height: 30px; }
 .shortcut-input.rec { outline: 2px solid var(--accent); outline-offset: 2px; }
 .err-text { color: var(--err); margin: 0; }
-
-/* ─────────── Ruta (F4): hitos en Ahora · Siguiente · Después ─────────── */
-.export-menu { font-size: 12.5px; width: 120px; flex: none; }
-.milestone-move { font-size: 12px; padding: 1px 6px; border-color: transparent; background: transparent; color: var(--accent); max-width: 220px; }
-.milestone-move:hover { border-color: var(--border); background: #fff; }
-.chip.ms { background: #eef2fb; color: var(--accent); }
 
 /* ─────────── Planifica conmigo y propuestas (F4.3) ─────────── */
 .proposal { background: #fff; border: 1px solid #c9d4f2; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -584,18 +570,6 @@ button.link.attn { color: var(--warn); font-weight: 600; }
 .side .proposal { padding: 8px 10px; }
 .side .proposal-line { font-size: 12.5px; }
 
-/* ─────────── Revisión semanal (F4.4) ─────────── */
-.routine-suggest {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  margin-top: 6px;
-  border: 1px dashed #c9d4f2;
-  border-radius: 10px;
-}
-.routine-suggest .pill { font-size: 10.5px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
-.field > span.field-static { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); padding: 5px 0; }
 .proposal-project { font-size: 13px; }
 
 /* Ajustes › Pi: versión nueva, su prueba y sus notas. */
