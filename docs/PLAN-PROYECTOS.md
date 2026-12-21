@@ -423,6 +423,8 @@ Detalle en `docs/UX-RAZONAMIENTO.md`.
 | Motor: niveles que cambian de verdad la petición, ayudantes con el nivel más bajo, `--effort` (Claude Code) y `model_reasoning_effort` (Codex), banco remoto por nivel | `9a7e5ca` |
 | Rust: nivel por intento, proyecto y rutina (migración 10), en vivo con `set_thinking_level`, predeterminado por modelo (`modelThinkingLevels`) | `0452508` |
 | Ventana: junto al modelo en la tarea, proyecto, rutina, otro intento y Equipo › Modelos | `24ceb02` |
+| Compacto en la caja de la tarea (`short` e ícono en el `Select` del sistema) | `9cbd2e7` |
+| Medición: GLM-5.4 bajo 25/27 en 25 min contra alto 26/27 en 117 min (UX-RAZONAMIENTO §7) | este commit |
 
 ### Fase 5: interfaz nueva (en curso, 9 dic)
 

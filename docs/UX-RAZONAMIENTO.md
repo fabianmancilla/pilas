@@ -1,7 +1,8 @@
 # Razonamiento: cuánto piensa el modelo (21 dic 2026)
 
 Pedido: «investiga cómo podemos añadir nivel de thinking a los modelos elegidos en Pilas» y luego «haz todas
-las fases». Commits: `9a7e5ca` (motor), `0452508` (Rust), `24ceb02` (ventana).
+las fases». Commits: `9a7e5ca` (motor), `0452508` (Rust), `24ceb02` (ventana), `9cbd2e7` (compacto en la caja
+de la tarea).
 
 ## 1. Qué hace la industria
 
@@ -40,7 +41,7 @@ modelo tiene algo que elegir.
 
 | Lugar | Qué muestra | Qué guarda |
 |---|---|---|
-| Tarea, línea de abajo de la caja | «razonamiento alto» junto al modelo; el menú marca el **predeterminado** y da una pista (más rápido, lo más profundo y lo más lento) | `runs.thinking` del intento; en vivo, `set_thinking_level` y aviso «Razonamiento bajo desde el siguiente mensaje» |
+| Tarea, línea de abajo de la caja | Ícono + «alto» junto al modelo (compacto: a 1040 px el modelo no se recorta); el menú dice «razonamiento alto», marca el **predeterminado** y da una pista (más rápido, lo más profundo y lo más lento) | `runs.thinking` del intento; en vivo, `set_thinking_level` y aviso «Razonamiento bajo desde el siguiente mensaje» |
 | Proyecto, «Sus tareas usan» | Junto a su modelo (solo si el proyecto tiene modelo propio) | `projects.default_thinking`; cambiar el modelo del proyecto lo borra |
 | Rutina | Campo «Razonamiento» debajo de «Quién lo hace» | `routines.thinking` |
 | Otro intento (Resultados) | Junto al modelo; empieza con el del intento anterior y vuelve al del modelo si cambias el modelo | `runs.thinking` del nuevo |
@@ -90,9 +91,31 @@ como `ultra`; Pi recorta lo que el modelo no admite.
   máximo con el predeterminado marcado) y rutina revisados con capturas.
 - **Sin probar en vivo:** Codex (no hay Codex con sesión en la copia de prueba); se cubre con el CLI falso.
 
-## 7. Medición (banco del agente, GLM por z.ai)
+## 7. Medición (banco del agente, GLM por z.ai, 21 dic)
 
-Ver §7.1 al terminar el banco (corre en segundo plano; resultados en `scratch/razonamiento`).
+27 tareas de código con pruebas ocultas (12 fáciles, 8 difíciles, 7 expertas), una semilla, las cinco
+configuraciones a la vez contra z.ai (`bench/agente/correr.mjs remoto:…`). Resueltas = pasan las pruebas ocultas.
+
+| Modelo · razonamiento | Resueltas | Fáciles | Difíciles | Expertas | Mediana por tarea | Tiempo total | Tokens de salida |
+|---|---|---|---|---|---|---|---|
+| GLM-5.4 · bajo | 25/27 | 12/12 | 7/8 | 6/7 | 44 s | 25 min | 46 k |
+| GLM-5.4 · alto (el de hoy) | 26/27 | 12/12 | 7/8 ¹ | 7/7 | 184 s | 117 min | 344 k |
+| GLM-5.4 · máximo | 26/27 | 12/12 | 7/8 | 7/7 | 202 s | 104 min | 323 k |
+| GLM-5-Turbo · no | 23/27 | 12/12 | 5/8 | 6/7 | 20 s | 15 min | 45 k |
+| GLM-5-Turbo · sí (el de hoy) | 25/27 | 12/12 | 7/8 | 6/7 | 53 s | 41 min | 165 k |
+
+¹ La que falló se abortó a los 15 min con 3 turnos y 104 tokens: el proveedor se quedó colgado, no fue el
+razonamiento. Las corridas de alto y máximo se cortaron a mitad (sin error en el registro) y sus 3 y 2 tareas
+faltantes se corrieron después, por separado.
+
+Lectura (una semilla: 1 tarea de diferencia es ruido):
+
+- **GLM-5.4 en «bajo» resuelve casi lo mismo en la cuarta parte del tiempo y con la séptima parte de tokens.**
+  La única diferencia fue una tarea experta (`api-compat`) que «bajo» no resolvió; «máximo» no aportó nada sobre
+  «alto». Recomendación: predeterminado «bajo» para GLM-5.4 (Equipo › Modelos) y «alto» en la tarea cuando
+  sea difícil. No se cambió solo: es la configuración real del usuario.
+- **GLM-5-Turbo sí gana con razonamiento** en lo difícil (5/8 → 7/8) a ~2.7× el tiempo: dejarlo en «sí».
+- En las fáciles, todo resuelve todo: lo único que cambia es la espera (15 s a 3 min por tarea).
 
 ## 8. Límites
 
