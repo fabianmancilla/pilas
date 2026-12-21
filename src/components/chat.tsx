@@ -626,7 +626,10 @@ function turnStats(ps: Part[]) {
   let open = false;
   for (const p of ps) {
     if (p.at && (!start || p.at < start)) start = p.at;
-    if (p.end && p.end > end) end = p.end;
+    // El fin es lo último que se sabe: el fin de un paso o, si no lo trae (una respuesta, los subagentes),
+    // cuándo apareció. Solo con `end`, un turno que acaba en una respuesta duraba «0 s».
+    const last = Math.max(p.end ?? 0, p.at ?? 0);
+    if (last > end) end = last;
     if (p.kind === "steps") {
       steps += p.steps.length;
       if (p.steps.some((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming))) open = true;

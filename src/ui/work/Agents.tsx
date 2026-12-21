@@ -22,7 +22,7 @@ import { agoShort, hm, hms, span } from "./time";
 /** «13:43–13:58 · 15 min», o «13:43 · 24 s» si fue en el mismo minuto. */
 export const fromTo = (a: number, b: number) => `${hm(a)}${hm(b) !== hm(a) ? `–${hm(b)}` : ""} · ${span(b - a)}`;
 import { useSubagentSteps } from "./subagentSteps";
-import { clock, Inline, StepRow, useTick } from "./Work";
+import { clock, Inline, plainPreview, StepRow, useTick } from "./Work";
 
 /** `stop`: lo detuviste tú (no es una falla). */
 export type AgentState = "run" | "done" | "fail" | "stop";
@@ -201,7 +201,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
         <pre className="sa-error">{a.error.slice(0, 600)}</pre>
       ) : a.result ? (
         <div className="sa-result">
-          <Inline text={a.result.slice(0, 600)} />
+          <Inline text={plainPreview(a.result).slice(0, 600)} />
         </div>
       ) : null}
       {a.lastSteer && live && (

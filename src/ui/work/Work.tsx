@@ -23,11 +23,23 @@ export function Inline({ text }: { text: string }) {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(m[1] !== undefined ? <code key={m.index}>{m[1]}</code> : <b key={m.index}>{m[2]}</b>);
+    // Lo resaltado puede traer código adentro («**No hay `package.json`**»).
+    out.push(m[1] !== undefined ? <code key={m.index}>{m[1]}</code> : <b key={m.index}>{m[2].includes("`") ? <Inline text={m[2]} /> : m[2]}</b>);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return <>{out}</>;
+}
+
+/** Markdown para una vista previa de pocas líneas (lo que entregó un subagente): sin «#» de títulos, las
+ *  listas con «•», sin citas ni líneas vacías (cada línea cuenta cuando se ven tres). Lo demás, con Inline. */
+export function plainPreview(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, "[código]")
+    .split("\n")
+    .map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/^(\s*)[-*+]\s+/, "$1• ").replace(/^\s*>\s?/, "").trimEnd())
+    .filter((l) => l.trim() && !/^\s*([-*_])\1{2,}\s*$/.test(l))
+    .join("\n");
 }
 
 /** Vuelve a pintar cada segundo mientras `on` (relojes de lo que corre). */
