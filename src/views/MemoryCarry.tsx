@@ -324,8 +324,11 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
             <Icon name="check" small />
             <span>
               Trajiste {applied.imported} {applied.imported === 1 ? "nota" : "notas"} de «{applied.title}».{" "}
-              {applied.pending > 0 ? `${applied.pending} ${applied.pending === 1 ? "espera" : "esperan"} tu visto bueno en «Por revisar»; ` : ""}
-              {applied.imported - applied.pending > 0 ? "las demás ya se usan y aparecen como nuevas." : ""}
+              {applied.pending > 0
+                ? `${applied.pending} ${applied.pending === 1 ? "espera" : "esperan"} tu visto bueno en «Por revisar»${applied.imported - applied.pending > 0 ? "; las demás ya se usan y aparecen como nuevas." : "."}`
+                : applied.imported === 1
+                  ? "Ya se usa y aparece como nueva."
+                  : "Ya se usan y aparecen como nuevas."}
             </span>
           </div>
           <div className="mm-row-actions">

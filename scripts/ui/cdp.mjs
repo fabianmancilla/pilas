@@ -5,6 +5,8 @@
 //   key "<combo>"                    → p. ej. "Enter", "Control+k", "Escape", "Control+Enter"
 //   type "<texto>"                   → inserta texto en el elemento con foco
 //   move <x> <y>                     → mueve el ratón (para probar estados :hover)
+//   file "<selector>" <ruta>…        → pone archivos de verdad en un <input type=file> (como elegirlos)
+//   drop <x> <y> <ruta>…             → suelta archivos de verdad en ese punto (como arrastrarlos del Explorador)
 //   reset                            → quita el viewport forzado
 const [port, cmd, ...args] = process.argv.slice(2);
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -80,6 +82,22 @@ if (cmd === "eval") {
 } else if (cmd === "move") {
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: +args[0], y: +args[1] });
   out = "ok";
+} else if (cmd === "file") {
+  const [selector, ...files] = args;
+  const doc = await send("DOM.getDocument", { depth: 0 });
+  const q = await send("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector });
+  if (!q.result?.nodeId) throw new Error(`no hay ${selector}`);
+  const r = await send("DOM.setFileInputFiles", { nodeId: q.result.nodeId, files });
+  out = r.error ? { error: r.error.message } : "ok";
+} else if (cmd === "drop") {
+  const [x, y, ...files] = args;
+  const data = { items: [], files, dragOperationsMask: 1 };
+  let err;
+  for (const type of ["dragEnter", "dragOver", "drop"]) {
+    const r = await send("Input.dispatchDragEvent", { type, x: +x, y: +y, data });
+    if (r.error) err = r.error.message;
+  }
+  out = err ? { error: err } : "ok";
 }
 console.log(typeof out === "string" ? out : JSON.stringify(out, null, 1));
 ws.close();
