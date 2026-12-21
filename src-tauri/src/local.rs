@@ -52,11 +52,11 @@ pub struct EngineBuild {
 /// (docs/MOTORES-LOCALES.md §6). Digest del zip confirmado con la API de GitHub.
 #[cfg(windows)]
 pub const ENGINE: EngineBuild = EngineBuild {
-    name: "llama.cpp ROCm gfx1151 (Lemonade b1404)",
-    dir: "llamacpp-rocm-lemonade/b1404",
-    exe_sha256: "c0e71a97b06d34de8b6f287bf03ecca8b27072d75d9c7313a2bac3d8113277dc",
-    zip_url: "https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1404/llama-b1404-windows-rocm-gfx1151-x64.zip",
-    zip_sha256: "4d17d5c9dd34b2b74135a7b485cb543c66b758a51c923c22a2b985dc4530cce0",
+    name: "llama.cpp ROCm gfx1151 (Lemonade b1412)",
+    dir: "llamacpp-rocm-lemonade/b1412",
+    exe_sha256: "169c524c3d634eb9377bef8955924a3b2be4b5422fb84895799efc7711900239",
+    zip_url: "https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1412/llama-b1412-windows-rocm-gfx1151-x64.zip",
+    zip_sha256: "48f3aeaaf05d44e26459d06cb7fb718e871d5cf6c46286b5013a171915856ba8",
 };
 
 /// macOS con Apple Silicon: el build oficial de ggml-org con Metal (el mismo b13146 auditado en §4).

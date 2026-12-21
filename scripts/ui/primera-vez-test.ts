@@ -104,10 +104,10 @@ caso("modelos locales: sin ninguno no hay fila; el flujo de Equipo en Windows y 
 });
 
 caso("el motor por plataforma: quién lo publica y su build", () => {
-  assert.equal(lf.engineOrg("https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1404/llama-b1404-windows-rocm-gfx1151-x64.zip"), "lemonade-sdk");
+  assert.equal(lf.engineOrg("https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1412/llama-b1412-windows-rocm-gfx1151-x64.zip"), "lemonade-sdk");
   assert.equal(lf.engineOrg("https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-arm64.tar.gz"), "ggml-org");
   assert.equal(lf.engineOrg(""), null);
-  assert.equal(lf.engineBuild("llama.cpp ROCm gfx1151 (Lemonade b1404)"), "b1404");
+  assert.equal(lf.engineBuild("llama.cpp ROCm gfx1151 (Lemonade b1412)"), "b1412");
   assert.equal(lf.engineBuild("llama.cpp Metal (ggml-org b13146)"), "b13146");
   assert.equal(lf.engineBuild("sin motor para este equipo"), null);
 });

@@ -34,7 +34,7 @@ export function delRegistro() {
   const reg = JSON.parse(readFileSync(join(homedir(), ".pilas", "motores", "modelos.json"), "utf8"));
   const agente = arg("--agente") ?? join(homedir(), ".pilas", "agent");
   const pi = JSON.parse(readFileSync(join(agente, "models.json"), "utf8")).providers?.local?.models ?? [];
-  const exe = join(homedir(), ".pilas", "motores", "llamacpp-rocm-lemonade", "b1404", "llama-server.exe");
+  const exe = join(homedir(), ".pilas", "motores", "llamacpp-rocm-lemonade", "b1412", "llama-server.exe");
   return reg.modelos.map((m) => {
     const vista = pi.find((x) => x.id === m.id);
     if (!vista) throw new Error(`${m.id} no está en ${join(agente, "models.json")}: abre Pilas una vez (lo genera) o usa --agente`);
