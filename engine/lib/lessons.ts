@@ -5,10 +5,12 @@
  * memoria es opcional: si falla, no se agrega nada.
  */
 import { HANDOFF, pickRecall } from "./memory-recall.ts";
+import { memoryOff } from "./memory-taint.ts";
 import { memoryRuntime } from "./memory-runtime.ts";
 import { projectRoot } from "./project.ts";
 
 export async function lessonsFor(task: string, cwd: string): Promise<{ block: string; ids: string[] }> {
+  if (memoryOff()) return { block: "", ids: [] }; // tarea sin memoria
   try {
     const { store } = memoryRuntime();
     const project = projectRoot(cwd);

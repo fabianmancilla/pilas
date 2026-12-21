@@ -43,6 +43,8 @@ const OPS: &[(&str, bool, u64)] = &[
     // M6: aplicar una propuesta puede reescribir una nota (su vector); descartarla, no.
     ("suggestion-apply", true, 60),
     ("suggestion-dismiss", false, 15),
+    // M7: confiar en fuentes de fuera (y aprobar lo que esperaba solo por ellas).
+    ("trust", false, 30),
 ];
 
 /// Rutas comparables (Windows): mismas barras, sin barra final, sin mayúsculas.

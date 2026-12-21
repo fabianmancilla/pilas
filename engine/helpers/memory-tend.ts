@@ -43,7 +43,8 @@ async function main() {
   const { store, dir } = memoryRuntime();
   // Solo un modelo remoto: esto corre sin nadie mirando y no debe cargar uno local pesado.
   const model = input.noModel ? undefined : await helperModel({ model: input.model, fallbackModel: input.fallbackModel, envVar: "PILAS_RETRO_MODEL", remoteOnly: true });
-  const report = await tend(store, { complete: model?.complete, model: model?.name ?? null, core: coreIO(dir), maxCalls: input.maxCalls });
+  // Las conversaciones viven junto a la memoria (pool.rs › sessions_root = <agente>/sessions).
+  const report = await tend(store, { complete: model?.complete, model: model?.name ?? null, core: coreIO(dir), maxCalls: input.maxCalls, sessionsDir: join(dirname(dir), "sessions") });
   process.stdout.write(`${JSON.stringify(report)}\n`);
 }
 

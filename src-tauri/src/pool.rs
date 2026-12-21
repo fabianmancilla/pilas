@@ -767,6 +767,19 @@ impl Pool {
         Ok(proc)
     }
 
+    /// Tarea sin memoria (M7): los procesos vivos de la tarea lo aplican ya (`/pilas-memory`); los que
+    /// arranquen después lo reciben como `PILAS_MEMORY=0` (`spawn_for`). No despierta a nadie.
+    pub async fn memory_mode(&self, task_id: &str, off: bool) -> R<()> {
+        for run in self.db.runs_for_task(task_id)? {
+            if let Some(proc) = self.proc_of(&run.id) {
+                let cmd = format!("/pilas-memory {}", if off { "off" } else { "on" });
+                let resp = proc.request(json!({"type": "prompt", "message": cmd}), Duration::from_secs(30)).await?;
+                ok_or_error(&resp)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Modelo y permisos de una ejecución: se guardan (valen al reanudar) y, si el proceso está
     /// vivo, se aplican ya.
     pub async fn set_options(&self, run_id: &str, model: Option<String>, permission_mode: Option<String>) -> R<Run> {
@@ -1257,6 +1270,10 @@ impl Pool {
         ];
         if let Some(mode) = &run.permission_mode {
             env.push(("PILAS_PERMISSIONS".to_string(), mode.clone()));
+        }
+        // Tarea sin memoria (M7): ni usa ni guarda notas (engine/extensions/memory.ts).
+        if task.memory_off {
+            env.push(("PILAS_MEMORY".to_string(), "0".to_string()));
         }
         if run.unattended {
             // Rutina sin supervisión (F3.3): nadie responde; lo que necesita permiso se niega y queda

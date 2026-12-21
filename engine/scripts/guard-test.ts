@@ -32,10 +32,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   check("liberación idempotente", lm.inUse() === undefined);
 }
 
+// Como Pi: varios manejadores del mismo evento corren en orden; el primero que devuelve algo decide.
+function onto(h: Record<string, Function>) {
+  return (ev: string, fn: Function) => {
+    const prev = h[ev];
+    h[ev] = prev ? async (...a: unknown[]) => (await prev(...a)) ?? (await fn(...a)) : fn;
+  };
+}
+
 // 2. Lanzar subagentes: rechaza otro modelo local si ya hay uno en uso.
 {
   const handlers: Record<string, Function> = {};
-  const pi = { on: (ev: string, fn: Function) => (handlers[ev] = fn) } as any;
+  const pi = { on: onto(handlers) } as any;
   guard(pi);
   const models = [
     { provider: "lmstudio", id: "lfm3-1.7b", name: "LFM3" },
@@ -71,7 +79,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   };
   const make = () => {
     const h: Record<string, Function> = {};
-    guard({ on: (ev: string, fn: Function) => (h[ev] = fn) } as any);
+    guard({ on: onto(h) } as any);
     return h;
   };
   const h = make();
@@ -162,7 +170,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   };
   const h: Record<string, Function> = {};
   const tools: Record<string, any> = {};
-  guard({ on: (ev: string, fn: Function) => (h[ev] = fn), registerTool: (t: any) => (tools[t.name] = t) } as any);
+  guard({ on: onto(h), registerTool: (t: any) => (tools[t.name] = t) } as any);
   const ctx = { hasUI: true, ui, cwd: dir, sessionManager: {} };
   await h.session_start({}, ctx);
   const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
@@ -282,7 +290,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   writeFileSync(j(dir, ".pi", "agents", "revisor.md"), '---\nname: revisor\ndisplay_name: "Revisor"\npilas_permisos: mirar\n---\nRevisa.\n');
   writeFileSync(j(dir, ".pi", "agents", "editor.md"), "---\nname: editor\npilas_permisos: editar\n---\nEdita.\n");
   const h: Record<string, Function> = {};
-  guard({ on: (ev: string, fn: Function) => (h[ev] = fn), registerTool: () => undefined, getAllTools: () => [] } as any);
+  guard({ on: onto(h), registerTool: () => undefined, getAllTools: () => [] } as any);
   let asked = 0;
   guardRuntime().ask = (async () => ((asked++), "once")) as any;
   const sub = (type: string) => ({ hasUI: false, cwd: dir, sessionManager: { getSessionName: () => `${type}#ab12` } });

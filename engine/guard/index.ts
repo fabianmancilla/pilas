@@ -20,6 +20,9 @@
  *    niega sin preguntar, sea cual sea el modo de la tarea. Vale en sus subagentes y, cuando el agente
  *    ES quien hace la tarea (`PILAS_AGENT_PERM`, src-tauri/src/worker.rs), en la sesión principal y en
  *    todos los subagentes que lance.
+ * 8. Lo que entra de fuera (M7, ../lib/memory-taint.ts): cada resultado que trae contenido de internet,
+ *    de un archivo bajado, de la pantalla u otro MCP se anota para la conversación, también desde los
+ *    subagentes; lo que se guarde en la memoria desde ahí espera tu visto bueno.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
@@ -30,6 +33,7 @@ import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
 import { builtinScript, classify, discardTargets, scriptPaths } from "../lib/policy.ts";
+import { externalSources, noteExternal } from "../lib/memory-taint.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
@@ -197,6 +201,24 @@ export default function (pi: ExtensionAPI) {
   });
 
   // --- modelo local: reclamo por corrida + espera por petición ---
+  // 8. Contenido de fuera: se anota al pedirla (Pi revisa una por una las de un mensaje antes de correrlas
+  // juntas: un memory_save en paralelo ya lo ve) y al terminar (lo que solo dice el resultado). Lo deja en
+  // la sesión la extensión de memoria, en la principal.
+  pi.on("tool_call", async (event: any, ctx: any) => {
+    try {
+      noteExternal(externalSources(event.toolName, event.input, { cwd: ctx.cwd }));
+    } catch {
+      /* nunca frena una herramienta */
+    }
+  });
+  pi.on("tool_result", async (event: any, ctx: any) => {
+    try {
+      noteExternal(externalSources(event.toolName, event.input, { cwd: ctx.cwd, details: event.details }));
+    } catch {
+      /* nunca frena una herramienta */
+    }
+  });
+
   pi.on("agent_start", async (_e: any, ctx: any) => {
     if (isLocalModel(ctx.model)) rt.local.claim(instance, modelKey(ctx.model));
   });

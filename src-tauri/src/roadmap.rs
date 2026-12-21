@@ -650,6 +650,7 @@ fn apply_task(conn: &Connection, project_id: &str, t: &ProposedTask, milestone: 
             updated_at: now,
             done_at: None,
             kind: "work".into(),
+            memory_off: false,
         };
         insert_task(conn, &task)?;
         report.tasks_created += 1;

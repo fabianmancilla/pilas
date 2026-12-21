@@ -11,17 +11,22 @@
  * Con modelo (si hay uno con cuenta; pocas llamadas y nunca la misma propuesta dos veces):
  *  - unir: dos notas que dicen casi lo mismo (≥ 0.80) → propone el texto unido;
  *  - para todo: lo mismo en dos proyectos → propone una sola nota para todo;
- *  - lección: lo que se repite en los resúmenes de varias conversaciones de un proyecto.
+ *  - lección: lo que se repite en los resúmenes de varias conversaciones de un proyecto;
+ *  - lección de la fricción (M7, técnica 13): el mismo error de herramienta en 3 o más conversaciones,
+ *    o tus correcciones a media tarea que se repiten en un proyecto.
  * Lo que cambia texto, alcance o «Siempre presente» es una PROPUESTA (Memoria › Por revisar › Pilas
  * propone): nada de eso se aplica sin ti.
  */
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { cosine } from "./embedder.ts";
 import { citedPaths, missingEvidence } from "./memory-evidence.ts";
 import { approxTokens } from "./memory-recall.ts";
 import { DAY_MS, DOUBT_DAYS, SIMILAR_AT, stale } from "./memory-rules.ts";
 import type { MemoryStore, Note, Suggestion } from "./memory-store.ts";
-import type { Complete } from "./retro-core.ts";
+import { recordFrictions, type Complete } from "./retro-core.ts";
+import { memoryWasOff } from "./memory-taint.ts";
 
 /** Siempre presente (core.md): solo lo escribes tú; aplicar una propuesta es escribirlo tú. */
 export type CoreIO = { read(): string; write(text: string): void; cap: number };
@@ -34,6 +39,8 @@ export type TendReport = {
   stale: number;
   archived: number;
   proposed: { merge: number; global: number; core: number; lesson: number };
+  /** Fricción nueva leída de las conversaciones (técnica 13). */
+  frictions?: number;
   calls: number;
   model: string | null;
   error?: string;
@@ -43,11 +50,20 @@ export type TendReport = {
 const CORE_MIN_USEFUL = 5;
 /** Resúmenes nuevos de un proyecto para buscar ahí una lección. */
 const DISTILL_MIN_EPISODES = 3;
+/** Fricción que se mira: la de los últimos 30 días; un error cuenta desde que sale en 3 conversaciones. */
+const FRICTION_DAYS = 30;
+const FRICTION_MIN_SESSIONS = 3;
+const CORRECTIONS_MIN = 3;
 
 const MERGE_SYSTEM =
   "Unes notas de la memoria de un asistente. Escribe UNA sola nota en español que conserve todo lo que dicen (nombres, rutas, comandos, versiones), sin repetir, en 1 a 3 frases autocontenidas. Si se contradicen, quédate con la más reciente (la última de la lista). Responde solo con el texto de la nota.";
 const DISTILL_SYSTEM =
   "Lees resúmenes de conversaciones de un asistente con su usuario en un mismo proyecto. Busca reglas o datos durables que se desprendan de VARIAS conversaciones (una trampa que se repite, una preferencia, cómo se hace algo ahí). Máximo 2, cada uno autocontenido en 1 a 2 frases, en español, con nombres concretos. No repitas lo que ya está en LO QUE YA SABE. Responde solo con JSON: un arreglo de cadenas; [] si no hay nada que valga la pena.";
+
+const FRICTION_SYSTEM =
+  "Lees un error de herramienta que se repitió en varias conversaciones de un asistente de programación con su usuario. Si de ahí sale una regla durable para evitarlo (cómo se hace bien en esa máquina o proyecto, qué revisar antes), escríbela en español en 1 a 2 frases autocontenidas, con nombres concretos. Si es un error casual sin nada que aprender, o ya está en LO QUE YA SABE, responde []. Responde solo con JSON: un arreglo con a lo más una cadena.";
+const CORRECTIONS_SYSTEM =
+  "Lees correcciones que un usuario le hizo a su asistente a media tarea, en varias conversaciones de un mismo proyecto. Busca lo que corrige más de una vez (una preferencia, una forma de hacer algo ahí) y escríbelo como regla durable en español, 1 a 2 frases autocontenidas, con nombres concretos. Máximo 2. No repitas lo que ya está en LO QUE YA SABE. Responde solo con JSON: un arreglo de cadenas; [] si nada se repite.";
 
 const key = (kind: string, parts: string[]) => `${kind}:${[...parts].sort().join(",")}`;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
@@ -64,8 +80,83 @@ function parseList(text: string): string[] {
   }
 }
 
+const clipText = (s: string, n: number) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/**
+ * La fricción de las conversaciones que cambiaron desde la última pasada (también las de antes de que
+ * la retrospectiva la guardara). Sin subagentes ni conversaciones sin memoria.
+ */
+export function scanFrictions(store: MemoryStore, dir: string, now = Date.now()): number {
+  const since = Math.max(Number(store.meta("friction.scan") ?? 0), now - FRICTION_DAYS * DAY_MS);
+  let newest = since;
+  let n = 0;
+  const walk = (d: string, depth: number) => {
+    let list;
+    try {
+      list = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const f of list) {
+      const p = join(d, f.name);
+      if (f.isDirectory()) {
+        if (depth < 2) walk(p, depth + 1);
+        continue;
+      }
+      if (!f.name.endsWith(".jsonl")) continue;
+      let mtime: number;
+      try {
+        mtime = statSync(p).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (mtime <= since) continue;
+      newest = Math.max(newest, mtime);
+      n += frictionsOfFile(store, p);
+    }
+  };
+  walk(dir, 0);
+  store.setMeta("friction.scan", String(Math.floor(newest)));
+  return n;
+}
+
+function frictionsOfFile(store: MemoryStore, path: string): number {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return 0;
+  }
+  const entries: any[] = [];
+  let cwd: string | undefined;
+  for (const line of text.split("\n")) {
+    // Solo lo que hace falta: el encabezado, su nombre, la fricción y si se pidió sin memoria.
+    if (!line.includes('"type":"session') && !line.includes('"pilas-friction"') && !line.includes('"pilas-no-memory"')) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e.type === "session") {
+        if (e.parentSession) return 0; // subagente
+        cwd = e.cwd;
+      }
+      if (e.type === "session_info" && /#[0-9a-f]{8}$/i.test(String(e.name ?? ""))) return 0;
+      entries.push(e);
+    } catch {
+      /* línea dañada */
+    }
+  }
+  if (memoryWasOff(entries)) return 0;
+  const frictions = entries.filter((e) => e.type === "custom" && e.customType === "pilas-friction").map((e) => e.data);
+  return frictions.length ? recordFrictions(store, path, cwd, frictions) : 0;
+}
+
 /** Una pasada de cuidado. `complete` = el modelo (sin él, solo lo que no lo necesita). */
-export async function tend(store: MemoryStore, deps: { complete?: Complete; model?: string | null; core?: CoreIO; maxCalls?: number; now?: number } = {}): Promise<TendReport> {
+export async function tend(
+  store: MemoryStore,
+  deps: { complete?: Complete; model?: string | null; core?: CoreIO; maxCalls?: number; now?: number; sessionsDir?: string } = {},
+): Promise<TendReport> {
   const t0 = Date.now();
   const now = deps.now ?? Date.now();
   const r: TendReport = { at: now, ms: 0, evidenced: 0, missing: 0, stale: 0, archived: 0, proposed: { merge: 0, global: 0, core: 0, lesson: 0 }, calls: 0, model: deps.model ?? null };
@@ -96,6 +187,9 @@ export async function tend(store: MemoryStore, deps: { complete?: Complete; mode
       r.archived++;
     }
   }
+  // 3b. La fricción de las conversaciones (sin modelo: solo se lee y se guarda).
+  if (deps.sessionsDir) r.frictions = scanFrictions(store, deps.sessionsDir, now);
+
   // 4. Para Siempre presente (sin modelo): lo «para todo» que ayudó muchas veces.
   const coreText = deps.core?.read() ?? "";
   for (const n of store.all()) {
@@ -158,6 +252,61 @@ export async function tend(store: MemoryStore, deps: { complete?: Complete; mode
           if (store.suggest({ kind: "lesson", notes: fresh.map((e) => e.id), text: lesson, detail: { project }, key: `lesson:${hash(project + lesson)}` })) r.proposed.lesson++;
         }
       }
+      // Lo que ya sabe con otras palabras no se propone (para las lecciones de la fricción).
+      const knownAlready = async (lesson: string) => {
+        if (!(await store.canEmbed(2000))) return false;
+        const v = await store.embedDocument(lesson);
+        return live.some((n) => {
+          const w = vecs.get(n.id);
+          return !!w && cosine(v, w) >= SIMILAR_AT;
+        });
+      };
+      const knownFor = (project: string | null) =>
+        live
+          .filter((n) => n.scope === "global" || (project && n.project === project))
+          .map((n) => `- ${n.text}`)
+          .join("\n")
+          .slice(0, 5000);
+      // Fricción: el mismo error en varias conversaciones.
+      const recent = store.frictionsSince(now - FRICTION_DAYS * DAY_MS);
+      const groups = new Map<string, { sessions: Set<string>; projects: Set<string | null>; examples: string[] }>();
+      for (const f of recent) {
+        if (!f.sig) continue;
+        const g = groups.get(f.sig) ?? groups.set(f.sig, { sessions: new Set(), projects: new Set(), examples: [] }).get(f.sig)!;
+        g.sessions.add(f.session);
+        g.projects.add(f.project);
+        if (g.examples.length < 3 && !g.examples.includes(f.detail)) g.examples.push(f.detail);
+      }
+      const repeated = [...groups.entries()].filter(([, g]) => g.sessions.size >= FRICTION_MIN_SESSIONS).sort((a, b) => b[1].sessions.size - a[1].sessions.size);
+      for (const [sig, g] of repeated) {
+        if (r.calls >= maxCalls) break;
+        const seenKey = `friction.seen:${hash(sig)}`;
+        const seen = Number(store.meta(seenKey) ?? 0);
+        if (seen && g.sessions.size < seen + FRICTION_MIN_SESSIONS) continue; // ya se miró con casi las mismas
+        const project = g.projects.size === 1 ? [...g.projects][0] : null;
+        const text = await ask(FRICTION_SYSTEM, `EL MISMO ERROR EN ${g.sessions.size} CONVERSACIONES:\n${g.examples.map((e) => `- ${clipText(e, 400)}`).join("\n")}\n\nLO QUE YA SABE:\n${knownFor(project) || "(nada)"}`);
+        store.setMeta(seenKey, String(g.sessions.size));
+        for (const lesson of parseList(text).slice(0, 1)) {
+          if (await knownAlready(lesson)) continue;
+          if (store.suggest({ kind: "lesson", notes: [], text: lesson, detail: { project, from: "friction", sessions: g.sessions.size, example: clipText(g.examples[0], 200) }, key: `lesson:${hash((project ?? "") + lesson)}` }))
+            r.proposed.lesson++;
+        }
+      }
+      // Tus correcciones a media tarea que se repiten en un proyecto.
+      const corrections = new Map<string, typeof recent>();
+      for (const f of recent) if (f.kind === "correccion_usuario" && f.project) (corrections.get(f.project) ?? corrections.set(f.project, []).get(f.project)!).push(f);
+      for (const [project, list] of corrections) {
+        if (r.calls >= maxCalls) break;
+        const since = Number(store.meta(`friction.corr:${project}`) ?? 0);
+        const fresh = list.filter((f) => f.at > since);
+        if (fresh.length < CORRECTIONS_MIN || new Set(fresh.map((f) => f.session)).size < 2) continue;
+        const text = await ask(CORRECTIONS_SYSTEM, `LO QUE YA SABE:\n${knownFor(project) || "(nada)"}\n\nCORRECCIONES:\n${fresh.map((f) => `- ${clipText(f.detail, 300)}`).join("\n").slice(0, 6000)}`);
+        store.setMeta(`friction.corr:${project}`, String(fresh[fresh.length - 1].at));
+        for (const lesson of parseList(text)) {
+          if (await knownAlready(lesson)) continue;
+          if (store.suggest({ kind: "lesson", notes: [], text: lesson, detail: { project, from: "corrections", count: fresh.length }, key: `lesson:${hash(project + lesson)}` })) r.proposed.lesson++;
+        }
+      }
     } catch (err) {
       r.error = err instanceof Error ? err.message : String(err);
     }
@@ -206,7 +355,7 @@ export async function applySuggestion(store: MemoryStore, id: string, opts: { te
     out = { core: next };
   } else {
     const project = typeof s.detail?.project === "string" ? s.detail.project : null;
-    const r = await store.save({ text, kind: "lesson", scope: project ? "project" : "global", project, source: null, origin: "retro", state: "active", force: true, detail: { suggestion: id, from: s.notes } });
+    const r = await store.save({ text, kind: "lesson", scope: project ? "project" : "global", project, source: null, origin: "retro", state: "active", force: true, approved: true, detail: { suggestion: id, from: s.notes } });
     out = { note: r.note };
   }
   store.resolveSuggestion(id, "applied");

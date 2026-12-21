@@ -86,8 +86,15 @@ export default function (pi: ExtensionAPI) {
   // ---------- 1. fricción (sin tokens) ----------
   const friction = (kind: string, detail: string) => pi.appendEntry("pilas-friction", { kind, detail: clip(detail, 400), at: Date.now() });
 
+  // `tool_execution_end` no trae los argumentos: se guardan al empezar (para saber qué comando falló).
+  const argsOf = new Map<string, unknown>();
+  pi.on("tool_execution_start", async (event: any) => {
+    if (event.toolCallId) argsOf.set(event.toolCallId, event.args);
+  });
   pi.on("tool_execution_end", async (event: any) => {
-    if (event.isError) friction("error_herramienta", `${event.toolName} ${clip(event.args, 150)} → ${clip(textOf(event.result?.content), 250)}`);
+    const args = event.args ?? argsOf.get(event.toolCallId);
+    argsOf.delete(event.toolCallId);
+    if (event.isError) friction("error_herramienta", `${event.toolName} ${clip(args, 150)} → ${clip(textOf(event.result?.content), 250)}`);
   });
   pi.on("input", async (event: any) => {
     if (event.streamingBehavior === "steer") friction("correccion_usuario", event.text);

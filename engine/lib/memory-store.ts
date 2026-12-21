@@ -39,6 +39,7 @@ import {
 } from "./memory-rules.ts";
 import { approxTokens, fuse, LexicalIndex } from "./memory-recall.ts";
 import { citedPaths, missingEvidence } from "./memory-evidence.ts";
+import { saveTrust } from "./memory-taint.ts";
 
 export { approxTokens };
 
@@ -96,7 +97,8 @@ export type SaveResult =
 
 const EMBED_MODEL_NAME = "embeddinggemma-300m";
 /** v2: estados, historia, Papelera (M1) · v3: cuaderno, vigencia, evidencia y sugerencias (M6). */
-const SCHEMA_VERSION = 3;
+/** Versión del esquema (`PRAGMA user_version`); al subirla, respaldo `memory.db.antes-v<N>.bak`. */
+export const SCHEMA_VERSION = 4;
 /** Estados que todavía cuentan como «en la memoria» (todo menos la Papelera). */
 const LIVE: readonly State[] = ["pending", "new", "active", "doubt"];
 
@@ -299,7 +301,18 @@ export class MemoryStore {
       resolved_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS suggestions_key ON suggestions(key);
-    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+    -- Esquema v4 (M7, §21): la fricción de cada conversación, para ver lo que se repite entre varias.
+    CREATE TABLE IF NOT EXISTS frictions (
+      session TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      project TEXT,
+      detail TEXT NOT NULL,
+      sig TEXT,
+      PRIMARY KEY (session, at, kind)
+    );
+    CREATE INDEX IF NOT EXISTS frictions_sig ON frictions(sig, at)`);
     const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
     if (v < 2) {
       // La calificación neta de antes se reparte en los dos contadores.
@@ -493,6 +506,14 @@ export class MemoryStore {
     /** Para la historia: en qué conversación pasó (por omisión, `source`). */
     session?: string | null;
     detail?: Record<string, unknown>;
+    /**
+     * Lo que la conversación leyó de fuera (memory-taint.ts). Lo que se guarda sin ti (Pilas o la
+     * retrospectiva) espera tu visto bueno si leyó algo de fuera en lo que no confías o si el texto
+     * parece veneno; los resúmenes no.
+     */
+    external?: string[];
+    /** Lo aprobaste tú (aplicar una propuesta): no espera aunque lo haya escrito Pilas. */
+    approved?: boolean;
   }): Promise<SaveResult> {
     const text = cleanText(input.text).slice(0, MAX_NOTE_CHARS);
     if (!text) throw new Error("texto vacío");
@@ -501,6 +522,9 @@ export class MemoryStore {
     const now = Date.now();
     const origin: Origin = input.origin ?? "tool";
     const session = input.session === undefined ? input.source : input.session;
+    const unattended = !input.approved && (origin === "tool" || origin === "retro") && input.kind !== "episode";
+    const trust = unattended ? saveTrust(text, this.untrusted(input.external ?? [])) : { pending: false };
+    const detail = trust.pending ? { ...input.detail, ...trust.detail } : input.detail;
 
     if (input.replaces) {
       const old = this.get(input.replaces);
@@ -510,11 +534,15 @@ export class MemoryStore {
           "UPDATE notes SET text = ?, kind = ?, scope = ?, project = ?, source = COALESCE(?, source), updated_at = ?, reinforced_at = ?, embedding = ?, embed_model = ?, evidence = ? WHERE id = ?",
         )
         .run(text, input.kind, input.scope, project, input.source, now, now, vec ? toBlob(vec) : null, vec ? EMBED_MODEL_NAME : null, evidenceJson(text, input.kind, project), old.id);
-      if (old.state === "archived" || old.state === "doubt") this.setStateRow(old.id, initialState(origin), now);
+      if (trust.pending && old.state !== "pending") {
+        // Lo corrigió una conversación que leyó algo de fuera: la nueva versión espera tu visto bueno.
+        this.setStateRow(old.id, "pending", now);
+        this.event(old.id, "state", { from: old.state, to: "pending", by: origin, ...trust.detail }, session ?? null, now);
+      } else if (old.state === "archived" || old.state === "doubt") this.setStateRow(old.id, initialState(origin), now);
       if (vec) this.vectors.set(old.id, vec);
       else this.vectors.delete(old.id);
       this.vecAt.set(old.id, now);
-      if (old.text !== text) this.event(old.id, "edited", { before: old.text, by: origin, ...input.detail }, session ?? null, now);
+      if (old.text !== text) this.event(old.id, "edited", { before: old.text, by: origin, ...detail }, session ?? null, now);
       return { status: "updated", note: this.get(old.id)! };
     }
 
@@ -532,7 +560,7 @@ export class MemoryStore {
     }
 
     const id = newId();
-    const state = input.state ?? (input.kind === "episode" ? "active" : initialState(origin));
+    const state = trust.pending ? "pending" : (input.state ?? (input.kind === "episode" ? "active" : initialState(origin)));
     const tags = normalizeTags(input.tags ?? []);
     this.db
       .prepare(
@@ -560,7 +588,7 @@ export class MemoryStore {
       );
     if (vec) this.vectors.set(id, vec);
     this.vecAt.set(id, now);
-    this.event(id, origin === "import" ? "imported" : "created", { origin, state, ...input.detail }, session ?? null, now);
+    this.event(id, origin === "import" ? "imported" : "created", { origin, state, ...detail }, session ?? null, now);
     return { status: "saved", note: this.get(id)! };
   }
 
@@ -792,6 +820,72 @@ export class MemoryStore {
 
   setMeta(key: string, value: string) {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  // ── Confianza en fuentes de fuera (M7, memory-taint.ts) ──
+
+  /** Lo que confías: sitios y fuentes cuyo contenido no hace esperar lo que se guarde. */
+  trustedSources(): string[] {
+    try {
+      const v = JSON.parse(this.meta("trusted.sources") ?? "[]");
+      return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Las que no son de confianza (un sitio de confianza cubre sus subdominios: docs.github.com ⊂ github.com). */
+  untrusted(sources: string[]): string[] {
+    const t = this.trustedSources();
+    return sources.filter((s) => !t.some((x) => s === x || s.endsWith(`.${x}`)));
+  }
+
+  setTrusted(sources: string[], trusted: boolean) {
+    const now = new Set(this.trustedSources());
+    for (const s of sources) trusted ? now.add(s) : now.delete(s);
+    this.setMeta("trusted.sources", JSON.stringify([...now].sort()));
+  }
+
+  /**
+   * Lo que esperaba tu visto bueno SOLO por lo que leyó de fuera y ya todo es de confianza: se usa
+   * desde ya (lo decidiste tú al confiar). Lo que además parecía veneno sigue esperando.
+   */
+  approveTrusted(): string[] {
+    const ids: string[] = [];
+    for (const n of this.all()) {
+      if (n.state !== "pending") continue;
+      const why = this.pendingWhy(n.id);
+      if (why?.reason !== "external" || (Array.isArray(why.flags) && why.flags.length)) continue;
+      const sources = Array.isArray(why.sources) ? why.sources.filter((s): s is string => typeof s === "string") : [];
+      if (!this.untrusted(sources).length) ids.push(n.id);
+    }
+    if (ids.length) this.setState(ids, "active", { by: "user", reason: "trusted" });
+    return ids;
+  }
+
+  /** Por qué espera tu visto bueno una nota (el último cambio que la dejó en espera). */
+  pendingWhy(id: string): Record<string, unknown> | null {
+    const r = this.db
+      .prepare("SELECT detail FROM note_events WHERE note_id = ? AND (kind IN ('created', 'imported') OR (kind = 'state' AND json_extract(detail, '$.to') = 'pending')) ORDER BY at DESC, id DESC LIMIT 1")
+      .get(id) as any;
+    try {
+      return r?.detail ? JSON.parse(r.detail) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── Fricción entre conversaciones (técnica 13) ──
+
+  addFrictions(rows: Array<{ session: string; at: number; kind: string; project: string | null; detail: string; sig: string | null }>): number {
+    const st = this.db.prepare("INSERT OR IGNORE INTO frictions (session, at, kind, project, detail, sig) VALUES (?, ?, ?, ?, ?, ?)");
+    let n = 0;
+    for (const r of rows) n += Number(st.run(r.session, r.at, r.kind, r.project, r.detail.slice(0, 600), r.sig).changes);
+    return n;
+  }
+
+  frictionsSince(since: number): Array<{ session: string; at: number; kind: string; project: string | null; detail: string; sig: string | null }> {
+    return this.db.prepare("SELECT session, at, kind, project, detail, sig FROM frictions WHERE at >= ? ORDER BY at").all(since) as any[];
   }
 
   /** Desde cuándo está en duda (su último cambio a «en duda»; si no consta, su último cambio). */

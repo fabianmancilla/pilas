@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { citedPaths, clearEvidenceCache } from "../lib/memory-evidence.ts";
 import { DAY_MS, NOTEBOOK_CAP, recallable, stale, STALE_DAYS } from "../lib/memory-rules.ts";
-import { MemoryStore } from "../lib/memory-store.ts";
+import { MemoryStore, SCHEMA_VERSION } from "../lib/memory-store.ts";
 import { applySuggestion, tend, type CoreIO } from "../lib/memory-tend.ts";
 import { runRetro, type Complete } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
@@ -45,7 +45,7 @@ const oldPath = join(dir, "v2.db");
 }
 const migrated = new MemoryStore(oldPath, fakeEmbedder());
 check(migrated.get("v1")!.reinforcedAt === 5000 && migrated.get("v1")!.notebookOff === false, "v2 → v3: el último refuerzo sale de su último «ayudó»");
-check(existsSync(`${oldPath}.antes-v3.bak`), "v2 → v3: respaldo antes de migrar");
+check(existsSync(`${oldPath}.antes-v${SCHEMA_VERSION}.bak`), "v2 → v3: respaldo antes de migrar");
 migrated.db.close();
 
 // ── Evidencia ──

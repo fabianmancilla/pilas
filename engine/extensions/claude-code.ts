@@ -19,6 +19,7 @@ import { Type } from "typebox";
 import { ClaudeChanges } from "../lib/claude-changes.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { lessonsFor } from "../lib/lessons.ts";
+import { externalSources, hostOf } from "../lib/memory-taint.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { changesEnabled } from "../lib/turns.ts";
 
@@ -108,6 +109,16 @@ export default function (pi: ExtensionAPI) {
         });
       };
 
+      // Lo que Claude Code leyó de fuera (M7): va en `details.external` y la conversación queda marcada.
+      const external = new Set<string>();
+      const readsOutside = (block: Record<string, any>) => {
+        const name = String(block.name ?? "");
+        const input = block.input ?? {};
+        if (name === "WebFetch") external.add(hostOf(String(input.url ?? "")) || "internet");
+        else if (name === "WebSearch") external.add("una búsqueda web");
+        else if (name === "Bash") for (const s of externalSources("bash", { command: input.command })) external.add(s);
+        else if (name.startsWith("mcp__")) for (const s of externalSources(name, input)) external.add(s);
+      };
       const handle = (ev: ClaudeEvent) => {
         changes?.onStreamEvent(ev);
         if (ev.session_id) sessionId = ev.session_id;
@@ -117,7 +128,10 @@ export default function (pi: ExtensionAPI) {
         } else if (ev.type === "assistant") {
           for (const block of ev.message?.content ?? []) {
             if (block.type === "text" && block.text?.trim()) push(`💬 ${brief(block.text, 160)}`);
-            else if (block.type === "tool_use") push(describeToolUse(block));
+            else if (block.type === "tool_use") {
+              push(describeToolUse(block));
+              readsOutside(block);
+            }
           }
         } else if (ev.type === "result") {
           final = ev;
@@ -188,6 +202,7 @@ export default function (pi: ExtensionAPI) {
           status: "done",
           sessionId,
           lessonIds: lessons.ids,
+          external: [...external],
           numTurns: final.num_turns,
           durationMs: final.duration_ms,
           costUsd: final.total_cost_usd,

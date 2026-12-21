@@ -8,7 +8,7 @@
  *
  * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
  * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph ·
- * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts).
+ * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts) · trust.
  * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -72,6 +72,8 @@ function out(n: Note, s: MemoryStore, notebook?: Set<string>) {
     evidenceShown: n.evidence.map((p) => showPath(p, n.scope === "project" ? n.project : null)),
     missing: n.evidence.length ? missingEvidence(n).map((p) => showPath(p, n.scope === "project" ? n.project : null)) : [],
     doubtWhy,
+    // M7: por qué espera tu visto bueno (leyó algo de fuera, parece veneno, llegó en una importación).
+    pendingWhy: n.state === "pending" ? s.pendingWhy(n.id) : null,
   };
 }
 
@@ -121,6 +123,7 @@ async function run(input: Input): Promise<unknown> {
         notebooks: books,
         suggestions: store.suggestions("open"),
         tend: lastTend(store),
+        trusted: store.trustedSources(),
         episodes: store.count().episode,
         core: readCore(),
         retros: store.retros(Number(input.retros) || 80),
@@ -306,7 +309,16 @@ async function run(input: Input): Promise<unknown> {
     case "tend": {
       // Solo lo que no necesita modelo (evidencia, vigencia, Papelera, Siempre presente).
       const { store } = open();
-      return tend(store, { core: coreIO() });
+      return tend(store, { core: coreIO(), sessionsDir: join(agentDir(), "sessions") });
+    }
+    case "trust": {
+      // Confiar (o dejar de confiar) en fuentes de fuera. Al confiar, lo que esperaba SOLO por ellas se
+      // usa desde ya (lo que además parece veneno sigue esperando).
+      const { store } = open();
+      const sources = ids(input.sources);
+      const trusted = input.trusted !== false;
+      store.setTrusted(sources, trusted);
+      return { trusted: store.trustedSources(), approved: trusted ? store.approveTrusted() : [] };
     }
     case "graph": {
       const { store } = open();

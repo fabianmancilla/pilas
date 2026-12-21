@@ -12,6 +12,10 @@
  * La recuperación por turno es efímera: se antepone al mensaje del usuario solo en las llamadas
  * de ese turno (hook `context`) y no se guarda en la sesión, así el contexto no crece con ella.
  * La UI recibe qué notas se usaron vía setWidget("pilas:memory").
+ *
+ * M7 (docs/UX-MEMORIA.md §21): lo que la conversación lee de fuera queda anotado (`pilas-external`) y lo
+ * que guarde desde ahí espera tu visto bueno; una tarea sin memoria (`PILAS_MEMORY=0` o
+ * `/pilas-memory off`) ni usa ni guarda notas —sí «Siempre presente», que son tus indicaciones—.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,6 +27,9 @@ import { lessonsFor } from "../lib/lessons.ts";
 import { approxTokens, type Hit, type Kind } from "../lib/memory-store.ts";
 import { pickRecall, TURN } from "../lib/memory-recall.ts";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
+import { externalOf, externalSeen, externalSources, memoryOff, noteExternal, resetExternal, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
+
+const MEMORY_TOOLS = ["memory_search", "memory_save", "memory_forget"];
 
 const BUDGET = Number(process.env.PILAS_MEMORY_BUDGET) || 800;
 const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
@@ -63,6 +70,24 @@ export default function (pi: ExtensionAPI) {
 
   const project = () => projectRoot(cwd);
 
+  // Lo leído de fuera (aquí o en un subagente, que anota el guardián) se deja en la sesión: la
+  // retrospectiva lo ve y, al retomar la conversación, sigue marcada.
+  const persistExternal = () => {
+    const fresh = unsavedExternal();
+    if (fresh.length) pi.appendEntry("pilas-external", { sources: fresh });
+  };
+
+  // Sin memoria: fuera las herramientas de memoria (el modelo ni las ve); con memoria, de vuelta.
+  const applyMode = () => {
+    try {
+      const active = pi.getActiveTools();
+      const next = memoryOff() ? active.filter((t) => !MEMORY_TOOLS.includes(t)) : [...new Set([...active, ...MEMORY_TOOLS])];
+      if (next.length !== active.length) pi.setActiveTools(next);
+    } catch {
+      /* Pi sin herramientas activas todavía */
+    }
+  };
+
   const publish = () => {
     if (!ui) return;
     const snapshot = {
@@ -84,6 +109,8 @@ export default function (pi: ExtensionAPI) {
       coreTokens: approxTokens(core.text),
       coreTruncated: core.truncated,
       project: project(),
+      off: memoryOff(),
+      external: externalSeen().length,
       notebook: { ids: [...notebook.ids], tokens: notebook.tokens, cap: notebook.cap },
       lastRecall: recall
         ? { query: recall.query, tokens: recall.tokens, ms: recall.ms, notes: recall.hits.map((h) => ({ id: h.id, kind: h.kind, scope: h.scope, text: h.text, score: +h.score.toFixed(3), via: h.via })) }
@@ -110,14 +137,40 @@ export default function (pi: ExtensionAPI) {
     cwd = ctx.cwd;
     sessionFile = ctx.sessionManager.getSessionFile() ?? null;
     recall = undefined;
+    const entries = ctx.sessionManager.getEntries() as any[];
+    resetExternal(externalOf(entries));
+    // Pilas dice si la tarea va sin memoria (PILAS_MEMORY); sin Pilas, lo último que se pidió aquí.
+    const marks = entries.filter((e) => e.type === "custom" && e.customType === "pilas-no-memory");
+    const off = process.env.PILAS_MEMORY !== undefined ? process.env.PILAS_MEMORY === "0" : marks.length > 0 && marks[marks.length - 1].data?.off !== false;
+    setMemoryOff(off);
+    if (off && marks[marks.length - 1]?.data?.off !== true) pi.appendEntry("pilas-no-memory", { off: true });
+    applyMode();
     publish();
   });
+
+  // Lo que entra de fuera (la sesión principal; lo de los subagentes lo anota el guardián). Se anota
+  // al pedirla (`tool_call`): Pi revisa una por una las herramientas de un mismo mensaje antes de
+  // correrlas juntas, así un `memory_save` en paralelo con un `curl` ya la ve. Al terminar, lo que solo
+  // se sabe con el resultado (lo que Claude Code leyó).
+  pi.on("tool_result", async (event: any, ctx) => {
+    noteExternal(externalSources(event.toolName, event.input, { cwd: ctx.cwd, details: event.details }));
+    persistExternal();
+  });
+  pi.on("turn_end", async () => persistExternal());
 
   pi.on("before_agent_start", async (event, ctx) => {
     cwd = ctx.cwd;
     // Capa 1: núcleo como sección estable del system prompt (Pi solo parcha si cambia).
     core = readCore(corePath);
     if (core.text) event.systemPromptOptions.sections["memoria_usuario"] = core.text;
+    recall = undefined;
+    if (memoryOff()) {
+      // Tarea sin memoria: ni cuaderno ni recuerdo (Siempre presente sí: son tus indicaciones).
+      delete event.systemPromptOptions.sections["cuaderno_proyecto"];
+      notebook = { ids: new Set(), tokens: 0, cap: 0 };
+      publish();
+      return;
+    }
     // Capa 1b: el cuaderno de este proyecto, también fijo (solo cambia cuando cambia la memoria).
     try {
       const nb = store.notebook(project());
@@ -133,7 +186,6 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(`Memoria: no pude armar el cuaderno (${err instanceof Error ? err.message : err})`, "warning");
     }
 
-    recall = undefined;
     if (event.messageType === "user" && event.prompt?.trim() && !event.prompt.trim().startsWith("/")) {
       const t0 = performance.now();
       try {
@@ -178,6 +230,7 @@ export default function (pi: ExtensionAPI) {
   // Subagentes: no ven esta conversación ni cargan esta extensión. Las lecciones relevantes para su
   // tarea van al final de lo que se les pide, como con claude_code (no al retomar uno: ya las tiene).
   pi.on("tool_call", async (event, ctx) => {
+    noteExternal(externalSources(event.toolName, (event as any).input, { cwd: ctx.cwd }));
     if (event.toolName !== "Agent") return;
     const input = (event as any).input as { prompt?: unknown; resume?: unknown } | undefined;
     if (!input || typeof input.prompt !== "string" || !input.prompt.trim() || input.resume) return;
@@ -229,6 +282,8 @@ export default function (pi: ExtensionAPI) {
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
       cwd = ctx.cwd;
+      if (memoryOff()) return { content: [{ type: "text", text: "Esta tarea va sin memoria: no guardé nada." }], details: { status: "off" } };
+      persistExternal();
       const r = await store.save({
         text: params.text,
         kind: params.kind as Kind,
@@ -238,13 +293,15 @@ export default function (pi: ExtensionAPI) {
         replaces: params.replaces,
         force: params.force,
         origin: "tool",
+        external: externalSeen(),
       });
       publish();
+      const waiting = r.status !== "similar" && r.note.state === "pending";
       const text =
         r.status === "similar"
           ? `No guardé: se parece (${r.score.toFixed(2)}) a [${r.note.id}] ${r.note.text}\nSi ya lo dice, no hagas nada; si la corrige o completa, usa replaces="${r.note.id}" con la versión completa; si es otra cosa, force=true.`
-          : `${r.status === "saved" ? "Guardada" : "Actualizada"} [${r.note.id}] (${r.note.kind}, ${r.note.scope}).`;
-      return { content: [{ type: "text", text }], details: { status: r.status, id: r.note.id } };
+          : `${r.status === "saved" ? "Guardada" : "Actualizada"} [${r.note.id}] (${r.note.kind}, ${r.note.scope})${waiting ? "; espera el visto bueno del usuario antes de usarse (esta conversación leyó contenido de fuera o el texto parece riesgoso)" : ""}.`;
+      return { content: [{ type: "text", text }], details: { status: r.status, id: r.note.id, waiting } };
     },
   });
 
@@ -266,6 +323,23 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Control desde la UI (sin pasar por el modelo).
+  pi.registerCommand("pilas-memory", {
+    description: "Pilas: esta tarea usa la memoria o no (/pilas-memory on|off)",
+    handler: async (args, ctx) => {
+      const want = (args ?? "").trim().toLowerCase();
+      if (want !== "on" && want !== "off") {
+        ctx.ui.notify(`Memoria ${memoryOff() ? "apagada" : "encendida"} en esta tarea (/pilas-memory on|off)`, "info");
+        return;
+      }
+      const off = want === "off";
+      if (off !== memoryOff()) pi.appendEntry("pilas-no-memory", { off });
+      setMemoryOff(off);
+      recall = undefined;
+      applyMode();
+      publish();
+    },
+  });
+
   pi.registerCommand("pilas-memory-forget", {
     description: "Pilas: borra una nota de memoria (/pilas-memory-forget <id>)",
     handler: async (args, ctx) => {

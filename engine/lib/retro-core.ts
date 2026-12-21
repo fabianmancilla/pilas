@@ -10,6 +10,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { projectRoot } from "./project.ts";
 import { SAME_AT } from "./memory-rules.ts";
+import { externalOf, frictionSig, memoryWasOff, sessionKey } from "./memory-taint.ts";
 import type { MemoryStore, Note } from "./memory-store.ts";
 import type { SkillStore } from "./skills-store.ts";
 
@@ -129,7 +130,17 @@ export function digest(entries: Entry[]) {
     const tail = transcript.slice(-MAX_TRANSCRIPT_CHARS * 0.6);
     transcript = `${head}\n[… se omitió la parte media de la sesión …]\n${tail}`;
   }
-  return { transcript, frictions, usedIds: [...usedIds], notebookIds: [...notebookIds].filter((id) => !usedIds.has(id)), usedSkills: [...usedSkills], userTurns };
+  return {
+    transcript,
+    frictions,
+    usedIds: [...usedIds],
+    notebookIds: [...notebookIds].filter((id) => !usedIds.has(id)),
+    usedSkills: [...usedSkills],
+    userTurns,
+    // M7 (§21): lo que leyó de fuera (lo que aprenda de ella espera tu visto bueno) y si se pidió sin memoria.
+    external: externalOf(entries),
+    memoryOff: memoryWasOff(entries),
+  };
 }
 
 /**
@@ -182,9 +193,16 @@ export async function runRetro(
   opts: { force: boolean; minTurns?: number },
 ): Promise<RetroOutcome | undefined> {
   const { store, skills } = deps;
-  const { transcript, frictions, usedIds, notebookIds, usedSkills, userTurns } = digest(src.entries);
-  if (!opts.force && userTurns < (opts.minTurns ?? MIN_USER_TURNS)) return undefined;
+  const { transcript, frictions, usedIds, notebookIds, usedSkills, userTurns, external, memoryOff } = digest(src.entries);
   const outcome: RetroOutcome = { sessionFile: src.sessionFile, at: Date.now(), model: deps.model, lessons: [], feedback: [], skills: [], frictions: frictions.length, userTurns };
+  // Una conversación sin memoria no deja nada: ni resumen, ni lecciones, ni calificaciones, ni fricción.
+  if (memoryOff) {
+    outcome.error = "conversación sin memoria";
+    store.saveRetro({ sessionFile: src.sessionFile, at: outcome.at, model: "-", result: { skipped: "sin memoria" } });
+    return outcome;
+  }
+  recordFrictions(store, src.sessionFile, src.cwd, frictions);
+  if (!opts.force && userTurns < (opts.minTurns ?? MIN_USER_TURNS)) return undefined;
 
   if (!transcript.trim()) {
     outcome.error = "sesión vacía";
@@ -233,7 +251,7 @@ export async function runRetro(
       // Ya vio las parecidas (LECCIONES EXISTENTES) y no pidió reemplazar: solo la misma con otras
       // palabras cuenta como «reforzada»; una parecida entra y queda en Memoria › Por revisar › Se parecen.
       const evidence = typeof l.evidence === "string" && l.evidence.trim() ? { evidence: clip(l.evidence, 300) } : undefined;
-      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT, detail: evidence });
+      const r = await store.save({ text: l.text.trim(), kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT, detail: evidence, external });
       if (r.status === "similar") store.judge(r.note.id, "useful", { session: source, by: "retro", reason: "reforzada" }); // ya la sabíamos
       outcome.lessons.push({ status: r.status === "similar" ? `reforzada [${r.note.id}]` : r.status, id: r.note.id, text: l.text.trim() });
     } catch (err) {
@@ -251,7 +269,7 @@ export async function runRetro(
     } else if (f.fix?.trim()) {
       const old = store.get(f.id);
       store.judge(f.id, "wrong", { session: source, by: "retro" });
-      const r = await store.save({ text: f.fix.trim(), kind: old?.kind ?? "lesson", scope: old?.scope ?? "global", project: old?.project ?? project, source, replaces: f.id, origin: "retro" });
+      const r = await store.save({ text: f.fix.trim(), kind: old?.kind ?? "lesson", scope: old?.scope ?? "global", project: old?.project ?? project, source, replaces: f.id, origin: "retro", external });
       result = `corregida (${r.status})`;
     } else {
       // Incorrecta y sin corrección: ya no se usa sola, pero no se borra (Memoria › Por revisar).
@@ -266,6 +284,17 @@ export async function runRetro(
     .map((c) => ({ ...c, action: c.action === "patch" && allSkills.some((s) => s.name === c.name) ? "patch" : "create", scope: c.scope === "project" ? "project" : "global" }));
   store.saveRetro({ sessionFile: src.sessionFile, at: outcome.at, model: outcome.model, result: outcome });
   return outcome;
+}
+
+/** Deja la fricción de la conversación en la memoria (memory-tend.ts busca lo que se repite entre varias). */
+export function recordFrictions(store: MemoryStore, sessionFile: string, cwd: string | undefined, frictions: any[]): number {
+  const project = cwd ? projectRoot(cwd) : null;
+  const session = sessionKey(sessionFile);
+  return store.addFrictions(
+    frictions
+      .filter((f) => f && typeof f.kind === "string" && typeof f.at === "number")
+      .map((f) => ({ session, at: f.at, kind: f.kind, project, detail: String(f.detail ?? ""), sig: frictionSig(f.kind, String(f.detail ?? "")) })),
+  );
 }
 
 export type FileRetro = {
@@ -294,8 +323,10 @@ export async function retroSessionFile(
     if (!opts.force && !needsRetro(store, sessionFile)) return { sessionFile, status: "al día" };
     const { entries, cwd, subagent } = readSessionFile(sessionFile);
     const minTurns = opts.minTurns ?? MIN_USER_TURNS;
-    if (subagent || (!opts.force && digest(entries).userTurns < minTurns)) {
-      const reason = subagent ? "subagente" : "pocos turnos";
+    const d = digest(entries);
+    if (!subagent && !d.memoryOff) recordFrictions(store, sessionFile, cwd ?? opts.fallbackCwd, d.frictions);
+    if (subagent || d.memoryOff || (!opts.force && d.userTurns < minTurns)) {
+      const reason = subagent ? "subagente" : d.memoryOff ? "sin memoria" : "pocos turnos";
       store.saveRetro({ sessionFile, at: Date.now(), model: "-", result: { skipped: reason } });
       return { sessionFile, status: "omitida", reason };
     }

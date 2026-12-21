@@ -249,8 +249,14 @@ pub async fn task_create(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, S
 }
 
 #[tauri::command]
-pub async fn task_update(db: DbState<'_>, id: String, patch: TaskPatch) -> Result<Task, String> {
-    db.task_update(&id, &patch)
+pub async fn task_update(db: DbState<'_>, pool: PoolState<'_>, id: String, patch: TaskPatch) -> Result<Task, String> {
+    let before = db.task_get(&id)?.ok_or("la tarea no existe")?;
+    let task = db.task_update(&id, &patch)?;
+    // Sin memoria / con memoria: también en la conversación que ya está abierta.
+    if task.memory_off != before.memory_off {
+        pool.memory_mode(&id, task.memory_off).await?;
+    }
+    Ok(task)
 }
 
 /// Mover a mano entre columnas (con las reglas de `model.rs`) o reordenar en la misma. Si cambia

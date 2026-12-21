@@ -267,6 +267,9 @@ const MIGRATIONS: &[&str] = &[
       INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
     END;
     "#,
+    // 9 — M7 de Memoria (docs/UX-MEMORIA.md §21): tarea sin memoria (ni usa ni guarda notas; pool.rs
+    //     lo pasa a Pi como PILAS_MEMORY=0 y lo cambia en vivo con /pilas-memory).
+    "ALTER TABLE tasks ADD COLUMN memory_off INTEGER NOT NULL DEFAULT 0;",
 ];
 
 // ─────────────────────────── Tipos ───────────────────────────
@@ -376,10 +379,13 @@ pub struct Task {
     pub done_at: Option<i64>,
     /// `work` | `planning` (F4.3: conversación de «Planifica conmigo»).
     pub kind: String,
+    /// Sin memoria (M7): no usa ni guarda notas; su conversación no deja nada aprendido.
+    #[serde(default)]
+    pub memory_off: bool,
 }
 
 const TASK_COLS: &str = "id, project_id, title, notes, done_when, status, position, due_date, today, source, \
-                         milestone_id, created_at, updated_at, done_at, kind";
+                         milestone_id, created_at, updated_at, done_at, kind, memory_off";
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -398,6 +404,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         updated_at: r.get(12)?,
         done_at: r.get(13)?,
         kind: r.get(14)?,
+        memory_off: r.get::<_, i64>(15)? != 0,
     })
 }
 
@@ -434,6 +441,8 @@ pub struct TaskPatch {
     pub project_id: Option<String>,
     /// Hito del proyecto (F4); `""` = sin hito.
     pub milestone_id: Option<String>,
+    /// Sin memoria (M7).
+    pub memory_off: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1234,6 +1243,7 @@ impl Db {
             updated_at: now,
             done_at: None,
             kind,
+            memory_off: false,
         };
         insert_task(&conn, &t)?;
         Ok(t)
@@ -1280,13 +1290,16 @@ impl Db {
                 m => Some(crate::roadmap::check_milestone(&conn, m, &t.project_id)?),
             };
         }
+        if let Some(off) = patch.memory_off {
+            t.memory_off = off;
+        }
         t.updated_at = now_ms();
         conn.execute(
             "UPDATE tasks SET title = ?2, notes = ?3, done_when = ?4, due_date = ?5, today = ?6, \
-             project_id = ?7, position = ?8, updated_at = ?9, milestone_id = ?10 WHERE id = ?1",
+             project_id = ?7, position = ?8, updated_at = ?9, milestone_id = ?10, memory_off = ?11 WHERE id = ?1",
             params![
                 t.id, t.title, t.notes, t.done_when, t.due_date, t.today as i64, t.project_id, t.position, t.updated_at,
-                t.milestone_id
+                t.milestone_id, t.memory_off as i64
             ],
         )
         .map_err(err)?;
@@ -2355,10 +2368,10 @@ pub(crate) fn get_task(conn: &Connection, id: &str) -> R<Option<Task>> {
 
 pub(crate) fn insert_task(conn: &Connection, t: &Task) -> R<()> {
     conn.execute(
-        &format!("INSERT INTO tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
+        &format!("INSERT INTO tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
         params![
             t.id, t.project_id, t.title, t.notes, t.done_when, t.status, t.position, t.due_date,
-            t.today as i64, t.source, t.milestone_id, t.created_at, t.updated_at, t.done_at, t.kind
+            t.today as i64, t.source, t.milestone_id, t.created_at, t.updated_at, t.done_at, t.kind, t.memory_off as i64
         ],
     )
     .map_err(err)?;
@@ -2669,6 +2682,20 @@ mod tests {
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
         db.task_create(&NewTask { project_id: project.map(String::from), title: title.into(), ..Default::default() })
             .unwrap()
+    }
+
+    /// Tarea sin memoria (Memoria M7): empieza con memoria, el cambio se guarda y lo demás no se toca.
+    #[test]
+    fn tarea_sin_memoria() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let t = new_task(&db, None, "Probar algo de un cliente");
+        assert!(!t.memory_off);
+        let off = db.task_update(&t.id, &TaskPatch { memory_off: Some(true), ..Default::default() }).unwrap();
+        assert!(off.memory_off && off.title == t.title);
+        assert!(db.task_get(&t.id).unwrap().unwrap().memory_off, "queda guardado");
+        let renamed = db.task_update(&t.id, &TaskPatch { title: Some("Otro título".into()), ..Default::default() }).unwrap();
+        assert!(renamed.memory_off, "cambiar otra cosa no la vuelve a encender");
     }
 
     /// Limpieza: se borran las corridas de rutina de hace más de 30 días que no pasaste a tarea (con sus
