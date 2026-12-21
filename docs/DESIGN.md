@@ -148,13 +148,17 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 
 ## Vistas (F5.4): una sola estructura para cada sección
 
-`src/ui/View.tsx` + `ui/view.css`. Proyecto, Equipo, Memoria, Rutinas y Ajustes viven en la misma pieza; Inicio (Actividad) y la Tarea (lienzo) tienen la suya.
+`src/ui/View.tsx` + `ui/view.css`. Proyecto, Equipo, Memoria, Rutinas y Ajustes viven en la misma pieza; Inicio (Actividad) y la Tarea (lienzo) tienen la suya (la Tarea usa `ViewTabs` para Conversación · Resultados). Cada vista guarda lo propio en su CSS (`views/Project.css`, `Routines.css`, `Roadmap.css`…) con tokens; `App.css` ya solo viste lo que falta (Resultados y sus diálogos, Conocimiento e Historial, Ctrl+K, Markdown).
 
 - `ViewPanel`: el panel de vidrio que llena la columna central (10 px de margen; `main--flush` en `App.tsx`), con su encabezado: título (16 px, display), una frase (`sub`), acciones chicas a la derecha (`actions`) y lo que la sección necesite debajo (`meta`). Sin `title`, sin encabezado (una página interna pone el suyo). `scrollAll` hace que el encabezado se desplace con el contenido (el del proyecto, alto por su carpeta); sin él se quedan el encabezado y las pestañas.
 - `ViewTabs`: pestañas con subrayado del acento, su número (`Counter` calm) y `end` a la derecha en el mismo renglón; con poco ancho se desplazan a lo ancho. ←/→ eligen.
 - `ViewBody`: el cuerpo que se desplaza, con una columna centrada de 940 px (`wide`: todo el ancho).
 - `ViewSection`: un grupo con rótulo en versalitas, su número plano y una acción chica a la derecha. Sin caja: la pone lo que va dentro.
-- `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y la elegida en relieve. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato.
+- `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y la elegida en relieve. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato. Una opción sin `label` es solo ícono (con `ariaLabel`); `block` reparte el ancho (un campo de formulario); `disabled` apaga todo. Es el único: Memoria, Mapa, Llevar, agentes, vista previa, Conocimiento y la región de z.ai lo usan (antes había cuatro copias: `.seg`, `.mm-seg`, `.ag-seg`, `.pv-seg`).
+- `Section` (`components/ui.tsx`) es `ViewSection` con el nombre de siempre: un solo rótulo de grupo en toda la app.
+- Carriles (`.lanes`, `.lane`, `.lane-head`, `.lane-card`, `.lane-add`, `.lane-empty`): el tablero del proyecto y la Ruta. Columna hundida, tarjetas de papel; estados `.can-drop`, `.is-over`, `.is-dragging`, `.drop-before`. El número de columnas y su mínimo van en `--lanes` y `--lane-min`.
+- `StateIcon` (`ui/Badge.tsx`): el estado de una tarea en un ícono (trabajando gira; te necesita y espera en ámbar; falló en rojo; para revisar, en curso y lo que corre en azul; hecha en verde). Lo usan Actividad, las filas y tarjetas del proyecto y la Ruta (`Glyph` → `taskState()`).
+- `Tag tone="warn"`: una advertencia que se puede aceptar (vencida).
 - El panel es contenedor `vp` (`@container vp (…)`); una vista que necesita su propio nombre lo agrega (`container: vp team / inline-size`).
 
 ## Cómo agregar algo

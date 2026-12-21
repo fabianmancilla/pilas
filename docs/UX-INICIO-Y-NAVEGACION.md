@@ -1,6 +1,6 @@
 # UX: Inicio, barra lateral y la base del sistema de diseño
 
-Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pantalla. Es la primera de la fase de UI/UX: primero estructura e intención (un sistema de diseño real en el código), luego cada pantalla. F5.1 y F5.2 ya están construidas (9 dic: `be1fff3`, `56efbb0`, `c42b9dc`); F5.3 y F5.4 siguen pendientes.
+Propuesta del 9 dic 2026, a partir de lo que el usuario señaló pantalla por pantalla. Es la primera de la fase de UI/UX: primero estructura e intención (un sistema de diseño real en el código), luego cada pantalla. F5.1 y F5.2 ya están construidas (9 dic: `be1fff3`, `56efbb0`, `c42b9dc`); F5.3 el 9 dic (`docs/UX-CONVERSACION.md`) y F5.4 el 21 dic (§12).
 
 **Principio:** cada pantalla tiene un trabajo claro y todo lo que muestra usa el mismo vocabulario. Un estado se ve igual en toda la app (palabra, color e ícono), una acción dice lo que va a pasar y siempre se nota que pasó.
 
@@ -188,7 +188,7 @@ Reglas fijas:
 | F5.1 | Base del sistema de diseño (tokens, botones, etiquetas, paneles, tarjeta, íconos) y la barra lateral nueva | La estructura se ve en toda la app desde el primer día |
 | F5.2 | Inicio: paneles con desplazamiento propio, tarjetas con anatomía, acciones con nombre de resultado, × con «Deshacer», orden estable, panel «Ahora» | Atender avisos sin sorpresas |
 | F5.3 ✅ (9 dic) | Conversación con UI generativa: una tarjeta por tipo de trabajo (comando, archivos, subagente, plan, permiso, Claude Code) y una línea de estado que diga si va bien, si espera algo de ti o si falló. Propuesta e investigación en `docs/UX-CONVERSACION.md` (9 dic) | Saber cuándo intervenir sin leer bloques de texto |
-| F5.4 | Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema | Todo con la misma intención |
+| F5.4 ✅ (21 dic) | Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema (§12) | Todo con la misma intención |
 
 ## 10. Decisiones
 
@@ -234,6 +234,25 @@ Elegir la carpeta real de un proyecto ya se podía, pero nadie lo veía: era un 
 - **Soltar una carpeta** en cualquier parte de la ventana abre «Nuevo proyecto» con ella elegida; mientras arrastras, el menú dice qué pasará. Un archivo solo avisa que hace falta una carpeta.
 - **Una carpeta, un proyecto** (los archivados cuentan): nunca dos sobre la misma.
 - **Descartado:** A (el menú es angosto: las rutas se cortan) y C (hay que saber que se puede escribir una ruta). Tampoco hizo falta el selector de carpetas de Windows: el explorador en línea no bloquea la ventana.
+
+## 12. F5.4: cada sección en la misma pieza (21 dic)
+
+**Problema.** Cada sección armaba su propio encabezado, sus pestañas y su panel (`team-head`, `mm-head`, `view-head`), había cuatro selectores segmentados distintos y dos tableros (proyecto y ruta) con estilos parecidos pero no iguales. Proyecto, Ruta y Rutinas seguían con los estilos de antes (bordes grises, botones nativos, «▶», «✓», «⏸» como texto).
+
+**Decisión: una pieza para la sección, otra para los grupos y una para los tableros** (`docs/DESIGN.md` › Vistas). Se cambió la estructura, no los flujos: nada se movió de lugar ni se agregó un modal.
+
+| Sección | Qué cambió |
+|---|---|
+| Proyecto | Panel de vidrio con el encabezado que se desplaza (título y objetivo editables, avance de Ahora, gasto, «Cerrar proyecto», la carpeta y lo que usan sus tareas). Pestañas con Lista · Tablero a la derecha en el mismo renglón. Alta rápida tallada; filas que se iluminan al pasar con sus botones revelados; barra de selección con los botones del sistema. |
+| Ruta | Los carriles del tablero (los mismos que Proyecto › Tablero): Ahora · Siguiente · Después; «Sin hito» y «Hechos» como carriles. Tarjeta del hito con barra tallada, etiquetas planas (la fecha vencida en ámbar), despliegue con el chevrón del sistema; «Cerrar hito» como botón y «Eliminar» con su confirmación en el mismo lugar. |
+| Rutinas | Panel propio con «Pausar todas» arriba a la derecha; editor como tarjeta de papel con campos tallados, la frecuencia en el selector segmentado, estado con `StateBadge`; acciones: eliminar a la izquierda, guardar a la derecha. |
+| Ajustes | Panel propio; secciones con el mismo rótulo que el resto; botones, enlaces y campos del sistema. |
+| Tarea | Conversación · Resultados con las pestañas del sistema y los datos del intento en el mismo renglón; «vencida» como etiqueta de advertencia. |
+| Equipo y Memoria | Dejaron su encabezado propio y usan la misma pieza. |
+
+**Un estado, un ícono.** `StateIcon` reemplazó los glifos de texto (●, ?, ✓) de las filas y tarjetas: el mismo ícono y color que en Actividad.
+
+**Lo que queda para iterar contigo.** El acomodo de la Tarea (qué va en el encabezado y en la Ficha, dónde viven los intentos) y si Ajustes necesita un interruptor propio en vez de casillas. Resultados, Conocimiento e Historial todavía usan `App.css`.
 
 ## Fuentes
 

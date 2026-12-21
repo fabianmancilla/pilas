@@ -439,7 +439,19 @@ Diseño iterado en maquetas (v1 a v15, base `Inicio v15.html`); decisiones, fluj
 | Editar `src/ui/` en caliente ya no deja la ventana sin trabajo | `c42b9dc` |
 | Proyectos: abrir una carpeta que ya tienes o empezar uno nuevo (vista «Nuevo proyecto», Proyecto › «Trabaja en» con «Cambiar carpeta…», soltar carpetas del Explorador; UX §11) | `d8d27a3` (Rust) · `5ec20b5` (interfaz) |
 
-F5.3 ✅ (9 dic): conversación con UI generativa declarativa (F5.3a pasos, tarjetas y línea de estado; F5.3b catálogo de bloques; la vista libre F5.3c queda fuera por decisión del usuario), en `docs/UX-CONVERSACION.md`. Sigue F5.4 (Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema; hoy conservan su estilo de `App.css` dentro de la estructura nueva).
+F5.3 ✅ (9 dic): conversación con UI generativa declarativa (F5.3a pasos, tarjetas y línea de estado; F5.3b catálogo de bloques; la vista libre F5.3c queda fuera por decisión del usuario), en `docs/UX-CONVERSACION.md`.
+
+F5.4 ✅ (21 dic): Proyecto, Tarea, Ruta, Rutinas y Ajustes con el mismo sistema (`docs/DESIGN.md` › Vistas; `docs/UX-INICIO-Y-NAVEGACION.md` §F5.4). Estructura sin cambiar flujos: los rediseños de la Tarea que se iteran con el usuario quedan aparte.
+
+| Paso | Commit |
+|---|---|
+| `ViewPanel` · `ViewTabs` · `ViewBody` · `ViewSection` · `Segmented`; Equipo y Memoria los usan | `354f42d` |
+| Proyecto en `ViewPanel`; `StateIcon` y `Tag` de advertencia | `ae9f1f7` |
+| Rutinas con su `Routines.css` | `2e14db7` |
+| Un solo `Segmented` y un solo `Section`; Ajustes en `ViewPanel` | `0f1534a` |
+| Ruta con los carriles del sistema (`.lanes`, compartidos con el tablero) | `20b80ea` |
+| Tarea: pestañas del intento con `ViewTabs` | `b23d0fb` |
+| Ajustes y Pi con botones y campos del sistema; limpieza de `App.css` | `56908e0` · `5835246` |
 
 Conversación v2 ✅ (11 dic): hora en cada actualización de la conversación (sin pestaña de línea de tiempo, por decisión del usuario), «Desde que te fuiste» y avance por subagente con sus pasos y Corregir en línea; Contexto › «Agentes». Detalle en `docs/UX-CONVERSACION.md` §13. Logotipo ✅ (11 dic, `618653e`): «Pila marcada» + Rubik, tras 5 rondas con el usuario (`pilas-diseno/logo/logo-variantes.md`). Sigue: herramientas de búsqueda web y navegación.
 
