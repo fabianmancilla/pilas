@@ -94,15 +94,17 @@ export function ViewTabs<K extends string>({
   onPick,
   label,
   end,
+  className,
 }: {
   tabs: ViewTab<K>[];
   value: K;
   onPick: (k: K) => void;
   label: string;
   end?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="vp-tabs-row">
+    <div className={["vp-tabs-row", className].filter(Boolean).join(" ")}>
       <div className="vp-tabs" role="tablist" aria-label={label} onKeyDown={rovingKeys}>
         {tabs.map((t) => (
           <button key={t.key} type="button" className="vp-tab" role="tab" aria-selected={value === t.key} tabIndex={tabStop(value === t.key)} onClick={() => onPick(t.key)}>

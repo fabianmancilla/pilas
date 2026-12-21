@@ -313,7 +313,6 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 .changed-files .delta { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); font-size: 12px; }
 
 /* Tarea › Resultados (F2.7): lo que hizo un intento, con las diferencias de cada archivo */
-.chat > .tabs { flex: none; padding: 4px 12px 0; border-bottom: 1px solid var(--border); }
 .results-stream { gap: 14px; }
 .results { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .results-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -403,10 +402,6 @@ h1 .editable-input { font-size: inherit; font-weight: 700; letter-spacing: inher
 .view-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 
 /* Pestañas del proyecto (Tareas | Notas y skills) y lo que usan sus tareas. */
-.tabs { display: flex; gap: 2px; }
-.tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 12px 7px; margin-bottom: -1px; color: var(--muted); font-weight: 600; }
-.tabs button:hover:not(:disabled) { color: var(--text); border-color: transparent; border-bottom-color: var(--border); }
-.tabs button.on, .tabs button.on:hover:not(:disabled) { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* ---------- Notas y skills · Ajustes ---------- */
 .settings .vp-inner { max-width: 1240px; }

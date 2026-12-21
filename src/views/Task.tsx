@@ -51,7 +51,7 @@ import { EditableText, Glyph, toast, toastError } from "../components/ui";
 import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, rovingKeys, Select, tabStop } from "../ui";
+import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag, ViewTabs } from "../ui";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { TaskSide, type SideTab } from "./TaskSide";
@@ -185,7 +185,7 @@ function TaskSheet({ children }: { children: ReactNode }) {
   }, [open]);
   return (
     <span className="sheet-wrap" ref={ref}>
-      <button type="button" className="link sheet-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="linkbtn sheet-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         Ficha
       </button>
       {open && (
@@ -869,7 +869,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
           <h1>
             <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
           </h1>
-          {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
+          {task.dueDate && task.dueDate < today && task.status !== "done" && (
+            <Tag small tone="warn">
+              vencida
+            </Tag>
+          )}
           <div className="spacer" />
           {/* Cerrar sin ceremonia: en una conversación entregada, la marca de hecha al pasar el ratón por el título (o ⌘⇧Enter). */}
           {canAcceptKey && <IconButton icon="check" className="title-done" label="Hecha (⌘⇧Enter)" onClick={() => void accept()} disabled={busy} />}
@@ -887,7 +891,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             <div className="ts-row">
               <span className="ts-l">Fecha</span>
               <div className="ts-inline">
-                <input type="date" className="due" value={task.dueDate ?? ""} title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
+                <input type="date" className="well due" value={task.dueDate ?? ""} aria-label="Fecha" title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
                 <IconButton
                   icon="sun"
                   className={task.today ? "is-on" : ""}
@@ -895,7 +899,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                   aria-pressed={task.today}
                   onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
                 />
-                {task.dueDate && task.dueDate < today && task.status !== "done" && <span className="chip late">vencida</span>}
+                {task.dueDate && task.dueDate < today && task.status !== "done" && (
+                  <Tag small tone="warn">
+                    vencida
+                  </Tag>
+                )}
               </div>
             </div>
             <div className="ts-row">
@@ -916,7 +924,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             </div>
             <div className="ts-row">
               <span className="ts-l">Notas</span>
-              <button type="button" className={`link ${task.notes ? "has" : ""}`} onClick={() => setShowNotes((v) => !v)}>
+              <button type="button" className={`linkbtn${task.notes ? " has" : ""}`} aria-expanded={showNotes} onClick={() => setShowNotes((v) => !v)}>
                 {showNotes ? "Ocultar las notas" : task.notes ? "Mostrar las notas •" : "Escribir notas"}
               </button>
             </div>
@@ -934,14 +942,16 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       <div className="task-body is-conv">
         <section className="chat conv">
           {shown && (
-            <div className="tabs run-tabs" role="tablist" onKeyDown={rovingKeys}>
-              <button role="tab" aria-selected={tab === "chat"} tabIndex={tabStop(tab === "chat")} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}>
-                Conversación
-              </button>
-              <button role="tab" aria-selected={tab === "results"} tabIndex={tabStop(tab === "results")} className={tab === "results" ? "on" : ""} onClick={() => setTab("results")}>
-                Resultados{files?.length ? ` · ${files.length === 1 ? "1 archivo" : `${files.length} archivos`}` : ""}
-              </button>
-              <div className="spacer" />
+            <ViewTabs
+              className="run-tabs"
+              label="Conversación o resultados"
+              value={tab}
+              onPick={setTab}
+              tabs={[
+                { key: "chat", label: "Conversación" },
+                { key: "results", label: "Resultados", count: files?.length, countTitle: files?.length === 1 ? "1 archivo cambiado" : `${files?.length ?? 0} archivos cambiados` },
+              ]}
+              end={
               <div className="run-meta">
                 {runs.length > 1 ? (
                   <Select
@@ -965,7 +975,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                 </span>
                 <RunUsage run={shown} runs={runs ?? []} />
               </div>
-            </div>
+              }
+            />
           )}
           {tab === "results" && shown ? (
             <div className="stream results-stream" ref={resultsRef}>
