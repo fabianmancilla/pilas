@@ -97,6 +97,7 @@ export function ThinkingSelect({
   value,
   onChange,
   quiet,
+  compact,
   disabled,
   below,
   className,
@@ -105,6 +106,8 @@ export function ThinkingSelect({
   value: string;
   onChange: (v: string) => void;
   quiet?: boolean;
+  /** Línea estrecha (la caja de la tarea): el botón dice ícono + «alto»; la lista, «razonamiento alto». */
+  compact?: boolean;
   disabled?: boolean;
   below?: boolean;
   className?: string;
@@ -114,14 +117,15 @@ export function ThinkingSelect({
   if (!t) return null;
   const who = model?.startsWith(CODEX_PREFIX) ? "Codex" : "Claude Code";
   const start = t.start;
+  const short = (l: string) => (compact ? thinkingShort(l, t) : undefined);
   const options: SelectOption<string>[] = [];
-  if (t.cli) options.push({ value: "", label: start ? thinkingLabel(start, t) : "razonamiento automático", hint: start ? "predeterminado" : `lo decide ${who}` });
+  if (t.cli) options.push({ value: "", label: start ? thinkingLabel(start, t) : "razonamiento automático", short: compact ? (start ? thinkingShort(start, t) : "auto") : undefined, hint: start ? "predeterminado" : `lo decide ${who}` });
   for (const l of t.levels) {
     if (t.cli && l === start) continue;
-    options.push({ value: l, label: thinkingLabel(l, t), hint: !t.cli && l === start ? "predeterminado" : HINT[l] });
+    options.push({ value: l, label: thinkingLabel(l, t), short: short(l), hint: !t.cli && l === start ? "predeterminado" : HINT[l] });
   }
   const shown = value ? (t.alias[value] ?? value) : t.cli ? "" : (start ?? "");
-  if (shown && !options.some((o) => o.value === shown)) options.push({ value: shown, label: thinkingLabel(shown, t) });
+  if (shown && !options.some((o) => o.value === shown)) options.push({ value: shown, label: thinkingLabel(shown, t), short: short(shown) });
   const title = t.cli
     ? `Cuánto piensa ${who} antes de actuar. Más razonamiento = más lento y más uso de tu plan.`
     : "Cuánto piensa el modelo antes de responder: más razonamiento suele acertar más en lo difícil, pero tarda más. El predeterminado de cada modelo se cambia en Equipo › Modelos.";
@@ -137,6 +141,7 @@ export function ThinkingSelect({
       disabled={disabled}
       title={title}
       below={below}
+      icon={compact ? "think" : undefined}
     />
   );
 }

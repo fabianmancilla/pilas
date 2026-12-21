@@ -1058,7 +1058,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                   </div>
                   <div className="compose-foot">
                     <ModelSelect quiet value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
-                    <ThinkingSelect quiet model={effectiveModel} value={thinkingValue} onChange={(v) => void pickThinking(v)} disabled={busy || starting} />
+                    <ThinkingSelect quiet compact model={effectiveModel} value={thinkingValue} onChange={(v) => void pickThinking(v)} disabled={busy || starting} />
                     <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
                     <Select<"on" | "off">
                       variant="quiet"

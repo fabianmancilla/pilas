@@ -7,13 +7,25 @@
  * `variant`:
  * - `button` (por defecto): la tecla 3D del sistema, para formularios y encabezados.
  * - `quiet`: texto plano con un caret, para lo que vive en una línea de estado (modelo, permisos).
+ *
+ * En una línea estrecha, el botón cerrado puede decir menos que la lista: `short` de cada opción (p. ej.
+ * «alto» en vez de «razonamiento alto») y `icon` del control, que dice QUÉ se elige (el de la opción, si
+ * trae uno, gana).
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { PopMenu } from "./Button";
 import { useBump } from "./motion";
 
-export type SelectOption<V extends string = string> = { value: V; label: ReactNode; hint?: ReactNode; icon?: IconName; group?: string };
+export type SelectOption<V extends string = string> = {
+  value: V;
+  label: ReactNode;
+  hint?: ReactNode;
+  icon?: IconName;
+  group?: string;
+  /** Lo que dice el botón cerrado con esta opción elegida; la lista siempre muestra `label`. */
+  short?: ReactNode;
+};
 
 export function Select<V extends string>({
   value,
@@ -27,6 +39,7 @@ export function Select<V extends string>({
   ariaLabel,
   below,
   align = "end",
+  icon,
 }: {
   value: V | "";
   options: SelectOption<V>[];
@@ -41,6 +54,8 @@ export function Select<V extends string>({
   below?: boolean;
   /** La lista crece hacia la derecha desde el control (`start`) o hacia la izquierda (`end`, por defecto). */
   align?: "start" | "end";
+  /** Ícono del botón cuando la opción elegida no trae uno: qué se está eligiendo. */
+  icon?: IconName;
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -71,9 +86,9 @@ export function Select<V extends string>({
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >
-        {current?.icon && <Icon name={current.icon} small />}
+        {(current?.icon ?? icon) && <Icon name={(current?.icon ?? icon)!} small />}
         <span ref={label} className="select-label">
-          {current?.label ?? "…"}
+          {current ? (current.short ?? current.label) : "…"}
         </span>
         <Icon name="chev" small className="select-caret" />
       </button>
