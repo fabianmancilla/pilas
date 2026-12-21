@@ -17,8 +17,11 @@ use tauri::Manager;
 
 pub const SCHEME: &str = "pilas-vista";
 
-/// Lo que se antepone a cada página: sus errores llegan al panel (Preview.tsx los cuenta).
-const SPY: &str = r#"<script>(function(){var s=function(m,l){try{parent.postMessage({pilasVista:1,msg:String(m),line:l||0},"*")}catch(e){}};addEventListener("error",function(e){s(e.message,e.lineno)});addEventListener("unhandledrejection",function(e){s("Promesa rechazada: "+(e.reason&&e.reason.message||e.reason))});var ce=console.error;console.error=function(){s([].slice.call(arguments).join(" "));return ce.apply(console,arguments)}})()</script>"#;
+/// Lo que se antepone a cada página: sus errores llegan al panel (Preview.tsx los cuenta) y, cuando el
+/// panel lo pide (`{pilasSenalar:true}`), «Señalar»: marca el elemento bajo el ratón y al hacer clic manda
+/// su selector y su texto (`picked`), sin que la página reciba ese clic; Esc lo cancela (`pickEnd`).
+/// Solo habla con `parent` por `postMessage`: no le da a la página acceso a nada.
+const SPY: &str = r##"<script>(function(){var P=function(o){try{o.pilasVista=1;parent.postMessage(o,"*")}catch(e){}};var s=function(m,l){P({msg:String(m),line:l||0})};addEventListener("error",function(e){s(e.message,e.lineno)});addEventListener("unhandledrejection",function(e){s("Promesa rechazada: "+(e.reason&&e.reason.message||e.reason))});var ce=console.error;console.error=function(){s([].slice.call(arguments).join(" "));return ce.apply(console,arguments)};var on=0,box=null,cur=null,R=document.documentElement;function sel(el){var p=[];while(el&&el.nodeType===1&&el!==R&&p.length<5){if(el.id&&/^[A-Za-z][\w-]*$/.test(el.id)){p.unshift("#"+el.id);break}var t=el.tagName.toLowerCase(),c=[].slice.call(el.classList||[]).filter(function(x){return/^[A-Za-z_][\w-]*$/.test(x)}).slice(0,2),q=t+(c.length?"."+c.join("."):""),par=el.parentElement;if(par&&t!=="body"){var same=[].filter.call(par.children,function(x){return x.tagName===el.tagName});if(same.length>1)q+=":nth-of-type("+(same.indexOf(el)+1)+")"}p.unshift(q);if(t==="body")break;el=par}return p.join(" > ")}function mv(e){var el=document.elementFromPoint(e.clientX,e.clientY);if(!el||el===box||el===R)return;cur=el;var r=el.getBoundingClientRect();box.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #2448c8;background:rgba(36,72,200,.10);border-radius:3px;left:"+r.left+"px;top:"+r.top+"px;width:"+r.width+"px;height:"+r.height+"px"}function blk(e){e.preventDefault();e.stopPropagation()}function ck(e){blk(e);if(!cur)return;var t=(cur.innerText||cur.getAttribute("alt")||cur.getAttribute("aria-label")||cur.getAttribute("placeholder")||"").replace(/\s+/g," ").trim().slice(0,80);P({picked:{sel:sel(cur),tag:cur.tagName.toLowerCase(),text:t}});stop()}function key(e){if(e.key==="Escape"){blk(e);stop();P({pickEnd:1})}}var EV=["pointerdown","mousedown","pointerup","mouseup","auxclick","dblclick","contextmenu"];function start(){if(on)return;on=1;box=document.createElement("div");R.appendChild(box);R.style.cursor="crosshair";addEventListener("mousemove",mv,true);addEventListener("click",ck,true);addEventListener("keydown",key,true);EV.forEach(function(n){addEventListener(n,blk,true)})}function stop(){if(!on)return;on=0;box&&box.remove();box=cur=null;R.style.cursor="";removeEventListener("mousemove",mv,true);removeEventListener("click",ck,true);removeEventListener("keydown",key,true);EV.forEach(function(n){removeEventListener(n,blk,true)})}addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.pilasSenalar===undefined)return;e.data.pilasSenalar?start():stop()})})()</script>"##;
 
 /// `%20` y compañía → texto (las rutas llegan codificadas por segmento).
 fn decode(s: &str) -> String {
@@ -108,6 +111,52 @@ pub fn with_spy(html: &str) -> String {
     format!("{SPY}{html}")
 }
 
+/// Trozo máximo de un video o audio por petición (el reproductor pide por partes con `Range`).
+const RANGE_MAX: u64 = 8 * 1024 * 1024;
+
+/// `bytes=500-999`, `bytes=500-` o `bytes=-500` (los últimos 500) → (desde, hasta) dentro de `total`.
+fn parse_range(h: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = h.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    let last = total.checked_sub(1)?;
+    if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        return (n > 0).then(|| (total.saturating_sub(n), last));
+    }
+    let start: u64 = a.parse().ok()?;
+    let end = if b.is_empty() { last } else { b.parse::<u64>().ok()?.min(last) };
+    (start <= end).then_some((start, end))
+}
+
+/// Video y audio con `Range`: solo el trozo pedido (sin leer el archivo entero), 206 con `Content-Range`.
+/// `None` = no es video/audio o no pidió un trozo (se entrega entero, como siempre).
+pub(crate) fn ranged(path: &Path, range: Option<&str>, cors: bool) -> Option<Response<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let m = mime(path);
+    if !(m.starts_with("video/") || m.starts_with("audio/")) {
+        return None;
+    }
+    let range = range?;
+    let total = std::fs::metadata(path).ok()?.len();
+    let mut b = Response::builder().header("Content-Type", m).header("Accept-Ranges", "bytes").header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff");
+    if cors {
+        b = b.header("Access-Control-Allow-Origin", "*");
+    }
+    let Some((start, end)) = parse_range(range, total) else {
+        return b.status(StatusCode::RANGE_NOT_SATISFIABLE).header("Content-Range", format!("bytes */{total}")).body(Vec::new()).ok();
+    };
+    let end = end.min(start + RANGE_MAX - 1);
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = vec![0u8; (end - start + 1) as usize];
+    f.read_exact(&mut buf).ok()?;
+    b.status(StatusCode::PARTIAL_CONTENT).header("Content-Range", format!("bytes {start}-{end}/{total}")).body(buf).ok()
+}
+
+fn query_param<'a>(req: &'a Request<Vec<u8>>, name: &str) -> Option<&'a str> {
+    req.uri().query()?.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+}
+
 fn reply(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
@@ -137,15 +186,27 @@ fn file_of(db: &crate::db::Db, run: &str, rel: &str) -> Result<(PathBuf, PathBuf
     Ok((root, p))
 }
 
-fn serve(db: &crate::db::Db, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+fn serve(db: &crate::db::Db, changes_dir: Option<&Path>, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((run, rel)) = split(req.uri().path()) else {
         return reply(StatusCode::BAD_REQUEST, "text/plain", b"ruta incompleta".to_vec());
     };
+    let raw = req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "raw=1"));
+    // Una versión anterior (`?ver=<hash>`, fase 2): del diario de cambios, si es de ese archivo.
+    if let Some(ver) = query_param(req, "ver") {
+        return match changes_dir.ok_or("sin diario de cambios".to_string()).and_then(|dir| version_bytes(db, dir, &run, &rel, ver)) {
+            Ok((path, bytes)) => {
+                let m = mime(&path);
+                let body = if m.starts_with("text/html") && !raw { with_spy(&String::from_utf8_lossy(&bytes)).into_bytes() } else { bytes };
+                reply(StatusCode::OK, m, body)
+            }
+            Err(e) => reply(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", e.into_bytes()),
+        };
+    }
+    let range = req.headers().get("Range").and_then(|v| v.to_str().ok());
     // Un archivo de fuera de la carpeta que apareció en la conversación (visor.rs: permiso por ejecución).
     if let Some(rest) = rel.strip_prefix(crate::visor::PREFIX) {
-        let raw = req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "raw=1"));
         let origin = req.headers().get("Origin").and_then(|o| o.to_str().ok());
-        return crate::visor::respond(&run, rest, raw, origin);
+        return crate::visor::respond(&run, rest, raw, origin, range);
     }
     // Las páginas que dibujó Office (preview_office) viven en la caché, no en la carpeta de la tarea.
     if let Some(rest) = rel.strip_prefix(RENDER_PREFIX) {
@@ -165,11 +226,13 @@ fn serve(db: &crate::db::Db, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(path) = resolve(&root, &rel) else {
         return reply(StatusCode::NOT_FOUND, "text/plain", "no existe o queda fuera de la carpeta de la tarea".as_bytes().to_vec());
     };
+    if let Some(r) = ranged(&path, range, true) {
+        return r;
+    }
     match std::fs::read(&path) {
         Ok(bytes) => {
             let m = mime(&path);
             // `?raw=1`: el texto tal cual (pestaña «Código»), sin el espía de errores.
-            let raw = req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "raw=1"));
             if m.starts_with("text/html") && !raw {
                 reply(StatusCode::OK, m, with_spy(&String::from_utf8_lossy(&bytes)).into_bytes())
             } else {
@@ -187,7 +250,8 @@ pub fn register<R: tauri::Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
             responder.respond(reply(StatusCode::SERVICE_UNAVAILABLE, "text/plain", b"Pilas no ha terminado de abrir".to_vec()));
             return;
         };
-        std::thread::spawn(move || responder.respond(serve(&db, &req)));
+        let changes_dir = ctx.app_handle().try_state::<Arc<crate::pool::Pool>>().map(|p| p.changes_dir().to_path_buf());
+        std::thread::spawn(move || responder.respond(serve(&db, changes_dir.as_deref(), &req)));
     })
 }
 
@@ -565,6 +629,178 @@ mod quicklook {
     }
 }
 
+// ── Fase 2: versiones, cambios hechos por fuera y ventana aparte (docs/UX-VISTA-PREVIA.md §13) ──────
+
+/// Las claves con las que el diario de cambios pudo guardar este archivo: su ruta tal cual (carpeta de la
+/// tarea + ruta) y la resuelta en disco (enlaces y mayúsculas), como la arma el guardián.
+fn keys_of(db: &crate::db::Db, run: &str, rel: &str) -> Result<(PathBuf, Vec<String>), String> {
+    let (_, path) = file_of(db, run, rel)?;
+    let shown = plain(&path);
+    let mut keys = vec![crate::changes::path_key(&shown.to_string_lossy())];
+    if let Some(root) = root_of(db, run).filter(|_| !rel.starts_with(crate::visor::PREFIX)) {
+        let k = crate::changes::path_key(&root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)).to_string_lossy());
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    Ok((shown, keys))
+}
+
+fn history_of(db: &crate::db::Db, keys: &[String]) -> Result<Vec<crate::changes::Entry>, String> {
+    for k in keys {
+        let h = db.change_history(k)?;
+        if !h.is_empty() {
+            return Ok(h);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// El contenido de una versión del archivo, solo si ese hash es de SU diario (antes o después de un cambio).
+fn version_bytes(db: &crate::db::Db, dir: &Path, run: &str, rel: &str, ver: &str) -> Result<(PathBuf, Vec<u8>), String> {
+    let (path, keys) = keys_of(db, run, rel)?;
+    let hist = history_of(db, &keys)?;
+    if !hist.iter().any(|e| e.after == ver || e.before.as_deref() == Some(ver)) {
+        return Err("esa versión no es de este archivo".into());
+    }
+    let bytes = crate::changes::blob_read(dir, ver).ok_or("ya no hay copia de esa versión")?;
+    Ok((path, bytes))
+}
+
+/// Una versión del archivo (la más vieja primero). `current`: la que está ahora en disco.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub hash: String,
+    pub at: i64,
+    /// Quién la dejó: la tarea (vacío = el archivo antes de que una tarea lo tocara, o un cambio de fuera).
+    pub title: String,
+    pub run_id: String,
+    pub current: bool,
+    /// No la hizo una tarea: estaba antes o la cambiaste tú (u otro programa).
+    pub outside: bool,
+}
+
+/// Las versiones a partir del diario: el archivo antes de la primera tarea (si existía), lo que dejó
+/// cada cambio y, si lo que hay en disco no es lo último del diario, «cambió por fuera». Solo las que
+/// tienen copia (`has`), sin repetir seguidas, las últimas `max`.
+fn versions_from(hist: &[crate::changes::Entry], disk: Option<(&str, i64)>, has: impl Fn(&str) -> bool, max: usize) -> Vec<Version> {
+    let mut out: Vec<Version> = Vec::new();
+    let mut push = |v: Version| {
+        if out.last().map(|l| l.hash == v.hash) != Some(true) && has(&v.hash) {
+            out.push(v);
+        }
+    };
+    if let Some((first, b)) = hist.first().and_then(|f| f.before.as_ref().map(|b| (f, b))) {
+        push(Version { hash: b.clone(), at: first.at, title: String::new(), run_id: String::new(), current: false, outside: true });
+    }
+    for e in hist {
+        push(Version { hash: e.after.clone(), at: e.at, title: e.title.clone(), run_id: e.run_id.clone(), current: false, outside: false });
+    }
+    if let Some((hash, at)) = disk {
+        if out.last().map(|l| l.hash.as_str()) != Some(hash) {
+            out.push(Version { hash: hash.to_string(), at, title: String::new(), run_id: String::new(), current: true, outside: true });
+        } else if let Some(l) = out.last_mut() {
+            l.current = true;
+        }
+    }
+    let skip = out.len().saturating_sub(max);
+    out.into_iter().skip(skip).collect()
+}
+
+/// Versiones de un archivo para el panel (‹ ›, comparar con la anterior).
+#[tauri::command]
+pub async fn preview_versions(db: tauri::State<'_, Arc<crate::db::Db>>, pool: tauri::State<'_, Arc<crate::pool::Pool>>, run_id: String, rel: String) -> Result<Vec<Version>, String> {
+    let (db, dir) = (db.inner().clone(), pool.changes_dir().to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (path, keys) = keys_of(&db, &run_id, &rel)?;
+        let hist = history_of(&db, &keys)?;
+        if hist.is_empty() {
+            return Ok(Vec::new());
+        }
+        let disk = std::fs::read(&path).ok().map(|b| crate::changes::sha_hex(&b));
+        let at = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).map(ms).unwrap_or(0);
+        Ok(versions_from(&hist, disk.as_deref().map(|h| (h, at)), |h| disk.as_deref() == Some(h) || crate::changes::blob_exists(&dir, h), 30))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn ms(t: std::time::SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Cuándo cambió el archivo y su tamaño (`None` = ya no existe): el panel lo vuelve a cargar si cambió
+/// por fuera (un comando, otro programa, tú).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Stat {
+    pub at: i64,
+    pub size: u64,
+}
+
+#[tauri::command]
+pub async fn preview_stat(db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<Option<Stat>, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok((_, path)) = file_of(&db, &run_id, &rel) else { return Ok(None) };
+        Ok(std::fs::metadata(&path).ok().map(|m| Stat { at: m.modified().ok().map(ms).unwrap_or(0), size: m.len() }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// «Ventana aparte»: el archivo en su propia ventana (otro monitor, al lado del editor). Una por archivo:
+/// si ya está abierta, se trae al frente. La ventana es la misma interfaz con `#vista?…` (main.tsx →
+/// views/PreviewWindow.tsx); `task` es a qué tarea van sus pedidos (`preview_to_main`).
+#[tauri::command]
+pub async fn preview_window(app: tauri::AppHandle, run_id: String, rel: String, kind: String, task_id: String, title: String) -> Result<(), String> {
+    let label = format!("vista-{}", &crate::changes::sha_hex(format!("{run_id}\n{rel}").as_bytes())[..12]);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = format!("index.html#vista?run={}&rel={}&kind={}&task={}", enc(&run_id), enc(&rel), enc(&kind), enc(&task_id));
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
+        .title(format!("{title} · Pilas"))
+        .inner_size(1100.0, 820.0)
+        .min_inner_size(420.0, 320.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("no pude abrir la ventana: {e}"))
+}
+
+/// Desde una ventana aparte, «Pedir que lo arregle» o «Señalar»: el texto va a tu mensaje en esa tarea
+/// (la ventana principal lo recibe como `vista-ask`, abre la tarea y lo suma a lo que escribías).
+#[tauri::command]
+pub fn preview_to_main(app: tauri::AppHandle, task_id: String, text: String) -> Result<(), String> {
+    use tauri::Emitter;
+    let w = app.get_webview_window("main").ok_or("no encuentro la ventana de Pilas")?;
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    app.emit_to("main", "vista-ask", serde_json::json!({ "taskId": task_id, "text": text })).map_err(|e| e.to_string())
+}
+
+/// ¿Hay algo escuchando en `localhost:<puerto>`? (las apps con servidor, fase 3). Se prueba IPv4 e IPv6:
+/// Vite y Node recientes escuchan solo en `::1`.
+#[tauri::command]
+pub async fn preview_probe(port: u16) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        let t = std::time::Duration::from_millis(700);
+        ["127.0.0.1", "::1"].iter().any(|h| h.parse::<std::net::IpAddr>().is_ok_and(|ip| std::net::TcpStream::connect_timeout(&std::net::SocketAddr::new(ip, port), t).is_ok()))
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// «Abrir en el navegador»: el archivo de la tarea con el programa de Windows para ese tipo.
 #[tauri::command]
 pub fn preview_open(app: tauri::AppHandle, db: tauri::State<'_, Arc<crate::db::Db>>, run_id: String, rel: String) -> Result<(), String> {
@@ -612,6 +848,64 @@ mod tests {
         std::fs::write(dir.join("page-1.png"), b"x").unwrap();
         assert_eq!(pages_in(&dir, "k"), vec!["__office/k/page-1.png", "__office/k/page-2.png", "__office/k/page-10.png"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trozos_de_video() {
+        assert_eq!(parse_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(parse_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=100-", 100), None, "fuera del archivo");
+        assert_eq!(parse_range("bytes=5-1", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+        assert_eq!(parse_range("bytes=0-", 0), None);
+        let dir = std::env::temp_dir().join(format!("pilas-vista-video-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("clip.mp4");
+        std::fs::write(&f, (0u8..=99).collect::<Vec<_>>()).unwrap();
+        let r = ranged(&f, Some("bytes=10-19"), true).unwrap();
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.headers()["Content-Range"], "bytes 10-19/100");
+        assert_eq!(r.body(), &(10u8..=19).collect::<Vec<_>>());
+        assert_eq!(ranged(&f, Some("bytes=200-"), true).unwrap().status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert!(ranged(&f, None, true).is_none(), "sin Range: entero, como siempre");
+        std::fs::write(dir.join("a.html"), "x").unwrap();
+        assert!(ranged(&dir.join("a.html"), Some("bytes=0-"), true).is_none(), "solo video y audio");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entry(run: &str, before: Option<&str>, after: &str, at: i64) -> crate::changes::Entry {
+        crate::changes::Entry { run_id: run.into(), title: format!("tarea {run}"), path: "p".into(), tool: "edit".into(), before: before.map(String::from), after: after.into(), at }
+    }
+
+    #[test]
+    fn versiones_del_diario() {
+        let hist = [entry("a", None, "h1", 10), entry("a", Some("h1"), "h2", 20), entry("b", Some("h2"), "h2", 30), entry("b", Some("h2"), "h3", 40)];
+        let all = |_: &str| true;
+        let v = versions_from(&hist, Some(("h3", 50)), all, 30);
+        assert_eq!(v.iter().map(|x| x.hash.as_str()).collect::<Vec<_>>(), ["h1", "h2", "h3"], "sin repetir seguidas");
+        assert!(v[2].current && !v[2].outside && v[2].run_id == "b");
+        // Lo de disco no es lo último del diario: «cambió por fuera», al final y actual.
+        let v = versions_from(&hist, Some(("hx", 60)), all, 30);
+        assert_eq!(v.last().map(|x| (x.hash.as_str(), x.current, x.outside)), Some(("hx", true, true)));
+        assert!(!v.iter().rev().skip(1).any(|x| x.current));
+        // El archivo existía antes de la primera tarea: esa es la primera versión.
+        let h2 = [entry("a", Some("h0"), "h1", 10)];
+        let v = versions_from(&h2, Some(("h1", 11)), all, 30);
+        assert_eq!(v.iter().map(|x| (x.hash.as_str(), x.outside)).collect::<Vec<_>>(), [("h0", true), ("h1", false)]);
+        // Sin copia no se puede ver: no se lista. Y solo las últimas `max`.
+        let v = versions_from(&hist, Some(("h3", 50)), |h| h != "h2", 30);
+        assert_eq!(v.iter().map(|x| x.hash.as_str()).collect::<Vec<_>>(), ["h1", "h3"]);
+        assert_eq!(versions_from(&hist, Some(("h3", 50)), all, 2).len(), 2);
+        assert_eq!(enc("r-1/docs/a b.html"), "r-1%2Fdocs%2Fa%20b.html");
+    }
+
+    #[test]
+    fn el_espia_trae_senalar() {
+        let html = with_spy("<html><head><title>x</title></head><body></body></html>");
+        assert!(html.starts_with("<html><head><script>"));
+        assert!(html.contains("pilasSenalar") && html.contains("picked") && html.contains("pickEnd"));
     }
 
     /// macOS sin Word: un .docx real lo dibuja Quick Look (todo el documento en HTML) en la caché, con el

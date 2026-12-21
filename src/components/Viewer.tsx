@@ -16,12 +16,16 @@ import "./Viewer.css";
 const STEPS = [1, 1.25, 1.5, 2, 3, 4];
 const fitLabel = (z: number | null) => (z === null ? "Ajustar" : z === 0 ? "100 %" : `${Math.round(z * 100)} %`);
 
-export function Viewer({ runId, creations, selected, onSelect, onAsk, onClose }: {
+export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, onAppend, onClose }: {
   runId: string;
+  /** Para «Ventana aparte» (sus pedidos vuelven a tu mensaje en esta tarea). */
+  taskId?: string;
   creations: Creation[];
   selected: string | null;
   onSelect: (rel: string | null) => void;
   onAsk: (text: string) => void;
+  /** «Señalar»: se suma a lo que estés escribiendo. */
+  onAppend?: (text: string) => void;
   onClose: () => void;
 }) {
   const cur = useMemo(() => creations.find((c) => c.rel === selected) ?? creations[0], [creations, selected]);
@@ -127,7 +131,7 @@ export function Viewer({ runId, creations, selected, onSelect, onAsk, onClose }:
       <div className={`viewer${zoom !== null ? " is-zoomed" : ""}${zoom !== null && zoom > 0 ? " is-real" : ""}`} role="dialog" aria-modal="true" aria-label={`Visor de ${cur.rel}`} style={{ "--vz": zoom === null ? 1 : zoom || 1 } as React.CSSProperties}>
         <div className="viewer-bar">
           <span className="viewer-title" title={cur.path ?? cur.rel}>
-            <Icon name={cur.kind === "image" ? "file" : "doc"} small />
+            <Icon name={cur.kind === "image" ? "file" : cur.kind === "video" ? "play" : cur.kind === "app" ? "browser" : "doc"} small />
             <b>{cur.rel.slice(cur.rel.lastIndexOf("/") + 1)}</b>
           </span>
           <span className="grow" />
@@ -161,7 +165,7 @@ export function Viewer({ runId, creations, selected, onSelect, onAsk, onClose }:
             </aside>
           )}
           <div className={`viewer-stage${zoom !== null ? " is-pan" : ""}`} ref={frame} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
-            <Preview runId={runId} creations={creations} selected={cur.rel === creations[0].rel ? null : cur.rel} onSelect={onSelect} onAsk={onAsk} onClose={onClose} modal zoom={zoom} />
+            <Preview runId={runId} taskId={taskId} creations={creations} selected={cur.rel === creations[0].rel ? null : cur.rel} onSelect={onSelect} onAsk={onAsk} onAppend={onAppend} onClose={onClose} modal zoom={zoom} />
           </div>
         </div>
         <div className="viewer-foot">

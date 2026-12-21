@@ -8,13 +8,15 @@ import { draftText, partialArgs } from "./describe";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 
-export type CreationKind = "page" | "image" | "doc" | "office" | "pdf";
+export type CreationKind = "page" | "image" | "doc" | "office" | "pdf" | "video" | "app";
 export type Creation = {
   /** Ruta dentro de la carpeta de la tarea, con `/` («docs/informe.html»); o, para un archivo de fuera
    *  que abriste desde la conversación (visor.rs), `__ver/<id>/<nombre>`. */
   rel: string;
   /** La ruta completa, para mostrarla (archivos abiertos desde la conversación). */
   path?: string;
+  /** Una app con servidor (`kind: "app"`): su dirección en `localhost` («localhost:5173» va en `rel`). */
+  url?: string;
   kind: CreationKind;
   /** Cuándo cambió por última vez (ms): versión para volver a cargarla. */
   at: number;
@@ -29,6 +31,7 @@ const KIND: Record<string, CreationKind> = {
   svg: "image", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image",
   md: "doc", markdown: "doc",
   pptx: "office", docx: "office", xlsx: "office",
+  mp4: "video", webm: "video",
 };
 
 /** Lo que imprime un helper del skill office al crear/cambiar un archivo: `"output": "<ruta>"`. */
@@ -76,11 +79,44 @@ function guess(text: string): CreationKind | null {
   return null;
 }
 
-/** Las creaciones de la conversación, la más reciente primero (una por archivo). */
-export function creationsOf(items: Item[], cwd: string): Creation[] {
+// Apps con servidor (fase 3): una dirección de `localhost` en lo que dijo el agente o en la salida de un
+// comando («Local: http://localhost:5173/»). Las de API (`/api`, `/v1`…) no son algo que se vea.
+const LOCAL_URL = /\bhttps?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})(\/[^\s'"`<>)\]]*)?/gi;
+const API_PATH = /^\/(api|v\d+|health|metrics|graphql)\b/i;
+
+/** Las apps en `localhost` que aparecen en un texto, sin repetir puerto. `self`: el origen de la propia
+ *  ventana (en desarrollo, Pilas corre en localhost:1420): ese nunca, porque dentro del panel tendría el
+ *  mismo origen que Pilas. */
+export function localApps(text: string, self = ""): { rel: string; url: string }[] {
+  const out = new Map<string, { rel: string; url: string }>();
+  for (const m of text.matchAll(LOCAL_URL)) {
+    const port = Number(m[2]);
+    if (!port || port > 65535) continue;
+    const path = (m[3] ?? "/").replace(/[.,;:!?»]+$/, "") || "/";
+    if (API_PATH.test(path)) continue;
+    const url = `http://localhost:${port}${path}`;
+    if (self && new URL(url).origin === self.replace("127.0.0.1", "localhost")) continue;
+    if (!out.has(String(port))) out.set(String(port), { rel: `localhost:${port}${path === "/" ? "" : path}`, url });
+  }
+  return [...out.values()];
+}
+
+/** Las creaciones de la conversación, la más reciente primero (una por archivo); al final, las apps en
+ *  `localhost` (la más reciente primero). */
+export function creationsOf(items: Item[], cwd: string, self = globalThis.location?.origin ?? ""): Creation[] {
+  const apps = new Map<string, Creation>();
+  const addApps = (text: string, at: number, toolId: string) => {
+    for (const a of localApps(text, self)) {
+      const key = a.rel.split("/")[0];
+      apps.delete(key);
+      apps.set(key, { rel: a.rel, url: a.url, kind: "app", at, toolId });
+    }
+  };
   const by = new Map<string, Creation>();
   for (const it of items) {
+    if (it.kind === "assistant" && !it.streaming) addApps(it.text, it.at, it.id);
     if (it.kind !== "tool" || it.status === "error") continue;
+    if (it.name === "bash" && it.output) addApps(it.output, it.startedAt, it.id);
     if (it.name === "bash" && it.status === "done") {
       // PowerPoint, Excel y Word salen de comandos (skill office), no de write/edit.
       for (const p of officeOutputs(String(it.args.command ?? ""), it.output)) {
@@ -104,7 +140,7 @@ export function creationsOf(items: Item[], cwd: string): Creation[] {
     by.delete(key); // al final: la más reciente queda primera al invertir
     by.set(key, { rel, kind, at, toolId: it.id, ...(live !== undefined ? { live } : {}) });
   }
-  return [...by.values()].reverse();
+  return [...by.values()].reverse().concat([...apps.values()].reverse());
 }
 
 /** Raíz del protocolo de la vista previa (preview.rs) según el webview: Windows (WebView2) pide los
@@ -115,10 +151,12 @@ export const vistaOrigin = (userAgent: string): string =>
 
 const VISTA = vistaOrigin(globalThis.navigator?.userAgent ?? "");
 
-/** Dirección del archivo en el protocolo de la vista previa (preview.rs). */
-export function previewUrl(runId: string, rel: string, version?: number): string {
+/** Dirección del archivo en el protocolo de la vista previa (preview.rs). `version`: para volver a cargarlo
+ *  (cambió); `ver`: una versión anterior del diario de cambios (su hash). */
+export function previewUrl(runId: string, rel: string, version?: number, ver?: string): string {
   const path = rel.split("/").map(encodeURIComponent).join("/");
-  return `${VISTA}${encodeURIComponent(runId)}/${path}${version ? `?v=${Math.round(version)}` : ""}`;
+  const q = ver ? `?ver=${ver}` : version ? `?v=${Math.round(version)}` : "";
+  return `${VISTA}${encodeURIComponent(runId)}/${path}${q}`;
 }
 
 /** La carpeta de un archivo en el protocolo: contra ella se resuelven sus rutas relativas. */

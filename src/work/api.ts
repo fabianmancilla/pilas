@@ -182,6 +182,17 @@ export type OfficePages = { pages: string[]; html?: string | null; note?: string
 export const previewOffice = (runId: string, rel: string) => invoke<OfficePages>("preview_office", { runId, rel });
 /** «Mostrar en Finder / en el Explorador»: la carpeta del archivo, con él seleccionado (preview.rs). */
 export const previewReveal = (runId: string, rel: string) => invoke<void>("preview_reveal", { runId, rel });
+/** Una versión de un archivo según el diario de cambios (preview.rs › preview_versions), la más vieja primero. */
+export type PreviewVersion = { hash: string; at: number; title: string; runId: string; current: boolean; outside: boolean };
+export const previewVersions = (runId: string, rel: string) => invoke<PreviewVersion[]>("preview_versions", { runId, rel });
+/** Cuándo cambió y su tamaño (`null`: ya no existe). */
+export const previewStat = (runId: string, rel: string) => invoke<{ at: number; size: number } | null>("preview_stat", { runId, rel });
+/** «Ventana aparte»: el archivo (o la app) en su propia ventana. */
+export const previewWindow = (runId: string, rel: string, kind: string, taskId: string, title: string) => invoke<void>("preview_window", { runId, rel, kind, taskId, title });
+/** ¿Responde algo en localhost:<puerto>? */
+export const previewProbe = (port: number) => invoke<boolean>("preview_probe", { port });
+/** Desde una ventana aparte: el texto va a tu mensaje en esa tarea, en la ventana principal. */
+export const previewToMain = (taskId: string, text: string) => invoke<void>("preview_to_main", { taskId, text });
 /** Un archivo que apareció en la conversación de una ejecución, listo para el visor (visor.rs). `rel` va
  *  a `previewUrl`: dentro de la carpeta de la tarea, la ruta de siempre; fuera, `__ver/<id>/<nombre>`. */
 export type VisorFile = { rel: string; path: string; name: string; kind: "page" | "image" | "doc" | "office" | "pdf"; bytes: number; inside: boolean };

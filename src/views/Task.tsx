@@ -59,6 +59,7 @@ import { ActivityBody, useNeeds } from "./NowPanel";
 import { Viewer } from "../components/Viewer";
 import { creationsOf, relTo, type Creation } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
+import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
 import { hm, span } from "../ui/work/time";
@@ -447,7 +448,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     localStorage.setItem(key, "1");
     // Un modal que se abre solo interrumpe: mejor un aviso con «Ver» (la miniatura de la conversación también abre).
     const rel = newest.rel;
-    toast(`Creó ${rel.slice(rel.lastIndexOf("/") + 1)}`, "info", {
+    toast(newest.kind === "app" ? `La app corre en ${rel}` : `Creó ${rel.slice(rel.lastIndexOf("/") + 1)}`, "info", {
       label: "Ver",
       run: () => {
         setPvSel(newest.live !== undefined ? null : rel);
@@ -463,6 +464,23 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     },
     [setDraft],
   );
+  // «Señalar» (y lo que llega de una ventana aparte): se SUMA a lo que estés escribiendo.
+  const appendAsk = useCallback(
+    (text: string, focus = true) => {
+      setDraft(appendTo(drafts.get(id) ?? "", text));
+      setTab("chat");
+      // Desde el visor no: sigue abierto encima (se puede seguir señalando).
+      if (focus) requestAnimationFrame(() => composerRef.current?.focus());
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id],
+  );
+  const appendQuiet = useCallback((text: string) => appendAsk(text, false), [appendAsk]);
+  useEffect(() => {
+    const pull = () => takeAsks(id).forEach((t) => appendAsk(t));
+    pull();
+    return onVistaAsk(id, pull);
+  }, [id, appendAsk]);
   const closeSide = useCallback(() => setViewerOpen(false), []);
   /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
   const turnRef = useRef<{ run: string; user: string | null; at: number } | null>(null);
@@ -1125,7 +1143,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
         )}
       {viewerOpen && shown && (
         <ErrorBoundary name="Visor">
-          <Viewer runId={shown.id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onClose={closeSide} />
+          <Viewer runId={shown.id} taskId={id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onAppend={appendQuiet} onClose={closeSide} />
         </ErrorBoundary>
       )}
       {attemptOpen && (

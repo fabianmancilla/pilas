@@ -13,7 +13,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 // store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
-const { creationsOf, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
+const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -289,6 +289,28 @@ caso("vista previa: las creaciones salen de lo que escribió la tarea, una por a
   // La forma del protocolo propio depende del webview: con la de Windows en Mac, el panel quedaba en blanco.
   assert.equal(vistaOrigin("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0"), "http://pilas-vista.localhost/");
   assert.equal(vistaOrigin("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"), "pilas-vista://localhost/");
+});
+
+caso("vista previa (fases 2–3): videos, versiones y apps en localhost", () => {
+  const cwd = "C:\\Users\\x\\proj";
+  const t = (id: string, name: string, path: string): Item => ({ kind: "tool", id, callId: id, name, args: { path, content: "x" }, status: "done", output: "", startedAt: Number(id.slice(1)) * 1000, durationMs: 5 }) as Item;
+  assert.equal(creationsOf([t("t1", "write", "C:/Users/x/proj/demo.mp4")], cwd)[0].kind, "video");
+  const V = vistaOrigin(globalThis.navigator?.userAgent ?? "");
+  assert.equal(previewUrl("r-1", "a.html", 5, "abc123"), `${V}r-1/a.html?ver=abc123`, "una versión del diario va por su hash");
+  // Apps: «Local: http://localhost:5173/» en la salida de un comando o en lo que dijo el agente.
+  assert.deepEqual(localApps("  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host"), [{ rel: "localhost:5173", url: "http://localhost:5173/" }]);
+  assert.deepEqual(localApps("Abre http://127.0.0.1:3000/tienda. o http://0.0.0.0:8080"), [
+    { rel: "localhost:3000/tienda", url: "http://localhost:3000/tienda" },
+    { rel: "localhost:8080", url: "http://localhost:8080/" },
+  ], "127.0.0.1 y 0.0.0.0 son localhost; sin el punto final");
+  assert.deepEqual(localApps("la API en http://localhost:11434/api/tags y http://localhost:8000/v1/models"), [], "las de API no son algo que se vea");
+  assert.deepEqual(localApps("Pilas misma: http://localhost:1420/", "http://localhost:1420"), [], "nunca el origen de la propia ventana");
+  assert.deepEqual(localApps("http://localhost:5173/ y otra vez http://localhost:5173/x").length, 1, "una por puerto");
+  const say = (id: string, text: string, at: number): Item => ({ kind: "assistant", id, at, text, thinking: "", streaming: false }) as Item;
+  const bash = (id: string, output: string): Item => ({ kind: "tool", id, callId: id, name: "bash", args: { command: "npm run dev" }, status: "running", output, startedAt: 9000 }) as Item;
+  const cs = creationsOf([t("t1", "write", "C:/Users/x/proj/index.html"), bash("b2", "VITE ready\n  Local: http://localhost:5173/"), say("a3", "Listo, corre en http://localhost:5173/", 10_000)], cwd, "http://tauri.localhost");
+  assert.deepEqual(cs.map((c) => [c.rel, c.kind]), [["index.html", "page"], ["localhost:5173", "app"]], "los archivos primero; la app una vez, al final");
+  assert.equal(cs[1].url, "http://localhost:5173/");
 });
 
 caso("vista previa: los archivos de Office salen de lo que imprimen los helpers del skill office", () => {

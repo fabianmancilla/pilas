@@ -10,7 +10,7 @@
  * conversación, que existe y que es de un tipo que se ve (src-tauri/src/visor.rs).
  */
 
-export type VisibleKind = "page" | "image" | "doc" | "office" | "pdf";
+export type VisibleKind = "page" | "image" | "doc" | "office" | "pdf" | "video";
 
 const KIND: Record<string, VisibleKind> = {
   html: "page", htm: "page",
@@ -18,8 +18,9 @@ const KIND: Record<string, VisibleKind> = {
   md: "doc", markdown: "doc",
   pptx: "office", docx: "office", xlsx: "office",
   pdf: "pdf",
+  mp4: "video", webm: "video",
 };
-const EXT = "html?|svg|png|jpe?g|gif|webp|md|markdown|pptx|docx|xlsx|pdf";
+const EXT = "html?|svg|png|jpe?g|gif|webp|md|markdown|pptx|docx|xlsx|pdf|mp4|webm";
 
 /** Qué es, por la extensión (la misma lista que visor.rs › kind_of). */
 export const visibleKind = (path: string): VisibleKind | null => KIND[(/\.([a-z0-9]+)$/i.exec(path.trim())?.[1] ?? "").toLowerCase()] ?? null;

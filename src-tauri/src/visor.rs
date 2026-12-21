@@ -30,6 +30,13 @@ use tauri::http::{Response, StatusCode};
 pub const PREFIX: &str = "__ver/";
 /// Tope del archivo que se abre en el visor.
 pub const MAX_FILE: u64 = 50 * 1024 * 1024;
+/// Un video se entrega por partes (`preview::ranged`): puede pesar más.
+pub const MAX_VIDEO: u64 = 4 * 1024 * 1024 * 1024;
+
+/// El tope de lo que se abre en el visor según su tipo.
+fn max_for(kind: &str) -> u64 {
+    if kind == "video" { MAX_VIDEO } else { MAX_FILE }
+}
 /// Tope de cada recurso de una página (CSS, imagen…).
 pub const MAX_ASSET: u64 = 25 * 1024 * 1024;
 
@@ -41,6 +48,7 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         Some("md" | "markdown") => Some("doc"),
         Some("pptx" | "docx" | "xlsx") => Some("office"),
         Some("pdf") => Some("pdf"),
+        Some("mp4" | "webm") => Some("video"),
         _ => None,
     }
 }
@@ -260,8 +268,8 @@ pub fn grant(run: &str, cwd: &Path, home: &Path, said: Option<&str>, mention: &s
     }
     // Se juzga el destino real (un enlace `x.png` hacia una llave no pasa).
     let kind = kind_of(&real).ok_or("ese tipo de archivo no se ve en el visor")?;
-    if meta.len() > MAX_FILE {
-        return Err(format!("pesa más de {} MB", MAX_FILE / (1024 * 1024)));
+    if meta.len() > max_for(kind) {
+        return Err(format!("pesa más de {} MB", max_for(kind) / (1024 * 1024)));
     }
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let root = std::fs::canonicalize(cwd).ok();
@@ -299,7 +307,7 @@ pub fn locate(run: &str, rest: &str) -> Option<PathBuf> {
 /// Lo que entrega el protocolo bajo `__ver/`: el archivo o un recurso de su carpeta.
 pub fn asset(run: &str, rest: &str) -> Option<PathBuf> {
     if let Some(p) = locate(run, rest) {
-        return (std::fs::metadata(&p).map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_FILE).then_some(p);
+        return (std::fs::metadata(&p).map(|m| m.len()).unwrap_or(u64::MAX) <= kind_of(&p).map_or(MAX_FILE, max_for)).then_some(p);
     }
     let (g, sub) = lookup(run, rest)?;
     let dir = g.assets?;
@@ -308,7 +316,7 @@ pub fn asset(run: &str, rest: &str) -> Option<PathBuf> {
 }
 
 /// La respuesta del protocolo para `__ver/<rest>`. `origin`: el encabezado Origin (`"null"` = la página aislada).
-pub fn respond(run: &str, rest: &str, raw: bool, origin: Option<&str>) -> Response<Vec<u8>> {
+pub fn respond(run: &str, rest: &str, raw: bool, origin: Option<&str>, range: Option<&str>) -> Response<Vec<u8>> {
     let not_found = |msg: &str| {
         Response::builder()
             .status(StatusCode::NOT_FOUND)
@@ -320,6 +328,10 @@ pub fn respond(run: &str, rest: &str, raw: bool, origin: Option<&str>) -> Respon
     let Some(path) = asset(run, rest) else {
         return not_found("no apareció en esta conversación o ya no existe");
     };
+    // Video y audio por partes (el reproductor pide trozos).
+    if let Some(r) = crate::preview::ranged(&path, range, origin != Some("null")) {
+        return r;
+    }
     let Ok(bytes) = std::fs::read(&path) else {
         return not_found("no pude leerlo");
     };
@@ -526,35 +538,35 @@ mod tests {
         let page = grant("r1", &cwd, &home, Some(&s), "~/Desktop/outputs/pilas/sitio/index.html").unwrap();
         let rest = page.rel[PREFIX.len()..].to_string();
         let id = rest.split('/').next().unwrap().to_string();
-        let r = respond("r1", &rest, false, None);
+        let r = respond("r1", &rest, false, None, None);
         assert_eq!(r.status(), StatusCode::OK);
         assert!(r.headers()["Content-Type"].to_str().unwrap().starts_with("text/html"));
         assert!(String::from_utf8_lossy(r.body()).contains("pilasVista"), "lleva el espía de errores");
-        assert!(!String::from_utf8_lossy(respond("r1", &rest, true, None).body()).contains("pilasVista"), "raw: tal cual");
+        assert!(!String::from_utf8_lossy(respond("r1", &rest, true, None, None).body()).contains("pilasVista"), "raw: tal cual");
         // Sus recursos relativos, de SU carpeta.
-        let css = respond("r1", &format!("{id}/s.css"), false, Some("null"));
+        let css = respond("r1", &format!("{id}/s.css"), false, Some("null"), None);
         assert_eq!((css.status(), css.body().as_slice()), (StatusCode::OK, b"body{color:red}".as_slice()));
         assert_eq!(css.headers()["Access-Control-Allow-Origin"], "*", "la página aislada puede cargar su CSS");
-        let img = respond("r1", &format!("{id}/img/a.png"), false, Some("null"));
+        let img = respond("r1", &format!("{id}/img/a.png"), false, Some("null"), None);
         assert_eq!(img.status(), StatusCode::OK);
         assert!(img.headers().get("Access-Control-Allow-Origin").is_none(), "pero no leer imágenes con fetch");
         assert_eq!(img.headers()["X-Content-Type-Options"], "nosniff");
         // Lo que DEBE fallar.
-        assert_eq!(respond("r1", &format!("{id}/notas.txt"), false, None).status(), StatusCode::NOT_FOUND, "no es un recurso");
-        assert_eq!(respond("r1", &format!("{id}/../x.png"), false, None).status(), StatusCode::NOT_FOUND, "fuera de su carpeta");
+        assert_eq!(respond("r1", &format!("{id}/notas.txt"), false, None, None).status(), StatusCode::NOT_FOUND, "no es un recurso");
+        assert_eq!(respond("r1", &format!("{id}/../x.png"), false, None, None).status(), StatusCode::NOT_FOUND, "fuera de su carpeta");
         #[cfg(unix)]
-        assert_eq!(respond("r1", &format!("{id}/escapa.css"), false, None).status(), StatusCode::NOT_FOUND, "enlace que escapa");
-        assert_eq!(respond("r2", &rest, false, None).status(), StatusCode::NOT_FOUND, "otra ejecución");
-        assert_eq!(respond("r1", "0000000000000000/index.html", false, None).status(), StatusCode::NOT_FOUND, "permiso inventado");
-        assert_eq!(respond("r1", &format!("{id}//etc/passwd"), false, None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(respond("r1", &format!("{id}/escapa.css"), false, None, None).status(), StatusCode::NOT_FOUND, "enlace que escapa");
+        assert_eq!(respond("r2", &rest, false, None, None).status(), StatusCode::NOT_FOUND, "otra ejecución");
+        assert_eq!(respond("r1", "0000000000000000/index.html", false, None, None).status(), StatusCode::NOT_FOUND, "permiso inventado");
+        assert_eq!(respond("r1", &format!("{id}//etc/passwd"), false, None, None).status(), StatusCode::NOT_FOUND);
         // Una imagen sola: sin recursos.
         let x = grant("r1", &cwd, &home, Some(&s), "~/Desktop/outputs/pilas/x.png").unwrap();
         let xrest = &x.rel[PREFIX.len()..];
-        let r = respond("r1", xrest, false, None);
+        let r = respond("r1", xrest, false, None, None);
         assert_eq!((r.status(), r.body().as_slice()), (StatusCode::OK, PNG));
         assert_eq!(r.headers()["Content-Type"], "image/png");
         let xid = xrest.split('/').next().unwrap();
-        assert_eq!(respond("r1", &format!("{xid}/sitio/s.css"), false, None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(respond("r1", &format!("{xid}/sitio/s.css"), false, None, None).status(), StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

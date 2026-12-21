@@ -5,12 +5,13 @@
  * pinta lo que va llegando. Sus errores de consola llegan por `postMessage` y se pueden mandar al modelo.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { IconButton } from "../ui/Button";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Button, IconButton } from "../ui/Button";
 import { Segmented, type SegmentedOption } from "../ui/View";
 import { Icon, type IconName } from "../ui/icons";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
-import { previewOffice, previewOpen, previewReveal } from "../work/api";
+import { previewOffice, previewOpen, previewProbe, previewReveal, previewStat, previewVersions, previewWindow, type PreviewVersion } from "../work/api";
 import { MAC } from "../ui/keys";
 import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
 import { setNowWidth } from "../ui/panels";
@@ -29,8 +30,10 @@ const DEVS: [Dev, string, IconName][] = [
   ["1280", "Escritorio · 1280", "monitor"],
 ];
 const WIDTH_KEY = "pilas.vista.ancho";
-const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc", office: "doc", pdf: "doc" };
-const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office", pdf: "PDF" };
+const KIND_ICON: Record<Creation["kind"], IconName> = { page: "doc", image: "file", doc: "doc", office: "doc", pdf: "doc", video: "play", app: "browser" };
+const KIND_LABEL: Record<Creation["kind"], string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office", pdf: "PDF", video: "Video", app: "App" };
+/** Lo que tiene texto (pestaña Código) y versiones en el diario de cambios. */
+const TEXTUAL = new Set<Creation["kind"]>(["page", "image", "doc"]);
 /** Lo que se muestra de un archivo: su ruta completa si vino de la conversación (visor), o la de la tarea. */
 const shownPath = (c: Creation) => (c.path ?? c.rel).replace(/\\/g, "/");
 const REVEAL = MAC ? "Mostrar en Finder" : "Mostrar en el Explorador";
@@ -42,6 +45,8 @@ const OFFICE: Record<string, { label: string; app: string; unit: [string, string
 const officeOf = (rel: string) => OFFICE[(/\.([a-z]+)$/i.exec(rel)?.[1] ?? "").toLowerCase()];
 const labelOf = (c: Creation) => (c.kind === "office" ? (officeOf(c.rel)?.label ?? "Office") : KIND_LABEL[c.kind]);
 type ConsoleError = { msg: string; line: number };
+/** Lo que se señaló en la página (el espía de preview.rs lo manda al hacer clic). */
+type Picked = { sel: string; tag: string; text: string };
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 const leafOf = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
@@ -54,10 +59,11 @@ function autoWidth(): number {
 }
 
 /** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché).
- *  En macOS sin Office (o si falla), Quick Look: `html` con todo el documento o una página, y `note`. */
-export function useOfficePages(runId: string, cur: Creation | undefined) {
+ *  En macOS sin Office (o si falla), Quick Look: `html` con todo el documento o una página, y `note`.
+ *  `stamp`: cambió por fuera (se vuelve a dibujar). */
+export function useOfficePages(runId: string, cur: Creation | undefined, stamp: number | null = null) {
   const [st, setSt] = useState<{ key: string; pages?: string[]; html?: string; note?: string; error?: string }>({ key: "" });
-  const key = cur?.kind === "office" ? `${runId}|${cur.rel}|${cur.at}` : "";
+  const key = cur?.kind === "office" ? `${runId}|${cur.rel}|${cur.at}|${stamp ?? ""}` : "";
   useEffect(() => {
     if (!key || !cur) return;
     let off = false;
@@ -72,6 +78,127 @@ export function useOfficePages(runId: string, cur: Creation | undefined) {
   return st.key === key ? st : { key };
 }
 
+/** Fase 2 (docs/UX-VISTA-PREVIA.md §13): el archivo cambió por fuera (un comando, otro programa, tú). Se
+ *  mira cada 1.5 s mientras la ventana se ve; `stamp` cambia cuando cambia (para volver a cargarlo) y
+ *  `gone` si ya no existe. El primer vistazo solo toma la referencia: abrirlo no lo recarga. */
+function useOutsideChange(runId: string, cur: Creation | undefined): { stamp: number | null; gone: boolean } {
+  const key = cur?.rel && cur.live === undefined && cur.kind !== "app" ? `${runId}\n${cur.rel}\n${cur.at}` : "";
+  const [st, setSt] = useState<{ key: string; stamp: number | null; gone: boolean }>({ key: "", stamp: null, gone: false });
+  useEffect(() => {
+    if (!key || !cur) return;
+    let off = false;
+    let base: string | undefined;
+    setSt({ key, stamp: null, gone: false });
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      const s = await previewStat(runId, cur.rel).catch(() => undefined);
+      if (off || s === undefined) return;
+      if (s === null) return setSt((x) => (x.gone ? x : { ...x, key, gone: true }));
+      const sig = `${s.at}:${s.size}`;
+      if (base === undefined || base === sig) {
+        base = sig;
+        return setSt((x) => (x.gone ? { ...x, gone: false } : x));
+      }
+      base = sig;
+      setSt({ key, stamp: s.at, gone: false });
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 1500);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return st.key === key ? st : { stamp: null, gone: false };
+}
+
+/** Las versiones del archivo según el diario de cambios (preview.rs › preview_versions). */
+function useVersions(runId: string, cur: Creation | undefined, stamp: number | null): PreviewVersion[] {
+  const key = cur?.rel && cur.live === undefined && TEXTUAL.has(cur.kind) ? `${runId}\n${cur.rel}\n${cur.at}\n${stamp ?? ""}` : "";
+  const [st, setSt] = useState<{ key: string; list: PreviewVersion[] }>({ key: "", list: [] });
+  useEffect(() => {
+    if (!key || !cur) return;
+    let off = false;
+    previewVersions(runId, cur.rel)
+      .then((list) => !off && setSt({ key, list }))
+      .catch(() => !off && setSt({ key, list: [] }));
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return st.key === key ? st.list : [];
+}
+
+/** Fase 3: ¿responde la app en su puerto? Se pregunta cada 3 s mientras se ve (`null` = todavía no se sabe). */
+function useProbe(cur: Creation | undefined, again: number): boolean | null {
+  const port = cur?.kind === "app" && cur.url ? Number(new URL(cur.url).port) : 0;
+  const [up, setUp] = useState<{ port: number; up: boolean | null }>({ port: 0, up: null });
+  useEffect(() => {
+    if (!port) return;
+    let off = false;
+    setUp({ port, up: null });
+    const tick = () => document.visibilityState === "visible" && void previewProbe(port).then((ok) => !off && setUp((x) => (x.port === port && x.up === ok ? x : { port, up: ok })));
+    tick();
+    const t = setInterval(tick, 3000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [port, again]);
+  return up.port === port ? up.up : null;
+}
+
+/** «v3 · 14:32 · Tienda web» */
+function versionLabel(v: PreviewVersion, n: number): string {
+  const who = v.current && v.outside ? "cambió por fuera" : v.outside ? "antes de las tareas" : v.title;
+  return `v${n} · ${hm(v.at)}${who ? ` · ${who}` : ""}`;
+}
+
+/** Un lado de «Comparar»: la versión tal cual (página, imagen, documento o su código). */
+function ComparePane({ url, kind, code, label, side }: { url: string; kind: Creation["kind"]; code: boolean; label: string; side: "antes" | "ahora" }) {
+  const [text, setText] = useState<string | null>(null);
+  const wantsText = code || kind === "doc";
+  useEffect(() => {
+    if (!wantsText) return;
+    let off = false;
+    setText(null);
+    fetch(`${url}${url.includes("?") ? "&" : "?"}raw=1`)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((t) => !off && setText(t))
+      .catch(() => !off && setText(""));
+    return () => {
+      off = true;
+    };
+  }, [url, wantsText]);
+  return (
+    <section className={`pv-cpane is-${side}`} aria-label={label}>
+      <header className="pv-cpane-head">{label}</header>
+      <div className={`pv-cpane-body${code ? " is-code" : ""}`}>
+        {code ? (
+          <pre className="pv-code">
+            {(text ?? "").replace(/\n$/, "").split("\n").map((l, i) => (
+              <span key={i} className="ln">
+                <i>{i + 1}</i>
+                {l || " "}
+              </span>
+            ))}
+          </pre>
+        ) : kind === "page" ? (
+          <iframe title={label} sandbox="allow-scripts allow-forms allow-modals" src={url} />
+        ) : kind === "image" ? (
+          <img className="pv-img" alt={label} src={url} />
+        ) : (
+          <div className="pv-doc say">
+            <Markdown text={text ?? ""} />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function FilePath({ rel }: { rel: string }) {
   if (!rel) return <span className="fpath"><b>archivo nuevo</b></span>; // la ruta llega al final (algunos modelos)
   const dir = dirOf(rel);
@@ -83,18 +210,24 @@ function FilePath({ rel }: { rel: string }) {
   );
 }
 
-export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, modal = false, zoom = null }: {
+export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend, onClose, modal = false, zoom = null, taskId, standalone = false }: {
   runId: string;
   creations: Creation[];
   selected: string | null;
   onSelect: (rel: string | null) => void;
   /** Mandar al modelo (en tu caja de mensaje) lo que la página marca como error. */
   onAsk: (text: string) => void;
+  /** «Señalar»: se SUMA a lo que estés escribiendo (sin él, como `onAsk`). */
+  onAppend?: (text: string) => void;
   onClose: () => void;
   /** Dentro del visor (modal): sin el borde que ensancha la orilla ni su ancho recordado. */
   modal?: boolean;
   /** Zoom del visor: null = ajustar · 0 = tamaño real · >1 = relativo a ajustar (imágenes y hojas). */
   zoom?: number | null;
+  /** La tarea: con ella, «Ventana aparte» (sus pedidos vuelven a tu mensaje en esa tarea). */
+  taskId?: string;
+  /** Es la ventana aparte (views/PreviewWindow.tsx): sin el botón de ventana ni Esc para cerrar. */
+  standalone?: boolean;
 }) {
   const cur = creations.find((c) => c.rel === selected) ?? creations[0];
   const [view, setView] = useState<"vista" | "codigo">("vista");
@@ -111,9 +244,35 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const live = cur?.live;
-  const url = cur?.rel ? previewUrl(runId, cur.rel, cur.at) : "";
-  const office = useOfficePages(runId, cur);
+  // Fase 2: cambios hechos por fuera y versiones del diario (‹ ›, comparar con la anterior).
+  const outside = useOutsideChange(runId, cur);
+  const versions = useVersions(runId, cur, outside.stamp);
+  const [verSel, setVerSel] = useState<string | null>(null);
+  const [compare, setCompare] = useState(false);
+  useEffect(() => {
+    setVerSel(null);
+    setCompare(false);
+  }, [cur?.rel]);
+  const curIdx = versions.findIndex((v) => v.current);
+  const found = verSel ? versions.findIndex((v) => v.hash === verSel) : -1;
+  const vi = found >= 0 ? found : curIdx >= 0 ? curIdx : versions.length - 1;
+  const shownVer = vi >= 0 ? versions[vi] : undefined;
+  const oldVer = shownVer && !shownVer.current ? shownVer : undefined;
+  const prevVer = vi > 0 ? versions[vi - 1] : undefined;
+  const stamp = outside.stamp ?? cur?.at;
+  const verUrl = (v: PreviewVersion) => (v.current ? previewUrl(runId, cur?.rel ?? "", stamp) : previewUrl(runId, cur?.rel ?? "", undefined, v.hash));
+  const url = cur?.rel && cur.kind !== "app" ? (oldVer ? previewUrl(runId, cur.rel, undefined, oldVer.hash) : previewUrl(runId, cur.rel, stamp)) : "";
+  const office = useOfficePages(runId, cur, outside.stamp);
   const app = cur?.kind === "office" ? officeOf(cur.rel) : undefined;
+  // Fase 3: una app en localhost (¿responde?; «Recargar» vuelve a pedirla).
+  const [again, setAgain] = useState(0);
+  const up = useProbe(cur, again);
+  // Fase 4: «Señalar» un elemento de la página y escribir qué cambiar (va a tu mensaje con su selector).
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [what, setWhat] = useState("");
+  // Cuántas cosas señalaste que ya van en tu mensaje (se puede seguir señalando).
+  const [noted, setNoted] = useState(0);
 
   // El ancho de la orilla: el que dejaste (se recuerda) o el automático. En el visor no hay orilla.
   useEffect(() => {
@@ -126,9 +285,25 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
   // Los errores son de la página que se ve; al cambiar de página o de versión se empieza de cero.
   useEffect(() => setErrors([]), [url, live === undefined]);
   useEffect(() => {
+    setPicking(false);
+    setPicked(null);
+    setWhat("");
+  }, [url, view, compare]);
+  useEffect(() => setNoted(0), [cur?.rel]);
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage({ pilasSenalar: picking }, "*");
+  }, [picking]);
+  useEffect(() => {
     const on = (e: MessageEvent) => {
       if (!e.data || !(e.data as { pilasVista?: number }).pilasVista) return;
       if (e.source !== frameRef.current?.contentWindow || live !== undefined) return; // a medias da errores falsos
+      const d = e.data as { picked?: Picked; pickEnd?: number };
+      if (d.picked) {
+        setPicked(d.picked);
+        setPicking(false);
+        return;
+      }
+      if (d.pickEnd) return setPicking(false);
       const { msg, line } = e.data as ConsoleError;
       setErrors((xs) => (xs.some((x) => x.msg === msg && x.line === line) ? xs : [...xs, { msg, line }]));
     };
@@ -139,7 +314,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
   // El texto (pestaña Código, Markdown): lo que llega en vivo o el archivo.
   const [text, setText] = useState("");
   useEffect(() => {
-    if (!cur || cur.kind === "image" || cur.kind === "office" || cur.kind === "pdf") return;
+    if (!cur || (cur.kind !== "page" && cur.kind !== "doc")) return;
     if (live !== undefined) return setText(live);
     if (!url) return setText("");
     let off = false;
@@ -243,35 +418,53 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
   if (!cur) {
     return (
       <div className="pv pv--empty">
-        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen, un documento o un archivo de Office), aparece aquí funcionando, mientras se escribe. Lo que menciona en la conversación se abre aquí con un clic en su miniatura.</p>
+        <p>Cuando la tarea cree algo que se pueda ver (una página, un SVG, una imagen, un documento, un video o un archivo de Office), o levante una app en localhost, aparece aquí funcionando, mientras se escribe. Lo que menciona en la conversación se abre aquí con un clic en su miniatura.</p>
       </div>
     );
   }
 
+  const codeable = cur.kind === "page" || cur.kind === "doc";
+  const sized = (view === "vista" && cur.kind === "page") || cur.kind === "app";
+  const canPoint = cur.kind === "page" && view === "vista" && live === undefined && !compare;
+  const officeErr = cur.kind === "office" && !!office.error;
+  const point = (e?: { preventDefault(): void }) => {
+    e?.preventDefault();
+    if (!picked || !what.trim()) return;
+    const where = `\`${picked.sel}\`${picked.text ? ` («${picked.text}»)` : ""}`;
+    (onAppend ?? onAsk)(`En ${cur.rel}, ${where}: ${what.trim()}`);
+    setPicked(null);
+    setWhat("");
+    setNoted((n) => n + 1);
+  };
+  const openOutside = () =>
+    void (cur.kind === "app" && cur.url ? openUrl(cur.url) : previewOpen(runId, cur.rel)).catch((e) => notify(String(e), { tone: "error" }));
+  const toWindow = () =>
+    void previewWindow(runId, cur.rel, cur.kind, taskId ?? "", leafOf(cur.rel) || cur.rel)
+      .then(onClose)
+      .catch((e) => notify(String(e), { tone: "error" }));
+  const segView = codeable && <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />;
+  const showFoot = !modal || standalone || errors.length > 0 || officeErr || !!picked || picking || noted > 0 || !!oldVer || outside.stamp !== null || outside.gone || cur.kind === "app";
+
   return (
-    <div className="pv" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())}>
+    <div className="pv" onKeyDown={(e) => !standalone && e.key === "Escape" && (e.stopPropagation(), onClose())}>
       {!modal && <div className="pv-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={resetWidth} title="Arrastra para cambiar el ancho · doble clic: automático" aria-hidden="true" />}
       {/* En el visor no hace falta este renglón: el nombre y el cierre van en su barra; el selector de archivo pasa a la barra de abajo. */}
       {!modal && (
       <div className="pv-head">
         {picker}
         <span className="grow" />
-        {cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
-          <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />
-        )}
+        {segView}
         <IconButton icon="x" label="Cerrar la vista previa (Esc)" onClick={onClose} />
       </div>
       )}
       <div className="pv-bar">
         {modal && picker}
-        {modal && cur.kind !== "image" && cur.kind !== "office" && cur.kind !== "pdf" && (
-          <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />
-        )}
-        {view === "vista" && cur.kind === "page" ? (
+        {modal && segView}
+        {sized ? (
           <Segmented size="sm" label="Ancho del lienzo" value={dev} onChange={setDev} options={DEVS.map(([d, label, icon]) => ({ value: d, icon, ariaLabel: label }))} />
         ) : (
           <span className="pv-hint">
-            {cur.kind === "image" || cur.kind === "pdf"
+            {cur.kind === "image" || cur.kind === "pdf" || cur.kind === "video"
               ? KIND_LABEL[cur.kind]
               : cur.kind === "office"
                 ? office.html
@@ -283,16 +476,52 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
           </span>
         )}
         <span className="grow" />
+        {versions.length > 1 && (
+          <span className="pv-vers" role="group" aria-label="Versiones del archivo">
+            <IconButton icon="chevl" label="Versión anterior" disabled={vi <= 0} onClick={() => setVerSel(versions[vi - 1].hash)} />
+            <span className={`pv-vers-n${oldVer ? " is-old" : ""}`} title={shownVer ? versionLabel(shownVer, vi + 1) : undefined}>
+              v{vi + 1} de {versions.length}
+            </span>
+            <IconButton icon="chevr" label="Versión siguiente" disabled={vi >= versions.length - 1} onClick={() => setVerSel(versions[vi + 1].current ? null : versions[vi + 1].hash)} />
+            <Button size="sm" variant="ghost" className={compare ? "is-pressed" : undefined} aria-pressed={compare} disabled={!prevVer} title={prevVer ? `Lado a lado con v${vi} (${hm(prevVer.at)})` : "Es la primera versión"} onClick={() => setCompare((c) => !c)}>
+              Comparar
+            </Button>
+          </span>
+        )}
+        {cur.kind === "page" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="pin"
+            className={picking ? "is-pressed" : undefined}
+            aria-pressed={picking}
+            disabled={!canPoint}
+            title={canPoint ? "Haz clic en algo de la página y escribe qué cambiar: va a tu mensaje con su selector (Esc cancela)" : "Señalar funciona en la Vista de la versión que se ve, cuando terminó de escribirse"}
+            onClick={() => {
+              setPicked(null);
+              setPicking((p) => !p);
+            }}
+          >
+            Señalar
+          </Button>
+        )}
+        {cur.kind === "app" && <IconButton icon="loop" label="Recargar" onClick={() => setAgain((n) => n + 1)} />}
+        {!standalone && taskId && live === undefined && <IconButton icon="open" label="Abrir en ventana aparte" onClick={toWindow} />}
         <IconButton
           icon="browser"
-          label={app ? `Abrir en ${app.app}` : cur.kind === "page" ? "Abrir en el navegador" : "Abrir con la app del sistema"}
+          label={app ? `Abrir en ${app.app}` : cur.kind === "page" || cur.kind === "app" ? "Abrir en el navegador" : "Abrir con la app del sistema"}
           disabled={live !== undefined}
-          onClick={() => void previewOpen(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))}
+          onClick={openOutside}
         />
-        <IconButton icon="folderOpen" label={REVEAL} disabled={live !== undefined || !cur.rel} onClick={() => void previewReveal(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))} />
+        <IconButton icon="folderOpen" label={REVEAL} disabled={live !== undefined || !cur.rel || cur.kind === "app"} onClick={() => void previewReveal(runId, cur.rel).catch((e) => notify(String(e), { tone: "error" }))} />
       </div>
-      <div className={`pv-stage${view === "codigo" ? " is-code" : ""}${cur.kind !== "page" && cur.kind !== "pdf" ? " is-flow" : ""}`} ref={stageRef}>
-        {view === "codigo" ? (
+      <div className={`pv-stage${compare && prevVer ? " is-compare" : view === "codigo" ? " is-code" : ""}${cur.kind !== "page" && cur.kind !== "pdf" && cur.kind !== "app" ? " is-flow" : ""}`} ref={stageRef}>
+        {compare && prevVer && shownVer ? (
+          <div className="pv-compare">
+            <ComparePane url={verUrl(prevVer)} kind={cur.kind} code={view === "codigo"} label={`Antes · ${versionLabel(prevVer, vi)}`} side="antes" />
+            <ComparePane url={verUrl(shownVer)} kind={cur.kind} code={view === "codigo"} label={`${shownVer.current ? "Ahora" : "Esta"} · ${versionLabel(shownVer, vi + 1)}`} side="ahora" />
+          </div>
+        ) : view === "codigo" ? (
           <pre className="pv-code">
             {lines.map((l, i) => (
               <span key={i} className="ln">
@@ -302,13 +531,38 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
             ))}
             {live !== undefined && <span className="caret" aria-hidden="true" />}
           </pre>
+        ) : cur.kind === "app" ? (
+          up === false ? (
+            <div className="pv-app-down">
+              <Icon name="alert" />
+              <p>
+                <b>{cur.rel} no responde.</b> El servidor no está corriendo: se cerró o todavía está arrancando.
+              </p>
+              <Button size="sm" variant="secondary" icon="loop" onClick={() => setAgain((n) => n + 1)}>
+                Probar otra vez
+              </Button>
+            </div>
+          ) : (
+            <div className={`pv-frame${dev !== "fit" ? " is-device" : ""}`} style={{ width: devW * k, height: box.h }} data-k={k < 1 ? `${Math.round(k * 100)} %` : ""}>
+              {/* Una app de verdad (su propio origen en localhost, nunca el de Pilas): con allow-same-origin para
+                  que sus llamadas a su servidor funcionen; no llega a Pilas porque es otro origen. */}
+              <iframe
+                key={`${cur.url}#${again}`}
+                title={`App en ${cur.rel}`}
+                sandbox="allow-scripts allow-forms allow-modals allow-same-origin"
+                src={cur.url}
+                style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
+              />
+            </div>
+          )
         ) : cur.kind === "page" ? (
-          <div className={`pv-frame${dev !== "fit" ? " is-device" : ""}`} style={{ width: devW * k, height: box.h }} data-k={k < 1 ? `${Math.round(k * 100)} %` : ""}>
+          <div className={`pv-frame${dev !== "fit" ? " is-device" : ""}${picking ? " is-pointing" : ""}`} style={{ width: devW * k, height: box.h }} data-k={k < 1 ? `${Math.round(k * 100)} %` : ""}>
             <iframe
               ref={frameRef}
               key={live !== undefined ? "vivo" : url}
               title={`Vista previa de ${cur.rel}`}
               sandbox="allow-scripts allow-forms allow-modals"
+              onLoad={() => setPicking(false)}
               {...(live !== undefined ? { srcDoc: liveDoc } : { src: url })}
               style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
             />
@@ -317,6 +571,9 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
           // El visor de PDF del propio webview (WebView2 / WebKit): sin `sandbox`, que lo bloquea. El
           // protocolo lo entrega como application/pdf con nosniff (no se interpreta como página).
           <iframe className="pv-pdf" title={`PDF ${cur.rel}`} src={url} />
+        ) : cur.kind === "video" ? (
+          // Por partes (preview.rs › ranged): se puede adelantar sin leer todo el archivo.
+          <video className="pv-video" controls preload="metadata" src={url} aria-label={`Video ${cur.rel}`} />
         ) : cur.kind === "office" ? (
           office.html ? (
             // Quick Look (macOS sin Office): su HTML, con su propio JS (las pestañas de las hojas de Excel).
@@ -351,18 +608,67 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
           </div>
         )}
       </div>
-      {(!modal || errors.length > 0 || (cur.kind === "office" && !!office.error)) && (
+      {showFoot && (
       <div className="pv-foot">
-        {live !== undefined ? (
+        {picked ? (
+          // Señalar: qué cambiar en lo que elegiste; va a tu mensaje (no se manda solo).
+          <form className="pv-point" onSubmit={point} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setPicked(null))}>
+            <Icon name="pin" small />
+            <span className="pv-point-what" title={picked.sel}>
+              <code>{picked.sel.split(" > ").slice(-2).join(" › ")}</code>
+              {picked.text && <span className="pv-point-text">«{picked.text}»</span>}
+            </span>
+            <input className="well pv-point-in" autoFocus aria-label="Qué cambiar en lo que señalaste" placeholder="Qué cambiar aquí" value={what} onChange={(e) => setWhat(e.target.value)} />
+            <Button size="sm" variant="primary" disabled={!what.trim()} title="Se suma a tu mensaje (Enter)" onClick={() => point()}>
+              A mi mensaje
+            </Button>
+            <IconButton icon="x" label="Cancelar (Esc)" onClick={() => setPicked(null)} />
+          </form>
+        ) : picking ? (
+          <span className="pv-state is-live">
+            <Icon name="pin" small />
+            Haz clic en lo que quieres cambiar · <kbd>Esc</kbd> cancela
+          </span>
+        ) : live !== undefined ? (
           <span className="pv-state is-live">
             <i className="pv-dot" />
             Escribiendo… {lines.length} líneas · {kb(live.length)}
           </span>
-        ) : cur.kind === "office" && office.error ? (
+        ) : cur.kind === "app" ? (
+          <span className={`pv-state${up === false ? " is-err" : up ? "" : " is-live"}`}>
+            <Icon name={up === false ? "alert" : up ? "check" : "clock"} small />
+            {up === null ? `Probando ${cur.rel}…` : up ? `${cur.rel} responde` : `${cur.rel} no responde`}
+          </span>
+        ) : outside.gone ? (
+          <span className="pv-state is-err">
+            <Icon name="alert" small />
+            Ya no existe: se borró o se movió
+          </span>
+        ) : officeErr ? (
           <span className="pv-state is-err" title={office.error}>
             <Icon name="alert" small />
             No se pudo abrir
           </span>
+        ) : oldVer ? (
+          <>
+            <span className="pv-state is-old">
+              <Icon name="clock" small />
+              Viendo {versionLabel(oldVer, vi + 1)}: no es lo que hay ahora
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => setVerSel(null)}>
+              Ver la actual
+            </Button>
+          </>
+        ) : noted > 0 && !errors.length ? (
+          <>
+            <span className="pv-state">
+              <Icon name="check" small />
+              {noted === 1 ? "Va en tu mensaje" : `${noted} cosas van en tu mensaje`}: envíalo cuando termines
+            </span>
+            <Button size="sm" variant="secondary" icon="pin" onClick={() => setPicking(true)}>
+              Señalar otra
+            </Button>
+          </>
         ) : errors.length ? (
           <>
             <span className="pv-state is-err" title={errors.map((e) => e.msg).join("\n")}>
@@ -376,7 +682,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onClose, 
         ) : (
           <span className="pv-state">
             <Icon name="check" small />
-            Lista · {hm(cur.at)}
+            {outside.stamp !== null ? `Cambió por fuera · ${hm(outside.stamp)}` : `Lista · ${hm(cur.at)}`}
           </span>
         )}
       </div>

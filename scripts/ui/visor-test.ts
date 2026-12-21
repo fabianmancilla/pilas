@@ -64,6 +64,9 @@ caso("tipo por la extensión (la misma lista que visor.rs)", () => {
   assert.equal(M.visibleKind("x.htm"), "page");
   assert.equal(M.visibleKind("x.markdown"), "doc");
   assert.equal(M.visibleKind("x.xlsx"), "office");
+  assert.equal(M.visibleKind("demo.MP4"), "video");
+  assert.equal(M.visibleKind("demo.webm"), "video");
+  assert.deepEqual(M.mentionsInText("Quedó en `C:\\Users\\yo\\out\\demo.mp4`."), ["C:\\Users\\yo\\out\\demo.mp4"]);
   assert.equal(M.visibleKind("id_rsa"), null);
   assert.equal(M.visibleKind("x.txt"), null);
   assert.equal(M.linkPath("https://a.com/x.png"), null);

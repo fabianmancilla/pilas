@@ -24,6 +24,8 @@ import { currentRoute, goBack, goForward, navigate, useRoute } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
+import { listen } from "@tauri-apps/api/event";
+import { queueAsk } from "./work/vistaAsk";
 import { useModels } from "./work/models";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
@@ -92,6 +94,20 @@ export default function App() {
   useEffect(() => {
     if (capture > 0) setPalette((p) => p ?? { mode: "now" });
   }, [capture]);
+
+  // Lo que pides desde una «ventana aparte» de la vista previa va a tu mensaje en esa tarea (work/vistaAsk.ts).
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    void listen<{ taskId: string; text: string }>("vista-ask", (e) => {
+      queueAsk(e.payload.taskId, e.payload.text);
+      if (currentRoute().kind !== "task" || (currentRoute() as { id?: string }).id !== e.payload.taskId) navigate({ kind: "task", id: e.payload.taskId });
+    }).then((u) => (gone ? u() : (off = u)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 
   useEffect(() => {
     void startWork();

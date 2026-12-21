@@ -209,8 +209,9 @@ pub fn run() {
                     presence::came_back(window.app_handle());
                 }
                 tauri::WindowEvent::Focused(false) => presence::went_away(window.app_handle()),
-                // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí).
-                tauri::WindowEvent::CloseRequested { api, .. } if !tray::quitting() => {
+                // Cerrar = ocultar: las tareas siguen y Pilas queda en la bandeja (Salir está ahí). Solo la
+                // ventana principal: las de la vista previa («Ventana aparte») se cierran de verdad.
+                tauri::WindowEvent::CloseRequested { api, .. } if !tray::quitting() && window.label() == "main" => {
                     api.prevent_close();
                     let _ = window.hide();
                     presence::went_away(window.app_handle());
@@ -222,6 +223,11 @@ pub fn run() {
             preview::preview_open,
             preview::preview_office,
             preview::preview_reveal,
+            preview::preview_versions,
+            preview::preview_stat,
+            preview::preview_window,
+            preview::preview_probe,
+            preview::preview_to_main,
             visor::visor_file,
             pi::models_list,
             local::local_overview,

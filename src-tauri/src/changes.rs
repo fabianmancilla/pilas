@@ -268,6 +268,11 @@ fn blob_path(dir: &Path, hash: &str) -> Option<std::path::PathBuf> {
     (hash.len() > 2 && hash.chars().all(|c| c.is_ascii_hexdigit())).then(|| dir.join(&hash[..2]).join(format!("{hash}.gz")))
 }
 
+/// ¿Hay copia de esa versión? (sin leerla).
+pub fn blob_exists(dir: &Path, hash: &str) -> bool {
+    blob_path(dir, hash).is_some_and(|p| p.is_file())
+}
+
 /// Contenido de una versión por su hash (`None` si no hay copia o no cuadra con el hash).
 pub fn blob_read(dir: &Path, hash: &str) -> Option<Vec<u8>> {
     let file = std::fs::File::open(blob_path(dir, hash)?).ok()?;

@@ -23,8 +23,8 @@ export type Visor = {
 export const VisorContext = createContext<Visor | null>(null);
 export const useVisor = () => useContext(VisorContext);
 
-export const KIND_LABEL: Record<VisibleKind, string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office", pdf: "PDF" };
-const KIND_ICON: Record<VisibleKind, IconName> = { page: "browser", image: "file", doc: "doc", office: "doc", pdf: "doc" };
+export const KIND_LABEL: Record<VisibleKind, string> = { page: "Página", image: "Imagen", doc: "Documento", office: "Office", pdf: "PDF", video: "Video" };
+const KIND_ICON: Record<VisibleKind, IconName> = { page: "browser", image: "file", doc: "doc", office: "doc", pdf: "doc", video: "play" };
 
 /** Lo ya preguntado a Rust, por ejecución y mención. Un «no» se vuelve a preguntar después (la sesión
  *  se escribe al terminar cada mensaje: lo recién dicho puede no estar todavía). */
