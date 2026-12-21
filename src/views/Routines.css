@@ -1,0 +1,487 @@
+/* Rutinas (views/Routines.tsx; F5.4): la lista y el editor, en la vista global (ViewPanel) y en Proyecto ›
+   Rutinas. Solo tokens: campos tallados (.well), botones del sistema, etiquetas planas. */
+
+.rt {
+  display: grid;
+  grid-template-columns: clamp(220px, 30%, 320px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+}
+@container vp (max-width: 780px) {
+  .rt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rt-empty {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.rt-dim {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.rt-label {
+  font: 600 12px/1.3 var(--font);
+  color: var(--text-2);
+}
+
+/* ----- Lista ----- */
+.rt-list {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+.rt-new {
+  justify-self: start;
+  margin-bottom: 4px;
+}
+.rt-paused {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 12.5px;
+}
+.rt-row,
+.rt-suggest {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+.rt-row {
+  cursor: pointer;
+  transition: background var(--t-quick), box-shadow var(--t-quick);
+}
+.rt-row:hover {
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+}
+.rt-row.is-on {
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+.rt-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rt-row .routine-icon,
+.rt-suggest .routine-icon {
+  margin-top: 2px;
+  color: var(--accent);
+}
+.rt-row.is-off .routine-icon,
+.rt-row.is-off .rt-title {
+  color: var(--muted);
+}
+.rt-row .live {
+  margin-top: 6px;
+}
+.rt-suggest {
+  align-items: center;
+  border: 1px dashed rgba(31, 58, 138, 0.22);
+}
+.rt-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rt-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.rt-suggest .rt-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rt-sub.o-failed {
+  color: var(--err);
+}
+.rt-sub.o-denied {
+  color: var(--warn-ink);
+}
+
+/* ----- Editor: una tarjeta de papel ----- */
+.rt-detail {
+  min-width: 0;
+}
+.rt-editor {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px 20px;
+  border-radius: var(--r-l);
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+}
+.rt-editor-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.rt-editor-head h2 {
+  margin: 0;
+  min-width: 0;
+  font: 600 15px/1.3 var(--display);
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+.rt-next {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.rt-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.rt-field > span:first-child {
+  font: 600 12px/1.3 var(--font);
+  color: var(--text-2);
+}
+.rt-area {
+  height: auto;
+  min-height: 88px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.rt-static {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rt-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.rt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 16px;
+  min-width: 0;
+}
+
+/* ¿Cuándo?: lo que entendió, los ejemplos (un clic) y el selector de respaldo. */
+.rt-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: -6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.rt-when.is-muted,
+.rt-when-next {
+  color: var(--muted);
+}
+.rt-when.is-err {
+  color: var(--err);
+}
+.rt-when-hint {
+  color: var(--warn-ink);
+}
+.rt-examples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rt-example {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font: 12.5px var(--font);
+  cursor: pointer;
+  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
+}
+.rt-example:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.rt-example.is-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.rt-example:active {
+  transform: scale(0.97);
+}
+.rt-example:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rt-examples .linkbtn {
+  margin-left: 4px;
+}
+.linkbtn.is-attn {
+  color: var(--warn-ink);
+}
+.rt-picker {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 12px;
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  animation: rise-in 200ms var(--ease-out);
+}
+.rt-picker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rt-picker-row > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-days {
+  display: inline-flex;
+  gap: 4px;
+}
+.rt-days > button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  box-shadow: var(--sh-xs);
+  font: 600 12px var(--font);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--t-quick), color var(--t-quick);
+}
+.rt-days > button.is-on {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: none;
+}
+.rt-days > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rt-time {
+  width: 112px;
+}
+.rt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-check input {
+  accent-color: var(--accent);
+}
+
+/* Permisos dados con «Permitir y repetir». */
+.rt-allowed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rt-allowed .rt-label {
+  margin-right: 4px;
+}
+.rt-allowed-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.rt-allowed-x {
+  width: 20px;
+  height: 20px;
+}
+.rt-allowed-x:hover {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+/* Acciones: la principal abajo a la derecha; eliminar a la izquierda, con su confirmación ahí mismo. */
+.rt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.rt-actions-gap {
+  flex: 1;
+}
+.rt-delete {
+  color: var(--err);
+}
+.rt-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+/* ----- Corridas ----- */
+.rt-runs {
+  display: grid;
+  gap: 10px;
+}
+.rt-last {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--sunken);
+}
+.rt-last-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.rt-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 12.5px var(--font);
+}
+.rt-last.o-ok .rt-outcome {
+  color: var(--ok);
+}
+.rt-last.o-failed .rt-outcome {
+  color: var(--err);
+}
+.rt-last.o-denied .rt-outcome {
+  color: var(--warn-ink);
+}
+.rt-last.o-running .rt-outcome {
+  color: var(--accent);
+}
+.rt-last-open {
+  margin-left: auto;
+}
+.rt-last-body {
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rt-last-body.is-err {
+  color: var(--err);
+}
+.rt-denied {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 12.5px;
+}
+.rt-denied ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.rt-denied code {
+  font: 11.5px var(--mono);
+  overflow-wrap: anywhere;
+  opacity: 0.85;
+}
+.rt-older > summary {
+  cursor: pointer;
+  font: 600 12.5px var(--font);
+  color: var(--muted);
+  padding: 4px 2px;
+}
+.rt-run {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.rt-run:hover {
+  background: var(--surface-2);
+}
+.o-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.o-icon.o-ok {
+  color: var(--ok);
+}
+.o-icon.o-failed {
+  color: var(--err);
+}
+.o-icon.o-denied {
+  color: var(--warn);
+}
+.o-icon.o-running {
+  color: var(--accent);
+}
+
+/* ----- En la tarea de una corrida ----- */
+.rt-banner {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--accent-soft);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rt-banner .ic {
+  vertical-align: -2px;
+  color: var(--accent);
+}

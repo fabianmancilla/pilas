@@ -6,7 +6,8 @@
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
 import { Icon, type IconName } from "../ui/icons";
-import { rovingKeys, Select, tabStop } from "../ui";
+import { Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
+import "./Routines.css";
 import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../nav";
 import {
@@ -90,18 +91,22 @@ export async function enableReview(): Promise<RoutineView> {
 function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="routine-suggest">
+    <div className="rt-suggest">
       <span className="routine-icon">
         <Icon name="loop" />
       </span>
-      <span className="row-main">
-        <span className="row-title">
-          Revisión semanal <span className="pill">sugerida</span>
+      <span className="rt-main">
+        <span className="rt-title">
+          Revisión semanal{" "}
+          <Tag small tone="accent">
+            sugerida
+          </Tag>
         </span>
-        <span className="row-sub">vie 17:00 · todos los proyectos: qué subir a Ahora y qué archivar</span>
+        <span className="rt-sub">vie 17:00 · todos los proyectos: qué subir a Ahora y qué archivar</span>
       </span>
-      <button
-        className="primary"
+      <Button
+        size="sm"
+        variant="primary"
         disabled={busy}
         onClick={() => {
           setBusy(true);
@@ -112,7 +117,7 @@ function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }
         }}
       >
         Activar
-      </button>
+      </Button>
     </div>
   );
 }
@@ -186,28 +191,26 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
   };
   const hours = Array.from({ length: 24 }, (_, i) => i);
   return (
-    <div className="when-picker">
-      <div className="seg" role="radiogroup" onKeyDown={rovingKeys} aria-label="Frecuencia">
-        {(
-          [
-            ["daily", "Cada día"],
-            ["days", "Ciertos días"],
-            ["every", "Cada tanto"],
-            ["monthly", "Cada mes"],
-          ] as const
-        ).map(([k, label]) => (
-          <button key={k} role="radio" aria-checked={p.kind === k} tabIndex={tabStop(p.kind === k)} className={p.kind === k ? "on" : ""} onClick={() => set({ kind: k })}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="when-picker-row">
+    <div className="rt-picker">
+      <Segmented
+        label="Frecuencia"
+        value={p.kind}
+        onChange={(k) => set({ kind: k })}
+        options={[
+          { value: "daily", label: "Cada día" },
+          { value: "days", label: "Ciertos días" },
+          { value: "every", label: "Cada tanto" },
+          { value: "monthly", label: "Cada mes" },
+        ]}
+      />
+      <div className="rt-picker-row">
         {p.kind === "days" && (
-          <span className="day-toggles" aria-label="Días">
+          <span className="rt-days" role="group" aria-label="Días">
             {WEEK.map((d) => (
               <button
                 key={d}
-                className={p.days.includes(d) ? "on" : ""}
+                type="button"
+                className={p.days.includes(d) ? "is-on" : undefined}
                 aria-pressed={p.days.includes(d)}
                 title={DAY_NAME[d]}
                 onClick={() => set({ days: p.days.includes(d) ? p.days.filter((x) => x !== d) : [...p.days, d] })}
@@ -225,7 +228,7 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
         )}
         {p.kind !== "every" && (
           <label>
-            a las <input type="time" value={p.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />
+            a las <input type="time" className="well rt-time" value={p.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />
           </label>
         )}
         {p.kind === "every" && (
@@ -246,7 +249,7 @@ function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
               a{" "}
               <Select variant="quiet" ariaLabel="Hasta las" value={String(p.to)} onChange={(v) => set({ to: Number(v) })} options={hours.filter((h) => h > p.from).map((h) => ({ value: String(h), label: `${h}:00` }))} />
             </label>
-            <label className="check">
+            <label className="rt-check">
               <input type="checkbox" checked={p.weekdays} onChange={(e) => set({ weekdays: e.target.checked })} /> solo de lunes a viernes
             </label>
           </>
@@ -291,12 +294,14 @@ function useSchedulePreview(text: string): SchedulePreview | null {
 export function RoutinesView({ id, prompt, projectId }: { id?: string; prompt?: string; projectId?: string }) {
   const paused = useWork((s) => s.routines.paused);
   return (
-    <div className="routines-page">
-      <header className="routines-page-head">
-        <h1>Rutinas</h1>
-        <span className="muted">Lo que Pilas hace sola a su hora, aunque la ventana esté cerrada (Pilas sigue en la bandeja).</span>
-        <div className="spacer" />
-        <button
+    <ViewPanel
+      id="routines"
+      title="Rutinas"
+      sub="Lo que Pilas hace sola a su hora, aunque la ventana esté cerrada (Pilas sigue en la bandeja)."
+      actions={
+        <Button
+          size="sm"
+          icon={paused ? "play" : undefined}
           onClick={() =>
             void setRoutinesPaused(!paused)
               .then(() => bumpRoutines(!paused))
@@ -304,11 +309,14 @@ export function RoutinesView({ id, prompt, projectId }: { id?: string; prompt?: 
           }
           title={paused ? "Vuelven a correr a su hora (las que se perdieron en la pausa no se ponen al día)" : "Ninguna corre a su hora hasta que las reanudes (también desde la bandeja)"}
         >
-          {paused ? "▶ Reanudar todas" : "⏸ Pausar todas"}
-        </button>
-      </header>
-      <RoutinesPane selected={id} prompt={prompt} newProjectId={projectId} onSelect={(sel) => navigate({ kind: "routines", id: sel })} />
-    </div>
+          {paused ? "Reanudar todas" : "Pausar todas"}
+        </Button>
+      }
+    >
+      <ViewBody wide>
+        <RoutinesPane selected={id} prompt={prompt} newProjectId={projectId} onSelect={(sel) => navigate({ kind: "routines", id: sel })} />
+      </ViewBody>
+    </ViewPanel>
   );
 }
 
@@ -347,21 +355,22 @@ export function RoutinesPane({
   }, [projectId, rev]);
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
 
-  if (!list) return <p className="empty-note">Cargando…</p>;
+  if (!list) return <p className="rt-empty">Cargando…</p>;
   const current = selected && selected !== "new" ? list.find((r) => r.id === selected) : !selected ? list[0] : undefined;
   const creating = selected === "new" || list.length === 0 || !current;
 
   return (
-    <div className="routines">
-      <div className="routines-list">
-        <button className={`routine-new ${creating ? "on" : ""}`} onClick={() => onSelect("new")}>
-          + Nueva rutina
-        </button>
+    <div className="rt">
+      <div className="rt-list">
+        <Button size="sm" icon="plus" className={creating ? "is-pressed rt-new" : "rt-new"} aria-pressed={creating} onClick={() => onSelect("new")}>
+          Nueva rutina
+        </Button>
         {paused && (
-          <div className="notice-bar">
-            ⏸ En pausa: no corren a su hora.
+          <div className="rt-paused" role="status">
+            En pausa: no corren a su hora.
             <button
-              className="link"
+              type="button"
+              className="linkbtn"
               onClick={() =>
                 void setRoutinesPaused(false)
                   .then(() => bumpRoutines(false))
@@ -377,13 +386,13 @@ export function RoutinesPane({
         ))}
         {!projectId && !list.some((r) => r.kind === "review") && <ReviewSuggestion onEnabled={(r) => onSelect(r.id)} />}
         {list.length === 0 && (
-          <p className="empty-note">
+          <p className="rt-empty">
             Una rutina hace algo sola a su hora: «cada lunes a las 9 revisa las dependencias con vulnerabilidades», «de lunes a viernes a las 8:30 resume lo
             pendiente». Corre sin supervisión y solo mira, salvo que le des permiso.
           </p>
         )}
       </div>
-      <div className="routines-detail">
+      <div className="rt-detail">
         {creating ? (
           <RoutineEditor
             key={`new:${projectId ?? newProjectId ?? ""}:${prompt ?? ""}`}
@@ -408,19 +417,19 @@ function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; 
   } else if (r.running) status.push("corriendo…");
   if (r.enabled && r.next[0]) status.push(`próxima: ${fmtWhen(r.next[0])}`);
   return (
-    <button className={`routine-row ${on ? "on" : ""} ${r.enabled ? "" : "off"}`} onClick={onClick} aria-current={on ? "true" : undefined}>
+    <button type="button" className={`rt-row${on ? " is-on" : ""}${r.enabled ? "" : " is-off"}`} onClick={onClick} aria-current={on ? "true" : undefined}>
       <span className="routine-icon">
         <Icon name="loop" />
       </span>
-      <span className="row-main">
-        <span className="row-title">{r.title}</span>
-        <span className="row-sub">
+      <span className="rt-main">
+        <span className="rt-title">{r.title}</span>
+        <span className="rt-sub">
           {r.scheduleText || r.schedule}
           {r.kind === "review" ? " · todos los proyectos" : project && project !== "General" ? ` · ${project}` : ""}
         </span>
-        <span className={`row-sub ${r.last ? `o-${outcomeOf(r.last).cls}` : ""}`}>{status.join(" · ")}</span>
+        <span className={`rt-sub ${r.last ? `o-${outcomeOf(r.last).cls}` : ""}`}>{status.join(" · ")}</span>
       </span>
-      {r.running && <span className="live-dot" title="corriendo" />}
+      {r.running && <span className="live" title="corriendo" />}
     </button>
   );
 }
@@ -545,18 +554,17 @@ function RoutineEditor({
     });
 
   return (
-    <div className="routine-editor">
-      <div className="routine-editor-head">
+    <div className="rt-editor">
+      <div className="rt-editor-head">
         <h2>{routine ? routine.title : "Nueva rutina"}</h2>
-        {routine && <span className={`pill ${routine.enabled ? "on" : "off"}`}>{routine.enabled ? "Activa" : "En pausa"}</span>}
-        {routine?.running && <span className="pill run-working">● corriendo</span>}
-        <div className="spacer" />
-        {routine && routine.enabled && routine.next[0] && <span className="muted">próxima: {fmtWhen(routine.next[0])}</span>}
+        {routine && (routine.running ? <StateBadge tone="run">corriendo</StateBadge> : <StateBadge tone={routine.enabled ? "ok" : "queued"}>{routine.enabled ? "Activa" : "En pausa"}</StateBadge>)}
+        {routine && routine.enabled && routine.next[0] && <span className="rt-next">próxima: {fmtWhen(routine.next[0])}</span>}
       </div>
 
-      <label className="field">
+      <label className="rt-field">
         <span>¿Qué hago?</span>
         <textarea
+          className="well rt-area"
           rows={4}
           value={form.prompt}
           placeholder="Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar."
@@ -565,25 +573,26 @@ function RoutineEditor({
         />
       </label>
       {routine?.kind === "review" && (
-        <p className="hint">
+        <p className="rt-hint">
           Pilas le agrega lo que pasó en la semana en cada proyecto con ruta o con movimiento (tareas cerradas, resúmenes de las conversaciones, lo que no se
           mueve) y su ruta. Lo que proponga llega a la Ruta de cada uno y a Inicio, y tú decides qué aplicar.
         </p>
       )}
 
-      <label className="field">
+      <label className="rt-field">
         <span>¿Cuándo?</span>
-        <input value={form.when} placeholder="cada lunes a las 9 · de lunes a viernes 8:30 · cada 2 horas · el día 1 de cada mes" onChange={(e) => set("when", e.target.value)} />
+        <input className="well" value={form.when} placeholder="cada lunes a las 9 · de lunes a viernes 8:30 · cada 2 horas · el día 1 de cada mes" onChange={(e) => set("when", e.target.value)} />
       </label>
       <SchedulePreviewLine p={preview} empty={!form.when.trim()} />
-      <div className="when-examples" aria-label="Horarios de ejemplo">
+      <div className="rt-examples" aria-label="Horarios de ejemplo">
         {EXAMPLES.map((e) => (
-          <button key={e} className={`chip-btn ${form.when === e ? "on" : ""}`} onClick={() => set("when", e)}>
+          <button key={e} type="button" className={`rt-example${form.when === e ? " is-on" : ""}`} aria-pressed={form.when === e} onClick={() => set("when", e)}>
             {e}
           </button>
         ))}
         <button
-          className={`link ${!picking && !!preview?.error ? "attn" : ""}`}
+          type="button"
+          className={`linkbtn${!picking && !!preview?.error ? " is-attn" : ""}`}
           onClick={() => {
             // Lo que muestra el selector al abrirse ya cuenta, salvo que haya una frase que sí entiendo.
             if (!picking && (!form.when.trim() || preview?.error)) set("when", pickPhrase(DEFAULT_PICK));
@@ -597,52 +606,53 @@ function RoutineEditor({
       </div>
       {picking && <WhenPicker onPick={(w) => set("when", w)} />}
 
-      <div className="field-grid">
-        <label className="field">
+      <div className="rt-grid">
+        <label className="rt-field">
           <span>Nombre</span>
-          <input value={form.title} placeholder={defaultTitle(form.prompt) || "Sale de lo que hace"} onChange={(e) => set("title", e.target.value)} />
+          <input className="well" value={form.title} placeholder={defaultTitle(form.prompt) || "Sale de lo que hace"} onChange={(e) => set("title", e.target.value)} />
         </label>
         {routine?.kind === "review" ? (
-          <div className="field">
+          <div className="rt-field">
             <span>Proyectos</span>
-            <span className="field-static">Todos los que tienen ruta o movimiento</span>
+            <span className="rt-static">Todos los que tienen ruta o movimiento</span>
           </div>
         ) : (
-          <label className="field">
+          <label className="rt-field">
             <span>Proyecto</span>
             <Select variant="button" ariaLabel="Proyecto" value={form.projectId} onChange={(v) => set("projectId", v)} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General (sin proyecto)" : p.name }))} />
           </label>
         )}
-        <label className="field">
+        <label className="rt-field">
           <span>Sin supervisión puede</span>
           <Select variant="button" ariaLabel="Sin supervisión puede" value={form.permission} onChange={(v) => set("permission", v as Form["permission"])} options={[{ value: "mirar", label: "Solo mirar (leer, buscar)", icon: "eye" }, { value: "seguro", label: "Cambiar archivos del proyecto", icon: "lock" }]} />
         </label>
-        <label className="field">
+        <label className="rt-field">
           <span>Resultado</span>
           <Select variant="button" ariaLabel="Resultado" value={form.output} onChange={(v) => set("output", v as Form["output"])} options={[{ value: "inbox", label: "Aviso en Inicio", icon: "tray" }, { value: "file", label: "Aviso y archivo en Rutinas/", icon: "file" }]} />
         </label>
-        <label className="field">
+        <label className="rt-field">
           <span>Si la PC estaba apagada</span>
           <Select variant="button" ariaLabel="Si la PC estaba apagada" value={form.missed} onChange={(v) => set("missed", v as Form["missed"])} options={[{ value: "once", label: "Correr una vez al abrir Pilas" }, { value: "skip", label: "Saltar esa vez" }]} />
         </label>
-        <label className="field">
+        <label className="rt-field">
           <span>Quién lo hace</span>
           <ModelSelect value={form.model} onChange={(v) => setForm((f) => ({ ...f, model: v, thinking: "" }))} fallback={project?.defaultModel} clearable projectId={project?.id} />
         </label>
         {thinkingFor(catalog, effModel) && (
-          <label className="field">
+          <label className="rt-field">
             <span>Razonamiento</span>
             {/* Sin elegir: el del proyecto si usa su modelo (db.rs › run_create), si no el del modelo. */}
             <ThinkingSelect
               model={effModel}
               value={form.thinking || projectThinking}
               onChange={(v) => set("thinking", v === "" && projectThinking ? (thinkingFor(catalog, effModel)?.start ?? "") : v)}
+              compact
               below
             />
           </label>
         )}
       </div>
-      <p className="hint">
+      <p className="rt-hint">
         {form.permission === "mirar"
           ? "Nadie la supervisa: lee, busca y corre comandos que no cambian nada. Si necesita más, no lo hace y te deja el permiso pendiente en Inicio («Permitir y repetir»)."
           : "Nadie la supervisa: puede cambiar archivos dentro del proyecto. Lo delicado (borrar en masa, git push, instalar, fuera del proyecto) queda pendiente en Inicio."}
@@ -651,46 +661,49 @@ function RoutineEditor({
 
       {routine && routine.allowed.length > 0 && <AllowedList routine={routine} />}
 
-      <div className="row-actions">
+      <div className="rt-actions">
         {routine ? (
           <>
-            <button className="primary" disabled={!dirty || !canSave} onClick={() => void save()}>
-              Guardar cambios
-            </button>
-            {dirty && (
-              <button disabled={busy} onClick={() => setForm(initial())}>
-                Descartar cambios
-              </button>
-            )}
-            <button disabled={!canSave || routine.running} onClick={() => void tryNow()} title={routine.running ? "Ya está corriendo" : "Correrla ya (no cambia su próxima hora)"}>
-              ▶ Probar ahora
-            </button>
-            <button disabled={busy} onClick={() => void toggle()}>
-              {routine.enabled ? "⏸ Pausar" : "Activar"}
-            </button>
-            <div className="spacer" />
             {confirmDelete ? (
-              <>
-                <span className="muted">¿Eliminarla?</span>
-                <button className="danger" disabled={busy} onClick={() => void remove()}>
+              <span className="rt-confirm">
+                <span>¿Eliminarla?</span>
+                <Button size="sm" variant="danger" disabled={busy} onClick={() => void remove()}>
                   Sí, eliminar
-                </button>
-                <button onClick={() => setConfirmDelete(false)}>No</button>
-              </>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
+                  No
+                </Button>
+              </span>
             ) : (
-              <button className="link danger-link" onClick={() => setConfirmDelete(true)}>
+              <button type="button" className="linkbtn rt-delete" onClick={() => setConfirmDelete(true)}>
                 Eliminar
               </button>
             )}
+            <span className="rt-actions-gap" />
+            <Button size="sm" disabled={busy} onClick={() => void toggle()}>
+              {routine.enabled ? "Pausar" : "Activar"}
+            </Button>
+            <Button size="sm" icon="play" disabled={!canSave || routine.running} onClick={() => void tryNow()} title={routine.running ? "Ya está corriendo" : "Correrla ya (no cambia su próxima hora)"}>
+              Probar ahora
+            </Button>
+            {dirty && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setForm(initial())}>
+                Descartar cambios
+              </Button>
+            )}
+            <Button size="sm" variant="primary" disabled={!dirty || !canSave} onClick={() => void save()}>
+              Guardar cambios
+            </Button>
           </>
         ) : (
           <>
-            <button className="primary" disabled={!canSave} onClick={() => void save()}>
+            <span className="rt-actions-gap" />
+            <Button size="sm" icon="play" disabled={!canSave} onClick={() => void tryNow()} title="La guarda en pausa y la corre ya: ves el resultado antes de activarla">
+              Probar ahora
+            </Button>
+            <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
               Guardar
-            </button>
-            <button disabled={!canSave} onClick={() => void tryNow()} title="La guarda en pausa y la corre ya: ves el resultado antes de activarla">
-              ▶ Probar ahora
-            </button>
+            </Button>
           </>
         )}
       </div>
@@ -701,16 +714,16 @@ function RoutineEditor({
 }
 
 function SchedulePreviewLine({ p, empty }: { p: SchedulePreview | null; empty: boolean }) {
-  if (empty) return <div className="when-preview muted">Escríbelo como lo dirías; abajo hay ejemplos.</div>;
-  if (!p) return <div className="when-preview muted">…</div>;
-  if (p.error) return <div className="when-preview err">{p.error}</div>;
+  if (empty) return <div className="rt-when is-muted">Escríbelo como lo dirías; abajo hay ejemplos.</div>;
+  if (!p) return <div className="rt-when is-muted">…</div>;
+  if (p.error) return <div className="rt-when is-err">{p.error}</div>;
   return (
-    <div className="when-preview">
+    <div className="rt-when">
       <span>
         <strong>{p.text}</strong>
-        {p.next.length > 0 && <span className="muted"> → {p.next.map(fmtWhen).join(" · ")}</span>}
+        {p.next.length > 0 && <span className="rt-when-next"> → {p.next.map(fmtWhen).join(" · ")}</span>}
       </span>
-      {p.hint && <span className="warn">{p.hint}</span>}
+      {p.hint && <span className="rt-when-hint">{p.hint}</span>}
     </div>
   );
 }
@@ -718,22 +731,23 @@ function SchedulePreviewLine({ p, empty }: { p: SchedulePreview | null; empty: b
 /** Permisos dados con «Permitir y repetir» (se pueden quitar). */
 function AllowedList({ routine }: { routine: RoutineView }) {
   return (
-    <div className="allowed">
-      <span className="field-label">Ya le diste permiso para</span>
+    <div className="rt-allowed">
+      <span className="rt-label">Ya le diste permiso para</span>
       {routine.allowed.map((k) => (
-        <span key={k} className="chip" title={k}>
-          {permissionLabel(k)}
-          <button
-            className="chip-x"
-            title="Quitar este permiso"
+        <span key={k} className="rt-allowed-item">
+          <Tag small title={k}>
+            {permissionLabel(k)}
+          </Tag>
+          <IconButton
+            className="rt-allowed-x"
+            icon="x"
+            label="Quitar este permiso"
             onClick={() =>
               void disallowRoutine(routine.id, [k])
                 .then(() => bumpRoutines())
                 .catch(toastError)
             }
-          >
-            ×
-          </button>
+          />
         </span>
       ))}
     </div>
@@ -755,13 +769,13 @@ function RoutineRuns({ routine }: { routine: RoutineView }) {
     };
   }, [routine.id, rev]);
   if (!runs) return null;
-  if (runs.length === 0) return <p className="empty-note">Todavía no ha corrido. *Probar ahora* la corre una vez y el resultado llega a Inicio.</p>;
+  if (runs.length === 0) return <p className="rt-empty">Todavía no ha corrido. «Probar ahora» la corre una vez y el resultado llega a Inicio.</p>;
   const [last, ...rest] = runs;
   return (
-    <div className="routine-runs">
+    <div className="rt-runs">
       <LastRun run={last} />
       {rest.length > 0 && (
-        <details className="older-runs">
+        <details className="rt-older">
           <summary>Corridas anteriores ({rest.length})</summary>
           {rest.map((r) => (
             <RunLine key={r.id} run={r} />
@@ -788,35 +802,20 @@ function LastRun({ run }: { run: Run }) {
       .finally(() => setBusy(false));
   };
   return (
-    <div className={`last-run o-${o.cls}`}>
-      <div className="last-run-head">
-        <span className="field-label">Última corrida</span>
-        <span>
+    <div className={`rt-last o-${o.cls}`}>
+      <div className="rt-last-head">
+        <span className="rt-label">Última corrida</span>
+        <span className="rt-outcome">
           <Icon name={o.icon} small /> {o.label}
         </span>
-        <span className="muted">{fmtAgo(run.createdAt)}</span>
-        {priced && !ACTIVE_STATES.has(run.state) && <span className="muted">{fmtUsd(ownCost(run))}</span>}
-        <div className="spacer" />
-        <button className="link" onClick={() => navigate({ kind: "task", id: run.taskId })}>
+        <span className="rt-dim">{fmtAgo(run.createdAt)}</span>
+        {priced && !ACTIVE_STATES.has(run.state) && <span className="rt-dim">{fmtUsd(ownCost(run))}</span>}
+        <button type="button" className="linkbtn rt-last-open" onClick={() => navigate({ kind: "task", id: run.taskId })}>
           {ACTIVE_STATES.has(run.state) ? "Ver cómo va" : "Ver conversación"}
         </button>
       </div>
-      {run.error ? <div className="last-run-body err">{run.error}</div> : run.summary && <div className="last-run-body">{run.summary}</div>}
-      {run.denied?.length > 0 && (
-        <div className="denied">
-          <span>No se permitió:</span>
-          <ul>
-            {run.denied.map((d) => (
-              <li key={d.key}>
-                {d.reason} <span className="mono muted">{d.detail}</span>
-              </li>
-            ))}
-          </ul>
-          <button className="primary" disabled={busy} onClick={retry} title="Se lo permito a esta rutina desde ahora y la corro otra vez">
-            Permitir y repetir
-          </button>
-        </div>
-      )}
+      {run.error ? <div className="rt-last-body is-err">{run.error}</div> : run.summary && <div className="rt-last-body">{run.summary}</div>}
+      {run.denied?.length > 0 && <Denied run={run} busy={busy} onRetry={retry} />}
     </div>
   );
 }
@@ -826,16 +825,35 @@ function RunLine({ run }: { run: Run }) {
   const priced = usePrices().pays(run.model);
   const line = (run.error ?? run.summary ?? "").split("\n")[0];
   return (
-    <button className="list-row" onClick={() => navigate({ kind: "task", id: run.taskId })}>
+    <button type="button" className="rt-run" onClick={() => navigate({ kind: "task", id: run.taskId })}>
       <span className={`o-icon o-${o.cls}`} title={o.label}>
         <Icon name={o.icon} small />
       </span>
-      <span className="row-main">
-        <span className="row-title">{fmtWhen(run.createdAt)}</span>
-        {line && <span className="row-sub">{line}</span>}
+      <span className="rt-main">
+        <span className="rt-title">{fmtWhen(run.createdAt)}</span>
+        {line && <span className="rt-sub">{line}</span>}
       </span>
-      <span className="row-end muted">{priced ? fmtUsd(ownCost(run)) : ""}</span>
+      <span className="rt-dim">{priced ? fmtUsd(ownCost(run)) : ""}</span>
     </button>
+  );
+}
+
+/** Lo que la rutina no pudo hacer sin permiso y «Permitir y repetir». */
+function Denied({ run, busy, onRetry }: { run: Run; busy: boolean; onRetry: () => void }) {
+  return (
+    <div className="rt-denied">
+      <span className="rt-label">No se permitió</span>
+      <ul>
+        {run.denied.map((d) => (
+          <li key={d.key}>
+            {d.reason} <code>{d.detail}</code>
+          </li>
+        ))}
+      </ul>
+      <Button size="sm" variant="primary" disabled={busy} onClick={onRetry} title="Se lo permito a esta rutina desde ahora y la corro otra vez">
+        Permitir y repetir
+      </Button>
+    </div>
   );
 }
 
@@ -874,37 +892,23 @@ export function RoutineRunBanner({ task, run }: { task: Task; run: Run | null })
       toast("Le di los permisos y la estoy repitiendo.", "info", { label: "Ver", run: () => navigate({ kind: "task", id: r.taskId }) });
     });
   return (
-    <div className="routine-banner">
+    <div className="rt-banner">
       <div>
         <Icon name="loop" small /> Corrida de la rutina{" "}
-        <button className="link" onClick={() => navigate({ kind: "routines", id: routineId })}>
+        <button type="button" className="linkbtn" onClick={() => navigate({ kind: "routines", id: routineId })}>
           «{title ?? "…"}»
         </button>
-        <span className="muted">
+        <span className="rt-dim">
           {" "}
           · {fmtWhen(run.createdAt)} · {run.unattended ? "sin supervisión" : "atendida"}
           {run.unattended ? ` (${run.permissionMode === "mirar" ? "solo mirar" : "modo seguro"})` : ""}
         </span>
       </div>
-      {run.denied?.length > 0 && (
-        <div className="denied">
-          <span>No se permitió:</span>
-          <ul>
-            {run.denied.map((d) => (
-              <li key={d.key}>
-                {d.reason} <span className="mono muted">{d.detail}</span>
-              </li>
-            ))}
-          </ul>
-          <button className="primary" disabled={busy} onClick={retry}>
-            Permitir y repetir
-          </button>
-        </div>
-      )}
+      {run.denied?.length > 0 && <Denied run={run} busy={busy} onRetry={retry} />}
       {task.source === "routine" && !ACTIVE_STATES.has(run.state) && (
-        <div className="muted">
+        <div className="rt-dim">
           No está en tus listas.{" "}
-          <button className="link" disabled={busy} onClick={promote}>
+          <button type="button" className="linkbtn" disabled={busy} onClick={promote}>
             Crear tarea
           </button>{" "}
           la pasa a Siguiente; si le escribes abajo para seguir, también.

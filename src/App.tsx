@@ -86,7 +86,7 @@ export default function App() {
   // Las secciones del sistema (Equipo, Memoria, Rutinas, Ajustes) no llevan la orilla de Actividad: no trabajan ahí.
   const hasNow = !(route.kind === "home" || route.kind === "new-project" || route.kind === "welcome" || route.kind === "team" || route.kind === "memory" || route.kind === "routines" || route.kind === "settings");
   // Vistas que viven en su propio panel (ViewPanel, NewProject, Welcome): sin el margen ni el desplazamiento de `.main`.
-  const flush = route.kind === "new-project" || route.kind === "team" || route.kind === "memory" || route.kind === "welcome" || route.kind === "project";
+  const flush = route.kind === "new-project" || route.kind === "team" || route.kind === "memory" || route.kind === "welcome" || route.kind === "project" || route.kind === "routines";
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
