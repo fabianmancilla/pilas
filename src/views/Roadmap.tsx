@@ -28,7 +28,8 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
-import { Button, Icon, PopMenu, Select } from "../ui";
+import { Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
+import "./Roadmap.css";
 import { combo, modKey } from "../ui/keys";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
@@ -57,7 +58,7 @@ export const pct = (done: number, total: number) => (total > 0 ? Math.round((don
 
 function Bar({ done, total }: { done: number; total: number }) {
   return (
-    <span className="ms-bar" aria-hidden>
+    <span className="rm-bar" aria-hidden>
       <span style={{ width: `${total > 0 ? (done * 100) / total : 0}%` }} />
     </span>
   );
@@ -73,11 +74,12 @@ export function NowProgress({ projectId }: { projectId: string }) {
   const label = now.length === 1 ? now[0].title : `${now.length} hitos`;
   return (
     <button
-      className="link now-progress"
+      type="button"
+      className="now-progress"
       title={`${now.map((m) => `${m.title}: ${m.done} de ${m.total}`).join("\n")}\n\nVer la ruta`}
       onClick={() => navigate({ kind: "project", id: projectId, tab: "route" })}
     >
-      <span className="muted">Ahora:</span> <span className="now-label">{label}</span> <Bar done={done} total={total} />
+      <span className="now-progress-k">Ahora:</span> <span className="now-label">{label}</span> <Bar done={done} total={total} />
       <b>{total > 0 ? `${pct(done, total)} %` : "sin tareas"}</b>
     </button>
   );
@@ -223,24 +225,24 @@ export function RoadmapView({ project }: { project: Project }) {
     }
   }
 
-  if (ms === null || tasks === null) return <p className="empty-note">Cargando…</p>;
+  if (ms === null || tasks === null) return <p className="rm-note">Cargando…</p>;
   const empty = ms.length === 0;
   const planningTasks = tasks.filter((t) => t.kind === "planning");
   const taskTitle = (id: string) => tasks.find((t) => t.id === id)?.title ?? "la revisión semanal";
   const showPlanStart = planning || (empty && !proposals?.length);
 
   return (
-    <div className="roadmap">
-      <div className="roadmap-tools">
-        <span className="muted small">
+    <div className="rm">
+      <div className="rm-tools">
+        <span className="rm-note">
           {empty
             ? "La ruta junta tus tareas en hitos: lo de Ahora (este mes), lo Siguiente y lo de Después. Escribe el primero en una columna."
             : "Arrastra hitos entre columnas y tareas a un hito · fecha solo si tú la pones"}
         </span>
-        <div className="spacer" />
         {review?.routine && (
           <button
-            className="link review-chip"
+            type="button"
+            className="linkbtn rm-review"
             onClick={() => navigate({ kind: "routines", id: review.routine!.id })}
             title="Cada semana Pilas revisa tus proyectos y te propone qué subir a Ahora y qué archivar. Clic: la rutina"
           >
@@ -248,12 +250,12 @@ export function RoadmapView({ project }: { project: Project }) {
           </button>
         )}
         {!showPlanStart && (
-          <button className={empty ? "primary" : "ghost"} onClick={() => setPlanning(true)} title="Cuéntale a Pilas qué quieres lograr: propone hitos y tareas que aplicas con un clic">
-            <Icon name="flag" small /> Planifica conmigo
-          </button>
+          <Button size="sm" icon="flag" variant={empty ? "primary" : "secondary"} onClick={() => setPlanning(true)} title="Cuéntale a Pilas qué quieres lograr: propone hitos y tareas que aplicas con un clic">
+            Planifica conmigo
+          </Button>
         )}
         {!empty && (
-          <span className="export-wrap">
+          <span className="rm-export">
             <Button size="sm" aria-haspopup="menu" aria-expanded={exportOpen} title="Exportar la ruta en Markdown" onClick={() => setExportOpen((v) => !v)}>
               Exportar…
             </Button>
@@ -273,20 +275,18 @@ export function RoadmapView({ project }: { project: Project }) {
 
       {/* F4.4: con una ruta ya hecha, la revisión semanal se sugiere aquí (una vez: «Ahora no» la quita). */}
       {!empty && review && !review.routine && !review.dismissed && (
-        <div className="review-hint">
-          <span className="routine-icon">
-            <Icon name="loop" />
-          </span>
-          <span className="review-hint-text">
+        <div className="rm-hint">
+          <Icon name="loop" />
+          <span className="rm-hint-text">
             <b>¿Revisamos la ruta cada viernes?</b> A las 17:00 Pilas junta lo que pasó en la semana en tus proyectos y te propone qué subir a Ahora y qué
             archivar; tú decides qué aplicar.
           </span>
-          <button className="primary" onClick={() => void enableReview().catch(toastError)}>
-            Activar
-          </button>
-          <button className="ghost" onClick={() => void reviewDismiss().then(reloadReview).catch(toastError)} title="Siempre puedes activarla en Rutinas">
+          <Button size="sm" variant="ghost" onClick={() => void reviewDismiss().then(reloadReview).catch(toastError)} title="Siempre puedes activarla en Rutinas">
             Ahora no
-          </button>
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => void enableReview().catch(toastError)}>
+            Activar
+          </Button>
         </div>
       )}
       {showPlanStart && <PlanStart project={project} existing={planningTasks} onClose={planning ? () => setPlanning(false) : undefined} />}
@@ -294,14 +294,14 @@ export function RoadmapView({ project }: { project: Project }) {
         <ProposalCard key={p.id} p={p} source={taskTitle(p.taskId)} collapsed />
       ))}
 
-      <div className="roadmap-cols">
+      <div className="lanes rm-lanes">
         {HORIZONS.map(([h, label, hint]) => {
           const column = openMs.filter((m) => m.horizon === h);
           const canDrop = drag?.kind === "milestone";
           return (
             <div
               key={h}
-              className={`ms-col ${canDrop ? "can-drop" : ""} ${over?.kind === "col" && over.horizon === h ? "over" : ""}`}
+              className={`lane${canDrop ? " can-drop" : ""}${over?.kind === "col" && over.horizon === h ? " is-over" : ""}`}
               onDragOver={(e) => {
                 if (!canDrop) return;
                 e.preventDefault();
@@ -313,9 +313,9 @@ export function RoadmapView({ project }: { project: Project }) {
                 if (canDrop) dropMilestone(h, null);
               }}
             >
-              <div className="board-head" title={hint}>
-                {label} <span className="count">{column.length}</span>
-                <span className="ms-hint">{hint}</span>
+              <div className="lane-head" title={hint}>
+                {label} <span className="vsec-count">{column.length}</span>
+                <span className="lane-hint">{hint}</span>
               </div>
               {column.map((m) => (
                 <MilestoneCard
@@ -355,7 +355,7 @@ export function RoadmapView({ project }: { project: Project }) {
                   }}
                 />
               ))}
-              {column.length === 0 && <div className="board-empty">{canDrop ? "Suelta aquí" : "Sin hitos"}</div>}
+              {column.length === 0 && <div className="lane-empty">{canDrop ? "Suelta aquí" : "Sin hitos"}</div>}
               <NewMilestone projectId={project.id} horizon={h} />
             </div>
           );
@@ -363,7 +363,7 @@ export function RoadmapView({ project }: { project: Project }) {
       </div>
 
       <section
-        className={`ms-loose ${drag?.kind === "task" && drag.t.milestoneId ? "can-drop" : ""} ${over?.kind === "loose" ? "over" : ""}`}
+        className={`lane rm-loose${drag?.kind === "task" && drag.t.milestoneId ? " can-drop" : ""}${over?.kind === "loose" ? " is-over" : ""}`}
         onDragOver={(e) => {
           if (drag?.kind !== "task" || !drag.t.milestoneId) return;
           e.preventDefault();
@@ -374,26 +374,27 @@ export function RoadmapView({ project }: { project: Project }) {
           dropTask("");
         }}
       >
-        <div className="board-head">
-          Sin hito <span className="count">{loose.length}</span>
-          <span className="ms-hint">{loose.length ? "arrastra una tarea a un hito" : drag?.kind === "task" ? "suelta aquí para quitarle el hito" : "todas tus tareas pendientes tienen hito"}</span>
+        <div className="lane-head">
+          Sin hito <span className="vsec-count">{loose.length}</span>
+          <span className="lane-hint">{loose.length ? "arrastra una tarea a un hito" : drag?.kind === "task" ? "suelta aquí para quitarle el hito" : "todas tus tareas pendientes tienen hito"}</span>
         </div>
         {loose.length > 0 && (
-          <div className="ms-loose-list">
+          <div className="rm-loose-list">
             {(allLoose ? loose : loose.slice(0, 24)).map((t) => (
               <button
                 key={t.id}
-                className={`ms-task-chip ${drag?.kind === "task" && drag.t.id === t.id ? "dragging" : ""}`}
+                type="button"
+                className={`rm-chip${drag?.kind === "task" && drag.t.id === t.id ? " is-dragging" : ""}`}
                 title={`${t.title}\nArrástrala a un hito · clic: abrir`}
                 onClick={() => navigate({ kind: "task", id: t.id })}
                 {...taskDragProps(t)}
               >
                 <Glyph task={t} run={runFor(t)} />
-                <span className="ms-task-title">{t.title}</span>
+                <span className="rm-chip-title">{t.title}</span>
               </button>
             ))}
             {loose.length > 24 && (
-              <button className="link" onClick={() => setAllLoose((v) => !v)}>
+              <button type="button" className="linkbtn" onClick={() => setAllLoose((v) => !v)}>
                 {allLoose ? "ver menos" : `ver las ${loose.length}`}
               </button>
             )}
@@ -402,24 +403,23 @@ export function RoadmapView({ project }: { project: Project }) {
       </section>
 
       {closed.length > 0 && (
-        <section className="ms-closed">
-          <div className="board-head">
-            Hechos <span className="count">{closed.length}</span>
-            <button className="link" onClick={() => setShowClosed((v) => !v)}>
+        <section className="lane rm-closed">
+          <div className="lane-head">
+            Hechos <span className="vsec-count">{closed.length}</span>
+            <button type="button" className="linkbtn rm-closed-toggle" aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>
               {showClosed ? "ocultar" : "ver"}
             </button>
           </div>
           {showClosed && (
-            <div className="ms-closed-list">
+            <div className="rm-closed-list">
               {closed.map((m) => (
-                <div key={m.id} className="ms-closed-row">
-                  <span className="ms-check">✓</span>
-                  <span className="ms-title">{m.title}</span>
-                  <span className="muted small">
+                <div key={m.id} className="rm-closed-row">
+                  <Icon name="check" small />
+                  <span className="rm-title">{m.title}</span>
+                  <span className="rm-dim">
                     {m.done}/{m.total} · {HORIZONS.find(([h]) => h === m.horizon)?.[1]}
                   </span>
-                  <div className="spacer" />
-                  <button className="link" onClick={() => void changeMilestone(m.id, { done: false })}>
+                  <button type="button" className="linkbtn" onClick={() => void changeMilestone(m.id, { done: false })}>
                     Reabrir
                   </button>
                 </div>
@@ -449,24 +449,25 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
     }
   }
   return (
-    <div className="plan-start">
-      <div className="plan-start-head">
+    <div className="rm-plan">
+      <div className="rm-plan-head">
         <b>
           <Icon name="flag" small /> Planifica conmigo
         </b>
-        <span className="muted small">Cuéntale a Pilas qué quieres lograr: te hace preguntas y propone hitos y tareas. Nada cambia hasta que apliques la propuesta.</span>
+        <span className="rm-dim">Cuéntale a Pilas qué quieres lograr: te hace preguntas y propone hitos y tareas. Nada cambia hasta que apliques la propuesta.</span>
       </div>
       {existing.length > 0 && (
-        <div className="plan-existing small">
+        <div className="rm-plan-existing">
           Ya tienes {existing.length === 1 ? "una conversación" : `${existing.length} conversaciones`} de planeación:
           {existing.map((t) => (
-            <button key={t.id} className="link" onClick={() => navigate({ kind: "task", id: t.id })}>
+            <button key={t.id} type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: t.id })}>
               «{t.title}» →
             </button>
           ))}
         </div>
       )}
       <textarea
+        className="well rm-plan-text"
         rows={3}
         autoFocus={!!onClose}
         value={text}
@@ -479,16 +480,16 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
           }
         }}
       />
-      <div className="plan-start-actions">
-        <button className="primary" disabled={busy} onClick={() => void start()}>
-          {busy ? "Empezando…" : "Empezar a planear"}
-        </button>
+      <div className="rm-plan-actions">
+        <span className="rm-dim">Con el modelo del proyecto. Puedes empezar sin escribir nada: Pilas pregunta.</span>
         {onClose && (
-          <button className="ghost" onClick={onClose}>
+          <Button size="sm" variant="ghost" onClick={onClose}>
             Cancelar
-          </button>
+          </Button>
         )}
-        <span className="muted small">Con el modelo del proyecto. Puedes empezar sin escribir nada: Pilas pregunta.</span>
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void start()}>
+          {busy ? "Empezando…" : "Empezar a planear"}
+        </Button>
       </div>
     </div>
   );
@@ -509,7 +510,8 @@ function NewMilestone({ projectId, horizon }: { projectId: string; horizon: Hori
   }
   return (
     <input
-      className="ms-add"
+      className="lane-add"
+      aria-label="Hito nuevo en esta columna"
       placeholder="+ Hito (Enter)"
       value={text}
       onChange={(e) => setText(e.target.value)}
@@ -545,45 +547,56 @@ function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, d
   const due = m.targetDate ? fmtDue(m.targetDate, today) : null;
   return (
     <div
-      className={`ms-card ${complete ? "complete" : ""} ${dragging ? "dragging" : ""} ${dropBefore ? "drop-before" : ""} ${taskOver ? "task-over" : ""}`}
+      className={`lane-card rm-card${complete ? " is-complete" : ""}${dragging ? " is-dragging" : ""}${dropBefore ? " drop-before" : ""}${taskOver ? " is-task-over" : ""}${open ? " is-open" : ""}`}
       draggable={!open}
       title={open ? undefined : "Arrastra para moverlo · clic: sus tareas y datos"}
       {...dnd}
     >
-      <div className="ms-top" onClick={toggle}>
-        <button
-          className="ms-toggle"
+      <div className="rm-top" onClick={toggle}>
+        <IconButton
+          className="rm-toggle"
+          icon="chev"
+          label={open ? "Cerrar detalle" : "Ver tareas y datos"}
           aria-expanded={open}
-          aria-label={open ? "Cerrar detalle" : "Ver tareas y datos"}
           onClick={(e) => {
             e.stopPropagation();
             toggle();
           }}
-        >
-          {open ? "▾" : "▸"}
-        </button>
+        />
         {open ? (
-          <span className="ms-title" onClick={(e) => e.stopPropagation()}>
+          <span className="rm-title" onClick={(e) => e.stopPropagation()}>
             <EditableText value={m.title} placeholder="Título del hito" title="Clic para cambiar el nombre" onSave={(v) => (v.trim() ? changeMilestone(m.id, { title: v }) : undefined)} />
           </span>
         ) : (
-          <span className="ms-title">{m.title}</span>
+          <span className="rm-title">{m.title}</span>
         )}
-        <span className="ms-count" title={`${m.done} hechas de ${m.total}`}>
+        <span className="rm-count" title={`${m.done} hechas de ${m.total}`}>
           {m.total > 0 ? `${m.done}/${m.total}` : "0"}
         </span>
       </div>
-      <div className="ms-progress">
+      <div className="rm-progress">
         <Bar done={m.done} total={m.total} />
-        <span className="ms-pct">{m.total > 0 ? `${pct(m.done, m.total)} %` : "sin tareas"}</span>
+        <span className="rm-pct">{m.total > 0 ? `${pct(m.done, m.total)} %` : "sin tareas"}</span>
       </div>
       {(due || m.confidence || complete) && (
-        <div className="ms-meta">
-          {due && <span className={`chip ${due.late ? "late" : ""}`}>{due.isToday ? "para hoy" : `para el ${due.text}`}</span>}
-          {m.confidence && <span className="chip">{CONF_LABEL[m.confidence]}</span>}
+        <div className="rm-meta">
+          {due && (
+            <Tag small tone={due.late ? "warn" : undefined}>
+              {due.isToday ? "para hoy" : `para el ${due.text}`}
+            </Tag>
+          )}
+          {m.confidence && <Tag small>{CONF_LABEL[m.confidence]}</Tag>}
           {complete && (
-            <button className="link ms-close" onClick={() => void changeMilestone(m.id, { done: true })} title="Pasa a «Hechos»">
-              ✓ Completo · cerrar hito
+            <button
+              type="button"
+              className="linkbtn rm-close"
+              onClick={(e) => {
+                e.stopPropagation();
+                void changeMilestone(m.id, { done: true });
+              }}
+              title="Pasa a «Hechos»"
+            >
+              <Icon name="check" small /> Completo · cerrar hito
             </button>
           )}
         </div>
@@ -616,19 +629,20 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
     }
   }
   return (
-    <div className="ms-detail" draggable={false} onDragStart={(e) => e.stopPropagation()}>
+    <div className="rm-detail" draggable={false} onDragStart={(e) => e.stopPropagation()}>
       {tasks.length > 0 && (
-        <ul className="ms-tasks">
+        <ul className="rm-tasks">
           {tasks.map((t) => (
             <li key={t.id} className={t.status === "done" ? "is-done" : ""} title="Clic: abrir · arrastra a otro hito" onClick={() => navigate({ kind: "task", id: t.id })} {...taskDragProps(t)}>
               <Glyph task={t} run={runFor(t)} />
-              <span className="ms-task-title">{t.title}</span>
+              <span className="rm-task-title">{t.title}</span>
             </li>
           ))}
         </ul>
       )}
       <input
-        className="ms-add"
+        className="lane-add"
+        aria-label="Tarea nueva en este hito"
         placeholder="+ Tarea en este hito (Enter: al backlog)"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -639,34 +653,33 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
           }
         }}
       />
-      <div className="ms-fields">
-        <div className="ms-field-row">
-          <Select variant="quiet" ariaLabel="Mover a otra columna" className="ms-horizon" value={m.horizon} onChange={(v) => void changeMilestone(m.id, { horizon: v as Horizon })} options={HORIZONS.map(([h, label]) => ({ value: h, label }))} />
-          <input type="date" value={m.targetDate ?? ""} title="Para cuándo (opcional)" onChange={(e) => void changeMilestone(m.id, { targetDate: e.target.value })} />
-          <Select variant="quiet" ariaLabel="Qué tan seguro estás" className="ms-conf" value={m.confidence ?? ""} onChange={(v) => void changeMilestone(m.id, { confidence: v as Confidence | "" })} options={[{ value: "", label: "confianza…" }, { value: "alta", label: "alta" }, { value: "media", label: "media" }, { value: "baja", label: "baja" }]} />
+      <div className="rm-fields">
+        <div className="rm-field-row">
+          <Select variant="quiet" ariaLabel="Mover a otra columna" className="rm-horizon" value={m.horizon} onChange={(v) => void changeMilestone(m.id, { horizon: v as Horizon })} options={HORIZONS.map(([h, label]) => ({ value: h, label }))} />
+          <input type="date" className="well rm-date" value={m.targetDate ?? ""} aria-label="Para cuándo (opcional)" title="Para cuándo (opcional)" onChange={(e) => void changeMilestone(m.id, { targetDate: e.target.value })} />
+          <Select variant="quiet" ariaLabel="Qué tan seguro estás" className="rm-conf" value={m.confidence ?? ""} onChange={(v) => void changeMilestone(m.id, { confidence: v as Confidence | "" })} options={[{ value: "", label: "confianza…" }, { value: "alta", label: "alta" }, { value: "media", label: "media" }, { value: "baja", label: "baja" }]} />
         </div>
         <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => changeMilestone(m.id, { notes: v })} />
       </div>
-      <div className="ms-actions">
-        <button className="ghost" onClick={() => void changeMilestone(m.id, { done: true })}>
-          Cerrar hito
-        </button>
-        <div className="spacer" />
+      <div className="rm-actions">
         {confirm ? (
-          <>
-            <span className="muted small">{tasks.length ? `Sus ${tasks.length} tareas se quedan, sin hito.` : "¿Seguro?"}</span>
-            <button className="danger" onClick={() => void remove()}>
+          <span className="rm-confirm">
+            <span>{tasks.length ? `Sus ${tasks.length} tareas se quedan, sin hito.` : "¿Seguro?"}</span>
+            <Button size="sm" variant="danger" onClick={() => void remove()}>
               Sí, eliminar
-            </button>
-            <button className="ghost" onClick={() => setConfirm(false)}>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
               No
-            </button>
-          </>
+            </Button>
+          </span>
         ) : (
-          <button className="ghost" onClick={() => setConfirm(true)}>
+          <button type="button" className="linkbtn rm-delete" onClick={() => setConfirm(true)}>
             Eliminar
           </button>
         )}
+        <Button size="sm" variant="secondary" icon="check" onClick={() => void changeMilestone(m.id, { done: true })}>
+          Cerrar hito
+        </Button>
       </div>
     </div>
   );

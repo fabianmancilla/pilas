@@ -894,7 +894,7 @@
 .chip.shared, .notice-error { display: inline-flex; align-items: center; gap: 4px; }
 .panel-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .panel-error > .ic { width: 16px; height: 16px; color: var(--err); }
-.export-wrap, .bulk-wrap { position: relative; display: inline-flex; }
+.pj-selbar-menu { position: relative; display: inline-flex; }
 /* Los selectores del DS en formularios heredados: mismo alto que sus campos. */
 .form-field > .select, label.field > .select { width: 100%; }
 .form-field > .select .select-btn, label.field > .select .select-btn { width: 100%; justify-content: space-between; }

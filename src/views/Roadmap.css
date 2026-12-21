@@ -1,0 +1,386 @@
+/* Proyecto › Ruta (views/Roadmap.tsx; F5.4): hitos en los carriles del sistema (ui/view.css › .lanes),
+   tareas sin hito, hitos hechos, «Planifica conmigo» y el avance de Ahora en el encabezado. Solo tokens. */
+
+.rm {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.rm-note,
+.rm-dim {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.rm-note {
+  margin: 0;
+}
+.rm-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 30px;
+}
+.rm-tools .rm-note {
+  flex: 1 1 260px;
+}
+.rm-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.rm-export {
+  position: relative;
+  display: inline-flex;
+}
+
+/* La sugerencia de la revisión semanal: una franja del acento, con sus dos salidas. */
+.rm-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--accent-soft);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rm-hint > .ic {
+  flex: none;
+  color: var(--accent);
+}
+.rm-hint-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  line-height: 1.45;
+}
+.rm-hint-text b {
+  color: var(--text);
+}
+
+/* Planifica conmigo: una tarjeta de papel con su campo tallado. */
+.rm-plan {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-l);
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+}
+.rm-plan-head {
+  display: grid;
+  gap: 3px;
+}
+.rm-plan-head b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.rm-plan-head .ic {
+  color: var(--accent);
+}
+.rm-plan-existing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.rm-plan-text {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.rm-plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rm-plan-actions .rm-dim {
+  flex: 1 1 240px;
+}
+
+/* ----- Carriles: Ahora · Siguiente · Después ----- */
+.rm-lanes {
+  --lanes: 3;
+  --lane-min: 176px;
+}
+@container vp (max-width: 600px) {
+  .rm-lanes {
+    --lanes: 1;
+  }
+}
+.rm-card {
+  gap: 7px;
+}
+.rm-card.is-open {
+  cursor: default;
+}
+.rm-card.is-complete {
+  box-shadow: inset 3px 0 0 var(--ok), var(--sh-card);
+}
+.rm-card.is-task-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  background: var(--accent-soft);
+}
+.rm-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+}
+.rm-toggle {
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  color: var(--muted);
+}
+.rm-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rm-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rm-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rm-bar {
+  display: inline-block;
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sunken);
+  box-shadow: inset 0 1px 1px rgba(12, 18, 34, 0.08);
+  overflow: hidden;
+}
+.rm-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width var(--t-move) var(--ease-out);
+}
+.rm-card.is-complete .rm-bar > span {
+  background: var(--ok);
+}
+.rm-pct {
+  min-width: 56px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rm-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rm-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok);
+}
+
+/* Detalle del hito: sus tareas, agregar, columna, fecha, confianza, notas y acciones. */
+.rm-detail {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  cursor: default;
+}
+.rm-tasks {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rm-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--r-s);
+  font-size: 13px;
+  cursor: pointer;
+}
+.rm-tasks li:hover {
+  background: var(--sunken);
+}
+.rm-tasks li.is-done .rm-task-title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.rm-task-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-fields {
+  display: grid;
+  gap: 6px;
+}
+.rm-field-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.rm-date {
+  width: auto;
+  height: 28px;
+  font-size: 12.5px;
+}
+.rm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rm-delete {
+  color: var(--err);
+}
+.rm-confirm {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+/* ----- Sin hito: tareas sueltas como fichas que se arrastran ----- */
+.rm-loose {
+  min-height: 0;
+}
+.rm-loose-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 4px;
+}
+.rm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
+  height: 30px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--surface-2);
+  box-shadow: var(--sh-xs);
+  font: 12.5px var(--font);
+  color: var(--text);
+  cursor: grab;
+  transition: box-shadow var(--t-quick), opacity var(--t-quick);
+}
+.rm-chip:hover {
+  box-shadow: var(--sh-card);
+}
+.rm-chip.is-dragging {
+  opacity: 0.4;
+}
+.rm-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rm-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ----- Hechos ----- */
+.rm-closed {
+  min-height: 0;
+}
+.rm-closed-toggle {
+  margin-left: auto;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.rm-closed-list {
+  display: grid;
+  gap: 4px;
+  padding: 0 4px 4px;
+}
+.rm-closed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.rm-closed-row > .ic {
+  color: var(--ok);
+}
+.rm-closed-row .rm-title {
+  font-weight: 500;
+}
+
+/* ----- El avance de Ahora en el encabezado del proyecto ----- */
+.now-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 12.5px var(--font);
+  color: var(--text);
+  cursor: pointer;
+}
+.now-progress-k {
+  color: var(--muted);
+}
+.now-progress:hover .now-label {
+  color: var(--accent);
+}
+.now-progress .rm-bar {
+  flex: none;
+  width: 56px;
+}
+.now-progress b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.now-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-progress:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}

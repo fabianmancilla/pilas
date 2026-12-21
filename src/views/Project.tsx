@@ -505,14 +505,14 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
   }
 
   return (
-    <div className="pj-board">
+    <div className="lanes pj-board">
       {BOARD.map(([status, label, droppable]) => {
         const items = cols[status];
         const canDrop = droppable && !!drag;
         return (
           <div
             key={status}
-            className={`pj-col${canDrop ? " can-drop" : ""}${over?.status === status ? " is-over" : ""}`}
+            className={`lane${canDrop ? " can-drop" : ""}${over?.status === status ? " is-over" : ""}`}
             onDragOver={(e) => {
               if (!canDrop) return;
               e.preventDefault();
@@ -524,7 +524,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               if (canDrop) drop(status, null);
             }}
           >
-            <div className="pj-col-head">
+            <div className="lane-head">
               {label} <span className="vsec-count">{items.length}</span>
             </div>
             {items.map((t) => {
@@ -535,7 +535,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               return (
                 <div
                   key={t.id}
-                  className={`pj-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
+                  className={`lane-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
                   draggable={!locked}
                   title={locked ? "Trabajando: no se puede mover" : undefined}
                   onDragStart={(e) => {
@@ -587,7 +587,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
                 </div>
               );
             })}
-            {items.length === 0 && <div className="pj-col-empty">{droppable ? "Suelta aquí" : "Nada aquí"}</div>}
+            {items.length === 0 && <div className="lane-empty">{droppable ? "Suelta aquí" : "Nada aquí"}</div>}
           </div>
         );
       })}
