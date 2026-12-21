@@ -1,7 +1,7 @@
 /** Piezas pequeñas compartidas por las vistas: texto editable, avisos flotantes, estado, fechas. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
-import { notify } from "../ui";
+import { notify, StateIcon, type TaskState } from "../ui";
 import { modKey } from "../ui/keys";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
@@ -136,49 +136,47 @@ export const toastError = (e: unknown) => toast(String(e), "error");
 
 // ─────────────────────── Estado de tareas y ejecuciones ───────────────────────
 
-/** Glifo de una tarea según su ejecución (si tiene) o su estado. */
-export function taskGlyph(task: Task, run: Run | null): { glyph: string; cls: string; label: string } {
+/** El estado de una tarea en el vocabulario del sistema (StateIcon): su ejecución, si tiene, o su estado. */
+export function taskState(task: Task, run: Run | null): { st: TaskState; label: string } {
   if (run) {
     switch (run.state) {
       case "needs_you":
-        return { glyph: "?", cls: "g-needs", label: "te necesita" };
+        return { st: "need", label: "te necesita" };
       case "queued":
-      case "starting":
       case "waiting":
-        return { glyph: "○", cls: "g-wait", label: RUN_STATE_LABEL[run.state] };
+        return { st: "queued", label: RUN_STATE_LABEL[run.state] };
+      case "starting":
       case "working":
-        return { glyph: "●", cls: "g-work", label: "trabajando" };
+        return { st: "working", label: "trabajando" };
       case "review":
-        return { glyph: "✓", cls: "g-review", label: "en revisión" };
+        return { st: "review", label: "entregó: para revisar" };
       case "failed":
-        return { glyph: "!", cls: "g-fail", label: "falló" };
+        return { st: "fail", label: "falló" };
       case "stopped":
-        return { glyph: "■", cls: "g-stop", label: "detenida" };
+        return { st: "stopped", label: "detenida" };
       default:
         break;
     }
   }
   switch (task.status) {
     case "done":
-      return { glyph: "✔", cls: "g-done", label: "hecha" };
+      return { st: "done", label: "hecha" };
     case "archived":
-      return { glyph: "–", cls: "g-done", label: "archivada" };
+      return { st: "archived", label: "archivada" };
     case "review":
-      return { glyph: "✓", cls: "g-review", label: "en revisión" };
+      return { st: "review", label: "para revisar" };
     case "doing":
-      return { glyph: "■", cls: "g-stop", label: "en curso" };
+      return { st: "doing", label: "en curso" };
+    case "next":
+      return { st: "next", label: "siguiente" };
     default:
-      return { glyph: "○", cls: "g-todo", label: task.status === "next" ? "siguiente" : "backlog" };
+      return { st: "todo", label: "backlog" };
   }
 }
 
 export function Glyph({ task, run }: { task: Task; run: Run | null }) {
-  const g = taskGlyph(task, run);
-  return (
-    <span className={`glyph ${g.cls}`} title={g.label} aria-label={g.label}>
-      {g.glyph}
-    </span>
-  );
+  const g = taskState(task, run);
+  return <StateIcon st={g.st} label={g.label} />;
 }
 
 // ─────────────────────── Fechas ───────────────────────

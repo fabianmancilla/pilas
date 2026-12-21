@@ -20,16 +20,12 @@ import { clock, silenceOf, type Silence } from "../work/presence";
 import { useAway } from "../work/away";
 import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
 import { combo } from "../ui/keys";
-import { Button, Counter, Icon, notify, PopMenu, useFlip, type IconName, type MenuOption } from "../ui";
+import { Button, Counter, notify, PopMenu, StateIcon, useFlip, type MenuOption, type TaskState } from "../ui";
 
-type St = "working" | "waiting" | "queued" | "done" | "review" | "todo" | "next" | "doing" | "fail" | "need";
+type St = TaskState;
 type Need = { taskId: string; title: string; kind: "permission" | "question" | "failure"; projectId: string | null; since?: number };
-const ICON: Partial<Record<St, IconName>> = { waiting: "alert", queued: "clock", done: "check", review: "eye", todo: "circle", next: "half", doing: "play", fail: "fail", need: "alert" };
-
 function StIcon({ st }: { st: St }) {
-  return (
-    <span className={`now-st ${st}`}>{st === "working" ? <span className="spin" role="img" aria-label="Trabajando" /> : <Icon name={ICON[st] ?? "circle"} small />}</span>
-  );
+  return <StateIcon st={st} label={st === "working" ? "Trabajando" : undefined} />;
 }
 
 /** Una fila que corre: su paso actual, su reloj (ámbar si calla) y su barra del plan. */

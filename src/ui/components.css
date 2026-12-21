@@ -422,6 +422,10 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+.tag--warn {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
 .tag--sm {
   gap: 4px;
   height: 20px;
@@ -449,6 +453,35 @@
 .counter--run {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* El estado de una tarea en un ícono (StateIcon): el mismo color en Actividad, el proyecto y la ruta. */
+.st-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+}
+.st-icon .spin {
+  width: 13px;
+  height: 13px;
+}
+.st-icon:is(.working, .review, .doing) {
+  color: var(--accent);
+}
+.st-icon:is(.waiting, .need) {
+  color: var(--warn);
+}
+.st-icon:is(.queued, .stopped) {
+  color: var(--muted);
+}
+.st-icon.done {
+  color: var(--ok);
+}
+.st-icon.fail {
+  color: var(--err);
 }
 
 /* Lo que corre: un punto con un anillo que late, tranquilo. */

@@ -327,35 +327,6 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.now-st {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-}
-.now-st .spin {
-  width: 13px;
-  height: 13px;
-}
-.now-st:is(.working, .review, .doing) {
-  color: var(--accent);
-}
-.now-st.waiting {
-  color: var(--warn);
-}
-.now-st.queued {
-  color: var(--muted);
-}
-.now-st.done {
-  color: var(--ok);
-}
-.now-st.fail {
-  color: var(--err);
-}
-.now-st:is(.todo, .next) {
-  color: var(--faint);
-}
 /* La barra crece con el plan, con un brillo lento; en ámbar y quieta si espera tu permiso. */
 .now-bar {
   grid-column: 2 / 4;

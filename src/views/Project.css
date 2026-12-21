@@ -1,25 +1,319 @@
-/* ===== v1 · Lugares (fase 4): la portada del proyecto son sus conversaciones ===== */
-/* Los botones de la fila (para hoy, ejecutar, hecha, ···) con íconos del DS; se revelan al pasar el ratón. */
-.task-row .icon-btn { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 5px; }
-.task-row .icon-btn .ic { width: 14px; height: 14px; }
-.task-row .icon-btn.sun.on { color: var(--warn); }
-.task-row .icon-btn.run { color: var(--accent); }
-.task-row .icon-btn.ok { color: var(--muted); opacity: 0; transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press); }
-.task-row:hover .icon-btn.ok, .task-row:focus-within .icon-btn.ok { opacity: 1; }
-.task-row .icon-btn.ok:hover { color: var(--ok); transform: scale(1.12); }
-.task-row .icon-btn.ok:active { transform: scale(0.94); }
-/* El hito con ícono, no con glifo. */
-.chip.ms { display: inline-flex; align-items: center; gap: 4px; }
-.chip.ms .ic { width: 11px; height: 11px; }
-/* «Sus tareas usan»: los selectores quiet del DS en línea con el modelo. */
-.project-defaults { flex-wrap: wrap; row-gap: 4px; }
-.project-defaults .select { flex: none; }
-.project-defaults .select .select-label { max-width: 260px; }
+/* Proyecto (views/Project.tsx; F5.4): la vista vive en ViewPanel (ui/View.tsx) con el encabezado que se
+   desplaza; aquí solo lo propio del proyecto, con tokens. Filas, alta rápida, selección y tablero. */
 
-/* Angosto: las pestañas del proyecto se desplazan a lo ancho en vez de partirse en renglones; la vista
-   (Lista · Tablero) se queda entera a la derecha. */
-.tabs-row { flex-wrap: nowrap; }
-.tabs { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs button { flex: none; white-space: nowrap; }
-.tabs-row > .seg { flex: none; }
+/* ----- Encabezado: carpeta y «Sus tareas usan» ----- */
+.project .pf {
+  margin: 0;
+}
+.pj-defaults {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.pj-defaults-k {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pj-defaults .select {
+  flex: none;
+}
+.pj-defaults .select .select-label {
+  max-width: 260px;
+}
+.pj-spend {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* ----- Alta rápida: un campo tallado que crece con el texto; los botones aparecen al escribir ----- */
+.pj-add {
+  display: grid;
+  gap: 8px;
+}
+.pj-add-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--r-m);
+  background: var(--well-bg);
+  box-shadow: var(--sh-well);
+  transition: box-shadow var(--t-quick);
+}
+.pj-add-box:focus-within {
+  outline: 2px solid rgba(31, 58, 138, 0.35);
+  outline-offset: 2px;
+}
+.pj-add-box.is-drop {
+  outline: 2px dashed rgba(31, 58, 138, 0.45);
+  outline-offset: 2px;
+}
+.pj-add-text {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 168px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  resize: none;
+  overflow-y: auto;
+  font: 13.5px/1.45 var(--font);
+  color: var(--text);
+}
+.pj-add-text::placeholder {
+  color: var(--faint);
+}
+.pj-add-text:focus {
+  outline: none;
+}
+.pj-add-box .compose-tools {
+  align-self: center;
+}
+.pj-add-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 2px 4px;
+}
+
+/* ----- Lista: grupos con rótulo y filas que se iluminan al pasar ----- */
+.pj-list {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+.pj-rows {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pj-empty {
+  margin: 0;
+  padding: 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pj-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--r-m);
+  cursor: pointer;
+  transition: background var(--t-quick), box-shadow var(--t-quick);
+}
+.pj-row:hover,
+.pj-row:focus-visible {
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+}
+.pj-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pj-row.is-selected,
+.pj-row.is-selected:hover {
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+.pj-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0 -2px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  opacity: 0;
+}
+.pj-row:hover .pj-check,
+.pj-row:focus-within .pj-check,
+.pj-row.is-selecting .pj-check {
+  opacity: 1;
+}
+.pj-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pj-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.pj-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* El hito no le quita el lugar al título: se corta él (dice su nombre al pasar el ratón). */
+.pj-ms {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  display: flex;
+}
+/* Los botones de la fila se revelan al pasar el ratón; «para hoy» encendido se queda a la vista. */
+.pj-act {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+.pj-act .ic {
+  width: 14px;
+  height: 14px;
+}
+.pj-act.is-sun.is-on {
+  color: var(--warn);
+}
+.pj-act.is-run {
+  color: var(--accent);
+}
+.pj-act.is-done {
+  transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press);
+}
+.pj-act.is-done:hover {
+  color: var(--ok);
+  background: var(--ok-soft);
+  transform: scale(1.12);
+}
+.pj-act.is-done:active {
+  transform: scale(0.94);
+}
+.pj-row :is(.pj-act.is-done, .pj-act.is-sun:not(.is-on), .pj-act.is-run, .more-menu) {
+  opacity: 0;
+}
+.pj-row:is(:hover, :focus-within) :is(.pj-act, .more-menu) {
+  opacity: 1;
+}
+
+/* ----- Selección múltiple: la barra de abajo, siempre a la vista mientras eliges ----- */
+.pj-selbar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-l);
+  background: var(--surface-2);
+  box-shadow: var(--sh-md);
+  font-size: 13px;
+  animation: rise-in var(--t-move) var(--ease-out);
+}
+.pj-selbar-n {
+  margin-right: 4px;
+  color: var(--text-2);
+}
+.pj-selbar-menu {
+  position: relative;
+}
+.pj-selbar-clear {
+  margin-left: auto;
+}
+
+/* ----- Tablero: columnas hundidas y tarjetas de papel ----- */
+.pj-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(200px, 1fr));
+  gap: 12px;
+  align-items: start;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+}
+.pj-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+  padding: 8px;
+  border-radius: var(--r-l);
+  background: var(--sunken);
+  box-shadow: inset 0 1px 2px rgba(12, 18, 34, 0.06);
+  transition: background var(--t-quick);
+}
+.pj-col.can-drop {
+  outline: 1.5px dashed rgba(31, 58, 138, 0.32);
+  outline-offset: -4px;
+}
+.pj-col.is-over {
+  background: var(--accent-soft);
+}
+.pj-col-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 4px 4px;
+  font: 700 11.5px/1.3 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pj-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  box-shadow: var(--sh-card);
+  cursor: pointer;
+  transition: box-shadow var(--t-quick), opacity var(--t-quick);
+}
+.pj-card[draggable="true"] {
+  cursor: grab;
+}
+.pj-card:hover {
+  box-shadow: var(--sh-md);
+}
+.pj-card.is-dragging {
+  opacity: 0.4;
+}
+.pj-card.drop-before {
+  box-shadow: 0 -3px 0 var(--accent), var(--sh-card);
+}
+.pj-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.pj-card-title {
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.pj-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding-left: 24px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.pj-card-run {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pj-col-empty {
+  padding: 18px 0;
+  font-size: 12px;
+  color: var(--faint);
+  text-align: center;
+}

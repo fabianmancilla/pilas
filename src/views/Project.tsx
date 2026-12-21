@@ -5,7 +5,7 @@
  * (memoria, skills y retrospectivas del proyecto) e Historial.
  */
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { Button, Icon, PopMenu, rovingKeys, Select, tabStop } from "../ui";
+import { Button, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
 import { workerLabel } from "../work/workers";
@@ -42,7 +42,7 @@ import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { archiveProjectNoted, createTaskNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
-import { EditableText, fmtAgo, fmtDue, Glyph, runLine, Section, toast, toastError } from "../components/ui";
+import { EditableText, fmtAgo, fmtDue, Glyph, runLine, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
 
@@ -105,7 +105,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
   };
   return (
     <div
-      className={`task-row ${sel?.selected ? "selected" : ""} ${sel?.selecting ? "selecting" : ""}`}
+      className={`pj-row${sel?.selected ? " is-selected" : ""}${sel?.selecting ? " is-selecting" : ""}`}
       role="button"
       tabIndex={0}
       aria-selected={sel ? sel.selected : undefined}
@@ -124,7 +124,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
       {sel && (
         <input
           type="checkbox"
-          className="row-check"
+          className="pj-check"
           checked={sel.selected}
           aria-label={`Seleccionar «${task.title}»`}
           title="Seleccionar (x). Mayús: un rango"
@@ -136,51 +136,54 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
         />
       )}
       <Glyph task={task} run={run} />
-      <span className="row-main">
-        <span className="row-title">{task.title}</span>
-        {sub && <span className="row-sub">{sub}</span>}
+      <span className="pj-main">
+        <span className="pj-title">{task.title}</span>
+        {sub && <span className="pj-sub">{sub}</span>}
       </span>
       {milestone && (
-        <span className="chip ms" title={`Hito de la ruta: ${milestone}`}>
-          <Icon name="flag" small /> {milestone}
+        <span className="pj-ms">
+          <Tag small icon="flag" tone="accent" title={`Hito de la ruta: ${milestone}`}>
+            {milestone}
+          </Tag>
         </span>
       )}
       {canDone && task.status !== "done" && (
-        <button
-          className="icon-btn ok"
-          title="Hecha (E)"
-          aria-label={`Marcar «${task.title}» como hecha`}
+        <IconButton
+          className="pj-act is-done"
+          icon="check"
+          label="Marcar hecha"
+          kbd="E"
           onClick={(e) => {
             e.stopPropagation();
             done();
           }}
-        >
-          <Icon name="check" small />
-        </button>
+        />
       )}
-      {due && <span className={`chip ${due.late && task.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
-      <button
-        className={`icon-btn sun ${task.today ? "on" : ""}`}
-        title={task.today ? "Quitar de Hoy" : "Para hoy"}
+      {due && (
+        <Tag small tone={due.late && task.status !== "done" ? "warn" : undefined}>
+          {due.isToday ? "hoy" : due.text}
+        </Tag>
+      )}
+      <IconButton
+        className={`pj-act is-sun${task.today ? " is-on" : ""}`}
+        icon="sun"
+        label={task.today ? "Quitar de Hoy" : "Para hoy"}
         aria-pressed={task.today}
         onClick={(e) => {
           e.stopPropagation();
           void updateTaskNoted(task.id, { today: !task.today }).catch(toastError);
         }}
-      >
-        <Icon name="sun" small />
-      </button>
+      />
       {canRun && (
-        <button
-          className="icon-btn run"
-          title="Ejecutar ahora (su contexto va en el primer mensaje)"
+        <IconButton
+          className="pj-act is-run"
+          icon="play"
+          label="Ejecutar ahora (su contexto va en el primer mensaje)"
           onClick={(e) => {
             e.stopPropagation();
             void runTask(task);
           }}
-        >
-          <Icon name="play" small />
-        </button>
+        />
       )}
       <MoveMenu task={task} run={run} />
     </div>
@@ -242,23 +245,23 @@ function QuickAdd({ projectId }: { projectId: string }) {
   }
   const hasText = text.trim() !== "" || att.items.length > 0;
   const startBtn = (
-    <button key="start" className={general ? "primary" : ""} disabled={busy} onClick={() => void start()} title={general ? "Empezar ya (Enter)" : "Empezar ya (Alt+Enter)"}>
-      ▶ Empezar
-    </button>
+    <Button key="start" size="sm" icon="play" variant={general ? "primary" : "secondary"} disabled={busy} onClick={() => void start()} title={general ? "Empezar ya (Enter)" : "Empezar ya (Alt+Enter)"}>
+      Empezar
+    </Button>
   );
   const saveBtn = (
-    <button key="save" className={general ? "" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={combo(general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente")}>
+    <Button key="save" size="sm" variant={general ? "secondary" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={combo(general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente")}>
       Al backlog
-    </button>
+    </Button>
   );
   return (
-    <>
+    <div className="pj-add">
     <AttachChips attachments={att} />
-    <div className={`quick-add-box${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
+    <div className={`pj-add-box${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
       <textarea
         ref={box}
         rows={1}
-        className="quick-add"
+        className="pj-add-text"
         placeholder={combo(
           general
             ? "¿Qué hacemos?   Enter: empieza ya · Ctrl+Enter: al backlog · Shift+Enter: otra línea"
@@ -279,9 +282,9 @@ function QuickAdd({ projectId }: { projectId: string }) {
       />
       <ComposeTools attachments={att} disabled={busy} />
       <DictadoBoton target={box} value={text} onChange={setText} disabled={busy} />
-      {hasText && <div className="quick-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
+      {hasText && <div className="pj-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
     </div>
-    </>
+    </div>
   );
 }
 
@@ -322,19 +325,21 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
   };
   const skipped = n - runnable.length;
   return (
-    <div className="selection-bar" role="toolbar" aria-label="Tareas seleccionadas">
-      <span>
+    <div className="pj-selbar" role="toolbar" aria-label="Tareas seleccionadas">
+      <span className="pj-selbar-n">
         <strong>{n}</strong> {n === 1 ? "seleccionada" : "seleccionadas"}
       </span>
-      <button
-        className="primary"
+      <Button
+        size="sm"
+        variant="primary"
+        icon="play"
         disabled={busy || runnable.length === 0}
         title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están hechas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
         onClick={() => void runAll()}
       >
-        ▶ {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
-      </button>
-      <span className="bulk-wrap">
+        {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
+      </Button>
+      <span className="pj-selbar-menu">
         <Button size="sm" aria-haspopup="menu" aria-expanded={bulkOpen} disabled={busy || movable.length === 0} title={movable.length < n ? `${n - movable.length} trabajando: se quedan donde están` : "Mover todas a…"} onClick={() => setBulkOpen((v) => !v)}>
           Mover a…
         </Button>
@@ -346,11 +351,12 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
           />
         )}
       </span>
-      <button disabled={busy} onClick={() => void each(tasks, (t) => updateTaskNoted(t.id, { today: !allToday }))}>
-        <Icon name="sun" small /> {allToday ? "Quitar de Hoy" : "Para hoy"}
-      </button>
-      <button
-        className="danger"
+      <Button size="sm" icon="sun" disabled={busy} onClick={() => void each(tasks, (t) => updateTaskNoted(t.id, { today: !allToday }))}>
+        {allToday ? "Quitar de Hoy" : "Para hoy"}
+      </Button>
+      <Button
+        size="sm"
+        variant="danger"
         disabled={busy || movable.length === 0}
         title={movable.length < n ? `${n - movable.length} trabajando: se quedan` : combo("Con sus intentos y conversaciones; se puede deshacer unos segundos (Ctrl+Z)")}
         onClick={() => {
@@ -362,9 +368,9 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
         }}
       >
         Eliminar{movable.length < n ? ` ${movable.length}` : ""}
-      </button>
-      <button className="link" onClick={clear}>
-        Quitar selección (Esc)
+      </Button>
+      <button type="button" className="linkbtn pj-selbar-clear" onClick={clear} title="Esc">
+        Quitar selección
       </button>
     </div>
   );
@@ -419,31 +425,42 @@ function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done:
   const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
   const picked = [...tasks, ...done].filter((t) => sel.has(t.id));
   return (
-    <div className="task-list">
+    <div className="pj-list">
       {groups.map(([status, label, items]) => {
         if (!items.length && (status === "needs" || status === "course" || status === "next")) return null;
         return (
-          <Section key={status} title={label} count={items.length}>
-            {items.length === 0 && <p className="empty-note">{status === "next" ? combo("Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente.") : "Sin tareas."}</p>}
-            {items.map((t) => (
-              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
-            ))}
-          </Section>
+          <ViewSection key={status} title={label} count={items.length}>
+            {items.length === 0 ? (
+              <p className="pj-empty">{status === "next" ? combo("Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente.") : "Sin tareas."}</p>
+            ) : (
+              <div className="pj-rows">
+                {items.map((t) => (
+                  <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
+                ))}
+              </div>
+            )}
+          </ViewSection>
         );
       })}
-      <Section
+      <ViewSection
         title="Hechas"
         count={done.length}
-        extra={
+        end={
           done.length > 0 && (
-            <button className="link" onClick={() => setShowDone((v) => !v)}>
+            <button type="button" className="linkbtn" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
               {showDone ? "ocultar" : "ver"}
             </button>
           )
         }
       >
-        {showDone && done.map((t) => <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />)}
-      </Section>
+        {showDone && (
+          <div className="pj-rows">
+            {done.map((t) => (
+              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
+            ))}
+          </div>
+        )}
+      </ViewSection>
       {picked.length > 0 && <SelectionBar tasks={picked} runFor={runFor} clear={clear} />}
     </div>
   );
@@ -488,14 +505,14 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
   }
 
   return (
-    <div className="board">
+    <div className="pj-board">
       {BOARD.map(([status, label, droppable]) => {
         const items = cols[status];
         const canDrop = droppable && !!drag;
         return (
           <div
             key={status}
-            className={`board-col ${canDrop ? "can-drop" : ""} ${over?.status === status ? "over" : ""}`}
+            className={`pj-col${canDrop ? " can-drop" : ""}${over?.status === status ? " is-over" : ""}`}
             onDragOver={(e) => {
               if (!canDrop) return;
               e.preventDefault();
@@ -507,8 +524,8 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               if (canDrop) drop(status, null);
             }}
           >
-            <div className="board-head">
-              {label} <span className="count">{items.length}</span>
+            <div className="pj-col-head">
+              {label} <span className="vsec-count">{items.length}</span>
             </div>
             {items.map((t) => {
               const run = runFor(t);
@@ -518,7 +535,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               return (
                 <div
                   key={t.id}
-                  className={`card ${drag?.id === t.id ? "dragging" : ""} ${over?.before === t.id ? "drop-before" : ""}`}
+                  className={`pj-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
                   draggable={!locked}
                   title={locked ? "Trabajando: no se puede mover" : undefined}
                   onDragStart={(e) => {
@@ -543,30 +560,34 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
                   }}
                   onClick={() => navigate({ kind: "task", id: t.id })}
                 >
-                  <div className="card-top">
+                  <div className="pj-card-top">
                     <Glyph task={t} run={run} />
-                    <span className="card-title">{t.title}</span>
+                    <span className="pj-card-title">{t.title}</span>
                   </div>
                   {(run || due || t.today || ms) && (
-                    <div className="card-meta">
-                      {run && <span className="card-run">{runLine(run)}</span>}
+                    <div className="pj-card-meta">
+                      {run && <span className="pj-card-run">{runLine(run)}</span>}
                       {ms && (
-                        <span className="chip ms">
-                          <Icon name="flag" small /> {ms}
-                        </span>
+                        <Tag small icon="flag" tone="accent">
+                          {ms}
+                        </Tag>
                       )}
-                      {due && <span className={`chip ${due.late && t.status !== "done" ? "late" : ""}`}>{due.isToday ? "hoy" : due.text}</span>}
+                      {due && (
+                        <Tag small tone={due.late && t.status !== "done" ? "warn" : undefined}>
+                          {due.isToday ? "hoy" : due.text}
+                        </Tag>
+                      )}
                       {t.today && (
-                        <span className="chip">
-                          <Icon name="sun" small /> hoy
-                        </span>
+                        <Tag small icon="sun">
+                          hoy
+                        </Tag>
                       )}
                     </div>
                   )}
                 </div>
               );
             })}
-            {items.length === 0 && <div className="board-empty">{droppable ? "Suelta aquí" : "—"}</div>}
+            {items.length === 0 && <div className="pj-col-empty">{droppable ? "Suelta aquí" : "Nada aquí"}</div>}
           </div>
         );
       })}
@@ -583,9 +604,9 @@ function ProjectDefaults({ project, save }: { project: Project; save: (p: Projec
       .catch(() => undefined);
   }, []);
   return (
-    <div className="project-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
-      <span className="muted small">Sus tareas usan</span>
-      <ModelSelect value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Quién hace las tareas de este proyecto" projectId={project.id} />
+    <div className="pj-defaults" title="Lo que usan las tareas nuevas de este proyecto (cada tarea puede cambiarlo en su encabezado)">
+      <span className="pj-defaults-k">Sus tareas usan</span>
+      <ModelSelect quiet value={project.defaultModel ?? ""} clearable onChange={(v) => save({ defaultModel: v })} title="Quién hace las tareas de este proyecto" projectId={project.id} />
       {/* Va con SU modelo (db.rs › run_create): sin modelo propio, cada tarea usa el del modelo. */}
       {project.defaultModel && <ThinkingSelect quiet model={project.defaultModel} value={project.defaultThinking ?? ""} onChange={(v) => save({ defaultThinking: v })} />}
       <Select
@@ -631,46 +652,36 @@ function ProjectSpend({ projectId }: { projectId: string }) {
   }, [projectId, live]);
   if (!c || c.total <= 0) return null;
   return (
-    <button className="link spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Gasto.`} onClick={() => navigate({ kind: "settings" })}>
+    <button type="button" className="linkbtn pj-spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Gasto.`} onClick={() => navigate({ kind: "settings" })}>
       {fmtUsd(c.since)} este mes
     </button>
   );
 }
 
-function ProjectHeader({ project }: { project: Project }) {
+/** Guardar un cambio del proyecto (nombre, objetivo, carpeta, modelo…) y avisar a la ventana. */
+const saveProject = (id: string) => (patch: ProjectPatch) =>
+  void updateProject(id, patch)
+    .then(refreshProjects)
+    .catch(toastError);
+
+/** Lo de la derecha del título: el avance de Ahora, lo gastado este mes y «Cerrar proyecto». */
+function ProjectActions({ project }: { project: Project }) {
   const isGeneral = project.id === GENERAL;
-  const save = (patch: ProjectPatch) =>
-    void updateProject(project.id, patch)
-      .then(refreshProjects)
-      .catch(toastError);
   return (
-    <header className="view-head">
-      <div className="view-title">
-        <h1>{isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}</h1>
-        <div className="view-sub">
-          {isGeneral ? (
-            <span className="muted">Tareas sueltas y conversaciones rápidas.</span>
-          ) : (
-            <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />
-          )}
-        </div>
-        <ProjectFolder project={project} />
-        <ProjectDefaults project={project} save={save} />
-      </div>
-      <div className="view-tools">
-        {!isGeneral && <NowProgress projectId={project.id} />}
-        <ProjectSpend projectId={project.id} />
-        {!isGeneral && (
-          <button
-            className="ghost"
-            title="Cerrar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú o en el conmutador de la barra)"
-            onClick={() => void archiveProjectNoted(project)}
-          >
-            Cerrar proyecto
-          </button>
-        )}
-      </div>
-    </header>
+    <>
+      {!isGeneral && <NowProgress projectId={project.id} />}
+      <ProjectSpend projectId={project.id} />
+      {!isGeneral && (
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Cerrar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú o en el conmutador de la barra)"
+          onClick={() => void archiveProjectNoted(project)}
+        >
+          Cerrar proyecto
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -680,42 +691,15 @@ function ProjectRoutines({ projectId }: { projectId: string }) {
   return <RoutinesPane projectId={projectId} selected={selected} onSelect={setSelected} />;
 }
 
-/** Pestañas del proyecto (y, en Tareas, lista o tablero). Cambiar de pestaña es navegar: Alt+← vuelve. */
-function ProjectTabs({ id, tab, mode, setMode }: { id: string; tab: ProjectTab; mode: Mode; setMode: (m: Mode) => void }) {
-  const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
-  return (
-    <div className="tabs-row">
-      <div className="tabs" role="tablist" onKeyDown={rovingKeys} aria-label="Secciones del proyecto">
-        <button role="tab" aria-selected={tab === "tasks"} tabIndex={tabStop(tab === "tasks")} className={tab === "tasks" ? "on" : ""} onClick={() => go("tasks")}>
-          Tareas
-        </button>
-        {id !== GENERAL && (
-          <button role="tab" aria-selected={tab === "route"} tabIndex={tabStop(tab === "route")} className={tab === "route" ? "on" : ""} onClick={() => go("route")}>
-            Ruta
-          </button>
-        )}
-        <button role="tab" aria-selected={tab === "routines"} tabIndex={tabStop(tab === "routines")} className={tab === "routines" ? "on" : ""} onClick={() => go("routines")}>
-          Rutinas
-        </button>
-        <button role="tab" aria-selected={tab === "notes"} tabIndex={tabStop(tab === "notes")} className={tab === "notes" ? "on" : ""} onClick={() => go("notes")}>
-          Skills
-        </button>
-        <button role="tab" aria-selected={tab === "history"} tabIndex={tabStop(tab === "history")} className={tab === "history" ? "on" : ""} onClick={() => go("history")}>
-          Historial
-        </button>
-      </div>
-      {tab === "tasks" && (
-        <div className="seg" role="tablist" onKeyDown={rovingKeys} aria-label="Vista">
-          <button role="tab" aria-selected={mode === "list"} tabIndex={tabStop(mode === "list")} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
-            Lista
-          </button>
-          <button role="tab" aria-selected={mode === "board"} tabIndex={tabStop(mode === "board")} className={mode === "board" ? "on" : ""} onClick={() => setMode("board")}>
-            Tablero
-          </button>
-        </div>
-      )}
-    </div>
-  );
+/** Pestañas del proyecto. Cambiar de pestaña es navegar: Alt+← vuelve. */
+function projectTabs(id: string): ViewTab<ProjectTab>[] {
+  return [
+    { key: "tasks", label: "Tareas" },
+    ...(id !== GENERAL ? [{ key: "route" as const, label: "Ruta" }] : []),
+    { key: "routines", label: "Rutinas" },
+    { key: "notes", label: "Skills" },
+    { key: "history", label: "Historial" },
+  ];
 }
 
 export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
@@ -761,31 +745,81 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const msTitles = useMemo(() => new Map((milestones ?? []).map((m) => [m.id, m.title])), [milestones]);
   const msName: MsName = (t) => (t.milestoneId ? msTitles.get(t.milestoneId) : undefined);
 
-  if (!project) return <div className="view-empty">Este proyecto no existe o está archivado.</div>;
+  if (!project)
+    return (
+      <ViewPanel id="project" title="Proyecto">
+        <ViewBody>
+          <p className="pj-empty">Este proyecto no existe o está cerrado.</p>
+        </ViewBody>
+      </ViewPanel>
+    );
+  const isGeneral = id === GENERAL;
+  const save = saveProject(id);
   return (
-    <div className="project">
-      <ProjectHeader project={project} />
-      <ProjectTabs id={id} tab={tab} mode={mode} setMode={setMode} />
-      {tab === "notes" ? (
-        <ProjectKnowledge project={project} />
-      ) : tab === "routines" ? (
-        <ProjectRoutines projectId={id} />
-      ) : tab === "history" ? (
-        <ProjectHistory project={project} />
-      ) : tab === "route" && id !== GENERAL ? (
-        <RoadmapView project={project} />
-      ) : (
+    <ViewPanel
+      id="project"
+      scrollAll
+      title={isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}
+      sub={isGeneral ? "Tareas sueltas y conversaciones rápidas." : <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />}
+      actions={<ProjectActions project={project} />}
+      meta={
         <>
+          <ProjectFolder project={project} />
+          <ProjectDefaults project={project} save={save} />
+        </>
+      }
+      tabs={
+        <ViewTabs
+          label="Secciones del proyecto"
+          tabs={projectTabs(id)}
+          value={tab === "route" && isGeneral ? "tasks" : tab}
+          onPick={(t) => navigate({ kind: "project", id, tab: t })}
+          end={
+            tab === "tasks" && (
+              <Segmented
+                role="tablist"
+                size="sm"
+                label="Vista de las tareas"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: "list", label: "Lista", icon: "list" },
+                  { value: "board", label: "Tablero", icon: "table" },
+                ]}
+              />
+            )
+          }
+        />
+      }
+    >
+      {tab === "notes" ? (
+        <ViewBody wide>
+          <ProjectKnowledge project={project} />
+        </ViewBody>
+      ) : tab === "routines" ? (
+        <ViewBody wide>
+          <ProjectRoutines projectId={id} />
+        </ViewBody>
+      ) : tab === "history" ? (
+        <ViewBody>
+          <ProjectHistory project={project} />
+        </ViewBody>
+      ) : tab === "route" && !isGeneral ? (
+        <ViewBody wide>
+          <RoadmapView project={project} />
+        </ViewBody>
+      ) : (
+        <ViewBody wide={mode === "board"}>
           <QuickAdd projectId={id} />
           {tasks === null ? (
-            <p className="empty-note">Cargando…</p>
+            <p className="pj-empty">Cargando…</p>
           ) : mode === "list" ? (
             <ListView tasks={tasks} done={done} runFor={runFor} today={today} msName={msName} />
           ) : (
             <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} msName={msName} />
           )}
-        </>
+        </ViewBody>
       )}
-    </div>
+    </ViewPanel>
   );
 }

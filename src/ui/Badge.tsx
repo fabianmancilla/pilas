@@ -17,7 +17,8 @@ export function StateBadge({ tone, icon, children }: { tone: StateTone; icon?: I
 
 /**
  * Dato que sirve para decidir («2 archivos», un comando en mono, «git»). Se corta con «…» si no cabe.
- * `accent`: dice a qué pertenece («ya es «Pilas»»); `small`: en filas densas (listas de carpetas).
+ * `accent`: dice a qué pertenece («ya es «Pilas»»); `warn`: una advertencia que puedes aceptar (vencida);
+ * `small`: en filas densas (listas de carpetas, filas de tareas).
  */
 export function Tag({
   code,
@@ -30,7 +31,7 @@ export function Tag({
   code?: boolean;
   title?: string;
   icon?: IconName;
-  tone?: "accent";
+  tone?: "accent" | "warn";
   small?: boolean;
   children: ReactNode;
 }) {
@@ -39,6 +40,31 @@ export function Tag({
     <span className={cls} title={title}>
       {icon && <Icon name={icon} small />}
       <span className="tag-text">{children}</span>
+    </span>
+  );
+}
+
+/** El estado de una tarea o conversación en un ícono (Actividad, filas del proyecto, tablero, ruta): el
+ *  mismo vocabulario en toda la app. `working` gira; `need` y `waiting` en ámbar; `fail` en rojo. */
+export type TaskState = "working" | "waiting" | "queued" | "need" | "fail" | "review" | "doing" | "next" | "todo" | "done" | "stopped" | "archived";
+const STATE_ICON: Record<Exclude<TaskState, "working">, IconName> = {
+  waiting: "alert",
+  queued: "clock",
+  need: "alert",
+  fail: "fail",
+  review: "eye",
+  doing: "play",
+  next: "half",
+  todo: "circle",
+  done: "check",
+  stopped: "stop",
+  archived: "minus",
+};
+
+export function StateIcon({ st, label, className }: { st: TaskState; label?: string; className?: string }) {
+  return (
+    <span className={["st-icon", st, className].filter(Boolean).join(" ")} title={label} aria-label={label} role={label ? "img" : undefined}>
+      {st === "working" ? <span className="spin" aria-hidden="true" /> : <Icon name={STATE_ICON[st]} small />}
     </span>
   );
 }
