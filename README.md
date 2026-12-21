@@ -81,7 +81,9 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
   la corriges, le enseñas, la ves como mapa de temas y la llevas o traes (a otra Pilas, a un `AGENTS.md` o
   `CLAUDE.md`, o a la memoria de MCP). Se cuida sola: cada proyecto tiene su cuaderno con lo más probado,
   lo que dejó de ayudar o cita archivos que ya no existen deja de usarse y te lo dice, y en sus ratos libres
-  Pilas te propone unir, ordenar y aprender de tus conversaciones (nada cambia sin ti).
+  Pilas te propone unir, ordenar y aprender de tus conversaciones (nada cambia sin ti). Lo que aprende después
+  de leer algo de internet espera tu visto bueno (puedes confiar en tus sitios de siempre) y una tarea puede ir
+  sin memoria.
 
 ## Tú eliges quién hace el trabajo
 

@@ -76,7 +76,7 @@ No medido: el recuerdo efímero cambia el último mensaje del usuario solo duran
 | 12 | Tarea sin memoria: ni usa ni crea notas. | 9 | [4] | Bajo |
 | 13 | Aprender de las fallas: la fricción que ya se registra (`pilas-friction`) como materia de lecciones. | 3 | [9] | Bajo |
 
-Qué se hizo y qué se midió de 1–4 y 6: §19; de 7–10: §20.
+Qué se hizo y qué se midió de 1–4 y 6: §19; de 7–10: §20; de 11–13: §21.
 
 Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas y un solo usuario cuesta más de lo que da; de ahí solo tomo la vigencia.
 
@@ -429,7 +429,8 @@ Cómo lo entendí:
 | **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic); sin filtros de líneas todavía (§18) |
 | **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | hecha (20 dic) |
 | **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | hecha (20 dic, §19): 1, 2, 3 y 6; la 4 medida y descartada |
-| **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | hecha (20 dic, §20): 7, 8, 9 y 10; la 13 sigue pendiente |
+| **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | hecha (20 dic, §20): 7, 8, 9 y 10 |
+| **M7 · Confianza** | Origen de lo que se guarda, tarea sin memoria, aprender de la fricción. | hecha (20 dic, §21): 11, 12 y 13 |
 
 ## 18. Lo construido (20 dic) y lo que falta
 
@@ -540,9 +541,44 @@ Decisiones:
 
 Falta:
 
-1. Técnica 13: usar la fricción registrada (`pilas-friction`) como materia de lecciones.
+1. ~~Técnica 13~~: hecha en M7 (§21).
 2. Que la evidencia sostenga también comandos (`npm run build`, `pnpm db:generate`) contra `package.json` y no solo archivos.
 3. Filtros del mapa y probar Traer con un archivo de verdad (§18).
+
+## 21. M7 · Confianza (20 dic): de dónde viene lo que guarda, tarea sin memoria y la fricción
+
+Lo que cambió, en una frase: lo que Pilas guarda después de leer algo de fuera espera tu visto bueno (y te dice qué leyó); puedes confiar en un sitio para que deje de esperar; una tarea puede ir sin memoria; y el mismo error en varias conversaciones se vuelve una propuesta de lección.
+
+| # (§3) | Técnica | Cómo quedó |
+|---|---|---|
+| 11 | Origen y confianza | `engine/lib/memory-taint.ts`. Cuenta como «de fuera»: un comando con una URL que no es de esta máquina (el sitio), un programa de red (`curl`, `Invoke-WebRequest`…), `gh` (issues, PR: texto de terceros), leer un archivo con la Marca de la Web de Windows (`Zone.Identifier` ≥ 3: lo bajó un navegador) [33], la pantalla (escritorio), otro servidor MCP y lo que Claude Code leyó (`WebFetch`, `WebSearch`). Se anota **al pedir la herramienta** (Pi revisa una por una las de un mensaje antes de correrlas juntas, así un `memory_save` en paralelo con un `curl` ya lo ve) y al terminar; lo anotan la extensión de memoria y el guardián (también en subagentes) y queda en la sesión (`pilas-external`). Como en el control de flujo de información (FIDES [31], CaMeL [32]): la conversación queda marcada y no se desmarca. Desde ahí, lo que guarde Pilas o la retrospectiva —nuevo o una corrección— entra **en espera** con el porqué; lo que parece veneno (`memory-scan.ts`) espera venga de donde venga. No esperan: lo que enseñas, lo que apruebas desde una propuesta y los resúmenes (no se usan como instrucción). |
+| 11b | Confiar en una fuente | «Confiar en api.github.com» en la tarjeta: lo que se aprenda de ahí ya no espera (cubre sus subdominios) y lo que esperaba **solo** por eso se usa desde ya, con Deshacer. Lo que además parece veneno sigue esperando. La lista vive en la memoria (`meta › trusted.sources`) y se quita desde la línea del motor («confías en 2 fuentes»). |
+| 12 | Tarea sin memoria | Junto al modelo y los permisos de la tarea: «con memoria · sin memoria» (`tasks.memory_off`, migración 9). Pilas lo pasa al proceso (`PILAS_MEMORY=0`) y, si ya corre, lo cambia en vivo (`/pilas-memory off`). Sin memoria: sin cuaderno, sin recuerdo, sin las herramientas de memoria (el modelo ni las ve), sin lecciones para subagentes ni Claude Code, y la retrospectiva no deja nada de esa conversación (ni resumen, ni lecciones, ni calificaciones, ni fricción). Siempre presente sí aplica: son tus indicaciones, como las instrucciones personalizadas en el chat temporal de ChatGPT [34]. |
+| 13 | Aprender de la fricción | La retrospectiva guarda la fricción de cada conversación (tabla `frictions`, esquema v4) y la pasada diaria lee la de las conversaciones que cambiaron (también las de antes de M7). Cada error de herramienta lleva una firma sin rutas, números ni opciones; el que sale en **3 o más conversaciones** en 30 días va al modelo barato, que propone una lección o nada. Tus correcciones a media tarea (3 o más en un proyecto, en 2 o más conversaciones) también. Son propuestas («el mismo error en 3 conversaciones», con un ejemplo del error) y nunca se repite la misma pregunta. Ahora la fricción guarda qué comando falló (antes solo el error). |
+
+**Medido con tus conversaciones reales** (los últimos 30 días, solo lectura, solo números; la memoria, de una copia):
+
+| | |
+|---|---|
+| Conversaciones | 24 (sin subagentes) |
+| Leyeron algo de fuera | 7: 345 comandos con URL (84 sitios distintos), 6 con `gh`, 8 de la pantalla, 5 de otro MCP |
+| `memory_save` | 34, **los 34** después de leer algo de fuera: habrían esperado tu visto bueno; 1 además con un patrón riesgoso |
+| Lecciones de la retrospectiva | 18; 10 de conversaciones marcadas |
+| Fricción | 76 errores de herramienta y 7 turnos detenidos; 57 firmas distintas, 1 en 3 conversaciones y 1 en 2; 0 correcciones a media tarea |
+
+En vivo (Pi real, GLM-5 Turbo, sobre una copia): `curl https://example.org` y `memory_save` **en el mismo mensaje** → la nota quedó en espera con «leyó example.org» (en el primer intento, sin anotar al pedir la herramienta, entró sin esperar: por eso se anota en `tool_call`). Con `PILAS_MEMORY=0` el modelo contesta que no tiene `memory_save` y el contexto baja de ~5.3 mil a 4.5 mil tokens; con memoria, el prompt no crece (0 tokens). En la Pilas de prueba: las tarjetas dicen qué leyó y «Confiar en…», confiar aprobó la nota que esperaba solo por eso, el menú de la línea del motor la quita, la tarea pasó a «sin memoria» desde el selector y la lección propuesta de la fricción muestra el error.
+
+Decisiones:
+
+- **Por conversación, no por turno.** Lo que entró sigue en el contexto los turnos siguientes; desmarcar al cambiar de turno dejaría pasar justo lo que se quiere frenar.
+- **En espera, no prohibido.** Lo que Pilas aprende de la web casi siempre es útil (34 de 34 guardados venían de ahí); que espere un clic es el costo. Para que no se vuelva rutina está «Confiar en…»: tras confiar en tus sitios de siempre, solo esperará lo nuevo.
+- **La pantalla y otros MCP cuentan como fuera.** Una página abierta en el navegador se lee igual que con `curl`.
+- **Siempre presente no se apaga sin memoria.** No son notas aprendidas: son tus reglas.
+- **Fricción desde 3 conversaciones.** Con tus datos, 1 error se repite así; menos que eso es ruido (57 firmas para 76 errores).
+
+Límites (también en AUDITORÍA): es una detección por señales, no una garantía. Un script que baja algo sin que la URL aparezca en el comando, o un repositorio clonado que se lee después, no marcan la conversación (salvo que el archivo traiga la Marca de la Web). Un `curl` que el guardián negó también la marca (de más, no de menos).
+
+Pruebas sin modelo: `engine/scripts/memory-m7-test.ts` (37 comprobaciones, en `npm test`); `guard-test.ts` ahora encadena varios manejadores del mismo evento, como Pi; `db::tests::tarea_sin_memoria` en Rust.
 
 ## Fuentes
 
@@ -577,5 +613,9 @@ Falta:
 28. Jasper Help Center, «Jasper IQ»: https://help.jasper.ai/hc/en-us/articles/18618654325787-Jasper-IQ
 29. OWASP GenAI Security Project, «ASI06: Memory & Context Poisoning»: https://genai.owasp.org/agentic-applications-2026/asi06-memory-context-poisoning/
 30. gitleaks, configuración por omisión: https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml
+31. «Securing AI Agents with Information-Flow Control» (FIDES, Microsoft Research, 2025): https://arxiv.org/abs/2505.23643
+32. «Defeating Prompt Injections by Design» (CaMeL, 2025): https://arxiv.org/abs/2503.18813
+33. Microsoft, «[MS-FSCC] Zone.Identifier Stream Name» (la Marca de la Web): https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/6e3f7352-d11c-4d76-8c39-2516a9df36e8
+34. OpenAI Help Center, «Temporary chat in ChatGPT»: https://help.openai.com/en/articles/8914046-temporary-chat-faq
 
 También consultados: la documentación de la herramienta de memoria de la API de Claude (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) y «A Survey of Agent Memory in the Second Half» (https://arxiv.org/abs/2602.06052).
