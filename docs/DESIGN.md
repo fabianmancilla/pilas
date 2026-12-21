@@ -146,6 +146,17 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 
 `StateBadge` tiene dos tonos más para la línea de estado: `run` (Trabajando, con el punto que late) y `queued` (En cola).
 
+## Vistas (F5.4): una sola estructura para cada sección
+
+`src/ui/View.tsx` + `ui/view.css`. Proyecto, Equipo, Memoria, Rutinas y Ajustes viven en la misma pieza; Inicio (Actividad) y la Tarea (lienzo) tienen la suya.
+
+- `ViewPanel`: el panel de vidrio que llena la columna central (10 px de margen; `main--flush` en `App.tsx`), con su encabezado: título (16 px, display), una frase (`sub`), acciones chicas a la derecha (`actions`) y lo que la sección necesite debajo (`meta`). Sin `title`, sin encabezado (una página interna pone el suyo). `scrollAll` hace que el encabezado se desplace con el contenido (el del proyecto, alto por su carpeta); sin él se quedan el encabezado y las pestañas.
+- `ViewTabs`: pestañas con subrayado del acento, su número (`Counter` calm) y `end` a la derecha en el mismo renglón; con poco ancho se desplazan a lo ancho. ←/→ eligen.
+- `ViewBody`: el cuerpo que se desplaza, con una columna centrada de 940 px (`wide`: todo el ancho).
+- `ViewSection`: un grupo con rótulo en versalitas, su número plano y una acción chica a la derecha. Sin caja: la pone lo que va dentro.
+- `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y la elegida en relieve. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato.
+- El panel es contenedor `vp` (`@container vp (…)`); una vista que necesita su propio nombre lo agrega (`container: vp team / inline-size`).
+
 ## Cómo agregar algo
 
 1. Si ya existe en `src/ui/`, se usa tal cual.

@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, type IconName, rovingKeys, Select, tabStop } from "../ui";
+import { Button, Icon, notify, type IconName, Select, ViewPanel, ViewTabs } from "../ui";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
@@ -63,30 +63,17 @@ export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "m
     ["agents", "Agentes"],
     ["models", "Modelos"],
   ];
+  // Con un agente o un modelo abierto, su encabezado (con «Agentes ›» o «Modelos ›») ocupa este lugar.
+  const inner = (tab === "agents" && agent) || (tab === "models" && model);
   return (
-    <div className="team">
-      <section className="panel team-panel" aria-labelledby="team-title">
-        {/* Con un agente o un modelo abierto, su encabezado (con «Agentes ›» o «Modelos ›») ocupa este lugar. */}
-        {!(tab === "agents" && agent) && !(tab === "models" && model) && (
-          <>
-            <div className="team-head">
-              <div className="team-title">
-                <h1 id="team-title">Equipo</h1>
-              </div>
-              <div className="team-sub">Quién hace el trabajo: los agentes que el modelo principal puede llamar y los modelos que usan tus tareas.</div>
-            </div>
-            <div className="team-tabs" role="tablist" onKeyDown={rovingKeys}>
-              {tabs.map(([k, label]) => (
-                <button key={k} type="button" className="team-tab" role="tab" aria-selected={tab === k} tabIndex={tabStop(tab === k)} onClick={() => navigate({ kind: "team", tab: k })}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        {tab === "agents" ? <AgentsTab open={agent} /> : model === "@alta" ? <EnrollPage /> : model ? <LocalModelPage id={model} /> : <ModelsTab />}
-      </section>
-    </div>
+    <ViewPanel
+      id="team"
+      title={inner ? undefined : "Equipo"}
+      sub="Quién hace el trabajo: los agentes que el modelo principal puede llamar y los modelos que usan tus tareas."
+      tabs={inner ? undefined : <ViewTabs label="Secciones de Equipo" tabs={tabs.map(([key, label]) => ({ key, label }))} value={tab} onPick={(k) => navigate({ kind: "team", tab: k })} />}
+    >
+      {tab === "agents" ? <AgentsTab open={agent} /> : model === "@alta" ? <EnrollPage /> : model ? <LocalModelPage id={model} /> : <ModelsTab />}
+    </ViewPanel>
   );
 }
 

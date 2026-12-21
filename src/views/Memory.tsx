@@ -7,7 +7,7 @@
  * propone al cuidarla (Por revisar › Pilas propone): nada de eso cambia sin ti.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Counter, Icon, IconButton, notify, PopMenu, rovingKeys, Select, StateBadge, tabStop, type StateTone } from "../ui";
+import { Button, Icon, IconButton, notify, PopMenu, rovingKeys, Select, StateBadge, tabStop, ViewPanel, ViewTabs, type StateTone } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { needsRestart } from "../work/api";
@@ -155,27 +155,24 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
   const review = useMemo(() => (data?.notes ?? []).filter((n) => n.state === "pending" || n.state === "doubt" || expired(n)).length + (data?.suggestions?.length ?? 0), [data]);
 
   return (
-    <div className="mm">
-      <section className="panel mm-panel" aria-labelledby="mm-title">
-        <div className="mm-head">
-          <div className="mm-title">
-            <h1 id="mm-title">Memoria</h1>
-            <div className="mm-actions">
-              <Button size="sm" icon="download" onClick={() => setBringOpen((v) => !v)} className={bringOpen ? "is-pressed" : undefined}>
-                Traer…
-              </Button>
-            </div>
-          </div>
-          <div className="mm-sub">Lo que Pilas sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa. Corrige, enseña, lleva y trae.</div>
-        </div>
-        <div className="mm-tabs" role="tablist" onKeyDown={rovingKeys}>
-          {tabs.map(([k, label]) => (
-            <button key={k} type="button" className="mm-tab" role="tab" aria-selected={tab === k} tabIndex={tabStop(tab === k)} onClick={() => go({ tab: k })}>
-              {label}
-              {k === "know" && review > 0 && <Counter value={review} tone="calm" title="Esperan que decidas" />}
-            </button>
-          ))}
-        </div>
+    <ViewPanel
+      id="mm"
+      title="Memoria"
+      sub="Lo que Pilas sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa. Corrige, enseña, lleva y trae."
+      actions={
+        <Button size="sm" icon="download" onClick={() => setBringOpen((v) => !v)} className={bringOpen ? "is-pressed" : undefined}>
+          Traer…
+        </Button>
+      }
+      tabs={
+        <ViewTabs
+          label="Secciones de Memoria"
+          tabs={tabs.map(([key, label]) => ({ key, label, count: key === "know" ? review : undefined, countTitle: "Esperan que decidas" }))}
+          value={tab}
+          onPick={(k) => go({ tab: k })}
+        />
+      }
+    >
         <div className="mm-body">
           <Scopes data={data} scope={scope} onPick={(s) => go({ scope: s })} />
           <div className="mm-main">
@@ -197,8 +194,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
             {data && tab === "learned" && <LearnedTab data={data} scope={scope} onChanged={done} />}
           </div>
         </div>
-      </section>
-    </div>
+    </ViewPanel>
   );
 }
 

@@ -9,3 +9,4 @@ export { collapse, EASE_IN, EASE_OUT, reducedMotion, replay, useBump, useFlip } 
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";
 export { installTooltips } from "./tooltip";
 export { rovingKeys, tabStop } from "./roving";
+export { Segmented, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "./View";

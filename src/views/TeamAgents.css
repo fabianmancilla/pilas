@@ -1,7 +1,8 @@
 /* Equipo › Agentes (views/TeamAgents.tsx): maqueta `pilas-diseno\Equipo v1.html`; piezas de src/ui. */
 
 .team-panel {
-  container: team / inline-size;
+  /* `vp`: el de la vista (ui/view.css); `team`: el de Equipo. */
+  container: vp team / inline-size;
 }
 
 /* ----- Lista ----- */

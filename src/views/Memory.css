@@ -2,11 +2,6 @@
    La única paleta propia es la categórica del mapa (12 tonos apagados que conviven con el azul marino). */
 
 .mm {
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  padding: 10px;
   --mm-c0: #3b5bab;
   --mm-c1: #2f8a7a;
   --mm-c2: #c07a2c;
@@ -20,66 +15,6 @@
   --mm-c10: #9a5b3c;
   --mm-c11: #6b7486;
 }
-.mm-panel {
-  min-width: 0;
-}
-.mm-head {
-  padding: 14px 20px 0;
-  display: grid;
-  gap: 4px;
-}
-.mm-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 28px;
-}
-.mm-title h1 {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font: 600 16px/1.3 var(--display);
-  letter-spacing: -0.005em;
-}
-.mm-actions {
-  display: flex;
-  gap: 6px;
-}
-.mm-sub {
-  font-size: 13px;
-  color: var(--text-2);
-}
-.mm-tabs {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  margin-top: 8px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--hairline);
-}
-.mm-tab {
-  height: 34px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  background: none;
-  font: 600 13px var(--font);
-  color: var(--muted);
-  cursor: pointer;
-}
-.mm-tab[aria-selected="true"] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-.mm-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 /* Cuerpo: alcances a la izquierda, contenido a la derecha */
 .mm-body {
   flex: 1;
