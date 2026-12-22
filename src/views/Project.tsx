@@ -689,6 +689,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     <ViewPanel
       id="project"
       scrollAll
+      className={project.name.length > 32 ? "is-long" : undefined}
       title={isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}
       sub={ficha ? undefined : isGeneral ? "Tareas sueltas y conversaciones rápidas." : project.goal || undefined}
       actions={

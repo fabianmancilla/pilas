@@ -247,9 +247,11 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
+/* La frase es el titular de la rutina. */
 .wh-say {
   width: calc(100% + 16px);
-  font-size: var(--fs-prose);
+  font: var(--w-lead) var(--fs-lead)/1.25 var(--font);
+  letter-spacing: var(--ls-hero);
 }
 .wh-bar {
   display: flex;

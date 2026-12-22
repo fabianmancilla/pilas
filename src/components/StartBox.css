@@ -1,13 +1,13 @@
 /* La caja para empezar (components/StartBox.tsx): la misma cápsula que la caja de escribir, con más aire. */
 .start {
   container: start / inline-size;
-  margin-bottom: 28px;
+  margin-bottom: 40px;
 }
 .start-box {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 16px 12px 10px 18px;
+  padding: 20px 14px 12px 22px;
   border-radius: var(--r-l);
   background: var(--cap-bg);
   box-shadow: var(--sh-cap);
@@ -31,7 +31,8 @@
   box-shadow: none;
   resize: none;
   color: var(--text);
-  font: var(--fs-title)/1.5 var(--font);
+  font: var(--w-lead) var(--fs-big)/1.45 var(--font);
+  letter-spacing: var(--ls-display);
 }
 .start-box > textarea::placeholder {
   color: var(--muted);

@@ -15,9 +15,9 @@
 
 /* ----- Encabezado ----- */
 .vp-head {
-  padding: 14px 24px 0;
+  padding: 24px 24px 0;
   display: grid;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
 .vp-title {
@@ -33,8 +33,13 @@
   flex: 1 1 240px;
   min-width: 0;
   margin: 0;
-  font: var(--w-display) var(--fs-big)/1.25 var(--display);
-  letter-spacing: var(--ls-display);
+  font: var(--w-hero) var(--fs-hero)/1.12 var(--display);
+  letter-spacing: var(--ls-hero);
+  text-wrap: balance;
+}
+/* Un nombre largo no se lleva la pantalla. */
+.view.is-long .vp-title h1 {
+  font: var(--w-lead) var(--fs-lead)/1.2 var(--display);
 }
 .vp-actions {
   display: flex;
@@ -356,7 +361,7 @@
 
 @container vp (max-width: 760px) {
   .vp-title h1 {
-    font-size: var(--fs-title);
+    font-size: var(--fs-lead);
   }
 }
 @container vp (max-width: 620px) {

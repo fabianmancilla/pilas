@@ -189,6 +189,7 @@
 .sa-toggle[aria-expanded="true"] .chev { transform: none; }
 .sa-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-meta) var(--mono); color: var(--faint); }
 .sa-acts { display: flex; gap: 14px; flex: none; }
+.linkbtn.danger { color: var(--text-2); }
 .linkbtn.danger:hover { color: var(--err); }
 .sa-steps { display: grid; gap: 1px; margin: 2px -4px 0; padding-top: 6px; border-top: 1px solid var(--hairline); }
 .sa-steps > .step { min-height: 26px; padding: 2px 4px; }
@@ -453,10 +454,10 @@
 
 /* Decisión: la pregunta que te espera. Se distingue por estar más arriba que lo demás (sombra) y por el tamaño de
    la pregunta; el naranja va solo en su ícono. Las opciones, renglones con radio y su razón. */
-.dec { display: grid; gap: 10px; min-width: 0; padding: 14px 18px 12px; border-radius: var(--r-l); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
+.dec { display: grid; gap: 10px; min-width: 0; padding: 20px 22px 14px; border-radius: var(--r-l); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
 .dec-head { display: flex; align-items: center; gap: 8px; }
 .dec-left { display: inline-flex; align-items: center; gap: 4px; font: var(--w-name) var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--warn-ink); }
-.dec-q { margin: 0; font: var(--w-title) var(--fs-title)/1.3 var(--font); letter-spacing: var(--ls-display); color: var(--text); overflow-wrap: anywhere; }
+.dec-q { margin: 0 0 6px; font: var(--w-lead) var(--fs-lead)/1.2 var(--font); letter-spacing: var(--ls-hero); text-wrap: balance; color: var(--text); overflow-wrap: anywhere; }
 .dec-detail.out { max-height: 160px; overflow: auto; }
 .dec-opts { position: relative; z-index: 0; display: grid; border-top: 1px solid var(--hairline); }
 .dopt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 46px; padding: 7px 8px 7px 6px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: none; text-align: left; cursor: pointer; color: var(--text-2); font: inherit; transition: background var(--t-quick), color var(--t-quick); }

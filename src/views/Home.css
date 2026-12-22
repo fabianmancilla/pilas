@@ -15,12 +15,12 @@
 .ini-in {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 28px 32px 56px;
+  padding: 36px 36px 64px;
 }
 .ini-cols {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 24px 36px;
+  gap: 24px 48px;
   align-items: start;
 }
 .ini-h {
@@ -32,6 +32,22 @@
   font: var(--w-display) var(--fs-title)/1.25 var(--font);
   letter-spacing: var(--ls-display);
   color: var(--text);
+}
+/* «Tu turno» manda en Inicio: grande y ligero, con su número. Lo de al lado acompaña y comparte renglón de base. */
+.ini-turn > .ini-h {
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 16px;
+  font: var(--w-hero) var(--fs-hero)/1.12 var(--display);
+  letter-spacing: var(--ls-hero);
+}
+.ini-turn > .ini-h > .counter {
+  height: auto;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.ini-side > .ini-h:first-child {
+  padding-top: calc(var(--fs-hero) * 1.12 - 24px);
 }
 .ini-h > .n {
   font-weight: var(--w-name);

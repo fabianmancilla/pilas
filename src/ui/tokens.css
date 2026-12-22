@@ -143,7 +143,7 @@
   --mono: "Atkinson Hyperlegible Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
   --w-display: var(--w-title);
   --ls-display: -0.018em;
-  /* Siete tamaños, por lo que son: globo o tecla · dato · interfaz · cuerpo · prosa · título · título grande. */
+  /* Por lo que son: globo o tecla · dato · interfaz · cuerpo · prosa · título · título grande. */
   --fs-micro: 11.5px;
   --fs-meta: 12.5px;
   --fs-ui: 13.5px;
@@ -151,6 +151,13 @@
   --fs-prose: 16px;
   --fs-title: 17.5px;
   --fs-big: 21px;
+  /* Lo que manda en la pantalla: grande y ligero. Una cosa por vista; `lead`, la segunda voz (la pregunta que te
+     espera, la frase de una rutina). */
+  --fs-hero: clamp(26px, 2.7vw, 38px);
+  --fs-lead: clamp(21px, 1.8vw, 26px);
+  --w-hero: 330;
+  --w-lead: 380;
+  --ls-hero: -0.032em;
   --fs-brief: var(--fs-prose);
   --fs-status: var(--fs-ui);
 
@@ -158,7 +165,7 @@
   --r-xs: 4px;
   --r-s: 5px;
   --r-m: 9px;
-  --r-l: 13px;
+  --r-l: 16px;
   --r-pill: 999px;
 
   /* ----- Ventana: el menú y la hoja flotan sobre el escritorio con `--gap` alrededor. En macOS los semáforos
