@@ -16,6 +16,7 @@ import {
   runAccept,
   runDialogReply,
   runDiscard,
+  runFork,
   runNewAttempt,
   runPrompt,
   runRpc,
@@ -42,7 +43,7 @@ import { silenceText, useRunSilence } from "../work/presence";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { seesImages, shortWithAttachments } from "../work/attachments";
+import { seesImages, shortWithAttachments, splitAttachments } from "../work/attachments";
 import { ChatWindow, DialogCard, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toast, toastError } from "../components/ui";
@@ -417,6 +418,32 @@ export function TaskView({ id, focus, pane, on, others }: {
     requestAnimationFrame(() => root.current?.querySelector(".conv-scroll [data-need]")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  // Otro camino desde un mensaje tuyo: su texto vuelve a la caja y al mandarlo sigue ahí un intento nuevo, con
+  // una copia de la conversación hasta ese punto. `tail`: las rutas de lo que adjuntaste entonces, que van igual.
+  const [fork, setFork] = useState<{ nth: number; said: string; tail: string; before: string } | null>(null);
+  useEffect(() => setFork(null), [id, shown?.id]);
+  const itemsRef = useRef<Item[]>([]);
+  itemsRef.current = view?.items ?? [];
+  const startFork = useCallback(
+    (itemId: string) => {
+      const mine = itemsRef.current.filter((x): x is Extract<Item, { kind: "user" }> => x.kind === "user" && !!x.text.trim() && !x.text.startsWith("/pilas-"));
+      const nth = mine.findIndex((x) => x.id === itemId);
+      if (nth < 0) return;
+      const said = mine[nth].text;
+      const { text } = splitAttachments(said);
+      setFork((f) => ({ nth, said, tail: said.slice(said.indexOf(text) + text.length), before: f ? f.before : (drafts.get(id) ?? "") }));
+      setDraft(text);
+      requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id],
+  );
+  const dropFork = () => {
+    if (!fork) return;
+    setDraft(fork.before);
+    setFork(null);
+    composerRef.current?.focus({ preventScroll: true });
+  };
   // Estable: la conversación no vuelve a pintar todas sus partes en cada fragmento del streaming.
   const openResults = useCallback(() => setTab("results"), []);
   // Elegir una opción de un bloque «opciones» la manda como tu respuesta (estable para la conversación).
@@ -624,7 +651,12 @@ export function TaskView({ id, focus, pane, on, others }: {
     return act(async () => {
       const files = withFiles ? await att.payload() : [];
       const extra = files.length ? { attachments: files } : {};
-      if (!last) {
+      if (last && fork && given === undefined) {
+        const r = await runFork(last.id, fork.nth, fork.said, text + fork.tail, files.length ? files : undefined);
+        await started(r, r.run.sessionFile);
+        setFork(null);
+        notify("Sigue por otro camino. El anterior está en la Ficha.");
+      } else if (!last) {
         await started(await taskRun({ taskId: id, message: text || undefined, ...options(), ...extra }));
       } else if (last.state === "closed") {
         const prevSession = [...runs!].reverse().find((r) => r.sessionFile)?.sessionFile;
@@ -951,7 +983,7 @@ export function TaskView({ id, focus, pane, on, others }: {
     void send(mode);
   };
   const queued = view ? [...view.queue.steering, ...view.queue.followUp] : [];
-  const sendLabel = !last ? "Ejecutar" : working ? "Encolar: se entrega al terminar" : question ? "Responder" : "Enviar";
+  const sendLabel = !last ? "Ejecutar" : fork ? "Seguir por este camino" : working ? "Encolar: se entrega al terminar" : question ? "Responder" : "Enviar";
   const today = localDate();
 
   const late = !!task.dueDate && task.dueDate < today && task.status !== "done";
@@ -1046,6 +1078,7 @@ export function TaskView({ id, focus, pane, on, others }: {
               endedAt={shown?.endedAt ?? null}
               finding={finding}
               onFindClose={closeFind}
+              onFork={isLast && !active && last?.sessionFile && task.status !== "archived" ? startFork : undefined}
               tail={
                 isLast && (
                   <>
@@ -1086,7 +1119,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                 {permDialog ? "Te pide permiso" : "Te pregunta algo"}
               </button>
             )}
-            <div className="conv-dock-in">
+            <div className="conv-dock-in" onKeyDown={(e) => fork && e.key === "Escape" && !e.defaultPrevented && dropFork()}>
               {last && isLast && (
                 <ErrorBoundary key={last.id} name="En marcha">
                   <RunningTray run={last} title={task.title} />
@@ -1100,6 +1133,15 @@ export function TaskView({ id, focus, pane, on, others }: {
               ))}
               {isLast && (
                 <>
+                  {fork && (
+                    <div className="fork-note">
+                      <Icon name="branch" small />
+                      <span>
+                        <b>Otro camino desde el turno {fork.nth + 1}.</b> Lo que siguió queda en el intento anterior; los archivos, como están.
+                      </span>
+                      <IconButton icon="x" label="Mejor no" kbd="Esc" onClick={dropFork} />
+                    </div>
+                  )}
                   <AttachChips attachments={att} blind={blind} />
                   <div className={`compose${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
                     <textarea

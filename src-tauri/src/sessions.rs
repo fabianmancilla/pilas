@@ -63,18 +63,7 @@ pub fn read_session(path: &Path) -> R<SessionView> {
         }
         entries.push(e);
     }
-    let by_id: HashMap<&str, &Value> =
-        entries.iter().filter_map(|e| e.get("id").and_then(Value::as_str).map(|id| (id, e))).collect();
-    let mut chain: Vec<&Value> = Vec::new();
-    let mut cur = entries.iter().rev().find(|e| e.get("id").is_some() && e.get("type").and_then(Value::as_str) != Some("session"));
-    while let Some(e) = cur {
-        if chain.len() > entries.len() {
-            return Err(format!("sesión con ciclo en parentId: {}", path.display()));
-        }
-        chain.push(e);
-        cur = e.get("parentId").and_then(Value::as_str).and_then(|p| by_id.get(p).copied());
-    }
-    chain.reverse();
+    let chain = active_branch(&entries).ok_or_else(|| format!("sesión con ciclo en parentId: {}", path.display()))?;
     for e in chain {
         match e.get("type").and_then(Value::as_str) {
             Some("message") => {
@@ -91,6 +80,88 @@ pub fn read_session(path: &Path) -> R<SessionView> {
         }
     }
     Ok(view)
+}
+
+/// La rama activa, en orden: desde la última entrada con `id`, subiendo por `parentId`. `None` = tiene un ciclo.
+fn active_branch(entries: &[Value]) -> Option<Vec<&Value>> {
+    let by_id: HashMap<&str, &Value> = entries.iter().filter_map(|e| e.get("id").and_then(Value::as_str).map(|id| (id, e))).collect();
+    let mut chain: Vec<&Value> = Vec::new();
+    let mut cur = entries.iter().rev().find(|e| e.get("id").is_some() && e.get("type").and_then(Value::as_str) != Some("session"));
+    while let Some(e) = cur {
+        if chain.len() > entries.len() {
+            return None;
+        }
+        chain.push(e);
+        cur = e.get("parentId").and_then(Value::as_str).and_then(|p| by_id.get(p).copied());
+    }
+    chain.reverse();
+    Some(chain)
+}
+
+/// «Otro camino»: una copia de la conversación hasta justo antes de uno de tus mensajes, en otro archivo. La
+/// original no se toca. `nth`: cuál (0 = el primero), contados como los cuenta la ventana (store.ts ›
+/// itemsFromMessages); `said`: su texto, para no cortar en otro lado si la conversación cambió.
+///
+/// Con Claude Code y Codex el archivo de Pilas es solo el registro: su conversación vive aparte. A Claude se le
+/// deja dicho de qué punto de la suya sale (`fork`, claude-rpc.ts); si no se sabe, y con Codex, el trabajador
+/// le pasa la transcripción. No lleva `parentSession`: así se marcan los subagentes, que no se buscan.
+pub fn fork_before(path: &Path, nth: usize, said: &str) -> R<PathBuf> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("no pude leer {}: {e}", path.display()))?;
+    let entries: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let kind = |e: &Value| e.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut header = entries.iter().find(|e| kind(e) == "session").cloned().ok_or("la conversación no tiene encabezado")?;
+    let chain = active_branch(&entries).ok_or("la conversación tiene un ciclo")?;
+    let said_by_you = |e: &Value| -> Option<String> {
+        let m = e.get("message").filter(|m| kind(e) == "message" && m.get("role").and_then(Value::as_str) == Some("user"))?;
+        let t = text_of(m.get("content").unwrap_or(&Value::Null));
+        (!t.trim().is_empty() && !t.starts_with("/pilas-")).then_some(t)
+    };
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (cut, _) = chain
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| said_by_you(e).map(|t| (i, t)))
+        .nth(nth)
+        .filter(|(_, t)| words(t) == words(said))
+        .ok_or("la conversación cambió: vuelve a abrirla e inténtalo otra vez")?;
+
+    let id = new_id("r");
+    let mut out = String::new();
+    header["id"] = Value::from(id.clone());
+    header["forkedFrom"] = Value::from(path.to_string_lossy().into_owned());
+    out.push_str(&format!("{header}\n"));
+    let mut parent = Value::Null;
+    let mut from_claude: Option<Value> = None;
+    for e in &chain[..cut] {
+        let custom = e.get("customType").and_then(Value::as_str);
+        if custom == Some("pilas-claude") {
+            let d = &e["data"];
+            from_claude = match (d.get("sessionId"), d.get("at")) {
+                (Some(s), Some(at)) => Some(serde_json::json!({"sessionId": s, "at": at})),
+                _ => d.get("fork").cloned(),
+            };
+        }
+        if matches!(custom, Some("pilas-claude" | "pilas-codex")) {
+            continue;
+        }
+        // Lo que se dijo después de ese punto, Claude no lo tendría.
+        if kind(e) == "message" {
+            from_claude = None;
+        }
+        let mut e = (*e).clone();
+        e["parentId"] = parent;
+        parent = e["id"].clone();
+        out.push_str(&format!("{e}\n"));
+    }
+    if let Some(fork) = from_claude {
+        let when = chain[..cut].last().and_then(|e| e.get("timestamp").cloned()).unwrap_or(Value::Null);
+        let e = serde_json::json!({"id": new_id("f"), "parentId": parent, "timestamp": when, "type": "custom", "customType": "pilas-claude", "data": {"fork": fork}});
+        out.push_str(&format!("{e}\n"));
+    }
+    let stamp = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('_').next()).unwrap_or("bifurcada").to_string();
+    let file = path.with_file_name(format!("{stamp}_{id}.jsonl"));
+    std::fs::write(&file, out).map_err(|e| format!("no pude escribir {}: {e}", file.display()))?;
+    Ok(file)
 }
 
 fn str_field(v: &Value, k: &str) -> Option<String> {
@@ -401,6 +472,46 @@ mod tests {
 
     fn msg(id: &str, parent: Option<&str>, role: &str, text: &str) -> Value {
         json!({"type": "message", "id": id, "parentId": parent, "message": {"role": role, "content": [{"type": "text", "text": text}]}})
+    }
+
+    #[test]
+    fn otro_camino_desde_un_mensaje_tuyo() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("2026-12-17T19-50-04-084Z_r-uno.jsonl");
+        let custom = |id: &str, parent: &str, kind: &str, data: Value| json!({"type": "custom", "customType": kind, "id": id, "parentId": parent, "timestamp": "t", "data": data});
+        write_session(
+            &file,
+            &[
+                json!({"type": "session", "version": 3, "id": "r-uno", "cwd": "/x"}),
+                msg("a", None, "user", "Proyecto: X\nTarea: uno"),
+                msg("b", Some("a"), "assistant", "hecho uno"),
+                custom("c", "b", "pilas-claude", json!({"sessionId": "S", "at": "u1"})),
+                msg("d", Some("c"), "user", "/pilas-retro"),
+                msg("e", Some("d"), "user", "segundo"),
+                msg("f", Some("e"), "assistant", "hecho dos"),
+                custom("g", "f", "pilas-claude", json!({"sessionId": "S", "at": "u2"})),
+                msg("h", Some("g"), "user", "tercero"),
+            ],
+        );
+        let before = std::fs::read_to_string(&file).unwrap();
+        let texts = |p: &Path| read_session(p).unwrap().messages.iter().map(|m| text_of(&m["content"])).collect::<Vec<_>>();
+        let tail = |p: &Path| std::fs::read_to_string(p).unwrap().lines().last().map(|l| serde_json::from_str::<Value>(l).unwrap()).unwrap();
+
+        let third = fork_before(&file, 2, "tercero").unwrap();
+        assert_eq!(texts(&third), ["Proyecto: X\nTarea: uno", "hecho uno", "/pilas-retro", "segundo", "hecho dos"]);
+        assert_eq!(tail(&third)["data"], json!({"fork": {"sessionId": "S", "at": "u2"}}), "sale del punto exacto de Claude");
+        assert!(read_session(&third).unwrap().parent_session.is_none(), "no parece de un subagente: se busca con ⌘K");
+        assert_ne!(read_session(&third).unwrap().id.as_deref(), Some("r-uno"));
+
+        // Entre ese punto y el corte hubo algo que Claude no tiene: sin punto, va la transcripción.
+        let second = fork_before(&file, 1, "  segundo ").unwrap();
+        assert_eq!(texts(&second).last().map(String::as_str), Some("/pilas-retro"));
+        assert_eq!(tail(&second)["type"], "message");
+        // Desde el primero: empieza vacía.
+        assert!(texts(&fork_before(&file, 0, "Proyecto: X Tarea: uno").unwrap()).is_empty());
+        assert!(fork_before(&file, 9, "x").is_err());
+        assert!(fork_before(&file, 1, "otra cosa").is_err(), "no corta donde no es");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "la original no se toca");
     }
 
     #[test]

@@ -291,6 +291,10 @@
     claude_status: () => ({ installed: true, path: `${HOME}/.local/bin/claude`, version: "2.1.319", loggedIn: true, method: "claude.ai", account: "usuario.cuentas.compartidas.aseguradora@empresa-promotoria.example.com", plan: "max", error: null }),
     codex_status: () => ({ installed: true, path: "/opt/homebrew/bin/codex", version: "0.98.0", loggedIn: true, login: "chatgpt", error: null }),
     claude_update_check: () => ({ installed: true, version: "2.1.319", latest: "2.1.320", available: true, claudeNames: { opus: "Opus 5.5", sonnet: "Sonnet 5" } }),
+    run_fork: (a) => {
+      const old = Object.values(RUNS).flat().find((r) => r.id === a.runId);
+      return { run: { ...old, id: `${old.id}b`, attempt: old.attempt + 1, state: "working", error: null }, task: taskById(old.taskId) };
+    },
     models_list: () => (OPT.welcome ? { models: [], defaultModel: null, enabledPatterns: [] } : { models: MODELS, defaultModel: "anthropic/claude-opus-5-5", enabledPatterns: MODELS.map((m) => `${m.provider}/${m.id}`), payPerUse: ["openrouter", "zai"], claudeNames: { opus: "Opus 5.5" } }),
     models_usage: () => MODELS.map((m, i) => ({ model: `${m.provider}/${m.id}`, tasks: 1234 - i * 100, last: now - i * H })),
     providers_with_key: () => ["zai", "openrouter"],

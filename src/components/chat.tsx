@@ -8,7 +8,7 @@ import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, reducedMotion, replay, Select, StateBadge } from "../ui";
+import { Button, Icon, IconButton, reducedMotion, replay, Select, StateBadge } from "../ui";
 import { BrandMark } from "../ui/Brand";
 import { landMessage } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
@@ -228,10 +228,13 @@ const ChatPart = memo(function ChatPart({
   onOpenResults,
   onChoose,
   onPreview,
+  onFork,
   live,
   records,
 }: {
   part: Part;
+  /** Otro camino desde este mensaje tuyo. */
+  onFork?: (id: string) => void;
   onView: (title: string, text: string) => void;
   onOpenResults?: () => void;
   /** Abrir una página, imagen o documento que escribió la tarea en la vista previa. */
@@ -250,6 +253,7 @@ const ChatPart = memo(function ChatPart({
           <span className="who">Tú</span>
           {text && <div>{text}</div>}
           <SentAttachments files={files} />
+          {onFork && <IconButton icon="branch" className="me-fork" label="Otro camino desde aquí: cambia este mensaje y sigue por ahí" onClick={() => onFork(part.id)} />}
         </div>
       );
     }
@@ -352,12 +356,15 @@ export function ChatWindow({
   endedAt = null,
   finding = 0,
   onFindClose,
+  onFork,
 }: {
   items: Item[];
   resetKey: string;
   /** Buscar aquí (Ctrl+F): 0 = cerrado; cambia cada vez que se pide. */
   finding?: number;
   onFindClose?: () => void;
+  /** Otro camino desde un mensaje tuyo (estable); sin él, no se ofrece. */
+  onFork?: (id: string) => void;
   children?: ReactNode;
   tail?: ReactNode;
   onOpenResults?: () => void;
@@ -632,7 +639,7 @@ export function ChatWindow({
               </div>
             )}
             <ErrorBoundary name="mensaje">
-              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} live={subagents} records={records} />
+              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} onFork={p.id === turns[0]?.id ? undefined : onFork} live={subagents} records={records} />
             </ErrorBoundary>
           </div>
         </div>,

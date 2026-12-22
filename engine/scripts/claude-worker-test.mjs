@@ -276,6 +276,39 @@ try {
     await w9.stop();
   }
 
+  // 8d. «Otro camino» (sessions.rs › fork_before): sale de una copia de la conversación de Claude hasta ese punto,
+  //     sin mandarle la transcripción; si Claude no puede abrirlo, lo dice y el siguiente mensaje sí la lleva.
+  {
+    const log = join(dir, "args-camino.log");
+    const file = join(dir, "camino.jsonl");
+    const m = (id, parentId, role, text) => ({ type: "message", id, parentId, message: { role, content: [{ type: "text", text }] } });
+    const fork = [{ type: "session", version: 3, id: "r-camino", cwd: project }, m("a", null, "user", "ROJO"), m("b", "a", "assistant", "ok"), { type: "custom", customType: "pilas-claude", id: "c", parentId: "b", data: { fork: { sessionId: "S-1", at: "u-1" } } }];
+    writeFileSync(file, fork.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    const w10 = start(["--session", file], [], () => null, { FAKE_CLAUDE_ARGS_LOG: log });
+    await w10.turn("VERDE");
+    const a = readLines(log).at(-1).args.join(" ");
+    check("otro camino: copia la conversación de Claude hasta ese punto", a.includes("--resume S-1 --fork-session --resume-session-at u-1"), a);
+    check("sin repetirle la transcripción", (await w10.req({ type: "get_last_assistant_text" })).data.text === "listo: VERDE");
+    const own = readLines(file).filter((e) => e.customType === "pilas-claude").at(-1).data;
+    check("y desde ahí tiene la suya, con su punto", own.sessionId?.startsWith("fake-") && own.at?.startsWith("uuid-") && !own.fork, own);
+    await w10.stop();
+    const w11 = start(["--session", file], [], () => null, { FAKE_CLAUDE_ARGS_LOG: log });
+    await w11.turn("sigue");
+    const again = readLines(log).at(-1).args.join(" ");
+    check("al reabrirla sigue la suya, sin volver a copiar", again.includes(`--resume ${own.sessionId}`) && !again.includes("--fork-session"), again);
+    await w11.stop();
+
+    const file2 = join(dir, "camino2.jsonl");
+    writeFileSync(file2, fork.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    const w12 = start(["--session", file2], [], () => null, { FAKE_CLAUDE_NO_FORK: "1" });
+    const lost = await w12.turn("VERDE");
+    const why = w12.events.filter((e) => e.type === "message_end").at(-1)?.message.errorMessage ?? "";
+    check("si no puede abrir ese punto, lo dice claro", /Mándalo otra vez/.test(why), { why, lost });
+    await w12.turn("VERDE");
+    check("y al mandarlo otra vez lleva la transcripción", /^listo: Esta conversación la venía haciendo/.test((await w12.req({ type: "get_last_assistant_text" })).data.text));
+    await w12.stop();
+  }
+
   // 3. Sin respuesta de Pilas (no contestamos el permiso a tiempo): con dontAsk no corre.
   const w3 = start(["--session-id", "r-3"], [{ tool: "Bash", command: "rm -rf build2" }], () => ({ cancelled: true }));
   await w3.turn("borra");

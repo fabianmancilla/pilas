@@ -638,6 +638,10 @@ export type TaskRunInput = {
   /** Lo que pegaste o adjuntaste (src-tauri/src/attachments.rs). */
   attachments?: AttachmentPayload[];
 };
+/** «Otro camino» desde un mensaje tuyo: un intento nuevo que sigue una copia de la conversación hasta justo antes
+ *  de él (`nth`: cuál, 0 = el primero; `said`: su texto) con `message` en su lugar. */
+export const runFork = (runId: string, nth: number, said: string, message: string, attachments?: AttachmentPayload[]) =>
+  invoke<RunAndTask>("run_fork", { runId, nth, said, message, attachments: attachments ?? null });
 /** ▶ Ejecutar una tarea existente (su contexto va en el primer mensaje) o continuar su conversación. */
 export const taskRun = (input: TaskRunInput) => invoke<RunAndTask>("task_run", { input });
 export const openProjectFolder = (id: string) => invoke<void>("project_open_folder", { id });

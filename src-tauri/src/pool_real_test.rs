@@ -1101,6 +1101,43 @@ fn permiso_que_espera_presta_su_lugar() {
     });
 }
 
+/// «Otro camino» en Pi real: el intento nuevo solo recuerda lo de antes del mensaje de donde sale, y el
+/// anterior queda entero. `cargo test --lib -- --ignored otro_camino_en_pi --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn otro_camino_en_pi_solo_recuerda_lo_anterior() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-camino-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // Contesta con todo lo que le has dicho en lo que recibe.
+        let script: Script = Arc::new(|body: &Value| {
+            let said: Vec<String> = body["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "user").map(text_of).collect();
+            Reply::Text(["ROJO", "AZUL", "VERDE"].into_iter().filter(|c| said.iter().any(|t| t.contains(c))).collect::<Vec<_>>().join(" "))
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 1, &[]);
+        let task = db.task_create(&NewTask { title: "Colores".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let first = pool.start(NewRun { task_id: task.id.clone(), model: Some("falso-remoto/m1".into()), cwd: cwd.clone(), ..Default::default() }, "ROJO", false).unwrap();
+        let said = |r: &Run, what: &str| r.state == RunState::Review && r.summary.as_deref() == Some(what);
+        wait_run(&db, &first.id, "ROJO", |r| said(r, "ROJO"), 90).await;
+        pool.prompt(&first.id, "AZUL", PromptMode::Prompt).await.unwrap();
+        let old = wait_run(&db, &first.id, "AZUL", |r| said(r, "ROJO AZUL"), 60).await;
+        let file = PathBuf::from(old.session_file.unwrap());
+        let whole = std::fs::read_to_string(&file).unwrap();
+
+        let fork = crate::sessions::fork_before(&file, 1, "AZUL").unwrap();
+        let input = NewRun { task_id: task.id, model: old.model, cwd, session_file: Some(fork.to_string_lossy().into_owned()), ..Default::default() };
+        let other = pool.new_attempt_with(input, "VERDE".into()).unwrap();
+        assert_eq!(other.attempt, 2);
+        wait_run(&db, &other.id, "ROJO VERDE, sin AZUL", |r| said(r, "ROJO VERDE"), 90).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), whole, "la anterior queda entera");
+        pool.shutdown();
+    });
+}
+
 /// Detener con un permiso abierto, en Pi: la herramienta se suelta (antes lo hacía el vencimiento de 5 min) y
 /// la conversación sigue con el mismo proceso. `cargo test --lib -- --ignored detener_con_un_permiso --nocapture`.
 #[test]

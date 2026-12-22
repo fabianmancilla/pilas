@@ -285,6 +285,11 @@ const newEntryId = () => randomBytes(4).toString("hex");
 let sessionFile: string;
 let lastEntry: string | null = null;
 let claudeSession: string | undefined;
+/** El último mensaje de Claude en su propia conversación (su `uuid`): se guarda al cerrar cada turno. */
+let claudeAt: string | undefined;
+/** «Otro camino» (src-tauri/src/sessions.rs › fork_before): sigue una COPIA de la conversación de Claude hasta
+ *  ese punto. La original no se toca. */
+let forkOf: { sessionId: string; at: string } | undefined;
 /** Mensajes de la rama activa (para retomar, la conversación y las cuentas). */
 const messages: any[] = [];
 /** Costo que no se pudo poner en un mensaje (turno sin texto final): entradas `custom`. */
@@ -325,6 +330,8 @@ function openSession() {
       if (e.type === "message") messages.push(e.message);
       if (e.type === "custom" && e.customType === "pilas-claude") {
         claudeSession = e.data?.sessionId ?? claudeSession;
+        if (e.data?.fork?.sessionId && e.data.fork.at) forkOf = e.data.fork;
+        else if (e.data?.sessionId) forkOf = undefined; // ya tiene la suya
         looseCost += Number(e.data?.looseCost) || 0;
       }
     }
@@ -732,6 +739,12 @@ function command(args: string[]): { bin: string; argv: string[]; shell: boolean 
 function procEnded(p: Proc, why?: string) {
   if (p.ended) return;
   p.ended = true;
+  // No pudo abrir el punto de donde sale este camino (borró esa conversación, o cambió la opción del CLI): al
+  // mandarlo otra vez va con la transcripción.
+  if (forkOf && !claudeSession) {
+    forkOf = undefined;
+    why = "Claude Code no pudo abrir el punto de donde sale este camino. Mándalo otra vez: seguirá con la transcripción de lo anterior.";
+  }
   p.why = why;
   p.stop.abort();
   void p.changes.stop();
@@ -761,6 +774,7 @@ function startProc(): Proc {
     const iso = claudeIsolation(cwd);
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", CONTEXT, ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
+    else if (forkOf) args.push("--resume", forkOf.sessionId, "--fork-session", "--resume-session-at", forkOf.at);
     const { bin, argv, shell } = command(args);
     let stderr = "";
     let c: ChildProcess;
@@ -919,6 +933,7 @@ function onClaude(p: Proc, ev: any) {
   p.changes.onStreamEvent(ev);
   if (ev.session_id && ev.session_id !== claudeSession) claudeSession = ev.session_id;
   const parent = ev.parent_tool_use_id;
+  if (!parent && ev.type === "assistant" && typeof ev.uuid === "string") claudeAt = ev.uuid;
   if (parent) {
     // Por dentro de un subagente de Claude (Agent): avance de esa herramienta mientras está abierta y,
     // aunque ya haya cerrado (los de fondo siguen tras «Async agent launched»), sus pasos en su archivo.
@@ -1043,10 +1058,10 @@ function onClaude(p: Proc, ev: any) {
         if (contextWindow) held.usage.contextWindow = contextWindow;
         held.usage.cost.total = (held.usage.cost.total ?? 0) + delta;
         flushHeld();
-        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession } });
+        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}) } });
       } else {
         looseCost += delta;
-        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, looseCost: delta } });
+        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}), looseCost: delta } });
       }
       void p.changes.settleAll();
       const t = turn;
@@ -1129,7 +1144,7 @@ async function push(t: Turn, text: string, images: PiImage[] = []) {
 
 function startTurn(text: string, images: PiImage[] = []) {
   // Retoma una conversación de otro modelo: Claude Code no la vio (no hay sesión suya que reanudar).
-  const history = !claudeSession && messages.some((m) => m.role === "assistant") ? transcript() : "";
+  const history = !claudeSession && !forkOf && messages.some((m) => m.role === "assistant") ? transcript() : "";
   const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
   turn = t;
   send({ type: "agent_start" });

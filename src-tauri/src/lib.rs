@@ -326,6 +326,7 @@ pub fn run() {
             work::run_reopen,
             work::run_discard,
             work::run_new_attempt,
+            work::run_fork,
             work::runs_list,
             work::run_get,
             work::inbox_list,

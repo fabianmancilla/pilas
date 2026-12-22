@@ -36,7 +36,11 @@ const at = args.indexOf("--settings");
 const settings = at >= 0 ? JSON.parse(readFileSync(args[at + 1], "utf8")) : {};
 const dontAsk = args[args.indexOf("--permission-mode") + 1] === "dontAsk";
 const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
-const session = resume ?? `fake-${process.pid}`;
+const session = (args.includes("--fork-session") ? null : resume) ?? `fake-${process.pid}`;
+if (process.env.FAKE_CLAUDE_NO_FORK && args.includes("--fork-session")) {
+  process.stderr.write("No message found with message.uuid of: x\n");
+  process.exit(1);
+}
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 let cost = 0;
 let n = 0;
@@ -192,7 +196,7 @@ async function mcpTool(step, id, mid, tool_input) {
 function reply(text, mid) {
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid, model: "claude-falso-1", usage: { input_tokens: 100, cache_read_input_tokens: 50 } } } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
-  out({ type: "assistant", session_id: session, parent_tool_use_id: null, message: { id: mid, content: [{ type: "text", text }] } });
+  out({ type: "assistant", uuid: `uuid-${mid}`, session_id: session, parent_tool_use_id: null, message: { id: mid, content: [{ type: "text", text }] } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_delta", usage: { output_tokens: 7 } } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_stop" } });
   cost += 0.01;

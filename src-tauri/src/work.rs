@@ -650,6 +650,41 @@ pub async fn run_new_attempt(
     Ok(NewAttempt { run, reverted })
 }
 
+/// «Otro camino» desde un mensaje tuyo: un intento nuevo que sigue una copia de la conversación hasta justo antes
+/// de él, con el mensaje que escribas en su lugar. La anterior queda entera; los archivos, como están.
+#[tauri::command]
+pub async fn run_fork(
+    db: DbState<'_>,
+    pool: PoolState<'_>,
+    run_id: String,
+    nth: usize,
+    said: String,
+    message: String,
+    attachments: Option<Vec<Attachment>>,
+) -> Result<RunAndTask, String> {
+    let old = db.run_get(&run_id)?.ok_or("la ejecución no existe")?;
+    if old.state.is_active() {
+        return Err("está trabajando: detenla o espera a que termine".into());
+    }
+    let file = old.session_file.as_deref().filter(|f| Path::new(f).is_file()).ok_or("esta conversación ya no tiene su archivo")?;
+    let message = crate::attachments::prepare(&pool.attachments_dir(), &old.task_id, &message, attachments.as_deref())?;
+    let copy = crate::sessions::fork_before(Path::new(file), nth, &said)?;
+    let new_run = NewRun {
+        task_id: old.task_id.clone(),
+        cwd: Some(old.cwd.clone()).filter(|c| Path::new(c).is_dir()),
+        model: old.model.clone(),
+        thinking: old.thinking.clone(),
+        permission_mode: old.permission_mode.clone(),
+        session_file: Some(copy.to_string_lossy().into_owned()),
+        from_scratch: pool.task_is_clean(&old.task_id),
+        ..Default::default()
+    };
+    // Sin su intento, la copia volvería como una conversación importada.
+    let run = pool.new_attempt_with(new_run, message).inspect_err(|_| drop(std::fs::remove_file(&copy)))?;
+    let task = db.task_get(&old.task_id)?.ok_or("la tarea no existe")?;
+    Ok(RunAndTask { run, task, reverted: None })
+}
+
 /// Lo que cambió una ejecución en un archivo, por tramos, y si sus cambios siguen ahí (Resultados).
 #[tauri::command]
 pub async fn run_file_review(db: DbState<'_>, pool: PoolState<'_>, run_id: String, key: String) -> Result<changes::FileReview, String> {

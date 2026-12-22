@@ -544,7 +544,12 @@ impl Pool {
 
     /// Otro intento desde cero (otro modelo, Claude Code…): cierra lo anterior y arranca otra ejecución.
     pub fn new_attempt(&self, input: NewRun, message: &str) -> R<Run> {
-        if message.trim().is_empty() {
+        self.new_attempt_with(input, Outgoing::from(message))
+    }
+
+    /// `new_attempt` con adjuntos, o que sigue una copia de la conversación (`input.session_file`, «Otro camino»).
+    pub fn new_attempt_with(&self, input: NewRun, message: Outgoing) -> R<Run> {
+        if message.text.trim().is_empty() {
             return Err("escribe qué debe hacer el nuevo intento".into());
         }
         let previous: Vec<String> = self
@@ -565,7 +570,7 @@ impl Pool {
         }
         self.emit(AppEvent::TaskChanged { task });
         self.emit(AppEvent::InboxChanged { item: None });
-        self.start(input, message, true)
+        self.start_with(input, message, true)
     }
 
     // ─────────────────────── Revisión: deshacer y volver a aplicar (F2.7) ───────────────────────

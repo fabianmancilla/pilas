@@ -520,6 +520,15 @@
   .pile { display: none; }
   .acta-d > i { display: none; }
 }
+/* Otro camino desde un mensaje tuyo: junto a él, al pasar el cursor o al llegar con el teclado. */
+.me { position: relative; }
+.me > .me-fork { position: absolute; right: calc(100% + 4px); bottom: 4px; color: var(--muted); opacity: 0; transition: opacity var(--t-quick), background var(--t-quick), color var(--t-quick); }
+.tp.k-user:hover .me-fork, .me-fork:focus-visible { opacity: 1; }
+.me > .me-fork:hover { color: var(--text); }
+.fork-note { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 6px 6px 14px; border-radius: var(--r-l); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-glass); font-size: var(--fs-ui); color: var(--text-2); animation: rise-in var(--t-move) var(--ease-out); }
+.fork-note > .ic { flex: none; color: var(--muted); }
+.fork-note > span { flex: 1; min-width: 0; }
+.fork-note b { font-weight: var(--w-name); color: var(--text); }
 /* Cuánto lleva la conversación (LoadMeter.tsx): al final del renglón de controles. */
 .load { position: relative; margin-left: auto; }
 .load-btn { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: var(--w-read) var(--fs-status)/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
