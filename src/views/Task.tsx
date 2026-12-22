@@ -66,6 +66,7 @@ import { RunningTray } from "../ui/work/Running";
 import { Viewer } from "../components/Viewer";
 import { creationKind, creationsOf, relTo, type Creation, type CreationKind } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
+import { takeOut } from "../work/at";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { trailingQuestion } from "../ui/blocks/spec";
@@ -550,6 +551,15 @@ export function TaskView({ id, focus, pane, on, others }: {
       requestAnimationFrame(() => composerRef.current?.focus());
     },
     [setDraft],
+  );
+  // Comentar una línea de un cambio (Results.tsx): se suma a tu mensaje sin sacarte de los cambios.
+  const comments = useMemo(
+    () => ({
+      add: (text: string) => setDraft(appendTo(drafts.get(id) ?? "", text)),
+      remove: (text: string) => setDraft(takeOut(drafts.get(id) ?? "", text)),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id],
   );
   // «Señalar» (y lo que llega de una ventana aparte): se SUMA a lo que estés escribiendo.
   const appendAsk = useCallback(
@@ -1065,7 +1075,7 @@ export function TaskView({ id, focus, pane, on, others }: {
           {tab === "results" && shown ? (
             <div className="stream results-stream" ref={resultsRef}>
               <ErrorBoundary name="Resultados">
-                <Results run={shown} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} />
+                <Results run={shown} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} comments={composerDisabled ? undefined : { ...comments, draft }} />
               </ErrorBoundary>
             </div>
           ) : (

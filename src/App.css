@@ -335,6 +335,17 @@ table.diff tr.add { background: var(--add-bg); }
 table.diff tr.add td.sg { color: var(--ok); }
 table.diff tr.del { background: var(--del-bg); }
 table.diff tr.del td.sg { color: var(--err); }
+/* Comentar una línea (views/Results.tsx): el botón sale sobre su número al pasar el cursor. */
+table.diff td.ln { position: relative; }
+.line-add { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 20px; height: 100%; max-height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: var(--card); color: var(--text); box-shadow: var(--sh-key); opacity: 0; cursor: pointer; }
+table.diff tr:hover > td > .line-add, .line-add:focus-visible { opacity: 1; }
+table.diff tr.line-note > td { padding: 6px 10px 8px; background: var(--card); font-family: var(--font); font-size: var(--fs-ui); }
+.line-note > td > div { display: flex; align-items: center; gap: 8px; }
+.line-note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.line-note small { margin-right: 6px; color: var(--muted); font-size: var(--fs-meta); }
+.line-form { flex-wrap: wrap; justify-content: flex-end; }
+.line-form textarea { flex: 1 1 280px; min-width: 0; padding: 8px 10px; border: 0; border-radius: var(--r-m); background: var(--well-bg); box-shadow: var(--sh-well); color: var(--text); font: inherit; line-height: 1.45; resize: none; }
+.line-form textarea:focus { outline: 2px solid var(--ring); outline-offset: 1px; }
 .diff-between { padding: 5px 10px; font-size: var(--fs-meta); color: var(--warn-ink); background: var(--warn-soft); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .doc-view { border-top: 1px solid var(--border); padding: 4px 14px 10px; font-size: var(--fs-body); max-height: 520px; overflow: auto; }
 .doc-bar { display: flex; align-items: center; gap: 10px; padding: 4px 10px; font-size: var(--fs-meta); }

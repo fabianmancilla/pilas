@@ -5,10 +5,11 @@
  * nuevos y las capturas— y se decide: deshacer o volver a aplicar (todo o por archivo) y con qué
  * intento quedarse. También los diálogos de *Otro intento* y *Descartar*.
  */
+import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons";
 import { useFogOut } from "../ui/motion";
 import { Over } from "../ui/Over";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
@@ -28,6 +29,7 @@ import {
   type Run,
   type Task,
 } from "../work/api";
+import { lineComment } from "../work/at";
 import { useWork } from "../work/store";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect } from "../work/models";
@@ -107,7 +109,53 @@ export function ChangesSummary({ files, onOpen }: { files: FileChange[] | null; 
   );
 }
 
-function HunkView({ h }: { h: Hunk }) {
+/** Comentar una línea: a dónde va (la caja de abajo) y qué lleva ya. */
+type Comments = { draft: string; add: (text: string) => void; remove: (text: string) => void };
+
+/** Escribirlo, justo debajo de su línea. */
+function CommentForm({ onAdd, onClose }: { onAdd: (said: string) => void; onClose: () => void }) {
+  const [said, setSaid] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+    box.current?.parentElement?.scrollIntoView({ block: "nearest" });
+  }, []);
+  const add = () => (said.trim() ? onAdd(said) : box.current?.focus());
+  return (
+    <div className="line-form">
+      <textarea
+        ref={box}
+        rows={2}
+        value={said}
+        aria-label="Comentario sobre esta línea"
+        placeholder="Qué cambiarías aquí"
+        onChange={(e) => setSaid(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          } else if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            add();
+          }
+        }}
+      />
+      <Button size="sm" variant="ghost" onClick={onClose}>
+        Cancelar
+      </Button>
+      <Button size="sm" variant="secondary" data-kbd="Enter" onClick={add}>
+        Agregar al mensaje
+      </Button>
+    </div>
+  );
+}
+
+function HunkView({ h, path, comments }: { h: Hunk; path: string; comments?: Comments }) {
+  /** La línea que comentas, y lo que ya sumaste a tu mensaje: se ve mientras siga ahí (al mandarlo se va). */
+  const [at, setAt] = useState<number | null>(null);
+  const [added, setAdded] = useState<{ row: number; said: string; text: string }[]>([]);
   let o = h.oldStart;
   let n = h.newStart;
   const rows = h.lines.map((l) => {
@@ -124,12 +172,52 @@ function HunkView({ h }: { h: Hunk }) {
       <table className="diff">
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className={r.t === "+" ? "add" : r.t === "-" ? "del" : undefined}>
-              <td className="ln">{r.o ?? ""}</td>
-              <td className="ln">{r.n ?? ""}</td>
-              <td className="sg">{r.t === "+" ? "+" : r.t === "-" ? "−" : ""}</td>
-              <td className="code">{r.s || " "}</td>
-            </tr>
+            <Fragment key={i}>
+              <tr className={r.t === "+" ? "add" : r.t === "-" ? "del" : undefined}>
+                <td className="ln">{r.o ?? ""}</td>
+                <td className="ln">
+                  {r.n ?? ""}
+                  {comments && (
+                    <button type="button" className="line-add" tabIndex={-1} aria-label={`Comentar la línea ${r.n ?? r.o}`} title="Comentar esta línea" onClick={() => setAt(at === i ? null : i)}>
+                      <Icon name="plus" small />
+                    </button>
+                  )}
+                </td>
+                <td className="sg">{r.t === "+" ? "+" : r.t === "-" ? "−" : ""}</td>
+                <td className="code">{r.s || " "}</td>
+              </tr>
+              {added
+                .filter((c) => c.row === i && comments?.draft.includes(c.text))
+                .map((c) => (
+                  <tr key={c.text} className="line-note">
+                    <td colSpan={4}>
+                      <div>
+                        <span>
+                          <small>En tu mensaje</small> {c.said}
+                        </span>
+                        <Button size="sm" variant="ghost" onClick={() => comments!.remove(c.text)}>
+                          Quitar
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              {comments && at === i && (
+                <tr className="line-note">
+                  <td colSpan={4}>
+                    <CommentForm
+                      onClose={() => setAt(null)}
+                      onAdd={(said) => {
+                        const text = lineComment(path, (r.n ?? r.o)!, r.n === null, r.s, said);
+                        comments.add(text);
+                        setAdded((xs) => [...xs, { row: i, said: said.trim(), text }]);
+                        setAt(null);
+                      }}
+                    />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -137,7 +225,7 @@ function HunkView({ h }: { h: Hunk }) {
   );
 }
 
-function DiffView({ review }: { review: FileReview }) {
+function DiffView({ review, path, comments }: { review: FileReview; path: string; comments?: Comments }) {
   const doc = review.created && review.text != null;
   const [raw, setRaw] = useState(false);
   if (doc && !raw) {
@@ -170,7 +258,7 @@ function DiffView({ review }: { review: FileReview }) {
           ) : s.hunks.length === 0 ? (
             <div className="muted small">Sin diferencias.</div>
           ) : (
-            s.hunks.map((h, k) => <HunkView key={k} h={h} />)
+            s.hunks.map((h, k) => <HunkView key={k} h={h} path={path} comments={comments} />)
           )}
         </div>
       ))}
@@ -187,6 +275,7 @@ function FileCard({
   canAct,
   busy,
   onRevert,
+  comments,
 }: {
   run: Run;
   f: FileChange;
@@ -195,6 +284,7 @@ function FileCard({
   canAct: boolean;
   busy: boolean;
   onRevert: (redo: boolean) => void;
+  comments?: Comments;
 }) {
   const rev = useWork((s) => s.changesRev[run.id] ?? 0);
   const [review, setReview] = useState<FileReview | null>(null);
@@ -248,12 +338,12 @@ function FileCard({
           Mostrar
         </button>
       </div>
-      {open && (err ? <div className="muted small file-err">{err}</div> : review ? <DiffView review={review} /> : <div className="muted small file-err">Cargando…</div>)}
+      {open && (err ? <div className="muted small file-err">{err}</div> : review ? <DiffView review={review} path={relPath(f.path, run.cwd).replace(/\\/g, "/")} comments={comments} /> : <div className="muted small file-err">Cargando…</div>)}
     </div>
   );
 }
 
-export function Results({ run, runs, files, items, onShowChat }: { run: Run; runs: Run[]; files: FileChange[] | null; items: Item[]; onShowChat: () => void }) {
+export function Results({ run, runs, files, items, onShowChat, comments }: { run: Run; runs: Run[]; files: FileChange[] | null; items: Item[]; onShowChat: () => void; /** Sin caja donde escribir, no se ofrece. */ comments?: Comments }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [fullSummary, setFullSummary] = useState(false);
@@ -365,6 +455,7 @@ export function Results({ run, runs, files, items, onShowChat }: { run: Run; run
               onToggle={() => setOpen((o) => ({ ...o, [f.key]: !isOpen(f) }))}
               canAct={!active}
               busy={busy}
+              comments={comments}
               onRevert={(redo) => void act(() => runRevert(run.id, { keys: [f.key], redo }), redo ? "Volví a aplicar" : "Deshice")}
             />
           ))

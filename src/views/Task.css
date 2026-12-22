@@ -5,7 +5,8 @@
 .task-body.is-conv { grid-template-columns: minmax(0, 1fr); }
 .task-body.is-conv > .chat { overflow: hidden; }
 
-.results-stream { padding-top: calc(var(--cab-pad) + 16px); }
+/* Como la conversación: el último archivo y lo que escribes sobre una línea no quedan detrás de la caja. */
+.results-stream { padding-top: calc(var(--cab-pad) + 16px); padding-bottom: calc(190px + var(--tray-h, 0px)); scroll-padding: calc(var(--cab-pad) + 16px) 0 calc(170px + var(--tray-h, 0px)); }
 /* Un aviso de la rutina va fijo debajo del encabezado: ya nada pasa por detrás. */
 .task > .rt-banner { margin: calc(var(--cab-h) + 10px) 16px 0; }
 .task:has(> .rt-banner) { --cab-pad: 0px; }
