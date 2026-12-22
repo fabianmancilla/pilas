@@ -160,24 +160,13 @@ kbd {
 .sub-actions { display: flex; gap: 6px; margin-top: 6px; }
 .sub-actions button { padding: 2px 10px; font-size: var(--fs-meta); }
 .small { font-size: var(--fs-meta); }
-.memory { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 40%; min-height: 0; overflow-y: auto; }
-.mem-list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-.mem-note { border: 1px solid var(--border); border-radius: var(--r-m); background: var(--card); padding: 6px 8px; font-size: var(--fs-meta); }
-.mem-note-head { display: flex; gap: 8px; align-items: center; color: var(--muted); font-family: var(--mono); font-size: var(--fs-micro); margin-bottom: 2px; }
 .mem-id { color: var(--accent); }
-.mem-rate { margin-left: auto; display: inline-flex; gap: 8px; font-family: var(--font); }
-.mem-note-text { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; font-size: var(--fs-meta); color: var(--text); cursor: pointer; }
-.mem-note-text:hover { color: var(--accent); }
 .mem-x { margin-left: auto; padding: 0 6px; border: none; background: none; color: var(--muted); font-size: var(--fs-body); line-height: 1; }
 .mem-x:hover { color: var(--err); }
 .retro { border-top: 1px dashed var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .retro-head { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-meta); }
 .retro-head .link { margin-left: auto; }
 /* Tarea › Memoria: estado de la retrospectiva en su línea y las acciones debajo, a la derecha. */
-.retro-status { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-meta); }
-.retro-actions { display: flex; justify-content: flex-end; gap: 12px; }
-.retro-actions .link { white-space: nowrap; }
-.retro-body { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
 .retro-item { font-size: var(--fs-meta); }
 .retro-tag { font-family: var(--mono); font-size: var(--fs-micro); color: var(--accent); background: var(--accent-soft); border-radius: var(--r-xs); padding: 0 4px; }
 /* ---------- Markdown en mensajes ---------- */
@@ -460,7 +449,6 @@ h1 .editable-input { font-size: inherit; font-weight: 700; letter-spacing: inher
 .setting-row .cap-input { width: 72px; height: 30px; text-align: right; }
 .setting-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
 .warn { color: var(--warn); }
-button.link.recall-toggle { text-align: left; text-decoration: none; }
 
 .card-title { font-size: var(--fs-ui); line-height: 1.35; overflow-wrap: anywhere; }
 
@@ -470,8 +458,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 .due { padding: 2px 6px; font-size: var(--fs-ui); }
 .task-fields .link { font-size: var(--fs-ui); text-decoration: none; }
 .task-fields .link.has { font-weight: 600; }
-.notes .editable { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 8px; margin: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--r-m); min-height: 2.6em; }
-.notes .editable-input { min-height: 6em; }
 .model-select { max-width: 250px; }
 .task-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; }
 .composer-note { align-items: center; font-size: var(--fs-ui); color: var(--muted); }

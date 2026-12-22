@@ -212,3 +212,6 @@ export function useMemoryReview(): number {
   }, [s]);
   return n;
 }
+
+/** Cómo se llama cada clase de nota. */
+export const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };

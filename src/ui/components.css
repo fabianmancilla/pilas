@@ -967,3 +967,178 @@
 .setting-row > .select { max-width: 55%; }
 .ms-field-row > .select { min-width: 0; }
 .ms-task.select--quiet .select-btn { font-size: var(--fs-meta); color: var(--accent); }
+
+/* ----- Un renglón que se abre (Fold) ----- */
+.fold-row + .fold-row {
+  border-top: 1px solid var(--hairline);
+}
+.fold-h {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--text);
+  font: 500 var(--fs-ui)/1.35 var(--font);
+  text-align: left;
+}
+button.fold-h {
+  cursor: pointer;
+  transition: background var(--t-quick);
+}
+button.fold-h:hover {
+  background: var(--hover);
+}
+button.fold-h:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.fold-v {
+  justify-self: end;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.fold-v > b {
+  font-weight: 600;
+  color: var(--text);
+}
+.fold-c {
+  color: var(--faint);
+  transform: rotate(-90deg);
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.fold-row.is-open .fold-c {
+  transform: none;
+}
+.fold-h > :nth-child(n + 4) {
+  grid-column: 1 / -1;
+}
+.fold-b {
+  padding: 2px 6px 12px;
+}
+
+/* ----- Elegir un día (DateField): el valor en palabras y el mes ----- */
+.datef {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.datef-btn {
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-quick);
+}
+.datef-btn.is-empty {
+  color: var(--faint);
+}
+.datef-btn:is(:hover, [aria-expanded="true"]) {
+  background: var(--hover);
+}
+.cal {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: 252px;
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--r-m);
+  background: var(--card);
+  box-shadow: var(--sh-md);
+  color: var(--text);
+  animation: menu-in var(--t-quick) var(--ease-out);
+}
+.cal-quick {
+  display: flex;
+  gap: 4px;
+}
+.cal-quick > button {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--text-2);
+  font: 500 var(--fs-meta)/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cal-quick > button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cal-quick > button.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.cal-quick > button:last-child:not(:nth-child(3)) {
+  margin-left: auto;
+  background: none;
+  color: var(--muted);
+}
+.cal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+}
+.cal-head > b {
+  flex: 1;
+  font: 600 var(--fs-ui)/1 var(--font);
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+}
+.cal-grid > span {
+  padding: 2px 0 4px;
+  font: var(--fs-micro)/1 var(--font);
+  color: var(--faint);
+  text-align: center;
+}
+.cal-grid > button {
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--text);
+  font: var(--fs-ui)/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--t-quick);
+}
+.cal-grid > button:hover {
+  background: var(--hover);
+}
+.cal-grid > .is-out {
+  color: var(--border-strong);
+}
+.cal-grid > .is-today {
+  font-weight: 700;
+  color: var(--accent);
+}
+.cal-grid > .is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:is(.datef-btn, .cal-quick > button, .cal-grid > button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

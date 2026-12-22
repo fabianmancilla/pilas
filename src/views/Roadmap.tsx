@@ -5,7 +5,7 @@
  * tarea). Clic en un hito: sus tareas, fecha, confianza y notas. Abajo, las tareas sin hito y los
  * hitos cerrados.
  */
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { navigate } from "../nav";
 import {
   HORIZONS,
@@ -86,14 +86,15 @@ export function NowProgress({ projectId }: { projectId: string }) {
 }
 
 /** El hito de una tarea (encabezado de la Tarea). Solo aparece si el proyecto tiene hitos. */
-export function MilestoneSelect({ task, disabled }: { task: Task; disabled?: boolean }) {
+export function MilestoneSelect({ task, disabled, wrap }: { task: Task; disabled?: boolean; /** Lo que lo rodea, solo si el proyecto tiene hitos. */ wrap?: (select: ReactNode) => ReactNode }) {
   const ms = useMilestones(task.projectId);
   const options = (ms ?? []).filter((m) => !m.doneAt || m.id === task.milestoneId);
   if (!options.length) return null;
   const labelOf = (h: string) => HORIZONS.find(([k]) => k === h)?.[1] ?? h;
-  return (
+  const select = (
     <Select
       variant="quiet"
+      align="start"
       className="ms-task"
       ariaLabel="Hito de la ruta"
       value={task.milestoneId ?? ""}
@@ -102,6 +103,7 @@ export function MilestoneSelect({ task, disabled }: { task: Task; disabled?: boo
       options={[{ value: "", label: "sin hito", icon: "flag" }, ...options.map((m) => ({ value: m.id, label: `${m.title}${m.doneAt ? " (cerrado)" : ""}`, group: labelOf(m.horizon) }))]}
     />
   );
+  return wrap ? wrap(select) : select;
 }
 
 type Drag = { kind: "milestone"; m: Milestone } | { kind: "task"; t: Task } | null;

@@ -2,6 +2,8 @@
 export { Icon, EdgeIcon, type IconName } from "./icons";
 export { Button, IconButton, PopMenu, SplitButton, type ButtonVariant, type MenuOption } from "./Button";
 export { Select, type SelectOption } from "./Select";
+export { DateField } from "./DateField";
+export { Fold } from "./Fold";
 export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, type StateTone, type TaskState } from "./Badge";
 export { EdgeHandle } from "./EdgeHandle";
 export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePanel, usePanels, type PanelId } from "./panels";

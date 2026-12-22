@@ -8,7 +8,7 @@ import { Segmented } from "../ui";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
-import { KIND_LABEL } from "../components/chat";
+import { KIND_LABEL } from "../work/memory";
 import { Section, fmtAgo, toast, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {

@@ -27,9 +27,6 @@ import {
   planOf,
   RETRY_MESSAGE,
   type PromptMode,
-  fmtUsd,
-  ownCost,
-  ownTokens,
   type InboxItem,
   type Run,
   type Task,
@@ -40,25 +37,22 @@ import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runVi
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
 import { progressOf } from "../work/menu";
 import { silenceText, useRunSilence } from "../work/presence";
-import { MilestoneSelect } from "./Roadmap";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { seesImages, shortWithAttachments } from "../work/attachments";
-import { workerLabel } from "../work/workers";
-import { usePrices } from "../work/billing";
-import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
+import { ChatWindow, DialogCard, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toast, toastError } from "../components/ui";
-import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
-import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
+import { AttemptDialog, DiscardDialog, Results, appliedCount, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
 import { launchFrom } from "../ui/motion";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
-import { TaskContext } from "./TaskContext";
+import { Ficha } from "./Ficha";
+import "./Task.css";
 import { TaskProposals } from "./Proposal";
 import { lastSeen, markSeen } from "../work/seen";
 import { RunningTray } from "../ui/work/Running";
@@ -68,7 +62,7 @@ import { VisorContext, type Visor } from "../ui/work/Visor";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
-import { atTime, span, whenAt, whenRange } from "../ui/work/time";
+import { atTime, whenAt } from "../ui/work/time";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -82,31 +76,6 @@ function useDraft(taskId: string): [string, (v: string) => void] {
       setText(v);
     },
   ];
-}
-
-/** Métricas de este intento (tokens sin lo que ya llevaba la conversación que continúa, y tiempo) y,
- *  solo si se paga por uso (work/billing.ts), su precio y el de toda la tarea. */
-function RunUsage({ run, runs }: { run: Run; runs: Run[] }) {
-  const prices = usePrices();
-  const t = ownTokens(run);
-  const priced = prices.pays(run.model);
-  const cost = ownCost(run);
-  const task = runs.filter((r) => prices.pays(r.model)).reduce((a, r) => a + ownCost(r), 0);
-  const many = runs.length > 1;
-  const why = ["Tokens de entrada / salida de este intento."];
-  if (run.tokensInBase > 0) why.push("No incluye lo que ya llevaba la conversación que continúa.");
-  if (priced) {
-    why.push(`Se paga por uso: ${fmtUsd(cost)} este intento.`);
-    if (run.extraCost > 0) why.push(`Modelo ${fmtUsd(cost - run.extraCost)} + Claude Code y subagentes ${fmtUsd(run.extraCost)}.`);
-    if (many) why.push(`Toda la tarea (${runs.length} intentos): ${fmtUsd(task)}.`);
-  }
-  return (
-    <span className="usage" title={why.join("\n")}>
-      ↑{fmtTokens(t.in)} ↓{fmtTokens(t.out)}
-      {priced && <> · {fmtUsd(cost)}</>}
-      {priced && many && <span className="muted"> · tarea {fmtUsd(task)}</span>}
-    </span>
-  );
 }
 
 /** Al abrir una tarea a media marcha: el primer paso después de tu último mensaje (si ya hubo uno). */
@@ -1090,88 +1059,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
               <IconButton icon="x" label="Guardar la ficha" kbd="Ctrl Alt B" onClick={() => togglePanel("now")} />
             </div>
             <div className="scroll">
-              <ErrorBoundary name="Contexto">
-                <TaskContext projectId={task.projectId} run={shown ?? null} view={view} files={files} title={task.title} onOpenResults={openResults} />
+              <ErrorBoundary name="Ficha">
+                <Ficha task={task} projects={projects} run={shown ?? null} runs={runs} view={view} files={files} late={late} onPickRun={(v) => setPicked(v === last?.id ? null : v)} onOpenResults={openResults} />
               </ErrorBoundary>
-              {shown && (
-                <section className="now-sec">
-                  <div className="now-head">
-                    <h4>{runs.length > 1 ? "Intentos" : "Este intento"}</h4>
-                  </div>
-                  <div className="ficha-rows">
-                    {runs.length > 1 && (
-                      <Select
-                        variant="quiet"
-                        className="attempt"
-                        ariaLabel="Intento que se muestra"
-                        value={shown.id}
-                        onChange={(v) => setPicked(v === last?.id ? null : v)}
-                        title="Intentos de esta tarea"
-                        options={runs.map((r) => ({
-                          value: r.id,
-                          label: `Intento ${r.attempt} de ${runs.length}${r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}`,
-                        }))}
-                      />
-                    )}
-                    <RunWhen run={shown} />
-                    <RunUsage run={shown} runs={runs} />
-                    <span className="mono ficha-cwd" title={shown.cwd}>
-                      {shortPath(shown.cwd)}
-                    </span>
-                  </div>
-                </section>
-              )}
-              <section className="now-sec">
-                <div className="now-head">
-                  <h4>La tarea</h4>
-                  {vencida}
-                </div>
-                <div className="ficha-rows">
-                  <div className="ts-row">
-                    <span className="ts-l">Hecho cuando</span>
-                    <EditableText
-                      className="done-when"
-                      value={task.doneWhen}
-                      title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
-                      placeholder="¿Cómo sabremos que está hecha?"
-                      onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
-                    />
-                  </div>
-                  <div className="ts-row">
-                    <span className="ts-l">Fecha</span>
-                    <div className="ts-inline">
-                      <input type="date" className="well due" value={task.dueDate ?? ""} aria-label="Fecha" title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
-                      <IconButton
-                        icon="sun"
-                        className={task.today ? "is-on" : ""}
-                        label={task.today ? "Quitar de Hoy" : "Para hoy"}
-                        aria-pressed={task.today}
-                        onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
-                      />
-                    </div>
-                  </div>
-                  <div className="ts-row">
-                    <span className="ts-l">Proyecto</span>
-                    <Select
-                      variant="quiet"
-                      className="project-move"
-                      ariaLabel="Proyecto de la tarea"
-                      value={task.projectId}
-                      title="Mover la tarea a otro proyecto"
-                      onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
-                      options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
-                    />
-                  </div>
-                  <div className="ts-row">
-                    <span className="ts-l">Hito</span>
-                    <MilestoneSelect task={task} />
-                  </div>
-                  <div className="notes">
-                    <span className="ts-l">Notas</span>
-                    <EditableText multiline value={task.notes} placeholder={combo("Notas, enlaces, contexto (Ctrl+Enter guarda)…")} onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
-                  </div>
-                </div>
-              </section>
             </div>
           </>,
           ctxSlot,
@@ -1188,18 +1078,5 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
         <DiscardDialog applied={discardApplied} busy={busy} onClose={() => setDiscardApplied(null)} onDiscard={(undo) => void act(() => doDiscard(undo))} />
       )}
     </div>
-  );
-}
-
-/** Cuándo fue el intento: «11:02–14:14 · 3 h 12 min», o «desde 11:02» si sigue. */
-function RunWhen({ run }: { run: Run }) {
-  const start = run.startedAt ?? run.createdAt;
-  if (!start) return null;
-  const end = run.endedAt;
-  const text = end ? `${whenRange(start, end)} · ${span(end - start)}` : `desde ${whenAt(start)}`;
-  return (
-    <span className="run-when mono" title={end ? `De ${new Date(start).toLocaleString()} a ${new Date(end).toLocaleString()}` : `Empezó ${new Date(start).toLocaleString()}`}>
-      {text}
-    </span>
   );
 }

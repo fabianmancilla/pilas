@@ -3,7 +3,7 @@
  * Se inyecta antes de que cargue la página. Datos a propósito LARGOS (nombres, rutas, URLs sin espacios,
  * 36 tareas, montos grandes): ahí es donde la ventana se desborda.
  * Opciones en `window.__PILAS_MOCK` (las pone el corredor): { welcome: bool, turnos: number de turnos
- * anteriores en la conversación larga }.
+ * anteriores en la conversación larga, subagentes: cuántos terminaron en ella }.
  */
 (() => {
   const OPT = window.__PILAS_MOCK || {};
@@ -139,6 +139,8 @@
     step(msgs, t0 + 1, i === 3 ? "Agent" : "bash", i === 3 ? { description: "Buscar otros lotes vacíos", subagent_type: "Explore", prompt: "…" } : { command: `npm test -- lote-${i}` }, `PASS lote-${i}`, { ms: ((i * 7) % 50) * MIN });
     msgs.push(said(`Listo, quedó el paso ${i + 1}.`, t0 + 2 + ((i * 7) % 50)));
   }
+  for (let i = 0; i < (OPT.subagentes ?? 0); i++)
+    step(msgs, -30, "Agent", { description: `Revisar el lote ${i + 1}`, subagent_type: "Explore", prompt: "…" }, i % 41 === 7 ? "Agent failed: sin respuesta" : `Lote ${i + 1} revisado.`, { ms: 20_000 + ((i * 37) % 97) * 9000, error: i % 41 === 7 });
   msgs.push(user(`Necesito que concilies los pagos de pólizas de noviembre contra los estados de cuenta de BBVA, Banorte y Santander. Los archivos están en ${CWD}/data/estados-de-cuenta/2026-11/ y el layout nuevo de BBVA viene en https://www.bbva.mx/content/dam/public-web/mexico/documents/empresas/banca-electronica/net-cash/layouts/LAYOUT_H2H_ESTADO_DE_CUENTA_MT940_V4.2_2026.pdf — al final quiero el reporte en HTML, en Markdown y en PowerPoint para la junta del lunes.`, 0));
   msgs.push(said("Va. Primero leo los tres layouts y la estructura de la carpeta para saber qué columnas trae cada banco.", 1, { thinking: "El usuario quiere conciliación de noviembre. Hay tres bancos con layouts distintos; el de BBVA cambió a la versión 4.2. Conviene leer primero los encabezados de cada CSV." }));
   step(msgs, 2, "read", { path: `${CWD}/data/estados-de-cuenta/2026-11/bbva/EDO_CTA_BBVA_H2H_NOV2026.csv` }, "FECHA_OPERACION,FECHA_VALOR,REFERENCIA_NUMERICA,REFERENCIA_ALFANUMERICA,CONCEPTO,CARGO,ABONO,SALDO,CODIGO_TRANSACCION,SUCURSAL,DESCRIPCION_DETALLADA_DEL_MOVIMIENTO_SEGUN_LAYOUT_H2H_V4_2\n2026-11-01,2026-11-01,0001234567890123,POL-GMM-2026-000184223-RECIBO-0011,PAGO POLIZA,0.00,18450.00,1284551203.17,T20,0042,ABONO POR TRANSFERENCIA SPEI DE CUENTA CLABE 012180001234567891 ORDENANTE SEGUROS ATLANTICO DEL NORTE");

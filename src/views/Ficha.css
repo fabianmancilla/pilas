@@ -1,0 +1,93 @@
+/*
+ * La Ficha de una tarea (views/Ficha.tsx), en la orilla de la conversación. Dos columnas fijas: el nombre del dato
+ * y su valor. Lo editable se nota al pasar el cursor; lo que se abre lleva su flecha.
+ */
+.ficha-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 10px 4px 20px; }
+.ficha-head h2 { flex: 1; margin: 0; font: var(--w-display) var(--fs-title)/1.3 var(--font); letter-spacing: var(--ls-display); }
+/* Lo que se desplaza se disuelve bajo el título, como en el menú. */
+.ctx-panel .side-slot > .scroll:has(> .ficha) { padding: 0 14px 28px; -webkit-mask-image: linear-gradient(transparent, #000 12px); mask-image: linear-gradient(transparent, #000 12px); }
+.ficha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding-top: 8px; font-size: var(--fs-ui); }
+.ficha-part { min-width: 0; }
+.ficha-part > h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin: 0 0 4px; padding: 0 6px; font: 600 var(--fs-meta)/1.3 var(--font); color: var(--muted); }
+.ficha-part > h3 > span { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* Un dato: nombre y valor. El valor empieza en la misma línea en todos, sea texto, lista o fecha. */
+.ficha-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); column-gap: 10px; align-items: baseline; padding: 1px 0 1px 6px; }
+.ficha-l { color: var(--muted); line-height: 28px; }
+.ficha-v { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; color: var(--text); overflow-wrap: anywhere; }
+.ficha-v > span:not([class]) { padding: 4px 6px; line-height: 1.4; }
+.ficha-v small { display: block; font-size: var(--fs-meta); color: var(--muted); }
+.ficha-v .select { max-width: 100%; }
+.ficha-v .select-btn { max-width: 100%; min-height: 26px; padding: 3px 6px; font-size: var(--fs-ui); color: var(--text); }
+.ficha-v .select-btn, .ficha-v .ms-task.select--quiet .select-btn { font-size: var(--fs-ui); font-weight: 400; color: var(--text); }
+.ficha-part > h3 .select-btn { font-size: var(--fs-meta); }
+.ficha-v .editable { flex: 1; margin: 0; padding: 4px 6px; line-height: 1.4; white-space: pre-wrap; }
+.ficha-v .editable-input { font: var(--fs-ui)/1.4 var(--font); }
+.ficha-today { margin-left: auto; color: var(--faint); }
+.ficha-today.is-on { color: var(--warn); }
+/* Las notas, con texto, usan todo el ancho. */
+.ficha-row.is-wide { grid-template-columns: minmax(0, 1fr); }
+.ficha-row.is-wide .editable { background: var(--card); box-shadow: var(--sh-xs); border-radius: var(--r-m); padding: 8px 10px; }
+.ficha-v textarea.editable-input { min-height: 7em; }
+
+/* Lo que hizo: el dibujo del dato, debajo de su renglón. */
+.ficha .plus { color: var(--add-ink); }
+.ficha .minus { color: var(--err); }
+.ficha-delta { display: flex; gap: 2px; height: 4px; }
+.ficha-delta > i { flex-basis: 4px; border-radius: var(--r-xs); background: var(--add-ink); }
+.ficha-delta > i + i { background: var(--err); }
+.ficha-bars { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px 2px; max-height: 64px; overflow: hidden; }
+.ficha-bars > i { width: 3px; height: var(--h); border-radius: 1px; background: var(--text-2); opacity: 0.62; }
+.ficha-bars > .is-fail { background: var(--err); opacity: 1; }
+.ficha-bars > .is-stop { background: var(--border-strong); opacity: 1; }
+.ficha-bars.is-many { gap: 2px 1px; }
+.ficha-bars.is-many > i { width: 2px; }
+.ficha-go { display: inline-block; margin: 0 0 8px; font-size: var(--fs-ui); }
+.ficha-more { padding: 6px 0; font-size: var(--fs-ui); }
+.ficha-file { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 3px 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ficha-file > .ic { color: var(--faint); }
+.ficha-file > span { overflow-wrap: anywhere; }
+
+/* La memoria del último turno. */
+.fmem { display: grid; gap: 10px; }
+.fmem p { margin: 0; line-height: 1.45; color: var(--muted); }
+.fmem p.is-warn { color: var(--warn-ink); }
+.fmem-note { display: grid; gap: 4px; }
+.fmem-note + .fmem-note { padding-top: 10px; border-top: 1px solid var(--hairline); }
+.fmem-text { padding: 0; border: 0; background: none; font: var(--fs-ui)/1.45 var(--font); color: var(--text); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.fmem-text:hover { color: var(--accent); }
+.fmem-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
+.fmem-rate { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-meta); color: var(--muted); }
+.fmem-rate > span:first-child { margin-right: auto; }
+.fmem-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px; }
+
+/* Lo que corre, el plan y los subagentes. */
+.ctx-plan { margin: 0; padding: 0 6px 6px; list-style: none; display: grid; gap: 4px; }
+.ctx-plan li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--fs-ui); line-height: 1.4; color: var(--text-2); }
+.ctx-plan li > .ic, .ctx-plan li > .spin { margin-top: 2px; }
+.ctx-plan li.is-done > .ic { color: var(--ok); }
+.ctx-plan li.is-now { color: var(--text); font-weight: 600; }
+.ctx-plan li.is-now > .filo { height: 14px; margin-top: 2px; }
+.ctx-plan li.is-todo { color: var(--muted); }
+.ctx-plan li.is-todo > .ic { color: var(--faint); }
+.ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: var(--fs-micro); }
+.ag-list { display: grid; gap: 2px; }
+.ctx-ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: var(--r-m); background: none; text-align: left; font: var(--fs-ui) var(--font); color: var(--text-2); cursor: pointer; }
+.ctx-ag:hover:not(:disabled) { background: var(--hover); }
+.ctx-ag:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ctx-ag:disabled { cursor: default; }
+.ag-dot { display: grid; place-items: center; width: 14px; height: 14px; }
+.ag-dot .filo { height: 14px; }
+.ag-done .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.ag-fail .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
+.ag-stop .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--faint); }
+.ag-txt { min-width: 0; display: grid; }
+.ag-txt b { font-weight: 600; color: var(--text); }
+.ag-txt small { font-size: var(--fs-meta); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-t { font: var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+div.ctx-ag { cursor: default; }
+div.ctx-ag:hover { background: none; }
+.ag-txt small { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.ag-txt small > em { font-style: normal; color: var(--err); }
+.ag-txt small > em:not(:first-child)::before { content: " · "; color: var(--muted); }
+.ag-stop .ag-txt small > em { color: var(--muted); }
