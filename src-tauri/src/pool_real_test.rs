@@ -300,7 +300,8 @@ fn pool_con_pi_real() {
         let sf = ra.session_file.clone().unwrap();
         assert!(sf.contains("sessions") && sf.contains("general") && sf.ends_with(&format!("_{}.jsonl", ra.id)), "{sf}");
         assert_eq!(db.task_get(&a.id).unwrap().unwrap().status, TaskStatus::Review);
-        assert!(db.inbox_list(true, None).unwrap().iter().any(|i| i.kind == "review" && i.run_id.as_deref() == Some(ra.id.as_str())));
+        // Un turno terminado es una entrega: no deja aviso de revisión.
+        assert!(!db.inbox_list(true, None).unwrap().iter().any(|i| i.kind == "review" && i.run_id.as_deref() == Some(ra.id.as_str())));
 
         // 2) Cola con límite 1: C espera a que B termine.
         let b = new_task("Prueba B");
