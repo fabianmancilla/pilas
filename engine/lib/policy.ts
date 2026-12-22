@@ -15,6 +15,10 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 
 export type Mode = "seguro" | "estricto" | "auto" | "mirar";
+/** Cuánto deja esperar Claude Code al hook que te pregunta: siete días, o sea lo que tardes. Sin decirlo, lo
+ *  corta a los 10 minutos y la acción se pierde. */
+export const ASK_WAIT_S = 7 * 24 * 3600;
+
 export const MODES: Mode[] = ["seguro", "estricto", "auto", "mirar"];
 
 export type Risk = {

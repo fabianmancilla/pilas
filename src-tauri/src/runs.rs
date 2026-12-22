@@ -196,6 +196,11 @@ impl Tracker {
                     if !id.is_empty() && self.open_dialogs.contains_key(&id) {
                         out.push(Effect::DialogAbandoned(id));
                     }
+                    // Una extensión de Pi no sabe el id de su diálogo: dice su título.
+                    let title = field(&info, "closedTitle");
+                    if !title.is_empty() {
+                        out.extend(self.open_dialogs.values().filter(|d| d.title == title).map(|d| Effect::DialogAbandoned(d.id.clone())));
+                    }
                 } else if method == "setWidget" && str_of("widgetKey") == SUBAGENTS_KEY {
                     let info = json_of(v.pointer("/widgetLines/0").and_then(Value::as_str).unwrap_or(""));
                     let total = info.get("totalCostUsd").and_then(Value::as_f64).unwrap_or(0.0);
@@ -360,7 +365,7 @@ impl Tracker {
         self.activity.as_deref()
     }
 
-    /// Quita un diálogo (respondido o vencido). Devuelve si ya no queda ninguno.
+    /// Quita un diálogo (respondido o abandonado). Devuelve si ya no queda ninguno.
     pub fn close_dialog(&mut self, id: &str) -> bool {
         self.open_dialogs.remove(id);
         self.open_dialogs.is_empty()
@@ -760,6 +765,9 @@ mod tests {
         t.on_record(&json!({"type": "extension_ui_request", "id": "d3", "method": "select", "title": "🔐 x", "options": ["Rechazar"]}));
         let gone = |id: &str| json!({"type": "extension_ui_request", "id": "w2", "method": "setWidget", "widgetKey": DIALOG_KEY, "widgetLines": [json!({"closed": id}).to_string()]});
         assert_eq!(t.on_record(&gone("d3")), vec![Effect::DialogAbandoned("d3".into())]);
+        let by_title = |title: &str| json!({"type": "extension_ui_request", "id": "w3", "method": "setWidget", "widgetKey": DIALOG_KEY, "widgetLines": [json!({"closedTitle": title}).to_string()]});
+        assert_eq!(t.on_record(&by_title("🔐 x")), vec![Effect::DialogAbandoned("d3".into())]);
+        assert_eq!(t.on_record(&by_title("🔐 otro")), vec![]);
         assert!(t.on_record(&gone("nada")).is_empty());
     }
 

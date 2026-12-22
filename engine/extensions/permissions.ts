@@ -2,7 +2,8 @@
  * Pilas · permisos (solo sesión principal). Le da al guardián (engine/guard/) la forma de
  * preguntarle al usuario, publica el estado a la UI y expone los comandos de control.
  *
- * - Pregunta con un diálogo `select` (la UI lo muestra sin bloquear la ventana; expira en 5 min = rechazar).
+ * - Pregunta con un diálogo `select` (la UI lo muestra sin bloquear la ventana). Espera tu respuesta sin límite; si quien
+ *   preguntó se va (lo detuviste), la tarjeta se cierra sola.
  * - "Permitir en esta sesión" vale para la misma clase de acción hasta la próxima sesión.
  * - /pilas-permissions <seguro|estricto|auto> [--sesion], /pilas-permissions-reset
  *   Con --sesion cambia solo esta conversación (lo que pide Pilas desde el encabezado de una tarea);
@@ -14,11 +15,12 @@ import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { MODES, type Mode } from "../lib/policy.ts";
 
 const WIDGET_KEY = "pilas:permissions";
-const ASK_TIMEOUT_MS = 5 * 60_000;
+/** Cierra en Pilas la tarjeta de un diálogo que se abandonó (runs.rs › DIALOG_KEY). */
+const DIALOG_KEY = "pilas:dialogo";
 const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"] as const;
 
 type UI = {
-  select: (title: string, options: string[], opts?: { timeout?: number }) => Promise<string | undefined>;
+  select: (title: string, options: string[], opts?: { signal?: AbortSignal }) => Promise<string | undefined>;
   setWidget: (key: string, lines: string[] | undefined) => void;
   notify: (msg: string, type?: "info" | "warning" | "error") => void;
 };
@@ -41,13 +43,14 @@ export default function (pi: ExtensionAPI) {
   };
   rt.onChange(publish);
 
-  rt.asker = async (req): Promise<Decision> => {
+  rt.asker = async (req, gone): Promise<Decision> => {
     if (!ui) return "deny";
     const title = `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`;
-    const choice = await ui.select(title, [...OPTIONS], { timeout: ASK_TIMEOUT_MS });
+    const choice = await ui.select(title, [...OPTIONS], { signal: gone });
     if (choice === OPTIONS[0]) return "once";
     if (choice === OPTIONS[1]) return "session";
-    if (choice === undefined) ui.notify(`Permiso sin respuesta en 5 min: se rechazó (${req.reason}).`, "warning");
+    // Pi no dice el id del diálogo: se cierra por su título.
+    if (choice === undefined && gone.aborted) ui.setWidget(DIALOG_KEY, [JSON.stringify({ closedTitle: title })]);
     return "deny";
   };
 

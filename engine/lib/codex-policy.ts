@@ -101,7 +101,7 @@ export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: {
     `shell_environment_policy.exclude=["PILAS_*"]`,
     "-c",
     `hooks.SessionStart=[{hooks=[${hook(hooks.start, 30)}]}]`,
-    // 600 s: el hook espera a que respondas un permiso (Pilas lo vence a los 5 min; el hook niega a los 590 s).
+    // 600 s: el hook espera a que respondas un permiso, que con Codex vence a los 5 min (codex-rpc.ts).
     "-c",
     `hooks.PreToolUse=[{matcher="*",hooks=[${hook(hooks.gate, 600)}]}]`,
     "-c",

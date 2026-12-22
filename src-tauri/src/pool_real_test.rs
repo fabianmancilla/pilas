@@ -1048,6 +1048,96 @@ fn claude_code_hace_la_tarea() {
     });
 }
 
+/// Los permisos no vencen: con un solo lugar, una tarea que espera tu respuesta se lo presta a la que hace
+/// cola; al contestarle sigue y termina. `cargo test --lib -- --ignored permiso_que_espera --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Claude Code falso"]
+fn permiso_que_espera_presta_su_lugar() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-espera-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|_: &Value| Reply::Text("no deberías verme".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+        let (db, _events, pool) = test_pool_cfg(
+            &tmp,
+            agent,
+            1,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", json!([{"tool": "Bash", "command": "rm -rf build"}]).to_string()),
+            ],
+            |c| {
+                c.ask_grace = Duration::from_secs(2);
+                c.reap_every = Duration::from_millis(300);
+            },
+        );
+        let start = |title: &str| {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            let cwd = Some(repo.to_string_lossy().into_owned());
+            pool.start(NewRun { task_id: task.id, model: Some("claude-code/sonnet".into()), cwd, ..Default::default() }, title, false).unwrap()
+        };
+        let a = start("Pregunta y espera");
+        wait_run(&db, &a.id, "que A te necesite", |r| r.state == RunState::NeedsYou, 60).await;
+        let b = start("Hace cola");
+        assert_eq!(b.state, RunState::Queued, "solo hay un lugar");
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(db.run_get(&b.id).unwrap().unwrap().state, RunState::Queued, "antes del plazo, A conserva su lugar");
+        wait_run(&db, &b.id, "que B entre y también pregunte", |r| r.state == RunState::NeedsYou, 60).await;
+        assert_eq!(db.run_get(&a.id).unwrap().unwrap().state, RunState::NeedsYou, "A sigue esperándote");
+        for run in [&a, &b] {
+            let item = db.inbox_list(true, None).unwrap().into_iter().find(|i| i.run_id.as_deref() == Some(run.id.as_str())).expect("su aviso sigue abierto");
+            let id = serde_json::from_str::<Value>(item.payload.as_deref().unwrap()).unwrap()["dialogId"].as_str().unwrap().to_string();
+            pool.reply_dialog(&run.id, &id, &json!({"value": "Rechazar"})).await.unwrap();
+            let done = wait_run(&db, &run.id, "que termine", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+            assert_eq!(done.state, RunState::Review, "{done:?}");
+        }
+        // Nadie se quedó con el lugar: una nueva entra de inmediato.
+        assert_ne!(start("Otra").state, RunState::Queued);
+        pool.shutdown();
+    });
+}
+
+/// Detener con un permiso abierto, en Pi: la herramienta se suelta (antes lo hacía el vencimiento de 5 min) y
+/// la conversación sigue con el mismo proceso. `cargo test --lib -- --ignored detener_con_un_permiso --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn detener_con_un_permiso_abierto_en_pi() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-detener-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let last = msgs.iter().rev().find(|m| m["role"] == "user").map(text_of).unwrap_or_default();
+            if last.contains("borra") && msgs.last().is_some_and(|m| m["role"] == "user") {
+                Reply::Tool("bash".into(), json!({"command": "rm -rf build"}))
+            } else {
+                Reply::Text("sigo aquí".into())
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool_env(&tmp, agent, 1, &[("PILAS_PERMISSIONS", "seguro".to_string())]);
+        let task = db.task_create(&NewTask { title: "Borra".into(), ..Default::default() }).unwrap();
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let run = pool.start(NewRun { task_id: task.id, model: Some("falso-remoto/m1".into()), cwd, ..Default::default() }, "borra build", false).unwrap();
+        wait_run(&db, &run.id, "que te necesite", |r| r.state == RunState::NeedsYou, 90).await;
+        let t0 = Instant::now();
+        pool.stop(&run.id).await.unwrap();
+        assert!(db.inbox_list(true, None).unwrap().iter().all(|i| i.kind != "permission"), "su aviso se cerró");
+        assert!(t0.elapsed() < Duration::from_secs(8), "Pi contestó al detener: {:?}", t0.elapsed());
+        pool.prompt(&run.id, "¿sigues?", PromptMode::Prompt).await.unwrap();
+        let done = wait_run(&db, &run.id, "que conteste", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!((done.state, done.summary.as_deref()), (RunState::Review, Some("sigo aquí")), "{done:?}");
+        assert_eq!(spawns(&events, &run.id), 1, "con el mismo proceso");
+        pool.shutdown();
+    });
+}
+
 /// «Subagente de Pilas» por el pool: Claude Code (falso) llama `mcp__pilas__subagente` con un modelo de
 /// Pi (el servidor falso); Rust le pasó al trabajador cómo lanzar Pi y los modelos (pi.rs › subagent_env),
 /// el Pi del subagente pide su turno al repartidor, contesta, Claude recibe el texto y lo que costó el

@@ -148,14 +148,13 @@ setTurnUI({
 
 const rt = guardRuntime();
 const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"];
-rt.asker = async (req): Promise<Decision> => {
+rt.asker = async (req, gone): Promise<Decision> => {
   // Al corregir, Claude Code rechaza las herramientas que esperaban permiso: su tarjeta se abandona.
-  const signal = turn ? AbortSignal.any([turn.abort.signal, turn.asks.signal]) : undefined;
-  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, 5 * 60_000, signal);
+  const signal = turn ? AbortSignal.any([turn.abort.signal, turn.asks.signal, gone]) : gone;
+  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, undefined, signal);
   const choice = r?.value;
   if (choice === OPTIONS[0]) return "once";
   if (choice === OPTIONS[1]) return "session";
-  if (r === undefined && !signal?.aborted) notify(`Permiso sin respuesta en 5 min: se rechazó (${req.reason}).`, "warning");
   return "deny";
 };
 if (rt.unattended) {
@@ -248,7 +247,7 @@ const halted = () => (turn ? turn.aborted : stoppedByUser);
 /** Decide sobre una herramienta de Claude Code (hook `gate`). Fuera de un turno (un subagente o un
  *  comando de fondo que sigue tras el `result`) decide igual que dentro: la política y, si hace falta,
  *  te pregunta. Solo se niega todo si la detuviste. */
-async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; reason: string }> {
+async function gate(ev: GateEvent, gone?: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
   // Detenida: nada más corre, aunque Claude aún no haya visto la interrupción.
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   const { name, args } = asPiTool(ev.tool_name, ev.tool_input ?? {});
@@ -259,7 +258,7 @@ async function gate(ev: GateEvent): Promise<{ allow: true } | { allow: false; re
   }
   const risk = classify(rt.mode, name, args, where, projectRoot(where));
   if (risk) {
-    const d = await rt.ask({ who: "Claude Code", reason: risk.reason, detail: risk.detail, key: risk.key, tool: name });
+    const d = await rt.ask({ who: "Claude Code", reason: risk.reason, detail: risk.detail, key: risk.key, tool: name }, undefined, gone);
     if (d === "deny" || halted()) {
       return {
         allow: false,

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { ClaudeChanges } from "../lib/claude-changes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const worker = join(here, "..", "workers", "claude-rpc.ts");
@@ -218,7 +219,7 @@ try {
   await w8.stop();
 
   // 8. Permiso esperando y el usuario corrige: Claude Code rechaza esa herramienta, así que la tarjeta
-  //    se abandona (widget `pilas:dialogo`) en vez de quedarse 5 min en la bandeja.
+  //    se abandona (widget `pilas:dialogo`) en vez de quedarse para siempre en la bandeja (los permisos no vencen).
   let w9;
   w9 = start(["--session-id", "r-9"], [{ tool: "Bash", command: "rm -rf build3" }], (m) => {
     if (String(m.title).startsWith("🔐")) setTimeout(() => void w9.req({ type: "prompt", message: "mejor no", streamingBehavior: "steer" }).catch(() => undefined), 200);
@@ -235,6 +236,28 @@ try {
   await w9.req({ type: "prompt", message: "borra" });
   check("corregir con un permiso esperando: la tarjeta se cierra", await asked9, w9.events.filter((e) => e.method === "select" || e.widgetKey === "pilas:dialogo"));
   await w9.stop();
+
+  // 8b. Muere quien preguntó (el proceso del hook) fuera de una corrección: la tarjeta también se cierra. Y el
+  //     hook va con el tope de siete días: Claude Code lo cortaría a los 10 minutos.
+  {
+    const mine = new ClaudeChanges(project, undefined, {
+      changes: false,
+      gate: (_ev, gone) => new Promise((r) => gone.addEventListener("abort", () => (orphan.closed = true, r({ allow: false, reason: "se fue" })))),
+    });
+    const orphan = { closed: false };
+    const [, settings] = await mine.start();
+    const h = JSON.parse(readFileSync(settings, "utf8")).hooks.PreToolUse[0].hooks[0];
+    check("el hook de permisos espera siete días", h.timeout === 604800, h);
+    const c = spawn(h.command, { shell: true, env: { ...process.env, ...mine.env() }, stdio: ["pipe", "pipe", "inherit"], detached: process.platform !== "win32" });
+    c.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf x" } }));
+    await new Promise((r) => setTimeout(r, 700));
+    check("mientras no contestas, sigue esperando", c.exitCode === null && !orphan.closed);
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(c.pid), "/T", "/F"]);
+    else process.kill(-c.pid, "SIGKILL");
+    for (let i = 0; i < 100 && !orphan.closed; i++) await new Promise((r) => setTimeout(r, 50));
+    check("muere el hook: la pregunta se retira", orphan.closed);
+    await mine.stop();
+  }
 
   // 3. Sin respuesta de Pilas (no contestamos el permiso a tiempo): con dontAsk no corre.
   const w3 = start(["--session-id", "r-3"], [{ tool: "Bash", command: "rm -rf build2" }], () => ({ cancelled: true }));

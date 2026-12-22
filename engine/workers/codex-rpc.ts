@@ -43,7 +43,7 @@ import { cliCommand } from "../lib/cli-proc.ts";
 // Igual que Claude Code: en Unix, grupo propio + vigía si el engine muere (process-tree.ts).
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
-import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
 import { projectRoot } from "../lib/project.ts";
 import { acquireTurn, changesEnabled, queryPilas, releaseTurn, setTurnUI } from "../lib/turns.ts";
@@ -127,13 +127,16 @@ setTurnUI({
 
 const rt = guardRuntime();
 const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"];
-rt.asker = async (req): Promise<Decision> => {
-  const signal = turn ? turn.abort.signal : undefined;
-  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, 5 * 60_000, signal);
+/** Aquí el permiso sí vence (con Pi y Claude Code no): mientras el hook espera, Codex le devuelve el control al
+ *  modelo cada 30 s, que gasta en preguntar «¿ya?» y acaba dando la acción por hecha (medido con 0.147). */
+const ASK_TIMEOUT_MS = 5 * 60_000;
+rt.asker = async (req, gone): Promise<Decision> => {
+  const signal = turn ? AbortSignal.any([turn.abort.signal, gone]) : gone;
+  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, ASK_TIMEOUT_MS, signal);
   const choice = r?.value;
   if (choice === OPTIONS[0]) return "once";
   if (choice === OPTIONS[1]) return "session";
-  if (r === undefined && !signal?.aborted) notify(`Permiso sin respuesta en 5 min: se rechazó (${req.reason}).`, "warning");
+  if (r === undefined && !signal.aborted) notify(`Permiso sin respuesta en 5 min: se rechazó (${req.reason}).`, "warning");
   return "deny";
 };
 if (rt.unattended) {
@@ -181,7 +184,7 @@ async function discardsOthers(command: string, signal?: AbortSignal): Promise<st
 type Verdict = { allow: true } | { allow: false; reason: string };
 
 /** Decide sobre una herramienta de Codex (hook PreToolUse). */
-async function gate(p: Proc, ev: any): Promise<Verdict> {
+async function gate(p: Proc, ev: any, gone?: AbortSignal): Promise<Verdict> {
   const t = turn;
   if (!t || t.aborted || p.ended || p !== proc) return { allow: false, reason: "La tarea se detuvo." };
   const tool = String(ev?.tool_name ?? "");
@@ -199,7 +202,7 @@ async function gate(p: Proc, ev: any): Promise<Verdict> {
       risk = { key: `codex:${tool}`, reason: `usar la herramienta «${tool}» de Codex`, detail: clip(JSON.stringify(input ?? {}), 200) };
     }
     if (!risk) continue;
-    const d = await rt.ask({ who: "Codex", reason: risk.reason, detail: risk.detail, key: risk.key, tool: c.name });
+    const d = await rt.ask({ who: "Codex", reason: risk.reason, detail: risk.detail, key: risk.key, tool: c.name }, undefined, gone);
     if (turn !== t || t.aborted) return { allow: false, reason: "La tarea se detuvo." };
     if (d === "deny") {
       return deny(
@@ -335,7 +338,7 @@ class HookServer {
       if (phase === "start") {
         this.p.canary = true;
       } else if (phase === "gate") {
-        const v = await gate(this.p, ev);
+        const v = await gate(this.p, ev, goneWith(res));
         out = v.allow ? { decision: "allow" } : { decision: "deny", reason: v.reason };
       } else if (phase === "post") {
         await this.p.changes.post(String(ev?.tool_use_id ?? ""));

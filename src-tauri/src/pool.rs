@@ -87,6 +87,9 @@ pub struct PoolConfig {
     pub quiet_notice: Duration,
     /// Cuánto se espera a que algo de fondo se detenga de verdad antes de ofrecer «Forzar».
     pub stop_grace: Duration,
+    /// Los permisos no vencen: una tarea que lleva este rato esperando tu respuesta, sin nada corriendo, le
+    /// presta su lugar a las que hacen cola. Al contestar sigue de inmediato, aunque pase del límite.
+    pub ask_grace: Duration,
 }
 
 impl PoolConfig {
@@ -114,6 +117,7 @@ impl PoolConfig {
             stall_timeout_local: Duration::from_secs(15 * 60),
             quiet_notice: Duration::from_secs(10 * 60),
             stop_grace: Duration::from_secs(8),
+            ask_grace: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -208,6 +212,8 @@ struct Live {
     /// Lo apagamos nosotros (inactividad, cierre): su salida no es una caída.
     stopping: bool,
     stderr_tail: VecDeque<String>,
+    /// Desde cuándo espera tu respuesta (`None`: no te pide nada).
+    asking_since: Option<Instant>,
     /// Para el repartidor: 0 = tus tareas; 1 = rutinas.
     priority: u8,
 }
@@ -217,7 +223,7 @@ struct Inner {
     live: HashMap<String, Live>,
     queue: VecDeque<String>,
     messages: HashMap<String, Outgoing>,
-    /// Ejecuciones que ocupan un lugar (arrancando, trabajando, esperando, te necesita).
+    /// Ejecuciones que ocupan un lugar (arrancando, trabajando, esperando, y te necesita hasta `ask_grace`).
     admitted: HashSet<String>,
     attached: HashSet<String>,
     crashes: HashMap<String, Vec<Instant>>,
@@ -1645,6 +1651,7 @@ impl Pool {
                 stalled: false,
                 stopping: false,
                 stderr_tail: VecDeque::new(),
+                asking_since: None,
                 priority: if run.origin == "routine" { 1 } else { 0 },
             },
         );
@@ -1949,11 +1956,14 @@ impl Pool {
             Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
             Err(e) => eprintln!("[pool] aviso de diálogo: {e}"),
         }
+        if let Some(l) = self.lock().live.get_mut(run_id).filter(|l| l.generation == generation) {
+            l.asking_since.get_or_insert_with(Instant::now);
+        }
         if let Ok((run, _)) = self.db.run_apply(run_id, RunEvent::DialogOpened) {
             self.emit(AppEvent::RunChanged { run });
         }
         if let Some(ms) = d.timeout_ms {
-            // Pi lo resuelve solo al vencer; aquí solo se refleja.
+            // Solo los de extensiones que ponen un tope (los permisos no vencen): Pi lo resuelve; aquí se refleja.
             let weak = self.me.clone();
             let (rid, did) = (run_id.to_string(), d.id.clone());
             tauri::async_runtime::spawn(async move {
@@ -1987,15 +1997,57 @@ impl Pool {
         }
         if none_left {
             if let Ok((run, _)) = self.db.run_apply(run_id, RunEvent::DialogsResolved) {
+                self.back_to_work(run_id);
                 self.emit(AppEvent::RunChanged { run });
             }
         }
         self.touch(run_id);
     }
 
+    /// Ya le contestaste: vuelve a contar entre las que trabajan si había prestado su lugar. Puede pasar del
+    /// límite un rato (su proceso ya está vivo); la siguiente de la cola espera a que baje.
+    fn back_to_work(&self, run_id: &str) {
+        let slot = self.slot_for(run_id);
+        {
+            let mut i = self.lock();
+            if let Some(l) = i.live.get_mut(run_id) {
+                l.asking_since = None;
+            }
+            if !i.admitted.insert(run_id.to_string()) {
+                return;
+            }
+            i.slots.insert(run_id.to_string(), slot);
+        }
+        self.emit_pool();
+    }
+
+    /// Las que llevan rato esperándote le prestan su lugar a la cola.
+    fn lend_places(&self) {
+        let lent = {
+            let mut i = self.lock();
+            let ids: Vec<String> = i
+                .live
+                .iter()
+                .filter(|(id, l)| {
+                    let local = i.slots.get(*id).is_some_and(|s| s.local);
+                    i.admitted.contains(*id) && lends_place(l.asking_since.map(|t| t.elapsed()), l.tracker.background(), local, self.cfg.ask_grace)
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                i.admitted.remove(id);
+            }
+            !ids.is_empty()
+        };
+        if lent {
+            self.pump();
+        }
+    }
+
     fn expire_dialogs(&self, run_id: &str, resolution: &str) {
         if let Some(l) = self.lock().live.get_mut(run_id) {
             l.tracker.open_dialogs.clear();
+            l.asking_since = None;
         }
         if let Ok(n) = self.db.inbox_resolve_for_run(run_id, &["permission", "question"], None, resolution) {
             if n > 0 {
@@ -2191,6 +2243,7 @@ impl Pool {
         if crashes <= self.cfg.recover_max {
             match self.db.run_apply(run_id, RunEvent::Crashed { recoverable: true }) {
                 Ok((run, _)) => {
+                    self.back_to_work(run_id);
                     let _ = self.db.run_update(
                         run_id,
                         &RunPatch { activity: Some(Some(format!("recuperándose de una caída ({crashes}/{})", self.cfg.recover_max))), ..Default::default() },
@@ -2252,6 +2305,7 @@ impl Pool {
         self.emit_pulses();
         self.watch_stalls();
         self.watch_quiet();
+        self.lend_places();
         // Un modelo local que espera lugar en la GPU entra cuando el otro programa la suelta.
         if self.gpu_free_mb().is_some() {
             self.pump();
@@ -2606,6 +2660,12 @@ fn idle_reapable(stopping: bool, asking: bool, background: usize, idle: Duration
     !stopping && !asking && background == 0 && idle >= idle_timeout && !admitted
 }
 
+/// ¿Una ejecución que te pregunta le presta su lugar a la cola? Pasado `grace`, si no le corre nada de fondo.
+/// Con un modelo local no: solo cabe uno cargado, y al contestarle lo necesitaría de vuelta.
+fn lends_place(asking: Option<Duration>, background: usize, local: bool, grace: Duration) -> bool {
+    asking.is_some_and(|t| t >= grace) && background == 0 && !local
+}
+
 /// «Detener» un subagente o comando: el mismo comando en Pi (pilas-bridge.ts) y en Claude Code (claude-rpc.ts).
 fn stop_command(id: &str) -> Value {
     json!({"type": "prompt", "message": format!("/pilas-stop {id}")})
@@ -2659,6 +2719,17 @@ fn text_hash(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prestar_el_lugar_mientras_te_pregunta() {
+        let grace = Duration::from_secs(300);
+        let long = Some(Duration::from_secs(301));
+        assert!(lends_place(long, 0, false, grace));
+        assert!(!lends_place(None, 0, false, grace), "no te pregunta nada");
+        assert!(!lends_place(Some(Duration::from_secs(20)), 0, false, grace), "puedes contestar en un momento");
+        assert!(!lends_place(long, 1, false, grace), "algo suyo sigue corriendo");
+        assert!(!lends_place(long, 0, true, grace), "modelo local: solo cabe uno");
+    }
 
     /// El reaper no apaga un proceso con subagentes o comandos de fondo vivos (morirían sin avisar),
     /// aunque lleve mucho sin escribir nada; sin ellos, sí, pasado el tiempo de inactividad.

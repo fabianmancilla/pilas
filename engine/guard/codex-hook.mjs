@@ -8,6 +8,8 @@
 //   NIEGA (Codex trata un hook roto como «sigue», por eso el script nunca falla sin decir «deny»).
 // - post (PostToolUse de apply_patch): el cambio va al diario y el turno se suelta.
 // Para permitir no se escribe nada (Codex reserva `permissionDecision: "allow"` para reescribir la llamada).
+import { request } from "node:http";
+
 const phase = process.argv[2];
 const url = process.env.PILAS_CX_URL;
 if (!["start", "gate", "post"].includes(phase)) process.exit(0);
@@ -17,6 +19,29 @@ const deny = (reason) => {
   process.exit(0);
 };
 
+/** POST a Pilas. Con node:http y no con fetch, que se rinde a los 5 minutos sin respuesta, justo cuando vence
+ *  un permiso. Si Pilas se cierra, la conexión se corta y falla. */
+const post = (to, body, ms) =>
+  new Promise((ok, fail) => {
+    const req = request(to, { method: "POST", headers: { "content-type": "application/json" } }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (text += c));
+      res.on("error", fail);
+      res.on("aborted", () => fail(new Error("Pilas se cerró")));
+      res.on("end", () => {
+        try {
+          ok(JSON.parse(text));
+        } catch {
+          ok({});
+        }
+      });
+    });
+    req.on("error", fail);
+    if (ms) req.setTimeout(ms, () => req.destroy(new Error("Pilas no contestó")));
+    req.end(body);
+  });
+
 try {
   if (!url) {
     if (phase === "gate") deny("Pilas no está escuchando; no se hizo.");
@@ -25,14 +50,7 @@ try {
   let input = "";
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) input += chunk;
-  const res = await fetch(`${url}/${phase}`, {
-    method: "POST",
-    body: input,
-    headers: { "content-type": "application/json" },
-    // gate puede esperar a que respondas un permiso (Pilas lo vence a los 5 min; Codex corta a los 600 s).
-    signal: AbortSignal.timeout(phase === "gate" ? 590_000 : 50_000),
-  });
-  const out = await res.json().catch(() => ({}));
+  const out = await post(`${url}/${phase}`, input, phase === "gate" ? 590_000 : 50_000);
   if (phase === "gate") {
     if (out.decision === "allow") process.exit(0);
     deny(typeof out.reason === "string" && out.reason ? out.reason : "Pilas no lo permitió.");

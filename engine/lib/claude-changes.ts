@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileKey, lineDelta, saveCopy, sha } from "../guard/files.ts";
+import { goneWith } from "./guard-runtime.ts";
+import { ASK_WAIT_S } from "./policy.ts";
 import { acquireTurn, releaseTurn } from "./turns.ts";
 
 export const HOOK = fileURLToPath(new URL("../guard/claude-hook.mjs", import.meta.url));
@@ -30,7 +32,7 @@ const isWrite = (tool: string) => WRITE_TOOLS.split("|").includes(tool);
 type Pending = { abs: string; key: string; lease?: string; before: Buffer | null; tool: string };
 /** Lo que decide `gate` sobre una herramienta (hook PreToolUse de Claude Code, tal cual). */
 export type GateEvent = { tool_name: string; tool_input: Record<string, any>; tool_use_id?: string; cwd?: string };
-export type Gate = (ev: GateEvent) => Promise<{ allow: true } | { allow: false; reason: string }>;
+export type Gate = (ev: GateEvent, gone?: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
 /** Un pedido de subagente (servidor MCP) → su resultado para Claude. */
 export type SubagentRequest = { description?: unknown; task?: unknown; model?: unknown; toolUseId?: unknown };
 export type SubagentHandler = (req: SubagentRequest, signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
@@ -64,7 +66,7 @@ export class ClaudeChanges {
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/${this.token}`;
     const cmd = (phase: string) => `"${process.execPath.replace(/\\/g, "/")}" "${HOOK.replace(/\\/g, "/")}" ${phase}`;
     const pre = this.opts.gate
-      ? [{ matcher: "*", hooks: [{ type: "command", command: cmd("gate"), timeout: 600 }] }]
+      ? [{ matcher: "*", hooks: [{ type: "command", command: cmd("gate"), timeout: ASK_WAIT_S }] }]
       : [{ matcher: WRITE_TOOLS, hooks: [{ type: "command", command: cmd("pre"), timeout: 150 }] }];
     const settings = {
       hooks: {
@@ -111,7 +113,7 @@ export class ClaudeChanges {
     }
     try {
       const ev = JSON.parse(body);
-      out = phase === "gate" ? await this.gate(ev) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
+      out = phase === "gate" ? await this.gate(ev, goneWith(res)) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
     } catch (e) {
       // `gate` que falla niega (el hook también niega si no le llega respuesta); `pre`/`post` no frenan.
       if (phase === "gate") out = { decision: "deny", reason: `Pilas no pudo revisar esta acción (${e instanceof Error ? e.message : e}).` };
@@ -136,8 +138,8 @@ export class ClaudeChanges {
   }
 
   /** Trabajador: permiso de CUALQUIER herramienta y, si escribe, el turno del archivo. */
-  private async gate(ev: any): Promise<Record<string, unknown>> {
-    const verdict = await this.opts.gate!(ev);
+  private async gate(ev: any, gone: AbortSignal): Promise<Record<string, unknown>> {
+    const verdict = await this.opts.gate!(ev, gone);
     if (!verdict.allow) return { decision: "deny", reason: verdict.reason };
     if (this.opts.changes !== false && isWrite(String(ev?.tool_name ?? ""))) {
       const r = await this.pre(ev);

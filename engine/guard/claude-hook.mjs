@@ -7,6 +7,8 @@
 //   (permitir, negar o preguntarte) y además toma el turno si escribe. Si Pilas no responde, se NIEGA
 //   (Claude Code corre con --permission-mode dontAsk: sin un «allow» de aquí nada riesgoso pasa).
 // Sin Pilas (PILAS_CC_URL vacío) no hace nada.
+import { request } from "node:http";
+
 const phase = process.argv[2];
 const url = process.env.PILAS_CC_URL;
 if (!["pre", "post", "gate"].includes(phase)) process.exit(0);
@@ -29,15 +31,31 @@ const decide = (decision, reason) => {
   process.exit(0);
 };
 
-try {
-  const res = await fetch(`${url}/${phase}`, {
-    method: "POST",
-    body: input,
-    headers: { "content-type": "application/json" },
-    // gate puede esperar a que respondas un permiso (Pilas lo vence a los 5 min).
-    signal: AbortSignal.timeout(phase === "gate" ? 590_000 : 140_000),
+/** POST a Pilas. Con node:http y no con fetch, que se rinde a los 5 minutos sin respuesta: `gate` espera lo
+ *  que tardes en contestar un permiso. Si Pilas se cierra, la conexión se corta y falla. */
+const post = (to, body, ms) =>
+  new Promise((ok, fail) => {
+    const req = request(to, { method: "POST", headers: { "content-type": "application/json" } }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (text += c));
+      res.on("error", fail);
+      res.on("aborted", () => fail(new Error("Pilas se cerró")));
+      res.on("end", () => {
+        try {
+          ok(JSON.parse(text));
+        } catch {
+          ok({});
+        }
+      });
+    });
+    req.on("error", fail);
+    if (ms) req.setTimeout(ms, () => req.destroy(new Error("Pilas no contestó")));
+    req.end(body);
   });
-  const out = await res.json().catch(() => ({}));
+
+try {
+  const out = await post(`${url}/${phase}`, input, phase === "gate" ? 0 : 140_000);
   if (phase === "gate") {
     if (out.decision === "allow") decide("allow", "Pilas lo permitió");
     decide("deny", typeof out.reason === "string" ? out.reason : "Pilas no lo permitió.");

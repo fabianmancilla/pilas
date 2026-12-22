@@ -308,7 +308,56 @@ function onto(h: Record<string, Function>) {
   // …y también en los subagentes que lance, aunque su tipo (editor) sí pueda editar.
   check("sus subagentes heredan «Solo mirar» (gana el más estricto)", (await call("editor", "write", { path: "x.txt", content: "x" }))?.block === true);
   delete process.env.PILAS_AGENT_PERM;
+  delete (guardRuntime() as any).ask; // vuelve el de verdad
   rm(dir, { recursive: true, force: true });
+}
+
+// Permisos sin vencimiento: una pregunta compartida se retira solo cuando ya nadie la espera, y la tarjeta se cierra.
+{
+  const rt = guardRuntime();
+  const asked: { gone: AbortSignal; answer: (d: "once" | "deny") => void }[] = [];
+  const before = rt.asker;
+  rt.asker = (_req, gone) => new Promise((r) => asked.push({ gone, answer: r }));
+  const req = { who: "x", reason: "borrar", detail: "rm -rf build", key: "k-espera", tool: "bash" };
+  const [a, b] = [new AbortController(), new AbortController()];
+  const pa = rt.ask(req, undefined, a.signal);
+  const pb = rt.ask(req, undefined, b.signal);
+  check("dos que piden lo mismo comparten una pregunta", asked.length === 1);
+  a.abort();
+  check("el que se fue recibe «no»", (await pa) === "deny");
+  check("y la pregunta sigue abierta para el otro", !asked[0].gone.aborted);
+  asked[0].answer("once");
+  check("al contestar, el otro sigue", (await pb) === "once");
+  const c = new AbortController();
+  const pc = rt.ask(req, undefined, c.signal);
+  c.abort();
+  check("si se va el único que esperaba, la pregunta se retira", (await pc) === "deny" && asked[1].gone.aborted);
+  const pd = rt.ask(req);
+  check("y volver a pedirlo pregunta otra vez (no se cuelga de la vieja)", asked.length === 3);
+  asked[2].answer("once");
+  check("sin señal también se contesta", (await pd) === "once");
+
+  // La extensión de Pi: sin tope de tiempo, y al abandonarse cierra su tarjeta por título.
+  const h: Record<string, Function> = {};
+  (await import("../extensions/permissions.ts")).default({ on: onto(h), registerCommand: () => undefined } as any);
+  const widgets: [string, string[] | undefined][] = [];
+  let opts: any;
+  const ui = {
+    select: (_t: string, _o: string[], o: any) => ((opts = o), new Promise((r) => o.signal.addEventListener("abort", () => r(undefined)))),
+    setWidget: (k: string, l: string[] | undefined) => void widgets.push([k, l]),
+    notify: () => undefined,
+  };
+  await h.session_start({}, { ui });
+  const e = new AbortController();
+  const pe = rt.ask(req, undefined, e.signal);
+  await sleep(20);
+  check("el permiso de Pi no lleva tope de tiempo", opts && opts.timeout === undefined);
+  e.abort();
+  await pe;
+  await sleep(20);
+  const closed = widgets.find(([k]) => k === "pilas:dialogo");
+  check("detenida: su tarjeta se cierra", !!closed && JSON.parse(closed[1]![0]).closedTitle === "🔐 x quiere borrar:\nrm -rf build");
+  rt.asker = before;
 }
 
 console.log(fail ? `\n${fail} fallas` : "\ntodo OK");

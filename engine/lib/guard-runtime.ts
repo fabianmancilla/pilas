@@ -4,13 +4,22 @@
  * registra aquí cómo preguntarle al usuario (engine/extensions/permissions.ts).
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { MODES, type Mode } from "./policy.ts";
 
 export type Decision = "once" | "session" | "deny";
 export type AskRequest = { who: string; reason: string; detail: string; key: string; tool: string };
-export type Asker = (req: AskRequest) => Promise<Decision>;
+/** `gone` se aborta cuando ya nadie espera la respuesta (detenida, corregida, murió su proceso). */
+export type Asker = (req: AskRequest, gone: AbortSignal) => Promise<Decision>;
+
+/** La señal de que quien hizo la petición HTTP (el hook de un CLI) murió sin esperar la respuesta. */
+export function goneWith(res: ServerResponse): AbortSignal {
+  const c = new AbortController();
+  res.once("close", () => !res.writableFinished && c.abort());
+  return c.signal;
+}
 
 /** Modelo "local" = corre en esta máquina (LM Studio, Ollama o cualquier baseUrl a localhost). */
 export function isLocalModel(m: { provider?: string; baseUrl?: string } | undefined): boolean {
@@ -90,7 +99,7 @@ export class GuardRuntime {
   onDenied?: (req: AskRequest) => void;
   readonly denied = new Map<string, AskRequest>();
   readonly local = new LocalModels();
-  private pending = new Map<string, Promise<Decision>>();
+  private pending = new Map<string, { answer: Promise<Decision>; gone: AbortController; waiting: number }>();
   private listeners = new Set<() => void>();
   private file = join(getAgentDir(), "permissions.json");
 
@@ -128,8 +137,11 @@ export class GuardRuntime {
     for (const fn of this.listeners) fn();
   }
 
-  /** Pide permiso (una sola pregunta por clave aunque varios agentes pidan lo mismo a la vez). */
-  async ask(req: AskRequest, fallback?: Asker): Promise<Decision> {
+  /**
+   * Pide permiso (una sola pregunta por clave aunque varios agentes pidan lo mismo a la vez). Espera lo que
+   * haga falta: no vence. `signal`: quien pregunta se fue; si nadie más la espera, la pregunta se retira.
+   */
+  async ask(req: AskRequest, fallback?: Asker, signal?: AbortSignal): Promise<Decision> {
     if (this.sessionAllows.has(req.key) || this.preAllowed.has(req.key)) return "session";
     if (this.unattended) {
       if (!this.denied.has(req.key)) {
@@ -144,22 +156,32 @@ export class GuardRuntime {
       return "deny";
     }
     const ask = this.asker ?? fallback;
-    if (!ask) return "deny";
+    if (!ask || signal?.aborted) return "deny";
     let p = this.pending.get(req.key);
     if (!p) {
-      p = ask(req).catch(() => "deny" as Decision);
+      const gone = new AbortController();
+      p = { answer: ask(req, gone.signal).catch(() => "deny" as Decision), gone, waiting: 0 };
       this.pending.set(req.key, p);
       this.changed();
     }
+    p.waiting++;
+    let leave: () => void = () => undefined;
+    const left = new Promise<Decision>((r) => (leave = () => r("deny")));
+    signal?.addEventListener("abort", leave, { once: true });
     try {
-      const d = await p;
+      const d = await Promise.race([p.answer, left]);
       if (d === "session") {
         this.sessionAllows.add(req.key);
         this.changed();
       }
       return d;
     } finally {
-      this.pending.delete(req.key);
+      signal?.removeEventListener("abort", leave);
+      if (--p.waiting === 0) {
+        if (this.pending.get(req.key) === p) this.pending.delete(req.key);
+        p.gone.abort();
+        this.changed();
+      }
     }
   }
 

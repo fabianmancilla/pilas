@@ -177,9 +177,9 @@ export default function (pi: ExtensionAPI) {
     const risk = classify(rt.mode, event.toolName, event.input ?? {}, ctx.cwd, projectRoot(ctx.cwd), { readOnly: hints?.readOnlyHint, scripts });
     if (risk) {
       const fallback = ctx.hasUI
-        ? async (): Promise<Decision> => ((await ctx.ui.confirm("Permiso", `${risk.reason}\n${risk.detail}`, { timeout: 300_000 })) ? "once" : "deny")
+        ? async (_req: unknown, gone: AbortSignal): Promise<Decision> => ((await ctx.ui.confirm("Permiso", `${risk.reason}\n${risk.detail}`, { signal: gone })) ? "once" : "deny")
         : undefined;
-      const decision = await rt.ask({ who: who(ctx), reason: risk.reason, detail: risk.detail, key: risk.key, tool: event.toolName }, fallback);
+      const decision = await rt.ask({ who: who(ctx), reason: risk.reason, detail: risk.detail, key: risk.key, tool: event.toolName }, fallback, ctx.signal);
       if (decision === "deny") {
         if (rt.unattended) {
           return {
