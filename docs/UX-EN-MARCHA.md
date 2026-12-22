@@ -16,6 +16,11 @@ Estados (`src/work/running.ts`, iguales para Claude Code y GLM): **sin novedad**
 - A los 10 min callado llega un aviso del sistema (`Pool::watch_quiet`). **No se detiene solo**: medido en uso real, los sanos han callado hasta 10 min.
 - Con el cursor encima, ninguna fila cambia de lugar ni desaparece (`steadyOrder`), para que «Detener» no se mueva justo cuando lo ibas a pulsar.
 
+## Cuántos a la vez
+
+- **10 subagentes GLM por conversación**, los lance GLM o Claude (`subagentSlots`, `engine/lib/pi-subagent.ts`: el `maxConcurrent` de `subagents.json`). Los demás esperan en cola sin abrir proceso, entran por orden de llegada y también se pueden detener. Los propios de Claude Code llevan su propio tope.
+- **Las llamadas a z.ai se ajustan solas** (`Auto`, `src-tauri/src/broker.rs`): empieza en 5 por modelo, sube mientras haya fila y z.ai acepte, y baja con cada rechazo por ritmo (códigos 1302, 1303 y 1305; el 1308 es plan agotado y no cuenta). Tras un rechazo espera 30 s y sube de a poco. Un número fijo en Ajustes › Modelos manda. Medido el 21-dic-2026 con 14 subagentes de GLM-5.4: 5 → 8 → 6 llamadas a la vez, 3 rechazos y los 14 terminaron.
+
 ## Detener y Forzar
 
 - **Detener** (`background_stop`) no se cree la respuesta del motor: confirma con la foto que dejó de correr. Pi contesta «bien» aunque el subagente siga.
@@ -35,5 +40,5 @@ Una foto igual a la anterior no cuenta como señal de vida (`Tracker::moved`): e
 
 ## Pendiente
 
-- Si z.ai rechaza una llamada de un subagente GLM lanzado por Claude, Pilas no se entera: se ve como callado, sin el motivo.
+- Si z.ai rechaza una llamada de un subagente GLM, el cupo sí se entera y baja, pero su renglón no dice el motivo mientras reintenta.
 - «Corregir» no existe para los subagentes de Claude.

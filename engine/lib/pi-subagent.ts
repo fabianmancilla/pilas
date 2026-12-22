@@ -14,6 +14,8 @@
  * - La tarjeta: el subagente va en la foto `pilas:subagents` con su estado, sus pasos (el archivo de
  *   sesión que escribe Pi, en `<sesión>.tareas/`) y su costo; el costo entra en `totalCostUsd` porque no
  *   está en el `total_cost_usd` de Claude Code (Rust suma la diferencia: runs.rs › ExtraCost).
+ * - A la vez corren `subagentSlots()` por conversación, los mismos que cuando los lanza GLM (pi-subagents); los
+ *   demás esperan «en cola», sin proceso, y entran por orden de llegada.
  * - Profundidad 1: el Pi del subagente no tiene esta herramienta (es de Claude Code) ni la extensión de
  *   subagentes de Pi (Rust no la carga), así que no lanza más subagentes.
  * - Detenerlo (tarjeta, Detener la tarea, o que Claude cancele la llamada) aborta a Pi y mata su árbol de
@@ -21,7 +23,8 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { killTree, spawnTree } from "./process-tree.ts";
 
@@ -34,7 +37,7 @@ export type SubagentView = {
   type: string;
   description: string;
   model: string;
-  status: "running" | "completed" | "error" | "stopped";
+  status: "queued" | "running" | "completed" | "error" | "stopped";
   startedAt: number;
   completedAt?: number;
   durationMs?: number;
@@ -89,6 +92,19 @@ export function subagentPiArgs(raw = process.env.PILAS_SUBAGENT_PI): string[] | 
   }
 }
 
+/** Cuántos corren a la vez: el `maxConcurrent` de pi-subagents (`subagents.json`), o su valor de fábrica. */
+export function subagentSlots(agentDir?: string): number {
+  try {
+    const n = JSON.parse(readFileSync(join(agentDir ?? "", "subagents.json"), "utf8")).maxConcurrent;
+    if (Number.isInteger(n) && n >= 1) return n;
+  } catch {
+    /* sin archivo o dañado: el de fábrica */
+  }
+  return 10;
+}
+
+const alive = (v: SubagentView) => v.status === "running" || v.status === "queued";
+
 type Child = {
   view: SubagentView;
   c?: ChildProcess;
@@ -112,9 +128,13 @@ export class PiSubagents {
   /** id nuestro de un diálogo reenviado → subagente. */
   private readonly forwarded = new Map<string, Child>();
   private seq = 0;
+  /** Esperan lugar, por orden de llegada. */
+  private readonly line: { child: Child; enter: () => void }[] = [];
+  private readonly slots: number;
 
-  constructor(host: SubagentHost, piArgs = subagentPiArgs(), models = subagentModels()) {
+  constructor(host: SubagentHost, piArgs = subagentPiArgs(), models = subagentModels(), slots = subagentSlots(host.agentDir)) {
     this.host = host;
+    this.slots = slots;
     this.piArgs = piArgs;
     this.models = models;
   }
@@ -136,7 +156,35 @@ export class PiSubagents {
   }
 
   live(): SubagentView[] {
-    return this.views().filter((v) => v.status === "running");
+    return this.views().filter(alive);
+  }
+
+  /** Espera lugar para `child`. `false`: lo detuvieron en la cola. */
+  private async seat(child: Child): Promise<boolean> {
+    if (child.view.status === "running") return true;
+    await new Promise<void>((resolve) => {
+      this.line.push({ child, enter: resolve });
+      child.stop.signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    return child.view.status === "running";
+  }
+
+  /** Hay lugares libres: entran los que esperan. El estado cambia aquí mismo, para no dar dos veces el lugar. */
+  private admit() {
+    let busy = this.views().filter((v) => v.status === "running").length;
+    while (this.line.length && busy < this.slots) {
+      const { child, enter } = this.line.shift()!;
+      if (child.stop.signal.aborted) continue;
+      child.view.status = "running";
+      child.view.startedAt = child.view.updatedAt = Date.now();
+      busy++;
+      enter();
+    }
+  }
+
+  /** No cabe otro. Si alguien espera, tampoco: `admit` llena cada lugar en cuanto se libera. */
+  private full() {
+    return this.views().filter((v) => v.status === "running").length >= this.slots;
   }
 
   has(id: string) {
@@ -164,7 +212,7 @@ export class PiSubagents {
   /** Detiene uno (tarjeta). Devuelve un error si ya no corría. */
   stop(id: string, why = "Lo detuviste."): string | undefined {
     const c = this.all.get(id);
-    if (!c || c.view.status !== "running") return "ya no está corriendo";
+    if (!c || !alive(c.view)) return "ya no está corriendo";
     c.why = why;
     c.stop.abort();
     return undefined;
@@ -174,7 +222,7 @@ export class PiSubagents {
   stopAll(why: string): number {
     let n = 0;
     for (const c of this.all.values()) {
-      if (c.view.status !== "running") continue;
+      if (!alive(c.view)) continue;
       c.why = why;
       c.stop.abort();
       n++;
@@ -206,7 +254,7 @@ export class PiSubagents {
     const id = `pilas-${randomBytes(4).toString("hex")}`;
     const now = Date.now();
     const child: Child = {
-      view: { id, kind: "agent", type: SUBAGENT_LABEL, description, model, status: "running", startedAt: now, toolUses: 0, costUsd: 0, canSteer: false, updatedAt: now },
+      view: { id, kind: "agent", type: SUBAGENT_LABEL, description, model, status: this.full() ? "queued" : "running", startedAt: now, toolUses: 0, costUsd: 0, canSteer: false, updatedAt: now },
       toolUseId: typeof req.toolUseId === "string" && req.toolUseId ? req.toolUseId : undefined,
       waiting: new Map(),
       dialogs: new Map(),
@@ -222,6 +270,13 @@ export class PiSubagents {
     };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
+      if (!(await this.seat(child))) {
+        const at = this.line.findIndex((w) => w.child === child);
+        if (at >= 0) this.line.splice(at, 1);
+        child.view.startedAt = Date.now(); // nunca empezó: no cuenta lo que esperó
+        return this.finish(child, "stopped", `El subagente se detuvo antes de empezar: ${child.why ?? "lo detuviste"}`);
+      }
+      this.host.changed();
       return await this.drive(child, task);
     } finally {
       signal.removeEventListener("abort", onAbort);
@@ -389,6 +444,7 @@ export class PiSubagents {
     if (status === "completed") v.result = clip(text, 4000);
     else v.error = clip(text, 600);
     if (child.exited) this.cleanup(child);
+    this.admit();
     this.host.changed();
     this.host.ended(v);
     const cost = v.costUsd > 0 ? ` · US$${v.costUsd.toFixed(4)}` : "";

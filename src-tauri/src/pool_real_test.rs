@@ -84,6 +84,8 @@ enum Reply {
     Tool(String, Value),
     Text(String),
     Hang,
+    /// Un rechazo HTTP con su cuerpo (p. ej. el 429 de z.ai).
+    Status(u16, String),
 }
 
 /// Decide la respuesta a partir del cuerpo de la petición (`messages`, en formato OpenAI).
@@ -163,8 +165,14 @@ fn fake_server_with(delay: Duration, script: Script) -> FakeServer {
                     std::thread::sleep(Duration::from_secs(120));
                     return;
                 }
+                if let Reply::Status(code, body) = &reply {
+                    model.leave();
+                    let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                    let _ = s.flush();
+                    return;
+                }
                 let (delta, finish) = match reply {
-                    Reply::Hang => unreachable!(),
+                    Reply::Hang | Reply::Status(..) => unreachable!(),
                     Reply::Tool(name, args) => (
                         json!({"tool_calls": [{"index": 0, "id": format!("call_{n}"), "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}),
                         "tool_calls",
@@ -1862,7 +1870,8 @@ fn ocho_a_la_vez_sin_1302() {
         let t0 = Instant::now();
         let lap = |what: &str| println!("[{:>5.1}s] {what}", t0.elapsed().as_secs_f32());
         let tmp = TempDir(std::env::temp_dir().join(format!("pilas-ocho-{}", new_id("d"))));
-        let (db, events, pool) = test_pool(&tmp, crate::pi::agent_dir().unwrap(), 8);
+        // Con el cupo puesto a mano; el automático prueba el límite a propósito (`cupo_que_se_ajusta_solo`).
+        let (db, events, pool) = test_pool_cfg(&tmp, crate::pi::agent_dir().unwrap(), 8, &[], |c| c.limits = Limits::from_json(r#"{"zai/*": 5}"#));
         let model = Some("zai/glm-5.4".to_string());
         let runs: Vec<Run> = (1..=8)
             .map(|i| {
@@ -1896,12 +1905,137 @@ fn ocho_a_la_vez_sin_1302() {
             pool.turn_peak("model:zai/glm-5.4")
         ));
         assert!(failed.is_empty(), "fallaron: {failed:?}");
-        assert!(retries.iter().all(|r| !r.contains("1302")), "hubo 1302: {retries:?}");
+        assert!(retries.iter().all(|r| !r.contains("al tope")), "hubo 1302: {retries:?}");
         assert!(pool.turn_peak("model:zai/glm-5.4") <= 5);
         pool.shutdown();
     });
 }
 
+
+/// El cupo de z.ai se ajusta solo, de punta a punta con Pi real: un «z.ai» falso atiende 6 a la vez y rechaza
+/// las demás con su 429/1302. Ocho tareas de varias llamadas: el cupo sube de 5, choca, baja con el rechazo que
+/// el guardián le cuenta al soltar el turno, y todas terminan. Ninguna te muestra el error crudo.
+/// `cargo test --lib -- --ignored cupo_que_se_ajusta_solo --nocapture` (sin costo).
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn cupo_que_se_ajusta_solo() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    const TOP: usize = 6;
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-cupo-{}", new_id("d"))));
+        let (busy, served, refused) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (b, ok, no) = (busy.clone(), served.clone(), refused.clone());
+        let script: Script = Arc::new(move |body: &Value| {
+            if b.fetch_add(1, SeqCst) >= TOP {
+                b.fetch_sub(1, SeqCst);
+                no.fetch_add(1, SeqCst);
+                return Reply::Status(429, r#"{"error":{"code":"1302","message":"High concurrency usage of this API"}}"#.into());
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+            b.fetch_sub(1, SeqCst);
+            ok.fetch_add(1, SeqCst);
+            let done = body["messages"].as_array().map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+            if done < 5 { Reply::Tool("ls".into(), json!({"path": "."})) } else { Reply::Text("listo".into()) }
+        });
+        let fake = fake_server_with(Duration::ZERO, script);
+        let agent = fake_agent(&tmp, "zai", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool(&tmp, agent, 8);
+        let runs: Vec<Run> = (1..=8)
+            .map(|i| {
+                let task = db.task_create(&NewTask { title: format!("Cupo {i}"), ..Default::default() }).unwrap();
+                pool.start(NewRun { task_id: task.id, model: Some("zai/m1".into()), ..Default::default() }, "Revisa la carpeta", false).unwrap()
+            })
+            .collect();
+        for r in &runs {
+            let done = wait_run(&db, &r.id, "terminar", |r| matches!(r.state, RunState::Review | RunState::Failed), 240).await;
+            assert_eq!(done.state, RunState::Review, "{done:?}");
+        }
+        let events = events.lock().unwrap();
+        let caps: Vec<usize> = events
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::PoolChanged { turns, .. } => turns.iter().find(|t| t.resource == "model:zai/m1").map(|t| t.cap),
+                _ => None,
+            })
+            .fold(Vec::new(), |mut v, c| {
+                if v.last() != Some(&c) {
+                    v.push(c);
+                }
+                v
+            });
+        let texts: Vec<String> = events.iter().filter_map(|e| if let AppEvent::RunChanged { run } = e { run.activity.clone() } else { None }).filter(|a| a.starts_with("reintentando")).collect();
+        println!("[{:>5.1}s] cupo {caps:?} · atendidas {} · rechazadas {} · {texts:?}", t0.elapsed().as_secs_f32(), served.load(SeqCst), refused.load(SeqCst));
+        assert_eq!(served.load(SeqCst), 48, "8 tareas de 6 llamadas");
+        assert_eq!(caps.first(), Some(&5));
+        assert!(caps.iter().max().unwrap() > &TOP, "probó más de lo que cabe: {caps:?}");
+        assert!(refused.load(SeqCst) >= 1);
+        let hit = caps.iter().position(|c| *c > TOP).unwrap();
+        assert!(caps[hit..].contains(&TOP), "tras el rechazo quedó en lo que z.ai acepta: {caps:?}");
+        assert!(!texts.is_empty() && texts.iter().all(|t| t.contains("z.ai está al tope") && !t.contains("1302")), "{texts:?}");
+        drop(events);
+        pool.shutdown();
+    });
+}
+
+/// Con z.ai de verdad: una tarea lanza 14 subagentes de GLM-5.4. Corren 10 y esperan 4, el cupo pasa de las 5
+/// llamadas de inicio y todos terminan. Usa tu cuenta con una carpeta de Pi aparte (la llave, por enlace duro):
+/// con la tuya, `ensure_guard_extension` dejaría tu `settings.json` apuntando a este repo.
+/// `cargo test --lib -- --ignored catorce_subagentes_de_glm --nocapture` (~2 min, gasta un poco del plan).
+#[test]
+#[ignore = "usa Pi real y 14 subagentes con zai/glm-5.4"]
+fn catorce_subagentes_de_glm() {
+    tauri::async_runtime::block_on(async {
+        let t0 = Instant::now();
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-catorce-{}", new_id("d"))));
+        let agent = tmp.0.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::hard_link(crate::pi::agent_dir().unwrap().join("auth.json"), agent.join("auth.json")).unwrap();
+        let (db, events, pool) = test_pool_env(&tmp, agent, 2, &[("PILAS_MEMORY", "0".into())]);
+        let folder = PathBuf::from(db.project_get(GENERAL).unwrap().unwrap().folder);
+        for i in 1..=4 {
+            std::fs::write(folder.join(format!("n{i}.txt")), format!("Dato {i}: {}\n", i * 7)).unwrap();
+        }
+        let task = db.task_create(&NewTask { title: "Catorce".into(), ..Default::default() }).unwrap();
+        let msg = "Lanza 14 subagentes con la herramienta Agent, todos en un solo mensaje, con run_in_background: true, subagent_type \"general-purpose\" y description \"s1\" a \"s14\". \
+                   A cada uno dale exactamente esta tarea: «Lee n1.txt, n2.txt, n3.txt y n4.txt con read, UNO por mensaje (espera cada resultado antes de pedir el siguiente). Después escribe una lista del 1 al 120 en palabras.» \
+                   No hagas nada más: cuando los hayas lanzado responde «lanzados», y no leas sus resultados.";
+        let run = pool.start(NewRun { task_id: task.id, model: Some("zai/glm-5.4".into()), ..Default::default() }, msg, false).unwrap();
+        let mut seen: std::collections::HashSet<String> = Default::default();
+        let (mut running, mut queued, mut quiet_since) = (0, 0, None::<Instant>);
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(t0.elapsed() < Duration::from_secs(480), "no terminó: {} vistos", seen.len());
+            let last = events.lock().unwrap().iter().rev().find_map(|e| if let AppEvent::BackgroundChanged { items, .. } = e { Some(items.clone()) } else { None }).unwrap_or_default();
+            seen.extend(last.iter().map(|i| i.id.clone()));
+            running = running.max(last.iter().filter(|i| i.status == "running").count());
+            queued = queued.max(last.iter().filter(|i| i.status == "queued").count());
+            let idle = last.is_empty() && !matches!(db.run_get(&run.id).unwrap().unwrap().state, RunState::Queued | RunState::Starting | RunState::Working | RunState::Waiting);
+            match (idle, quiet_since) {
+                (true, None) => quiet_since = Some(Instant::now()),
+                (true, Some(t)) if t.elapsed() > Duration::from_secs(5) => break,
+                (false, _) => quiet_since = None,
+                _ => {}
+            }
+        }
+        let run = db.run_get(&run.id).unwrap().unwrap();
+        let events = events.lock().unwrap();
+        let mut caps: Vec<usize> = events.iter().filter_map(|e| if let AppEvent::PoolChanged { turns, .. } = e { turns.iter().find(|t| t.resource == "model:zai/glm-5.4").map(|t| t.cap) } else { None }).collect();
+        caps.dedup();
+        let session = std::fs::read_to_string(run.session_file.as_deref().unwrap()).unwrap();
+        let ends: Vec<String> = session.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["customType"] == "subagents:record").map(|v| v["data"]["status"].as_str().unwrap_or("?").to_string()).collect();
+        println!(
+            "[{:>5.1}s] {} subagentes · a la vez {running} y {queued} en cola · llamadas a la vez: {} · cupo {caps:?} · terminaron {ends:?} · {:?} {:?}",
+            t0.elapsed().as_secs_f32(), seen.len(), pool.turn_peak("model:zai/glm-5.4"), run.state, run.error
+        );
+        assert_eq!((seen.len(), running, queued), (14, 10, 4));
+        assert!(pool.turn_peak("model:zai/glm-5.4") > 5);
+        assert!(ends.len() == 14 && ends.iter().all(|s| s == "completed"), "{ends:?}");
+        assert!(run.state != RunState::Failed, "{run:?}");
+        drop(events);
+        pool.shutdown();
+    });
+}
 
 /// F3.3: una rutina en «solo mirar» que intenta escribir no escribe: el permiso queda pendiente en la
 /// corrida y en su aviso (que llega a Windows). «Permitir y repetir» lo guarda en la rutina y esta vez

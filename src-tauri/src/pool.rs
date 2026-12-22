@@ -22,7 +22,7 @@ use crate::{
     admission::{self, Slot},
     attachments::{self, Outgoing},
     changes,
-    broker::{Ask, Broker, Grant, Limits, Owner, Resource, TurnUse},
+    broker::{Ask, Broker, Grant, Limits, Outcome, Owner, Resource, TurnUse},
     db::{Db, Denied, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     embed::EmbedService,
     model::{RunEvent, RunState, TaskEvent, TaskStatus},
@@ -1723,14 +1723,14 @@ impl Pool {
             }
             Effect::DialogOpened(d) => self.dialog_opened(run_id, generation, d),
             Effect::TurnAsked { dialog_id, lease, resource, who } => self.turn_asked(run_id, generation, dialog_id, lease, resource, who),
-            Effect::TurnReleased { lease, why: _, change } => {
+            Effect::TurnReleased { lease, why, change } => {
                 if let Some(c) = change.as_ref().and_then(changes::ChangeIn::from_json) {
                     match self.db.change_record(run_id, &c) {
                         Ok(()) => self.emit(AppEvent::ChangesChanged { run_id: run_id.to_string() }),
                         Err(e) => eprintln!("[cambios] no pude registrar {} de {run_id}: {e}", c.path),
                     }
                 }
-                self.turn_released(run_id, &lease)
+                self.turn_released(run_id, &lease, &why)
             }
             Effect::Query { dialog_id, query } => self.answer_query(run_id, generation, dialog_id, &query),
             Effect::DialogAbandoned(dialog_id) => self.close_dialog(run_id, &dialog_id, "se canceló"),
@@ -1771,8 +1771,8 @@ impl Pool {
         self.emit_pool();
     }
 
-    fn turn_released(&self, run_id: &str, lease: &str) {
-        let grants = self.lock().broker.release(lease);
+    fn turn_released(&self, run_id: &str, lease: &str, why: &str) {
+        let grants = self.lock().broker.finish(lease, Outcome::from_why(why), Instant::now());
         self.send_grants(grants);
         self.refresh_waiting(run_id);
         self.emit_pool();

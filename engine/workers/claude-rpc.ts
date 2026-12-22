@@ -482,7 +482,7 @@ function watchBg() {
   if (watchTimer) return;
   watchTimer = setInterval(() => {
     const live = liveBg();
-    const pilas = subs.views().filter((v) => v.status === "running");
+    const pilas = subs.live();
     if (!live.length && !pilas.length) {
       clearInterval(watchTimer);
       watchTimer = undefined;

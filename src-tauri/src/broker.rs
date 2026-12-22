@@ -3,8 +3,9 @@
 //!
 //! Lo escaso se pide, no se asume. Antes de cada llamada al modelo, el guardián de cada proceso Pi
 //! (sesión principal y subagentes) pide turno, y Rust lo concede cuando hay lugar:
-//! - **modelo remoto**: cupo por modelo (z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló
-//!   con 1302; 5 por defecto deja margen para lo que no pasa por aquí: títulos, retrospectivas, otras apps);
+//! - **modelo remoto**: cupo por modelo. El de z.ai **se ajusta solo** (`Auto`): no publica su límite y lo
+//!   mueve con la demanda (medido el 21-dic-2026: 7 de 10 y, minutos después, 11 de 16), así que un número fijo
+//!   siempre queda corto o largo. Uno puesto a mano en Ajustes manda;
 //! - **modelo local**: una petición a la vez entre todos los procesos (memoria unificada: dos modelos
 //!   pesados congelaron Windows);
 //! - **escritorio**: un dueño a la vez (lo pide la primera acción de escritorio de un turno del agente y
@@ -112,28 +113,109 @@ pub struct Grant {
 /// Ajuste (pilas.db) con los cupos: JSON de `Limits::from_json`.
 pub const CAPS_KEY: &str = "turns.caps";
 
+/// Proveedores cuyo cupo se ajusta solo mientras no haya uno puesto a mano.
+const AUTO_PROVIDERS: [&str; 1] = ["zai"];
+/// Con cuántas empieza, y de dónde no pasa (el máximo que deja poner Ajustes).
+pub const AUTO_START: usize = 5;
+const AUTO_MAX: usize = 20;
+/// Tras un rechazo no se prueba con más durante este rato…
+const AUTO_HOLD: Duration = Duration::from_secs(30);
+/// …y pasado este se olvida: el proveedor ya pudo cambiar su límite y se vuelve a subir rápido.
+const AUTO_FORGET: Duration = Duration::from_secs(10 * 60);
+
+/// Cómo terminó una llamada al modelo (lo dice el guardián al soltar el turno).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// El proveedor la atendió.
+    Served,
+    /// La rechazó por ir muchas a la vez (z.ai: 429 con código 1302, 1303 o 1305).
+    TooMany,
+    /// Otra cosa (abortada, falla de red, plan agotado): no dice nada del cupo.
+    Other,
+}
+
+impl Outcome {
+    /// El `why` con que el guardián suelta un turno de modelo (engine/guard/index.ts).
+    pub fn from_why(why: &str) -> Outcome {
+        match why {
+            "message_end" => Outcome::Served,
+            "limite" => Outcome::TooMany,
+            _ => Outcome::Other,
+        }
+    }
+}
+
+/// Cupo automático de un modelo: sube mientras haya fila y el proveedor acepte; baja con cada rechazo.
+#[derive(Clone, Debug)]
+struct Auto {
+    cap: usize,
+    /// Atendidas desde la última subida (después de un rechazo se sube de a poco).
+    served: usize,
+    rejected: Option<Instant>,
+}
+
+impl Default for Auto {
+    fn default() -> Self {
+        Auto { cap: AUTO_START, served: 0, rejected: None }
+    }
+}
+
+impl Auto {
+    /// Atendió una con fila esperando: cabe una más. Sin rechazos recientes sube con cada una; si hubo, espera
+    /// `AUTO_HOLD` y sube solo tras atender tantas como el cupo.
+    fn served(&mut self, now: Instant) {
+        let since = self.rejected.map(|t| now.saturating_duration_since(t));
+        match since {
+            Some(d) if d < AUTO_HOLD => return,
+            Some(d) if d < AUTO_FORGET => {
+                self.served += 1;
+                if self.served < self.cap {
+                    return;
+                }
+            }
+            _ => self.rejected = None,
+        }
+        self.served = 0;
+        self.cap = (self.cap + 1).min(AUTO_MAX);
+    }
+
+    /// Rechazó una: caben las que siguen en vuelo (`left`). En una ráfaga cada rechazo quita una más y el cupo
+    /// queda justo en las aceptadas. Nunca a menos de la mitad de golpe: pocas en vuelo no prueban que quepan pocas.
+    fn rejected(&mut self, left: usize, now: Instant) {
+        self.cap = left.max(self.cap.div_ceil(2)).min(self.cap).max(1);
+        self.served = 0;
+        self.rejected = Some(now);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
-    /// Cupo por modelo remoto: `proveedor/id` exacto o `proveedor/*`.
+    /// Cupos puestos a mano: `proveedor/id` exacto o `proveedor/*`.
     pub caps: HashMap<String, usize>,
-    /// Para los modelos remotos sin cupo propio.
+    /// Para los modelos remotos sin cupo propio ni automático.
     pub default_cap: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { caps: HashMap::from([("zai/*".to_string(), 5)]), default_cap: 8 }
+        Limits { caps: HashMap::new(), default_cap: 8 }
     }
 }
 
 impl Limits {
-    pub fn cap(&self, model: &str) -> usize {
+    /// El cupo puesto a mano para este modelo, si lo hay.
+    fn fixed(&self, model: &str) -> Option<usize> {
         let provider = model.split('/').next().unwrap_or(model);
-        self.caps.get(model).or_else(|| self.caps.get(&format!("{provider}/*"))).copied().unwrap_or(self.default_cap).max(1)
+        self.caps.get(model).or_else(|| self.caps.get(&format!("{provider}/*"))).copied().map(|n| n.max(1))
     }
 
-    /// Ajuste `turns.caps`: `{"zai/*": 5, "zai/glm-5.4": 4, "*": 8}`. Lo inválido se ignora y lo que
-    /// falta queda como por defecto.
+    /// Si el cupo de este modelo se ajusta solo.
+    fn is_auto(&self, model: &str) -> bool {
+        AUTO_PROVIDERS.contains(&model.split('/').next().unwrap_or(model)) && self.fixed(model).is_none()
+    }
+
+    /// Ajuste `turns.caps`: `{"zai/*": 5, "zai/glm-5.4": 4, "*": 8}`. Lo inválido se ignora y lo que falta
+    /// queda como por defecto (z.ai, automático).
     pub fn from_json(text: &str) -> Limits {
         let mut limits = Limits::default();
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else { return limits };
@@ -158,6 +240,8 @@ pub struct TurnUse {
     pub in_use: usize,
     pub cap: usize,
     pub waiting: usize,
+    /// El cupo se ajusta solo.
+    pub auto: bool,
 }
 
 struct Held {
@@ -173,6 +257,8 @@ struct Queued {
 #[derive(Default)]
 pub struct Broker {
     limits: Limits,
+    /// Cupos automáticos, por modelo (`zai/glm-5.4`). Viven mientras Pilas está abierta.
+    auto: HashMap<String, Auto>,
     held: HashMap<String, Held>,
     queue: Vec<Queued>,
     seq: u64,
@@ -189,6 +275,37 @@ impl Broker {
     pub fn set_limits(&mut self, limits: Limits) -> Vec<Grant> {
         self.limits = limits;
         self.pump()
+    }
+
+    /// Cuántas llamadas a la vez se le dejan ahora a un modelo remoto.
+    fn cap(&self, model: &str) -> usize {
+        if self.limits.is_auto(model) {
+            self.auto.get(model).map_or(AUTO_START, |a| a.cap)
+        } else {
+            self.limits.fixed(model).unwrap_or(self.limits.default_cap).max(1)
+        }
+    }
+
+    /// Suelta un turno sabiendo cómo terminó: con eso el cupo automático de su modelo sube o baja.
+    pub fn finish(&mut self, lease: &str, outcome: Outcome, now: Instant) -> Vec<Grant> {
+        let model = match self.held.get(lease).map(|h| &h.ask.resource) {
+            Some(Resource::Model(m)) if self.limits.is_auto(m) => m.clone(),
+            _ => return self.release(lease),
+        };
+        let r = Resource::Model(model.clone());
+        let left = self.in_use(&r) - 1;
+        let queued = self.queue.iter().any(|q| q.ask.resource == r);
+        let auto = self.auto.entry(model.clone()).or_default();
+        let before = auto.cap;
+        match outcome {
+            Outcome::Served if queued => auto.served(now),
+            Outcome::TooMany => auto.rejected(left, now),
+            _ => {}
+        }
+        if auto.cap != before {
+            eprintln!("[turnos] {model}: cupo {before} → {} ({outcome:?})", auto.cap);
+        }
+        self.release(lease)
     }
 
     /// Pide turno. Devuelve lo que se puede conceder ya (quizá este mismo pedido).
@@ -307,9 +424,10 @@ impl Broker {
                 label: r.label(),
                 in_use: self.in_use(&r),
                 cap: match &r {
-                    Resource::Model(m) => self.limits.cap(m),
+                    Resource::Model(m) => self.cap(m),
                     _ => 1,
                 },
+                auto: matches!(&r, Resource::Model(m) if self.limits.is_auto(m)),
                 waiting: self.queue.iter().filter(|q| q.ask.resource == r).count(),
             })
             .collect();
@@ -323,7 +441,7 @@ impl Broker {
 
     fn can_grant(&self, r: &Resource) -> bool {
         match r {
-            Resource::Model(m) => self.in_use(r) < self.limits.cap(m),
+            Resource::Model(m) => self.in_use(r) < self.cap(m),
             // Una petición local a la vez, del modelo que sea.
             Resource::Local(_) => !self.held.values().any(|h| matches!(h.ask.resource, Resource::Local(_))),
             Resource::Desktop | Resource::File(_) => self.in_use(r) == 0,
@@ -389,9 +507,9 @@ mod tests {
         assert_eq!(Resource::parse("model:zai/glm-5.4").unwrap().label(), "glm-5.4");
         assert_eq!(Resource::Desktop.label(), "el escritorio");
 
-        let d = Limits::default();
-        assert_eq!((d.cap("zai/glm-5.4"), d.cap("anthropic/claude"), d.cap("raro")), (5, 8, 8));
-        let l = Limits::from_json(r#"{"zai/*": 3, "zai/glm-5.4": 2, "*": 6, "x/y": 0, "malo": 4, "otro/z": "9"}"#);
+        let d = Broker::default();
+        assert_eq!((d.cap("zai/glm-5.4"), d.cap("anthropic/claude"), d.cap("raro")), (AUTO_START, 8, 8));
+        let l = broker(r#"{"zai/*": 3, "zai/glm-5.4": 2, "*": 6, "x/y": 0, "malo": 4, "otro/z": "9"}"#);
         assert_eq!((l.cap("zai/glm-5.4"), l.cap("zai/glm-5-turbo"), l.cap("openai/gpt"), l.cap("x/y")), (2, 3, 6, 6));
         assert_eq!(Limits::from_json("no es json"), Limits::default());
     }
@@ -519,5 +637,115 @@ mod tests {
         // Subir el cupo concede lo que esperaba.
         b.ask(ask("c", "r3", "model:zai/glm-5.4", 0));
         assert_eq!(leases(&b.set_limits(Limits::from_json(r#"{"zai/*": 2}"#))), ["c"]);
+    }
+
+    const GLM: &str = "model:zai/glm-5.4";
+
+    /// Pide `n` turnos de GLM (`{p}0`, `{p}1`…) y devuelve los concedidos.
+    fn ask_n(b: &mut Broker, p: &str, n: usize) -> Vec<String> {
+        (0..n).flat_map(|i| b.ask(ask(&format!("{p}{i}"), "r1", GLM, 0))).map(|g| g.lease).collect()
+    }
+
+    #[test]
+    fn cupo_automatico_sube_con_fila() {
+        let t = Instant::now();
+        let mut b = Broker::default();
+        let first = ask_n(&mut b, "a", 14);
+        assert_eq!(first.len(), AUTO_START);
+        // Cada una que atiende, con fila, abre un lugar más: sale una y entran dos.
+        assert_eq!(b.finish(&first[0], Outcome::Served, t).len(), 2);
+        assert_eq!(b.finish(&first[1], Outcome::Served, t).len(), 2);
+        let s = &b.snapshot()[0];
+        assert_eq!((s.in_use, s.cap, s.waiting, s.auto), (7, 7, 5, true));
+        // Otro modelo lleva su propia cuenta.
+        assert_eq!(b.cap("zai/glm-5-turbo"), AUTO_START);
+        // Sin fila no se aprende nada: el cupo se queda.
+        let mut quiet = Broker::default();
+        ask_n(&mut quiet, "q", 1);
+        quiet.finish("q0", Outcome::Served, t);
+        assert_eq!(quiet.cap("zai/glm-5.4"), AUTO_START);
+        // Con fila de sobra, no pasa del máximo.
+        let mut big = Broker::default();
+        let mut live = ask_n(&mut big, "g", 80);
+        for _ in 0..60 {
+            let l = live.remove(0);
+            live.extend(big.finish(&l, Outcome::Served, t).into_iter().map(|g| g.lease));
+        }
+        assert_eq!(big.cap("zai/glm-5.4"), AUTO_MAX);
+    }
+
+    #[test]
+    fn cupo_automatico_baja_con_el_rechazo_y_vuelve_a_probar() {
+        let t = Instant::now();
+        let mut b = Broker::default();
+        b.auto.insert("zai/glm-5.4".into(), Auto { cap: 11, ..Default::default() });
+        let live = ask_n(&mut b, "a", 30);
+        assert_eq!(live.len(), 11);
+        // De 11 a la vez rechazó 4: quedan las 7 que aceptó, y mientras tanto no entra nadie más.
+        for l in &live[..4] {
+            assert!(b.finish(l, Outcome::TooMany, t).is_empty());
+        }
+        assert_eq!(b.cap("zai/glm-5.4"), 7);
+        // Durante la pausa, atender no sube el cupo: sale una y entra una.
+        assert_eq!(b.finish(&live[4], Outcome::Served, t + Duration::from_secs(5)).len(), 1);
+        assert_eq!(b.cap("zai/glm-5.4"), 7);
+        // Después sube de a una, tras atender tantas como el cupo.
+        let mut held: Vec<String> = b.held.keys().cloned().collect();
+        let after = t + AUTO_HOLD + Duration::from_secs(1);
+        for i in 0..7 {
+            assert_eq!(b.cap("zai/glm-5.4"), 7, "tras {i}");
+            let l = held.remove(0);
+            held.extend(b.finish(&l, Outcome::Served, after).into_iter().map(|g| g.lease));
+        }
+        assert_eq!(b.cap("zai/glm-5.4"), 8);
+        // Pasado el rato, el rechazo se olvida y vuelve a subir con cada una.
+        let later = t + AUTO_FORGET + Duration::from_secs(1);
+        let l = held.remove(0);
+        b.finish(&l, Outcome::Served, later);
+        assert_eq!(b.cap("zai/glm-5.4"), 9);
+    }
+
+    #[test]
+    fn cupo_automatico_no_se_desploma_ni_confunde_otros_errores() {
+        let t = Instant::now();
+        let mut b = Broker::default();
+        b.auto.insert("zai/glm-5.4".into(), Auto { cap: 10, ..Default::default() });
+        ask_n(&mut b, "a", 2);
+        // Plan agotado, red o abortada: el cupo ni se entera.
+        b.finish("a0", Outcome::from_why("error"), t);
+        assert_eq!(b.cap("zai/glm-5.4"), 10);
+        // Con una sola en vuelo, un rechazo baja a la mitad, no a cero.
+        b.finish("a1", Outcome::from_why("limite"), t);
+        assert_eq!(b.cap("zai/glm-5.4"), 5);
+        for i in 0..10 {
+            ask_n(&mut b, &format!("z{i}-"), 1);
+            b.finish(&format!("z{i}-0"), Outcome::TooMany, t);
+        }
+        assert_eq!(b.cap("zai/glm-5.4"), 1, "siempre queda lugar para una");
+        // Lo desconocido se ignora, y un turno que no es de modelo se suelta normal.
+        assert!(b.finish("nadie", Outcome::TooMany, t).is_empty());
+        b.ask(ask("e1", "r1", "desktop", 0));
+        b.ask(ask("e2", "r2", "desktop", 0));
+        assert_eq!(leases(&b.finish("e1", Outcome::Other, t)), ["e2"]);
+    }
+
+    #[test]
+    fn el_cupo_puesto_a_mano_manda() {
+        let t = Instant::now();
+        let mut b = broker(r#"{"zai/*": 3}"#);
+        let live = ask_n(&mut b, "a", 10);
+        assert_eq!(live.len(), 3);
+        assert_eq!(b.finish(&live[0], Outcome::Served, t).len(), 1);
+        b.finish(&live[1], Outcome::TooMany, t);
+        assert_eq!((b.cap("zai/glm-5.4"), b.snapshot()[0].auto), (3, false));
+        // De vuelta en automático, empieza de nuevo donde empieza siempre.
+        assert_eq!(b.set_limits(Limits::default()).len(), 2);
+        assert_eq!(b.cap("zai/glm-5.4"), AUTO_START);
+        // Otros proveedores no se ajustan solos.
+        for i in 0..12 {
+            b.ask(ask(&format!("o{i}"), "r1", "model:openai/gpt", 0));
+        }
+        b.finish("o0", Outcome::TooMany, t);
+        assert_eq!(b.cap("openai/gpt"), 8);
     }
 }

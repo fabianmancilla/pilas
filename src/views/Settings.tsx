@@ -43,9 +43,10 @@ import { SkillsSection, useKnowledge } from "./Knowledge";
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/catalog";
+import { useWork } from "../work/store";
 
-/** broker.rs: z.ai aceptó 6 peticiones a la vez por modelo y la 7.ª falló; 5 deja margen. */
-const DEFAULT_ZAI_CAP = 5;
+/** Con cuántas arranca z.ai (broker.rs › AUTO_START): el punto de partida si prefieres un número fijo. */
+const ZAI_START = 5;
 
 /** Ajustes › Pilas habla del sistema donde corre (system.rs hace lo mismo en macOS con un LaunchAgent). */
 const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
@@ -308,6 +309,9 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
   const [caps, setCaps] = useState<Record<string, number>>({});
   // El cupo de z.ai solo tiene sentido con z.ai conectado.
   const hasZai = !!useModels()?.models.some((m) => m.provider === "zai");
+  const zaiCap: number | undefined = caps["zai/*"];
+  // Lo que ha aprendido de cada modelo en uso: «glm-5.4, hasta 8».
+  const zaiNow = useWork((s) => s.pool.turns.filter((t) => t.auto && t.resource.startsWith("model:zai/")).map((t) => `${t.label}, hasta ${t.cap}`).join(" · "));
   const [maxActive, setMaxActiveState] = useState(4);
   const [notify, setNotify] = useState(true);
 
@@ -342,13 +346,15 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
       toastError(e);
     }
   }
-  async function pickZaiCap(n: number) {
-    if (!Number.isInteger(n) || n < 1 || n > 20) return;
-    const next = { ...caps, "zai/*": n };
+  /** `null`: que se ajuste solo. */
+  async function pickZaiCap(n: number | null) {
+    if (n !== null && (!Number.isInteger(n) || n < 1 || n > 20)) return;
+    const { "zai/*": _old, ...rest } = caps;
+    const next: Record<string, number> = n === null ? rest : { ...rest, "zai/*": n };
     try {
       await setTurnCaps(next);
       setCaps(next);
-      toast(`z.ai: ${n} a la vez por modelo`);
+      toast(n === null ? "z.ai: el límite se ajusta solo" : `z.ai: ${n} a la vez por modelo`);
     } catch (e) {
       toastError(e);
     }
@@ -444,20 +450,30 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
           </p>
           {hasZai && (
             <>
-              <label className="setting-row">
-                <span>Peticiones a la vez a z.ai (por modelo)</span>
-                <input
-                  className="well cap-input"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
-                  onChange={(e) => void pickZaiCap(Number(e.target.value))}
-                  title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
-                />
-              </label>
+              <div className="setting-row">
+                <span id="zai-cap">Llamadas a la vez a z.ai, por modelo</span>
+                <span className="cap-pick">
+                  {zaiCap !== undefined && (
+                    <input className="well cap-input" type="number" min={1} max={20} value={zaiCap} aria-label="Cuántas a la vez" onChange={(e) => void pickZaiCap(Number(e.target.value))} />
+                  )}
+                  <Segmented
+                    size="sm"
+                    labelledBy="zai-cap"
+                    value={zaiCap === undefined ? "auto" : "fixed"}
+                    onChange={(v) => void pickZaiCap(v === "auto" ? null : (zaiCap ?? ZAI_START))}
+                    options={[
+                      { value: "auto", label: "Automático" },
+                      { value: "fixed", label: "Fijo" },
+                    ]}
+                  />
+                </span>
+              </div>
               <p className="muted small">
-                El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
+                {zaiCap !== undefined
+                  ? "Las tareas y subagentes que pasen de este número esperan su turno."
+                  : zaiNow
+                    ? `Sube mientras z.ai acepte y baja cuando la rechaza. Ahora: ${zaiNow}.`
+                    : `Empieza en ${ZAI_START}, sube mientras z.ai acepte y baja cuando la rechaza.`}
               </p>
             </>
           )}

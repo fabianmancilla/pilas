@@ -9,6 +9,7 @@
  * 3. Turnos (F2.1, con PILAS_TURNS=1): antes de cada llamada al modelo y antes de usar el escritorio
  *    pide turno a Pilas, que reparte entre todos los procesos (src-tauri/src/broker.rs). Sin Pilas,
  *    el punto 2 sigue dentro del proceso como antes.
+ *    Al soltarlo dice cómo terminó: un rechazo por ritmo baja el cupo automático de ese modelo.
  * 4. Cola de cambios por archivo (F2.6, ./files.ts): `edit` y `write` toman el turno del archivo y no
  *    pisan versiones que la tarea no vio; los comandos de git que descartarían cambios sin aceptar de
  *    OTRA tarea en el mismo repositorio se frenan (en cualquier modo).
@@ -36,6 +37,7 @@ import { builtinScript, classify, discardTargets, scriptPaths } from "../lib/pol
 import { externalSources, noteExternal } from "../lib/memory-taint.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
+import { tooManyAtOnce } from "../lib/provider-error.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
 import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
 
@@ -248,7 +250,10 @@ export default function (pi: ExtensionAPI) {
     rt.local.unclaim(instance);
   };
   pi.on("message_end", async (e: any) => {
-    if (e.message?.role === "assistant") done("message_end");
+    const m = e.message;
+    if (m?.role !== "assistant") return;
+    // Cómo terminó: con eso Pilas sube o baja el cupo del modelo (src-tauri/src/broker.rs › Outcome).
+    done(m.stopReason === "error" ? (tooManyAtOnce(m.errorMessage) ? "limite" : "error") : m.stopReason === "aborted" ? "abortado" : "message_end");
   });
   pi.on("agent_end", async () => end("agent_end"));
   pi.on("session_shutdown", async () => end("session_shutdown"));
