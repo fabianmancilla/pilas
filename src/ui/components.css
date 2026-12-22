@@ -243,11 +243,15 @@
   bottom: calc(100% + 6px);
   z-index: 20;
   min-width: 220px;
-  /* La lista mide su contenido pero no pasa de esto; adentro, nada se desplaza a lo ancho (una etiqueta
+  width: max-content;
+  /* La lista mide su contenido (no el botón del que nace) pero no pasa de esto; adentro, nada se desplaza a lo ancho (una etiqueta
      larga envuelve en vez de correr la lista y cortar las demás). */
   max-width: min(360px, calc(100vw - 16px));
   overflow-x: hidden;
   display: grid;
+  /* Sin esto la columna mide su palabra más larga y se sale de la lista. */
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   padding: 4px;
   border-radius: var(--r-m);
   background: var(--card);

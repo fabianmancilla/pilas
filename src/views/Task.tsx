@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { navigate } from "../nav";
+import { closeBeside, justArrived, navigate, openBeside, type Pane } from "../nav";
 import { RoutineRunBanner } from "./Routines";
 import {
   getTask,
@@ -18,6 +18,7 @@ import {
   runDiscard,
   runNewAttempt,
   runPrompt,
+  runRpc,
   runSetOptions,
   runStop,
   runsOfTask,
@@ -33,10 +34,10 @@ import {
   type Task,
 } from "../work/api";
 import type { Dialog, Item } from "../pi/store";
-import { rpc, setCurrentRun } from "../pi/bridge";
+import { setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
-import { progressOf } from "../work/menu";
+import { progressOf, type Conv } from "../work/menu";
 import { silenceText, useRunSilence } from "../work/presence";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
@@ -49,6 +50,7 @@ import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, useRunChanges } from "./Results";
 import { Button, Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
 import { MAC } from "../ui/keys";
+import { PopMenu } from "../ui/Button";
 import { launchFrom } from "../ui/motion";
 import { LoadMeter } from "../ui/work/LoadMeter";
 import { HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../work/load";
@@ -146,7 +148,68 @@ function useAwaySince(taskId: string): number | null {
   return since;
 }
 
-export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "need" | "delivery" }) {
+/** Poner otra conversación al lado: primero las que te esperan, luego las que corren. Con dos, el botón la quita. */
+function BesidePick({ id, others, pair }: { id: string; others: Conv[]; pair: boolean }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const projects = useWork((s) => s.projects);
+  const here = others.find((c) => c.task.id === id)?.task.projectId;
+  const rank = (c: Conv) => (c.st === "turn" || c.st === "fail" ? 0 : c.st === "idle" ? 2 : 1);
+  const options: MenuOption[] = others
+    .filter((c) => c.task.id !== id)
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 7)
+    .map((c) => ({
+      key: c.task.id,
+      group: "Abrir al lado",
+      label: c.task.title,
+      // De qué proyecto es solo si es otro: en el suyo se repetiría en cada renglón.
+      hint: [c.task.projectId !== here && (projects.find((p) => p.id === c.task.projectId)?.name ?? "General"), c.what].filter(Boolean).join(" · ") || undefined,
+      onSelect: () => openBeside(c.task.id, c.st === "turn" ? "need" : undefined),
+    }));
+  return (
+    <span className="beside-pick">
+      <button
+        ref={button}
+        type="button"
+        className="cab-btn is-icon"
+        aria-label={pair ? "Quitar la conversación de al lado" : "Abrir otra conversación al lado"}
+        aria-pressed={pair}
+        aria-haspopup={pair ? undefined : "menu"}
+        aria-expanded={pair ? undefined : open}
+        title={pair ? "Quitar la de al lado" : `Abrir otra al lado (también con ${MAC ? "⌘" : "Ctrl"} y clic en el menú)`}
+        onClick={() => (pair ? closeBeside() : setOpen((v) => !v))}
+      >
+        <Icon name="columns" small />
+      </button>
+      {open && !pair && (
+        <PopMenu
+          below
+          options={options}
+          empty="No hay otra conversación abierta."
+          onClose={(refocus) => {
+            setOpen(false);
+            if (refocus) button.current?.focus();
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+export function TaskView({ id, focus, pane, on, others }: {
+  id: string;
+  focus?: "proposals" | "need" | "delivery";
+  pane: Pane;
+  /** Es la que usas: suyos son los atajos, la Ficha y lo que mandan los paneles. */
+  on: boolean;
+  /** Las conversaciones abiertas, para poner otra al lado. */
+  others: Conv[];
+}) {
+  const onRef = useRef(on);
+  onRef.current = on;
+  // Puede haber dos conversaciones al lado: cada una busca solo dentro de la suya.
+  const root = useRef<HTMLDivElement>(null);
   const cached = useWork((s) => s.tasks[id]);
   const awaySince = useAwaySince(id);
   // Al punto justo: desde Inicio («Revisar propuestas») a sus propuestas; desde Actividad o un aviso, a la
@@ -154,10 +217,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   useEffect(() => {
     if (!focus) return;
     setTab("chat");
-    const sel = focus === "proposals" ? ".conv-scroll .proposal" : focus === "need" ? ".conv-scroll [data-need]" : ".task .deliver";
+    const sel = focus === "proposals" ? ".conv-scroll .proposal" : focus === "need" ? ".conv-scroll [data-need]" : ".deliver";
     let tries = 0;
     const t = window.setInterval(() => {
-      const all = document.querySelectorAll<HTMLElement>(sel);
+      const all = root.current?.querySelectorAll<HTMLElement>(sel) ?? [];
       const el = focus === "delivery" ? all[all.length - 1] : all[0];
       if (!el && ++tries < 25) return;
       clearInterval(t);
@@ -255,7 +318,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // Cerrar sin ceremonia: una conversación entregada (o detenida/fallida) se da por hecha con ⌘⇧Enter.
   const canAcceptKey = !!last && (last.state === "review" || last.state === "stopped" || last.state === "failed") && task?.status !== "done" && task?.status !== "archived";
   useEffect(() => {
-    if (!canAcceptKey) return;
+    if (!canAcceptKey || !on) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
         e.preventDefault();
@@ -265,7 +328,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canAcceptKey, id]);
+  }, [canAcceptKey, id, on]);
   const isLast = !shown || shown.id === last?.id; // sin intentos también se escribe (▶ Ejecutar)
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
@@ -300,17 +363,19 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
 
   // Los paneles (memoria, skills, …) y `rpc()` hablan con la ejecución abierta.
   useEffect(() => {
+    if (!on) return;
     setCurrentRun(isLast && last ? last.id : null);
     return () => setCurrentRun(null);
-  }, [isLast, last?.id]);
+  }, [isLast, last?.id, on]);
 
   // Dos portales (App.tsx): el encabezado, en `.cab-bar`, y la Ficha, en la orilla.
-  const [ctxSlot, setCtxSlot] = useState<HTMLElement | null>(null);
+  const [ctxEl, setCtxSlot] = useState<HTMLElement | null>(null);
+  const ctxSlot = on ? ctxEl : null;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     setCtxSlot(document.getElementById("ctx-slot"));
-    setBarSlot(document.getElementById("tb-slot"));
-  }, []);
+    setBarSlot(document.getElementById(`tb-slot-${pane}`));
+  }, [pane]);
   // Buscar en la conversación (Ctrl+F; en Mac, solo ⌘F: Ctrl+F mueve el cursor en los campos).
   const [finding, setFinding] = useState(0);
   const openFind = useCallback(() => {
@@ -319,9 +384,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   }, []);
   const closeFind = useCallback(() => {
     setFinding(0);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".compose textarea")?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }, []);
   useEffect(() => {
+    if (!on) return setFinding(0);
     const onKey = (e: KeyboardEvent) => {
       if (!(MAC ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
       e.preventDefault();
@@ -329,10 +395,14 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openFind]);
+  }, [openFind, on]);
   const panels = usePanels();
-  const artOpen = panels.art && !panels.overlay;
-  const fichaOpen = isPanelOpen("now", panels) && !artOpen;
+  // La orilla es de la que usas; en la otra, sus botones no salen encendidos.
+  const artOpen = on && panels.art && !panels.overlay;
+  const fichaOpen = on && isPanelOpen("now", panels) && !panels.art;
+  // Tocar «Ficha» o «Artifacts» en la que no usabas ya enseña la suya si la orilla estaba abierta: ese clic no
+  // debe además cerrarla.
+  const justCame = (e: { detail: number }) => justArrived(e) && isPanelOpen("now");
   // Al cerrar «Artifacts» su contenido se queda mientras la orilla se guarda (si no hay Ficha debajo).
   const [artStays, setArtStays] = useState(false);
   useEffect(() => {
@@ -344,7 +414,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const [needVisible, setNeedVisible] = useState(true);
   const showNeed = () => {
     setTab("chat");
-    requestAnimationFrame(() => document.querySelector(".conv-scroll [data-need]")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }));
+    requestAnimationFrame(() => root.current?.querySelector(".conv-scroll [data-need]")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // Estable: la conversación no vuelve a pintar todas sus partes en cada fragmento del streaming.
@@ -366,7 +436,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     setViewerOpen(false);
     fromSide.current = false;
     mountedAt.current = Date.now();
-    return () => setArt(false);
+    return () => void (onRef.current && setArt(false));
   }, [id]);
   /** Abrir algo que se puede ver, donde le toca (en ventanas angostas, siempre en el visor). */
   const openArt = useCallback(
@@ -423,8 +493,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // Al volver a una conversación que dejaste con «Artifacts» al lado, sigue así.
   const anyArt = viewable.length > 0;
   useEffect(() => {
-    if (anyArt && withArt.has(id)) setArt(true);
-  }, [id, anyArt]);
+    if (on) setArt(anyArt && withArt.has(id));
+  }, [id, anyArt, on]);
   // Lo nuevo que se escribe se sigue solo; la primera vez que la tarea crea algo que se puede ver
   // (mientras la miras) lo dice un aviso con «Ver».
   const newest = creations[0];
@@ -574,7 +644,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const stop = () =>
     act(async () => {
       if (!last) return;
-      const q = await rpc<{ steering?: string[]; followUp?: string[] }>({ type: "clear_queue" }).catch(() => null);
+      const q = await runRpc<{ steering?: string[]; followUp?: string[] }>(last.id, { type: "clear_queue" }).catch(() => null);
       await runStop(last.id);
       const next = [...(q?.data?.steering ?? []), ...(q?.data?.followUp ?? [])].filter((t) => t.trim());
       if (next.length) await runPrompt(last.id, next.join("\n\n"));
@@ -849,7 +919,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     : !last
       ? "Instrucciones para empezar (opcional)…"
       : working
-        ? "Escribe: se entrega al terminar (o detén para que lo lea ya)…"
+        ? panels.pair
+          ? "Se entrega al terminar…"
+          : "Escribe: se entrega al terminar (o detén para que lo lea ya)…"
         : queuedWhy
           ? "En cola: empieza sola en cuanto haya lugar."
           : starting
@@ -906,7 +978,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       <div className="cab-acts">
         {(tab === "results" || !!files?.length) && (
           <button type="button" className="cab-btn" aria-pressed={tab === "results"} title={tab === "results" ? "Volver a la conversación" : "Los archivos que cambió, con su diferencia"} onClick={() => setTab(tab === "results" ? "chat" : "results")}>
-            Cambios{files?.length ? <span className="n">{files.length}</span> : null}
+            <Icon name="edit" small />
+            <span className="w">Cambios</span>
+            {files?.length ? <span className="n">{files.length}</span> : null}
           </button>
         )}
         {viewable.length > 0 && (
@@ -917,9 +991,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             aria-pressed={panels.overlay ? undefined : artOpen}
             aria-haspopup={panels.overlay ? "dialog" : undefined}
             title="Lo que creó: páginas, imágenes y documentos"
-            onClick={() => (artOpen ? closeArt() : openArt(null, true))}
+            onClick={(e) => (artOpen && !justCame(e) ? closeArt() : openArt(null, true))}
           >
-            Artifacts<span className="n">{viewable.length}</span>
+            <Icon name="browser" small />
+            <span className="w">Artifacts</span>
+            <span className="n">{viewable.length}</span>
           </button>
         )}
         {!!view?.items.length && (
@@ -927,7 +1003,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             <Icon name="search" small />
           </button>
         )}
-        <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={() => (withArt.delete(id), artOpen ? setPanel("now", true) : togglePanel("now"))}>
+        {pane === "main" && !panels.overlay && <BesidePick id={id} others={others} pair={panels.pair} />}
+        <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={(e) => (withArt.delete(id), artOpen || justCame(e) ? setPanel("now", true) : togglePanel("now"))}>
           Ficha
         </button>
         {canAcceptKey && (
@@ -936,12 +1013,13 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
           </button>
         )}
         <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
+        {pane === "beside" && <IconButton icon="x" label="Quitarla de al lado (sigue en el menú)" onClick={closeBeside} />}
       </div>
     </div>
   );
 
   return (
-    <div className="task lienzo">
+    <div className="task lienzo" ref={root}>
       {barSlot && createPortal(head, barSlot)}
       <RoutineRunBanner task={task} run={shown ?? null} />
 

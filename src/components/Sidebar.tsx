@@ -6,7 +6,7 @@
  * íconos: ahí cada proyecto se ve por sus iniciales, con lo que corre o te espera en la esquina.
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { navigate, useRoute } from "../nav";
+import { navigate, openBeside, useActiveTask, useBeside, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
@@ -14,7 +14,7 @@ import type { Conversations } from "../work/conversations";
 import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
 import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, useFlip, useMarker, type FiloState, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
-import { kbd } from "../ui/keys";
+import { kbd, modKey } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
 import { Bank } from "./Bank";
 
@@ -84,17 +84,18 @@ function Tool({ icon, label, tip, current, onClick, extra }: { icon: IconName; l
 const FILO: Record<ConvState, FiloState> = { turn: "turn", fail: "fail", work: "work", queue: "queue", new: "done", idle: "seen" };
 const SAYS: Record<ConvState, string> = { turn: "tu turno", fail: "falló", work: "trabajando", queue: "en cola", new: "entregó y no la has visto", idle: "" };
 
-function ConvRow({ c, current }: { c: Conv; current: boolean }) {
+function ConvRow({ c, current, beside }: { c: Conv; current: boolean; /** A la vista, junto a la que usas. */ beside: boolean }) {
+  // Lo que te espera se abre en la decisión; lo que entregó, en la entrega.
+  const focus = c.st === "turn" ? "need" : c.st === "fail" || c.st === "new" ? "delivery" : undefined;
   return (
     <button
       type="button"
-      className={`conv-row is-${c.st}${c.quiet ? " is-quiet" : ""}`}
+      className={`conv-row is-${c.st}${c.quiet ? " is-quiet" : ""}${beside ? " is-beside" : ""}`}
       data-flip={c.task.id}
       data-conv={c.task.id}
       aria-current={current ? "page" : undefined}
       title={c.task.title}
-      // Lo que te espera se abre en la decisión; lo que entregó, en la entrega.
-      onClick={() => (closeOverlay(), navigate({ kind: "task", id: c.task.id, focus: c.st === "turn" ? "need" : c.st === "fail" || c.st === "new" ? "delivery" : undefined }))}
+      onClick={(e) => (closeOverlay(), modKey(e) ? openBeside(c.task.id, focus) : navigate({ kind: "task", id: c.task.id, focus }))}
     >
       <Filo st={FILO[c.st]} k={c.k} label={SAYS[c.st] || undefined} />
       <span className="conv-t">{c.task.title}</span>
@@ -103,7 +104,7 @@ function ConvRow({ c, current }: { c: Conv; current: boolean }) {
   );
 }
 
-function ProjectGroup({ g, openId, current, hold, onNew }: { g: MenuGroup; openId: string | null; current: boolean; hold: boolean; onNew: (projectId: string) => void }) {
+function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGroup; openId: string | null; besideId: string | null; current: boolean; hold: boolean; onNew: (projectId: string) => void }) {
   const [all, setAll] = useState(false);
   const p = g.project;
   const general = p.id === GENERAL;
@@ -135,7 +136,7 @@ function ProjectGroup({ g, openId, current, hold, onNew }: { g: MenuGroup; openI
       </div>
       <div className="conv-rows">
         {rows.map((c) => (
-          <ConvRow key={c.task.id} c={c} current={openId === c.task.id} />
+          <ConvRow key={c.task.id} c={c} current={openId === c.task.id} beside={openId !== c.task.id && besideId === c.task.id} />
         ))}
         {(next.more > 0 || all) && (
           <button type="button" className="conv-more" data-flip={`mas:${p.id}`} aria-expanded={all} onClick={() => setAll((v) => !v)}>
@@ -194,7 +195,10 @@ export function Sidebar({
   useLayoutEffect(() => {
     order.current = groups.map((g) => g.project.id);
   });
-  const openId = route.kind === "task" ? route.id : null;
+  const openId = useActiveTask();
+  // Con dos al lado, la otra.
+  const pair = useBeside();
+  const besideId = !pair.shown || route.kind !== "task" ? null : openId === pair.id ? route.id : pair.id;
   // La misma cuenta que «Tu turno» en Inicio: asuntos por atender (una conversación puede traer dos).
   const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
@@ -267,7 +271,7 @@ export function Sidebar({
         <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
           {groups.map((g) => (
             <Fragment key={g.project.id}>
-              <ProjectGroup g={g} openId={openId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
+              <ProjectGroup g={g} openId={openId} besideId={besideId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
               {g.project.id === GENERAL && (
                 <button type="button" className="nav-link add" data-flip="agregar" aria-current={route.kind === "new-project" ? "page" : undefined} title="Abrir una carpeta que ya tienes o empezar un proyecto nuevo" onClick={() => (closeOverlay(), navigate({ kind: "new-project", focus: "open" }))}>
                   <Icon name="folderPlus" />

@@ -53,6 +53,8 @@ export function Decision({
   // Teclado: 1…n elige, Enter manda. Solo cuando el foco no está en un campo (ahí las teclas son tuyas).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Con dos conversaciones al lado, las teclas son de la que usas.
+      if (root.current?.closest(".pane:not(.is-on)")) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return;
       if (!root.current || !root.current.isConnected || disabled) return;

@@ -3,7 +3,7 @@
  * Inicio leen de aquí, así dan la misma cuenta.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRoute } from "../nav";
+import { useBeside, useRoute } from "../nav";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { useTick } from "../components/ui";
 import { GENERAL, listTasks, type Task } from "./api";
@@ -38,7 +38,10 @@ export function useConversations(): Conversations {
   // La que estás viendo ya la viste, aunque su hora se guarde hasta que la dejas.
   const visited = useRef(new Map<string, number>());
   const openId = route.kind === "task" ? route.id : null;
+  const beside = useBeside();
+  const besideId = beside.shown ? beside.id : null;
   if (openId) visited.current.set(openId, Date.now());
+  if (besideId) visited.current.set(besideId, Date.now());
 
   const last = useMemo(() => {
     const m = new Map<string, RunEntry>();
@@ -56,7 +59,7 @@ export function useConversations(): Conversations {
     for (const e of last.values()) if (ACTIVE_STATES.has(e.run.state) && !tasks.has(e.task.id)) tasks.set(e.task.id, e.task);
     const ctx = {
       needs: new Map(needs.map((n) => [n.taskId, n.kind])),
-      seenAt: (id: string) => (id === openId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
+      seenAt: (id: string) => (id === openId || id === besideId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
       background,
       now: Date.now(),
     };

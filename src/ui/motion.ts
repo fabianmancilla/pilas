@@ -184,17 +184,20 @@ export function useFogOut(ref: RefObject<HTMLElement | null>) {
 
 // ── Tu mensaje sale de la caja y llega a su lugar ─────────────────────────────
 
-let launch: { rect: DOMRect; at: number; last: Element | null } | null = null;
-const lastMine = () => [...document.querySelectorAll(".conv-col .me")].pop() ?? null;
+/** `from`: la conversación de donde sale (puede haber dos al lado). */
+let launch: { rect: DOMRect; at: number; last: Element | null; from: ParentNode } | null = null;
+const lastMine = (from: ParentNode) => [...from.querySelectorAll(".conv-col .me")].pop() ?? null;
 /** Al mandar: de dónde sale. */
 export function launchFrom(box: Element | null | undefined) {
-  if (box) launch = { rect: box.getBoundingClientRect(), at: performance.now(), last: lastMine() };
+  if (!box) return;
+  const from = box.closest(".pane") ?? document;
+  launch = { rect: box.getBoundingClientRect(), at: performance.now(), last: lastMine(from), from };
 }
 /** Tras acomodar la conversación: si ya está tu mensaje, llega desde la caja. */
 export function landMessage() {
   if (!launch) return;
   if (performance.now() - launch.at > 4000) return void (launch = null);
-  const me = lastMine();
+  const me = lastMine(launch.from);
   if (!me || me === launch.last) return;
   const { rect } = launch;
   launch = null;

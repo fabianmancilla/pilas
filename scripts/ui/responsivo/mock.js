@@ -408,6 +408,7 @@
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
       calls.push(cmd);
+      (window.__args ??= []).push([cmd, args]);
       if (R[cmd]) return R[cmd](args ?? {});
       if (LISTS.test(cmd)) return [];
       if (cmd.startsWith("plugin:event")) return 1;

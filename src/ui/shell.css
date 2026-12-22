@@ -94,6 +94,41 @@
   box-shadow: var(--sh-lienzo);
 }
 
+/* ----- Una conversación o dos al lado (App.tsx › ConvPane) ----- */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+.panes.is-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.panes.is-pair > .pane:last-child {
+  animation: pane-in var(--t-panel) var(--ease-panel);
+}
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+/* La que no usas baja la voz: su título y su botón de mandar, en gris. */
+.pane .cab h1 {
+  transition: color var(--t-quick);
+}
+.panes.is-pair > .pane:not(.is-on) .cab h1 {
+  color: var(--muted);
+}
+.panes.is-pair > .pane:not(.is-on) .cbtn--send {
+  filter: grayscale(1) opacity(0.55);
+}
+
 /* ----- El encabezado de una conversación: vidrio sobre la hoja; lo que lees pasa por debajo ----- */
 .cab-bar {
   position: absolute;
@@ -742,6 +777,9 @@
 .bank :is(.bank-slot, .bank-warn):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+.conv-row.is-beside {
+  background: var(--pick);
 }
 .conv-row[aria-current="page"] {
   background: none;

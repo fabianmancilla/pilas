@@ -4,7 +4,7 @@
  * Ajustes. Pilas abre en Inicio; cerrar la
  * ventana la oculta en la bandeja (F1.11).
  */
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -19,7 +19,7 @@ import { RoutinesView } from "./views/Routines";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
 import { WelcomeView } from "./views/Welcome";
 import { folderLeaf } from "./components/FolderChooser";
-import { currentRoute, goBack, goForward, navigate, useRoute } from "./nav";
+import { activeTask, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, useBeside, useRoute, type Pane, type Route } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
@@ -27,11 +27,12 @@ import { listen } from "@tauri-apps/api/event";
 import { queueAsk } from "./work/vistaAsk";
 import { useModels } from "./work/catalog";
 import { useConversations } from "./work/conversations";
-import { nextWaiting } from "./work/menu";
+import { nextWaiting, type Conv } from "./work/menu";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import { MAC } from "./ui/keys";
+import { setPair } from "./ui/panels";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog"; projectId?: string } | null;
@@ -67,6 +68,22 @@ function QuitDialog({ active }: { active: number }) {
   );
 }
 
+/** Menos de esto (px) y dos conversaciones no se leen: se ve solo la que usas. */
+const PAIR_MIN = 840;
+
+/** Una conversación con su encabezado. Lo que tocas o enfocas la vuelve la que usas. */
+function ConvPane({ pane, on, id, focus, others }: { pane: Pane; on: boolean; id: string; focus?: Extract<Route, { kind: "task" }>["focus"]; others: Conv[] }) {
+  return (
+    <section className={`pane${on ? " is-on" : ""}`} onPointerDownCapture={() => pressPane(pane)} onFocusCapture={() => focusPane(pane)}>
+      {/* El encabezado lo llena Task.tsx con un portal y flota, esmerilado, sobre ella. */}
+      <header className="cab-bar" id={`tb-slot-${pane}`} data-tauri-drag-region="deep" />
+      <ErrorBoundary name="vista">
+        <TaskView id={id} focus={focus} pane={pane} on={on} others={others} />
+      </ErrorBoundary>
+    </section>
+  );
+}
+
 export default function App() {
   const route = useRoute();
   const error = useWork((s) => s.error);
@@ -83,6 +100,25 @@ export default function App() {
   const [settled, setSettled] = useState(false);
   // La orilla derecha solo existe en una conversación (su Ficha o «Artifacts»): la llena la tarea con un portal.
   const ctx = route.kind === "task";
+  // Dos conversaciones al lado (nav.ts): si no caben, se ve la que usas y la otra espera a que haya lugar.
+  const beside = useBeside();
+  const main = useRef<HTMLElement>(null);
+  const [room, setRoom] = useState(false);
+  useLayoutEffect(() => {
+    const el = main.current;
+    if (!el) return;
+    const measure = () => setRoom(el.clientWidth >= PAIR_MIN);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const second = route.kind === "task" && beside.id !== route.id ? beside.id : null;
+  const pair = !!second && room;
+  const left = !second || pair || beside.on === "main";
+  const right = !!second && (pair || beside.on === "beside");
+  useEffect(() => noteBesideShown(right), [right]);
+  useEffect(() => setPair(!!second), [second]);
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -153,7 +189,7 @@ export default function App() {
   const convs = useConversations();
   const goNext = useRef(() => undefined as void);
   goNext.current = () => {
-    const next = nextWaiting(convs.groups, currentRoute().kind === "task" ? (currentRoute() as { id: string }).id : null);
+    const next = nextWaiting(convs.groups, activeTask());
     if (next) navigate({ kind: "task", id: next.task.id, focus: next.st === "fail" ? "delivery" : "need" });
     else notify(convs.all.some((c) => c.st === "turn" || c.st === "fail") ? "Es la única que te espera." : "Nada te espera.");
   };
@@ -177,6 +213,10 @@ export default function App() {
         // Ctrl+J: la siguiente que te espera (otra vez: la que sigue).
         e.preventDefault();
         goNext.current();
+      } else if (mod && !e.shiftKey && !e.altKey && (e.key === "1" || e.key === "2") && document.querySelector(".panes.is-pair")) {
+        // Ctrl+1 y Ctrl+2: a la caja de la izquierda o de la derecha.
+        e.preventDefault();
+        document.querySelectorAll<HTMLElement>(".panes > .pane")[Number(e.key) - 1]?.querySelector<HTMLElement>(".compose textarea")?.focus({ preventScroll: true });
       } else if (e.key === "Escape" && !paletteOpen) {
         const p = closeOverlay();
         if (p) document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
@@ -230,15 +270,18 @@ export default function App() {
       <div className="drag-edge" data-tauri-drag-region aria-hidden="true" />
       <Sidebar convs={convs} testInstance={testInstance} sideOpen={sideOpen} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />
 
-      <main className="main">
-        {/* El encabezado de una conversación: lo llena Task.tsx con un portal y flota, esmerilado, sobre ella. */}
-        {ctx && <header className="cab-bar" id="tb-slot" data-tauri-drag-region="deep" />}
+      <main className="main" ref={main}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
-        {ready && (
+        {ready && route.kind === "task" && (
+          <div className={`panes${pair ? " is-pair" : ""}`}>
+            {left && <ConvPane key={route.id} pane="main" on={!right || beside.on === "main"} id={route.id} focus={route.focus} others={convs.all} />}
+            {right && <ConvPane key={second} pane="beside" on={!left || beside.on === "beside"} id={second!} focus={beside.focus} others={convs.all} />}
+          </div>
+        )}
+        {ready && route.kind !== "task" && (
           <ErrorBoundary key={routeKey} name="vista">
             {route.kind === "home" && <HomeView convs={convs} />}
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
-            {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}
             {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
             {route.kind === "memory" && <MemoryView tab={route.tab} scope={route.scope} note={route.note} bring={route.bring} teach={route.teach} />}

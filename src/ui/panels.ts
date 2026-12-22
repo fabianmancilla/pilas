@@ -24,9 +24,13 @@ export type PanelState = {
   art: boolean;
   /** Con «Artifacts» al lado y sin lugar para los tres, el menú se recoge a sus íconos y vuelve al cerrarlo. */
   yielded: boolean;
+  /** Hay dos conversaciones al lado: el menú también cede si no caben. */
+  pair: boolean;
 };
 /** Menos de esto y la conversación quedaría demasiado angosta con el menú abierto. */
 const ROOM = 1240;
+/** Lo mismo con dos conversaciones: menú, dos hojas legibles y, si está, la Ficha. */
+const cramped = (now: boolean) => window.innerWidth < 1150 + (now ? 350 : 0);
 
 const KEY = "pilas-paneles";
 const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 899px)") : null;
@@ -41,7 +45,7 @@ function load(): Dock {
   }
 }
 
-let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null, art: false, yielded: false };
+let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null, art: false, yielded: false, pair: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PanelState>) {
   state = { ...state, ...patch };
@@ -83,14 +87,19 @@ export function setPanel(p: PanelId, open: boolean) {
   } catch {
     /* sin almacenamiento: vale para esta sesión */
   }
-  set(p === "now" ? { dock, art: false, yielded: false } : { dock, yielded: false });
+  set(p === "now" ? { dock, art: false, yielded: state.pair && cramped(open) } : { dock, yielded: false });
 }
 
 export const togglePanel = (p: PanelId) => setPanel(p, !isPanelOpen(p));
 
 /** «Artifacts» en la orilla derecha. */
 export function setArt(on: boolean) {
-  if (state.art !== on) set({ art: on, yielded: on && window.innerWidth < ROOM });
+  if (state.art !== on) set({ art: on, yielded: state.pair ? cramped(on || state.dock.now) : on && window.innerWidth < ROOM });
+}
+
+/** Entró o salió una segunda conversación. */
+export function setPair(on: boolean) {
+  if (state.pair !== on) set({ pair: on, yielded: on ? cramped(state.dock.now || state.art) : state.art && window.innerWidth < ROOM });
 }
 
 /** «Artifacts» ensancha la orilla derecha (docs/UX-VISTA-PREVIA.md); `null` la regresa. */

@@ -463,6 +463,7 @@ export function ChatWindow({
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ itemId: string; nth: number } | null>(null);
   const seek = useRef<{ itemId: string; nth: number; query: string } | null>(null);
+  const painted = useRef(false);
   const onQuery = useCallback((q: string) => {
     setQuery(q);
     setFound(null);
@@ -548,7 +549,13 @@ export function ChatWindow({
   // Marcar lo que se busca, en lo que está montado.
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !query) return paintFound([], null);
+    // Las marcas son de toda la ventana: solo las quita quien las puso (la otra conversación puede estar buscando).
+    if (!el || !query) {
+      if (painted.current) paintFound([], null);
+      painted.current = false;
+      return;
+    }
+    painted.current = true;
     const frame = requestAnimationFrame(() => {
       const box = found && itemEl(el, found.itemId);
       const own = box ? rangesOf(box, query) : [];
@@ -556,7 +563,7 @@ export function ChatWindow({
     });
     return () => cancelAnimationFrame(frame);
   }, [query, found, items, folds, win]);
-  useEffect(() => () => paintFound([], null), []);
+  useEffect(() => () => void (painted.current && paintFound([], null)), []);
   const hidden = Math.min(from, items.length);
   const more = () => {
     const el = scrollRef.current;

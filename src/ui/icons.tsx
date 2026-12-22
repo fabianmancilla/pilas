@@ -33,6 +33,12 @@ const PATHS = {
   minus: <path d="M5 12h14" />,
   chev: <path d="m7 10 5 5 5-5" />,
   x: <path d="m7 7 10 10M17 7 7 17" />,
+  columns: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2.5" />
+      <path d="M12 5v14" />
+    </>
+  ),
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   alert: (
     <>

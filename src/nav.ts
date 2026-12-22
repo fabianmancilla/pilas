@@ -38,7 +38,55 @@ const key = (r: Route) =>
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 
+// ─── Dos conversaciones al lado ───
+// La ruta es la de la izquierda; aquí, la que está a su derecha. `on`: la que usas (atajos y Ficha son suyos).
+// `shown`: si de verdad se ve (lo dice App: hace falta una conversación a la izquierda y lugar para las dos).
+type TaskFocus = Extract<Route, { kind: "task" }>["focus"];
+export type Pane = "main" | "beside";
+export type Beside = { id: string | null; focus?: TaskFocus; on: Pane; shown: boolean };
+const ALONE: Beside = { id: null, on: "main", shown: false };
+let beside: Beside = ALONE;
+function setBeside(p: Partial<Beside>) {
+  const next = { ...beside, ...p };
+  if (next.id === beside.id && next.on === beside.on && next.shown === beside.shown && next.focus === beside.focus) return;
+  beside = next;
+  emit();
+}
+/** Abrirla a la derecha de la que ves; si no ves ninguna, se abre normal. */
+export function openBeside(id: string, focus?: TaskFocus) {
+  if (current.kind !== "task") return navigate({ kind: "task", id, focus });
+  if (current.id !== id) setBeside({ id, focus, on: "beside" });
+}
+export const closeBeside = () => setBeside({ ...ALONE, focus: undefined });
+export const focusPane = (on: Pane) => void (beside.id && setBeside({ on }));
+/** El último toque del ratón fue en la que no usabas (la volvió la que usas). */
+let arrived = false;
+export function pressPane(on: Pane) {
+  arrived = beside.shown && beside.on !== on;
+  focusPane(on);
+}
+/** ¿Este clic, además de tocar algo, te trajo a esta conversación? Se contesta una vez. */
+export function justArrived(e: { detail: number }): boolean {
+  const came = arrived && e.detail > 0; // con el teclado no hay toque
+  arrived = false;
+  return came;
+}
+export const noteBesideShown = (shown: boolean) => setBeside({ shown });
+export const useBeside = () => useSyncExternalStore(subscribe, () => beside);
+/** La conversación que usas: la de la izquierda o la de al lado. */
+const activeId = () => (current.kind !== "task" ? null : beside.shown && beside.on === "beside" ? beside.id : current.id);
+export const activeTask = activeId;
+export const useActiveTask = () => useSyncExternalStore(subscribe, activeId);
+
 export function navigate(to: Route) {
+  // La que ya está al lado se usa ahí; si no se veía, pasa a verse sola.
+  if (to.kind === "task" && to.id === beside.id) {
+    if (beside.shown && current.kind === "task") return setBeside({ on: "beside", focus: to.focus });
+    beside = ALONE;
+  } else if (beside.on !== "main") {
+    beside = { ...beside, on: "main" };
+    if (same(to, current)) return emit();
+  }
   if (same(to, current)) return;
   // «Nuevo proyecto» es un solo lugar: cambiar su foco o la carpeta elegida no suma pasos al historial.
   if (!(to.kind === "new-project" && current.kind === "new-project")) {
