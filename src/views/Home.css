@@ -34,13 +34,13 @@
   color: var(--text);
 }
 .ini-h > .n {
-  font-weight: 500;
+  font-weight: var(--w-name);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .ini-h > .linkbtn {
   margin-left: auto;
-  font: 500 var(--fs-ui) var(--font);
+  font: var(--w-name) var(--fs-ui) var(--font);
   letter-spacing: 0;
 }
 .ini-side > .ini-h:not(:first-child) {
@@ -63,7 +63,7 @@
   box-shadow: 0 -1px 0 var(--hairline);
 }
 .ini-side .now-t {
-  font-weight: 600;
+  font-weight: var(--w-read);
   font-size: var(--fs-body);
   line-height: 1.35;
 }
@@ -73,7 +73,7 @@
   overflow-wrap: anywhere;
 }
 .ini-side .now-s > b {
-  font-weight: 600;
+  font-weight: var(--w-name);
 }
 @container inicio (max-width: 820px) {
   .ini-in {
@@ -90,7 +90,7 @@
   margin: 4px 0 6px;
   padding: 6px 6px 6px 12px;
   border-radius: var(--r-m);
-  background: var(--accent-soft);
+  background: var(--pick);
   color: var(--text);
   font-size: var(--fs-ui);
 }
@@ -108,7 +108,7 @@
   align-items: center;
   gap: 8px;
   margin: 22px 2px 10px;
-  font: 600 var(--fs-ui)/1.2 var(--font);
+  font: var(--w-name) var(--fs-ui)/1.2 var(--font);
   color: var(--text);
 }
 .att-group:first-of-type .att-group-label {
@@ -126,21 +126,16 @@
 }
 .att-group-label .n {
   flex: none;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--r-m);
-  background: var(--sunken);
-  color: var(--text-2);
-  font: 600 var(--fs-micro)/18px var(--font);
-  text-align: center;
+  color: var(--muted);
+  font: var(--w-read) var(--fs-ui)/1.2 var(--font);
+  font-variant-numeric: tabular-nums;
 }
 .att-group-label::after {
   content: "";
   flex: 1 1 24px;
   height: 1px;
   margin-left: 4px;
-  background: linear-gradient(90deg, var(--border-strong), transparent);
+  background: var(--hairline);
 }
 .att-cards {
   display: grid;
@@ -207,7 +202,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   line-height: 1.35;
-  font-weight: 600;
+  font-weight: var(--w-name);
   font-size: var(--fs-body);
 }
 .card-time {
@@ -264,7 +259,7 @@
 .now-head h4 {
   flex: 1;
   margin: 0;
-  font: 600 var(--fs-ui)/1 var(--font);
+  font: var(--w-name) var(--fs-ui)/1 var(--font);
 }
 .now-row {
   width: 100%;
@@ -320,5 +315,4 @@
   color: var(--muted);
 }
 /* Una fila que calla: su reloj y su línea se van al naranja, sin dejar de latir. */
-.now-row.is-quiet > .now-tm { color: var(--warn); }
-.now-row.is-quiet > .now-s .quiet { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
+.now-row.is-quiet > .now-s .quiet { color: var(--warn); font-weight: var(--w-read); font-variant-numeric: tabular-nums; }

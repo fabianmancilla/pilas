@@ -143,7 +143,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p√
               Al backlog
             </Button>
           )}
-          <Button variant="primary" data-kbd="Enter" title="Empezar ya" sending={busy} onClick={() => void start()}>
+          <Button variant={q ? "primary" : "secondary"} data-kbd="Enter" title="Empezar ya" sending={busy} onClick={() => void start()}>
             Empezar
           </Button>
         </div>

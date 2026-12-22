@@ -44,13 +44,13 @@
   gap: 8px 12px;
   padding: 10px 12px 10px 14px;
   border-radius: var(--r-m);
-  background: var(--accent-soft);
+  background: var(--pick);
   font-size: var(--fs-ui);
   color: var(--text-2);
 }
 .rm-hint > .ic {
   flex: none;
-  color: var(--accent);
+  color: var(--text);
 }
 .rm-hint-text {
   flex: 1 1 320px;
@@ -81,7 +81,7 @@
   font-size: var(--fs-body);
 }
 .rm-plan-head .ic {
-  color: var(--accent);
+  color: var(--text);
 }
 .rm-plan-existing {
   display: flex;
@@ -149,7 +149,7 @@
   flex: 1;
   min-width: 0;
   font-size: var(--fs-body);
-  font-weight: 600;
+  font-weight: var(--w-name);
   overflow-wrap: anywhere;
 }
 .rm-count {
@@ -176,7 +176,7 @@
   display: block;
   height: 100%;
   border-radius: var(--r-xs);
-  background: var(--accent);
+  background: var(--text-2);
   transition: width var(--t-move) var(--ease-out);
 }
 .rm-card.is-complete .rm-bar > span {
@@ -344,7 +344,7 @@
   color: var(--ok);
 }
 .rm-closed-row .rm-title {
-  font-weight: 500;
+  font-weight: var(--w-name);
 }
 
 /* ----- El avance de Ahora en el encabezado del proyecto ----- */
@@ -363,14 +363,14 @@
   color: var(--muted);
 }
 .now-progress:hover .now-label {
-  color: var(--accent);
+  color: var(--text);
 }
 .now-progress .rm-bar {
   flex: none;
   width: 56px;
 }
 .now-progress b {
-  font-weight: 600;
+  font-weight: var(--w-name);
   font-variant-numeric: tabular-nums;
 }
 .now-label {

@@ -707,7 +707,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         />
       ))}
       {close.map((p) => (
-        <div key={`${p.a}|${p.b}`} className="mm-rcard">
+        <div key={`${p.a}|${p.b}`} className="mm-rcard is-calm">
           <div className="mm-rcard-head">
             <StateBadge tone="review" icon="merge">
               Se parecen
@@ -848,7 +848,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
     }
   };
   return (
-    <div className="mm-rcard mm-prop">
+    <div className="mm-rcard is-calm mm-prop">
       <div className="mm-rcard-head">
         <StateBadge tone="review" icon={meta.icon}>
           Pilas propone · {meta.label}
@@ -947,7 +947,7 @@ function pendingWhy(n: MemNote, data: MemOverview): string {
 
 function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote; data: MemOverview; tone: StateTone; label: string; why: string; actions: ReactNode; onOpen: () => void }) {
   return (
-    <div className="mm-rcard">
+    <div className="mm-rcard is-calm">
       <div className="mm-rcard-head">
         <StateBadge tone={tone}>{label}</StateBadge>
         <span className="mm-why">

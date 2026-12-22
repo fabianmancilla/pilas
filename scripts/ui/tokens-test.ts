@@ -20,6 +20,13 @@ const RULES: Array<[string, RegExp]> = [
   ["un tamaño de letra a mano", /(?<![\w-])font:[^;}]*?\s\d+(?:\.\d+)?px[ /][^;}]*/g],
   ["un radio a mano", /border(?:-\w+)*-radius:[^;}]*(?<![\d.])(?:[3-9]|\d\d+)(?:\.\d+)?px[^;}]*/g],
 ];
+/**
+ * El azul dice tres cosas: corre, es la acción principal o tiene el foco del teclado (y a dónde cae lo que
+ * arrastras). Lo elegido, el cursor encima, las pestañas, los enlaces y las etiquetas van en tinta y gris
+ * (`--pick`). Si esto falla, casi siempre lo que falta es tamaño, aire o gris, no color.
+ */
+const BLUE = /\.filo|\.live|caret|\.pv-dot|\.spin\b|\.plan-dots|\.gap-sep|\.pi-check|\.history-pending|run-working|o-running|is-next|\.md a|button\.primary|is-dropping|is-over|drop-before|is-task-over|is-drag|is-pointing|\.dictado-barra|\.bank-slot|\.lm-bar|\.st-icon\.doing|\.sa-now|:focus/;
+
 /** Lo único permitido: máscaras (negro = se ve) y el fondo de un video. */
 const OK = /mask(?:-image)?:|\.pv-video/;
 
@@ -35,6 +42,12 @@ for (const p of others) {
       bad.push(`${p}:${text.slice(0, m.index).split("\n").length} · ${what}: ${m[0].trim().slice(0, 90)}`);
     }
 }
+for (const p of others)
+  for (const m of bare(read(p)).matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim().replace(/\s+/g, " ");
+    if (/(?<![\w-])font(?:-weight)?:\s*(?:[1-9]00|bold)\b/.test(m[2])) bad.push(`${p} · un peso a mano (--w-read, --w-name, --w-strong, --w-title): ${sel}`);
+    if (!BLUE.test(sel) && m[2].split(";").some((d) => /var\(--accent/.test(d) && !/outline/.test(d))) bad.push(`${p} · azul donde no toca (docs/DESIGN.md › Color y peso): ${sel}`);
+  }
 assert.deepEqual(bad, [], "usa un rol de src/ui/tokens.css (o agrégalo ahí si falta)");
 
 const code = [...css, ...globSync("**/*.{ts,tsx}", { cwd: SRC })].map((p) => read(p)).join("\n");

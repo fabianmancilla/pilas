@@ -23,7 +23,7 @@
 .pf-main > .ic {
   width: 22px;
   height: 22px;
-  color: var(--accent);
+  color: var(--text);
 }
 .pf-text {
   display: grid;

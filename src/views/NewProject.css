@@ -81,10 +81,10 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  font: 600 var(--fs-prose)/1.3 var(--display);
+  font: var(--w-title) var(--fs-prose)/1.3 var(--display);
 }
 .np-card h2 .ic {
-  color: var(--accent);
+  color: var(--text);
 }
 .np-sub {
   margin: -6px 0 0;
@@ -114,13 +114,13 @@
   align-items: center;
   padding: 10px 12px;
   border-radius: var(--r-m);
-  background: var(--accent-soft);
+  background: var(--pick);
   animation: rise-in 200ms var(--ease-out);
 }
 .np-chosen > .ic {
   width: 24px;
   height: 24px;
-  color: var(--accent);
+  color: var(--text);
 }
 .np-chosen-text {
   display: grid;
@@ -155,7 +155,7 @@
   color: var(--text-2);
 }
 .np-newline .path b {
-  font-weight: 600;
+  font-weight: var(--w-name);
   color: var(--text);
 }
 .np-newline i {

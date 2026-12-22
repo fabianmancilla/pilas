@@ -13,7 +13,7 @@
 }
 .ag-new h2 {
   margin: 0;
-  font: 600 var(--fs-body) var(--display);
+  font: var(--w-title) var(--fs-body) var(--display);
 }
 .ag-new p {
   margin: 0;
@@ -70,8 +70,10 @@
   border-radius: var(--r-m);
   display: grid;
   place-items: center;
-  font: 700 var(--fs-meta) var(--font);
-  color: var(--on-accent);
+  font: var(--w-name) var(--fs-meta) var(--font);
+  /* Un tinte para reconocerlo, no un bloque de color. */
+  background: color-mix(in srgb, var(--c) 13%, var(--card));
+  color: color-mix(in srgb, var(--c) 78%, var(--text));
 }
 .ag-main {
   min-width: 0;
@@ -79,7 +81,7 @@
   gap: 3px;
 }
 .ag-name {
-  font: 600 var(--fs-body) var(--font);
+  font: var(--w-name) var(--fs-body) var(--font);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -151,7 +153,7 @@
   cursor: pointer;
 }
 .ag-crumb button:hover {
-  color: var(--accent);
+  color: var(--text);
 }
 .ag-titlerow {
   display: flex;
@@ -170,7 +172,7 @@
   border: 0;
   border-radius: var(--r-s);
   background: none;
-  font: 600 var(--fs-title)/1.3 var(--display);
+  font: var(--w-title) var(--fs-title)/1.3 var(--display);
   letter-spacing: -0.005em;
   color: var(--text);
   overflow: hidden;
@@ -219,14 +221,14 @@
 }
 .ag-in h2 {
   margin: 0;
-  font: 600 var(--fs-body) var(--display);
+  font: var(--w-title) var(--fs-body) var(--display);
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 .ag-h2-side {
   margin-left: auto;
-  font: 400 var(--fs-meta) var(--font);
+  font: var(--w-read) var(--fs-meta) var(--font);
   color: var(--muted);
 }
 .ag-hint {
@@ -258,7 +260,7 @@
   gap: 8px;
 }
 .ag-lbl > label {
-  font: 600 var(--fs-meta)/1 var(--font);
+  font: var(--w-name) var(--fs-meta)/1 var(--font);
   color: var(--text-2);
 }
 .ag-lbl > span {
@@ -321,11 +323,11 @@
   box-shadow: var(--sh-well);
 }
 .ag-cap[aria-checked="true"] .dot {
-  background: radial-gradient(circle, var(--accent) 0 4px, var(--well-bg) 4.5px);
+  background: radial-gradient(circle, var(--text-2) 0 4px, var(--well-bg) 4.5px);
 }
 .ag-cap[aria-checked="true"] {
   box-shadow:
-    0 0 0 1.5px var(--accent),
+    0 0 0 1.5px var(--text),
     var(--sh-card);
 }
 .ag-cap b {
@@ -341,8 +343,8 @@
 }
 .ag-tools summary {
   cursor: pointer;
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--text);
+  font-weight: var(--w-name);
   width: max-content;
 }
 .ag-tool-grid {
@@ -378,17 +380,17 @@
   border-radius: var(--r-l);
   background: var(--well-bg);
   box-shadow: var(--sh-well);
-  font: 600 var(--fs-meta) var(--font);
+  font: var(--w-name) var(--fs-meta) var(--font);
   color: var(--muted);
   cursor: pointer;
 }
 .ag-chip[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  background: var(--pick);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .ag-chip .k {
-  font-weight: 400;
+  font-weight: var(--w-read);
   color: var(--faint);
 }
 .ag-testacts {
@@ -438,7 +440,7 @@
 }
 .ag-res-body :is(h1, h2, h3, h4) {
   margin: 12px 0 4px;
-  font: 600 var(--fs-body)/1.4 var(--display);
+  font: var(--w-title) var(--fs-body)/1.4 var(--display);
 }
 .ag-res-body > :first-child {
   margin-top: 0;
@@ -500,7 +502,7 @@
 }
 .ag-hist summary {
   cursor: pointer;
-  font: 600 var(--fs-meta) var(--font);
+  font: var(--w-name) var(--fs-meta) var(--font);
   color: var(--text-2);
 }
 .ag-hist ul {

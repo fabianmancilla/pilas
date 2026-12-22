@@ -52,7 +52,7 @@
   color: var(--err);
 }
 .filo.is-done {
-  color: var(--ok);
+  color: var(--faint);
 }
 .filo.is-queue {
   color: var(--muted);
@@ -122,7 +122,7 @@
   gap: 6px;
   border: 0;
   border-radius: var(--r-m);
-  font: 600 var(--fs-ui)/1 var(--font);
+  font: var(--w-name) var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
   color: var(--text);
@@ -166,7 +166,7 @@
 }
 .btn--ghost:hover {
   background: var(--hover);
-  color: var(--accent);
+  color: var(--text);
 }
 .btn--ghost:active {
   transform: scale(0.95);
@@ -186,6 +186,25 @@
 .btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+/* Lo que aún no se puede hacer no lleva el color de la acción. */
+.btn--primary:disabled:not(.is-sending) {
+  color: var(--muted);
+  background: var(--key-bg);
+  box-shadow: var(--sh-key);
+}
+/* Varias tarjetas con su acción: en reposo todas en gris; se enciende la de la tarjeta donde estás. Así hay una
+   sola acción principal a la vista. */
+.is-calm:not(:hover, :focus-within) .btn--primary {
+  color: var(--text);
+  background: var(--key-bg);
+  box-shadow: var(--sh-key);
+}
+.is-calm:not(:hover, :focus-within) .split-btn .btn--primary {
+  box-shadow: none;
+}
+.is-calm .btn--primary {
+  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-quick) ease, background var(--t-quick) ease, color var(--t-quick);
 }
 .btn.is-sending {
   pointer-events: none;
@@ -266,7 +285,7 @@
 .pop-menu > button:hover,
 .pop-menu > button:focus {
   outline: none;
-  background: var(--accent-soft);
+  background: var(--pick);
 }
 .pop-menu small {
   color: var(--muted);
@@ -286,7 +305,7 @@
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  font-weight: 500;
+  font-weight: var(--w-read);
   color: var(--text-2);
 }
 .select-btn .select-label {
@@ -311,13 +330,13 @@
   border-radius: var(--r-s);
   background: none;
   box-shadow: none;
-  font: 500 var(--fs-meta)/1 var(--font);
+  font: var(--w-read) var(--fs-meta)/1 var(--font);
   color: var(--muted);
   gap: 4px;
   transition: color var(--t-quick), background var(--t-quick);
 }
 .select--quiet .select-btn:hover {
-  color: var(--accent);
+  color: var(--text);
   background: var(--hover);
 }
 .select--quiet .select-btn:disabled {
@@ -356,10 +375,10 @@
   grid-row: 2;
 }
 .pop-menu.is-list > button.is-selected {
-  color: var(--accent);
+  color: var(--text);
 }
 .pop-menu.is-list > button.is-selected > .ic {
-  color: var(--accent);
+  color: var(--text);
 }
 .pop-menu .pop-check {
   display: grid;
@@ -367,13 +386,13 @@
   grid-column: 3;
   grid-row: 1;
   width: 16px;
-  color: var(--accent);
+  color: var(--text);
 }
 .pop-menu .pop-group {
   white-space: normal;
   line-height: 1.35;
   padding: 8px 10px 3px;
-  font: 600 var(--fs-micro)/1 var(--font);
+  font: var(--w-name) var(--fs-micro)/1 var(--font);
   color: var(--muted);
 }
 /* Microinteracciones de las listas: presionar hunde la tecla (o encoge la quieta), el caret gira al abrir,
@@ -417,7 +436,7 @@
 }
 .iconbtn:hover {
   background: var(--hover);
-  color: var(--accent);
+  color: var(--text);
 }
 .iconbtn:active {
   transform: scale(0.95);
@@ -439,43 +458,24 @@
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 8px 0 7px;
   flex: none;
-  border-radius: var(--r-s);
-  font: 600 var(--fs-micro)/1 var(--font);
+  font: var(--w-name) var(--fs-meta)/1 var(--font);
   white-space: nowrap;
-}
-.state-badge--need {
-  background: var(--warn-tint);
-  color: var(--warn-ink);
-}
-.state-badge--review {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.state-badge--fail {
-  background: var(--err-soft);
-  color: var(--err);
-}
-.state-badge--ok {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.state-badge--routine {
-  background: var(--sunken);
   color: var(--text-2);
 }
-/* Trabajando y En cola (la línea de estado de la conversación, F5.3). */
-.state-badge--run {
-  background: var(--accent-soft);
-  color: var(--accent);
+/* El color va en el ícono; la palabra, en tinta. */
+.state-badge--need > .ic {
+  color: var(--warn);
 }
+.state-badge--fail > .ic {
+  color: var(--err);
+}
+/* Trabajando y En cola (la línea de estado de la conversación, F5.3). */
 .state-badge .filo {
   height: 11px;
   margin: 0 1px 0 2px;
 }
 .state-badge--queued {
-  background: var(--sunken);
   color: var(--muted);
 }
 
@@ -510,41 +510,37 @@
   width: 12px;
   height: 12px;
 }
-.tag--accent {
-  background: var(--accent-soft);
-  color: var(--accent);
+/* A qué pertenece y lo vencido: sin caja. */
+.tag--accent,
+.tag--warn {
+  padding: 0;
+  background: none;
+  color: var(--muted);
 }
 .tag--warn {
-  background: var(--warn-soft);
   color: var(--warn-ink);
 }
 .tag--sm {
   gap: 4px;
   height: 20px;
+  font-size: var(--fs-meta);
+}
+.tag--sm:not(.tag--accent, .tag--warn) {
   padding: 0 7px;
   font-size: var(--fs-micro);
 }
 
-/* Contadores: teñidos y planos. Naranja = te necesita; azul = corre; gris = lo demás. */
+/* Contadores: el número, sin caja. Naranja = te necesita; lo demás, gris. */
 .counter {
   display: inline-block;
   flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--r-m);
-  background: var(--warn-tint);
   color: var(--warn-ink);
-  font: 600 var(--fs-micro)/20px var(--font);
-  text-align: center;
+  font: var(--w-name) var(--fs-ui)/20px var(--font);
+  font-variant-numeric: tabular-nums;
 }
-.counter--calm {
-  background: var(--sunken);
-  color: var(--text-2);
-}
-.counter--run {
-  background: var(--accent-soft);
-  color: var(--accent);
+.counter:is(.counter--calm, .counter--run) {
+  color: var(--muted);
+  font-weight: var(--w-read);
 }
 
 /* El estado de una tarea en un ícono (StateIcon): el mismo color en el menú, Inicio, el proyecto y la ruta. */
@@ -624,7 +620,7 @@
 }
 .col-head h1 {
   margin: 0;
-  font: 600 var(--fs-title)/1.2 var(--display);
+  font: var(--w-title) var(--fs-title)/1.2 var(--display);
   letter-spacing: -0.005em;
 }
 
@@ -687,24 +683,30 @@
   min-width: 0;
 }
 .form-field > label {
-  font: 600 var(--fs-meta)/1 var(--font);
+  font: var(--w-name) var(--fs-meta)/1 var(--font);
   color: var(--text-2);
 }
 .form-field .optional {
-  font-weight: 400;
+  font-weight: var(--w-read);
   color: var(--muted);
 }
+/* Se sabe que se toca por su subrayado, no por el azul. */
 .linkbtn {
   padding: 0;
   border: 0;
   border-radius: var(--r-xs);
   background: none;
-  color: var(--accent);
-  font: 600 var(--fs-meta)/1.2 var(--font);
+  color: var(--text-2);
+  font: var(--w-read) var(--fs-meta)/1.3 var(--font);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
   cursor: pointer;
+  transition: color var(--t-quick), text-decoration-color var(--t-quick);
 }
 .linkbtn:hover {
-  text-decoration: underline;
+  color: var(--text);
+  text-decoration-color: currentColor;
 }
 .linkbtn:focus-visible {
   outline: 2px solid var(--accent);
@@ -722,7 +724,7 @@
   padding: 0 18px;
   border-radius: inherit;
   background: color-mix(in srgb, var(--card) 94%, transparent);
-  font: 600 var(--fs-body)/1.2 var(--font);
+  font: var(--w-read) var(--fs-body)/1.2 var(--font);
   color: var(--text);
   animation: fade-in var(--t-quick) var(--ease-out) both;
 }
@@ -745,7 +747,7 @@
   color: var(--muted);
 }
 .outcome.info {
-  color: var(--accent);
+  color: var(--text);
 }
 .outcome.info .oc {
   stroke-dasharray: none;
@@ -823,7 +825,7 @@
   border-radius: var(--r-s);
   background: var(--tip-bg);
   color: var(--note-ink);
-  font: 500 var(--fs-meta)/1.35 var(--font);
+  font: var(--w-read) var(--fs-meta)/1.35 var(--font);
   white-space: pre-line;
   box-shadow: var(--sh-md);
   pointer-events: none;
@@ -919,7 +921,7 @@
   border-radius: var(--r-s);
   background: var(--note-btn);
   color: var(--note-ink);
-  font: 600 var(--fs-meta)/1.2 var(--font);
+  font: var(--w-name) var(--fs-meta)/1.2 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick), transform var(--t-press);
@@ -966,7 +968,7 @@
 .form-field > .select .select-btn, label.field > .select .select-btn { width: 100%; justify-content: space-between; }
 .setting-row > .select { max-width: 55%; }
 .ms-field-row > .select { min-width: 0; }
-.ms-task.select--quiet .select-btn { font-size: var(--fs-meta); color: var(--accent); }
+.ms-task.select--quiet .select-btn { font-size: var(--fs-meta); color: var(--text); }
 
 /* ----- Un renglón que se abre (Fold) ----- */
 .fold-row + .fold-row {
@@ -984,7 +986,7 @@
   border-radius: var(--r-m);
   background: none;
   color: var(--text);
-  font: 500 var(--fs-ui)/1.35 var(--font);
+  font: var(--w-read) var(--fs-ui)/1.35 var(--font);
   text-align: left;
 }
 button.fold-h {
@@ -1001,12 +1003,12 @@ button.fold-h:focus-visible {
 .fold-v {
   justify-self: end;
   color: var(--muted);
-  font-weight: 400;
+  font-weight: var(--w-read);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 .fold-v > b {
-  font-weight: 600;
+  font-weight: var(--w-name);
   color: var(--text);
 }
 .fold-c {
@@ -1074,17 +1076,17 @@ button.fold-h:focus-visible {
   border-radius: var(--r-s);
   background: var(--sunken);
   color: var(--text-2);
-  font: 500 var(--fs-meta)/1 var(--font);
+  font: var(--w-read) var(--fs-meta)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
 }
 .cal-quick > button:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--pick);
+  color: var(--text);
 }
 .cal-quick > button.is-on {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--text-2);
+  color: var(--lienzo-bg);
 }
 .cal-quick > button:last-child:not(:nth-child(3)) {
   margin-left: auto;
@@ -1099,7 +1101,7 @@ button.fold-h:focus-visible {
 }
 .cal-head > b {
   flex: 1;
-  font: 600 var(--fs-ui)/1 var(--font);
+  font: var(--w-name) var(--fs-ui)/1 var(--font);
 }
 .cal-grid {
   display: grid;
@@ -1131,12 +1133,12 @@ button.fold-h:focus-visible {
   color: var(--border-strong);
 }
 .cal-grid > .is-today {
-  font-weight: 700;
-  color: var(--accent);
+  font-weight: var(--w-name);
+  color: var(--text);
 }
 .cal-grid > .is-on {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--text-2);
+  color: var(--lienzo-bg);
 }
 :is(.datef-btn, .cal-quick > button, .cal-grid > button):focus-visible {
   outline: 2px solid var(--accent);

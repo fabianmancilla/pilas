@@ -568,7 +568,7 @@ function AttCard({
   const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
   const gone = fx?.phase === "gone";
   return (
-    <div className={`att-card${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}`} data-id={item.id}>
+    <div className={`att-card is-calm${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}`} data-id={item.id}>
       <div className="in">
         <article ref={box} className="att-box" tabIndex={-1} data-card={item.id}>
           <div className="card-hd">

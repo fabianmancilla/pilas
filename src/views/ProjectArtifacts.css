@@ -61,7 +61,7 @@
 .pa-name {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-weight: var(--w-name);
   font-size: var(--fs-body);
   line-height: 1.35;
   color: var(--text);
@@ -85,7 +85,7 @@
 .pa-from {
   justify-self: start;
   min-width: 0;
-  font-weight: 400;
+  font-weight: var(--w-read);
   font-size: var(--fs-ui);
   line-height: 1.4;
   color: var(--muted);
@@ -93,7 +93,7 @@
   overflow-wrap: anywhere;
 }
 .pa-from:hover {
-  color: var(--accent);
+  color: var(--text);
 }
 .pa-rows {
   display: grid;

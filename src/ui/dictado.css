@@ -17,13 +17,13 @@
 }
 .dictado-btn.is-on,
 .compose .dictado-btn.iconbtn.cbtn.is-on {
-  color: var(--on-accent);
+  color: var(--lienzo-bg);
   background: var(--err);
   animation: dictado-pulso 1.4s var(--ease-out) infinite;
 }
 .dictado-btn.is-on:hover,
 .compose .dictado-btn.iconbtn.cbtn.is-on:hover {
-  color: var(--on-accent);
+  color: var(--lienzo-bg);
 }
 @keyframes dictado-pulso {
   0% {

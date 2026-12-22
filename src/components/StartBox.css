@@ -75,7 +75,7 @@
   transition: background var(--t-quick);
 }
 .start-hit:hover {
-  background: var(--accent-soft);
+  background: var(--pick);
 }
 .start-hit:focus-visible {
   outline: 2px solid var(--accent);
@@ -86,7 +86,7 @@
   color: var(--muted);
 }
 .start-hit > b {
-  font-weight: 600;
+  font-weight: var(--w-name);
   overflow-wrap: anywhere;
 }
 .start-hit > span {

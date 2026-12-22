@@ -33,17 +33,27 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 |---|---|
 | Superficies | `--desk` (escritorio) · `--lienzo-bg` (la hoja) · `--card` (tarjeta) · `--sunken`, `--code-bg`, `--well-bg` (hundido) · `--page` (contenido ajeno: blanco también de noche) |
 | Líneas y texto | `--hairline`, `--border`, `--border-strong` · `--text`, `--text-2`, `--muted`, `--faint` |
-| **Azul: es de Pilas** (trabaja, se puede tocar) | `--accent`, `--accent-soft`, `--accent-line`, `--on-accent`, `--ring` |
+| **Azul: es de Pilas** (corre, la acción principal, el foco) | `--accent`, `--accent-soft`, `--accent-line`, `--on-accent`, `--ring` |
 | **Naranja: es tuyo** (te toca, te espera, lleva rato callado) | `--warn`, `--warn-soft`, `--warn-tint`, `--warn-line`, `--warn-ink` |
 | Entregado y hecho: tinta | `--ok`, `--ok-soft`, `--ok-line` |
+| Lo elegido y el cursor encima en una lista: gris | `--pick`, `--pick-ink`, `--hover` |
 | Falló | `--err`, `--err-soft`, `--err-line`, `--err-ink` |
 | Tu mensaje | `--me-bg`, `--me-ink` |
 | Diferencias y código | `--add-*`, `--del-*`, `--syn-*` |
 | Grupos (memoria, agentes) | `--cat-0` … `--cat-11`: no dicen nada más |
 
-**Vidrio esmerilado.** Solo lo que flota sobre algo, en tres niveles: `--pane-bg` (menú y Ficha: detrás no pasa nada, no gasta desenfoque) · `--glass-bar` + `--blur-bar` (encabezado de la conversación y lo que pasa tras la caja de escribir) · `--glass` + `--blur` (bandeja y panel «En marcha», barra de selección), con `--glass-need` cuando te toca. Todos llevan su canto de luz (`--sh-glass`) y un grano fino. Lo que se lee largo va siempre sobre papel. Los menús y listas son sólidos: nacen dentro de algo que ya tiene vidrio y el suyo no vería lo de atrás. Con «Vidrio: Sólido» o «Reducir transparencia» del sistema (`data-glass="solid"`) son las mismas piezas sin ver a través.
+**Color y peso: poco, y siempre con motivo** (corrección de Fabian, 22 dic: «exagerado en el uso de colores de acento… lo mismo con las negritas»; en Inicio el 38 % del texto iba en semibold y había cinco botones azules a la vez).
 
-**Tipografía:** **Atkinson Hyperlegible Next** para todo y **Atkinson Hyperlegible Mono** solo en comandos, rutas y tiempos (Braille Institute, SIL OFL 1.1; `ui/fonts/`, variables 200–800). Embebidas, para que Pilas se vea igual en macOS y en Windows. No traen flechas ni ✓: esos los pone la letra del sistema. Los títulos son la misma letra a `--w-display` (680) y `--ls-display`. Sin versalitas. Siete tamaños por lo que son: `--fs-micro` 11.5 (globo, tecla) · `--fs-meta` 12.5 (dato) · `--fs-ui` 13.5 · `--fs-body` 14.5 · `--fs-prose` 16 · `--fs-title` 17.5 · `--fs-big` 21.
+- **Azul, tres usos**: lo que corre (el filo), la acción principal de la pantalla —una— y el foco del teclado. Nunca para «elegido», pestañas, enlaces, etiquetas ni el cursor encima: eso es tinta y `--pick`.
+- **Naranja, en la marca**: el filo, el ícono o un número. Ni rellenos ni frases enteras; una vez por renglón.
+- **Una acción encendida.** Con varias tarjetas (`.is-calm`), sus botones van en gris y se enciende el de la tarjeta donde estás. «Empezar» se enciende cuando ya escribiste algo; lo que aún no se puede hacer no lleva color.
+- **Peso**: `--w-read` para todo; `--w-name` nombra algo (un botón, el título de una tarjeta); `--w-title`, un título por zona; `--w-strong`, solo dentro de la prosa. Los títulos de una lista van en normal: los separa el gris de lo de abajo.
+- **Contraste**: el carril de las teclas y tu mensaje son grises suaves, no negros.
+- Si algo no se distingue, primero tamaño, aire o gris. `scripts/ui/tokens-test.ts` falla con un azul donde no toca o un peso a mano.
+
+**Vidrio esmerilado.** Solo lo que flota sobre algo, en tres niveles: `--pane-bg` (menú y Ficha: detrás no pasa nada, no gasta desenfoque) · `--glass-bar` + `--blur-bar` (encabezado de la conversación y lo que pasa tras la caja de escribir) · `--glass` + `--blur` (bandeja y panel «En marcha», barra de selección). Todos llevan su canto de luz (`--sh-glass`) y un grano fino. Lo que se lee largo va siempre sobre papel. Los menús y listas son sólidos: nacen dentro de algo que ya tiene vidrio y el suyo no vería lo de atrás. Con «Vidrio: Sólido» o «Reducir transparencia» del sistema (`data-glass="solid"`) son las mismas piezas sin ver a través.
+
+**Tipografía:** **Atkinson Hyperlegible Next** para todo y **Atkinson Hyperlegible Mono** solo en comandos, rutas y tiempos (Braille Institute, SIL OFL 1.1; `ui/fonts/`, variables 200–800). Embebidas, para que Pilas se vea igual en macOS y en Windows. No traen flechas ni ✓: esos los pone la letra del sistema. Los títulos son la misma letra a `--w-title` y `--ls-display`. Sin versalitas. Siete tamaños por lo que son: `--fs-micro` 11.5 (globo, tecla) · `--fs-meta` 12.5 (dato) · `--fs-ui` 13.5 · `--fs-body` 14.5 · `--fs-prose` 16 · `--fs-title` 17.5 · `--fs-big` 21.
 
 **Forma:** radios `--r-xs` 4, `--r-s` 5, `--r-m` 9, `--r-l` 13; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
 
@@ -88,9 +98,9 @@ Planas: sin brillo ni sombra.
 
 - **`Filo`: de quién es el turno, en 3 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work` azul (con `k`, avance **conocido** del plan, se llena desde abajo; sin él va y viene: un nivel inventado se leería como dato) · `turn` naranja · `fail` rojo · `done` tinta (entregó) · `queue` punteado · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
 
-- `StateBadge`: el tipo de aviso con palabra, color e ícono. Tonos: `need` (naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok` y `review` (tinta), `routine` (gris: «Rutina»), `run` (azul, con su filo) y `queued` (gris).
+- `StateBadge`: el tipo de aviso, sin caja: el color va en el ícono y la palabra en tinta. Tonos: `need` (ícono naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok`, `review` y `routine` (gris), `run` (con su filo) y `queued` (gris).
 - `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo. `icon` pone un ícono chico antes, `tone="accent"` dice a qué pertenece («ya es «Pilas»») y `small` es para filas densas (listas de carpetas).
-- `Counter`: un número teñido. `warn` (naranja) si algo te necesita, `run` (azul) para lo que corre y `calm` (gris) para lo demás; da un brinco breve cuando cambia.
+- `Counter`: un número, sin caja. Naranja si algo te necesita, gris (`run`, `calm`) para lo demás; da un brinco breve cuando cambia.
 
 El modelo y el costo no van en las tarjetas: se ven en la tarea.
 
@@ -202,7 +212,7 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 - **Saltar a algo plegado** (`work/reveal.ts`): `revealItem(id)` despliega su turno antes de buscarlo. Toda liga a un punto de la conversación pasa por ahí.
 - **Entrega** (`.deliver`): cierra cada turno terminado; una línea plana — `✓ Entregó · N pasos · archivos · Ver cambios` — sin otra tarjeta.
 - **Un subagente, una tarjeta** (`work/Agents.tsx`), lo haya lanzado quien sea: Claude Code llamado desde GLM (herramienta `claude_code`, leída en `work/claudeCall.ts`) se ve igual que un `Agent`. Su avance solo existe mientras corre, y se detiene con la tarea: no tiene «Detener» propio. Un reporte de más de 600 caracteres lleva «Ver completo».
-- **Decisión** (`work/Decision.tsx`): el mismo esqueleto para la pregunta del modelo (`:::opciones`), el permiso y la pregunta de Pi. Papel naranja (los valores de `.wcard.is-need`), la pregunta a `--fs-title`, el comando en `.out`, y las opciones como **renglones** (`.dopt`: radio, etiqueta, razón en una línea, `Recomendada`, su número). Teclado: `1…n` elige, `Enter` manda; nada se manda sin elegir (un permiso no se concede por accidente). Un clic manda directo. Debajo, la nota y las teclas.
+- **Decisión** (`work/Decision.tsx`): el mismo esqueleto para la pregunta del modelo (`:::opciones`), el permiso y la pregunta de Pi. Tarjeta blanca más arriba que lo demás (`--sh-md`), con el naranja solo en su ícono; la pregunta a `--fs-big`, el comando en `.out`, y las opciones como **renglones** (`.dopt`: radio, etiqueta, razón en una línea, `Recomendada`, su número). Teclado: `1…n` elige, `Enter` manda; nada se manda sin elegir (un permiso no se concede por accidente). Un clic manda directo. Debajo, la nota y las teclas.
 - **Barra de escribir flotante** (`.conv-dock` absoluto; lo que pasa detrás se empaña poco a poco; `.conv-scroll` deja 190 px abajo): la **cápsula** 3D (tokens `--cap-bg`, `--sh-cap`, foco con `--focus-halo`), dentro adjuntar y dictar planos y solo **Enviar** con relieve (`.cbtn--send`); Detener, plano. Debajo, la línea de estado a `--fs-status` con modelo, razonamiento (compacto, solo si el modelo tiene algo que elegir), permisos y memoria como `Select` quiet; el modelo es lo único que se recorta.
 - **Lo que te necesita** cuenta como visible solo si queda por encima de la barra flotante (`checkNeed` descuenta el alto de `.conv-dock`).
 - **Encabezado en una línea, de vidrio** (`.cab`, portal a `#tb-slot`): proyecto / título · `vencida` · **Cambios N** · **Artifacts N** · **Ficha** · Cerrar · `···`. La Ficha va en la orilla derecha (abajo). Las propuestas para la ruta se deciden al final de la conversación que las hizo, no en la orilla.

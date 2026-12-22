@@ -4,7 +4,7 @@
  * Los agentes son los `.md` de pi-subagents (src-tauri/src/agents.rs); probar corre el agente en una
  * copia con hasta 3 modelos (engine/scripts/agent-test.mjs).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
@@ -172,7 +172,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
 
   const row = (key: string, label: string, desc: string, model: string, caps: AgentCaps, right: React.ReactNode, onOpen: () => void) => (
     <button type="button" className="ag-row" key={key} onClick={onOpen}>
-      <span className="ag-av" style={{ background: colorOf(label) }}>
+      <span className="ag-av" style={{ "--c": colorOf(label) } as CSSProperties}>
         {initials(label)}
       </span>
       <span className="ag-main">

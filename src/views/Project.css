@@ -31,7 +31,7 @@
 .pj-addtab,
 .pj-more {
   font-size: var(--fs-ui);
-  font-weight: 500;
+  font-weight: var(--w-read);
 }
 .pj-more {
   justify-self: start;
@@ -61,7 +61,7 @@
   max-width: 260px;
 }
 .pj-spend {
-  font-weight: 500;
+  font-weight: var(--w-read);
   color: var(--muted);
 }
 
@@ -105,7 +105,7 @@
 }
 .pj-row.is-selected,
 .pj-row.is-selected:hover {
-  background: var(--accent-soft);
+  background: var(--pick);
   box-shadow: none;
 }
 /* La casilla ocupa el lugar del estado mientras pasas el cursor o eliges varias. */
@@ -115,7 +115,7 @@
   width: 15px;
   height: 15px;
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--text-2);
   cursor: pointer;
   opacity: 0;
 }
@@ -139,7 +139,7 @@
 }
 .pj-title {
   overflow-wrap: anywhere;
-  font-weight: 500;
+  font-weight: var(--w-read);
   font-size: var(--fs-body);
   line-height: 1.35;
   color: var(--text);
@@ -172,10 +172,10 @@
   height: 14px;
 }
 .pj-act.is-sun.is-on {
-  color: var(--warn);
+  color: var(--text);
 }
 .pj-act.is-run {
-  color: var(--accent);
+  color: var(--text);
 }
 .pj-act.is-done {
   transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press);
@@ -205,7 +205,7 @@
 .pj-today {
   flex: none;
   display: grid;
-  color: var(--warn);
+  color: var(--muted);
 }
 .pj-acts {
   position: absolute;

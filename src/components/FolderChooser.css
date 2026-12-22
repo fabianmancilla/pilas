@@ -9,7 +9,7 @@
 }
 .fc h5 {
   margin: 4px 8px 6px;
-  font: 600 var(--fs-micro)/1 var(--font);
+  font: var(--w-name) var(--fs-micro)/1 var(--font);
   color: var(--muted);
 }
 .fc .facts {
@@ -75,7 +75,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-ui);
-  font-weight: 600;
+  font-weight: var(--w-name);
 }
 .fc-sug .m {
   grid-column: 2 / 4;
@@ -121,12 +121,12 @@
 .fc-crumbs > :last-child button,
 .fc-crumbs > button:only-child {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--w-name);
 }
 .fc-crumbs button:hover,
 .fc-crumbs button:focus-visible {
   background: var(--hover);
-  color: var(--accent);
+  color: var(--text);
   outline: none;
 }
 .fc-crumbs .sep {
@@ -203,7 +203,7 @@
   height: 22px;
 }
 .fc-drop b {
-  font-weight: 600;
+  font-weight: var(--w-name);
   color: var(--text-2);
 }
 .app.is-dropping .fc-drop {

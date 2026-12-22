@@ -15,7 +15,7 @@
 .mr-act { text-align: right; font-size: var(--fs-meta); }
 .mr-act .linkbtn { padding: 4px 0; font-size: var(--fs-meta); }
 .mr-wait { color: var(--muted); }
-.mr-row.is-quiet .mr-when { color: var(--warn-ink); font-weight: 600; }
+.mr-row.is-quiet .mr-when { color: var(--warn-ink); font-weight: var(--w-read); }
 .mr-row.is-ended { color: var(--muted); }
 .mr-row.is-ended .mr-main { color: var(--muted); cursor: default; }
 
@@ -27,23 +27,19 @@
 .mr-steps > .step { min-height: 26px; padding: 2px 0; }
 .mr-steps p { margin: 0; font-size: var(--fs-meta); color: var(--muted); }
 .mr-out { max-height: 160px; overflow: auto; font: var(--fs-meta)/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.mr-force { display: flex; align-items: center; gap: 8px; margin: 0 0 4px 15px; padding: 8px 8px 8px 12px; border-radius: var(--r-s); background: var(--warn-soft); font-size: var(--fs-ui); color: var(--text-2); animation: rise-in var(--t-move) var(--ease-out); }
+.mr-force { display: flex; align-items: center; gap: 8px; margin: 0 0 4px 15px; padding: 8px 8px 8px 12px; border-radius: var(--r-s); background: var(--sunken); font-size: var(--fs-ui); color: var(--text-2); animation: rise-in var(--t-move) var(--ease-out); }
 .mr-force > span { flex: 1 1 auto; min-width: 0; }
-.mr-force b { color: var(--warn-ink); }
+.mr-force b { color: var(--text); }
 
 /* La bandeja, sobre la caja de escribir. */
 .mr-tray { min-width: 0; padding: 0 12px; border-radius: var(--r-l); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-glass); animation: rise-in var(--t-move) var(--ease-out); }
-.mr-tray.is-quiet { background: var(--glass-need); box-shadow: var(--sh-glass), 0 0 0 1px var(--warn-line); }
 .mr-tray header { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .mr-head { flex: 1 1 auto; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 0; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-ui); text-align: left; cursor: pointer; }
 .mr-head .mr-dot { flex: none; }
-.mr-head b { flex: none; font-weight: 600; color: var(--text); }
+.mr-head b { flex: none; font-weight: var(--w-name); color: var(--text); }
 .mr-head b span { display: inline-block; }
 .mr-sum { min-width: 0; overflow-wrap: anywhere; }
-.mr-tray.is-quiet .mr-sum { color: var(--warn-ink); }
 .mr-body { max-height: min(44vh, 372px); overflow: auto; padding-bottom: 4px; scrollbar-width: thin; }
-.mr-tray.is-quiet .mr-row + .mr-row { border-color: var(--warn-line); }
-.mr-tray.is-quiet :is(.mr-steps, .mr-out, .mr-force) { background: var(--card); }
 /* La conversación baja lo que ocupa la bandeja (`--tray-h`, medida en RunningTray): el final nunca queda detrás. */
 .task .stream.conv-scroll { padding-bottom: calc(190px + var(--tray-h, 0px)); }
 /* En Contexto va alineada con los demás renglones del panel. */
@@ -59,8 +55,8 @@
 .mr-tasks { min-height: 0; overflow: auto; padding: 0 16px 12px; scrollbar-width: thin; }
 .mr-task { padding: 8px 0; border-top: 1px solid var(--hairline); }
 .mr-thead { display: flex; align-items: baseline; gap: 12px; }
-.mr-title { flex: 1 1 auto; min-width: 0; padding: 4px 0; border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: 600 var(--fs-body)/1.35 var(--font); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.mr-title:hover { color: var(--accent); }
+.mr-title { flex: 1 1 auto; min-width: 0; padding: 4px 0; border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: var(--w-name) var(--fs-body)/1.35 var(--font); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.mr-title:hover { color: var(--text); }
 .mr-thead .linkbtn { flex: none; font-size: var(--fs-meta); }
 .mr-doing { margin: 0 0 4px; font-size: var(--fs-meta); color: var(--muted); overflow-wrap: anywhere; }
 .mr-task > .mr-list { padding-left: 12px; }
