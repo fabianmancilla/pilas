@@ -17,20 +17,20 @@
 }
 .dictado-btn.is-on,
 .compose .dictado-btn.iconbtn.cbtn.is-on {
-  color: #fff;
+  color: var(--on-accent);
   background: var(--err);
   animation: dictado-pulso 1.4s var(--ease-out) infinite;
 }
 .dictado-btn.is-on:hover,
 .compose .dictado-btn.iconbtn.cbtn.is-on:hover {
-  color: #fff;
+  color: var(--on-accent);
 }
 @keyframes dictado-pulso {
   0% {
-    box-shadow: 0 0 0 0 rgba(184, 48, 47, 0.45);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--err) 45%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 8px rgba(184, 48, 47, 0);
+    box-shadow: 0 0 0 8px transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -44,7 +44,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -68,9 +68,9 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-m);
-  background: var(--surface-2);
+  background: var(--card);
   box-shadow: var(--sh-md);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--text);
   animation: menu-in var(--t-quick) var(--ease-out);

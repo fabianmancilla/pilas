@@ -8,16 +8,16 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 16px 12px 10px 18px;
-  border-radius: 16px;
+  border-radius: var(--r-l);
   background: var(--cap-bg);
   box-shadow: var(--sh-cap);
   transition: box-shadow var(--t-quick);
 }
 .start-box:focus-within {
-  box-shadow: var(--sh-cap), 0 0 0 3px rgba(31, 58, 138, 0.18);
+  box-shadow: var(--sh-cap), var(--focus-halo);
 }
 .start-box.is-drop {
-  outline: 2px dashed rgba(31, 58, 138, 0.45);
+  outline: 2px dashed var(--ring);
   outline-offset: 3px;
 }
 .start-box > textarea {
@@ -31,7 +31,7 @@
   box-shadow: none;
   resize: none;
   color: var(--text);
-  font: 16px/1.5 var(--font);
+  font: var(--fs-title)/1.5 var(--font);
 }
 .start-box > textarea::placeholder {
   color: var(--muted);
@@ -66,10 +66,10 @@
   min-height: 32px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--text);
-  font: 13px/1.4 var(--font);
+  font: var(--fs-ui)/1.4 var(--font);
   text-align: left;
   cursor: pointer;
   transition: background var(--t-quick);

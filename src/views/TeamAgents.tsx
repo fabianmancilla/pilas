@@ -51,7 +51,8 @@ const TOOLS: [string, string][] = [
 ];
 const CAP_TOOLS: Record<AgentCaps, string[]> = { mirar: ["read", "grep", "find", "ls", "bash"], editar: ["read", "grep", "find", "ls", "bash", "edit", "write"], todo: [] };
 const THINK = ["no", "bajo", "medio", "alto"];
-const COLORS = ["#2f4fae", "#1a8a4a", "#a8571a", "#7a3fb0", "#2b7a8c", "#8a2f5a"];
+/** Un color por agente, siempre el mismo (tokens.css › --cat-*). */
+const COLORS = [0, 1, 2, 3, 4, 6].map((n) => `var(--cat-${n})`);
 
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 const initials = (s: string) =>

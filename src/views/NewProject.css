@@ -47,7 +47,7 @@
 .np-lead {
   max-width: 660px;
   margin: 0 0 18px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   color: var(--text-2);
 }
@@ -57,7 +57,7 @@
   border-radius: var(--r-m);
   background: var(--warn-soft);
   color: var(--warn-ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .np-cards {
   display: grid;
@@ -70,10 +70,10 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid rgba(30, 40, 70, 0.08);
+  border: 1px solid var(--hairline);
   border-radius: var(--r-m);
   /* La misma superficie que las tarjetas de Inicio. */
-  background: linear-gradient(180deg, #fff, #fcfdfe);
+  background: var(--card);
   box-shadow: var(--sh-card);
 }
 .np-card h2 {
@@ -81,14 +81,14 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  font: 600 15px/1.3 var(--display);
+  font: 600 var(--fs-prose)/1.3 var(--display);
 }
 .np-card h2 .ic {
   color: var(--accent);
 }
 .np-sub {
   margin: -6px 0 0;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -101,7 +101,7 @@
 }
 .np-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -128,11 +128,11 @@
   min-width: 0;
 }
 .np-chosen-text b {
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 .np-chosen-text .path {
   overflow-wrap: anywhere;
-  font: 11.5px/1.4 var(--mono);
+  font: var(--fs-meta)/1.4 var(--mono);
   color: var(--text-2);
 }
 .np-chosen .facts {
@@ -143,7 +143,7 @@
 /* «Carpeta nueva: …» mientras escribes el nombre. */
 .np-newline {
   margin: -4px 2px 0;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;

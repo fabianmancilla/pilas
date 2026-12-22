@@ -125,7 +125,7 @@
 }
 .app > .now-panel {
   width: var(--now-w);
-  border-left: 1px solid rgba(255, 255, 255, 0.8);
+  border-left: 1px solid var(--pane-line);
 }
 
 /* ----- Menú ----- */
@@ -158,10 +158,10 @@
 .nav-brand .test-tag {
   margin-left: 8px;
   padding: 3px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--warn-tint);
   color: var(--warn-ink);
-  font: 700 10.5px/1 var(--font);
+  font: 700 var(--fs-micro)/1 var(--font);
   font-style: normal;
   letter-spacing: 0.06em;
   align-self: center;
@@ -175,21 +175,21 @@
   padding: 0 10px;
   overflow: hidden;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   color: var(--text);
-  background: linear-gradient(145deg, #ffffff, #eef1f6);
-  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), var(--groove);
-  font: 600 13px/1 var(--font);
+  background: var(--key-bg);
+  box-shadow: var(--sh-key);
+  font: 600 var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick), box-shadow var(--t-press);
 }
 .newtask:hover {
-  background: linear-gradient(145deg, #ffffff, #f4f6fa);
+  background: var(--key-bg-hover);
 }
 .newtask:is(:active, .is-pressed) {
-  background: linear-gradient(145deg, #e9edf3, #f6f8fb);
-  box-shadow: inset 2px 2px 4px rgba(20, 28, 50, 0.2), inset -1px -1px 2px rgba(255, 255, 255, 0.9), var(--groove);
+  background: var(--key-bg-on);
+  box-shadow: var(--sh-key-on);
 }
 .newtask:focus-visible {
   outline: 2px solid var(--accent);
@@ -199,10 +199,10 @@
   margin-left: auto;
   padding: 1px 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--sunken);
   color: var(--muted);
-  font: 11px var(--mono);
+  font: var(--fs-micro) var(--mono);
 }
 .nav-panel .scroll {
   overflow-x: hidden;
@@ -224,7 +224,7 @@
   height: calc(36px - 4px * var(--side-k));
   padding: 0 8px 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--text-2);
   font: inherit;
@@ -233,14 +233,14 @@
   transition: transform var(--t-press) var(--ease-out), background var(--t-quick), color var(--t-quick);
 }
 .nav-link:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text);
 }
 .nav-link[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
+  background: var(--sel-bg);
   color: var(--accent);
   font-weight: 600;
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
+  box-shadow: var(--sh-sel);
 }
 .nav-link:active {
   transform: scale(0.98);
@@ -270,10 +270,10 @@
   width: 24px;
   height: 24px;
   margin-top: -12px;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: var(--sunken);
   color: var(--text-2);
-  font: 700 11px/1 var(--font);
+  font: 700 var(--fs-micro)/1 var(--font);
   opacity: var(--mini);
   pointer-events: none;
 }
@@ -291,9 +291,9 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--fs-micro);
   line-height: 16px;
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
+  box-shadow: 0 0 0 2px var(--halo);
 }
 /* En los proyectos el contador se corre un poco más para no tapar las iniciales. */
 .nav-link.proj .counter.rail-badge {
@@ -302,7 +302,7 @@
 .nav-link .live.rail-live {
   right: 4px;
   bottom: 2px;
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
+  box-shadow: 0 0 0 2px var(--halo);
 }
 .nav-link.add {
   color: var(--muted);
@@ -312,14 +312,14 @@
   color: var(--accent);
 }
 .nav-link.add[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   box-shadow: none;
   font-weight: 500;
 }
 /* Sin proyectos todavía: qué es un proyecto, en una línea. */
 .proj-empty {
   margin: 2px 6px 8px 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
   opacity: var(--full);
@@ -337,10 +337,10 @@
   place-items: center;
   padding: 16px;
   border: 2px dashed var(--accent);
-  border-radius: 12px;
-  background: rgba(230, 236, 251, 0.92);
+  border-radius: var(--r-l);
+  background: color-mix(in srgb, var(--accent-soft) 92%, transparent);
   color: var(--accent);
-  font: 600 13px/1.4 var(--font);
+  font: 600 var(--fs-ui)/1.4 var(--font);
   text-align: center;
   pointer-events: none;
   animation: fade-in var(--t-quick) var(--ease-out);
@@ -358,14 +358,14 @@
   border: 0;
   border-radius: var(--r-s);
   background: none;
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick);
 }
 .pool-meter:is(:hover, [aria-expanded="true"]) {
-  background: rgba(31, 58, 138, 0.06);
+  background: var(--hover);
   color: var(--text-2);
 }
 .pool-meter:focus-visible {
@@ -383,7 +383,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -417,7 +417,7 @@
 }
 .edge-handle:hover {
   color: var(--accent);
-  background-color: rgb(31 58 138 / 0.08);
+  background-color: var(--hover);
 }
 /* Al pasar el ratón el ícono se inclina hacia donde iría el panel. */
 .edge-handle.l:hover .edge-ic {
@@ -444,10 +444,10 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  font-size: 10.5px;
+  font-size: var(--fs-micro);
   line-height: 18px;
   opacity: var(--t);
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
+  box-shadow: 0 0 0 2px var(--halo);
   pointer-events: none;
 }
 .edge-handle.r.nudge {
@@ -501,16 +501,16 @@
     top: var(--tb-h);
     bottom: 0;
     z-index: 30;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 28%, transparent 60%), rgba(250, 251, 254, 0.95);
+    background: var(--pane-over);
   }
   .app > .nav-panel {
     left: 0;
-    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(12 18 34 / calc(0.3 * var(--side-k)));
+    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(from var(--shade) r g b / calc(0.3 * var(--side-k)));
   }
   .app > .now-panel {
     right: 0;
     transform: translateX(calc((1 - var(--now-k)) * 100%));
-    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(12 18 34 / calc(0.3 * var(--now-k)));
+    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(from var(--shade) r g b / calc(0.3 * var(--now-k)));
   }
   .app > .main {
     grid-column: 2;
@@ -521,7 +521,7 @@
     position: absolute;
     inset: 0;
     z-index: 29;
-    background: rgba(12, 18, 34, 0.22);
+    background: var(--scrim);
     opacity: 0;
     pointer-events: none;
   }
@@ -579,14 +579,14 @@
   height: 28px;
   padding: 0 8px 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--muted);
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   cursor: pointer;
 }
 .proj-archived-head:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .proj-archived-head .chev {
@@ -598,7 +598,7 @@
 }
 .proj-archived-head .n {
   margin-left: auto;
-  font: 11px var(--mono);
+  font: var(--fs-micro) var(--mono);
 }
 .proj-archived-row {
   display: flex;
@@ -608,15 +608,15 @@
   height: 30px;
   padding: 0 8px 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
-  font: 13px var(--font);
+  font: var(--fs-ui) var(--font);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
 }
 .proj-archived-row:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .proj-archived-row:focus-visible {
@@ -632,7 +632,7 @@
 }
 .proj-archived-row .act {
   display: none;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--accent);
 }
 .proj-archived-row:is(:hover, :focus-visible) .act {
@@ -642,7 +642,7 @@
 /* ----- Conversaciones por proyecto (docs/DESIGN.md › Menú) ----- */
 .nav-ask {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--warn-ink);
 }
@@ -705,10 +705,10 @@
   width: 100%;
   padding: 6px 8px 6px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--text);
-  font: 500 13px/1.35 var(--font);
+  font: 500 var(--fs-ui)/1.35 var(--font);
   text-align: left;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick), transform var(--t-press) var(--ease-out);
@@ -718,7 +718,7 @@
   font-weight: 400;
 }
 .conv-row:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
 }
 .conv-row:active {
   transform: scale(0.985);
@@ -731,8 +731,8 @@
   outline-offset: -2px;
 }
 .conv-row[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
+  background: var(--sel-bg);
+  box-shadow: var(--sh-sel);
 }
 /* Los títulos envuelven; de uno larguísimo se ven tres renglones y el resto al pasar el cursor. */
 .conv-t {
@@ -747,7 +747,7 @@
 }
 .conv-row > small {
   grid-column: 2;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 400;
   color: var(--muted);
 }
@@ -764,14 +764,14 @@
   margin-left: 28px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--muted);
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   cursor: pointer;
 }
 .conv-more:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .app.rail :is(.conv-rows, .pj-gx, .nav-ask) {
@@ -798,17 +798,17 @@
   min-width: 0;
   padding: 0 2px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: none;
   box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted);
-  font: 11.5px/1 var(--mono);
+  font: var(--fs-meta)/1 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .bank-slot.is-on {
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px rgba(31, 58, 138, 0.34);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   color: var(--accent);
   font-weight: 600;
   cursor: pointer;
@@ -820,7 +820,7 @@
 }
 .bank-slot.is-ask {
   background: var(--warn-soft);
-  box-shadow: inset 0 0 0 1px rgba(168, 101, 10, 0.4);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
   color: var(--warn-ink);
 }
 .bank-cap {
@@ -842,10 +842,10 @@
 .bank-warn {
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--warn-ink);
-  font: 600 12px var(--font);
+  font: 600 var(--fs-meta) var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick);
@@ -871,7 +871,7 @@
 }
 .app.rail .bank .pool-meter .mini {
   display: inline;
-  font: 600 12px var(--mono);
+  font: 600 var(--fs-meta) var(--mono);
 }
 .app.rail .bank.is-quiet .pool-meter .mini {
   color: var(--warn-ink);
@@ -892,10 +892,10 @@
   height: 28px;
   padding: 0 7px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--text-2);
-  font: 12.5px/1 var(--font);
+  font: var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
@@ -904,15 +904,15 @@
   display: none;
 }
 .nav-tool:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text);
 }
 .nav-tool:active {
   transform: scale(0.96);
 }
 .nav-tool[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
+  background: var(--sel-bg);
+  box-shadow: var(--sh-sel);
   color: var(--accent);
   font-weight: 600;
 }

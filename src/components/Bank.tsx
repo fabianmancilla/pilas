@@ -18,7 +18,8 @@ export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En 
   const pool = useWork((s) => s.pool);
   const quiet = useQuietCount();
   const busy = convs.filter((c) => c.run && BUSY.has(c.run.state)).sort((a, b) => (a.run!.startedAt ?? 0) - (b.run!.startedAt ?? 0));
-  const waiting = convs.filter((c) => c.st === "turn" || c.st === "fail").length;
+  // La misma cuenta que «Tu turno» en Inicio y en el menú.
+  const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
   const turns = waitingTurns(pool.turns);
   useTick(busy.length > 0);
   const now = Date.now();

@@ -38,7 +38,7 @@
   flex: 1 1 240px;
   min-width: 0;
   margin: 0;
-  font: 600 16px/1.3 var(--display);
+  font: 600 var(--fs-title)/1.3 var(--display);
   letter-spacing: -0.005em;
 }
 .vp-actions {
@@ -49,7 +49,7 @@
   gap: 8px 12px;
 }
 .vp-sub {
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--text-2);
   min-width: 0;
@@ -95,7 +95,7 @@
   border-radius: 0;
   margin-bottom: -1px;
   background: none;
-  font: 600 13px var(--font);
+  font: 600 var(--fs-ui) var(--font);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
@@ -162,25 +162,25 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font: 700 11.5px/1.3 var(--font);
+  font: 700 var(--fs-meta)/1.3 var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
 }
 .vsec-count {
-  font-size: 11px;
+  font-size: var(--fs-micro);
   font-weight: 600;
   letter-spacing: 0;
   color: var(--muted);
-  background: rgba(30, 40, 70, 0.07);
-  border-radius: 9px;
+  background: var(--sunken);
+  border-radius: var(--r-m);
   padding: 0 6px;
 }
 .vsec-end {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 /* ----- Selector segmentado: carril tallado y la opción elegida en relieve ----- */
@@ -189,7 +189,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--r-m);
   background: var(--well-bg);
   box-shadow: var(--sh-well);
 }
@@ -200,9 +200,9 @@
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: none;
-  font: 600 12.5px var(--font);
+  font: 600 var(--fs-ui) var(--font);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
@@ -212,7 +212,7 @@
   color: var(--text-2);
 }
 .segmented > button.is-on {
-  background: var(--surface-2);
+  background: var(--card);
   color: var(--text);
   box-shadow: var(--sh-xs);
 }
@@ -248,7 +248,7 @@
 .segmented--sm > button {
   height: 22px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 /* ----- Carriles (tableros): columnas hundidas con tarjetas de papel; las comparten Proyecto › Tablero y
@@ -271,11 +271,11 @@
   padding: 8px;
   border-radius: var(--r-l);
   background: var(--sunken);
-  box-shadow: inset 0 1px 2px rgba(12, 18, 34, 0.06);
+  box-shadow: var(--sh-inset);
   transition: background var(--t-quick);
 }
 .lane.can-drop {
-  outline: 1.5px dashed rgba(31, 58, 138, 0.32);
+  outline: 1.5px dashed var(--ring);
   outline-offset: -4px;
 }
 .lane.is-over {
@@ -287,7 +287,7 @@
   gap: 6px;
   min-width: 0;
   padding: 2px 4px 4px;
-  font: 700 11.5px/1.3 var(--font);
+  font: 700 var(--fs-meta)/1.3 var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -301,11 +301,11 @@
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
 }
 .lane-empty {
   padding: 18px 0;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--faint);
   text-align: center;
 }
@@ -316,7 +316,7 @@
   min-width: 0;
   padding: 9px 11px;
   border-radius: var(--r-m);
-  background: var(--surface-2);
+  background: var(--card);
   box-shadow: var(--sh-card);
   cursor: pointer;
   transition: box-shadow var(--t-quick), opacity var(--t-quick);
@@ -338,10 +338,10 @@
   width: 100%;
   height: 30px;
   padding: 0 10px;
-  border: 1px dashed rgba(30, 40, 70, 0.18);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--r-s);
   background: transparent;
-  font: 12.5px var(--font);
+  font: var(--fs-ui) var(--font);
   color: var(--text);
   transition: background var(--t-quick), border-color var(--t-quick);
 }
@@ -349,13 +349,13 @@
   color: var(--muted);
 }
 .lane-add:hover {
-  border-color: rgba(31, 58, 138, 0.35);
+  border-color: var(--ring);
 }
 .lane-add:focus {
   outline: none;
   border-style: solid;
   border-color: var(--accent);
-  background: var(--surface-2);
+  background: var(--card);
 }
 
 @container vp (max-width: 620px) {

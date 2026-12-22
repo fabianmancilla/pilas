@@ -47,6 +47,7 @@ const JS = [
   "scripts/ui/adjuntos-test.ts",
   "scripts/ui/dictado-test.ts",
   "scripts/ui/visor-test.ts",
+  "scripts/ui/tokens-test.ts",
 ];
 
 const failed = [];

@@ -18,85 +18,158 @@
 }
 
 :root {
-  /* ----- Color ----- */
+  /* ----- Superficies: escritorio < papel (`--lienzo-bg`) < tarjeta. `--sunken` y `--code-bg`, hundidas ----- */
   --grid: rgba(148, 163, 184, 0.12);
   --bd-base: #e9edf4;
   --bd-light-1: rgba(255, 255, 255, 0.95);
   --bd-light-2: rgba(206, 217, 240, 0.65);
-  --surface-2: #ffffff;
+  --lienzo-bg: #fafbfe;
+  --lienzo-light: radial-gradient(900px 420px at 8% -14%, rgba(255, 255, 255, 0.95), transparent 62%);
+  --card: #ffffff;
   --sunken: #eef2f7;
+  --code-bg: #f4f6fa;
+  --well-bg: #f3f5f9;
+  /* Contenido ajeno (una página, un PDF, una imagen): blanco también de noche. */
+  --page: #ffffff;
+  /* Con el cursor encima: sobre papel y sobre el menú. Elegido, en el menú. */
+  --hover: rgba(31, 58, 138, 0.06);
+  --hover-pane: rgba(255, 255, 255, 0.6);
+  --sel-bg: linear-gradient(180deg, #ffffff, #f6f8fc);
+  /* Paneles de vidrio; `--pane-over`, cuando salen encima de la vista. */
+  --pane-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 28%, transparent 60%), rgba(255, 255, 255, 0.74);
+  --pane-over: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 28%, transparent 60%), rgba(250, 251, 254, 0.95);
+  --pane-line: rgba(255, 255, 255, 0.72);
+  --pane-blur: blur(16px) saturate(140%);
+  /* Lo de atrás de un diálogo; el contorno que separa un globo de su ícono. */
+  --scrim: rgba(15, 23, 42, 0.32);
+  --halo: rgba(250, 251, 254, 0.95);
+
+  /* ----- Líneas y tinta ----- */
+  --hairline: rgba(30, 40, 70, 0.07);
   --border: #dde3ec;
   --border-strong: #c8d2e0;
-  --hairline: rgba(30, 40, 70, 0.07);
   --text: #1c2433;
   --text-2: #3d4a5f;
   --muted: #6b778c;
   --faint: #98a3b5;
+
+  /* ----- Significado: `accent` es de Pilas (trabaja, se puede tocar); `warn`, tuyo (te toca, te espera) -----
+     Cada uno: el color, su fondo (`soft`), su línea (`line`) y su tinta para texto (`ink`). */
   --accent: #1f3a8a;
-  --accent-hover: #182f72;
   --accent-soft: #e6ecfb;
-  --ok: #1a8a4a;
-  --ok-soft: #e2f4e9;
+  --accent-line: #c9d4f2;
+  --on-accent: #ffffff;
+  --ring: rgba(31, 58, 138, 0.38);
+  --focus-halo: 0 0 0 3px rgba(31, 58, 138, 0.18);
   --warn: #a8650a;
   --warn-soft: #fcefd9;
   --warn-tint: #fbead0;
+  --warn-line: rgba(168, 101, 10, 0.28);
   --warn-ink: #82500c;
+  --need-bg: linear-gradient(180deg, #fffdf8, #fffaf1);
+  --ok: #1a8a4a;
+  --ok-soft: #e2f4e9;
+  --ok-line: #bfe5cf;
   --err: #b8302f;
   --err-soft: #fbe6e5;
+  --err-line: #f1c4c4;
+  --err-ink: #8a2322;
+  /* Diferencias de un archivo. */
+  --add-bg: #e8f6ee;
+  --add-ink: #165c35;
+  --del-bg: #fcefef;
+  --del-ink: #8a2322;
+  /* Para distinguir grupos (memoria, agentes): no dicen nada más. */
+  --cat-0: #3b5bab;
+  --cat-1: #2f8a7a;
+  --cat-2: #c07a2c;
+  --cat-3: #8a4fa3;
+  --cat-4: #b4465a;
+  --cat-5: #5f8f3a;
+  --cat-6: #2f7fb5;
+  --cat-7: #a3863a;
+  --cat-8: #6a6fb8;
+  --cat-9: #3f9aa0;
+  --cat-10: #9a5b3c;
+  --cat-11: #6b7486;
 
-  /* ----- Tipografía: 12 · 13 · 14 · 16 · 20. La mono solo para comandos, rutas y tiempos. ----- */
-  /* Tipografía (v1): Inter para todo (UI, prosa y títulos) — embebida, igual en macOS y Windows. El trato
-     «display» no es otra cara: es Inter a 700 con el tracking apretado (títulos de respuesta, decisiones,
-     título de la tarea, marca). El mono sigue siendo del sistema. */
+  /* ----- Avisos y ayudas: oscuros, siempre sobre todo lo demás ----- */
+  --note-bg: linear-gradient(180deg, #29344c, #1c2433);
+  --note-err: linear-gradient(180deg, #a83a39, #8f2b2a);
+  --note-ink: #f1f4fa;
+  --note-btn: rgba(255, 255, 255, 0.13);
+  --note-btn-hover: rgba(255, 255, 255, 0.24);
+  --tip-bg: #1c2433;
+  --label-bg: rgba(28, 35, 53, 0.74);
+
+  /* ----- Tipografía: una familia para todo; la mono, solo para comandos, rutas y tiempos ----- */
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --display: var(--font);
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   --w-display: 700;
   --ls-display: -0.022em;
-  --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", sans-serif;
-  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  /* Siete tamaños, por lo que son: globo o tecla · dato · interfaz · cuerpo · prosa · título · título grande. */
+  --fs-micro: 11px;
+  --fs-meta: 12px;
+  --fs-ui: 13px;
+  --fs-body: 14px;
+  --fs-prose: 15.5px;
+  --fs-title: 17px;
+  --fs-big: 21px;
+  --fs-brief: var(--fs-prose);
+  --fs-status: var(--fs-ui);
 
-  /* ----- Radios (6 · 10 · 14); el espacio va de 4 en 4 ----- */
+  /* ----- Radios: tecla de teclado · fila o etiqueta · control o tarjeta · superficie. El espacio va de 4 en 4 ----- */
+  --r-xs: 4px;
   --r-s: 6px;
   --r-m: 10px;
   --r-l: 14px;
+  --r-pill: 999px;
 
-  /* ----- Volumen «Sutil» ----- */
-  --pane-bg: rgba(255, 255, 255, 0.74);
-  --pane-blur: blur(16px) saturate(140%);
-  /* ----- Ventana integrada (v1): la barra de títulos es de la app; los semáforos viven dentro de ella.
-     En Windows la barra nativa se queda y el hueco de los semáforos es 0 (la app lo fija con .is-mac). ----- */
+  /* ----- Ventana: la barra de títulos es de la app; en macOS los semáforos viven dentro de ella (.is-mac) ----- */
   --tb-h: 38px;
   --lights-inset: 0px;
-  /* Latido de «está trabajando»: el punto y su anillo (2.4 s). */
-  --pulse: var(--accent);
-  /* Roles de texto de la conversación (v1): prosa del sistema, tu mensaje, lo meta (tiempos, conteos) y la
-     línea de estado (legible a un golpe de vista, 13 px). */
-  --fs-prose: 15.5px;
-  --fs-brief: 15.5px;
-  --fs-meta: 12px;
-  --fs-status: 13px;
-  /* Lienzo (v1): la superficie blanca con borde y sombra donde transcurre una vista; la cuadrícula queda
-     solo en los caños. */
-  --lienzo-bg: #fafbfe;
-  /* Su volumen: brillo arriba, sombra de papel abajo y una luz difusa desde arriba a la izquierda. */
-  --sh-lienzo: inset 0 1px 0 var(--bd-light-1), var(--sh-pane), 0 28px 56px -24px rgba(12, 18, 34, 0.26);
-  --lienzo-light: radial-gradient(900px 420px at 8% -14%, rgba(255, 255, 255, 0.95), transparent 62%);
-  /* Cápsula (v1): la tecla 3D grande que sostiene la caja de escribir; dentro, controles planos. */
-  --cap-bg: linear-gradient(145deg, #ffffff, #f1f4f9);
-  --sh-cap: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), 0 0 0 1px rgba(6, 10, 22, 0.5),
-    0 12px 32px -10px rgba(12, 18, 34, 0.32);
+
+  /* ----- Volumen: una luz, arriba a la izquierda ----- */
+  --shade: rgb(12, 18, 34);
   --sh-xs: 0 1px 1px rgba(20, 28, 50, 0.05), 0 1px 3px -1px rgba(20, 28, 50, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --sh-sel: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
   --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 1px 2px rgba(20, 28, 50, 0.05),
     0 4px 10px -3px rgba(20, 28, 50, 0.08), 0 12px 24px -12px rgba(20, 28, 50, 0.15);
   --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 2px 4px rgba(20, 28, 50, 0.06),
     0 8px 18px -4px rgba(20, 28, 50, 0.13), 0 22px 40px -16px rgba(20, 28, 50, 0.24);
+  --sh-float: var(--sh-md), 0 40px 80px -30px rgba(12, 18, 34, 0.5);
   --sh-pane: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 0 1px rgba(30, 40, 70, 0.05), 0 1px 1px rgba(12, 18, 34, 0.05),
     0 4px 10px -2px rgba(12, 18, 34, 0.07), 0 18px 36px -14px rgba(12, 18, 34, 0.16);
-  /* Carril «Profundo»: el hueco sin borde donde se mete cada botón (casi negro pegado al botón). */
+  --sh-lienzo: inset 0 1px 0 var(--bd-light-1), var(--sh-pane), 0 28px 56px -24px rgba(12, 18, 34, 0.26);
+  --sh-page: 0 1px 2px rgba(16, 24, 40, 0.08), 0 8px 22px rgba(16, 24, 40, 0.07);
+  --sh-note: inset 1px 1px 0 rgba(255, 255, 255, 0.08), 1px 2px 4px rgba(12, 18, 34, 0.2), 5px 14px 30px -8px rgba(12, 18, 34, 0.45);
+  --sh-inset: inset 0 1px 2px rgba(12, 18, 34, 0.07);
+  --sh-well: inset 2px 2px 4px rgba(20, 28, 50, 0.14), inset -1px -1px 2px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(30, 40, 70, 0.06);
+
+  /* ----- Teclas: cada botón se mete en su carril (`--groove`). `key`, la clara; `kp`, la principal ----- */
   --groove: 0 0 0 1px rgba(6, 10, 22, 0.72), 0 0 1px 1.5px rgba(6, 10, 22, 0.45), 1px 1px 4px 1px rgba(12, 18, 34, 0.3),
     3px 3px 12px rgba(12, 18, 34, 0.14), -1px -1px 2px rgba(12, 18, 34, 0.3);
-  /* Campo tallado (cajas de respuesta y campos de una línea): su fondo y su hundido. */
-  --well-bg: #f3f5f9;
-  --sh-well: inset 2px 2px 4px rgba(20, 28, 50, 0.14), inset -1px -1px 2px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(30, 40, 70, 0.06);
+  --key-bg: linear-gradient(145deg, #ffffff, #eef1f6);
+  --key-bg-hover: linear-gradient(145deg, #ffffff, #f4f6fa);
+  --key-bg-on: linear-gradient(145deg, #e9edf3, #f6f8fb);
+  --sh-key: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), var(--groove);
+  --sh-key-on: inset 2px 2px 4px rgba(20, 28, 50, 0.2), inset -1px -1px 2px rgba(255, 255, 255, 0.9), var(--groove);
+  --kp-bg: linear-gradient(145deg, #3253b4, #1d3889);
+  --kp-bg-hover: linear-gradient(145deg, #3a5dc2, #213f98);
+  --kp-bg-on: linear-gradient(145deg, #1a3178, #2846a3);
+  --kp-seam: rgba(255, 255, 255, 0.22);
+  --kp-edge: inset 1px 1px 0 rgba(255, 255, 255, 0.2), inset -1px -1px 1px rgba(6, 16, 48, 0.35);
+  --kp-edge-on: inset 2px 2px 5px rgba(4, 12, 40, 0.5);
+  --sh-kp: var(--kp-edge), var(--groove);
+  --sh-kp-on: var(--kp-edge-on), var(--groove);
+  /* La cápsula: la tecla grande que sostiene la caja de escribir; dentro, controles planos. */
+  --cap-bg: linear-gradient(145deg, #ffffff, #f1f4f9);
+  --sh-cap: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), 0 0 0 1px rgba(6, 10, 22, 0.5),
+    0 12px 32px -10px rgba(12, 18, 34, 0.32);
+  /* La perilla de un interruptor. */
+  --knob: linear-gradient(145deg, #ffffff, #e9edf3);
+  --sh-knob: 0 1px 2px rgba(20, 28, 50, 0.3), inset 1px 1px 0 #ffffff;
 
   /* ----- Movimiento ----- */
   --t-press: 80ms;
@@ -109,7 +182,7 @@
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-panel: cubic-bezier(0.2, 0, 0, 1);
 
-  font: 14px/1.45 var(--font);
+  font: var(--fs-body)/1.45 var(--font);
   color: var(--text);
   background: var(--bd-base);
 }
@@ -174,7 +247,7 @@ body,
 }
 @keyframes flash-bg {
   from {
-    background-color: rgba(31, 58, 138, 0.12);
+    background-color: var(--accent-soft);
   }
 }
 @keyframes ping {

@@ -26,13 +26,13 @@
 }
 .welcome-head h1 {
   margin: 0;
-  font: 600 20px/1.25 var(--display);
+  font: 600 var(--fs-big)/1.25 var(--display);
   letter-spacing: -0.01em;
 }
 .welcome-lead {
   margin: 8px 0 0;
   max-width: 600px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   color: var(--text-2);
 }
@@ -42,7 +42,7 @@
   gap: 8px;
 }
 .welcome-rescan {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 .prov-row small.welcome-hint {
@@ -57,7 +57,7 @@
 .welcome-more {
   padding: 8px 14px 12px;
   border-top: 1px solid var(--hairline);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 /* El pie se queda abajo: cuántos van, el predeterminado y empezar. */
 .welcome-foot {
@@ -66,19 +66,19 @@
   gap: 12px;
   padding: 12px max(24px, calc((100% - 760px) / 2));
   border-top: 1px solid var(--hairline);
-  background: var(--surface-2);
+  background: var(--card);
 }
 .welcome-count {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 .welcome-default {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--muted);
 }
 .welcome-default .team-select {
