@@ -1,9 +1,11 @@
 /**
- * El turno (v1, docs/DESIGN.md › Conversación): de tu instrucción hasta lo que Pilas entregó. Una línea
- * quieta arriba dice cuándo, cuánto tardó y cuánto trabajó; se pliega entero. Cuando terminó, cierra con
- * la entrega: una línea con los archivos que cambió y la entrada a «Ver cambios».
+ * El turno (docs/DESIGN.md › Conversación): de tu instrucción hasta lo que Pilas entregó. Los últimos se ven
+ * completos: una línea quieta arriba (cuándo, cuánto tardó, cuánto trabajó) y, al terminar, la entrega con los
+ * archivos que cambió. Los de antes son un renglón (`TurnLine`): qué pediste y cuánto tardó. Un clic en la
+ * línea o en el renglón pasa de uno a otro.
  */
-import { useState, type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
+import { shortWithAttachments } from "../../work/attachments";
 import { Icon } from "../icons";
 import { hm, span } from "./time";
 
@@ -13,33 +15,35 @@ export function base(p: string): string {
 }
 
 export function Turn({
+  id,
   n,
   start,
   end,
   steps,
   files,
   onOpenResults,
+  onFold,
   children,
 }: {
-  /** Número del turno cuando la conversación está entera a la vista; si no, no se numera. */
-  n: number | null;
+  id: string;
+  n: number;
   start: number;
   /** Cuándo terminó el turno; `null` si sigue abierto (algo todavía corre o escribe). */
   end: number | null;
   steps: number;
   files: string[];
   onOpenResults?: () => void;
+  onFold: (id: string, open: boolean) => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
   // Sin hora de fin conocida (0 en conversaciones sin marca de tiempo) cuenta como abierto: con `end && …`
   // React pintaba un «0» suelto en la línea y debajo del turno.
   const done = !!end && end > 0;
   return (
-    <section className={`turn${open ? " open" : ""}`}>
-      <button type="button" className="turn-cap" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+    <section className="turn open" data-turn={id}>
+      <button type="button" className="turn-cap" onClick={() => onFold(id, false)} aria-expanded="true" title="Dejarlo en un renglón">
         <Icon name="chev" small className="chev" />
-        <b>{n !== null ? `Turno ${n}` : "Turno"}</b>
+        <b>Turno {n}</b>
         {start > 0 && (
           <span>
             {hm(start)}
@@ -47,11 +51,11 @@ export function Turn({
           </span>
         )}
         {done && start > 0 && <span>{span(end! - start)}</span>}
-        {steps > 0 && <span>{steps} pasos</span>}
+        {steps > 0 && <span>{steps === 1 ? "1 paso" : `${steps} pasos`}</span>}
         {files.length > 0 && <span>{`${files.length} archivo${files.length > 1 ? "s" : ""}`}</span>}
         <span className="rule" />
       </button>
-      <div className="turn-body" hidden={!open}>
+      <div className="turn-body">
         {children}
         {done && (steps > 0 || files.length > 0) && <Delivery steps={steps} files={files} onOpenResults={onOpenResults} />}
       </div>
@@ -59,13 +63,24 @@ export function Turn({
   );
 }
 
+/** Un turno pasado, en un renglón: su número, lo que pediste y cuánto tardó. */
+export const TurnLine = memo(function TurnLine({ id, n, text, ms, onFold }: { id: string; n: number; text: string; /** Lo que duró; 0 = no se sabe. */ ms: number; onFold: (id: string, open: boolean) => void }) {
+  return (
+    <button type="button" className="acta" data-turn={id} aria-expanded="false" aria-label={`Turno ${n}: ${text}`} onClick={() => onFold(id, true)}>
+      <span className="acta-n">{n}</span>
+      <span className="acta-t">{shortWithAttachments(text)}</span>
+      <span className="acta-d">{ms > 0 ? span(ms) : ""}</span>
+    </button>
+  );
+});
+
 /** La entrega: cierra un turno terminado con lo que quedó. Plana: una línea, no otra tarjeta. */
 function Delivery({ steps, files, onOpenResults }: { steps: number; files: string[]; onOpenResults?: () => void }) {
   return (
     <div className="deliver" role="group" aria-label="Entrega">
       <Icon name="check" small className="ok" />
       <span className="lbl">Entregó</span>
-      <span className="sum">{steps > 0 ? `${steps} pasos` : ""}</span>
+      <span className="sum">{steps > 0 ? (steps === 1 ? "1 paso" : `${steps} pasos`) : ""}</span>
       {files.slice(0, 4).map((f) => (
         <code key={f} title={f}>
           {base(f)}

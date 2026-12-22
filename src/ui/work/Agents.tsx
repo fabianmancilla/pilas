@@ -171,7 +171,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   };
 
   return (
-    <div className={`sa sa-${a.state}`} id={a.id ? `sa-${a.id}` : undefined} data-agent={a.id ?? undefined}>
+    <div className={`sa sa-${a.state}`} id={a.id ? `sa-${a.id}` : undefined} data-agent={a.id ?? undefined} data-item={a.key}>
       <div className="sa-head">
         <StateBadge tone={b.tone} icon={b.icon}>
           {b.text}

@@ -7,11 +7,14 @@ import { SentAttachments } from "./Attachments";
 import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { Button, Icon, Select, StateBadge } from "../ui";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Icon, reducedMotion, replay, Select, StateBadge } from "../ui";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
-import { Turn } from "../ui/work/Turn";
+import { Turn, TurnLine } from "../ui/work/Turn";
+import { TurnPile } from "../ui/work/TurnPile";
+import { OPEN_TURNS, turnsOf, type TurnSpan } from "../ui/work/turns";
+import { onReveal } from "../ui/work/reveal";
 import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine, ThoughtFoot } from "../ui/work/Work";
 import { AgentsPart } from "../ui/work/Agents";
 import { dayLabel, GAP_MS, hm, hms, sameDay, sameMinute, span } from "../ui/work/time";
@@ -423,6 +426,20 @@ export function ChatWindow({
     from = start(items.length);
     setWin({ key, from });
   }
+  // Turnos: los últimos se ven completos y los de antes en un renglón. Lo que abres o pliegas a mano se
+  // respeta. Mientras lees arriba, un turno nuevo no pliega nada (lo que lees no se mueve).
+  const turns = useMemo(() => turnsOf(items), [items]);
+  const [folds, setFolds] = useState<{ key: string; map: Record<string, boolean> }>({ key: resetKey, map: {} });
+  const manual = folds.key === resetKey ? folds.map : NO_FOLDS;
+  const [keep, setKeep] = useState({ key, n: turns.length - OPEN_TURNS });
+  let folded = keep.n;
+  if (keep.key !== key) {
+    folded = turns.length - OPEN_TURNS;
+    setKeep({ key, n: folded });
+  }
+  const [reading, setReading] = useState<string | null>(null);
+  /** Turno al que hay que llegar en cuanto se pinte abierto. */
+  const jump = useRef<string | null>(null);
   const keepFromBottom = useRef<number | null>(null);
   const openedKey = useRef<string | null>(null);
   const stick = useRef(true);
@@ -446,7 +463,54 @@ export function ChatWindow({
     const el = scrollRef.current;
     if (el && !pinned.current) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
     checkNeed();
+    checkReading();
   };
+  /** Qué turno se está leyendo: el último que ya pasó el primer cuarto de la vista (al final, el último). */
+  const checkReading = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const rows = el.querySelectorAll<HTMLElement>("[data-turn]");
+    let at: string | null = rows[0]?.dataset.turn ?? null;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) at = rows[rows.length - 1]?.dataset.turn ?? null;
+    else {
+      const line = el.getBoundingClientRect().top + el.clientHeight / 4;
+      for (const r of rows) {
+        if (r.getBoundingClientRect().top > line) break;
+        at = r.dataset.turn ?? at;
+      }
+    }
+    setReading(at); // el mismo valor no vuelve a pintar
+  };
+  const onFold = useCallback(
+    (id: string, open: boolean) => {
+      // Lo que tocas se queda donde está: no se baja al final.
+      pinned.current = true;
+      stick.current = false;
+      setFolds((f) => ({ key: resetKey, map: { ...(f.key === resetKey ? f.map : {}), [id]: open } }));
+    },
+    [resetKey],
+  );
+  const goTurn = useCallback(
+    (id: string) => {
+      jump.current = id;
+      onFold(id, true);
+    },
+    [onFold],
+  );
+  const turnsRef = useRef<TurnSpan[]>(turns);
+  turnsRef.current = turns;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(
+    () =>
+      onReveal((itemId) => {
+        const i = itemsRef.current.findIndex((x) => x.id === itemId);
+        const t = i < 0 ? undefined : turnsRef.current.find((x) => i >= x.from && i < x.to);
+        if (t) onFold(t.id, true);
+        return !!t;
+      }),
+    [onFold],
+  );
   const unpin = () => {
     pinned.current = false;
   };
@@ -464,7 +528,12 @@ export function ChatWindow({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (keepFromBottom.current !== null) {
+    const target = jump.current ? el.querySelector<HTMLElement>(`[data-turn="${CSS.escape(jump.current)}"]`) : null;
+    if (target) {
+      jump.current = null;
+      el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20), behavior: reducedMotion() ? "auto" : "smooth" });
+      replay(target, "is-flash");
+    } else if (keepFromBottom.current !== null) {
       el.scrollTop = el.scrollHeight - keepFromBottom.current; // lo que leías se queda donde estaba
       keepFromBottom.current = null;
     } else if (openedKey.current !== resetKey && items.length) {
@@ -474,9 +543,11 @@ export function ChatWindow({
       if (!toMarker(false)) el.scrollTop = el.scrollHeight;
     } else if (stick.current) {
       if (items.length - from > CHAT_WINDOW + CHAT_SLACK) setWin((w) => ({ ...w, from: start(items.length) }));
+      if (turns.length - OPEN_TURNS > folded) setKeep((k) => ({ ...k, n: turns.length - OPEN_TURNS }));
       el.scrollTop = el.scrollHeight;
     }
     checkNeed();
+    checkReading();
   });
   const hidden = Math.min(from, items.length);
   const more = () => {
@@ -490,81 +561,109 @@ export function ChatWindow({
   const afterAway = since ? parts.filter((p) => p.at >= since && p.at <= backAt) : [];
   const showAway = !!since && afterAway.length > 0 && awayOff !== since;
 
+  // Lo montado, repartido entre sus turnos: lo que va antes del primer mensaje tuyo es del turno que la
+  // ventana cortó (o de antes de cualquier turno).
+  const byTurn = new Map<string, Part[]>();
+  const loose: Part[] = [];
+  let into = loose;
+  for (const p of parts) {
+    if (p.kind === "user") byTurn.set(p.id, (into = []));
+    into.push(p);
+  }
+
   // Cada parte con su hora a la izquierda, y entre partes: el día, los huecos largos, lo que tardó un
-  // paso largo y desde dónde no la veías.
-  const rows: ReactNode[] = [];
-  let prevAt = 0;
-  let prevEnd = 0;
+  // paso largo y desde dónde no la veías. `line` lleva la cuenta de un turno al siguiente.
   // La hora en el riel: con lo que se lee (tu mensaje, la respuesta, un archivo) y solo cuando cambia
   // el minuto; los pasos dicen cuánto tardaron. `shownAt`: la última hora que se vio en el riel.
-  let shownAt = 0;
-  let prevKind = "";
-  let awayPlaced = false;
-  // Dónde empieza cada turno (tu instrucción): índice en `rows` y en `parts`, para envolver cada uno.
-  const turnStarts: { row: number; part: number }[] = [];
-  for (const [pi, p] of parts.entries()) {
-    const at = p.at;
-    if (at) {
-      if (!prevAt || !sameDay(at, prevAt)) rows.push(<DaySep key={`day:${p.id}`} at={at} />);
-      else if (prevEnd && at - prevEnd >= GAP_MS) rows.push(<GapSep key={`gap:${p.id}`} text={`${span(at - prevEnd)} después`} />);
-    }
-    if (showAway && !awayPlaced && at >= since!) {
-      awayPlaced = true;
-      rows.push(<AwaySep key="away" since={since!} />);
-    }
-    const quietTime = p.kind === "steps";
-    // La parte anterior a esta (para saber si la respuesta de Pilas abre aquí).
-    const before = prevKind;
-    const showT = !!at && !quietTime && !(shownAt && sameMinute(at, shownAt));
-    if (showT) shownAt = at;
-    const cls = `tp k-${p.kind}${prevKind && prevKind !== p.kind ? ` after-${prevKind}` : ""}${showT ? "" : " same"}`;
-    if (p.kind === "user") turnStarts.push({ row: rows.length, part: pi });
-    prevKind = p.kind;
-    rows.push(
-      <div key={p.id} className={cls} data-t={at || undefined}>
-        <time className="tp-t" dateTime={at ? new Date(at).toISOString() : undefined} title={at ? hms(at) : "Sin hora (registro viejo)"}>
-          {at ? hm(at) : ""}
-        </time>
-        <div className="tp-b">
-          {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
-          {p.kind === "say" && before && before !== "say" && (
-            <div className="who pilas" aria-label="Pilas">
-              <span className="mk" aria-hidden="true">π</span>Pilas
-            </div>
-          )}
-          <ErrorBoundary name="mensaje">
-            <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} live={subagents} records={records} />
-          </ErrorBoundary>
-        </div>
-      </div>,
+  const line = { at: 0, end: 0, shownAt: 0, kind: "", away: false };
+  const rowsOf = (ps: Part[]) => {
+    // Los separadores que preceden al turno van fuera de él.
+    const pre: ReactNode[] = [];
+    const rows: ReactNode[] = [];
+    ps.forEach((p, i) => {
+      const at = p.at;
+      const sep = i === 0 ? pre : rows;
+      if (at) {
+        if (!line.at || !sameDay(at, line.at)) sep.push(<DaySep key={`day:${p.id}`} at={at} />);
+        else if (line.end && at - line.end >= GAP_MS) sep.push(<GapSep key={`gap:${p.id}`} text={`${span(at - line.end)} después`} />);
+      }
+      if (showAway && !line.away && at >= since!) {
+        line.away = true;
+        sep.push(<AwaySep key="away" since={since!} />);
+      }
+      // La parte anterior a esta (para saber si la respuesta de Pilas abre aquí).
+      const before = line.kind;
+      const showT = !!at && p.kind !== "steps" && !(line.shownAt && sameMinute(at, line.shownAt));
+      if (showT) line.shownAt = at;
+      line.kind = p.kind;
+      rows.push(
+        <div key={p.id} className={`tp k-${p.kind}${before && before !== p.kind ? ` after-${before}` : ""}${showT ? "" : " same"}`} data-t={at || undefined}>
+          <time className="tp-t" dateTime={at ? new Date(at).toISOString() : undefined} title={at ? hms(at) : "Sin hora (registro viejo)"}>
+            {at ? hm(at) : ""}
+          </time>
+          <div className="tp-b">
+            {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
+            {p.kind === "say" && before && before !== "say" && (
+              <div className="who pilas" aria-label="Pilas">
+                <span className="mk" aria-hidden="true">π</span>Pilas
+              </div>
+            )}
+            <ErrorBoundary name="mensaje">
+              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} live={subagents} records={records} />
+            </ErrorBoundary>
+          </div>
+        </div>,
+      );
+      if (at && p.end && p.end - at >= GAP_MS) rows.push(<GapSep key={`long:${p.id}`} long text={`${span(p.end - at)} · terminó ${hm(p.end)}`} />);
+      if (at) line.at = at;
+      line.end = Math.max(line.end, p.end ?? at);
+    });
+    return { pre, rows };
+  };
+  const olderButton = (n: number) =>
+    n > 0 && (
+      <div className="chat-more">
+        <button className="link" onClick={more}>
+          Mostrar {Math.min(CHAT_PAGE, n)} mensajes anteriores
+        </button>
+        <span className="muted">· {n} sin mostrar</span>
+      </div>
     );
-    if (at && p.end && p.end - at >= GAP_MS) rows.push(<GapSep key={`long:${p.id}`} long text={`${span(p.end - at)} · terminó ${hm(p.end)}`} />);
-    if (at) prevAt = at;
-    prevEnd = Math.max(prevEnd, p.end ?? at);
+  const first = turns[0]?.from ?? items.length;
+  const body: ReactNode[] = [];
+  if (hidden < first) {
+    const { pre, rows } = rowsOf(loose);
+    body.push(<Fragment key="lead">{olderButton(hidden)}{pre}{rows}</Fragment>);
   }
-  // Turnos: lo que está antes de tu primera instrucción va suelto; cada turno, con su línea arriba. Los
-  // separadores de día o de hueco que preceden a tu mensaje se quedan fuera del cuerpo plegable.
-  const lead: ReactNode[] = [];
-  const segs: { pre: ReactNode[]; rows: ReactNode[]; parts: Part[] }[] = [];
-  const isSep = (el: ReactNode) => /^(day|gap):/.test(String((el as ReactElement | null)?.key ?? ""));
-  if (turnStarts.length) {
-    // Dónde empieza realmente cada turno, con sus separadores de día o de hueco fuera del cuerpo plegable.
-    const firsts = turnStarts.map((t, i) => {
-      let first = t.row;
-      const floor = i > 0 ? turnStarts[i - 1].row : 0;
-      while (first > floor && isSep(rows[first - 1])) first--;
-      return first;
-    });
-    lead.push(...rows.slice(0, firsts[0]));
-    turnStarts.forEach((t, i) => {
-      const next = turnStarts[i + 1];
-      segs.push({
-        pre: rows.slice(firsts[i], t.row),
-        rows: rows.slice(t.row, next ? firsts[i + 1] : rows.length),
-        parts: parts.slice(t.part, next ? next.part : parts.length),
-      });
-    });
-  } else lead.push(...rows);
+  for (const t of turns) {
+    const byHand = manual[t.id];
+    const cutHere = t.from < hidden; // la ventana lo cortó, o quedó entero antes de ella
+    const whileAway = showAway && t.end >= since! && t.at <= backAt;
+    const isOpen = byHand ?? ((t.n > folded || whileAway) && t.to > hidden);
+    if (!isOpen) {
+      if (t.at && (!line.at || !sameDay(t.at, line.at))) body.push(<DaySep key={`day:${t.id}`} at={t.at} />);
+      body.push(<TurnLine key={t.id} id={t.id} n={t.n} text={t.text} ms={t.at ? t.end - t.at : 0} onFold={onFold} />);
+      if (t.at) line.at = t.at;
+      line.end = Math.max(line.end, t.end);
+      line.shownAt = 0;
+      line.kind = "";
+      continue;
+    }
+    // Abierto a mano, entero; si no, lo que la ventana alcanza. El mensaje que sigue entra para saber si
+    // contestaste sus opciones, y se quita.
+    const own = !cutHere ? (byTurn.get(t.id) ?? []) : byHand ? groupItems(items.slice(t.from, t.to + 1)).filter((p) => p.kind !== "user" || p.id === t.id) : loose;
+    const { pre, rows } = rowsOf(own);
+    const st = turnStats(own);
+    body.push(
+      <Fragment key={t.id}>
+        {pre}
+        <Turn id={t.id} n={t.n} start={t.at || st.start} end={st.open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults} onFold={onFold}>
+          {cutHere && !byHand && olderButton(hidden - t.from)}
+          {rows}
+        </Turn>
+      </Fragment>,
+    );
+  }
 
   return (
     <>
@@ -586,34 +685,17 @@ export function ChatWindow({
         )}
         <div className="conv-col">
           {children}
-          {hidden > 0 && (
-            <div className="chat-more">
-              <button className="link" onClick={more}>
-                Mostrar {Math.min(CHAT_PAGE, hidden)} mensajes anteriores
-              </button>
-              <span className="muted">· {hidden} sin mostrar</span>
-            </div>
-          )}
-          {lead}
-          {segs.map((sg, i) => {
-            const st = turnStats(sg.parts);
-            return (
-              <Fragment key={sg.parts[0]?.id ?? i}>
-                {sg.pre}
-                <Turn n={hidden === 0 ? i + 1 : null} start={st.start} end={st.open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults}>
-                  {sg.rows}
-                </Turn>
-              </Fragment>
-            );
-          })}
+          {body}
           {tail}
         </div>
       </div>
+      <TurnPile turns={turns} at={reading} onGo={goTurn} />
       {viewer && <OutputViewer title={viewer.title} text={viewer.text} onClose={() => setViewer(null)} />}
     </>
   );
 }
 
+const NO_FOLDS: Record<string, boolean> = {};
 const NO_AGENTS: SubagentView[] = [];
 const NO_RECORDS: Record<string, SubagentRecord> = {};
 

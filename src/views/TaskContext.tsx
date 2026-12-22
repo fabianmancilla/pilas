@@ -9,6 +9,7 @@ import { Counter, Icon, replay } from "../ui";
 import { leaf } from "../ui/work/describe";
 import { agentInfos, useAgentNow, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
+import { revealItem } from "../ui/work/reveal";
 import { span } from "../ui/work/time";
 import { mainNow, type MainNow } from "../ui/work/now";
 import { RunningList } from "../ui/work/Running";
@@ -209,8 +210,9 @@ function MainRow({ m }: { m: MainNow }) {
 /** Un subagente en Contexto: en qué va, cuánto lleva; clic = ir a su tarjeta en la conversación. */
 function AgentRow({ a }: { a: AgentInfo }) {
   const now = useAgentNow(a);
-  const go = () => {
-    const card = a.id ? document.getElementById(`sa-${a.id}`) : null;
+  const go = async () => {
+    await revealItem(a.key);
+    const card = document.querySelector<HTMLElement>(`.sa[data-item="${CSS.escape(a.key)}"]`);
     const scroller = card?.closest<HTMLElement>(".conv-scroll");
     if (!card || !scroller) return;
     const top = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 72;
@@ -218,7 +220,7 @@ function AgentRow({ a }: { a: AgentInfo }) {
     replay(card, "is-flash");
   };
   return (
-    <button type="button" className={`ctx-ag ag-${a.state}`} onClick={go} disabled={!a.id} title={a.desc}>
+    <button type="button" className={`ctx-ag ag-${a.state}`} onClick={() => void go()} title={a.desc}>
       <span className="ag-dot">{a.state === "run" && <span className="spin" />}</span>
       <span className="ag-txt">
         <b>{a.label}</b>

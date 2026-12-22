@@ -417,7 +417,9 @@
 .tp-b > .who + * { margin-top: 0; }
 .who.pilas .mk { border-radius: 5px; background: var(--text-2); }
 /* Barra de escribir flotante: la cápsula 3D sobre la conversación, con un desvanecido hacia el papel. */
-.stream.conv-scroll { padding-bottom: 190px; }
+/* Sin el anclaje del navegador: al plegar un turno subía la vista entera (WebView2; WKWebView no lo tiene). La
+   conversación cuida su lugar sola (chat.tsx). */
+.stream.conv-scroll { padding-bottom: 190px; overflow-anchor: none; }
 .conv-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 40px 20px 10px; border-top: 0; border-radius: 0 0 var(--r-l) var(--r-l); background: linear-gradient(180deg, rgba(250, 251, 254, 0), var(--lienzo-bg) 58%); pointer-events: none; }
 .conv-dock-in { pointer-events: auto; gap: 8px; }
 .compose { display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 7px; border-radius: 16px; background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
@@ -478,7 +480,28 @@
 .turn-cap .ic { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
 .turn.open .turn-cap .ic { transform: none; }
 .turn-cap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.turn-body[hidden] { display: none !important; }
+.turn { border-radius: 12px; }
+.turn-body { animation: rise-in var(--t-move) var(--ease-out); }
+/* Acta: los turnos pasados, un renglón cada uno; alineados con el riel de la conversación. */
+.acta { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; width: 100%; padding: 7px 10px 7px 0; border: 0; border-radius: 9px; background: none; color: var(--text-2); font: 14px/1.42 var(--font); text-align: left; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.acta:hover { background: rgba(31, 58, 138, 0.05); color: var(--text); }
+.acta:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.acta-n { justify-self: end; padding-right: 8px; font: 11.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); }
+.acta:hover > .acta-n { color: var(--accent); }
+.acta-t { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.acta-d { font: 11.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.acta + .turn { margin-top: 12px; }
+/* La pila: una barra por turno, tan alta como lo que duró. Con muchos, se aprietan hasta caber. */
+.pile { position: absolute; right: 15px; top: 18px; bottom: 210px; z-index: 4; display: flex; flex-direction: column; gap: 2px; width: 16px; pointer-events: none; }
+.pile.is-many { gap: 1px; }
+.pile.is-huge { gap: 0; overflow: hidden; }
+.pile > button { flex: 0 1 auto; min-height: 1px; padding: 0; border: 0; border-radius: 1.5px; background: var(--border-strong); cursor: pointer; pointer-events: auto; transform-origin: 100% 50%; transition: background var(--t-quick), transform var(--t-quick) var(--ease-out); }
+.pile > .is-day { margin-top: 5px; }
+.pile > button:hover { background: var(--text-2); transform: scaleX(1.5); }
+.pile > .is-at { background: var(--accent); }
+@container tarea (max-width: 860px) {
+  .pile { display: none; }
+}
 /* Entrega: cierra un turno terminado; una línea plana con los archivos y la entrada a los cambios. */
 .deliver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; padding: 8px 0 0 58px; font-size: 12.5px; color: var(--muted); border-top: 1px dashed var(--border); }
 .deliver > .ic { color: var(--ok); }
