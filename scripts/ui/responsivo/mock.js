@@ -89,6 +89,22 @@
     t4: [mkRun("r4", "t4", 1, "failed")],
     t5: [mkRun("r5", "t5", 1, "queued")],
   };
+  // `quietas`: tres entregadas y vistas hace 19 días (se cierran solas).
+  if (OPT.quietas) {
+    localStorage.setItem("pilas.vista.desde", "1");
+    for (let i = 9; i < 12; i++) {
+      const id = `t${i + 1}`;
+      Object.assign(TASKS[i], { status: "review", updatedAt: now - 20 * DAY });
+      RUNS[id] = [mkRun(`q${i}`, id, 1, "review", { startedAt: now - 21 * DAY, endedAt: now - 20 * DAY })];
+      localStorage.setItem(`pilas.vista.${id}`, String(now - 19 * DAY));
+    }
+  }
+  const closeRun = (a, state, status) => {
+    const run = Object.values(RUNS).flat().find((r) => r.id === a.runId);
+    Object.assign(run, { state });
+    Object.assign(taskById(run.taskId), { status, updatedAt: Date.now() });
+    return { run: { ...run }, task: { ...taskById(run.taskId) } };
+  };
   const openRuns = () => Object.values(RUNS).flat().filter((r) => r.state !== "closed").map((run) => ({ run, task: taskById(run.taskId) }));
 
   const inbox = (id, kind, taskId, runId, title, body, payload = null, ago = 10) => ({ id, kind, projectId: "cobranza", taskId, runId, title, body, payload, createdAt: now - ago * MIN, resolvedAt: null, resolution: null });
@@ -312,6 +328,8 @@
     claude_status: () => ({ installed: true, path: `${HOME}/.local/bin/claude`, version: "2.1.319", loggedIn: true, method: "claude.ai", account: "usuario.cuentas.compartidas.aseguradora@empresa-promotoria.example.com", plan: "max", error: null }),
     codex_status: () => ({ installed: true, path: "/opt/homebrew/bin/codex", version: "0.98.0", loggedIn: true, login: "chatgpt", error: null }),
     claude_update_check: () => ({ installed: true, version: "2.1.319", latest: "2.1.320", available: true, claudeNames: { opus: "Opus 5.5", sonnet: "Sonnet 5" } }),
+    run_accept: (a) => closeRun(a, "closed", "done"),
+    run_reopen: (a) => closeRun(a, "review", "review"),
     run_fork: (a) => {
       const old = Object.values(RUNS).flat().find((r) => r.id === a.runId);
       return { run: { ...old, id: `${old.id}b`, attempt: old.attempt + 1, state: "working", error: null }, task: taskById(old.taskId) };

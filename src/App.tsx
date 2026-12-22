@@ -28,6 +28,7 @@ import { queueAsk } from "./work/vistaAsk";
 import { useModels } from "./work/catalog";
 import { useConversations } from "./work/conversations";
 import { nextWaiting, type Conv } from "./work/menu";
+import { useAutoClose } from "./work/useAutoClose";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
@@ -187,6 +188,7 @@ export default function App() {
   }, [routeKey]);
 
   const convs = useConversations();
+  useAutoClose(convs.all, ready && convs.ready, [route.kind === "task" ? route.id : null, beside.id]);
   const goNext = useRef(() => undefined as void);
   goNext.current = () => {
     const next = nextWaiting(convs.groups, activeTask());

@@ -51,6 +51,7 @@ const JS = [
   "scripts/ui/al-lado-test.ts",
   "scripts/ui/arroba-test.ts",
   "scripts/ui/git-test.ts",
+  "scripts/ui/autoclose-test.ts",
   "scripts/ui/escritorio-mac-test.ts",
   "scripts/ui/claude-actualizar-test.ts",
   "scripts/ui/adjuntos-test.ts",

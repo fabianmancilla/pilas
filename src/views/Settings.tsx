@@ -43,6 +43,7 @@ import { SkillsSection, useKnowledge } from "./Knowledge";
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/catalog";
+import { AUTOCLOSE_DAYS, AUTOCLOSE_DEFAULT, AUTOCLOSE_KEY, readDays } from "../work/autoclose";
 import { useWork } from "../work/store";
 
 /** Con cuántas arranca z.ai (broker.rs › AUTO_START): el punto de partida si prefieres un número fijo. */
@@ -314,8 +315,12 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
   const zaiNow = useWork((s) => s.pool.turns.filter((t) => t.auto && t.resource.startsWith("model:zai/")).map((t) => `${t.label}, hasta ${t.cap}`).join(" · "));
   const [maxActive, setMaxActiveState] = useState(4);
   const [notify, setNotify] = useState(true);
+  const [quietDays, setQuietDays] = useState(AUTOCLOSE_DEFAULT);
 
   useEffect(() => {
+    void getSetting(AUTOCLOSE_KEY)
+      .then((v) => setQuietDays(readDays(v)))
+      .catch(() => undefined);
     void getSetting(NOTIFY_KEY)
       .then((v) => setNotify(v !== "0"))
       .catch(() => undefined);
@@ -390,6 +395,19 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
           Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por
           qué.
         </p>
+        <div className="setting-row">
+          <span>Cerrar solas las conversaciones quietas</span>
+          <Select
+            ariaLabel="Cerrar solas las conversaciones quietas"
+            value={String(quietDays)}
+            onChange={(v) => {
+              setQuietDays(Number(v));
+              void setSetting(AUTOCLOSE_KEY, v).catch(toastError);
+            }}
+            options={AUTOCLOSE_DAYS.map((d) => ({ value: String(d), label: d ? `A los ${d} días` : "Nunca" }))}
+          />
+        </div>
+        <p className="muted small">Solo las que ya viste y no te piden nada. Te avisa al hacerlo, con Deshacer; quedan en Hechas y las retomas escribiéndoles.</p>
         <label className="setting-row">
           <span>Avisos de {SYSTEM}</span>
           <input
