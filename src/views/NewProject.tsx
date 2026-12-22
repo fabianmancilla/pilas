@@ -315,7 +315,9 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
                       </>
                     ) : (
                       <>
-                        {preview.parent.replace(/[\\/]$/, "")}\<i>nombre</i>
+                        {preview.parent.replace(/[\\/]$/, "")}
+                        {preview.parent.includes("\\") ? "\\" : "/"}
+                        <i>nombre</i>
                       </>
                     )}
                   </span>

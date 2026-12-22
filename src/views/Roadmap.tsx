@@ -287,7 +287,7 @@ export function RoadmapView({ project }: { project: Project }) {
           <Button size="sm" variant="ghost" onClick={() => void reviewDismiss().then(reloadReview).catch(toastError)} title="Siempre puedes activarla en Rutinas">
             Ahora no
           </Button>
-          <Button size="sm" variant="primary" onClick={() => void enableReview().catch(toastError)}>
+          <Button size="sm" onClick={() => void enableReview().catch(toastError)}>
             Activar
           </Button>
         </div>

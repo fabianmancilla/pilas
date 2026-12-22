@@ -35,6 +35,8 @@
 .np-head h1 {
   flex: 1;
   min-width: 0;
+  font: var(--w-hero) var(--fs-hero)/1.12 var(--display);
+  letter-spacing: var(--ls-hero);
 }
 .np > .np-scroll {
   padding: 2px var(--np-pad) 60px;

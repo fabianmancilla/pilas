@@ -26,8 +26,9 @@
 }
 .welcome-head h1 {
   margin: 0;
-  font: var(--w-title) var(--fs-big)/1.25 var(--display);
-  letter-spacing: -0.01em;
+  font: var(--w-hero) var(--fs-hero)/1.12 var(--display);
+  letter-spacing: var(--ls-hero);
+  text-wrap: balance;
 }
 .welcome-lead {
   margin: 8px 0 0;
