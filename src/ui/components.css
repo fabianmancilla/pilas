@@ -384,6 +384,64 @@
 .pop-menu.is-list > button.is-selected > .ic {
   color: var(--text);
 }
+/* Hoja de atajos (ShortcutSheet.tsx). */
+.dialog.keys-sheet {
+  width: min(860px, 92vw);
+  max-height: min(720px, 84vh);
+  overflow-y: auto;
+  padding: 20px 24px 24px;
+  outline: none;
+}
+.keys-sheet > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.keys-sheet > header h2 {
+  margin: 0;
+}
+.keys-cols {
+  columns: 2 320px;
+  column-gap: 40px;
+}
+.keys-cols > section {
+  break-inside: avoid;
+  padding-bottom: 20px;
+}
+.keys-cols h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: var(--w-read);
+}
+.keys-cols dl {
+  margin: 0;
+}
+.keys-cols dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: var(--fs-ui);
+}
+.keys-cols dd {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+}
+.keys-cols kbd {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  background: var(--sunken);
+  color: var(--text-2);
+  font: var(--fs-meta) var(--mono);
+  text-align: center;
+}
+
 /* Archivos con @ (work/AtFiles.tsx): el foco sigue en la caja, así que la elegida se marca aquí. */
 .pop-menu.at-menu {
   width: min(460px, 100%);

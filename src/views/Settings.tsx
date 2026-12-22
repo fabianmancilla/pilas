@@ -12,6 +12,7 @@ import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
 import { Button, Segmented, useMarker, ViewBody, ViewPanel } from "../ui";
 import { setLook, useLook, type Look } from "../ui/look";
+import { showShortcuts } from "../ui/ShortcutSheet";
 import { navigate, type SettingsSection } from "../nav";
 import {
   getSetting,
@@ -408,6 +409,12 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
           />
         </div>
         <p className="muted small">Solo las que ya viste y no te piden nada. Te avisa al hacerlo, con Deshacer; quedan en Hechas y las retomas escribiéndoles.</p>
+        <div className="setting-row">
+          <span>Atajos de teclado</span>
+          <Button size="sm" kbd="Ctrl /" onClick={showShortcuts}>
+            Ver todos
+          </Button>
+        </div>
         <label className="setting-row">
           <span>Avisos de {SYSTEM}</span>
           <input

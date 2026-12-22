@@ -33,6 +33,7 @@ import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAu
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import { MAC } from "./ui/keys";
+import { ShortcutHost } from "./ui/ShortcutSheet";
 import { setPair } from "./ui/panels";
 import "./App.css";
 
@@ -307,6 +308,7 @@ export default function App() {
         </ErrorBoundary>
       )}
       {quitAsk && <QuitDialog active={quitAsk.active} />}
+      <ShortcutHost />
       <ToastHost />
     </div>
   );
