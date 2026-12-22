@@ -12,6 +12,8 @@ import { agentInfos, useAgentNow, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
 import { span } from "../ui/work/time";
 import { mainNow, type MainNow } from "../ui/work/now";
+import { RunningList } from "../ui/work/Running";
+import { useWork } from "../work/store";
 import { clock, useTick } from "../ui/work/Work";
 import { RecallBlock } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -30,6 +32,7 @@ export function TaskContext({
   run,
   view,
   files,
+  title,
   onOpenResults,
 }: {
   taskId: string;
@@ -38,6 +41,7 @@ export function TaskContext({
   run: Run | null;
   view: RunView | null;
   files: FileChange[] | null;
+  title: string;
   onOpenResults: () => void;
 }) {
   const [showLog, setShowLog] = useState(false);
@@ -54,8 +58,10 @@ export function TaskContext({
     for (const v of live) if (!known.has(v.id)) infos.push(...agentInfos([{ kind: "tool", id: `v:${v.id}`, callId: "", name: "Agent", args: { description: v.description, subagent_type: v.type }, status: "running", output: "", startedAt: v.startedAt ?? 0, details: { agentId: v.id } }], live, {}));
     return infos;
   }, [view?.items, view?.subagents, view?.records]);
-  const running = agents.filter((a) => a.state === "run");
-  const finished = agents.filter((a) => a.state !== "run");
+  // Lo vivo sale de «En marcha» (Rust), no de los mensajes: así está aunque el que lo lanzó ya no esté
+  // cargado, y trae su «Detener».
+  const alive = useWork((s) => s.background[run?.id ?? ""])?.length ?? 0;
+  const finished = agents.filter((a) => a.state !== "run" && a.state !== "wait");
   const main = mainNow(view?.items ?? [], run?.state);
   const added = files?.reduce((n, f) => n + f.added, 0) ?? 0;
   const removed = files?.reduce((n, f) => n + f.removed, 0) ?? 0;
@@ -68,18 +74,18 @@ export function TaskContext({
       <section className="now-sec">
         <div className="now-head">
           <h4>Corriendo ahora</h4>
-          <Counter tone={main.length + running.length ? "run" : "calm"} value={(main.length ? 1 : 0) + running.length} />
+          <Counter tone={main.length + alive ? "run" : "calm"} value={(main.length ? 1 : 0) + alive} />
         </div>
-        {main.length || running.length ? (
+        {main.length || alive ? (
           <div className="ag-list">
             {main.map((m, i) => (
               <MainRow key={i} m={m} />
             ))}
-            {running.map((a) => (
-              <ErrorBoundary key={a.key} name="subagente">
-                <AgentRow a={a} />
+            {run && alive > 0 && (
+              <ErrorBoundary name="En marcha">
+                <RunningList run={run} title={title} className="ctx-running" />
               </ErrorBoundary>
-            ))}
+            )}
           </div>
         ) : (
           <div className="now-hint">Nada corre ahora.</div>

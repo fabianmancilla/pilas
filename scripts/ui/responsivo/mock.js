@@ -196,6 +196,23 @@
 
   const visorKind = (p) => (/\.(png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html?$/i.test(p) ? "page" : /\.md$/i.test(p) ? "doc" : /\.(pptx|docx|xlsx)$/i.test(p) ? "office" : /\.pdf$/i.test(p) ? "pdf" : null);
 
+  // ───────────── «En marcha» ─────────────
+  const bgItem = (id, description, more = {}) => ({ id, kind: "agent", type: "general-purpose", description, model: "glm-5.4", status: "running", startedAt: now - 4 * MIN, lastAt: now, now: { tool: "bash", args: { command: "npm test" }, running: true, at: now }, tail: null, sessionFile: null, canSteer: false, ...more });
+  const BACKGROUND = {
+    [RUN_ID]: [
+      bgItem("a1", "Contar los movimientos sin conciliar por banco en los últimos 7 días", { now: { tool: "read", args: { path: `${CWD}/packages/conciliacion/src/lotes/conciliar-lote.ts` }, running: false, at: now } }),
+      bgItem("trabado", "Contrastar_la_seccion_de_tolerancias_con_el_codigo_y_con_el_manual_del_banco_pagina_por_pagina", { model: "claude-haiku-5-5", startedAt: now - 9 * MIN, lastAt: now - 6 * MIN, now: { tool: "bash", args: { command: "rg --hidden canonical /" }, running: true, at: now - 6 * MIN } }),
+      bgItem("cmd1", "Servidor de desarrollo", { kind: "command", type: "Comando en segundo plano", model: null, startedAt: now - 2 * H, lastAt: now - H, now: null, tail: "VITE v8.0.16  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n  ➜  Network: http://192.168.100.23:5173/" }),
+    ],
+    r3: Array.from({ length: 12 }, (_, i) => bgItem(`g${i}`, `Escribir el ejemplo del bloque ${i + 1}`, { status: i < 10 ? "running" : "queued", startedAt: now - 2 * MIN + i * 1000, lastAt: i < 10 ? now : null, now: null })),
+  };
+  function setItems(runId, items) {
+    BACKGROUND[runId] = items;
+    emit({ kind: "backgroundChanged", runId, items });
+  }
+  window.__setItems = setItems;
+  window.__items = (id) => BACKGROUND[id];
+
   const R = {
     app_info: () => ({ test: false }),
     app_subscribe: (a) => {
@@ -205,6 +222,22 @@
     projects_list: () => PROJECTS,
     project_get: (a) => PROJECTS.find((p) => p.id === a.id) ?? null,
     runs_open: () => openRuns(),
+    background_list: () => {
+      emit({ kind: "poolChanged", active: 3, queued: 1, live: 4, maxActive: 4, turns: [] });
+      return BACKGROUND;
+    },
+    // «trabado» no contesta; los demás se detienen al momento.
+    background_stop: (a) => {
+      const it = (BACKGROUND[a.runId] ?? []).find((x) => x.id === a.id);
+      if (it?.id === "trabado") return new Promise((f) => setTimeout(() => f(false), 400));
+      setItems(a.runId, (BACKGROUND[a.runId] ?? []).filter((x) => x.id !== a.id));
+      return true;
+    },
+    run_force: (a) => {
+      setItems(a.runId, []);
+      const e = openRuns().find((x) => x.run.id === a.runId);
+      return { ...e.run, state: "stopped", activity: null };
+    },
     inbox_list: () => INBOX,
     retro_jobs: () => [],
     tasks_list: (a) => {

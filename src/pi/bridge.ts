@@ -1,4 +1,4 @@
-import { runRpc } from "../work/api";
+import { backgroundStop, runRpc } from "../work/api";
 
 /** Evento de sesión de Pi tal cual llega por stdout (ver docs/json.md de Pi). */
 export type PiEvent = { type: string; [key: string]: any };
@@ -143,7 +143,11 @@ export const runRetro = () => rpc({ type: "prompt", message: "/pilas-retro" });
 /** Controla subagentes vía comandos de pilas-bridge (se ejecutan al instante, incluso en un turno). */
 export const steerSubagent = (id: string, message: string) =>
   rpc({ type: "prompt", message: `/pilas-steer ${id} ${message}` });
-export const stopSubagent = (id: string) => rpc({ type: "prompt", message: `/pilas-stop ${id}` }, 20_000);
+/** Rust confirma que dejó de correr: Pi contesta «bien» aunque el subagente siga. */
+export async function stopSubagent(id: string): Promise<{ success: boolean; error?: string }> {
+  if (!currentRun) return { success: false, error: "no hay una tarea abierta" };
+  return (await backgroundStop(currentRun, id)) ? { success: true } : { success: false, error: "no contestó. En «En marcha» puedes forzarlo" };
+}
 
 /** Texto plano de un contenido de mensaje/resultado de Pi. */
 /** Última imagen (captura de pantalla) de un resultado de herramienta, como data URL. */

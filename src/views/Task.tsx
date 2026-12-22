@@ -57,6 +57,7 @@ import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, 
 import { TaskContext } from "./TaskContext";
 import { TaskSide, type SideTab } from "./TaskSide";
 import { ActivityBody, useNeeds } from "./NowPanel";
+import { RunningTray } from "../ui/work/Running";
 import { Viewer } from "../components/Viewer";
 import { creationsOf, relTo, type Creation } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
@@ -1039,6 +1040,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
               </button>
             )}
             <div className="conv-dock-in">
+              {last && isLast && (
+                <ErrorBoundary key={last.id} name="En marcha">
+                  <RunningTray run={last} title={task.title} />
+                </ErrorBoundary>
+              )}
               {queued.map((t, i) => (
                 <div key={i} className="queued-note" title="Se entrega cuando termine; detén para que lo lea ya">
                   <Icon name="clock" small />
@@ -1136,7 +1142,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             needs={needsCount}
             context={
               <ErrorBoundary name="Contexto">
-                <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} onOpenResults={openResults} />
+                <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} title={task.title} onOpenResults={openResults} />
               </ErrorBoundary>
             }
           />,

@@ -554,9 +554,11 @@ pub async fn run_force(pool: PoolState<'_>, run_id: String) -> Result<Run, Strin
     pool.force(&run_id).await
 }
 
-/// Lo que corre de fondo en cada ejecución («En marcha»), al abrir la ventana.
+/// Lo que corre de fondo en cada ejecución («En marcha»), al abrir la ventana. También publica el conteo de
+/// tareas: solo llegaba al cambiar, y una ventana recién abierta decía «0 de 4» con tareas trabajando.
 #[tauri::command]
 pub async fn background_list(pool: PoolState<'_>) -> Result<std::collections::HashMap<String, Vec<crate::runs::BackgroundItem>>, String> {
+    pool.emit_pool();
     Ok(pool.background_all())
 }
 

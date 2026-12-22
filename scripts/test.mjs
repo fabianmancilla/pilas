@@ -39,6 +39,7 @@ const JS = [
   "scripts/ui/atajos-test.ts",
   "scripts/ui/orden-tareas-test.ts",
   "scripts/ui/corriendo-ahora-test.ts",
+  "scripts/ui/en-marcha-test.ts",
   "scripts/ui/escritorio-mac-test.ts",
   "scripts/ui/claude-actualizar-test.ts",
   "scripts/ui/adjuntos-test.ts",

@@ -24,8 +24,8 @@ export const fromTo = (a: number, b: number) => `${hm(a)}${hm(b) !== hm(a) ? `�
 import { useSubagentSteps } from "./subagentSteps";
 import { clock, Inline, plainPreview, StepRow, useTick } from "./Work";
 
-/** `stop`: lo detuviste tú (no es una falla). */
-export type AgentState = "run" | "done" | "fail" | "stop";
+/** `wait`: espera lugar para empezar (en cola). `stop`: lo detuviste tú (no es una falla). */
+export type AgentState = "run" | "wait" | "done" | "fail" | "stop";
 
 /** Lo que se sabe de un subagente, juntando la llamada, la foto en vivo y lo guardado. */
 export type AgentInfo = {
@@ -47,7 +47,6 @@ export type AgentInfo = {
   canSteer: boolean;
 };
 
-const ACTIVE = new Set(["running", "queued"]);
 const STOPPED = new Set(["stopped", "aborted"]);
 
 /** «Agent completed in 6.2s (1 tool uses, 311 token).\n\n<resultado>» → el resultado. */
@@ -66,20 +65,22 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
     const rec = id ? records[id] : undefined;
     const status = v?.status ?? rec?.status ?? (typeof t.details?.status === "string" ? (t.details.status as string) : undefined);
     const state: AgentState = status
-      ? ACTIVE.has(status)
+      ? status === "running"
         ? "run"
-        : STOPPED.has(status)
-          ? "stop"
-          : status === "error"
-            ? "fail"
-            : "done"
+        : status === "queued"
+          ? "wait"
+          : STOPPED.has(status)
+            ? "stop"
+            : status === "error"
+              ? "fail"
+              : "done"
       : t.status === "running"
         ? "run"
         : t.status === "error"
           ? "fail"
           : "done";
     const start = v?.startedAt ?? rec?.startedAt ?? t.startedAt;
-    const end = state === "run" ? undefined : (v?.completedAt ?? rec?.completedAt ?? (t.durationMs ? t.startedAt + t.durationMs : undefined));
+    const end = state === "run" || state === "wait" ? undefined : (v?.completedAt ?? rec?.completedAt ?? (t.durationMs ? t.startedAt + t.durationMs : undefined));
     return {
       id,
       key: t.id,
@@ -101,7 +102,7 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
 }
 
 /** Los pasos del subagente como los de la tarea: herramientas y lo que pensó. */
-function stepsOf(items: Item[]): Step[] {
+export function stepsOf(items: Item[]): Step[] {
   const out: Step[] = [];
   for (const it of items) {
     if (it.kind === "tool") out.push({ kind: "tool", id: it.id, item: it });
@@ -125,8 +126,9 @@ function nowLine(steps: Step[], now: number): { text: string; ago: number; runni
   return { text: running ? d.act : d.title, ago: Math.max(0, now - since), running, icon: d.icon };
 }
 
-const BADGE: Record<AgentState, { tone: "run" | "ok" | "fail" | "queued"; text: string; icon?: "check" | "fail" | "stop" }> = {
+const BADGE: Record<AgentState, { tone: "run" | "ok" | "fail" | "queued"; text: string; icon?: "check" | "fail" | "stop" | "clock" }> = {
   run: { tone: "run", text: "Trabajando" },
+  wait: { tone: "queued", text: "En cola", icon: "clock" },
   done: { tone: "ok", text: "Listo", icon: "check" },
   fail: { tone: "fail", text: "Falló", icon: "fail" },
   stop: { tone: "queued", text: "Detenido", icon: "stop" },
@@ -245,9 +247,9 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
           </button>
         )}
         <span className="sa-meta">{a.model ?? ""}</span>
-        {live && a.id && (
+        {(live || a.state === "wait") && a.id && (
           <span className="sa-acts">
-            {!steering && a.canSteer && (
+            {live && !steering && a.canSteer && (
               <button type="button" className="linkbtn" onClick={() => setSteering(true)}>
                 Corregir
               </button>
@@ -274,9 +276,11 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
 export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]; live: SubagentView[]; records: Record<string, SubagentRecord>; onView: (title: string, text: string) => void }) {
   const infos = agentInfos(tools, live, records);
   const running = infos.filter((a) => a.state === "run").length;
+  const waiting = infos.filter((a) => a.state === "wait").length;
+  const over = infos.length - running - waiting;
   const ended = infos.map((a) => a.end ?? 0);
   const start = Math.min(...infos.map((a) => a.start));
-  const end = running ? 0 : Math.max(...ended);
+  const end = running || waiting ? 0 : Math.max(...ended);
   const many = infos.length > 1;
   const word = infos.every((a) => a.command) ? "comandos de fondo" : infos.some((a) => a.command) ? "tareas de fondo" : "subagentes";
   return (
@@ -288,8 +292,8 @@ export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]
             {infos.length} {word} en paralelo
           </b>
           <span className="sa-gsub">
-            {running
-              ? `${running} trabajando${infos.length - running ? ` · ${infos.length - running} ${infos.length - running === 1 ? "listo" : "listos"}` : ""}`
+            {running || waiting
+              ? [running && `${running} trabajando`, waiting && `${waiting} en cola`, over && `${over} ${over === 1 ? "listo" : "listos"}`].filter(Boolean).join(" · ")
               : end
                 ? `listos · ${fromTo(start, end)}`
                 : "listos"}
@@ -309,7 +313,7 @@ export function useAgentNow(a: AgentInfo): string {
   useTick(live);
   const data = useSubagentSteps(a.sessionFile, live);
   const steps = useMemo(() => stepsOf(data?.items ?? []), [data]);
-  const word = a.state === "stop" ? "detenido" : a.state === "fail" ? "falló" : "listo";
+  const word = a.state === "wait" ? "en cola" : a.state === "stop" ? "detenido" : a.state === "fail" ? "falló" : "listo";
   if (!live) return a.end ? `${word} · ${fromTo(a.start, a.end).split(" · ")[0]}` : word;
   const line = nowLine(steps, Date.now());
   return line ? plain(line.text) : a.command ? "corriendo…" : "empezando…";

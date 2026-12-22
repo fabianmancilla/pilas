@@ -10,6 +10,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
 import { ActivityPanel } from "./views/NowPanel";
+import { RunningPanel } from "./ui/work/Running";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
@@ -77,6 +78,8 @@ export default function App() {
   const panels = usePanels();
   const dropping = useDropping();
   const [palette, setPalette] = useState<Palette>(null);
+  /** «En marcha»: lo que corre en todas las tareas (se abre en el pie del menú). */
+  const [marcha, setMarcha] = useState(false);
   const [testInstance, setTestInstance] = useState(false);
   // Sin animar al abrir: los paneles aparecen ya en su lugar.
   const [settled, setSettled] = useState(false);
@@ -235,7 +238,7 @@ export default function App() {
       >
         <ProjectSwitcher />
       </Toolbar>
-      <Sidebar onNewTask={() => setPalette({ mode: "now" })} />
+      <Sidebar onNewTask={() => setPalette({ mode: "now" })} running={marcha} onRunning={() => setMarcha((v) => !v)} />
 
       <main className={`main${home ? " main--home" : ""}${flush ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
@@ -264,6 +267,11 @@ export default function App() {
       )}
 
       {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
+      {marcha && (
+        <ErrorBoundary name="En marcha">
+          <RunningPanel onClose={() => setMarcha(false)} />
+        </ErrorBoundary>
+      )}
       {quitAsk && <QuitDialog active={quitAsk.active} />}
       <ToastHost />
     </div>

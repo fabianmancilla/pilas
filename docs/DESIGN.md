@@ -21,7 +21,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
 | `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse` |
 | `blocks/` | Bloques que escribe el modelo (F5.3b): `spec.ts` (catálogo), `Blocks.tsx` (`Block`) y `blocks.css` |
-| `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`) y `work.css` |
+| `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`), `Running.tsx` + `running.css` («En marcha») y `work.css` |
 
 ## Tokens
 
@@ -189,6 +189,7 @@ Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del re
 - **Al punto justo**: `navigate({ kind: "task", id, focus })` con `focus: "need"` (la decisión que espera: `[data-need]`, al centro y con `is-flash`), `"delivery"` (la última entrega `.deliver`) o `"proposals"`. Un clic en un aviso del sistema (`attentionRequested` con ítem) abre la tarea en su punto, no en Inicio.
 - **El menú sabe qué pasa**: bajo el nombre de un proyecto, si algo corre ahí, «qué hace ahora» (`.nav-txt > .now-what`: la actividad de su única ejecución, «N trabajando», o «te necesita» en ámbar). Solo en el menú completo.
 - **En silencio** (`work/presence.ts`): Rust manda `RunPulse { run_id, idle_ms }` — uno por registro o línea de error (máx. uno por segundo) y, cada 30 s, el de toda ejecución viva sin salida desde hace 15 s o más. `store.touch` guarda cuándo habló por última vez cada ejecución. A los **90 s** sin novedad la línea de estado lo dice («1:40 sin novedad», ámbar) y la fila de Actividad pone su reloj y su línea en ámbar (`.is-quiet`); a los **4 min** («¿se colgó?», rojo) aparecen Reintentar y Detener. El vigilante de Rust sigue fallando la ejecución a los 5 min (15 con modelo local). Un motor que deja de emitir no se ve como «sigue trabajando».
+- **«En marcha»** (`work/Running.tsx`, `docs/UX-EN-MARCHA.md`): lo que corre de fondo se vigila y se detiene desde un lugar fijo, nunca solo desde el mensaje que lo lanzó. Bandeja sobre la caja de escribir (mide su alto en `--tray-h` y la conversación lo deja libre) y panel de todas las tareas desde el pie del menú. Ámbar = lleva 3 min sin novedad. Con el cursor encima, las filas no cambian de lugar.
 - Microinteracciones: lo que te necesita llega con `is-flash` una vez; el reloj de lo que corre avanza cada segundo; la fila que calla no deja de latir, solo cambia de color.
 
 ## Lugares (v1): proyectos como lugares, cerrar sin ceremonia

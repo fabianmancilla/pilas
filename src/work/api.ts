@@ -5,6 +5,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttachmentPayload } from "./attachments";
 import type { DesktopPermissions, PermKey } from "./desktop-perms";
+import type { BackgroundItem } from "./running";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
@@ -406,6 +407,8 @@ export type AppEvent =
   | { kind: "runEvent"; runId: string; data: PiRecord }
   /** Latido de una ejecución viva (pool.rs): cuánto lleva su proceso sin mandar nada. */
   | { kind: "runPulse"; runId: string; idleMs: number }
+  /** Lo que corre de fondo en una ejecución, de cualquiera (runs.rs): vacío = ya no hay nada. */
+  | { kind: "backgroundChanged"; runId: string; items: BackgroundItem[] }
   | { kind: "runStderr"; runId: string; line: string }
   | { kind: "runProcess"; runId: string; pid: number; alive: boolean; code: number | null }
   | { kind: "runChanged"; run: Run }
@@ -525,6 +528,12 @@ export const attachmentPreview = (path: string) => invoke<string | null>("attach
 /** Abre un adjunto que ya se mandó con su programa (Vista previa, Excel…). */
 export const attachmentOpen = (path: string) => invoke<void>("attachment_open", { path });
 export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
+/** «Forzar»: cierra solo el proceso de esa tarea (con lo que lanzó). La conversación se conserva. */
+export const runForce = (runId: string) => invoke<Run>("run_force", { runId });
+/** Subagentes y comandos vivos por ejecución («En marcha»). */
+export const backgroundList = () => invoke<Record<string, BackgroundItem[]>>("background_list");
+/** Detiene uno, de cualquier tarea. `false`: no contestó y sigue corriendo. */
+export const backgroundStop = (runId: string, id: string) => invoke<boolean>("background_stop", { runId, id });
 
 /** Un archivo que cambió una ejecución (cola de cambios por archivo, src-tauri/src/changes.rs). */
 /** Dónde quedaron los cambios de un intento en un archivo (comparando con el archivo de hoy). */

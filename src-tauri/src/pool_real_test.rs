@@ -1315,6 +1315,7 @@ fn en_marcha_pi_trabado() {
             let launched = msgs.iter().filter(|m| m["role"] == "tool").count();
             match launched {
                 0 | 1 => Reply::Tool("Agent".into(), json!({"prompt": format!("SUBAGENTE {launched}"), "description": format!("Trabado {launched}"), "subagent_type": "general-purpose", "run_in_background": true})),
+                _ if msgs.iter().any(|m| text_of(m).contains("y espera")) => Reply::Hang,
                 _ => Reply::Text("lanzados".into()),
             }
         });
@@ -1325,11 +1326,11 @@ fn en_marcha_pi_trabado() {
             cfg.quiet_notice = Duration::from_secs(4);
         });
         let cwd = Some(repo.to_string_lossy().into_owned());
-        let start = |title: &str| {
+        let start = |title: &str, message: &str| {
             let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
-            pool.start(NewRun { task_id: task.id, cwd: cwd.clone(), ..Default::default() }, "Lanza dos", false).unwrap().id
+            pool.start(NewRun { task_id: task.id, cwd: cwd.clone(), ..Default::default() }, message, false).unwrap().id
         };
-        let id = start("GLM trabado");
+        let id = start("GLM trabado", "Lanza dos");
         let items = wait_items(&pool, &id, "los dos subagentes corriendo", |i| i.iter().filter(|x| x.status == "running").count() == 2, 60).await;
         assert!(items.iter().all(|x| x.last_at.is_some() && x.description.as_deref().is_some_and(|d| d.starts_with("Trabado"))), "{items:?}");
         let t0 = Instant::now();
@@ -1350,6 +1351,14 @@ fn en_marcha_pi_trabado() {
         let stopped = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["customType"] == "subagents:record" && v["data"]["id"] == items[1].id.as_str() && v["data"]["status"] == "stopped").count();
         assert_eq!(stopped, 1, "quedó anotado como detenido:\n{text}");
         assert!(!db.inbox_list(true, None).unwrap().iter().any(|i| i.run_id.as_deref() == Some(id.as_str())), "sin avisos pendientes");
+        // Detener la tarea a medio turno (el agente principal también se quedó esperando al modelo).
+        let id = start("GLM con el principal colgado", "Lanza dos y espera");
+        wait_items(&pool, &id, "los dos subagentes corriendo", |i| i.iter().filter(|x| x.status == "running").count() == 2, 60).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(db.run_get(&id).unwrap().unwrap().state.is_active(), "el turno sigue abierto");
+        pool.stop(&id).await.unwrap();
+        wait_items(&pool, &id, "detener la tarea detiene a sus subagentes", |i| i.is_empty(), 10).await;
+        assert!(pool.pid_of(&id).is_some(), "sin forzar, el proceso sigue para lo que le escribas");
         pool.shutdown();
     });
 }

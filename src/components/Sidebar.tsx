@@ -12,6 +12,7 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
 import { closeOverlay, collapse, Counter, Icon, IconButton, notify, replay, type IconName } from "../ui";
 import { kbd } from "../ui/keys";
+import { useQuietCount } from "../ui/work/Running";
 import { useMemoryReview } from "../work/memory";
 
 type Live = { working: boolean; attention: number; /** «Qué hace ahora» bajo el nombre del proyecto (solo si algo corre ahí). */ what: string | null; need: boolean; n: number };
@@ -133,7 +134,7 @@ function NavLink({
   );
 }
 
-export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
+export function Sidebar({ onNewTask, running, onRunning }: { onNewTask: () => void; /** «En marcha» abierta. */ running: boolean; onRunning: () => void }) {
   const route = useRoute();
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
@@ -197,7 +198,9 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   };
   const waiting = waitingTurns(pool.turns);
   const memoryReview = useMemoryReview();
-  const poolText = [`${pool.active} trabajando · máx ${pool.maxActive}`, pool.queued > 0 && `${pool.queued} en cola`].filter(Boolean).join(" · ");
+  const quiet = useQuietCount();
+  // Cuenta tareas, no subagentes: esos van en «En marcha».
+  const poolText = [`${pool.active} de ${pool.maxActive} tareas`, pool.queued > 0 && `${pool.queued} en cola`].filter(Boolean).join(" · ");
 
   return (
     <aside className="panel nav-panel" id="nav-panel" aria-label="Navegación">
@@ -275,12 +278,19 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           extra={routinesPaused ? <span className="paused-tag">en pausa</span> : undefined}
         />
         <NavLink icon="gear" label="Ajustes" tip="Ajustes: modelos, permisos y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
-        <div className="pool-meter" title={[`Hasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`, waiting > 0 && `${waiting} esperando turno`, turnsTitle(pool.turns)].filter(Boolean).join("\n")}>
+        <button
+          type="button"
+          className={`pool-meter${quiet ? " is-quiet" : ""}`}
+          aria-expanded={running}
+          onClick={onRunning}
+          title={["Ver todo lo que corre y detenerlo", `Hasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`, waiting > 0 && `${waiting} esperando turno`, turnsTitle(pool.turns)].filter(Boolean).join("\n")}
+        >
           <span>{poolText}</span>
           <div className="meter">
             <i style={{ width: `${Math.min(100, (pool.active / Math.max(1, pool.maxActive)) * 100)}%` }} />
           </div>
-        </div>
+          {quiet > 0 && <Counter value={quiet} title={quiet === 1 ? "1 subagente sin novedad" : `${quiet} subagentes sin novedad`} />}
+        </button>
       </div>
     </aside>
   );

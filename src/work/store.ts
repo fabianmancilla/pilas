@@ -6,6 +6,8 @@
 import { useSyncExternalStore } from "react";
 import {
   archiveProject,
+  backgroundList,
+  backgroundStop,
   createTask,
   deleteTask,
   getSetting,
@@ -34,6 +36,7 @@ import {
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
 import { currentRoute, navigate } from "../nav";
+import { runningName, type BackgroundItem } from "./running";
 import { reloadModels } from "./catalog";
 import { folderDropped } from "./drop";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
@@ -66,6 +69,10 @@ export type WorkState = {
   runs: Record<string, RunEntry>;
   /** Cuándo mandó algo por última vez cada ejecución viva (ms): su proceso habló, cambió de estado o de actividad. */
   touch: Record<string, number>;
+  /** Subagentes y comandos vivos de cada ejecución («En marcha»); sin entrada = nada. */
+  background: Record<string, BackgroundItem[]>;
+  /** «Detener» en curso (`<ejecución>/<id>`): esperando que deje de correr, o no contestó («Forzar»). */
+  stopping: Record<string, "asking" | "stuck">;
   /** Avisos abiertos ("Necesita tu atención"). */
   inbox: InboxItem[];
   /** `turns`: modelos, modelo local y escritorio en uso o con fila (repartidor de turnos). */
@@ -99,6 +106,8 @@ let state: WorkState = {
   ready: false,
   projects: [],
   runs: {},
+  background: {},
+  stopping: {},
   inbox: [],
   pool: { active: 0, queued: 0, live: 0, maxActive: 4, turns: [] },
   changesRev: {},
@@ -143,7 +152,7 @@ export async function startWork() {
   started = true;
   try {
     await subscribe(onEvent);
-    await Promise.all([refreshProjects(), refreshRuns(), loadInbox(), loadRetroJobs()]);
+    await Promise.all([refreshProjects(), refreshRuns(), loadInbox(), loadRetroJobs(), loadBackground()]);
     set({ ready: true });
     // Rutinas en pausa (bandeja): la barra lateral lo muestra.
     void getSetting("routines.paused")
@@ -210,6 +219,52 @@ export async function refreshRuns() {
     tasks[e.task.id] = e.task;
   }
   set({ runs, tasks });
+}
+
+/** Al abrir la ventana; después llegan los cambios (`backgroundChanged`). Una Pilas abierta desde antes no
+ *  lo tiene: «En marcha» queda vacía en vez de tumbar la carga. */
+async function loadBackground() {
+  const background = await backgroundList().catch(() => null);
+  if (background) set({ background });
+}
+
+function setBackground(runId: string, items: BackgroundItem[]) {
+  const background = { ...state.background };
+  if (items.length) background[runId] = items;
+  else delete background[runId];
+  // Lo que ya no corre no sigue «deteniéndose».
+  const alive = new Set(items.map((i) => `${runId}/${i.id}`));
+  const stopping = Object.fromEntries(Object.entries(state.stopping).filter(([k]) => !k.startsWith(`${runId}/`) || alive.has(k)));
+  set({ background, stopping });
+}
+
+/** Detiene un subagente o comando de cualquier tarea y dice la verdad: si no contestó, ofrece «Forzar». */
+export async function stopBackground(runId: string, it: BackgroundItem): Promise<void> {
+  const key = `${runId}/${it.id}`;
+  if (state.stopping[key] === "asking") return;
+  const mark = (v: "stuck" | null) => {
+    const stopping = { ...state.stopping };
+    if (v) stopping[key] = v;
+    else delete stopping[key];
+    set({ stopping });
+  };
+  set({ stopping: { ...state.stopping, [key]: "asking" } });
+  try {
+    const ok = await backgroundStop(runId, it.id);
+    const alive = state.background[runId]?.some((x) => x.id === it.id);
+    mark(!ok && alive ? "stuck" : null);
+    if (ok) notify(`Se detuvo «${runningName(it)}». Queda lo que alcanzó a hacer.`);
+  } catch (e) {
+    mark("stuck");
+    notify(`No pude detener «${runningName(it)}»: ${e}`, { tone: "error" });
+  }
+}
+
+/** «Esperar»: quita el ofrecimiento de forzar. */
+export function waitBackground(runId: string, id: string) {
+  const stopping = { ...state.stopping };
+  delete stopping[`${runId}/${id}`];
+  set({ stopping });
 }
 
 async function loadInbox() {
@@ -373,6 +428,9 @@ function onEvent(ev: AppEvent) {
   switch (ev.kind) {
     case "runPulse":
       touchRun(ev.runId, Date.now() - ev.idleMs, true);
+      return;
+    case "backgroundChanged":
+      setBackground(ev.runId, ev.items);
       return;
     case "runEvent":
     case "runStderr":

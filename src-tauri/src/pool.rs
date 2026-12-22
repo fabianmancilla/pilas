@@ -2580,7 +2580,7 @@ impl Pool {
         (self.sink)(e);
     }
 
-    fn emit_pool(&self) {
+    pub fn emit_pool(&self) {
         let (active, queued, live, max_active, turns) = {
             let i = self.lock();
             (i.admitted.len(), i.queue.len(), i.live.len(), i.max_active, i.broker.snapshot())
