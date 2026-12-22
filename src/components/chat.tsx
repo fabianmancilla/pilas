@@ -14,6 +14,9 @@ import { landMessage } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
 import { Turn, TurnLine } from "../ui/work/Turn";
+import { ConvFind } from "../ui/work/ConvFind";
+import type { Hit } from "../ui/work/find";
+import { paintFound, rangesOf, SeekContext } from "../ui/work/mark";
 import { TurnPile } from "../ui/work/TurnPile";
 import { OPEN_TURNS, turnsOf, type TurnSpan } from "../ui/work/turns";
 import { onReveal } from "../ui/work/reveal";
@@ -347,9 +350,14 @@ export function ChatWindow({
   records = NO_RECORDS,
   since = null,
   endedAt = null,
+  finding = 0,
+  onFindClose,
 }: {
   items: Item[];
   resetKey: string;
+  /** Buscar aquí (Ctrl+F): 0 = cerrado; cambia cada vez que se pide. */
+  finding?: number;
+  onFindClose?: () => void;
   children?: ReactNode;
   tail?: ReactNode;
   onOpenResults?: () => void;
@@ -451,6 +459,24 @@ export function ChatWindow({
     },
     [onFold],
   );
+  // Buscar: `seek` es a dónde hay que llegar cuando se pinte; `found`, lo último a lo que se llegó.
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{ itemId: string; nth: number } | null>(null);
+  const seek = useRef<{ itemId: string; nth: number; query: string } | null>(null);
+  const onQuery = useCallback((q: string) => {
+    setQuery(q);
+    setFound(null);
+  }, []);
+  const goHit = (h: Hit, q: string) => {
+    seek.current = { itemId: h.itemId, nth: h.nth, query: q };
+    setFound({ itemId: h.itemId, nth: h.nth });
+    if (h.turnId) return onFold(h.turnId, true);
+    // Antes de tu primer mensaje no hay turno que abrir: se monta desde ahí.
+    pinned.current = true;
+    stick.current = false;
+    const i = items.findIndex((x) => x.id === h.itemId);
+    setWin((w) => ({ ...w, from: Math.min(w.from, Math.max(0, i)) }));
+  };
   const turnsRef = useRef<TurnSpan[]>(turns);
   turnsRef.current = turns;
   const itemsRef = useRef(items);
@@ -487,6 +513,21 @@ export function ChatWindow({
       jump.current = null;
       el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20 - padTop(el)), behavior: reducedMotion() ? "auto" : "smooth" });
       replay(target, "is-flash");
+    } else if (seek.current && itemEl(el, seek.current.itemId)) {
+      const { itemId, nth, query: q } = seek.current;
+      seek.current = null;
+      const box = itemEl(el, itemId)!;
+      const rs = rangesOf(box, q);
+      const r = rs[Math.min(nth, rs.length - 1)];
+      if (r) showAcross(r, el);
+      // A un tercio de la vista; si ya se ve completo, la conversación no se mueve.
+      const to = (r ?? box).getBoundingClientRect();
+      const v = el.getBoundingClientRect();
+      const dock = el.parentElement?.querySelector<HTMLElement>(".conv-dock")?.offsetHeight ?? 0;
+      if (to.top < v.top + padTop(el) + 8 || to.bottom > v.bottom - dock - 8)
+        el.scrollTo({ top: Math.max(0, to.top - v.top + el.scrollTop - padTop(el) - (el.clientHeight - padTop(el) - dock) / 3), behavior: reducedMotion() ? "auto" : "smooth" });
+      // Lo que se encontró no siempre está escrito igual en la pantalla (una liga, un comando recortado).
+      if (!r) replay(box, "is-flash");
     } else if (keepFromBottom.current !== null) {
       el.scrollTop = el.scrollHeight - keepFromBottom.current; // lo que leías se queda donde estaba
       keepFromBottom.current = null;
@@ -504,6 +545,18 @@ export function ChatWindow({
     checkReading();
     landMessage();
   });
+  // Marcar lo que se busca, en lo que está montado.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !query) return paintFound([], null);
+    const frame = requestAnimationFrame(() => {
+      const box = found && itemEl(el, found.itemId);
+      const own = box ? rangesOf(box, query) : [];
+      paintFound(rangesOf(el, query), own[Math.min(found?.nth ?? 0, own.length - 1)] ?? null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [query, found, items, folds, win]);
+  useEffect(() => () => paintFound([], null), []);
   const hidden = Math.min(from, items.length);
   const more = () => {
     const el = scrollRef.current;
@@ -562,7 +615,7 @@ export function ChatWindow({
         tramo = { key: p.id, at, rows: [] };
       }
       tramo.rows.push(
-        <div key={p.id} className={`tp k-${p.kind}${before && before !== p.kind ? ` after-${before}` : ""}`}>
+        <div key={p.id} data-part={p.id} className={`tp k-${p.kind}${before && before !== p.kind ? ` after-${before}` : ""}`}>
           <div className="tp-b">
             {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
             {p.kind === "say" && before && before !== "say" && (
@@ -648,11 +701,15 @@ export function ChatWindow({
         )}
         <div className="conv-col">
           {children}
-          {body}
+          <SeekContext.Provider value={found}>{body}</SeekContext.Provider>
           {tail}
         </div>
       </div>
-      <TurnPile turns={turns} at={reading} onGo={goTurn} />
+      {finding ? (
+        <ConvFind key={resetKey} items={items} turns={turns} reading={reading} focus={finding} onTurn={goTurn} onHit={goHit} onQuery={onQuery} onClose={() => onFindClose?.()} />
+      ) : (
+        <TurnPile turns={turns} at={reading} onGo={goTurn} />
+      )}
       {viewer && <OutputViewer title={viewer.title} text={viewer.text} onClose={() => setViewer(null)} />}
     </>
   );
@@ -660,6 +717,17 @@ export function ChatWindow({
 
 /** Lo que tapa arriba el encabezado de vidrio (work.css › --cab-pad), con su aire. */
 const padTop = (el: Element) => parseFloat(getComputedStyle(el).paddingTop) || 0;
+/** Lo encontrado puede estar a la derecha, en un bloque de código o una tabla que se desplaza: se trae a la vista. */
+function showAcross(r: Range, until: Element) {
+  for (let p = r.startContainer.parentElement; p && p !== until; p = p.parentElement) {
+    if (p.scrollWidth <= p.clientWidth + 1 || !/auto|scroll/.test(getComputedStyle(p).overflowX)) continue;
+    const a = r.getBoundingClientRect();
+    const b = p.getBoundingClientRect();
+    if (a.left < b.left + 16 || a.right > b.right - 16) p.scrollLeft += a.left - b.left - b.width / 3;
+  }
+}
+/** Dónde se pintó un mensaje o un paso. */
+const itemEl = (root: Element, id: string) => root.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"], [data-part="${CSS.escape(id)}"]`);
 const NO_FOLDS: Record<string, boolean> = {};
 const NO_AGENTS: SubagentView[] = [];
 const NO_RECORDS: Record<string, SubagentRecord> = {};

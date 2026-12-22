@@ -47,6 +47,7 @@ import { EditableText, toast, toastError } from "../components/ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
+import { MAC } from "../ui/keys";
 import { launchFrom } from "../ui/motion";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
@@ -307,6 +308,25 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     setCtxSlot(document.getElementById("ctx-slot"));
     setBarSlot(document.getElementById("tb-slot"));
   }, []);
+  // Buscar en la conversación (Ctrl+F; en Mac, solo ⌘F: Ctrl+F mueve el cursor en los campos).
+  const [finding, setFinding] = useState(0);
+  const openFind = useCallback(() => {
+    setTab("chat");
+    setFinding((n) => n + 1);
+  }, []);
+  const closeFind = useCallback(() => {
+    setFinding(0);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".compose textarea")?.focus({ preventScroll: true }));
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(MAC ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+      e.preventDefault();
+      if (!document.querySelector(".palette-overlay, [aria-modal='true']")) openFind();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openFind]);
   const panels = usePanels();
   const artOpen = panels.art && !panels.overlay;
   const fichaOpen = isPanelOpen("now", panels) && !artOpen;
@@ -879,6 +899,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
             Artifacts<span className="n">{viewable.length}</span>
           </button>
         )}
+        {!!view?.items.length && (
+          <button type="button" className="cab-btn is-icon" aria-label="Buscar en esta conversación" aria-pressed={finding > 0} title="Buscar en esta conversación y ver sus turnos" data-kbd="Ctrl F" onClick={() => (finding ? closeFind() : openFind())}>
+            <Icon name="search" small />
+          </button>
+        )}
         <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={() => (withArt.delete(id), artOpen ? setPanel("now", true) : togglePanel("now"))}>
           Ficha
         </button>
@@ -918,6 +943,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
               records={view?.records}
               since={isLast ? awaySince : null}
               endedAt={shown?.endedAt ?? null}
+              finding={finding}
+              onFindClose={closeFind}
               tail={
                 isLast && (
                   <>

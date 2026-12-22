@@ -520,6 +520,38 @@
   .pile { display: none; }
   .acta-d > i { display: none; }
 }
+/* Buscar aquí y el índice de turnos (ConvFind.tsx): vidrio en la esquina, donde estaba la pila. */
+.find { position: absolute; top: calc(var(--cab-pad, 0px) + 10px); right: 14px; z-index: 6; display: flex; flex-direction: column; width: min(420px, calc(100% - 28px)); max-height: max(180px, calc(100% - var(--cab-pad, 0px) - 210px - var(--tray-h, 0px))); border-radius: var(--r-l); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-float); transform-origin: 100% 0; animation: find-open var(--t-move) var(--ease-out); }
+@keyframes find-open { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+.find-top { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; }
+.find-top > .ic { flex: none; color: var(--muted); }
+.find-top > input { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: var(--w-read) var(--fs-body)/1.3 var(--font); }
+.find-top > input::placeholder { color: var(--muted); }
+.find-n { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: var(--w-read) var(--fs-meta)/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.find-n:hover { background: var(--hover); color: var(--text); }
+.find-n:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.find-n > .ic { transition: transform var(--t-quick) var(--ease-out); }
+.find-n[aria-expanded="true"] > .ic { transform: rotate(180deg); }
+.find-go { flex: none; display: flex; }
+.find-go > :first-child .ic { transform: rotate(180deg); }
+/* La lista se recoge al saltar. */
+.find-fold { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; transition: grid-template-rows var(--t-move) var(--ease-out), opacity var(--t-quick); }
+.find-fold.is-shut { grid-template-rows: minmax(0, 0fr); opacity: 0; }
+.find-list { min-height: 0; max-height: inherit; scroll-padding-block: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; border-top: 1px solid var(--hairline); scrollbar-width: thin; }
+.find-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 7px 8px; border-radius: var(--r-m); font-size: var(--fs-ui); line-height: 1.4; color: var(--text-2); cursor: pointer; }
+.find-row:hover { background: var(--hover); }
+.find-row.is-at { background: var(--pick); color: var(--text); }
+.find-i { font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--muted); }
+.find-t { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.find-t > mark { background: none; color: var(--text); font-weight: var(--w-strong); }
+.find-d { display: grid; justify-items: end; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.find-d > i { font-style: normal; color: var(--faint); }
+.find-turn { display: flex; justify-content: space-between; gap: 8px; padding: 12px 8px 4px; font-size: var(--fs-meta); color: var(--muted); }
+.find-list > :first-child > .find-turn { padding-top: 6px; }
+.find-none { margin: 0; padding: 12px 8px; font-size: var(--fs-ui); color: var(--muted); }
+/* Lo encontrado, marcado en la conversación (mark.ts): gris; en el que estás, tinta. */
+::highlight(find) { background-color: var(--pick); color: var(--text); }
+::highlight(find-at) { background-color: var(--text); color: var(--lienzo-bg); }
 /* Entrega: cierra un turno terminado; una línea plana con los archivos y la entrada a los cambios. */
 .deliver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; padding: 8px 0 0 58px; font-size: var(--fs-ui); color: var(--muted); border-top: 1px dashed var(--border); }
 .deliver > .ic { color: var(--ok); }

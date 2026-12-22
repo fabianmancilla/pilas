@@ -2,7 +2,7 @@
  * Piezas de la conversación (F5.3a, docs/UX-CONVERSACION.md §8): pasos del trabajo plegables, tarjetas
  * de cambios y de permisos, la línea de estado y el visor de una salida larga. Todo con `src/ui`.
  */
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
 import { Filo, Tag, type FiloState } from "../Badge";
@@ -12,6 +12,7 @@ import { creationKind } from "./creations";
 import { useVisor, type Visor } from "./Visor";
 import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
+import { SeekContext } from "./mark";
 import { hms, span } from "./time";
 import "./work.css";
 
@@ -147,6 +148,13 @@ function StepDetail({ step, onView }: { step: Step; onView: (title: string, text
  *  va en el riel de la conversación; la de cada paso, al pasar el ratón por lo que tardó. */
 export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onView: (title: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
+  // Es el que se buscaba: se abre, porque su título («Corrió las pruebas») no dice el comando.
+  const seek = useContext(SeekContext);
+  const [seen, setSeen] = useState<typeof seek>(null);
+  if (seek !== seen) {
+    setSeen(seek);
+    if (seek?.itemId === step.id) setOpen(true);
+  }
   const t = step.kind === "tool" ? step.item : null;
   const running = t ? t.status === "running" : step.kind === "thought" && step.streaming;
   const waiting = t?.status === "running" ? t.waiting : undefined;
@@ -165,6 +173,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   return (
     <div
       className={cls}
+      data-item={step.id}
       role={canOpen ? "button" : undefined}
       tabIndex={canOpen ? 0 : undefined}
       aria-expanded={canOpen ? open : undefined}
@@ -190,7 +199,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
       <span className={`t${waiting ? " is-wait" : ""}`} title={at ? `Empezó a las ${hms(at)}` : undefined}>
         {time}
       </span>
-      {open ? (
+      {open && canOpen ? (
         <StepDetail step={step} onView={onView} />
       ) : (
         live && (
@@ -221,6 +230,13 @@ function groupClock(steps: Step[], running: boolean, total: number): { text: str
  */
 export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
+  // Se está saltando a uno de estos pasos (buscar en la conversación): el grupo se abre en el mismo render.
+  const seek = useContext(SeekContext);
+  const [seen, setSeen] = useState(seek);
+  if (seek !== seen) {
+    setSeen(seek);
+    if (seek && steps.some((s) => s.id === seek.itemId)) setOpen(true);
+  }
   const work = steps.filter((s) => !isQuiet(s));
   const running = steps.find((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming));
   const failed = steps.filter((s) => s.kind === "tool" && s.item.status === "error");
