@@ -2,10 +2,12 @@
  * La cola de los subagentes de Pilas que lanza Claude Code (engine/lib/pi-subagent.ts), con un Pi falso:
  *   node engine/scripts/pi-subagent-test.ts
  * Con 12 pedidos corren 10 y esperan 2 (sin proceso); al terminar uno entra el que llegó primero; uno en cola se
- * puede detener; detener la tarea también saca a los que esperan; y el rechazo por ritmo de z.ai llega a Pilas.
+ * puede detener; detener la tarea también saca a los que esperan y no deja procesos vivos; y el rechazo por ritmo
+ * de z.ai llega a Pilas.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +28,18 @@ const until = async (what: string, ok: () => boolean) => {
     await new Promise((r) => setTimeout(r, 20));
   }
 };
-const started = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []);
+/** Los que arrancaron: [tarea, pid]. */
+const starts = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split(" ")) : []);
+const started = () => starts().map(([task]) => task);
+const living = () =>
+  starts().filter(([, pid]) => {
+    try {
+      process.kill(Number(pid), 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 const finish = (task: string) => writeFileSync(join(go, task), "");
 
 try {
@@ -87,6 +100,9 @@ try {
   assert.equal(subs.live().length, 0);
   assert.ok(!started().includes("s14"));
   assert.equal(ended.length, 15, "cada uno queda en la conversación una vez");
+  // Y ninguno sigue vivo por detrás: la llamada regresa un poco antes de que su proceso acabe de cerrarse.
+  assert.equal(starts().length, 12);
+  await until("mueren todos los procesos", () => living().length === 0);
 
   // El rechazo por ritmo llega a Pilas con el turno: con eso baja el cupo (src-tauri/src/broker.rs).
   const whys = sent.filter((o) => o.widgetKey === "pilas:turno").map((o) => JSON.parse(o.widgetLines[0]));
@@ -100,6 +116,7 @@ try {
   assert.equal(providerError(err("1302", "High concurrency")).status, 429);
   console.log("ok: cola de 10 para los subagentes que lanza Claude Code, y rechazos por ritmo");
 } finally {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // Windows tarda un momento en soltar la carpeta de un proceso que acaba de morir.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 process.exit(0);

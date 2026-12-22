@@ -1,5 +1,5 @@
 // Un Pi falso (`--mode rpc`) para engine/scripts/pi-subagent-test.ts: contesta lo mínimo del protocolo, avisa que
-// arrancó en FAKE_PI_LOG y termina su tarea cuando existe el archivo FAKE_PI_GO/<su tarea>.
+// arrancó en FAKE_PI_LOG («tarea pid») y termina su tarea cuando existe el archivo FAKE_PI_GO/<su tarea>.
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,7 +15,7 @@ createInterface({ input: process.stdin })
     ok({});
     if (c.type !== "prompt") return;
     task = c.message;
-    appendFileSync(process.env.FAKE_PI_LOG, `${task}\n`);
+    appendFileSync(process.env.FAKE_PI_LOG, `${task} ${process.pid}\n`);
     // Un turno de modelo que z.ai rechazó por ritmo (engine/guard/index.ts).
     out({ type: "extension_ui_request", id: "t1", method: "input", title: "pilas:turno", placeholder: JSON.stringify({ lease: `L-${task}`, resource: "model:zai/glm-5.4", who: "x" }) });
     out({ type: "extension_ui_request", id: "t2", method: "setWidget", widgetKey: "pilas:turno", widgetLines: [JSON.stringify({ release: `L-${task}`, why: "limite" })] });
