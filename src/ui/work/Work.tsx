@@ -518,7 +518,8 @@ export function OutputViewer({ title, text, onClose }: { title: string; text: st
 export function MoreMenu({ options, disabled, label = "Más acciones", below }: { options: MenuOption[]; disabled?: boolean; label?: string; below?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <span className="more-menu">
+    // En una fila que se abre con un clic, elegir una acción no abre la fila.
+    <span className="more-menu" onClick={(e) => e.stopPropagation()}>
       <IconButton icon="dots" label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)} />
       {open && <PopMenu below={below} options={options.map((o) => ({ ...o, onSelect: () => (setOpen(false), o.onSelect()) }))} onClose={() => setOpen(false)} />}
     </span>

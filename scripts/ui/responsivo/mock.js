@@ -175,7 +175,7 @@
   // ───────────── Rutinas ─────────────
   const mkRoutine = (id, title, i) => ({
     id, projectId: i % 2 ? "cobranza" : "general", title, prompt: `Revisa la cartera vencida en ${CWD}/data y escribe un resumen por aseguradora y por agente con los montos y los días de atraso; marca en rojo lo de más de 90 días.`,
-    schedule: "0 9 * * 1", scheduleText: i === 2 ? "cada día hábil a las 7:30 de la mañana excepto los días festivos oficiales" : "cada lunes a las 9", enabled: i !== 3, permission: "mirar", output: i % 2 ? "file" : "inbox",
+    schedule: ["0 9 * * 1", "30 8,18 * * 1-5", "0 9 * * 1#1", "0 18 L * *", "0 17 * * 5"][i % 5], scheduleText: ["cada lunes a las 9:00", "de lunes a viernes a las 8:30 y 18:30", "cada día hábil a las 7:30 de la mañana excepto los días festivos oficiales", "el último día de cada mes a las 18:00", "cada viernes a las 17:00"][i % 5], enabled: i !== 3, permission: "mirar", output: i % 2 ? "file" : "inbox",
     missed: "once", model: null, allowed: i === 1 ? ["comando:npm run reporte:cartera-vencida -- --formato=markdown --salida=Rutinas/"] : [], lastRunAt: now - DAY, nextRunAt: now + 2 * DAY,
     createdAt: now - 30 * DAY, updatedAt: now - DAY, deletedAt: null, kind: i === 4 ? "review" : "prompt",
     last: mkRun(`rr${i}`, `t${i + 6}`, 1, i === 1 ? "failed" : "closed", { routineId: id, origin: "routine", unattended: true, denied: i === 1 ? [{ key: "comando:gcloud sql connect cobranza-prod --user=lectura --database=conciliacion", reason: "Comando delicado", detail: "gcloud sql connect cobranza-prod --user=lectura --database=conciliacion" }] : [] }),
@@ -316,7 +316,31 @@
     routines_list: () => ({ routines: ROUTINES, paused: false }),
     routine_get: (a) => ROUTINES.find((r) => r.id === a.id) ?? ROUTINES[0],
     routine_runs: (a) => Array.from({ length: 8 }, (_, i) => mkRun(`rx${i}`, `t${i + 6}`, 1, i === 2 ? "failed" : "closed", { routineId: a.id, origin: "routine", unattended: true, startedAt: now - i * DAY, endedAt: now - i * DAY + 5 * MIN })),
-    routine_preview: () => ({ cron: "0 9 * * 1", text: "cada lunes a las 9:00", hint: null, error: null, next: [now + DAY, now + 8 * DAY, now + 15 * DAY] }),
+    // Lo mínimo de schedule.rs para lo que se dibuja: días, horas y cada cuánto.
+    routine_preview: (a) => {
+      const s = String(a.when ?? a.text ?? a.input ?? "").toLowerCase();
+      const D = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+      const range = /de (\S+) a (domingo|lunes|martes|miércoles|jueves|viernes|sábado)/.exec(s);
+      let days = range ? D.map((_, i) => i).filter((i) => i >= D.indexOf(range[1]) && i <= D.indexOf(range[2])) : D.map((d, i) => (s.includes(d) ? i : -1)).filter((i) => i >= 0);
+      const times = [...s.replace(/de \d+:00 a \d+:00/, "").matchAll(/(\d{1,2}):(\d{2})/g)].map((x) => Number(x[1]) * 60 + Number(x[2]));
+      const dom = /últimos? día/.test(s) ? "L" : /días? ([\d, y]+) de cada mes/.exec(s)?.[1].match(/\d+/g).join(",");
+      const every = /cada (\d+)? ?(hora|minuto)s?/.exec(s);
+      const win = /de (\d+):00 a (\d+):00/.exec(s);
+      if (!times.length && !every && !days.length) return { cron: null, text: null, hint: null, error: "No entendí el horario. Prueba: «cada lunes a las 9», «cada 2 horas», «el día 1 de cada mes».", next: [] };
+      const dow = !days.length || days.length === 7 ? "*" : days.join(",");
+      const t = times.length ? times : [540];
+      const h = win ? `${win[1]}-${win[2]}` : "*";
+      const n = Number(every?.[1] ?? 1);
+      const cron = every ? (every[2] === "minuto" ? `*/${n} ${h} * * ${dow}` : `0 ${h}${n > 1 ? `/${n}` : ""} * * ${dow}`) : `${t[0] % 60} ${t.map((x) => Math.floor(x / 60)).join(",")} ${dom ?? "*"} * ${dom ? "*" : dow}`;
+      const next = [];
+      for (let d = 0; next.length < 3 && d < 70; d++) {
+        const day = new Date(now + d * DAY);
+        const last = new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate();
+        if (dom ? !(dom === "L" ? day.getDate() === last : dom.split(",").includes(String(day.getDate()))) : dow !== "*" && !days.includes(day.getDay())) continue;
+        for (const x of every ? [540, 660] : t) { const at = new Date(day).setHours(Math.floor(x / 60), x % 60, 0, 0); if (at > now && next.length < 3) next.push(at); }
+      }
+      return { cron, text: s, hint: null, error: null, next };
+    },
     review_get: () => ({ routine: null, dismissed: false }),
     local_models: () => ({ overview: { engine: "llama.cpp b7012", engineUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b7012/llama-b7012-bin-macos-arm64.zip", engineSha256: "a".repeat(64), status: { estado: "listo", exe: `${HOME}/.pilas/local/llama.cpp/b7012/llama-server` }, models: ["qwen"], skipped: [["modelo-roto", "Falta el archivo /Users/usuario/.lmstudio/models/lmstudio-community/Qwen3-Coder-480B-A35B-Instruct-GGUF/Qwen3-Coder-480B-A35B-Instruct-Q4_K_M-00001-of-00006.gguf"]], port: 8089, running: true },
       models: [{ id: "qwen", nombre: "Qwen3.6-35B-A3B-Instruct-Q4_K_M-imatrix-unsloth-dynamic-2.0", problema: null, archivos: [{ rol: "modelo", ruta: `${HOME}/.lmstudio/models/unsloth/Qwen3.6-35B-A3B-Instruct-GGUF/Qwen3.6-35B-A3B-Instruct-Q4_K_M.gguf`, bytes: 21_474_836_480, publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF" }], publicador: "unsloth", repo: "unsloth/Qwen3.6-35B-A3B-Instruct-GGUF", cuantizacion: "Q4_K_M", bytes: 21_474_836_480, contexto: 131072, imagenes: false, aceleracion: "mtp", adaptador: false, razona: true, muestreo: [["temperature", "0.7"]], medido: "2026-12-01", medicion: null, memoriaMb: 24576, alta: "2026-11-30", editor: { contextoMax: 262144, contextos: [{ tokens: 131072, memoriaMb: 24576, estado: "medido" }], aceleraciones: [], aceleracion: "", muestreo: [], pensamiento: "", plantilla: "", otros: "", medidoCon: null, ajustado: null } }],

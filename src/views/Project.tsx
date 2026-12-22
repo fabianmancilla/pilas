@@ -59,7 +59,7 @@ function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
     <MoreMenu
       label={`Más acciones de «${task.title}»`}
       disabled={busy}
-      options={MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: `Mover a ${label.toLowerCase()}`, onSelect: () => void moveTaskNoted(task.id, s).catch(toastError) }))}
+      options={MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: s === "archived" ? label : s === "done" ? "Marcar hecha" : `Mover a ${label.toLowerCase()}`, onSelect: () => void moveTaskNoted(task.id, s).catch(toastError) }))}
     />
   );
 }
@@ -100,6 +100,8 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
       aria-selected={sel ? sel.selected : undefined}
       onClick={(e) => (sel?.selecting && (e.ctrlKey || e.metaKey || e.shiftKey) ? sel.onSelect(e.shiftKey) : navigate({ kind: "task", id: task.id }))}
       onKeyDown={(e) => {
+        // Enter en uno de sus botones es de ese botón.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter") navigate({ kind: "task", id: task.id });
         else if (e.key === "e" && e.target === e.currentTarget && canDone) {
           e.preventDefault();

@@ -1062,6 +1062,22 @@ mod tests {
         assert_eq!(interpret("el último día del mes a las 18:00").unwrap().text, "el último día de cada mes a las 18:00");
     }
 
+    /// Las frases que escribe el horario dibujado (src/work/schedule.ts): cada una da el cron del que salió, sin
+    /// avisos, y Rust la repite igual. La otra mitad: scripts/ui/horario-test.ts.
+    #[test]
+    fn lo_que_escribe_el_dibujo() {
+        let cases: Vec<(String, String)> = serde_json::from_str(include_str!("../../scripts/ui/horarios.json")).unwrap();
+        for (c, phrase) in cases {
+            let r = interpret(&phrase).unwrap();
+            assert_eq!(r.cron, c, "«{phrase}»");
+            assert_eq!(r.hint, None, "«{phrase}»");
+            // En un intervalo, Rust dice la última hora que de verdad corre («de 9:00 a 17:00»).
+            if !phrase.starts_with("cada ") || phrase.contains(" a ") && !phrase.contains(" de ") {
+                assert_eq!(r.text, phrase);
+            }
+        }
+    }
+
     #[test]
     fn supuestos_y_avisos() {
         let r = interpret("cada semana").unwrap();

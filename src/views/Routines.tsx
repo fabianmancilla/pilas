@@ -1,14 +1,14 @@
 /**
  * Rutinas (F3): lo que Pilas hace sola a su hora, sin supervisión, aunque la ventana esté cerrada.
- * Lista + editor: qué hace, cuándo (una frase en español → horario, con las próximas fechas), qué
- * puede hacer sin supervisión, dónde deja el resultado y qué pasa si la PC estaba apagada.
+ * Lista + editor: qué hace, cuándo (dibujado, `RoutineWhen.tsx`, o en una frase), qué puede hacer sin
+ * supervisión, qué deja al terminar y qué pasa si la computadora estaba apagada.
  * *Probar ahora*, historial de corridas y permisos dados con «Permitir y repetir».
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
 import { Icon, type IconName } from "../ui/icons";
 import { Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
 import "./Routines.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { navigate } from "../nav";
 import {
   allowAndRetry,
@@ -42,21 +42,9 @@ import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor } from "../work/models";
 import { usePrices } from "../work/billing";
 import { fmtAgo, toast, toastError, useTick } from "../components/ui";
-
-const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
-const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-
-/** «hoy 08:00» · «mañana 09:30» · «jue 11 dic 08:00». */
-export function fmtWhen(ms: number): string {
-  const d = new Date(ms);
-  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  const day0 = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day0(d) - day0(new Date())) / 86_400_000);
-  if (diff === 0) return `hoy ${hm}`;
-  if (diff === 1) return `mañana ${hm}`;
-  if (diff === -1) return `ayer ${hm}`;
-  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
-}
+import { DEFAULTS, phraseOf } from "../work/schedule";
+import { fmtWhen } from "../ui/work/time";
+import { MiniWhen, WhenEditor } from "./RoutineWhen";
 
 // ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
 
@@ -92,18 +80,12 @@ export async function enableReview(): Promise<RoutineView> {
 function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="rt-suggest">
-      <span className="routine-icon">
-        <Icon name="loop" />
-      </span>
+    <div className="rt-suggest" title="Cada viernes repasa todos los proyectos y propone qué subir a Ahora y qué archivar">
       <span className="rt-main">
         <span className="rt-title">
-          Revisión semanal{" "}
-          <Tag small tone="accent">
-            sugerida
-          </Tag>
+          Revisión semanal
         </span>
-        <span className="rt-sub">vie 17:00 · todos los proyectos: qué subir a Ahora y qué archivar</span>
+        <MiniWhen cron="0 17 * * 5" text="cada viernes a las 17:00" />
       </span>
       <Button
         size="sm"
@@ -132,133 +114,15 @@ function outcomeOf(run: Run): { icon: IconName; label: string; cls: string } {
   return { icon: "check", label: "terminó", cls: "ok" };
 }
 
-/** Horarios de ejemplo (un clic los pone en «¿Cuándo?»). */
-const EXAMPLES = ["todos los días a las 9", "de lunes a viernes a las 8:30", "cada lunes a las 9", "cada hora de 9 a 18", "el día 1 de cada mes a las 9"];
+/** Para empezar sin escribir: qué hace y cuándo. Un clic la pone en el editor. */
+const STARTERS = [
+  { title: "Pendientes del día", prompt: "Resume lo que quedó pendiente en mis proyectos y dime por dónde conviene empezar hoy.", when: "de lunes a viernes a las 8:30", cron: "30 8 * * 1-5" },
+  { title: "Dependencias con fallas", prompt: "Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar.", when: "cada lunes a las 9:00", cron: "0 9 * * 1" },
+  { title: "Cierre de mes", prompt: "Resume lo que se terminó este mes en el proyecto y lo que se quedó a medias.", when: "el último día de cada mes a las 17:00", cron: "0 17 L * *" },
+];
 
-// ─── Selector de respaldo (F3.2): arma la frase en vez de escribirla ───
-
-export type WhenPick = {
-  kind: "daily" | "days" | "every" | "monthly";
-  /** 0 = domingo … 6 = sábado. */
-  days: number[];
-  /** «HH:MM» (input type=time). */
-  time: string;
-  every: number;
-  unit: "h" | "m";
-  from: number;
-  to: number;
-  weekdays: boolean;
-  day: number | "last";
-};
-export const DEFAULT_PICK: WhenPick = { kind: "days", days: [1, 2, 3, 4, 5], time: "09:00", every: 2, unit: "h", from: 9, to: 18, weekdays: false, day: 1 };
-const DAY_NAME = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
-/** Lunes primero, como se dice. */
-const WEEK = [1, 2, 3, 4, 5, 6, 0];
-const DAY_LETTER: Record<number, string> = { 1: "L", 2: "M", 3: "M", 4: "J", 5: "V", 6: "S", 0: "D" };
-
-/** La frase que arma el selector: siempre una que schedule.rs entiende sin dudas (hora de 24 h). */
-export function pickPhrase(p: WhenPick): string {
-  const [h, m] = p.time.split(":").map((x) => Number(x) || 0);
-  const at = `a las ${h}:${String(m).padStart(2, "0")}`;
-  switch (p.kind) {
-    case "daily":
-      return `todos los días ${at}`;
-    case "days": {
-      const d = WEEK.filter((x) => p.days.includes(x));
-      if (d.length === 0 || d.length === 7) return `todos los días ${at}`;
-      if (d.join() === "1,2,3,4,5") return `de lunes a viernes ${at}`;
-      if (d.join() === "6,0") return `fines de semana ${at}`;
-      if (d.length === 1) return `cada ${DAY_NAME[d[0]]} ${at}`;
-      const names = d.map((x) => DAY_NAME[x]);
-      return `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]} ${at}`;
-    }
-    case "every": {
-      const unit = p.unit === "h" ? (p.every === 1 ? "cada hora" : `cada ${p.every} horas`) : `cada ${p.every} minutos`;
-      const win = p.from === 0 && p.to === 23 ? "" : ` de ${p.from} a ${p.to}`;
-      return `${unit}${win}${p.weekdays ? " de lunes a viernes" : ""}`;
-    }
-    case "monthly":
-      return p.day === "last" ? `el último día del mes ${at}` : `el día ${p.day} de cada mes ${at}`;
-  }
-}
-
-function WhenPicker({ onPick }: { onPick: (phrase: string) => void }) {
-  const [p, setP] = useState<WhenPick>(DEFAULT_PICK);
-  const set = (patch: Partial<WhenPick>) => {
-    const next = { ...p, ...patch };
-    if (next.to <= next.from) next.to = Math.min(23, next.from + 1);
-    setP(next);
-    onPick(pickPhrase(next));
-  };
-  const hours = Array.from({ length: 24 }, (_, i) => i);
-  return (
-    <div className="rt-picker">
-      <Segmented
-        label="Frecuencia"
-        value={p.kind}
-        onChange={(k) => set({ kind: k })}
-        options={[
-          { value: "daily", label: "Cada día" },
-          { value: "days", label: "Ciertos días" },
-          { value: "every", label: "Cada tanto" },
-          { value: "monthly", label: "Cada mes" },
-        ]}
-      />
-      <div className="rt-picker-row">
-        {p.kind === "days" && (
-          <span className="rt-days" role="group" aria-label="Días">
-            {WEEK.map((d) => (
-              <button
-                key={d}
-                type="button"
-                className={p.days.includes(d) ? "is-on" : undefined}
-                aria-pressed={p.days.includes(d)}
-                title={DAY_NAME[d]}
-                onClick={() => set({ days: p.days.includes(d) ? p.days.filter((x) => x !== d) : [...p.days, d] })}
-              >
-                {DAY_LETTER[d]}
-              </button>
-            ))}
-          </span>
-        )}
-        {p.kind === "monthly" && (
-          <label>
-            el día{" "}
-            <Select variant="quiet" ariaLabel="Día del mes" value={String(p.day)} onChange={(v) => set({ day: v === "last" ? "last" : Number(v) })} options={[...Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })), { value: "last", label: "último" }]} />
-          </label>
-        )}
-        {p.kind !== "every" && (
-          <label>
-            a las <input type="time" className="well rt-time" value={p.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />
-          </label>
-        )}
-        {p.kind === "every" && (
-          <>
-            <label>
-              cada{" "}
-              <Select
-                variant="quiet"
-                ariaLabel="Cada cuánto"
-                value={`${p.every}${p.unit}`}
-                onChange={(v) => set({ every: parseInt(v, 10), unit: v.endsWith("m") ? "m" : "h" })}
-                options={["15m", "30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"].map((v) => ({ value: v, label: v.endsWith("m") ? `${parseInt(v, 10)} minutos` : v === "1h" ? "hora" : `${parseInt(v, 10)} horas` }))}
-              />
-            </label>
-            <label>
-              de{" "}
-              <Select variant="quiet" ariaLabel="Desde las" value={String(p.from)} onChange={(v) => set({ from: Number(v) })} options={hours.slice(0, 23).map((h) => ({ value: String(h), label: `${h}:00` }))} />{" "}
-              a{" "}
-              <Select variant="quiet" ariaLabel="Hasta las" value={String(p.to)} onChange={(v) => set({ to: Number(v) })} options={hours.filter((h) => h > p.from).map((h) => ({ value: String(h), label: `${h}:00` }))} />
-            </label>
-            <label className="rt-check">
-              <input type="checkbox" checked={p.weekdays} onChange={(e) => set({ weekdays: e.target.checked })} /> solo de lunes a viernes
-            </label>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
+/** Lo que se puede volver a interpretar: un cron escrito a mano se dice «según el cron «…»», y eso ya no es una frase. */
+const whenOf = (r: RoutineView) => (!r.scheduleText || r.scheduleText.startsWith("según el cron") ? r.schedule : r.scheduleText);
 
 /** Nombre por defecto (igual que Rust): el principio de lo que hace. */
 function defaultTitle(prompt: string): string {
@@ -298,7 +162,7 @@ export function RoutinesView({ id, prompt, projectId }: { id?: string; prompt?: 
     <ViewPanel
       id="routines"
       title="Rutinas"
-      sub="Lo que Pilas hace sola a su hora, aunque la ventana esté cerrada (Pilas sigue en la bandeja)."
+      sub="Lo que Pilas hace sola, a su hora."
       actions={
         <Button
           size="sm"
@@ -340,6 +204,7 @@ export function RoutinesPane({
   const projects = useWork((s) => s.projects);
   const [list, setList] = useState<RoutineView[] | null>(null);
   const [paused, setPaused] = useState(false);
+  const [starter, setStarter] = useState<(typeof STARTERS)[number] | undefined>();
   useTick(30_000);
   useEffect(() => {
     let alive = true;
@@ -363,7 +228,7 @@ export function RoutinesPane({
   return (
     <div className="rt">
       <div className="rt-list">
-        <Button size="sm" icon="plus" className={creating ? "is-pressed rt-new" : "rt-new"} aria-pressed={creating} onClick={() => onSelect("new")}>
+        <Button size="sm" icon="plus" className={creating ? "is-pressed rt-new" : "rt-new"} aria-pressed={creating} onClick={() => (setStarter(undefined), onSelect("new"))}>
           Nueva rutina
         </Button>
         {paused && (
@@ -386,19 +251,25 @@ export function RoutinesPane({
           <RoutineRow key={r.id} r={r} on={!creating && current?.id === r.id} project={projectId ? undefined : projectOf[r.projectId]?.name} onClick={() => onSelect(r.id)} />
         ))}
         {!projectId && !list.some((r) => r.kind === "review") && <ReviewSuggestion onEnabled={(r) => onSelect(r.id)} />}
-        {list.length === 0 && (
-          <p className="rt-empty">
-            Una rutina hace algo sola a su hora: «cada lunes a las 9 revisa las dependencias con vulnerabilidades», «de lunes a viernes a las 8:30 resume lo
-            pendiente». Corre sin supervisión y solo mira, salvo que le des permiso.
-          </p>
+        {creating && !prompt && (
+          <div className="rt-starters">
+            <span className="rt-label">Para empezar</span>
+            {STARTERS.map((s) => (
+              <button key={s.title} type="button" className="rt-row" aria-pressed={starter === s} onClick={() => (setStarter(s), onSelect("new"))}>
+                <span className="rt-title">{s.title}</span>
+                <MiniWhen cron={s.cron} text={s.when} />
+              </button>
+            ))}
+          </div>
         )}
       </div>
       <div className="rt-detail">
         {creating ? (
           <RoutineEditor
-            key={`new:${projectId ?? newProjectId ?? ""}:${prompt ?? ""}`}
+            key={`new:${projectId ?? newProjectId ?? ""}:${prompt ?? ""}:${starter?.title ?? ""}`}
             projectId={projectId ?? newProjectId}
-            prompt={prompt}
+            prompt={prompt ?? starter?.prompt}
+            starter={starter}
             onSaved={(r) => onSelect(r.id)}
           />
         ) : (
@@ -410,25 +281,17 @@ export function RoutinesPane({
 }
 
 function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; project?: string; onClick: () => void }) {
-  const status: string[] = [];
-  if (!r.enabled) status.push("en pausa");
-  if (r.last) {
-    const o = outcomeOf(r.last);
-    status.push(r.running ? "corriendo…" : `última: ${fmtWhen(r.last.createdAt)} · ${o.label}`);
-  } else if (r.running) status.push("corriendo…");
-  if (r.enabled && r.next[0]) status.push(`próxima: ${fmtWhen(r.next[0])}`);
+  const o = r.last && !r.running ? outcomeOf(r.last) : null;
+  // Un solo dato: lo que falló manda; si no, cuándo vuelve a correr.
+  const bad = o && (o.cls === "failed" || o.cls === "denied");
+  const status = r.running ? "corriendo…" : bad ? `${o.label} ${fmtWhen(r.last!.createdAt)}` : !r.enabled ? "en pausa" : r.next[0] ? fmtWhen(r.next[0]) : "";
   return (
     <button type="button" className={`rt-row${on ? " is-on" : ""}${r.enabled ? "" : " is-off"}`} onClick={onClick} aria-current={on ? "true" : undefined}>
-      <span className="routine-icon">
-        <Icon name="loop" />
-      </span>
-      <span className="rt-main">
-        <span className="rt-title">{r.title}</span>
-        <span className="rt-sub">
-          {r.scheduleText || r.schedule}
-          {r.kind === "review" ? " · todos los proyectos" : project && project !== "General" ? ` · ${project}` : ""}
-        </span>
-        <span className={`rt-sub ${r.last ? `o-${outcomeOf(r.last).cls}` : ""}`}>{status.join(" · ")}</span>
+      <span className="rt-title">{r.title}</span>
+      <MiniWhen cron={r.schedule} text={r.scheduleText || r.schedule} />
+      <span className="rt-sub">
+        {status && <span className={bad ? `o-${o.cls}` : undefined}>{status}</span>}
+        {r.kind === "review" ? <span>todos los proyectos</span> : project && project !== "General" && <span>{project}</span>}
       </span>
       {r.running && <span className="live" title="corriendo" />}
     </button>
@@ -454,20 +317,22 @@ function RoutineEditor({
   routine,
   projectId,
   prompt,
+  starter,
   onSaved,
   onDeleted,
 }: {
   routine?: RoutineView;
   projectId?: string;
   prompt?: string;
+  starter?: (typeof STARTERS)[number];
   onSaved: (r: RoutineView) => void;
   onDeleted?: () => void;
 }) {
   const projects = useWork((s) => s.projects);
   const initial = (): Form => ({
-    title: routine?.title ?? "",
+    title: routine?.title ?? starter?.title ?? "",
     prompt: routine?.prompt ?? prompt ?? "",
-    when: routine ? routine.scheduleText || routine.schedule : "",
+    when: routine ? whenOf(routine) : (starter?.when ?? phraseOf(DEFAULTS.week)),
     projectId: routine?.projectId ?? projectId ?? GENERAL,
     permission: routine?.permission ?? "mirar",
     output: routine?.output ?? "inbox",
@@ -481,7 +346,6 @@ function RoutineEditor({
   const dirty = !routine || JSON.stringify(form) !== JSON.stringify(saved);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [picking, setPicking] = useState(false);
   const preview = useSchedulePreview(form.when);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const project = projects.find((p) => p.id === form.projectId);
@@ -557,108 +421,72 @@ function RoutineEditor({
   return (
     <div className="rt-editor">
       <div className="rt-editor-head">
-        <h2>{routine ? routine.title : "Nueva rutina"}</h2>
+        <input className="rt-name" value={form.title} aria-label="Nombre" placeholder={defaultTitle(form.prompt) || "Nueva rutina"} onChange={(e) => set("title", e.target.value)} />
         {routine && (routine.running ? <StateBadge tone="run">corriendo</StateBadge> : <StateBadge tone={routine.enabled ? "ok" : "queued"}>{routine.enabled ? "Activa" : "En pausa"}</StateBadge>)}
-        {routine && routine.enabled && routine.next[0] && <span className="rt-next">próxima: {fmtWhen(routine.next[0])}</span>}
       </div>
 
       <label className="rt-field">
-        <span>¿Qué hago?</span>
-        <textarea
-          className="well rt-area"
-          rows={4}
-          value={form.prompt}
-          placeholder="Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar."
-          onChange={(e) => set("prompt", e.target.value)}
-          autoFocus={!routine}
-        />
+        <span>Qué hace</span>
+        <textarea className="well rt-area" rows={3} value={form.prompt} placeholder="Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar." onChange={(e) => set("prompt", e.target.value)} autoFocus={!routine && !form.prompt} />
       </label>
-      {routine?.kind === "review" && (
-        <p className="rt-hint">
-          Pilas le agrega lo que pasó en la semana en cada proyecto con ruta o con movimiento (tareas cerradas, resúmenes de las conversaciones, lo que no se
-          mueve) y su ruta. Lo que proponga llega a la Ruta de cada uno y a Inicio, y tú decides qué aplicar.
-        </p>
-      )}
 
-      <label className="rt-field">
-        <span>¿Cuándo?</span>
-        <input className="well" value={form.when} placeholder="cada lunes a las 9 · de lunes a viernes 8:30 · cada 2 horas · el día 1 de cada mes" onChange={(e) => set("when", e.target.value)} />
-      </label>
-      <SchedulePreviewLine p={preview} empty={!form.when.trim()} />
-      <div className="rt-examples" aria-label="Horarios de ejemplo">
-        {EXAMPLES.map((e) => (
-          <button key={e} type="button" className={`rt-example${form.when === e ? " is-on" : ""}`} aria-pressed={form.when === e} onClick={() => set("when", e)}>
-            {e}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`linkbtn${!picking && !!preview?.error ? " is-attn" : ""}`}
-          onClick={() => {
-            // Lo que muestra el selector al abrirse ya cuenta, salvo que haya una frase que sí entiendo.
-            if (!picking && (!form.when.trim() || preview?.error)) set("when", pickPhrase(DEFAULT_PICK));
-            setPicking((v) => !v);
-          }}
-          title="Elige días y hora y Pilas escribe la frase"
-          aria-expanded={picking}
-        >
-          {picking ? "Ocultar selector" : preview?.error ? "¿No la entiendo? Elígelo" : "Elegir en lugar de escribir"}
-        </button>
+      <div className="rt-field">
+        <span>Cuándo</span>
+        <WhenEditor value={form.when} onChange={(v) => set("when", v)} preview={preview} />
       </div>
-      {picking && <WhenPicker onPick={(w) => set("when", w)} />}
 
-      <div className="rt-grid">
-        <label className="rt-field">
-          <span>Nombre</span>
-          <input className="well" value={form.title} placeholder={defaultTitle(form.prompt) || "Sale de lo que hace"} onChange={(e) => set("title", e.target.value)} />
-        </label>
-        {routine?.kind === "review" ? (
-          <div className="rt-field">
-            <span>Proyectos</span>
+      <div className="rt-set">
+        <Line label="Proyecto">
+          {routine?.kind === "review" ? (
             <span className="rt-static">Todos los que tienen ruta o movimiento</span>
-          </div>
-        ) : (
-          <label className="rt-field">
-            <span>Proyecto</span>
-            <Select variant="button" ariaLabel="Proyecto" value={form.projectId} onChange={(v) => set("projectId", v)} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General (sin proyecto)" : p.name }))} />
-          </label>
-        )}
-        <label className="rt-field">
-          <span>Sin supervisión puede</span>
-          <Select variant="button" ariaLabel="Sin supervisión puede" value={form.permission} onChange={(v) => set("permission", v as Form["permission"])} options={[{ value: "mirar", label: "Solo mirar (leer, buscar)", icon: "eye" }, { value: "seguro", label: "Cambiar archivos del proyecto", icon: "lock" }]} />
-        </label>
-        <label className="rt-field">
-          <span>Resultado</span>
-          <Select variant="button" ariaLabel="Resultado" value={form.output} onChange={(v) => set("output", v as Form["output"])} options={[{ value: "inbox", label: "Aviso en Inicio", icon: "tray" }, { value: "file", label: "Aviso y archivo en Rutinas/", icon: "file" }]} />
-        </label>
-        <label className="rt-field">
-          <span>Si la PC estaba apagada</span>
-          <Select variant="button" ariaLabel="Si la PC estaba apagada" value={form.missed} onChange={(v) => set("missed", v as Form["missed"])} options={[{ value: "once", label: "Correr una vez al abrir Pilas" }, { value: "skip", label: "Saltar esa vez" }]} />
-        </label>
-        <label className="rt-field">
-          <span>Quién lo hace</span>
+          ) : (
+            <Select align="start" ariaLabel="Proyecto" value={form.projectId} onChange={(v) => set("projectId", v)} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))} />
+          )}
+        </Line>
+        <Line label="Quién la hace">
           <ModelSelect value={form.model} onChange={(v) => setForm((f) => ({ ...f, model: v, thinking: "" }))} fallback={project?.defaultModel} clearable projectId={project?.id} />
-        </label>
-        {thinkingFor(catalog, effModel) && (
-          <label className="rt-field">
-            <span>Razonamiento</span>
-            {/* Sin elegir: el del proyecto si usa su modelo (db.rs › run_create), si no el del modelo. */}
-            <ThinkingSelect
-              model={effModel}
-              value={form.thinking || projectThinking}
-              onChange={(v) => set("thinking", v === "" && projectThinking ? (thinkingFor(catalog, effModel)?.start ?? "") : v)}
-              compact
-              below
-            />
-          </label>
-        )}
+          {thinkingFor(catalog, effModel) && (
+            // Sin elegir: el del proyecto si usa su modelo (db.rs › run_create), si no el del modelo.
+            <ThinkingSelect model={effModel} value={form.thinking || projectThinking} onChange={(v) => set("thinking", v === "" && projectThinking ? (thinkingFor(catalog, effModel)?.start ?? "") : v)} compact />
+          )}
+        </Line>
+        <Line label="Puede">
+          <Segmented
+            size="sm"
+            label="Qué puede hacer sola"
+            value={form.permission}
+            onChange={(v) => set("permission", v)}
+            options={[
+              { value: "mirar", label: "Solo mirar", icon: "eye", title: "Lee, busca y corre comandos que no cambian nada. Si necesita más, te lo pide en Inicio" },
+              { value: "seguro", label: "Cambiar archivos", icon: "edit", title: "Cambia archivos dentro del proyecto. Lo delicado (borrar en masa, git push, instalar) te lo pide en Inicio" },
+            ]}
+          />
+        </Line>
+        <Line label="Al terminar">
+          <Segmented
+            size="sm"
+            label="Qué deja al terminar"
+            value={form.output}
+            onChange={(v) => set("output", v)}
+            options={[
+              { value: "inbox", label: "Avisa en Inicio", icon: "tray" },
+              { value: "file", label: "Avisa y guarda un archivo", icon: "file", title: `En ${project?.folder ?? "la carpeta del proyecto"}${project?.folder?.includes("\\") ? "\\" : "/"}Rutinas` },
+            ]}
+          />
+        </Line>
+        <Line label="Si estaba apagada">
+          <Segmented
+            size="sm"
+            label="Si la computadora estaba apagada a su hora"
+            value={form.missed}
+            onChange={(v) => set("missed", v)}
+            options={[
+              { value: "once", label: "Corre al abrir Pilas", icon: "loop", title: "Una sola vez, aunque se haya perdido varias" },
+              { value: "skip", label: "Espera a la siguiente", icon: "clock" },
+            ]}
+          />
+        </Line>
       </div>
-      <p className="rt-hint">
-        {form.permission === "mirar"
-          ? "Nadie la supervisa: lee, busca y corre comandos que no cambian nada. Si necesita más, no lo hace y te deja el permiso pendiente en Inicio («Permitir y repetir»)."
-          : "Nadie la supervisa: puede cambiar archivos dentro del proyecto. Lo delicado (borrar en masa, git push, instalar, fuera del proyecto) queda pendiente en Inicio."}
-        {form.output === "file" && ` El resultado también queda en ${project?.folder ?? "la carpeta del proyecto"}${project?.folder?.includes("\\") ? "\\" : "/"}Rutinas.`}
-      </p>
 
       {routine && routine.allowed.length > 0 && <AllowedList routine={routine} />}
 
@@ -714,17 +542,12 @@ function RoutineEditor({
   );
 }
 
-function SchedulePreviewLine({ p, empty }: { p: SchedulePreview | null; empty: boolean }) {
-  if (empty) return <div className="rt-when is-muted">Escríbelo como lo dirías; abajo hay ejemplos.</div>;
-  if (!p) return <div className="rt-when is-muted">…</div>;
-  if (p.error) return <div className="rt-when is-err">{p.error}</div>;
+/** Un ajuste: su nombre a la izquierda y con qué se cambia. */
+function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="rt-when">
-      <span>
-        <strong>{p.text}</strong>
-        {p.next.length > 0 && <span className="rt-when-next"> → {p.next.map(fmtWhen).join(" · ")}</span>}
-      </span>
-      {p.hint && <span className="rt-when-hint">{p.hint}</span>}
+    <div className="rt-line">
+      <span>{label}</span>
+      <div>{children}</div>
     </div>
   );
 }
@@ -770,7 +593,7 @@ function RoutineRuns({ routine }: { routine: RoutineView }) {
     };
   }, [routine.id, rev]);
   if (!runs) return null;
-  if (runs.length === 0) return <p className="rt-empty">Todavía no ha corrido. «Probar ahora» la corre una vez y el resultado llega a Inicio.</p>;
+  if (runs.length === 0) return <p className="rt-empty">Todavía no ha corrido.</p>;
   const [last, ...rest] = runs;
   return (
     <div className="rt-runs">

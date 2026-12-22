@@ -63,6 +63,15 @@ export function whenRange(a: number, b: number, now = Date.now()): string {
   return `${dayShort(a, now)}, ${hm(a)} → ${sameDay(b, now) ? "hoy" : dayShort(b, now)}, ${hm(b)}`;
 }
 
+/** Lo que viene o pasó, contado desde hoy: «hoy 08:00», «mañana 09:30», «jue 24 dic 08:00». */
+export function fmtWhen(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const noon = (t: number) => new Date(t).setHours(12, 0, 0, 0);
+  const diff = Math.round((noon(ms) - noon(now)) / 86_400_000);
+  const day = diff === 0 ? "hoy" : diff === 1 ? "mañana" : diff === -1 ? "ayer" : `${DAYS[d.getDay()].slice(0, 3)} ${dayShort(ms, now)}`;
+  return `${day} ${hm(ms)}`;
+}
+
 /** Duraciones largas en palabras: «45 s», «12 min», «1 h 55 min», «4 d 2 h». */
 export function span(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

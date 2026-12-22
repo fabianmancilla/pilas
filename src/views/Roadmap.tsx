@@ -33,7 +33,8 @@ import "./Roadmap.css";
 import { combo, modKey } from "../ui/keys";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
-import { enableReview, fmtWhen, useReview } from "./Routines";
+import { fmtWhen } from "../ui/work/time";
+import { enableReview, useReview } from "./Routines";
 
 /** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando. */
 export function useMilestones(projectId: string | null | undefined): Milestone[] | null {

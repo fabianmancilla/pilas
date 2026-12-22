@@ -228,6 +228,17 @@ Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del re
 - **Inicio sin «Para revisar»**: Rust ya no crea un aviso `review` por turno terminado (solo la pregunta); los que quedaron abiertos de antes se dan por resueltos al arrancar.
 - Microinteracciones: la marca `✓` crece un 12 % al pasar y se hunde al pulsar; los proyectos cerrados se ven al 72 %.
 
+## Rutinas: el horario se dibuja
+
+El horario explica solo cómo funciona (22 dic; antes eran cuatro listas y textos de ayuda). `views/RoutineWhen.tsx`:
+
+- **Una frase y un dibujo que dicen lo mismo.** Se escribe «jueves a las 16:30» y el dibujo la sigue; se mueve el dibujo y la frase se escribe sola, también mientras arrastras. Lo que se guarda es siempre la frase, y la interpreta Rust (`schedule.rs`).
+- **Semana**: un renglón por día, de 0 a 24 h. La tecla es la hora: se arrastra en pasos de 15 min (flechas; con Mayús, 5); clic en el renglón agrega otra; clic en el día lo pone o lo quita. La tecla llena es la próxima vez y la raya ámbar, ahora. **Cada rato**: la franja y sus marcas. **Mes**: sus días y «último día».
+- **Las horas de una rutina comparten minutos** (así las corre el motor): mover una lleva a las demás.
+- **Lo que no se dibuja se dice en palabras** («el primer lunes de cada mes»); nunca se aproxima. Si la frase no se entiende, el dibujo de antes se apaga.
+- En la lista, `MiniWhen`: los siete días y a qué hora.
+- Las dos mitades se cuidan con la misma lista (`scripts/ui/horarios.json`): `node scripts/ui/horario-test.ts` y `schedule::tests::lo_que_escribe_el_dibujo`.
+
 ## El visor y Artifacts: lo que creó la tarea
 
 - **Dos lugares, el mismo contenido** (`views/Preview.tsx`). Lo que se usa mientras conversas (una página, una app en `localhost`) abre **al lado**, en la orilla; una imagen o un documento, **en grande**, en el visor. «En grande» y «Al lado» pasan de uno a otro, y al cerrar el visor se vuelve a donde estaba. Con menos de 900 px no hay lugar al lado: todo va en el visor.

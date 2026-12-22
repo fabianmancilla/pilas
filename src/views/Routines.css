@@ -52,12 +52,12 @@
 }
 .rt-row,
 .rt-suggest {
+  position: relative;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 10px 12px;
   border: 0;
   border-radius: var(--r-m);
   background: none;
@@ -73,7 +73,7 @@
   background: var(--card);
   box-shadow: var(--sh-card);
 }
-.rt-row.is-on {
+.rt-row:is(.is-on, [aria-pressed="true"]) {
   background: var(--accent-soft);
   box-shadow: none;
 }
@@ -81,21 +81,34 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.rt-row .routine-icon,
-.rt-suggest .routine-icon {
-  margin-top: 2px;
-  color: var(--accent);
+.rt-row.is-off :is(.rt-title, .mw) {
+  opacity: 0.6;
 }
-.rt-row.is-off .routine-icon,
-.rt-row.is-off .rt-title {
-  color: var(--muted);
+.rt-row > .live {
+  position: absolute;
+  top: 16px;
+  right: 12px;
 }
-.rt-row .live {
-  margin-top: 6px;
+.rt-row > .live ~ .rt-title,
+.rt-row:has(> .live) > .rt-title {
+  padding-right: 20px;
 }
 .rt-suggest {
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   border: 1px dashed var(--accent-line);
+}
+.rt-suggest .rt-main {
+  gap: 5px;
+}
+.rt-starters {
+  display: grid;
+  gap: 2px;
+  margin-top: 12px;
+}
+.rt-starters > .rt-label {
+  padding: 0 12px 4px;
+  color: var(--muted);
 }
 .rt-main {
   display: grid;
@@ -110,11 +123,6 @@
   font-weight: 600;
   color: var(--text);
 }
-.rt-suggest .rt-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 .rt-sub {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -122,11 +130,45 @@
   font-size: var(--fs-meta);
   color: var(--muted);
 }
-.rt-sub.o-failed {
+.rt-sub > span + span::before {
+  content: " · ";
+}
+.rt-sub > .o-failed {
   color: var(--err);
 }
-.rt-sub.o-denied {
+.rt-sub > .o-denied {
   color: var(--warn-ink);
+}
+/* El horario de un vistazo: los siete días y a qué hora. */
+.mw {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.mw > b {
+  font-weight: 600;
+}
+.mw-days {
+  display: inline-flex;
+  gap: 2px;
+}
+.mw-days > i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-xs);
+  background: var(--sunken);
+  color: var(--border-strong);
+  font: 600 var(--fs-micro)/1 var(--font);
+}
+.mw-days > .is-on {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* ----- Editor: una tarjeta de papel ----- */
@@ -149,17 +191,33 @@
   gap: 6px 10px;
   min-width: 0;
 }
-.rt-editor-head h2 {
-  margin: 0;
+/* El nombre es el título: se escribe ahí mismo. */
+.rt-name,
+.wh-say {
+  flex: 1;
+  width: 100%;
   min-width: 0;
-  font: 600 var(--fs-prose)/1.3 var(--display);
-  letter-spacing: -0.005em;
-  overflow-wrap: anywhere;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--text);
+  font: 600 var(--fs-title)/1.3 var(--font);
+  letter-spacing: var(--ls-display);
+  text-overflow: ellipsis;
+  transition: background var(--t-quick);
 }
-.rt-next {
-  margin-left: auto;
-  font-size: var(--fs-ui);
-  color: var(--muted);
+.rt-name::placeholder,
+.wh-say::placeholder {
+  color: var(--faint);
+}
+:is(.rt-name, .wh-say):hover {
+  background: var(--hover);
+}
+:is(.rt-name, .wh-say):focus {
+  outline: 2px solid var(--ring);
+  background: var(--card);
 }
 .rt-field {
   display: grid;
@@ -172,7 +230,7 @@
 }
 .rt-area {
   height: auto;
-  min-height: 88px;
+  min-height: 76px;
   padding: 8px 10px;
   line-height: 1.5;
   resize: vertical;
@@ -184,135 +242,346 @@
   font-size: var(--fs-ui);
   color: var(--text-2);
 }
-.rt-hint {
-  margin: 0;
-  font-size: var(--fs-ui);
-  line-height: 1.5;
-  color: var(--muted);
-}
-.rt-grid {
+/* ----- Cuándo: la frase, y el horario dibujado (RoutineWhen.tsx) ----- */
+.wh {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px 16px;
-  min-width: 0;
-}
-
-/* ¿Cuándo?: lo que entendió, los ejemplos (un clic) y el selector de respaldo. */
-.rt-when {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: -6px;
-  font-size: var(--fs-ui);
-  color: var(--text-2);
-}
-.rt-when.is-muted,
-.rt-when-next {
-  color: var(--muted);
-}
-.rt-when.is-err {
-  color: var(--err);
-}
-.rt-when-hint {
-  color: var(--warn-ink);
-}
-.rt-examples {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.rt-example {
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-l);
-  background: var(--sunken);
-  color: var(--text-2);
-  font: var(--fs-ui) var(--font);
-  cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
-}
-.rt-example:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.rt-example.is-on {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-.rt-example:active {
-  transform: scale(0.97);
-}
-.rt-example:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.rt-examples .linkbtn {
-  margin-left: 4px;
-}
-.linkbtn.is-attn {
-  color: var(--warn-ink);
-}
-.rt-picker {
-  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  justify-items: start;
-  padding: 12px;
-  border-radius: var(--r-m);
-  background: var(--sunken);
-  animation: rise-in 200ms var(--ease-out);
 }
-.rt-picker-row {
+.wh-say {
+  width: calc(100% + 16px);
+  font-size: var(--fs-prose);
+}
+.wh-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  font-size: var(--fs-ui);
-  color: var(--text-2);
 }
-.rt-picker-row > label {
+.wh-times,
+.wh-every {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: var(--fs-ui);
+  color: var(--muted);
 }
-.rt-days {
+.wh-time {
+  position: relative;
   display: inline-flex;
-  gap: 4px;
 }
-.rt-days > button {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
+.well.wh-clock {
+  width: 64px;
+  height: 30px;
+  padding: 0 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Quitarla: en su esquina, al acercarse. */
+.wh-time > .iconbtn {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--card);
   box-shadow: var(--sh-xs);
-  font: 600 var(--fs-meta) var(--font);
+  opacity: 0;
+  transition: opacity var(--t-quick);
+}
+.wh-time > .iconbtn .ic {
+  width: 11px;
+  height: 11px;
+}
+.wh-time:is(:hover, :focus-within) > .iconbtn {
+  opacity: 1;
+}
+.wh-next {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 20px;
+  margin: 0;
+  font-size: var(--fs-ui);
   color: var(--muted);
+}
+.wh-next > .ic {
+  color: var(--accent);
+}
+.wh-next b {
+  font-weight: 600;
+  color: var(--text);
+}
+.wh-next span > span::before {
+  content: ", ";
+}
+.wh-next.is-err {
+  color: var(--err);
+}
+.wh-next em {
+  flex-basis: 100%;
+  font-style: normal;
+  color: var(--warn-ink);
+}
+
+/* La frase no se entendió: el dibujo de antes, apagado, no la contradice. */
+.wh.is-stale > :is(.wk, .mo, .wh-bar) {
+  opacity: 0.45;
+}
+
+/* La semana: un renglón por día, de 0 a 24 h. La tecla es la hora; la llena, la próxima vez. */
+.wk {
+  display: grid;
+  gap: 3px;
+  touch-action: pan-y;
+}
+.wk.shake,
+.mo.shake {
+  animation: shake 320ms var(--ease-out);
+}
+.wk-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.wk-day {
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--faint);
+  font: 500 var(--fs-ui)/1 var(--font);
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick);
 }
-.rt-days > button.is-on {
+.wk-day:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.wk-day[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.wk-track {
+  position: relative;
+  height: 26px;
+  border-radius: var(--r-s);
+  /* Las rayas, cada 6 horas; la noche, apenas más honda. */
+  background:
+    linear-gradient(to right, var(--hover) 25%, transparent 25% 83.33%, var(--hover) 83.33%),
+    repeating-linear-gradient(to right, var(--hairline) 0 1px, transparent 1px 25%);
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity var(--t-quick), background var(--t-quick);
+}
+.wk-row.is-on .wk-track {
+  opacity: 1;
+  background:
+    linear-gradient(to right, var(--hover) 25%, transparent 25% 83.33%, var(--hover) 83.33%),
+    repeating-linear-gradient(to right, var(--hairline) 0 1px, transparent 1px 25%), var(--sunken);
+}
+.wk-row:not(.is-on) .wk-track:hover {
+  opacity: 0.85;
+}
+.wk.is-every .wk-row.is-on .wk-track {
+  cursor: default;
+}
+.wk-run {
+  position: absolute;
+  left: clamp(20px, var(--x), calc(100% - 20px));
+  top: 3px;
+  z-index: 1;
+  width: 42px;
+  height: 20px;
+  margin-left: -21px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--card);
+  box-shadow: var(--sh-xs), inset 0 0 0 1px var(--accent-line);
+  color: var(--accent);
+  font: 600 var(--fs-meta)/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: grab;
+  touch-action: none;
+  transition: left var(--t-move) var(--ease-out), background var(--t-quick), box-shadow var(--t-quick);
+}
+.wk-run:hover {
+  box-shadow: var(--sh-sel), inset 0 0 0 1px var(--accent);
+}
+.wk-run.is-next {
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: none;
+  box-shadow: var(--sh-sel);
 }
-.rt-days > button:focus-visible {
+.wk-run:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.rt-time {
-  width: 112px;
+.wk.is-dragging,
+.wk.is-dragging .wk-run {
+  cursor: grabbing;
 }
-.rt-check {
-  display: inline-flex;
+.wk.is-dragging .wk-run {
+  transition: none;
+}
+/* Juntas: solo la marca; la hora sale al acercarse. */
+.wk.is-tight .wk-run:not(:hover, :focus-visible) {
+  width: 12px;
+  margin-left: -6px;
+  font-size: 0;
+}
+.wk.is-tight .wk-run:is(:hover, :focus-visible) {
+  z-index: 2;
+}
+.wk-run.is-ghost {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent);
+  opacity: 0.7;
+  pointer-events: none;
+  transition: none;
+}
+.wk-win {
+  position: absolute;
+  inset: 0 auto 0 var(--x);
+  width: var(--w);
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+}
+.wk-tick {
+  position: absolute;
+  left: var(--x);
+  top: 7px;
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0.6;
+}
+.wk-tick.is-next {
+  top: 3px;
+  height: 20px;
+  opacity: 1;
+}
+.wk-tick.is-ghost {
+  opacity: 0.3;
+}
+/* Ahora, en el renglón de hoy. */
+.wk-now {
+  position: absolute;
+  left: var(--x);
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--warn);
+}
+.wk-axis {
+  position: relative;
+  height: 16px;
+  margin-left: 52px;
+  font: var(--fs-micro)/16px var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.wk-axis > span {
+  position: absolute;
+  left: var(--x);
+  transform: translateX(-50%);
+}
+.wk-axis > span:first-child {
+  transform: none;
+}
+.wk-axis > span:last-child {
+  transform: translateX(-100%);
+}
+
+/* El mes: sus días; «último día» ocupa lo que sobra. */
+.mo {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 420px;
+}
+.mo > button {
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--text-2);
+  font: 500 var(--fs-ui)/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
+}
+.mo > button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mo > button:active {
+  transform: scale(0.95);
+}
+.mo > .is-rare {
+  color: var(--faint);
+}
+.mo > .is-on {
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--accent-line), var(--sh-xs);
+  color: var(--accent);
+  font-weight: 600;
+}
+.mo > :is(.is-next, .mo-last.is-on) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.mo > .mo-last {
+  grid-column: span 4;
+}
+:is(.wk-day, .mo > button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ----- Los ajustes: su nombre y con qué se cambia, en dos columnas ----- */
+.rt-set {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.rt-line {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  gap: 12px;
+  font-size: var(--fs-ui);
 }
-.rt-check input {
-  accent-color: var(--accent);
+.rt-line > span {
+  color: var(--muted);
+}
+.rt-line > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+@container vp (max-width: 520px) {
+  .rt-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 
 /* Permisos dados con «Permitir y repetir». */
