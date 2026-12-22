@@ -16,6 +16,7 @@ mod embed;
 mod files;
 mod folders;
 mod gguf;
+mod git;
 mod gpumem;
 mod helpers;
 mod home;
@@ -293,6 +294,11 @@ pub fn run() {
             pi_update::pi_use,
             work::task_restore,
             files::project_files,
+            git::git_state,
+            git::git_github,
+            git::git_commit,
+            git::git_push,
+            git::git_pr_create,
             folders::folders_list,
             folders::folders_suggested,
             folders::folder_info,

@@ -1,0 +1,125 @@
+/* Git en Cambios (GitSection.tsx): un renglón por repo; lo que sigue, a la derecha. */
+.git-card {
+  container: git / inline-size;
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--card);
+}
+.git-repo + .git-repo {
+  border-top: 1px solid var(--border);
+}
+.git-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 14px;
+  font-size: var(--fs-ui);
+}
+.git-row.is-hub {
+  padding-left: 38px;
+  border-top: 1px solid var(--border);
+}
+.git-row > .ic {
+  flex: none;
+  color: var(--muted);
+}
+.git-where {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-line,
+.git-note,
+.git-files {
+  color: var(--muted);
+}
+.git-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.git-ci {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+}
+.git-ci.is-ok > .ic {
+  color: var(--ok);
+}
+.git-ci.is-fail {
+  color: var(--err);
+}
+.git-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 14px 14px 38px;
+  animation: rise-in var(--t-move) var(--ease-out);
+}
+.git-form.is-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+  padding-bottom: 8px;
+  font-size: var(--fs-ui);
+}
+.git-form.is-ask > span {
+  flex: 1 1 240px;
+}
+.git-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.git-opts > input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.git-files,
+.git-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--fs-meta);
+}
+.git-files > .mono {
+  overflow-wrap: anywhere;
+}
+.git-files > .is-deleted {
+  text-decoration: line-through;
+}
+.git-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.git-err {
+  margin: 0 14px 12px 38px;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--err-soft);
+  color: var(--err);
+  font: var(--fs-meta) / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@container git (max-width: 560px) {
+  .git-form,
+  .git-row.is-hub {
+    padding-left: 14px;
+  }
+  .git-err {
+    margin-left: 14px;
+  }
+}

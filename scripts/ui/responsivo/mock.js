@@ -284,6 +284,26 @@
             ["docs/reportes/2026-11/grafica-cartera-vencida-por-aseguradora.svg", "image", 2],
             ...Array.from({ length: 15 }, (_, i) => [i % 3 ? `docs/plan-de-migracion-${i}.md` : "NOTAS.md".replace("NOTAS", `NOTAS-${i}`), "doc", 1 + (i % 4)]),
           ].map(([rel, kind, versions], i) => ({ runId: i % 2 ? "r2" : RUN_ID, taskId: i % 2 ? "t2" : "t1", title: TASKS.find((t) => t.id === (i % 2 ? "t2" : "t1")).title, rel, kind, versions, at: now - i * 7 * H })),
+    // Git: avanza con lo que se hace (commit → subir → PR con su CI). `OPT.git`: empieza en otro punto.
+    git_state: () => {
+      const g = (window.__git ??= { branch: "develop", ahead: 0, up: true, mine: 3, total: 7, commits: [], pr: null, checks: [], ...(OPT.git ?? {}) });
+      const dirty = Array.from({ length: g.total }, (_, i) => ({ path: i < g.mine ? CHANGES[i].path.replace(`${CWD}/`, "") : `docs/otra-tarea-${i}.md`, kind: i % 3 ? "changed" : "new", mine: i < g.mine }));
+      return [{ root: CWD, name: "plataforma-cobranza-conciliacion-bancaria-monorepo", branch: g.branch, head: `h${g.commits.length}`, main: "main", bases: ["main", "develop"], upstream: g.up ? `origin/${g.branch}` : null, ahead: g.ahead, behind: 0, remote: "origin", github: true, dirty, dirtyTotal: g.total, mine: g.mine, commits: g.commits }];
+    },
+    git_github: () => ({ pr: window.__git.pr, checks: window.__git.checks }),
+    git_commit: (a) => {
+      const g = window.__git;
+      if (/falla/.test(a.message)) throw "husky - pre-commit\n✖ 2 problems (2 errors, 0 warnings)\npackages/conciliacion/src/lotes/conciliar-lote.ts:11:9 'tolerancia' is assigned a value but never used";
+      if (a.branch) Object.assign(g, { branch: a.branch, up: false });
+      Object.assign(g, { total: a.all ? 0 : g.total - g.mine, mine: 0, ahead: g.ahead + 1, commits: [a.message, ...g.commits] });
+      return null;
+    },
+    git_push: () => (Object.assign(window.__git, { up: true, ahead: 0 }), null),
+    git_pr_create: (a) => {
+      window.__git.pr = { number: 482, title: a.title, url: "https://github.com/x/y/pull/482", state: "OPEN", draft: a.draft, base: a.base };
+      window.__git.checks = OPT.ci ?? [{ name: "build", state: "ok", url: "https://x/1" }, { name: "e2e", state: "run", url: "https://x/2" }];
+      return window.__git.pr.url;
+    },
     project_files: () => [...CHANGES.map((c) => c.path.replace(`${CWD}/`, "")), "README.md", "package.json", "docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md", "docs/notas de la junta con Bancos.md", "infra/jobs/conciliacion.yaml", "packages/conciliacion/src/index.ts"],
     run_file_review: (a) => ({ path: CHANGES[0].path, key: a.key, created: false, segments: [{ edits: 2, at: now - H, between: [], missing: false, hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [{ t: " ", s: "export async function conciliarLote(loteId: string) {" }, { t: "-", s: "  const tolerancia = 0.01;" }, { t: "+", s: `  const tolerancia = opciones.tolerancia ?? 0.005; // ver ${CWD}/docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md` }, { t: " ", s: "}" }] }] }], text: null, omitted: 0, state: "applied", why: null }),
     permissions_global: () => "seguro",

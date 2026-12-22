@@ -29,6 +29,7 @@ import {
   type Run,
   type Task,
 } from "../work/api";
+import { GitSection } from "./GitSection";
 import { lineComment } from "../work/at";
 import { useWork } from "../work/store";
 import { useModels } from "../work/catalog";
@@ -343,7 +344,7 @@ function FileCard({
   );
 }
 
-export function Results({ run, runs, files, items, onShowChat, comments }: { run: Run; runs: Run[]; files: FileChange[] | null; items: Item[]; onShowChat: () => void; /** Sin caja donde escribir, no se ofrece. */ comments?: Comments }) {
+export function Results({ run, title, runs, files, items, onShowChat, comments }: { run: Run; title: string; runs: Run[]; files: FileChange[] | null; items: Item[]; onShowChat: () => void; /** Sin caja donde escribir, no se ofrece. */ comments?: Comments }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [fullSummary, setFullSummary] = useState(false);
@@ -435,6 +436,8 @@ export function Results({ run, runs, files, items, onShowChat, comments }: { run
           )}
         </section>
       )}
+
+      <GitSection runId={run.id} title={title} active={anyActive} onAsk={comments?.add} />
 
       <section className="results-sec">
         <div className="results-sec-head">

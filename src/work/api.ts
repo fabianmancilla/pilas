@@ -2,6 +2,7 @@
  * Cliente de proyectos y tareas (src-tauri/src/work.rs). Contratos: docs/PLAN-PROYECTOS.md §5.
  * Los estados y sus reglas viven en Rust (model.rs); la UI solo pide cambios y pinta el resultado.
  */
+import type { Github, Repo } from "./git";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttachmentPayload } from "./attachments";
 import type { DesktopPermissions, PermKey } from "./desktop-perms";
@@ -210,6 +211,12 @@ export const projectFolderFor = (name: string, parent?: string | null) => invoke
 /** Deshacer «proyecto nuevo» o «abrir carpeta» (solo si aún no tiene nada). `removeFolder`: la carpeta la hizo Pilas; se borra si sigue vacía. Devuelve si la borró. */
 export const discardProject = (id: string, removeFolder: boolean) => invoke<boolean>("project_discard", { id, removeFolder });
 export const listFolders = (path?: string | null) => invoke<FolderListing>("folders_list", { path: path ?? null });
+/** Git de los repos que toca una ejecución (git.rs). */
+export const gitState = (runId: string) => invoke<Repo[]>("git_state", { runId });
+export const gitGithub = (runId: string, root: string) => invoke<Github>("git_github", { runId, root });
+export const gitCommit = (runId: string, root: string, message: string, all: boolean, branch: string | null) => invoke<void>("git_commit", { runId, root, message, all, branch });
+export const gitPush = (runId: string, root: string) => invoke<void>("git_push", { runId, root });
+export const gitPrCreate = (runId: string, root: string, pr: { title: string; body: string; base: string; draft: boolean }) => invoke<string>("git_pr_create", { runId, root, ...pr });
 /** Los archivos de una carpeta, para mencionarlos con @ (files.rs): relativos a ella y con `/`. */
 export const projectFiles = (cwd: string) => invoke<string[]>("project_files", { cwd });
 export const suggestedFolders = () => invoke<FolderEntry[]>("folders_suggested");

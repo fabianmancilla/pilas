@@ -1075,7 +1075,7 @@ export function TaskView({ id, focus, pane, on, others }: {
           {tab === "results" && shown ? (
             <div className="stream results-stream" ref={resultsRef}>
               <ErrorBoundary name="Resultados">
-                <Results run={shown} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} comments={composerDisabled ? undefined : { ...comments, draft }} />
+                <Results run={shown} title={task.title} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} comments={composerDisabled ? undefined : { ...comments, draft }} />
               </ErrorBoundary>
             </div>
           ) : (
