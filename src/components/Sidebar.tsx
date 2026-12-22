@@ -1,17 +1,18 @@
 /**
- * Menú (docs/DESIGN.md › Menú): tus conversaciones por proyecto, con de quién es el turno. Lo que tiene algo
- * pendiente va arriba y siempre a la vista; de lo demás, tres por proyecto y «N más». Al pie, el banco (los
+ * Menú (docs/DESIGN.md › Menú): tus conversaciones por proyecto, con de quién es el turno. Arriba General y
+ * «Agregar proyecto»; luego los proyectos con tareas abiertas, el último que usaste primero (y dentro, igual);
+ * al final los que no tienen ninguna y los cerrados. De cada uno, tres y «N más»; lo pendiente siempre se ve. Al pie, el banco (los
  * lugares para tareas a la vez) y las vistas del sistema. Es un panel de orilla que se recoge hasta sus
  * íconos: ahí cada proyecto se ve por sus iniciales, con lo que corre o te espera en la esquina.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
-import { steadyConvs, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
-import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, replay, useFlip, useMarker, type FiloState, type IconName } from "../ui";
+import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
+import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, useFlip, useMarker, type FiloState, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
@@ -108,15 +109,15 @@ function ProjectGroup({ g, openId, current, hold, onNew }: { g: MenuGroup; openI
   const general = p.id === GENERAL;
   const order = useRef<string[]>([]);
   const next = visibleConvs(g.convs, all, openId);
-  const rows = steadyConvs(order.current, next.shown, hold);
+  const rows = steady(order.current, next.shown, hold, (c) => c.task.id);
   useLayoutEffect(() => {
     order.current = rows.map((c) => c.task.id);
   });
   const ask = g.convs.filter((c) => c.st === "turn" || c.st === "fail").length;
   const working = g.convs.some((c) => c.st === "work");
   return (
-    <section className="pj-group" data-project={p.id}>
-      <div className="pj-gh">
+    <section className={`pj-group${g.convs.length ? "" : " is-empty"}`} data-project={p.id}>
+      <div className="pj-gh" data-flip={`p:${p.id}`}>
         <button type="button" className="nav-link proj" aria-current={current ? "page" : undefined} title={p.goal ? `${p.name}\n${p.goal}` : p.name} onClick={() => (closeOverlay(), navigate({ kind: "project", id: p.id }))}>
           <span className="init" aria-hidden="true">
             {initials(p.name)}
@@ -188,29 +189,29 @@ export function Sidebar({
   const scroll = useRef<HTMLDivElement>(null);
   const known = useRef<Set<string> | null>(null);
   const [hold, setHold] = useState(false);
+  const order = useRef<string[]>([]);
+  const groups = steady(order.current, convs.groups, hold, (g) => g.project.id);
+  useLayoutEffect(() => {
+    order.current = groups.map((g) => g.project.id);
+  });
   const openId = route.kind === "task" ? route.id : null;
   // La misma cuenta que «Tu turno» en Inicio: asuntos por atender (una conversación puede traer dos).
   const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
   const memoryReview = useMemoryReview();
-  useFlip(list, [convs.all.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`).join(), hold], convs.ready);
+  useFlip(list, [groups.map((g) => `${g.project.id}:${g.convs.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`)}`).join(), hold], convs.ready);
 
   // Un solo marcador viaja a lo elegido.
   useMarker(scroll, '.nav-link[aria-current="page"], .conv-row[aria-current="page"]');
 
-  // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de cerrados) se resalta un
-  // momento en su lugar.
+  // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de cerrados) queda a la vista;
+  // `useFlip` lo resalta.
   useLayoutEffect(() => {
     const ids = new Set(projects.map((p) => p.id));
     const before = known.current;
     known.current = ids;
     if (!before?.size) return;
-    for (const id of ids) {
-      if (before.has(id)) continue;
-      const el = list.current?.querySelector<HTMLElement>(`[data-project="${id}"] .nav-link`);
-      el?.scrollIntoView({ block: "nearest" });
-      if (el) replay(el, "flash-bg");
-    }
+    for (const id of ids) if (!before.has(id)) list.current?.querySelector(`[data-project="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [projects]);
   // La conversación abierta queda a la vista en el menú (llegaste por un aviso, por ⌘J o con ⌘K).
   useEffect(() => {
@@ -264,15 +265,19 @@ export function Sidebar({
           </button>
         </nav>
         <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
-          {convs.groups.map((g) => (
-            <ProjectGroup key={g.project.id} g={g} openId={openId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
+          {groups.map((g) => (
+            <Fragment key={g.project.id}>
+              <ProjectGroup g={g} openId={openId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
+              {g.project.id === GENERAL && (
+                <button type="button" className="nav-link add" data-flip="agregar" aria-current={route.kind === "new-project" ? "page" : undefined} title="Abrir una carpeta que ya tienes o empezar un proyecto nuevo" onClick={() => (closeOverlay(), navigate({ kind: "new-project", focus: "open" }))}>
+                  <Icon name="folderPlus" />
+                  <span className="label">Agregar proyecto</span>
+                </button>
+              )}
+            </Fragment>
           ))}
         </div>
         {projects.length <= 1 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
-        <button type="button" className="nav-link add" aria-current={route.kind === "new-project" ? "page" : undefined} title="Abrir una carpeta que ya tienes o empezar un proyecto nuevo" onClick={() => (closeOverlay(), navigate({ kind: "new-project", focus: "open" }))}>
-          <Icon name="folderPlus" />
-          <span className="label">Agregar proyecto</span>
-        </button>
         <ArchivedProjects projects={projects} />
       </div>
 

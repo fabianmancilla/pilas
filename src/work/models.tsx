@@ -96,7 +96,7 @@ export function ThinkingSelect({
       disabled={disabled}
       title={title}
       below={below}
-      icon={compact ? "think" : undefined}
+      icon={compact ? "gauge" : undefined}
     />
   );
 }

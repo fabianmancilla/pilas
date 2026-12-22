@@ -18,10 +18,10 @@ import { notify } from "../toast";
 import { claudeCall } from "./claudeCall";
 import { describeTool, plain } from "./describe";
 import type { Step, ToolItem } from "./group";
-import { agoShort, hm, hms, span } from "./time";
+import { agoShort, hms, span, whenAt, whenRange } from "./time";
 
 /** «13:43–13:58 · 15 min», o «13:43 · 24 s» si fue en el mismo minuto. */
-export const fromTo = (a: number, b: number) => `${hm(a)}${hm(b) !== hm(a) ? `–${hm(b)}` : ""} · ${span(b - a)}`;
+export const fromTo = (a: number, b: number) => `${whenRange(a, b)} · ${span(b - a)}`;
 import { useSubagentSteps } from "./subagentSteps";
 import { clock, Inline, plainPreview, StepRow, useTick } from "./Work";
 
@@ -172,7 +172,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   const line = live ? (said ? { text: said, ago: 0, running: true, icon: "code" as const } : nowLine(steps, now)) : null;
   const quiet = !!line && line.ago > QUIET_MS && !line.running;
   const b = BADGE[a.state];
-  const timeText = a.state === "run" ? `${hm(a.start)} · ${clock(now - a.start)}` : a.end ? fromTo(a.start, a.end) : hm(a.start);
+  const timeText = a.state === "run" ? `${whenAt(a.start)} · ${clock(now - a.start)}` : a.end ? fromTo(a.start, a.end) : whenAt(a.start);
 
   const send = async () => {
     const msg = draft.trim();

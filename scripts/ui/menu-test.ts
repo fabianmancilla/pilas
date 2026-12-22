@@ -42,22 +42,33 @@ check("si la tarea espera tu respuesta, sus subagentes no cuentan como callados"
 const st = (id: string, s: string, at: number) => ({ task: task(id), run: null, st: s, what: null, extra: null, quiet: false, at }) as any;
 const ids = (l: any[]) => l.map((c) => c.task.id).join();
 const list = [st("vista", "idle", NOW), st("cola", "queue", NOW), st("trabaja", "work", NOW - MIN), st("entregó", "new", NOW), st("falla", "fail", NOW - 9 * MIN), st("turno", "turn", NOW - 2 * MIN)];
-check("lo pendiente arriba: tu turno y fallas, trabajando, en cola, entregó, vistas", ids(M.sortConvs(list)) === "turno,falla,trabaja,cola,entregó,vista", ids(M.sortConvs(list)));
+check("lo último que usaste, arriba, sin importar en qué va", ids(M.sortConvs(list)) === "cola,entregó,vista,trabaja,turno,falla", ids(M.sortConvs(list)));
 const many = M.sortConvs([...list, st("v2", "idle", NOW - MIN), st("v3", "idle", NOW - 2 * MIN)]);
-check("todo lo pendiente se ve aunque pase de tres", M.visibleConvs(many, false, null).shown.length === 5 && M.visibleConvs(many, false, null).more === 3, M.visibleConvs(many, false, null));
+const seen = M.visibleConvs(many, false, null);
+check("lo pendiente se ve aunque sea viejo y pase de tres", ids(seen.shown) === "cola,entregó,vista,trabaja,turno,falla" && seen.more === 2, seen);
 const idle = ["a", "b", "c", "d", "e"].map((id, i) => st(id, "idle", NOW - i * MIN));
 check("sin nada pendiente, tres y «2 más»", ids(M.visibleConvs(idle, false, null).shown) === "a,b,c" && M.visibleConvs(idle, false, null).more === 2);
 check("la abierta se ve aunque sea la última", ids(M.visibleConvs(idle, false, "e").shown) === "a,b,c,e" && M.visibleConvs(idle, false, "e").more === 1);
 const next = [idle[2], idle[0], st("nueva", "turn", NOW)];
-check("con el cursor encima nadie cambia de lugar; lo nuevo va al final", ids(M.steadyConvs(["a", "b", "c"], next, true)) === "a,c,nueva", ids(M.steadyConvs(["a", "b", "c"], next, true)));
-check("al salir, el orden de verdad", ids(M.steadyConvs(["a", "b", "c"], next, false)) === "c,a,nueva");
-const groups = M.menuGroups([{ id: "general" }, { id: "p1" }] as any, [st("x", "idle", NOW)], "general");
-check("General al final y los proyectos vacíos también salen", groups.map((g: any) => g.project.id).join() === "p1,general" && groups[1].convs.length === 0);
+check("con el cursor encima nadie cambia de lugar; lo nuevo va al final", ids(M.steady(["a", "b", "c"], next, true, (c: any) => c.task.id)) === "a,c,nueva");
+check("al salir, el orden de verdad", ids(M.steady(["a", "b", "c"], next, false, (c: any) => c.task.id)) === "c,a,nueva");
+const at = (id: string, projectId: string, when: number, status = "review") => ({ ...st(id, "idle", when), task: { ...task(id, projectId), status } });
+const groups = M.menuGroups(
+  ["vacío", "viejo", "general", "reciente", "vacío2"].map((id) => ({ id })) as any,
+  [at("v", "viejo", NOW - 9 * MIN), at("r1", "reciente", NOW - 30 * MIN), at("r2", "reciente", NOW - MIN), at("g", "general", NOW - 99 * MIN), at("hecha", "vacío", NOW, "done")],
+  "general",
+);
+check("General primero; luego los que tienen tareas, el último usado arriba; al final los que no", groups.map((g: any) => g.project.id).join() === "general,reciente,viejo,vacío,vacío2", groups.map((g: any) => g.project.id));
+check("dentro del proyecto, igual: la última usada arriba", ids(groups[1].convs) === "r2,r1");
+check("una hecha no sale ni sube a su proyecto", groups[3].convs.length === 0);
+const listed = [{ id: "a", status: "review", updatedAt: 5 }, { id: "b", status: "review", updatedAt: 9 }] as any;
+const fresh = M.freshest(listed, { a: { id: "a", status: "done", updatedAt: 6 }, b: { id: "b", status: "doing", updatedAt: 8 } } as any);
+check("recién marcada hecha se va sin esperar la lista; un dato más viejo no la pisa", fresh.filter(M.isOpen).map((t: any) => t.id + t.status).join() === "breview", fresh);
 
 // ⌘J: la siguiente que te espera
 const g = [{ project: { id: "p1" }, convs: M.sortConvs(list) }, { project: { id: "p2" }, convs: [st("otra", "turn", NOW)] }] as any;
 const j = (from: string | null) => M.nextWaiting(g, from)?.task.id ?? null;
-check("⌘J recorre las que esperan y da la vuelta", j(null) === "turno" && j("turno") === "falla" && j("falla") === "otra" && j("otra") === "turno", [j(null), j("turno"), j("falla"), j("otra")]);
+check("⌘J recorre las que esperan en el orden del menú y da la vuelta", j(null) === "turno" && j("turno") === "falla" && j("falla") === "otra" && j("otra") === "turno", [j(null), j("turno"), j("falla"), j("otra")]);
 check("si la única que espera es la abierta, no hay a dónde ir", M.nextWaiting([{ project: {}, convs: [st("sola", "turn", NOW)] }] as any, "sola") === null);
 
 if (bad) process.exit(1);

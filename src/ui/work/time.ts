@@ -44,13 +44,33 @@ export function dayLabel(ms: number, now = Date.now()): string {
   return base[0].toUpperCase() + base.slice(1);
 }
 
-/** Duraciones largas en palabras: «45 s», «12 min», «1 h 55 min». */
+/** «16 dic» (y el año si no es este). */
+export function dayShort(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}${d.getFullYear() !== new Date(now).getFullYear() ? ` ${d.getFullYear()}` : ""}`;
+}
+
+/** La hora; si no es de hoy, con su fecha: «14:05», «16 dic, 14:05». */
+export const whenAt = (ms: number, now = Date.now()) => (sameDay(ms, now) ? hm(ms) : `${dayShort(ms, now)}, ${hm(ms)}`);
+
+/** Lo mismo dentro de una frase: «a las 14:05», «el 16 dic a las 14:05». */
+export const atTime = (ms: number, now = Date.now()) => (sameDay(ms, now) ? `a las ${hm(ms)}` : `el ${dayShort(ms, now)} a las ${hm(ms)}`);
+
+/** De cuándo a cuándo: «14:05–15:30», «16 dic, 14:05–15:30», «17 dic, 13:50 → 21 dic, 15:48». */
+export function whenRange(a: number, b: number, now = Date.now()): string {
+  if (sameMinute(a, b)) return whenAt(a, now);
+  if (sameDay(a, b)) return `${whenAt(a, now)}–${hm(b)}`;
+  return `${dayShort(a, now)}, ${hm(a)} → ${sameDay(b, now) ? "hoy" : dayShort(b, now)}, ${hm(b)}`;
+}
+
+/** Duraciones largas en palabras: «45 s», «12 min», «1 h 55 min», «4 d 2 h». */
 export function span(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
   const m = Math.round(s / 60);
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
+  if (h >= 24) return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} d`;
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 

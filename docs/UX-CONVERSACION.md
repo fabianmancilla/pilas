@@ -60,9 +60,10 @@ h3 1.1em, 650); listas con aire y viñetas tenues; tablas a lo ancho, sin rejill
 **Ritmo.** Cada parte lleva su clase (`k-user`, `k-say`, `k-steps`, `k-edit`…, `after-<anterior>`):
 tu mensaje abre con aire, lo que dice el modelo respira y los pasos se compactan.
 
-**Horas.** Una sola por renglón: el riel muestra la hora con lo que se lee (mensajes, respuestas,
-archivos) y solo cuando cambia el minuto; sin línea ni puntos. Los pasos dicen cuánto tardaron (la
-hora exacta al pasar el ratón); el grupo, su duración («2 min», «0:42» si sigue).
+**Horas.** El riel muestra la hora de lo que lees y **se queda fija mientras recorres su tramo** (lo que
+pasó en ese minuto); la releva la del siguiente. Si no es de hoy, lleva la fecha («21 dic»): en el riel, en la
+línea del turno, en los turnos plegados, en la Ficha y en la línea de estado (`time.ts`: `whenAt`, `whenRange`,
+`atTime`). El detalle con segundos sale al pasar el cursor (22 dic; antes la hora se iba con el primer renglón).
 
 **Visor sin marco** (`Work.tsx › EditCard`, clase `.wview`): el encabezado es un renglón
 («Cambió docs/**candidatos-patente.html** +10 −9 · Ver en Resultados», la carpeta tenue y el nombre

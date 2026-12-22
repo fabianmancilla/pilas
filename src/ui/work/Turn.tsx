@@ -7,7 +7,7 @@
 import { memo, type ReactNode } from "react";
 import { shortWithAttachments } from "../../work/attachments";
 import { Icon } from "../icons";
-import { hm, span } from "./time";
+import { span, whenAt, whenRange } from "./time";
 
 export function base(p: string): string {
   const i = p.lastIndexOf("/");
@@ -46,8 +46,7 @@ export function Turn({
         <b>Turno {n}</b>
         {start > 0 && (
           <span>
-            {hm(start)}
-            {done ? ` → ${hm(end!)}` : ""}
+            {done ? whenRange(start, end!) : whenAt(start)}
           </span>
         )}
         {done && start > 0 && <span>{span(end! - start)}</span>}
@@ -63,13 +62,16 @@ export function Turn({
   );
 }
 
-/** Un turno pasado, en un renglón: su número, lo que pediste y cuánto tardó. */
-export const TurnLine = memo(function TurnLine({ id, n, text, ms, onFold }: { id: string; n: number; text: string; /** Lo que duró; 0 = no se sabe. */ ms: number; onFold: (id: string, open: boolean) => void }) {
+/** Un turno pasado, en un renglón: su número, lo que pediste, cuándo y cuánto tardó. */
+export const TurnLine = memo(function TurnLine({ id, n, text, at, ms, onFold }: { id: string; n: number; text: string; /** Cuándo lo pediste; 0 = no se sabe. */ at: number; /** Lo que duró; 0 = no se sabe. */ ms: number; onFold: (id: string, open: boolean) => void }) {
   return (
     <button type="button" className="acta" data-turn={id} aria-expanded="false" aria-label={`Turno ${n}: ${text}`} onClick={() => onFold(id, true)}>
       <span className="acta-n">{n}</span>
       <span className="acta-t">{shortWithAttachments(text)}</span>
-      <span className="acta-d">{ms > 0 ? span(ms) : ""}</span>
+      <span className="acta-d">
+        {at > 0 && whenAt(at)}
+        {ms > 0 && <i>{span(ms)}</i>}
+      </span>
     </button>
   );
 });

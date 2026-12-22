@@ -19,7 +19,7 @@ import { OPEN_TURNS, turnsOf, type TurnSpan } from "../ui/work/turns";
 import { onReveal } from "../ui/work/reveal";
 import { EditCard, OutputViewer, PermissionCard, StepGroup, SysLine, ThoughtFoot } from "../ui/work/Work";
 import { AgentsPart } from "../ui/work/Agents";
-import { dayLabel, GAP_MS, hm, hms, sameDay, sameMinute, span } from "../ui/work/time";
+import { atTime, dayLabel, dayShort, GAP_MS, hm, hms, sameDay, sameMinute, span, whenAt, whenRange } from "../ui/work/time";
 import { Block } from "../ui/blocks/Blocks";
 import { splitBlocks } from "../ui/blocks/spec";
 import { Markdown } from "./Markdown";
@@ -574,34 +574,41 @@ export function ChatWindow({
 
   // Cada parte con su hora a la izquierda, y entre partes: el día, los huecos largos, lo que tardó un
   // paso largo y desde dónde no la veías. `line` lleva la cuenta de un turno al siguiente.
-  // La hora en el riel: con lo que se lee (tu mensaje, la respuesta, un archivo) y solo cuando cambia
-  // el minuto; los pasos dicen cuánto tardaron. `shownAt`: la última hora que se vio en el riel.
-  const line = { at: 0, end: 0, shownAt: 0, kind: "", away: false };
+  // La hora en el riel acompaña lo que lees: va fija mientras recorres su tramo (lo que pasó en ese
+  // minuto) y la releva la del siguiente. Si no es de hoy, lleva la fecha.
+  const line = { at: 0, end: 0, kind: "", away: false };
   const rowsOf = (ps: Part[]) => {
     // Los separadores que preceden al turno van fuera de él.
     const pre: ReactNode[] = [];
     const rows: ReactNode[] = [];
+    let tramo: { key: string; at: number; rows: ReactNode[] } | null = null;
+    const close = () => {
+      if (tramo) rows.push(<Stretch key={tramo.key} at={tramo.at}>{tramo.rows}</Stretch>);
+      tramo = null;
+    };
     ps.forEach((p, i) => {
       const at = p.at;
-      const sep = i === 0 ? pre : rows;
+      const sep = (node: ReactNode) => {
+        close();
+        (i === 0 ? pre : rows).push(node);
+      };
       if (at) {
-        if (!line.at || !sameDay(at, line.at)) sep.push(<DaySep key={`day:${p.id}`} at={at} />);
-        else if (line.end && at - line.end >= GAP_MS) sep.push(<GapSep key={`gap:${p.id}`} text={`${span(at - line.end)} después`} />);
+        if (!line.at || !sameDay(at, line.at)) sep(<DaySep key={`day:${p.id}`} at={at} />);
+        else if (line.end && at - line.end >= GAP_MS) sep(<GapSep key={`gap:${p.id}`} text={`${span(at - line.end)} después`} />);
       }
       if (showAway && !line.away && at >= since!) {
         line.away = true;
-        sep.push(<AwaySep key="away" since={since!} />);
+        sep(<AwaySep key="away" since={since!} />);
       }
       // La parte anterior a esta (para saber si la respuesta de Pilas abre aquí).
       const before = line.kind;
-      const showT = !!at && p.kind !== "steps" && !(line.shownAt && sameMinute(at, line.shownAt));
-      if (showT) line.shownAt = at;
       line.kind = p.kind;
-      rows.push(
-        <div key={p.id} className={`tp k-${p.kind}${before && before !== p.kind ? ` after-${before}` : ""}${showT ? "" : " same"}`} data-t={at || undefined}>
-          <time className="tp-t" dateTime={at ? new Date(at).toISOString() : undefined} title={at ? hms(at) : "Sin hora (registro viejo)"}>
-            {at ? hm(at) : ""}
-          </time>
+      if (!tramo || (at && !sameMinute(at, tramo.at))) {
+        close();
+        tramo = { key: p.id, at, rows: [] };
+      }
+      tramo.rows.push(
+        <div key={p.id} className={`tp k-${p.kind}${before && before !== p.kind ? ` after-${before}` : ""}`}>
           <div className="tp-b">
             {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
             {p.kind === "say" && before && before !== "say" && (
@@ -616,10 +623,11 @@ export function ChatWindow({
           </div>
         </div>,
       );
-      if (at && p.end && p.end - at >= GAP_MS) rows.push(<GapSep key={`long:${p.id}`} long text={`${span(p.end - at)} · terminó ${hm(p.end)}`} />);
+      if (at && p.end && p.end - at >= GAP_MS) tramo.rows.push(<GapSep key={`long:${p.id}`} long text={`${span(p.end - at)} · terminó ${hm(p.end)}`} />);
       if (at) line.at = at;
       line.end = Math.max(line.end, p.end ?? at);
     });
+    close();
     return { pre, rows };
   };
   const olderButton = (n: number) =>
@@ -644,10 +652,9 @@ export function ChatWindow({
     const isOpen = byHand ?? ((t.n > folded || whileAway) && t.to > hidden);
     if (!isOpen) {
       if (t.at && (!line.at || !sameDay(t.at, line.at))) body.push(<DaySep key={`day:${t.id}`} at={t.at} />);
-      body.push(<TurnLine key={t.id} id={t.id} n={t.n} text={t.text} ms={t.at ? t.end - t.at : 0} onFold={onFold} />);
+      body.push(<TurnLine key={t.id} id={t.id} n={t.n} text={t.text} at={t.at} ms={t.at ? t.end - t.at : 0} onFold={onFold} />);
       if (t.at) line.at = t.at;
       line.end = Math.max(line.end, t.end);
-      line.shownAt = 0;
       line.kind = "";
       continue;
     }
@@ -734,6 +741,21 @@ function turnStats(ps: Part[]) {
   return { start, end, open, steps, files: [...files] };
 }
 
+/** Lo que pasó en un mismo minuto, con su hora al lado: se queda a la vista mientras lo recorres. */
+function Stretch({ at, children }: { at: number; children: ReactNode }) {
+  return (
+    <div className="tp-g">
+      {at > 0 && (
+        <time className="tp-t" dateTime={new Date(at).toISOString()} title={`${dayLabel(at)}, ${hms(at)}`}>
+          {!sameDay(at, Date.now()) && <span>{dayShort(at)}</span>}
+          {hm(at)}
+        </time>
+      )}
+      <div className="tp-rows">{children}</div>
+    </div>
+  );
+}
+
 /** «Hoy · jueves 11 de diciembre» (al empezar y cada vez que cambia el día). */
 function DaySep({ at }: { at: number }) {
   return (
@@ -760,7 +782,7 @@ function AwaySep({ since }: { since: number }) {
     <div className="away-sep">
       <span className="lbl">
         <Icon name="clock" small />
-        Desde que te fuiste · {hm(since)}
+        Desde que te fuiste · {whenAt(since)}
       </span>
       <span className="rule" />
     </div>
@@ -774,16 +796,16 @@ function AwayBar({ since, backAt, parts, endedAt, onFrom, onEnd, onClose }: { si
   const agents = parts.reduce((a, p) => a + (p.kind === "agents" ? p.tools.length : 0), 0);
   const edits = parts.filter((p) => p.kind === "edit").length;
   const what = [steps && n(steps, "paso", "pasos"), agents && n(agents, "subagente", "subagentes"), edits && n(edits, "archivo cambiado", "archivos cambiados")].filter(Boolean).join(", ");
-  const ended = endedAt && endedAt >= since && endedAt <= backAt ? ` · terminó a las ${hm(endedAt)}` : "";
+  const ended = endedAt && endedAt >= since && endedAt <= backAt ? ` · terminó ${atTime(endedAt)}` : "";
   return (
     <div className="away-bar" role="status">
       <Icon name="clock" small />
       <span className="txt">
-        <b>Mientras no estabas</b> ({hm(since)}–{hm(backAt)}): {what || "siguió la conversación"}
+        <b>Mientras no estabas</b> ({whenRange(since, backAt)}): {what || "siguió la conversación"}
         {ended}
       </span>
       <button type="button" className="linkbtn" onClick={onFrom}>
-        Desde las {hm(since)}
+        Desde {sameDay(since, backAt) ? `las ${hm(since)}` : `el ${dayShort(since)}`}
       </button>
       <button type="button" className="linkbtn" onClick={onEnd}>
         Al final

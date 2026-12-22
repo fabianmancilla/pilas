@@ -2,7 +2,8 @@
  * Botones del sistema de diseño (docs/DESIGN.md › Acciones): dos tamaños fijos (32 y 28 px) y cuatro
  * variantes. Como máximo una principal por tarjeta, a la derecha, y su etiqueta dice el resultado.
  */
-import { Fragment, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { place } from "./place";
 import { Icon, type IconName } from "./icons";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -64,6 +65,9 @@ export function PopMenu({ options, onClose, below, empty, listbox, align = "end"
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useLayoutEffect(() => {
+    if (ref.current) place(ref.current, !!below);
+  }, [below]);
   useEffect(() => {
     // En una lista, el foco empieza en la opción elegida (si la hay) para no perderla de vista.
     (ref.current?.querySelector<HTMLButtonElement>("button[aria-selected=true]") ?? ref.current?.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });

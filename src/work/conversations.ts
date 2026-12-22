@@ -7,7 +7,7 @@ import { useRoute } from "../nav";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { useTick } from "../components/ui";
 import { GENERAL, listTasks, type Task } from "./api";
-import { convOf, menuGroups, type Conv, type MenuGroup } from "./menu";
+import { convOf, freshest, isOpen, menuGroups, type Conv, type MenuGroup } from "./menu";
 import { useNeeds } from "./needs";
 import { seenAt, useSeenVersion } from "./seen";
 import { useWork, type RunEntry } from "./store";
@@ -20,6 +20,7 @@ export function useConversations(): Conversations {
   const runs = useWork((s) => s.runs);
   const background = useWork((s) => s.background);
   const version = useWork((s) => s.tasksVersion);
+  const known = useWork((s) => s.tasks);
   const seen = useSeenVersion();
   const needs = useNeeds();
   const [open, setOpen] = useState<Task[] | null>(null);
@@ -50,18 +51,18 @@ export function useConversations(): Conversations {
 
   const minute = Math.floor(Date.now() / 15_000);
   return useMemo(() => {
-    const tasks = new Map<string, Task>((open ?? []).map((t) => [t.id, t]));
+    const tasks = new Map<string, Task>(freshest(open ?? [], known).map((t) => [t.id, t]));
     // Lo que trabaja (o quedó en cola) aunque su tarea esté en Siguiente; y lo recién cambiado, sin esperar la lista.
-    for (const e of last.values()) if (ACTIVE_STATES.has(e.run.state) || tasks.has(e.task.id)) tasks.set(e.task.id, e.task);
+    for (const e of last.values()) if (ACTIVE_STATES.has(e.run.state) && !tasks.has(e.task.id)) tasks.set(e.task.id, e.task);
     const ctx = {
       needs: new Map(needs.map((n) => [n.taskId, n.kind])),
       seenAt: (id: string) => (id === openId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
       background,
       now: Date.now(),
     };
-    const all = [...tasks.values()].filter((t) => t.status !== "done" && t.status !== "archived").map((t) => convOf(t, last.get(t.id)?.run ?? null, ctx));
+    const all = [...tasks.values()].filter(isOpen).map((t) => convOf(t, last.get(t.id)?.run ?? null, ctx));
     const groups = menuGroups(projects, all, GENERAL);
     return { groups, all: groups.flatMap((g) => g.convs), ready: open !== null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, last, needs, background, projects, openId, seen, minute]);
+  }, [open, known, last, needs, background, projects, openId, seen, minute]);
 }

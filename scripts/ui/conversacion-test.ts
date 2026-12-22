@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, partialArgs, testCounts } from "../../src/ui/work/describe.ts";
 import { editDiff, groupItems } from "../../src/ui/work/group.ts";
 import type { Item } from "../../src/pi/store.ts";
-import { dayLabel, hm, span } from "../../src/ui/work/time.ts";
+import { atTime, dayLabel, hm, span, whenAt, whenRange } from "../../src/ui/work/time.ts";
 import { registerHooks } from "node:module";
 import { resolveTs } from "./ts-resolve.mjs";
 
@@ -203,6 +203,23 @@ caso("horas: cada parte sabe cuándo empezó y terminó; los subagentes van junt
   assert.equal(hm(H(9, 5)), "09:05");
   assert.equal(span(115 * 60_000), "1 h 55 min");
   assert.ok(dayLabel(Date.now()).startsWith("Hoy · "));
+});
+
+caso("lo que no es de hoy lleva su fecha", () => {
+  const at = (mo: number, d: number, h: number, m: number, y = 2026) => new Date(y, mo - 1, d, h, m).getTime();
+  const now = at(12, 22, 9, 0);
+  assert.equal(whenAt(at(12, 22, 8, 5), now), "08:05");
+  assert.equal(whenAt(at(12, 21, 8, 5), now), "21 dic, 08:05");
+  assert.equal(whenAt(at(12, 21, 8, 5, 2025), now), "21 dic 2025, 08:05");
+  assert.equal(atTime(at(12, 22, 8, 5), now), "a las 08:05");
+  assert.equal(atTime(at(9, 1, 8, 5), now), "el 1 sep a las 08:05");
+  assert.equal(whenRange(at(12, 22, 8, 5), at(12, 22, 8, 40), now), "08:05–08:40");
+  assert.equal(whenRange(at(12, 22, 8, 5), at(12, 22, 8, 5), now), "08:05");
+  assert.equal(whenRange(at(12, 21, 8, 5), at(12, 21, 9, 0), now), "21 dic, 08:05–09:00");
+  assert.equal(whenRange(at(12, 17, 13, 50), at(12, 21, 15, 48), now), "17 dic, 13:50 → 21 dic, 15:48");
+  assert.equal(whenRange(at(12, 21, 23, 50), at(12, 22, 0, 10), now), "21 dic, 23:50 → hoy, 00:10");
+  assert.equal(span((97 * 60 + 58) * 60_000), "4 d 1 h");
+  assert.equal(span(48 * 3_600_000), "2 d");
 });
 
 caso("Claude Code: un comando de fondo es tarjeta (como un subagente); uno normal, paso", () => {

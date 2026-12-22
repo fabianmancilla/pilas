@@ -12,7 +12,7 @@
  * «alto» en vez de «razonamiento alto») y `icon` del control, que dice QUÉ se elige (el de la opción, si
  * trae uno, gana).
  */
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { PopMenu } from "./Button";
 import { useBump } from "./motion";
@@ -62,16 +62,6 @@ export function Select<V extends string>({
   const current = options.find((o) => o.value === value);
   // La etiqueta brinca cuando el valor cambia: se nota qué se eligió sin leer la lista.
   const label = useBump<HTMLSpanElement>(value);
-  // La lista mide su contenido: cerca de una orilla de la ventana se corre para no salirse de ella.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const pop = btn.current?.parentElement?.querySelector<HTMLElement>(".pop-menu");
-    if (!pop) return;
-    const r = pop.getBoundingClientRect();
-    const dx = r.left < 8 ? 8 - r.left : r.right > window.innerWidth - 8 ? window.innerWidth - 8 - r.right : 0;
-    // Sin tocar `transform` (lo usa la animación de entrada): se corre desde el lado en que está anclada.
-    if (dx) pop.style[below || align === "start" ? "left" : "right"] = `${-dx}px`;
-  }, [open, below, align]);
   const cls = ["select", variant === "quiet" ? "select--quiet" : "", className].filter(Boolean).join(" ");
   return (
     <span className={cls}>

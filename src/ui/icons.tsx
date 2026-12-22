@@ -85,13 +85,32 @@ const PATHS = {
       <path d="M14 3.5v4h4" />
     </>
   ),
+  /** Mandar: sube a la conversación, que está arriba de la caja. */
   send: (
     <>
-      <path d="M5 12h12" />
-      <path d="m12 6 6 6-6 6" />
+      <path d="M12 19.5V5" />
+      <path d="m5.8 11.2 6.2-6.2 6.2 6.2" />
     </>
   ),
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
+  /** Los de la caja de escribir: llenos, para que se lean de un vistazo. */
+  stopFull: <rect className="fill" x="6" y="6" width="12" height="12" rx="3" />,
+  playFull: <path className="fill" d="M8 6.3v11.4c0 1 1.1 1.6 1.9 1l8.3-5.7a1.2 1.2 0 0 0 0-2L9.9 5.3C9.1 4.7 8 5.3 8 6.3z" />,
+  mic: (
+    <>
+      <rect className="tint" x="8.75" y="3" width="6.5" height="11.5" rx="3.25" />
+      <path d="M5.25 11.5a6.75 6.75 0 0 0 13.5 0" />
+      <path d="M12 18.25V21" />
+    </>
+  ),
+  /** Cuánto piensa el modelo: un medidor. */
+  gauge: (
+    <>
+      <path d="M5.6 18a8.5 8.5 0 1 1 12.8 0" />
+      <path d="m12 13 3.6-4.2" />
+      <path d="M12 13h.01" strokeWidth="2.8" />
+    </>
+  ),
   folderOpen: (
     <>
       <path d="M4 18V7.5h6l2 2h7v2.5" />
@@ -342,7 +361,7 @@ const PATHS = {
     </>
   ),
   /** Adjuntar (clip). */
-  clip: <path d="m15.5 7.5-6.8 6.8a1.6 1.6 0 0 0 2.3 2.3l7-7a3.4 3.4 0 0 0-4.8-4.8l-7.1 7.1a5.2 5.2 0 0 0 7.4 7.4l5.7-5.7" />,
+  clip: <path d="m20 11.3-7.9 7.9a5 5 0 0 1-7.1-7.1l8.2-8.2a3.35 3.35 0 0 1 4.75 4.75l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.5-7.5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

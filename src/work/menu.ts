@@ -77,37 +77,46 @@ export function convOf(task: Task, run: Run | null, ctx: ConvContext): Conv {
   return say("idle", null);
 }
 
-const RANK: Record<ConvState, number> = { turn: 0, fail: 0, work: 1, queue: 2, new: 3, idle: 4 };
-
-/** Lo que tiene algo pendiente, arriba; en cada grupo, lo último que se movió primero. */
+/** Lo último que usaste, arriba: le escribiste, la cambiaste, o el agente entregó. */
 export function sortConvs(convs: Conv[]): Conv[] {
-  return [...convs].sort((a, b) => RANK[a.st] - RANK[b.st] || b.at - a.at || a.task.title.localeCompare(b.task.title));
+  return [...convs].sort((a, b) => b.at - a.at || a.task.title.localeCompare(b.task.title));
 }
 
 export type MenuGroup = { project: Project; convs: Conv[] };
 
-/** Los proyectos en su orden, con sus conversaciones; General (lo suelto) va al final. */
+/**
+ * General (lo suelto) va primero; luego los proyectos con tareas abiertas, el último que usaste arriba; al
+ * final los que no tienen ninguna abierta, en su orden de siempre. Las hechas no salen en el menú.
+ */
 export function menuGroups(projects: Project[], convs: Conv[], general: string): MenuGroup[] {
   const by = new Map<string, Conv[]>();
-  for (const c of convs) by.set(c.task.projectId, [...(by.get(c.task.projectId) ?? []), c]);
-  return [...projects].sort((a, b) => Number(a.id === general) - Number(b.id === general)).map((project) => ({ project, convs: sortConvs(by.get(project.id) ?? []) }));
+  for (const c of convs) if (isOpen(c.task)) by.set(c.task.projectId, [...(by.get(c.task.projectId) ?? []), c]);
+  const at = (g: MenuGroup) => (g.project.id === general ? Infinity : (g.convs[0]?.at ?? -1));
+  return projects.map((project) => ({ project, convs: sortConvs(by.get(project.id) ?? []) })).sort((a, b) => (at(a) === at(b) ? 0 : at(b) - at(a)));
 }
 
-/** Las que se ven sin pedir más: todas las que tienen algo pendiente, hasta `PER_PROJECT`, y la abierta. */
+/** Hecha o archivada ya no está abierta. */
+export const isOpen = (t: Task) => t.status !== "done" && t.status !== "archived";
+
+/** La lista leída, con lo que cambió después de leerla: una que acabas de marcar hecha se va en el momento. */
+export function freshest(listed: Task[], known: Record<string, Task>): Task[] {
+  return listed.map((t) => ((known[t.id]?.updatedAt ?? 0) > (t.updatedAt ?? 0) ? known[t.id] : t));
+}
+
+/** Las que se ven sin pedir más: las `PER_PROJECT` últimas, todas las que tienen algo pendiente y la abierta. */
 export function visibleConvs(convs: Conv[], all: boolean, openId: string | null): { shown: Conv[]; more: number } {
   if (all) return { shown: convs, more: 0 };
-  const n = Math.max(PER_PROJECT, convs.filter((c) => c.st !== "idle").length);
-  const shown = convs.filter((c, i) => i < n || c.task.id === openId);
+  const shown = convs.filter((c, i) => i < PER_PROJECT || c.st !== "idle" || c.task.id === openId);
   return { shown, more: convs.length - shown.length };
 }
 
 /** Con el cursor encima, el orden que ya se veía: ninguna fila cambia de lugar bajo el clic. */
-export function steadyConvs(shown: string[], next: Conv[], hold: boolean): Conv[] {
+export function steady<T>(shown: string[], next: T[], hold: boolean, id: (x: T) => string): T[] {
   if (!hold || !shown.length) return next;
-  const by = new Map(next.map((c) => [c.task.id, c]));
-  const kept = shown.map((id) => by.get(id)).filter((c): c is Conv => !!c);
+  const by = new Map(next.map((x) => [id(x), x]));
+  const kept = shown.map((k) => by.get(k)).filter((x): x is T => !!x);
   const known = new Set(shown);
-  return [...kept, ...next.filter((c) => !known.has(c.task.id))];
+  return [...kept, ...next.filter((x) => !known.has(id(x)))];
 }
 
 /** La siguiente que te espera, después de la abierta (⌘J da la vuelta). */

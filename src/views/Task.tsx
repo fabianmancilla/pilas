@@ -68,7 +68,7 @@ import { VisorContext, type Visor } from "../ui/work/Visor";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
-import { hm, span } from "../ui/work/time";
+import { atTime, span, whenAt, whenRange } from "../ui/work/time";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
@@ -770,11 +770,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       tone: "review",
       what: files?.length ? (
         <>
-          {last.endedAt ? `Terminó a las ${hm(last.endedAt)} · ` : ""}
+          {last.endedAt ? `Terminó ${atTime(last.endedAt)} · ` : ""}
           <b>{files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}</b> · +{added} −{removed}
         </>
       ) : (
-        <b>{last.endedAt ? `Terminó a las ${hm(last.endedAt)}.` : "Terminó."} ¿Quedó como querías?</b>
+        <b>{last.endedAt ? `Terminó ${atTime(last.endedAt)}.` : "Terminó."} ¿Quedó como querías?</b>
       ),
       actions: (
         <>
@@ -791,7 +791,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       what: (
         <>
           <b>{last.state === "stopped" ? "La paraste." : (last.error ?? "Algo salió mal.")}</b>
-          {last.endedAt ? ` · ${hm(last.endedAt)}` : ""}
+          {last.endedAt ? ` · ${whenAt(last.endedAt)}` : ""}
         </>
       ),
       actions: (
@@ -1017,15 +1017,15 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                       <DictadoBoton target={composerRef} value={draft} onChange={setDraft} disabled={composerDisabled} />
                       {working && (
                         <IconButton
-                          icon="stop"
-                          className="cbtn"
+                          icon="stopFull"
+                          className="cbtn cbtn--stop"
                           label={queued.length ? "Detener y seguir con lo encolado" : "Detener"}
                           onClick={() => void stop()}
                           disabled={busy}
                         />
                       )}
                       <IconButton
-                        icon={!last ? "play" : "send"}
+                        icon={!last ? "playFull" : "send"}
                         className="cbtn cbtn--send"
                         label={sendLabel}
                         kbd="Enter"
@@ -1196,7 +1196,7 @@ function RunWhen({ run }: { run: Run }) {
   const start = run.startedAt ?? run.createdAt;
   if (!start) return null;
   const end = run.endedAt;
-  const text = end ? `${hm(start)}–${hm(end)} · ${span(end - start)}` : `desde ${hm(start)}`;
+  const text = end ? `${whenRange(start, end)} · ${span(end - start)}` : `desde ${whenAt(start)}`;
   return (
     <span className="run-when mono" title={end ? `De ${new Date(start).toLocaleString()} a ${new Date(end).toLocaleString()}` : `Empezó ${new Date(start).toLocaleString()}`}>
       {text}

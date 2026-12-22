@@ -105,6 +105,13 @@
   width: 14px;
   height: 14px;
 }
+.ic .fill {
+  fill: currentColor;
+  stroke: none;
+}
+.ic .tint {
+  fill: color-mix(in srgb, currentColor 18%, transparent);
+}
 
 /* ----- Botones: dos tamaños (32 y 28) y cuatro variantes. Perillas en su carril «Profundo». ----- */
 .btn {
@@ -422,7 +429,7 @@
 .iconbtn .ic {
   transition: transform var(--t-quick) var(--ease-out);
 }
-.iconbtn[aria-expanded="false"] .ic {
+.iconbtn[aria-expanded="false"]:not([aria-haspopup]) .ic {
   transform: rotate(-90deg);
 }
 

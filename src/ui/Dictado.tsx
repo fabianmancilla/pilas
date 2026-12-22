@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "./Button";
+import { Icon } from "./icons";
 import { MAC } from "./keys";
 import {
   atajoLabel,
@@ -59,16 +60,6 @@ function installKeys() {
       m.toggle();
     },
     true,
-  );
-}
-
-function MicIcon() {
-  return (
-    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="9" y="3.5" width="6" height="11" rx="3" />
-      <path d="M6 11.5a6 6 0 0 0 12 0" />
-      <path d="M12 17.5v3" />
-    </svg>
   );
 }
 
@@ -196,7 +187,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
         onMouseDown={(e) => e.preventDefault() /* la caja conserva el foco y el cursor */}
         onClick={() => void toggle()}
       >
-        <MicIcon />
+        <Icon name="mic" />
       </button>
       {f === "error" && vista.error && (
         <div className="dictado-pop" role="alert">

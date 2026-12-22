@@ -135,12 +135,15 @@
    Cada parte con la hora del reloj en un riel a la izquierda; si es el mismo minuto que la anterior,
    un punto. Entre partes: el día, los huecos largos y lo que tardó un paso largo. */
 .conv-col { gap: 0; }
+/* Un tramo: su hora y lo que pasó en ese minuto comparten casilla; la hora se queda fija mientras lo recorres. */
+.tp-g { display: grid; grid-template-columns: minmax(0, 1fr); }
+.tp-g > * { grid-area: 1 / 1; }
 .tp { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 10px; padding: 7px 0; }
-.tp-t { position: relative; z-index: 1; align-self: start; justify-self: start; margin-top: calc(0.32em + 1px); font: var(--fs-meta)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; cursor: default; }
-.tp.same .tp-t { visibility: hidden; }
-.tp:hover .tp-t { color: var(--muted); }
-/* Una sola columna que no crece con lo ancho de adentro (una tabla o un bloque de código se desplazan en su caja). */
-.tp-b { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-l); }
+.tp-t { position: sticky; top: 0; z-index: 1; align-self: start; justify-self: start; width: 42px; margin-top: 14px; padding-bottom: 10px; font: var(--fs-meta)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); cursor: default; }
+.tp-t > span { display: block; font-family: var(--font); }
+.tp-g:hover > .tp-t { color: var(--muted); }
+.conv-scroll:has(> .away-bar) .tp-t { top: 44px; }
+.tp-b { grid-column: 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-l); }
 .day-sep { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: var(--fs-meta); font-weight: 600; color: var(--muted); }
 .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .gap-sep { display: grid; grid-template-columns: 48px auto minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; font: var(--fs-meta) var(--mono); color: var(--muted); }
@@ -218,7 +221,6 @@
 .tp.k-say { padding: 12px 0 6px; }
 .tp:is(.k-edit, .k-agents) { padding: 10px 0 8px; }
 .tp.k-steps:is(.after-say, .after-user) { padding-top: 6px; }
-.tp.k-steps .tp-t { margin-top: 8px; }
 .day-sep { margin-left: var(--rail, 58px); }
 .tp-b > :is(.steps, .say, .say-why, .sys) { max-width: var(--prose); }
 .tp-b > .me { margin-right: max(0px, calc(100% - var(--prose))); }
@@ -349,7 +351,7 @@
 .att-sent .att-chip.is-image img { width: 56px; height: 40px; }
 .att-sent .att-chip.is-image { height: 46px; }
 .att-warn { font-size: var(--fs-meta); color: var(--warn-ink); }
-.compose-tools { display: flex; gap: 8px; }
+.compose-tools { display: flex; gap: 2px; }
 .compose .iconbtn.cbtn.cbtn--tool:hover { color: var(--accent); }
 .compose.is-drop textarea, .quick-add-box.is-drop .quick-add { outline: 2px dashed var(--accent); outline-offset: 2px; }
 
@@ -393,11 +395,15 @@
 .say .blk { border: 1px solid var(--hairline); background: var(--card); box-shadow: var(--sh-card); }
 .say .note-blk { box-shadow: var(--sh-xs); }
 /* Traza del riel: una línea continua con una marca por parte; tu mensaje lleva la marca azul. */
-.tp::before { content: ""; position: absolute; left: 44px; top: 0; bottom: 0; width: 1px; background: var(--border); }
-.tp::after { content: ""; position: absolute; left: 42px; top: calc(7px + 0.62em); width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
-.tp.k-user::after { left: 40px; top: 14px; width: 9px; height: 9px; background: var(--me-bg); }
+.conv-col { --line: 49px; }
+.tp::before { content: ""; position: absolute; left: var(--line); top: 0; bottom: 0; width: 1px; background: var(--border); }
+.tp::after { content: ""; position: absolute; left: calc(var(--line) - 2px); top: calc(7px + 0.62em); width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
+.tp.k-user::after { left: calc(var(--line) - 4px); top: 14px; width: 9px; height: 9px; background: var(--me-bg); }
 .tp.k-user { padding-top: 14px; }
-.gap-sep .rule:first-child { margin-left: 44px; }
+.gap-sep .rule:first-child { margin-left: var(--line); }
+@media (max-width: 1180px) {
+  .conv-col { --line: 45px; }
+}
 /* Dos voces: la tuya, un bloque de tinta a la derecha con tu etiqueta; la de Pilas, su marca sobre prosa plana. */
 .me { max-width: min(76%, 640px); gap: 5px; }
 .me > div { padding: 10px 14px 12px; border-radius: var(--r-m) var(--r-m) var(--r-s) var(--r-m); font-weight: 500; font-size: 1em; background: var(--me-bg); color: var(--me-ink); }
@@ -423,12 +429,19 @@
 .compose:focus-within { box-shadow: var(--sh-cap), var(--focus-halo); }
 .compose textarea { height: 36px; min-height: 36px; padding: 7px 4px 7px 8px; border-radius: 0; background: none; box-shadow: none; }
 .compose textarea:focus { outline: none; }
-.compose .btns { gap: 4px; padding-bottom: 0; }
-.compose .iconbtn.cbtn { width: 34px; height: 34px; border-radius: var(--r-m); color: var(--muted); background: none; box-shadow: none; transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease; }
+.compose .btns { gap: 2px; padding-bottom: 0; }
+/* Tres clases de botón, distintas a la vista: lo que se agrega (trazo, sin caja), detener (lleno, en su hueco) y
+   mandar (la única tecla con relieve). */
+.compose .iconbtn.cbtn .ic { width: 20px; height: 20px; stroke-width: 1.7; }
+.compose .iconbtn.cbtn--send .ic { stroke-width: 2.1; }
+.compose .iconbtn.cbtn { width: 36px; height: 36px; border-radius: var(--r-m); color: var(--text-2); background: none; box-shadow: none; transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease; }
 .compose .iconbtn.cbtn:hover { color: var(--accent); background: var(--sunken); }
 .compose .iconbtn.cbtn:active { transform: scale(0.94); }
-.compose .iconbtn.cbtn--send { color: var(--kp-ink); background: var(--kp-bg); box-shadow: var(--sh-kp); }
+.compose .iconbtn.cbtn--stop { margin-left: 4px; color: var(--text); background: var(--well-bg); box-shadow: var(--sh-well); }
+.compose .iconbtn.cbtn--stop:hover { color: var(--err); background: var(--err-soft); }
+.compose .iconbtn.cbtn--send { margin-left: 4px; color: var(--kp-ink); background: var(--kp-bg); box-shadow: var(--sh-kp); }
 .compose .iconbtn.cbtn--send:hover { color: var(--kp-ink); background: var(--kp-bg-hover); }
+.compose .iconbtn.cbtn--send:hover:not(:disabled) .ic { transform: translateY(-2px); }
 .compose .iconbtn.cbtn--send:active { transform: translateY(1px) scale(0.97); background: var(--kp-bg-on); box-shadow: var(--sh-kp-on); }
 .compose .iconbtn.cbtn:disabled { opacity: 0.5; cursor: default; }
 /* La línea de estado y los controles quiets de debajo: legibles (13 px), sin bordes. */
@@ -491,7 +504,8 @@
 .acta-n { justify-self: end; padding-right: 8px; font: var(--fs-meta)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); }
 .acta:hover > .acta-n { color: var(--accent); }
 .acta-t { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.acta-d { font: var(--fs-meta)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.acta-d > i { min-width: 58px; font-style: normal; text-align: right; color: var(--faint); }
+.acta-d { display: flex; gap: 6px; font: var(--fs-meta)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .acta + .turn { margin-top: 12px; }
 /* La pila: una barra por turno, tan alta como lo que duró. Con muchos, se aprietan hasta caber. */
 .pile { position: absolute; right: 15px; top: calc(var(--cab-pad, 0px) + 18px); bottom: 210px; z-index: 4; display: flex; flex-direction: column; gap: 2px; width: 16px; pointer-events: none; }
@@ -503,6 +517,7 @@
 .pile > .is-at { background: var(--accent); }
 @container tarea (max-width: 860px) {
   .pile { display: none; }
+  .acta-d > i { display: none; }
 }
 /* Entrega: cierra un turno terminado; una línea plana con los archivos y la entrada a los cambios. */
 .deliver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; padding: 8px 0 0 58px; font-size: var(--fs-ui); color: var(--muted); border-top: 1px dashed var(--border); }
