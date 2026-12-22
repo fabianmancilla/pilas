@@ -71,6 +71,10 @@ export function externalSources(tool: string, input: any, opts: { cwd?: string; 
   } else if (name.startsWith("mcp__")) {
     const server = name.split("__")[1] ?? "";
     out.add(server === "escritorio" ? "tu pantalla" : `el servidor MCP ${server}`);
+  } else if (name === "WebFetch") {
+    out.add(hostOf(String(input?.url ?? "")) || "internet");
+  } else if (name === "WebSearch") {
+    out.add("una búsqueda web");
   } else if (name === "claude_code") {
     for (const s of Array.isArray(opts.details?.external) ? opts.details.external : []) if (typeof s === "string" && s) out.add(s);
   }
@@ -133,6 +137,39 @@ export function externalOf(entries: Array<{ type?: string; customType?: string; 
   const out = new Set<string>();
   for (const e of entries) if (e.type === "custom" && e.customType === "pilas-external") for (const s of e.data?.sources ?? []) if (typeof s === "string") out.add(s);
   return [...out];
+}
+
+/** Lo que leyó de fuera un subagente que corrió en otro proceso, según las herramientas de su sesión. */
+export function externalInSession(file: string): string[] {
+  const out = new Set<string>();
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  for (const line of text.split("\n")) {
+    if (!line.includes('"toolCall"')) continue;
+    try {
+      for (const b of JSON.parse(line).message?.content ?? []) if (b?.type === "toolCall") for (const s of externalSources(b.name, b.arguments)) out.add(s);
+    } catch {
+      /* renglón dañado */
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Al empezar o retomar una conversación: lo que ya leyó de fuera y si va sin memoria. Lo dice Pilas
+ * (`PILAS_MEMORY`); sin Pilas, lo último que se pidió en ella. `append` deja la marca que falte.
+ */
+export function restoreMemoryMode(entries: Array<{ type?: string; customType?: string; data?: any }>, append: (customType: string, data: Record<string, unknown>) => void) {
+  resetExternal(externalOf(entries));
+  const marks = entries.filter((e) => e.type === "custom" && e.customType === "pilas-no-memory");
+  const last = marks[marks.length - 1];
+  const off = process.env.PILAS_MEMORY !== undefined ? process.env.PILAS_MEMORY === "0" : !!last && last.data?.off !== false;
+  setMemoryOff(off);
+  if (off && last?.data?.off !== true) append("pilas-no-memory", { off: true });
 }
 
 /** ¿La conversación pidió no usar ni crear memoria? (`pilas-no-memory`, la última dice). Una vez apagada, nada de ella se aprende. */

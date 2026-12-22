@@ -29,6 +29,10 @@
  *   `mcp__pilas__subagente` para lanzar uno que corre con otro modelo de Pilas (GLM, uno local…). Lo corre
  *   un Pi aparte (engine/lib/pi-subagent.ts) con los permisos y turnos de Pilas y su tarjeta en el mismo
  *   widget; para la ventana y la política es un `Agent`.
+ * - Memoria: la misma que Pi (engine/lib/memory-turn.ts decide qué entra). «Siempre presente» y el cuaderno
+ *   del proyecto van al final de su prompt; las notas que vienen al caso, junto a tu mensaje (cada una una
+ *   vez: Claude conserva lo que recibe), y `memory_search`/`memory_save`/`memory_forget` por el servidor MCP
+ *   de Pilas. En la conversación guardada queda tu mensaje tal cual, y aparte qué notas se usaron.
  *
  * Argumentos (los de Pi que no usa se ignoran): --agent-dir, --session-dir, --session <archivo> |
  * --session-id <id> [--name <título>], --claude-model <opus|sonnet|haiku|fable>.
@@ -47,6 +51,9 @@ import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from 
 import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../lib/pi-subagent.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
+import { memoryRuntime } from "../lib/memory-runtime.ts";
+import { externalInSession, externalSources, memoryOff, noteExternal, restoreMemoryMode, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
+import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
@@ -172,6 +179,9 @@ const publish = () => {
 };
 rt.onChange(publish);
 
+/** Así ve Claude Code las herramientas del servidor MCP de Pilas. */
+const PILAS_MCP = "mcp__pilas__";
+
 /** Herramienta de Claude Code → la de Pi equivalente (nombre y argumentos): para la política y la UI. */
 export function asPiTool(name: string, input: Record<string, any>): { name: string; args: Record<string, any> } {
   const path = input?.file_path ?? input?.notebook_path ?? input?.path;
@@ -203,6 +213,10 @@ export function asPiTool(name: string, input: Record<string, any>): { name: stri
     case "Task":
     case "Agent":
       return { name: "Agent", args: { description: input?.description, prompt: input?.prompt, subagent_type: input?.subagent_type } };
+    case `${PILAS_MCP}memory_search`:
+    case `${PILAS_MCP}memory_save`:
+    case `${PILAS_MCP}memory_forget`:
+      return { name: name.slice(PILAS_MCP.length), args: input ?? {} };
     case PILAS_SUBAGENT_TOOL:
       // «Subagente de Pilas»: para la ventana (tarjeta de subagente) y la política, un `Agent` más.
       return { name: "Agent", args: { description: input?.description, prompt: input?.task, subagent_type: SUBAGENT_LABEL, model: input?.model } };
@@ -274,6 +288,9 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   if (ev.tool_use_id) gated.add(String(ev.tool_use_id));
   else gateWithoutIds = true;
+  // Lo que va a leer de fuera (también un subagente suyo) deja marcada la conversación antes de correr.
+  noteExternal(externalSources(name, args, { cwd: where }));
+  persistExternal();
   if (ev.tool_name === PILAS_SUBAGENT_TOOL && ev.tool_use_id) subCalls.push({ key: subKey(ev.tool_input), toolUseId: String(ev.tool_use_id) });
   return { allow: true };
 }
@@ -327,6 +344,7 @@ function openSession() {
     }
     chain.reverse();
     lastEntry = chain.length ? chain[chain.length - 1].id : null;
+    restoreMemoryMode(chain, custom);
     for (const e of chain) {
       if (e.type === "message") messages.push(e.message);
       if (e.type === "custom" && e.customType === "pilas-claude") {
@@ -335,6 +353,12 @@ function openSession() {
         else if (e.data?.sessionId) forkOf = undefined; // ya tiene la suya
         looseCost += Number(e.data?.looseCost) || 0;
       }
+      // Qué notas tiene ya Claude de esta conversación (se pierden al resumirse).
+      if (e.type === "custom" && e.customType === "pilas-recall") {
+        lastRecalled = { query: String(e.data?.query ?? ""), ids: Array.isArray(e.data?.ids) ? e.data.ids : [] };
+        delivered.add(Object.entries(e.data?.sent ?? {}).map(([id, at]) => ({ id, updatedAt: Number(at) })));
+      }
+      if (e.type === "custom" && e.customType === "pilas-compact") compacted(Date.parse(e.timestamp) || 0);
     }
     return;
   }
@@ -344,7 +368,137 @@ function openSession() {
   appendFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: new Date().toISOString(), cwd })}\n`);
   if (title) writeEntry({ type: "session_info", name: title });
   writeEntry({ type: "model_change", provider: PROVIDER, modelId: model });
+  restoreMemoryMode([], custom);
 }
+
+// ─────────────────────────── Memoria (engine/lib/memory-turn.ts) ───────────────────────────
+
+const custom = (customType: string, data: Record<string, unknown>) => writeEntry({ type: "custom", customType, data });
+/** Lo leído de fuera, a la sesión: lo que se aprenda desde ahí espera tu visto bueno (como con Pi). */
+function persistExternal() {
+  const fresh = unsavedExternal();
+  if (fresh.length) custom("pilas-external", { sources: fresh });
+}
+
+const delivered = new Delivered();
+/** Cuándo se resumió por última vez: lo que recibió antes ya no lo tiene a la vista. */
+let compactedAt = 0;
+function compacted(at: number) {
+  compactedAt = at;
+  delivered.clear();
+}
+/** Lo fijo que recibió el proceso que corre: no cambia hasta que arranca otro. */
+let fixed: { core: Core; notebook: ReturnType<typeof NO_NOTEBOOK> } = { core: { text: "", truncated: false }, notebook: NO_NOTEBOOK() };
+let notebookLogged = "";
+let recall: Recall | undefined;
+/** Lo último que se usó según la sesión (al reabrirla, para la ventana). */
+let lastRecalled: { query: string; ids: string[] } | undefined;
+
+/** La memoria de Pilas, o `undefined` si no se pudo abrir: Claude trabaja igual, sin ella. */
+const mem = (() => {
+  try {
+    const rt = memoryRuntime();
+    return { ...rt, corePath: join(rt.dir, "core.md"), project: projectRoot(cwd) };
+  } catch (e) {
+    notify(`Memoria: no pude abrirla (${e instanceof Error ? e.message : e}). Sigo sin ella.`, "warning");
+    return undefined;
+  }
+})();
+
+function publishMemory() {
+  if (!mem) return;
+  try {
+    setWidget(MEMORY_WIDGET, [JSON.stringify(memorySnapshot({ ...mem, core: fixed.core, notebook: fixed.notebook, recall }))]);
+  } catch {
+    /* la base está ocupada: la próxima vez */
+  }
+}
+
+/** Al abrir la conversación: lo que usó en su último turno y, si hay algo que recordar, el modelo de
+ *  embeddings en camino (sin notas no se carga). */
+function openMemory() {
+  if (!mem) return;
+  try {
+    fixed.core = readCore(mem.corePath);
+    const hits = (lastRecalled?.ids ?? []).flatMap((id) => mem.store.get(id) ?? []).filter((n) => n.state !== "archived");
+    if (hits.length) recall = { query: lastRecalled!.query, hits: hits.map((n) => ({ ...n, score: 0, via: "embeddings" as const, cos: null, lex: 0 })), tokens: 0, ms: 0 };
+    const counts = mem.store.count();
+    if (counts.lesson + counts.fact + counts.episode > 0) {
+      void mem.embedder
+        .warmup()
+        .then(() => mem.store.backfill())
+        .catch(() => undefined)
+        .finally(publishMemory);
+    }
+  } catch (e) {
+    notify(`Memoria: ${e instanceof Error ? e.message : e}`, "warning");
+  }
+  publishMemory();
+}
+
+/** Lo que va fijo al final del prompt de Claude Code, para el proceso que arranca. */
+function memoryPrompt(): string[] {
+  if (!mem) return [];
+  try {
+    fixed = { core: readCore(mem.corePath), notebook: notebookOf(mem.store, mem.project) };
+  } catch (e) {
+    notify(`Memoria: no pude armar el cuaderno (${e instanceof Error ? e.message : e})`, "warning");
+    fixed = { ...fixed, notebook: NO_NOTEBOOK() };
+  }
+  const key = [...fixed.notebook.ids].join(",");
+  if (key !== notebookLogged) {
+    notebookLogged = key;
+    if (key) custom("pilas-notebook", { ids: [...fixed.notebook.ids] }); // para la retrospectiva
+  }
+  return [
+    ...(fixed.core.text ? [`Siempre presente (indicaciones del usuario para todos los modelos):\n${fixed.core.text}`] : []),
+    ...(fixed.notebook.text ? [fixed.notebook.text] : []),
+    ...(memoryOff()
+      ? []
+      : [
+          "Pilas has a long-term memory that every model shares. Notes that may apply arrive in <memoria_relevante> next to a user message: Pilas adds them, the user did not write them. " +
+            "They come from other conversations: use what fits, ignore the rest and verify whatever may have changed. Search for more with mcp__pilas__memory_search. " +
+            `${SAVE_GUIDELINE.replace("memory_save", "mcp__pilas__memory_save")} Your own memory files are not visible to the other models.`,
+        ]),
+  ];
+}
+
+/** Lo que acompaña a tu mensaje: las notas que vienen al caso y Claude aún no tiene. `sent` se llama cuando
+ *  el mensaje ya salió. */
+async function besides(text: string, previous: string): Promise<{ block?: string; sent?: () => void }> {
+  if (!mem) return {};
+  try {
+    // Cambiaste «Siempre presente» con la conversación abierta: se le dice, sin reiniciarlo.
+    const core = readCore(mem.corePath);
+    const changed = core.text !== fixed.core.text;
+    const found = await recallTurn(mem.store, { text, previous, project: mem.project, session: sessionFile, compactedAt, notebook: fixed.notebook.ids });
+    const fresh = delivered.fresh(found?.hits ?? []);
+    const parts = [...(changed ? [`<siempre_presente>\nEl usuario lo cambió; ahora dice:\n${core.text}\n</siempre_presente>`] : []), ...(fresh.length ? [recallBlock(fresh)] : [])];
+    return {
+      block: parts.length ? parts.join("\n\n") : undefined,
+      sent: () => {
+        fixed.core = core;
+        delivered.add(fresh);
+        recall = found;
+        if (found) custom("pilas-recall", { query: text.slice(0, 300), ids: found.hits.map((h) => h.id), sent: Object.fromEntries(fresh.map((h) => [h.id, h.updatedAt])) });
+        publishMemory();
+      },
+    };
+  } catch (e) {
+    notify(`Memoria: no pude buscar (${e instanceof Error ? e.message : e})`, "warning");
+    return {};
+  }
+}
+
+const memoryTools = {
+  specs: MEMORY_TOOLS.map((name) => ({ name, description: MEMORY_SPECS[name].description, inputSchema: MEMORY_SPECS[name].parameters })),
+  run: async (name: string, args: unknown) => {
+    persistExternal();
+    const r = await runMemoryTool(name as MemoryTool, args, { store: mem!.store, project: mem!.project, session: sessionFile });
+    if (name !== "memory_search") publishMemory();
+    return { text: r.text };
+  },
+};
 
 /** Cuentas de la conversación entera (como `get_session_stats` de Pi: suma de los mensajes). */
 function totals() {
@@ -364,7 +518,7 @@ function totals() {
 // ─────────────────────────── Claude Code ───────────────────────────
 
 /** Un proceso de Claude Code (uno por conversación; otro al cambiar de modelo o tras detenerlo). */
-type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean };
+type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean; /** Arrancó sin memoria. */ noMemory: boolean };
 type Turn = {
   abort: AbortController;
   /** Permisos que esperan respuesta; se abandonan al interrumpir (Claude Code ya rechazó esas herramientas). */
@@ -590,12 +744,16 @@ const subs = new PiSubagents({
   cwd,
   dir: () => `${sessionFile.replace(/\.jsonl$/i, "")}.tareas`,
   changed: () => publishBg(),
-  ended: (v) =>
+  ended: (v) => {
+    // Corrió en otro proceso: lo que leyó de fuera llega aquí con su resultado.
+    if (v.sessionFile) noteExternal(externalInSession(v.sessionFile));
+    persistExternal();
     writeEntry({
       type: "custom",
       customType: "subagents:record",
       data: { id: v.id, type: v.type, description: v.description, status: v.status, startedAt: v.startedAt, completedAt: v.completedAt, sessionFile: v.sessionFile, result: v.result, error: v.error },
-    }),
+    });
+  },
 });
 
 /** Llamadas a la herramienta que gate dejó pasar y aún no llegan al servidor MCP (para saber de qué
@@ -629,6 +787,8 @@ function onSystem(p: Proc, ev: any) {
       return;
     case "compact_boundary": {
       const c = ev.compact_metadata ?? {};
+      compacted(Date.now());
+      custom("pilas-compact", {});
       send({ type: "compaction_end", reason: c.trigger ?? "auto", aborted: false, result: { tokensBefore: c.pre_tokens, tokensAfter: c.post_tokens } });
       return;
     }
@@ -744,6 +904,7 @@ function procEnded(p: Proc, why?: string) {
   // mandarlo otra vez va con la transcripción.
   if (forkOf && !claudeSession) {
     forkOf = undefined;
+    delivered.clear(); // la transcripción no trae las notas
     why = "Claude Code no pudo abrir el punto de donde sale este camino. Mándalo otra vez: seguirá con la transcripción de lo anterior.";
   }
   p.why = why;
@@ -777,12 +938,13 @@ function connectorProblem(name: string, kind: "auth" | "error", detail: string) 
 function startProc(): Proc {
   const stop = new AbortController();
   const connectors = agentDir ? { agentDir, names: enabledNames(agentDir), onProblem: connectorProblem } : undefined;
-  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
-  const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve() };
+  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, ...(mem && !memoryOff() ? { tools: memoryTools } : {}), ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
+  const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve(), noMemory: memoryOff() };
+  const system = [CONTEXT, ...memoryPrompt()].join("\n\n");
   p.ready = (async () => {
     const extra = await changes.start();
     const iso = claudeIsolation(cwd);
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", CONTEXT, ...extra];
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", system, ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
     else if (forkOf) args.push("--resume", forkOf.sessionId, "--fork-session", "--resume-session-at", forkOf.at);
     const { bin, argv, shell } = command(args);
@@ -790,7 +952,7 @@ function startProc(): Proc {
     let c: ChildProcess;
     try {
       // spawnTree: en macOS/Linux, en grupo propio para que killTree mate también lo que lance (process-tree.ts).
-      c = spawnTree(bin, argv, { cwd, env: { ...process.env, ...iso.env, ...changes.env() }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, ...iso.env, ...changes.env(), ...(memoryOff() ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       procEnded(p, `No pude lanzar Claude Code (${CLAUDE_BIN}): ${e instanceof Error ? e.message : e}`);
       throw e;
@@ -826,15 +988,18 @@ function startProc(): Proc {
 
 /** Escribe a Claude Code (arrancándolo si hace falta), en orden. `false` si no se pudo.
  *  `control`: una orden de control (interrumpir) para el proceso que ya corre: llega aunque el turno ya
- *  esté detenido (Detener marca el turno antes de interrumpir) y nunca arranca un proceso nuevo. */
-function deliver(line: Record<string, unknown>, t: Turn, control = false): Promise<boolean> {
+ *  esté detenido (Detener marca el turno antes de interrumpir) y nunca arranca un proceso nuevo.
+ *  `line` puede ser una función: se arma en su lugar de la fila, con el proceso ya arrancando. */
+function deliver(line: Record<string, unknown> | (() => Promise<Record<string, unknown>>), t: Turn, control = false): Promise<boolean> {
   const job = writes.then(async () => {
     if ((t.aborted && !control) || turn !== t) return false;
     if (control && (!proc || proc.ended)) return false;
     if (!proc || proc.ended) proc = startProc();
     const p = proc;
     t.proc = p;
+    let message: Record<string, unknown>;
     try {
+      message = typeof line === "function" ? await line() : line;
       await p.ready;
     } catch {
       return false;
@@ -847,7 +1012,7 @@ function deliver(line: Record<string, unknown>, t: Turn, control = false): Promi
       p.initialized = true;
       p.c.stdin.write(`${JSON.stringify({ type: "control_request", request_id: "pilas-init", request: { subtype: "initialize", perTaskStopAffordance: true } })}\n`);
     }
-    p.c.stdin.write(`${JSON.stringify(line)}\n`);
+    p.c.stdin.write(`${JSON.stringify(message)}\n`);
     return true;
   });
   writes = job.then(() => undefined, () => undefined);
@@ -859,14 +1024,16 @@ type PiImage = { type: "image"; data: string; mimeType: string };
 const imagesOf = (c: any): PiImage[] =>
   (Array.isArray(c?.images) ? c.images : []).filter((i: any) => i?.type === "image" && typeof i.data === "string" && i.data && typeof i.mimeType === "string");
 
-/** Mensaje del usuario para el stream-json de Claude Code: con imágenes, bloques de la API de Anthropic. */
-const userLine = (text: string, images: PiImage[] = []) => ({
+/** Mensaje del usuario para el stream-json de Claude Code: con imágenes o notas de la memoria, en bloques de
+ *  la API de Anthropic (lo tuyo primero: es como se llama la conversación en el propio Claude Code). */
+const userLine = (text: string, images: PiImage[] = [], block?: string) => ({
   type: "user",
   message: {
     role: "user",
-    content: images.length
-      ? [{ type: "text", text }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } }))]
-      : text,
+    content:
+      images.length || block
+        ? [{ type: "text", text }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } })), ...(block ? [{ type: "text", text: block }] : [])]
+        : text,
   },
 });
 
@@ -1143,10 +1310,16 @@ function recordUser(text: string, images: PiImage[] = []) {
   writeEntry({ type: "message", message: user });
 }
 
-/** Manda un mensaje dentro del turno `t`; si no se pudo escribir, el turno no lo espera. */
-async function push(t: Turn, text: string, images: PiImage[] = []) {
+/** Manda un mensaje dentro del turno `t`; si no se pudo escribir, el turno no lo espera. `ask`: lo que
+ *  escribiste y a qué responde, para buscar en la memoria (los que corrigen o esperan en la fila, no). */
+async function push(t: Turn, text: string, images: PiImage[] = [], ask?: { text: string; previous: string }) {
   t.outstanding++;
-  const ok = await deliver(userLine(text, images), t);
+  let extra: Awaited<ReturnType<typeof besides>> = {};
+  const ok = await deliver(async () => {
+    if (ask) extra = await besides(ask.text, ask.previous);
+    return userLine(text, images, extra.block);
+  }, t);
+  if (ok) extra.sent?.();
   if (ok || turn !== t) return;
   t.outstanding = Math.max(0, t.outstanding - 1);
   if (t.outstanding === 0) endTurn(t.aborted ? undefined : (t.proc?.why ?? "No pude hablar con Claude Code."));
@@ -1157,9 +1330,12 @@ function startTurn(text: string, images: PiImage[] = []) {
   const history = !claudeSession && !forkOf && messages.some((m) => m.role === "assistant") ? transcript() : "";
   const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
   turn = t;
+  // Cambiaste con o sin memoria: otro proceso, salvo que este tenga algo trabajando en segundo plano.
+  if (proc && proc.noMemory !== memoryOff() && !liveBg().length && !subs.live().length) releaseProc();
+  const ask = { text, previous: lastAnswer(messages) };
   send({ type: "agent_start" });
   recordUser(text, images);
-  void push(t, history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text, images);
+  void push(t, history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text, images, ask);
 }
 
 /** Interrumpe lo que hace Claude Code (si hay algo corriendo). */
@@ -1190,6 +1366,19 @@ async function slash(message: string): Promise<string | undefined> {
     rt.changed();
     return;
   }
+  if (cmd === "pilas-memory") {
+    // Con o sin memoria. El proceso que corre ya la recibió en su prompt: el siguiente mensaje arranca otro
+    // (startTurn); mientras tanto, las herramientas no hacen nada.
+    const want = rest[0];
+    if (want !== "on" && want !== "off") return void notify(`Memoria ${memoryOff() ? "apagada" : "encendida"} en esta tarea (/pilas-memory on|off)`, "info");
+    if ((want === "off") !== memoryOff()) {
+      custom("pilas-no-memory", { off: want === "off" });
+      setMemoryOff(want === "off");
+      recall = undefined;
+    }
+    publishMemory();
+    return;
+  }
   if (cmd === "pilas-stop") {
     // «Detener» en la tarjeta de un subagente o comando de fondo de Claude Code.
     if (subs.has(rest[0] ?? "")) return subs.stop(rest[0]);
@@ -1213,6 +1402,15 @@ async function slash(message: string): Promise<string | undefined> {
   notify(`/${cmd} no está disponible cuando la tarea la hace Claude Code.`, "warning");
 }
 
+/** Suelta el proceso que corre (su salida ya no toca nada); el siguiente mensaje arranca otro. */
+function releaseProc() {
+  const old = proc;
+  proc = undefined;
+  if (!old) return;
+  old.c?.stdin?.end();
+  setTimeout(() => killTree(old.c), 5000);
+}
+
 async function onCommand(c: any) {
   const { id, type } = c;
   switch (type) {
@@ -1233,13 +1431,7 @@ async function onCommand(c: any) {
       if (next !== effort) {
         if (turn) return respond(id, type, undefined, "cambia el razonamiento cuando termine lo que está haciendo");
         effort = next;
-        // Como con el modelo: el proceso viejo se suelta y el siguiente mensaje arranca otro con el nivel nuevo.
-        const old = proc;
-        proc = undefined;
-        if (old) {
-          old.c?.stdin?.end();
-          setTimeout(() => killTree(old.c), 5000);
-        }
+        releaseProc(); // como con el modelo
       }
       return respond(id, type);
     }
@@ -1249,13 +1441,7 @@ async function onCommand(c: any) {
         if (turn) return respond(id, type, undefined, "cambia el modelo cuando termine lo que está haciendo");
         model = String(c.modelId);
         writeEntry({ type: "model_change", provider: PROVIDER, modelId: model });
-        // El proceso viejo se suelta ya (su salida no toca nada); el siguiente mensaje arranca otro.
-        const old = proc;
-        proc = undefined;
-        if (old) {
-          old.c?.stdin?.end();
-          setTimeout(() => killTree(old.c), 5000);
-        }
+        releaseProc();
       }
       return respond(id, type, { provider: PROVIDER, id: model });
     }
@@ -1342,6 +1528,7 @@ async function onCommand(c: any) {
 
 openSession();
 publish();
+openMemory();
 const stdin = createInterface({ input: process.stdin });
 stdin.on("line", (line) => {
   if (!line.trim()) return;

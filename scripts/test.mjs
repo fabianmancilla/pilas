@@ -21,6 +21,7 @@ const JS = [
   "engine/scripts/memory-recall-test.ts",
   "engine/scripts/memory-m6-test.ts",
   "engine/scripts/memory-m7-test.ts",
+  "engine/scripts/memory-paridad-test.ts",
   "engine/scripts/thinking-test.ts",
   "engine/scripts/skills-test.ts",
   "engine/scripts/images-test.ts",

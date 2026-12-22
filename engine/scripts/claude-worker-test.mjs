@@ -506,7 +506,7 @@ try {
     );
     await wc.turn("usa mis notas");
     const servers = readLines(conLog).map((l) => l.server).sort();
-    check("conectores: recibe los encendidos, y ninguno que se haga pasar por Pilas", JSON.stringify(servers) === '["notas","roto"]', servers);
+    check("conectores: recibe los encendidos, y ninguno que se haga pasar por Pilas", JSON.stringify(servers) === '["notas","pilas","roto"]' && readLines(conLog).find((l) => l.server === "pilas").tools.every((t) => t.name.startsWith("memory_")), readLines(conLog));
     check("conectores: leer no pregunta y escribir sí, una vez", asked.length === 1 && /«notas»/.test(asked[0]) && readFileSync(notas, "utf8") === "hola\n", asked);
     check("conectores: el que no se conecta se avisa", wc.events.some((e) => e.method === "notify" && /«roto» no se conectó/.test(e.message)));
     await wc.stop();
@@ -533,7 +533,7 @@ try {
   await waitFor(() => subOf(w14)?.status === "completed", 5000);
   const listed = readLines(mcpLog)[0]?.tools?.[0];
   check("subagente: Claude Code recibe la herramienta (--mcp-config) con los modelos de Pilas", listed?.name === "subagente" && /faux\/m/.test(listed.description) && JSON.stringify(listed.inputSchema?.properties?.model?.enum) === '["faux/m"]', listed);
-  check("subagente: sin PILAS_SUBAGENT_PI no se le da (args de antes sin --mcp-config)", !readLines(argsLog).some((l) => l.args.includes("--mcp-config")) && readLines(args14)[0]?.args.includes("--mcp-config"));
+  check("subagente: con él van también las herramientas de la memoria", JSON.stringify(readLines(mcpLog)[0]?.tools?.map((t) => t.name)) === '["subagente","memory_search","memory_save","memory_forget"]', readLines(mcpLog)[0]);
   const prompt14 = (a) => a[a.indexOf("--append-system-prompt") + 1] ?? "";
   check(
     "subagente: el prompt de Claude dice que existe (ToolSearch la esconde) y con qué modelos; sin subagentes, no",

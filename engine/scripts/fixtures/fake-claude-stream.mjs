@@ -31,7 +31,7 @@ const MODELS = [
   { value: "fable", resolvedModel: "claude-fable-5-2" },
 ];
 // Con qué se lanzó (para las pruebas: qué configuración de Claude Code carga Pilas).
-if (process.env.FAKE_CLAUDE_ARGS_LOG) appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, `${JSON.stringify({ args, claudeMdEnv: process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD ?? null })}\n`);
+if (process.env.FAKE_CLAUDE_ARGS_LOG) appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, `${JSON.stringify({ args, claudeMdEnv: process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD ?? null, autoMemoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null })}\n`);
 const at = args.indexOf("--settings");
 const settings = at >= 0 ? JSON.parse(readFileSync(args[at + 1], "utf8")) : {};
 const dontAsk = args[args.indexOf("--permission-mode") + 1] === "dontAsk";
@@ -303,7 +303,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return ok();
   }
   if (m.type === "user") {
-    const text = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
+    // Con bloques (imágenes, notas de la memoria), contesta a lo que escribiste: el primer texto.
+    const c = m.message.content;
+    const text = typeof c === "string" ? c : (process.env.FAKE_CLAUDE_FIRST_TEXT === "1" && c.find((b) => b.type === "text")?.text) || JSON.stringify(c);
     turns = turns.then(() => turn(text));
   }
 });

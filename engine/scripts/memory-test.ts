@@ -7,14 +7,15 @@
 //     respuesta y 14 sin respuesta (lo que no debería traer nada);
 //   - con --real, además, tus calificaciones: cada nota que una retrospectiva calificó, con la consulta
 //     del turno en que entró (sacada de la sesión). Trabaja sobre una COPIA temporal de tu memoria,
-//     solo lee las sesiones y solo imprime números. Cada caso se mide sin su propia calificación.
+//     solo lee las sesiones y solo imprime números. Cada caso se mide sin su propia calificación y, como en
+//     un turno de verdad, «ahora» busca también con el final de la respuesta anterior.
 // Cuánto pesan las calificaciones en el orden no se puede medir así todavía: cada nota calificada lo
 // fue en una sola sesión. Se prueba en memory-recall-test.ts.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Embedder } from "../lib/embedder.ts";
-import { approxTokens, pickRecall, TURN } from "../lib/memory-recall.ts";
+import { approxTokens, askWith, pickRecall, TURN } from "../lib/memory-recall.ts";
 import { MemoryStore, type Hit, type Kind } from "../lib/memory-store.ts";
 import { projectRoot } from "../lib/project.ts";
 
@@ -168,10 +169,11 @@ if (process.argv.includes("--real")) {
       }
     }
     // Cada caso: la consulta de un turno en que entró una nota calificada (de la sesión, solo lectura).
-    const cases: Array<{ session: string; project: string | null; query: string; judged: Map<string, boolean> }> = [];
+    const cases: Array<{ session: string; project: string | null; query: string; previous: string; judged: Map<string, boolean> }> = [];
     for (const session of new Set(ratings.map((r) => r.session))) {
       if (!existsSync(session)) continue;
       let cwd: string | undefined;
+      let previous = "";
       for (const line of readFileSync(session, "utf8").split("\n")) {
         let e: any;
         try {
@@ -180,9 +182,10 @@ if (process.argv.includes("--real")) {
           continue;
         }
         if (e.type === "session" && e.cwd) cwd = e.cwd;
+        if (e.type === "message" && e.message?.role === "assistant") previous = (e.message.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n").trim() || previous;
         if (e.type !== "custom" || e.customType !== "pilas-recall" || !e.data?.query) continue;
         const judged = new Map(ratings.filter((r) => r.session === session && (e.data.ids ?? []).includes(r.id)).map((r) => [r.id, r.useful]));
-        if (judged.size) cases.push({ session, project: cwd ? projectRoot(cwd) : null, query: e.data.query, judged });
+        if (judged.size) cases.push({ session, project: cwd ? projectRoot(cwd) : null, query: e.data.query, previous, judged });
       }
     }
     // Contadores = lo que dijeron las retrospectivas, sin la sesión del caso.
@@ -194,8 +197,10 @@ if (process.argv.includes("--real")) {
     const k = { useful: [0, 0], usefulN: 0, other: [0, 0], otherN: 0, notes: [0, 0] };
     for (const c of cases) {
       setCounts(c.session);
-      const hits = await real.search(c.query, { project: c.project, kinds: ["lesson", "fact"] as Kind[], limit: 500, states: LIVE });
-      const chosen = [before(hits), pickRecall(hits, TURN)].map((l) => new Set(l.map((h) => h.id)));
+      const look = { project: c.project, kinds: ["lesson", "fact"] as Kind[], limit: 500, states: LIVE };
+      const hits = await real.search(c.query, look);
+      const { query, rule } = askWith(c.query, c.previous);
+      const chosen = [before(hits), pickRecall(await real.search(query, { ...look, words: c.query }), rule)].map((l) => new Set(l.map((h) => h.id)));
       chosen.forEach((s, i) => (k.notes[i] += s.size));
       for (const [id, useful] of c.judged) {
         if (!hits.some((h) => h.id === id)) continue; // ya no está

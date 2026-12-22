@@ -9,13 +9,17 @@
  *   + proyecto    0.02 si es del proyecto actual
  * Sin modelo de embeddings, solo palabras, con su propio corte (antes entraba todo lo que coincidiera).
  *
- * Qué entra: lo que pasa el piso, a no más de `window` de la mejor, hasta `maxNotes` y el presupuesto
- * de tokens. Los números salen de `engine/scripts/memory-test.ts` (banco sintético con consultas sin
- * respuesta + tus calificaciones reales, sin leer el texto). La clave enriquecida (técnica 4) y el
- * corte relativo a toda la memoria (z) se midieron y no se adoptaron: §19.
+ * Qué se busca: el mensaje y, si la conversación ya empezó, el final de la última respuesta (`askWith`):
+ * «sí, hazlo» no dice de qué se habla.
  *
- * Lo usan el almacén (`rank`), el recuerdo de cada turno (`extensions/memory.ts`) y las lecciones de
- * subagentes y trabajadores (`lessons.ts`).
+ * Qué entra: lo que pasa el piso (más alto para lo «para todo» que para lo del proyecto), a no más de
+ * `window` de la mejor, hasta `maxNotes` y el presupuesto de tokens. Los números salen de 136 mensajes
+ * reales etiquetados (docs/UX-MEMORIA.md §22) y de `engine/scripts/memory-test.ts` (banco sintético). La
+ * clave enriquecida (técnica 4), el corte relativo a toda la memoria (z), descontar lo genérica que es
+ * cada nota y una mezcla aprendida se midieron y no se adoptaron: §19 y §22.
+ *
+ * Lo usan el almacén (`rank`), el recuerdo de cada turno (`memory-turn.ts`, con Pi y con Claude Code) y
+ * las lecciones de subagentes (`lessons.ts`).
  */
 
 // Palabras que no distinguen nada (español e inglés), ya sin acentos.
@@ -89,31 +93,57 @@ export function fuse(s: { cos: number | null; lex: number; project: boolean; use
 /** Cuánto ocupa un texto (aprox. 3.5 caracteres por token). */
 export const approxTokens = (s: string) => Math.ceil(s.length / 3.5);
 
-export type Cut = { minScore: number; window: number; maxNotes: number; budget: number };
+/** `minGlobal`: el piso de las notas «para todo» (sin él, el mismo): casi nunca vienen al caso por parecido. */
+export type Cut = { minScore: number; minGlobal?: number; window: number; maxNotes: number; budget: number };
 export type Rule = { embeddings: Cut; words: Cut };
 
-/** Cada turno del orquestador. */
+/** Sin modelo de embeddings (no ha cargado o falló): solo palabras. */
+const WORDS: Cut = { minScore: 0.2, minGlobal: 0.3, window: 0.25, maxNotes: 4, budget: 800 };
+/** El primer mensaje: solo está lo que pediste. */
 export const TURN: Rule = {
-  embeddings: { minScore: 0.32, window: 0.06, maxNotes: 6, budget: 800 },
-  words: { minScore: 0.2, window: 0.25, maxNotes: 4, budget: 800 },
+  embeddings: { minScore: 0.36, window: 0.06, maxNotes: 5, budget: 800 },
+  words: WORDS,
+};
+/** Con la conversación empezada: se busca también con el final de la última respuesta, que se parece más a
+ *  todo; por eso los pisos son más altos. */
+export const THREAD: Rule = {
+  embeddings: { minScore: 0.48, minGlobal: 0.6, window: 0.06, maxNotes: 5, budget: 800 },
+  words: WORDS,
 };
 /** Lo que se le pasa a quien no ve la conversación (subagentes, Claude Code, Codex): más estricto. */
 export const HANDOFF: Rule = {
-  embeddings: { minScore: 0.35, window: 0.06, maxNotes: 3, budget: 500 },
+  embeddings: { minScore: 0.36, window: 0.06, maxNotes: 3, budget: 500 },
   words: { minScore: 0.3, window: 0.2, maxNotes: 2, budget: 500 },
 };
 
-/** Qué entra: las mejores que pasan el piso, cerca de la primera, hasta el tope y el presupuesto. */
-export function pickRecall<H extends { score: number; via: "embeddings" | "palabras"; text: string }>(hits: H[], rule: Rule, budget?: number): H[] {
+/** Buscar a mano (la ventana): por significado, desde aquí. */
+export const FIND_MIN = 0.32;
+
+/** Cuánto entra a la búsqueda: del mensaje y del final de la última respuesta (lo que propone o pregunta). */
+const HEAD = 2000;
+const TAIL = 700;
+
+/** Con qué se busca en este turno y con qué corte entra lo encontrado. */
+export function askWith(text: string, previous: string | null | undefined): { query: string; rule: Rule } {
+  const now = text.trim().slice(0, HEAD);
+  const before = (previous ?? "").trim();
+  return before ? { query: `${now}\n${before.slice(-TAIL)}`, rule: THREAD } : { query: now, rule: TURN };
+}
+
+/** Qué entra: las mejores que pasan su piso, cerca de la primera, hasta el tope y el presupuesto. */
+export function pickRecall<H extends { score: number; via: "embeddings" | "palabras"; text: string; scope?: string }>(hits: H[], rule: Rule, budget?: number): H[] {
   if (!hits.length) return [];
   const cut = hits[0].via === "embeddings" ? rule.embeddings : rule.words;
   const limit = budget ?? cut.budget;
-  const top = hits[0].score;
+  const floor = (h: H) => (h.scope === "global" ? (cut.minGlobal ?? cut.minScore) : cut.minScore);
   const out: H[] = [];
+  let top: number | undefined;
   let used = 0;
   for (const h of hits) {
     if (out.length >= cut.maxNotes) break;
-    if (h.score < cut.minScore || h.score < top - cut.window) continue;
+    if (h.score < floor(h)) continue;
+    top ??= h.score; // la mejor de las que sí pueden entrar
+    if (h.score < top - cut.window) break;
     const cost = approxTokens(h.text) + 6;
     if (used + cost > limit) continue;
     out.push(h);

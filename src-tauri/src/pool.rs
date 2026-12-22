@@ -1518,13 +1518,14 @@ impl Pool {
             env.push(("PILAS_TURNS".to_string(), "1".to_string()));
         }
         env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
-        // Un solo modelo de embeddings para todos (F2.3); sin servicio, el proceso carga el suyo. Claude
-        // Code no carga la memoria de Pilas: no lo necesita.
-        let claude = matches!(worker, crate::worker::Worker::Claude { .. } | crate::worker::Worker::Codex { .. });
-        if !claude {
+        // Un solo modelo de embeddings para todos los que usan la memoria (F2.3): Pi y Claude Code; sin
+        // servicio, el proceso carga el suyo. Codex no la carga.
+        if !matches!(worker, crate::worker::Worker::Codex { .. }) {
             if let Some(vars) = self.embed.ensure() {
                 env.extend(vars);
             }
+        }
+        if !matches!(worker, crate::worker::Worker::Claude { .. } | crate::worker::Worker::Codex { .. }) {
             // Modelos locales (local.rs): el router de llama.cpp corre mientras haya procesos de Pi;
             // el modelo se carga al primer pedido, sea de la tarea o de un subagente.
             if let Some(l) = crate::local::global() {

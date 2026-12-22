@@ -910,16 +910,17 @@ export class MemoryStore {
    * palabras. Por omisión solo lo que puede entrar solo a una tarea; `states` amplía (la
    * retrospectiva, la ventana). Qué entra de verdad a un turno lo decide `pickRecall`.
    */
-  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[] }): Promise<Hit[]> {
+  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[]; words?: string }): Promise<Hit[]> {
     const pool = this.visible(opts.project, opts.kinds, opts.states ?? RECALLABLE);
-    return this.rank(query, pool, opts.limit, opts.waitMs);
+    return this.rank(query, pool, opts.limit, opts.waitMs, opts.words);
   }
 
-  /** Igual que `search`, sobre las notas que digas (la ventana busca en todas sus notas). */
-  async rank(query: string, pool: Note[], limit: number, waitMs = 3000): Promise<Hit[]> {
+  /** Igual que `search`, sobre las notas que digas (la ventana busca en todas sus notas). `words`: de dónde
+   *  salen las palabras si no es de `query` (el mensaje solo, cuando `query` lleva además su contexto). */
+  async rank(query: string, pool: Note[], limit: number, waitMs = 3000, words = query): Promise<Hit[]> {
     if (!pool.length) return [];
     // `pool` ya es lo visible desde aquí: global + este proyecto (o lo que la ventana pida).
-    const lex = new LexicalIndex(pool).coverage(query);
+    const lex = new LexicalIndex(pool).coverage(words);
     const hits: Hit[] = [];
     if (await this.embedder.ready(waitMs)) {
       const q = await this.embedder.embedQuery(query);
@@ -1042,6 +1043,14 @@ export class MemoryStore {
   /** Notas que entraron con una importación (para deshacerla). */
   importedBy(importId: string): string[] {
     return (this.db.prepare("SELECT DISTINCT note_id FROM note_events WHERE kind = 'imported' AND json_extract(detail, '$.import') = ?").all(importId) as any[]).map((r) => r.note_id);
+  }
+
+  /** Las notas que entraron en el último turno de una conversación que usó alguna (la ventana, sin su proceso). */
+  usedLastIn(session: string): Note[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT note_id FROM note_events WHERE kind = 'used' AND session = ?1 AND at = (SELECT MAX(at) FROM note_events WHERE kind = 'used' AND session = ?1)")
+      .all(session) as any[];
+    return rows.flatMap((r) => this.get(r.note_id) ?? []).filter((n) => n.state !== "archived");
   }
 
   /** Se usó en un turno (o en la tarea de un subagente): suma y deja rastro en su historia. */

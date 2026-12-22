@@ -5,10 +5,10 @@
  */
 import { useEffect, useState } from "react";
 import { navigate } from "../nav";
-import { runRetro, type MemorySnapshot, type RetroSnapshot } from "../pi/bridge";
+import { runRetro, type MemoryNoteView, type MemorySnapshot, type RetroSnapshot } from "../pi/bridge";
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView } from "../work/api";
 import { useWork } from "../work/store";
-import { KIND_LABEL, memoryRate } from "../work/memory";
+import { KIND_LABEL, memoryRate, memoryUsed } from "../work/memory";
 import { fmtAgo } from "../components/ui";
 import { Button, Fold } from "../ui";
 
@@ -84,8 +84,23 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
       onError(String(e));
     }
   };
-  const recall = mem?.lastRecall;
-  const notes = recall?.notes ?? [];
+  // Con su proceso cerrado (lleva rato quieta, o acabas de abrir Pilas) nadie publica la foto: las notas que
+  // usó la última vez salen de la memoria.
+  const [past, setPast] = useState<MemoryNoteView[]>([]);
+  const live = !!mem;
+  useEffect(() => {
+    setPast([]);
+    if (live || !sessionFile) return;
+    let alive = true;
+    memoryUsed(sessionFile).then(
+      (r) => alive && setPast(r?.notes ?? []),
+      () => undefined, // Pilas de antes: sin la operación
+    );
+    return () => {
+      alive = false;
+    };
+  }, [live, sessionFile]);
+  const notes = mem ? (mem.lastRecall?.notes ?? []) : past;
   const same = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
   const raw = retro?.last;
   const last = raw && !(raw as { skipped?: string }).skipped && sessionFile && raw.sessionFile && same(raw.sessionFile, sessionFile) ? raw : null;
@@ -123,14 +138,14 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
               {rated[n.id] ? (
                 <span>{rated[n.id] === "useful" ? "ayudó" : "anotado"}</span>
               ) : (
-                <>
+                <span className="fmem-say">
                   <button type="button" className="linkbtn" onClick={() => void rate(n.id, "useful")}>
                     ayudó
                   </button>
                   <button type="button" className="linkbtn" onClick={() => void rate(n.id, "irrelevant")}>
                     no venía al caso
                   </button>
-                </>
+                </span>
               )}
             </span>
           </div>

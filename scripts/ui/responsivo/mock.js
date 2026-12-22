@@ -376,6 +376,16 @@
     knowledge_project: (a) => knowledge(a.projectId),
     knowledge_global: () => knowledge(null),
     retro_of_run: () => null,
+    // La Ficha con el proceso cerrado: las notas que entraron en el último turno.
+    memory: (a) =>
+      a.op === "used"
+        ? {
+            notes: [
+              { id: "k3v9qz", kind: "lesson", scope: "project", text: "Las conciliaciones se corren con `npm run conciliar -- --mes=2026-11`; sin el mes toma el actual y reescribe el reporte." },
+              { id: "p7x2ma", kind: "fact", scope: "project", text: "El banco manda los archivos con el corte de las 18:00 hora de Ciudad de México." },
+            ],
+          }
+        : null,
     routines_list: () => ({ routines: ROUTINES, paused: false }),
     routine_get: (a) => ROUTINES.find((r) => r.id === a.id) ?? ROUTINES[0],
     routine_runs: (a) => Array.from({ length: 8 }, (_, i) => mkRun(`rx${i}`, `t${i + 6}`, 1, i === 2 ? "failed" : "closed", { routineId: a.id, origin: "routine", unattended: true, startedAt: now - i * DAY, endedAt: now - i * DAY + 5 * MIN })),

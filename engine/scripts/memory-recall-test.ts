@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Embedder } from "../lib/embedder.ts";
 import { cosine } from "../lib/embedder.ts";
-import { fuse, HANDOFF, LexicalIndex, pickRecall, ratingBoost, terms, TURN } from "../lib/memory-recall.ts";
+import { askWith, fuse, HANDOFF, LexicalIndex, pickRecall, ratingBoost, terms, THREAD, TURN } from "../lib/memory-recall.ts";
 import { SAME_AT, SIMILAR_AT } from "../lib/memory-rules.ts";
 import { MemoryStore } from "../lib/memory-store.ts";
 import { bagOfWords, fakeEmbedder } from "./fixtures/fake-embedder.ts";
@@ -42,8 +42,18 @@ check(fuse({ cos: 0.4, lex: 1, project: false, useful: 0, notUseful: 0 }) > fuse
 const hit = (score: number, via: "embeddings" | "palabras" = "embeddings", text = "x".repeat(70)) => ({ score, via, text });
 const picked = pickRecall([hit(0.6), hit(0.56), hit(0.53), hit(0.5)], TURN);
 check(picked.length === 2, "solo lo que está a 0.06 o menos de la mejor");
-check(pickRecall([hit(0.31), hit(0.3)], TURN).length === 0, "nada bajo el piso (0.32)");
-check(pickRecall(Array.from({ length: 10 }, () => hit(0.5)), TURN).length === 6, "como mucho 6 por turno");
+check(pickRecall([hit(0.35), hit(0.34)], TURN).length === 0, "nada bajo el piso (0.36)");
+check(pickRecall(Array.from({ length: 10 }, () => hit(0.5)), TURN).length === 5, "como mucho 5 por turno");
+const of = (score: number, scope: string) => ({ ...hit(score), scope });
+check(pickRecall([of(0.52, "global"), of(0.5, "project")], THREAD).map((h) => h.scope).join() === "project", "a lo «para todo» se le pide más parecido que a lo del proyecto");
+check(pickRecall([{ ...hit(0.25, "palabras"), scope: "global" }], THREAD).length === 0, "sin modelo, una nota «para todo» no entra por compartir una palabra");
+check(pickRecall([of(0.58, "global"), of(0.5, "project")], THREAD).map((h) => h.scope).join() === "project", "la que no puede entrar no le sube la vara a las demás");
+
+// ── Con qué se busca ──
+const first = askWith("cómo publico la tienda", "");
+check(first.rule === TURN && first.query === "cómo publico la tienda", "primer mensaje: solo lo que pediste");
+const next = askWith("sí, hazlo", `${"x".repeat(2000)} ¿Publico la tienda en Vercel?`);
+check(next.rule === THREAD && next.query.startsWith("sí, hazlo\n") && next.query.endsWith("¿Publico la tienda en Vercel?") && next.query.length < 720, "después: con el final de la última respuesta, y con su propio corte");
 check(pickRecall(Array.from({ length: 10 }, () => hit(0.5)), HANDOFF).length === 3, "a quien no ve la conversación, como mucho 3");
 check(pickRecall([hit(0.5, "embeddings", "x".repeat(2000)), hit(0.5, "embeddings", "x".repeat(700))], TURN, 300).length === 1, "respeta el presupuesto de tokens");
 check(pickRecall([hit(0.15, "palabras"), hit(0.1, "palabras")], TURN).length === 0 && pickRecall([hit(0.6, "palabras"), hit(0.3, "palabras")], TURN).length === 1, "solo palabras: piso 0.2 y cerca de la mejor (antes entraba todo)");
@@ -67,9 +77,9 @@ const base = "Para publicar la tienda usa vercel deploy prod desde main revisa v
 const near = "Para publicar la tienda usa vercel deploy prod desde main revisa variables entorno antes subir cambios urgentes lunes";
 const c = cosine(bagOfWords(base), bagOfWords(near));
 check(c >= SIMILAR_AT && c < SAME_AT, `el par de prueba se parece entre 0.80 y 0.90 (${c.toFixed(2)})`);
-const first = await store.save({ text: base, kind: "lesson", scope: "global", project: null, source: "r1.jsonl", origin: "tool" });
+const kept = await store.save({ text: base, kind: "lesson", scope: "global", project: null, source: "r1.jsonl", origin: "tool" });
 const again = await store.save({ text: near, kind: "lesson", scope: "global", project: null, source: "r2.jsonl", origin: "tool" });
-check(again.status === "similar" && again.note.id === first.note.id, "una parecida desde 0.80: no se guarda sola, se ofrece la que ya está");
+check(again.status === "similar" && again.note.id === kept.note.id, "una parecida desde 0.80: no se guarda sola, se ofrece la que ya está");
 const retro = await store.save({ text: near, kind: "lesson", scope: "global", project: null, source: "r2.jsonl", origin: "retro", similarAt: SAME_AT });
 check(retro.status === "saved", "la retrospectiva la guarda (queda en «Se parecen» para unirlas)");
 

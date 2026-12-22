@@ -580,6 +580,63 @@ Límites (también en AUDITORÍA): es una detección por señales, no una garant
 
 Pruebas sin modelo: `engine/scripts/memory-m7-test.ts` (37 comprobaciones, en `npm test`); `guard-test.ts` ahora encadena varios manejadores del mismo evento, como Pi; `db::tests::tarea_sin_memoria` en Rust.
 
+## 22. La misma memoria con cualquier motor (22 dic): Claude Code la recibe, y con mejor puntería
+
+Lo que cambió, en una frase: Claude Code ya recibe la memoria de Pilas igual que GLM (las mismas notas, el mismo cuaderno, las mismas herramientas), y para los dos se busca también con lo último que se contestó.
+
+**Por qué.** Medido el 22 dic: Claude había dejado 119 de las 171 notas y no había recibido ninguna en 161 mensajes; GLM, en 31 de 70. Y conectarlo tal cual habría metido ruido: de 48 notas que habrían entrado, servían unas 11.
+
+### Quién decide y quién entrega
+
+`engine/lib/memory-turn.ts` decide qué sabe quien contesta; cada motor solo lo entrega a su modo.
+
+| Qué | Pi (GLM y los demás) | Claude Code (`engine/workers/claude-rpc.ts`) |
+|---|---|---|
+| «Siempre presente» y cuaderno | Secciones del prompt | Al final de su prompt (`--append-system-prompt`). Si cambias «Siempre presente» con la conversación abierta, va junto al siguiente mensaje |
+| Notas que vienen al caso | Solo en las llamadas de ese turno | Junto a tu mensaje. Claude conserva lo que recibe: cada nota va **una vez**, y otra si cambió o si la conversación se resumió |
+| `memory_search`, `memory_save`, `memory_forget` | Herramientas de Pi | Por el servidor MCP de Pilas, con la misma descripción y a la mano (`anthropic/alwaysLoad`) |
+| Leyó algo de fuera | `pilas-external` al pedir la herramienta | Igual, en el hook de permisos; también lo que leyó un subagente de Pilas |
+| Tarea sin memoria | `PILAS_MEMORY=0`, `/pilas-memory off` | Igual. Además apaga la memoria propia de Claude Code en esa tarea; con memoria, la conserva |
+| La Ficha | Widget `pilas:memory` | El mismo. Con el proceso cerrado, las notas del último turno salen de `memory.db` (operación `used`) |
+
+En la conversación guardada tu mensaje queda como lo escribiste; aparte se anota qué notas se usaron (`pilas-recall`), que es lo que califica la retrospectiva.
+
+### Puntería: con qué se busca
+
+Más de la mitad de los mensajes son cortos («sí, hazlo») y no dicen de qué se habla. Ahora se busca con el mensaje y los últimos 700 caracteres de la respuesta anterior (`askWith`); las palabras exactas siguen saliendo solo del mensaje.
+
+Banco: 136 mensajes reales (63 para elegir y 73 para comprobar), con cada par nota–mensaje etiquetado por un modelo (Opus). Son sus etiquetas, no las tuyas.
+
+| | Antes | Ahora |
+|---|---|---|
+| Con la conversación empezada: de lo que entra, sirve | 29 % (56 de 195) | 50 % (61 de 121) |
+| La misma cuenta, eligiendo el corte sin ver la conversación medida | 29 % | 44 % (63 de 142) |
+| Primer mensaje de la conversación: de lo que entra, sirve | 24 % (7 de 29) | 28 % (7 de 25) |
+| Con las calificaciones de tus retrospectivas (49 pares): «no venía al caso» que entra | 15 % | 0 % |
+| Con esas mismas: «ayudó» que entra | 50 % | 39 % |
+| Banco sintético (70 notas): la correcta entra / notas de más | 100 % / 1.10 | 96 % / 0.40 |
+
+En las dos últimas parejas «antes» es el corte anterior a M5, que es contra el que compara `memory-test.ts`.
+
+Pisos (`memory-recall.ts`): primer mensaje 0.36; con la conversación empezada 0.48 para lo del proyecto y 0.60 para lo «para todo», que casi nunca venía al caso. Buscar a mano sigue desde 0.32.
+
+Medido y no adoptado: buscar con el título de la tarea o con el mensaje anterior (peor que la última respuesta), 350 caracteres en vez de 700 (peor) o 1,500 (igual), y descontar lo genérica que es cada nota.
+
+### Comprobado
+
+- `engine/scripts/memory-paridad-test.ts`: la extensión de Pi y el trabajador de Claude sobre la misma memoria, con un Claude falso. Notas, texto, cuaderno, herramientas, repetición, reapertura, resumen, contenido de fuera y sin memoria.
+- Con tus conversaciones: 62 cortes reales, el mismo mensaje a los dos motores; 62 iguales, 51 con notas, 1.5 por mensaje, 89 ms de mediana (máx. 313).
+- En vivo (Opus y GLM-5.4, solo mirar, copia de la memoria): los dos contestaron con las notas sin leer archivos y buscaron con `memory_search`. Claude guardó una nota después de un `curl`, y quedó en espera.
+- Costo: el trabajador de Claude arranca igual (328 → 333 ms) y ocupa 17 MB más (165 → 182).
+
+### Decisiones
+
+- **La memoria propia de Claude Code no se apaga.** También la usas fuera de Pilas. Que GLM vea lo que hay ahí es el paso siguiente.
+- **Después de la primera respuesta, las notas pueden diferir.** Si cada motor contesta distinto, se busca con contextos distintos. La regla es la misma.
+- **La línea de fábrica de «Siempre presente» decía Windows en cualquier sistema.** Se corrige al leerla solo si sigue tal cual la escribió Pilas.
+
+Falta: que GLM lea la memoria de Claude Code; que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas; unir las notas repetidas. Codex sigue sin memoria.
+
 ## Fuentes
 
 1. GitHub Blog, «Building an agentic memory system for GitHub Copilot»: https://github.blog/ai-and-ml/github-copilot/building-an-agentic-memory-system-for-github-copilot/

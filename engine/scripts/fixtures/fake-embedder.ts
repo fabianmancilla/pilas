@@ -1,7 +1,9 @@
 // Embedder falso para pruebas sin modelo: bolsa de palabras (sin acentos, minúsculas) repartida en
 // 256 dimensiones y normalizada. El mismo texto da coseno 1; textos con palabras en común, algo más
 // que cero. Tiene la misma forma que `Embedder` (lo que usan MemoryStore y el ayudante de memoria).
-import type { Embedder } from "../../lib/embedder.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { type Embedder, vectorToBase64 } from "../../lib/embedder.ts";
 
 const DIMS = 256;
 
@@ -43,4 +45,18 @@ export function fakeEmbedder(): Embedder {
     embedText: async (t: string) => bagOfWords(t),
   };
   return e as unknown as Embedder;
+}
+
+/** El servicio de embeddings compartido (services/embed.ts) con el mismo modelo falso, para procesos aparte:
+ *  sus variables de entorno y cómo cerrarlo. */
+export async function serveFakeEmbedder(): Promise<{ env: Record<string, string>; close: () => void }> {
+  const strip = (t: string) => t.replace(/^(task: search result \| query: |title: none \| text: )/, "");
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const out = req.url === "/health" ? { status: "ready" } : { vectors: (JSON.parse(body).texts as string[]).map((t) => vectorToBase64(bagOfWords(strip(t)))) };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  return { env: { PILAS_EMBED_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, PILAS_EMBED_TOKEN: "x" }, close: () => (server.closeAllConnections(), server.close()) };
 }

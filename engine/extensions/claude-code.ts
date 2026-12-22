@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { ClaudeChanges } from "../lib/claude-changes.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { lessonsFor } from "../lib/lessons.ts";
-import { externalSources, hostOf } from "../lib/memory-taint.ts";
+import { externalSources } from "../lib/memory-taint.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { changesEnabled } from "../lib/turns.ts";
 
@@ -114,10 +114,8 @@ export default function (pi: ExtensionAPI) {
       const readsOutside = (block: Record<string, any>) => {
         const name = String(block.name ?? "");
         const input = block.input ?? {};
-        if (name === "WebFetch") external.add(hostOf(String(input.url ?? "")) || "internet");
-        else if (name === "WebSearch") external.add("una búsqueda web");
-        else if (name === "Bash") for (const s of externalSources("bash", { command: input.command })) external.add(s);
-        else if (name.startsWith("mcp__")) for (const s of externalSources(name, input)) external.add(s);
+        if (name === "Bash") for (const s of externalSources("bash", { command: input.command })) external.add(s);
+        else for (const s of externalSources(name, input)) external.add(s);
       };
       const handle = (ev: ClaudeEvent) => {
         changes?.onStreamEvent(ev);

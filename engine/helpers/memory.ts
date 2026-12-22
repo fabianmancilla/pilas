@@ -19,7 +19,7 @@ import { exportNotes, previewImport, applyImport, type ExportFormat, type Import
 import { missingEvidence, showPath } from "../lib/memory-evidence.ts";
 import { memoryMap } from "../lib/memory-map.ts";
 import { applySuggestion, lastTend, tend, type CoreIO } from "../lib/memory-tend.ts";
-import { TURN } from "../lib/memory-recall.ts";
+import { FIND_MIN } from "../lib/memory-recall.ts";
 import { isState, normalizeTags, stale, type Verdict } from "../lib/memory-rules.ts";
 import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
 
@@ -140,6 +140,10 @@ async function run(input: Input): Promise<unknown> {
       if (!n) throw new Error("la nota ya no existe");
       return { note: out(n, store), events: store.events(n.id) };
     }
+    case "used": {
+      const { store } = open();
+      return { notes: store.usedLastIn(String(input.session ?? "")).map(({ id, kind, scope, text }) => ({ id, kind, scope, text })) };
+    }
     case "create": {
       const { store } = open();
       const scope = scopeOf(input.scope);
@@ -209,8 +213,8 @@ async function run(input: Input): Promise<unknown> {
       const pool = store.all({ archived: !!input.archived }).filter((n) => n.kind !== "episode");
       // waitMs 0: solo por palabras, sin esperar al modelo (Ctrl+K).
       const wait = typeof input.waitMs === "number" ? input.waitMs : 8000;
-      // Por significado, solo lo que pasaría el piso de un turno; por palabras, todo lo que coincida.
-      const hits = (await store.rank(query, pool, Number(input.limit) || 60, wait)).filter((h) => h.via === "palabras" || h.score >= TURN.embeddings.minScore);
+      // Por significado, desde un piso bajo (aquí eliges tú); por palabras, todo lo que coincida.
+      const hits = (await store.rank(query, pool, Number(input.limit) || 60, wait)).filter((h) => h.via === "palabras" || h.score >= FIND_MIN);
       const byId = new Map(pool.map((n) => [n.id, n]));
       return {
         hits: hits.map((h) => {

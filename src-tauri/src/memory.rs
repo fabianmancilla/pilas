@@ -25,6 +25,8 @@ type DbState<'a> = State<'a, Arc<Db>>;
 const OPS: &[(&str, bool, u64)] = &[
     ("overview", false, 30),
     ("note", false, 15),
+    // Las notas del último turno de una conversación (la Ficha, con su proceso cerrado).
+    ("used", false, 15),
     ("create", true, 60),
     ("update", true, 60),
     ("state", false, 15),
