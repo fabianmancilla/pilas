@@ -51,7 +51,8 @@ writeFileSync(join(ccFolder(project), "MEMORY.md"), "- [Tono](tono.md) — forma
 const bills = ccNote(oldPath, "facturas", "Facturas proveedores contabilidad carpeta compartida viernes.");
 writeFileSync(join(dir, "claude", ".claude.json"), JSON.stringify({ projects: { [oldPath]: {} } }));
 const { ClaudeMemory } = await import("../lib/claude-memory.ts");
-await new ClaudeMemory(join(agent, "memory", "claude-notes.db"), fakeEmbedder()).backfill(project);
+const ccNotes = new ClaudeMemory(join(agent, "memory", "claude-notes.db"), fakeEmbedder());
+await ccNotes.backfill(project);
 
 // ── Pi: la extensión tal cual, con lo que Pi le daría ──
 const handlers = new Map<string, Array<(e: any, ctx: any) => any>>();
@@ -252,7 +253,10 @@ try {
   check(false, `excepción: ${e instanceof Error ? e.stack : e}`);
 } finally {
   service.close();
-  store.db.close();
+  // Todas las bases que abrió este proceso, también las de la extensión de Pi: Windows no deja borrar una abierta.
+  const { memoryRuntime } = await import("../lib/memory-runtime.ts");
+  const pi = memoryRuntime();
+  for (const o of [store, ccNotes, pi.store, pi.claude]) o?.db.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(failed ? `\n${failed} FALLA(S)` : "\ntodo bien");

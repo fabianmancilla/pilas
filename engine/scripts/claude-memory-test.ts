@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fakeEmbedder } from "./fixtures/fake-embedder.ts";
 
 let failed = 0;
+const opened: Array<{ db: { close(): void } }> = []; // Windows no deja borrar una base abierta
 const check = (ok: unknown, what: string, extra?: unknown) => {
   console.log(`${ok ? "OK   " : "FALLA"} ${what}${ok || extra === undefined ? "" : `  → ${JSON.stringify(extra).slice(0, 600)}`}`);
   if (!ok) failed++;
@@ -58,6 +59,7 @@ try {
   // ── Qué se encuentra ──
   const db = join(dir, "claude-notes.db");
   const cc = new ClaudeMemory(db, fakeEmbedder());
+  opened.push(cc);
   const ask = { query: "publicar tienda producción vercel", words: "publicar tienda producción vercel", cwd: box };
   check((await cc.recall(ask)).length === 0, "sin vectores todavía no entra ninguna sola");
   check((await cc.search(ask.query, box))[0]?.path === deploy, "pero buscándola sí aparece, por palabras");
@@ -69,6 +71,7 @@ try {
   check(mine[0]?.path === own && !(await cc.recall({ query: same, words: same, cwd: box })).some((h) => h.path === own), "la de la propia carpeta se busca, pero no entra sola: ya va su índice", mine);
   check(![...hits, ...(await cc.search("llave banco password publicar", box, 20))].some((h) => h.path === key), "la que trae una contraseña no sale ni buscándola");
   const again = new ClaudeMemory(db, fakeEmbedder());
+  opened.push(again);
   check((await again.backfill(box)) === 0 && (await again.recall(ask)).length === 1, "otro proceso usa los mismos vectores");
 
   const said = cc.prompt(box, { index: true });
@@ -113,6 +116,7 @@ try {
 } catch (e) {
   check(false, `excepción: ${e instanceof Error ? e.stack : e}`);
 } finally {
+  for (const o of opened) o.db.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(failed ? `\n${failed} FALLA(S)` : "\ntodo bien");

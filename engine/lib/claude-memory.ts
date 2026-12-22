@@ -152,7 +152,7 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const claudeLine = (n: ClaudeNote) => `- (${n.from}, ${day(n.updatedAt)}) ${n.text} → ${n.path}`;
 
 export class ClaudeMemory {
-  private readonly db: DatabaseSync;
+  readonly db: DatabaseSync;
   private readonly embedder: Embedder;
   private readonly cache = new Map<string, ClaudeSources>();
   private readonly vectors = new Map<string, { at: number; v: Float32Array }>();
