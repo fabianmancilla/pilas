@@ -5,7 +5,7 @@
  * la derecha sale de las mismas conversaciones que el menú (work/conversations.ts): dan la misma cuenta.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { navigate, type Route } from "../nav";
+import { navigate, type Route, type SettingsSection } from "../nav";
 import {
   allowAndRetry,
   getSetting,
@@ -196,7 +196,7 @@ const openTask = (item: InboxItem, focus?: "proposals") => {
 function linkOf(item: InboxItem): Route | null {
   if (item.taskId || !item.payload) return null;
   try {
-    const p = JSON.parse(item.payload) as { open?: string; section?: "pi"; tab?: "agents" | "models" };
+    const p = JSON.parse(item.payload) as { open?: string; section?: SettingsSection; tab?: "agents" | "models" };
     if (p.open === "team") return { kind: "team", tab: p.tab };
     return p.open === "settings" ? { kind: "settings", section: p.section } : null;
   } catch {

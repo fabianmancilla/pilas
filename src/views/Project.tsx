@@ -1,7 +1,7 @@
 /**
  * Proyecto: sus conversaciones. Arriba, el nombre, «Ficha del proyecto» (objetivo, carpeta, con qué trabajan
  * sus tareas, gasto y cerrar) y «Nueva tarea». Pestañas: Conversaciones (lista por momento, o tablero),
- * Skills (memoria, skills y retrospectivas) e Historial; Ruta (F4.2) y Rutinas aparecen cuando las usas.
+ * Skills (memoria, skills y retrospectivas) e Historial; Ruta (F4.2), Artifacts y Rutinas aparecen cuando las usas.
  */
 import { StartBox } from "../components/StartBox";
 import { Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
@@ -12,6 +12,7 @@ import { combo } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
+import { ProjectArtifacts, useProjectArtifacts } from "./ProjectArtifacts";
 import { NowProgress, RoadmapView, useMilestones } from "./Roadmap";
 import {
   costsByProject,
@@ -534,7 +535,7 @@ function ProjectSpend({ projectId }: { projectId: string }) {
   }, [projectId, live]);
   if (!c || c.total <= 0) return null;
   return (
-    <button type="button" className="linkbtn pj-spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Gasto.`} onClick={() => navigate({ kind: "settings" })}>
+    <button type="button" className="linkbtn pj-spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Modelos y gasto.`} onClick={() => navigate({ kind: "settings", section: "models" })}>
       {fmtUsd(c.since)} este mes
     </button>
   );
@@ -611,6 +612,7 @@ function projectTabs(uses: (t: ProjectTab) => boolean): ViewTab<ProjectTab>[] {
   const all: ViewTab<ProjectTab>[] = [
     { key: "tasks", label: "Conversaciones" },
     { key: "route", label: "Ruta" },
+    { key: "artifacts", label: "Artifacts" },
     { key: "routines", label: "Rutinas" },
     { key: "notes", label: "Skills" },
     { key: "history", label: "Historial" },
@@ -628,6 +630,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const [ficha, setFicha] = useState(false);
   const [adding, setAdding] = useState(false);
   const routines = useRoutineCount(id);
+  const artifacts = useProjectArtifacts(id, version);
   const today = localDate();
   const loadedFor = useRef(id);
 
@@ -677,7 +680,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const isGeneral = id === GENERAL;
   const save = saveProject(id);
   const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
-  const uses = (t: ProjectTab) => (t === "route" ? !isGeneral && (tab === "route" || !!milestones?.length) : t === "routines" ? tab === "routines" || !!routines : true);
+  const uses = (t: ProjectTab) => (t === "route" ? !isGeneral && (tab === "route" || !!milestones?.length) : t === "routines" ? tab === "routines" || !!routines : t === "artifacts" ? tab === "artifacts" || !!artifacts?.length : true);
   const missing = (["route", "routines"] as ProjectTab[]).filter((t) => !uses(t) && !(t === "route" && (isGeneral || !milestones)) && !(t === "routines" && routines === null));
   const empty = tasks !== null && !tasks.length && !done.length;
   return (
@@ -740,6 +743,10 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
       ) : tab === "routines" ? (
         <ViewBody wide>
           <ProjectRoutines projectId={id} />
+        </ViewBody>
+      ) : tab === "artifacts" ? (
+        <ViewBody>
+          <ProjectArtifacts list={artifacts} />
         </ViewBody>
       ) : tab === "history" ? (
         <ViewBody>

@@ -1,13 +1,13 @@
 /**
  * Visor (fase 4, docs/DESIGN.md › Visor): lo que creó la tarea o lo que mencionó, a lo grande. Un modal,
- * no un panel: la conversación no se encoge. Documentos con miniaturas al costado (clic = ir a la hoja,
+ * a todo lo grande; «Al lado» lo pasa al panel junto a la conversación (views/Task.tsx). Documentos con miniaturas al costado (clic = ir a la hoja,
  * ←/→ pasan hoja) y zoom (− · ajustar · 100 % · +, o ⌘/Ctrl + rueda); imágenes con zoom y paneo (arrastrar).
  * Esc cierra. Lo que se ve sigue siendo `Preview` (páginas en vivo, PDF, Office, imágenes, código).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Preview, useOfficePages } from "../views/Preview";
 import { previewUrl, type Creation } from "../ui/work/creations";
-import { IconButton } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/icons";
 import { kbd } from "../ui/keys";
 import { reducedMotion } from "../ui/motion";
@@ -16,7 +16,7 @@ import "./Viewer.css";
 const STEPS = [1, 1.25, 1.5, 2, 3, 4];
 const fitLabel = (z: number | null) => (z === null ? "Ajustar" : z === 0 ? "100 %" : `${Math.round(z * 100)} %`);
 
-export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, onAppend, onClose }: {
+export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, onAppend, onSide, onClose }: {
   runId: string;
   /** Para «Ventana aparte» (sus pedidos vuelven a tu mensaje en esta tarea). */
   taskId?: string;
@@ -26,6 +26,8 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   onAsk: (text: string) => void;
   /** «Señalar»: se suma a lo que estés escribiendo. */
   onAppend?: (text: string) => void;
+  /** «Al lado»: pasarlo al panel, junto a la conversación. */
+  onSide?: () => void;
   onClose: () => void;
 }) {
   const cur = useMemo(() => creations.find((c) => c.rel === selected) ?? creations[0], [creations, selected]);
@@ -150,6 +152,11 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
               </button>
               <IconButton icon="plus" label="Acercar (+)" onClick={() => setZoom((z) => nudge(z, false))} />
             </span>
+          )}
+          {onSide && (
+            <Button size="sm" variant="ghost" title="Verlo junto a la conversación" onClick={onSide}>
+              Al lado
+            </Button>
           )}
           <IconButton icon="x" label="Cerrar el visor (Esc)" onClick={onClose} />
         </div>

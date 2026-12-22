@@ -455,7 +455,7 @@
   color: var(--accent);
 }
 
-/* El estado de una tarea en un ícono (StateIcon): el mismo color en Actividad, el proyecto y la ruta. */
+/* El estado de una tarea en un ícono (StateIcon): el mismo color en el menú, Inicio, el proyecto y la ruta. */
 .st-icon {
   display: grid;
   place-items: center;
@@ -656,37 +656,23 @@
   stroke-dashoffset: 32;
   animation: draw 380ms var(--ease-out) 80ms forwards;
 }
-:is(.outcome, .big-outcome).ok .oc {
+.outcome.ok .oc {
   color: var(--ok);
 }
 .outcome.neutral {
   color: var(--text-2);
 }
-:is(.outcome, .big-outcome).neutral .oc {
+.outcome.neutral .oc {
   color: var(--muted);
 }
-:is(.outcome, .big-outcome).info {
+.outcome.info {
   color: var(--accent);
 }
-:is(.outcome, .big-outcome).info .oc {
+.outcome.info .oc {
   stroke-dasharray: none;
   stroke-dashoffset: 0;
   animation: spin 0.9s linear infinite;
 }
-.big-outcome {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  margin: 72px auto;
-  text-align: center;
-  font-size: 15px;
-  animation: fade-in var(--t-quick) var(--ease-out) both;
-}
-.big-outcome .oc {
-  width: 34px;
-  height: 34px;
-}
-
 /* Sin pendientes: una palomita que se dibuja. */
 .allclear {
   display: grid;

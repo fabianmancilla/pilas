@@ -199,6 +199,9 @@ export const previewToMain = (taskId: string, text: string) => invoke<void>("pre
 export type VisorFile = { rel: string; path: string; name: string; kind: "page" | "image" | "doc" | "office" | "pdf"; bytes: number; inside: boolean };
 /** Rust solo lo aprueba si la mención está en la conversación, existe, es de un tipo que se ve y no es enorme. */
 export const visorFile = (runId: string, mention: string) => invoke<VisorFile>("visor_file", { runId, mention });
+/** Un archivo que se puede ver y que dejó una tarea del proyecto (changes.rs › project_artifacts). */
+export type Artifact = { runId: string; taskId: string; title: string; rel: string; kind: "page" | "image" | "doc" | "office" | "pdf" | "video"; versions: number; at: number };
+export const projectArtifacts = (projectId: string) => invoke<Artifact[]>("project_artifacts", { projectId });
 /** En `folder` (una que ya tienes) o en una carpeta nueva con su nombre, dentro de `parent` o de ~/Pilas. */
 export const createProject = (name: string, goal?: string, folder?: string, parent?: string | null) =>
   invoke<Project>("project_create", { name, goal: goal ?? null, folder: folder ?? null, parent: parent ?? null });

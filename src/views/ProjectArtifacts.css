@@ -1,0 +1,148 @@
+/* Proyecto › Artifacts: lo que se ve, en miniatura; los documentos, en renglones. */
+.pa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 20px 16px;
+}
+.pa-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+/* La página se dibuja cinco veces más grande que su miniatura (como en un escritorio) y se achica. */
+.pa-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin-bottom: 4px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  cursor: pointer;
+  transition: box-shadow var(--t-quick), transform var(--t-quick) var(--ease-out);
+}
+.pa-thumb:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong), var(--sh-xs);
+  transform: translateY(-1px);
+}
+.pa-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pa-thumb > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 500%;
+  height: 500%;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+  transform: scale(0.2);
+  transform-origin: 0 0;
+}
+.pa-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.pa-cap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.pa-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.pa-cap > .pa-name {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pa-when {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pa-from {
+  justify-self: start;
+  min-width: 0;
+  font-weight: 400;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pa-from:hover {
+  color: var(--accent);
+}
+.pa-rows {
+  display: grid;
+}
+.pa-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(76px, auto);
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  transition: background var(--t-quick);
+}
+.pa-row:hover {
+  background: rgba(31, 58, 138, 0.05);
+}
+.pa-row > .pa-when {
+  text-align: right;
+}
+.pa-open {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pa-open > .ic {
+  align-self: center;
+  color: var(--muted);
+}
+.pa-dir {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+  font: 11.5px/1.4 var(--mono);
+  color: var(--faint);
+}
+@container vp (max-width: 620px) {
+  .pa-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .pa-row > .pa-from {
+    grid-column: 1;
+    grid-row: 2;
+    margin-left: 26px;
+  }
+}

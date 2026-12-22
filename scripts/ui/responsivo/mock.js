@@ -271,6 +271,15 @@
       return r ? SHORT_SESSION(r) : { path: a.path, id: null, cwd: CWD, name: null, parentSession: null, model: null, messages: [] };
     },
     run_changes: () => CHANGES,
+    project_artifacts: (a) =>
+      a.projectId !== "cobranza"
+        ? []
+        : [
+            ["docs/reportes/2026-11/informe-conciliacion-noviembre-2026.html", "page", 3],
+            ["prototipos/tablero-cobranza.html", "page", 1],
+            ["docs/reportes/2026-11/grafica-cartera-vencida-por-aseguradora.svg", "image", 2],
+            ...Array.from({ length: 15 }, (_, i) => [i % 3 ? `docs/plan-de-migracion-${i}.md` : "NOTAS.md".replace("NOTAS", `NOTAS-${i}`), "doc", 1 + (i % 4)]),
+          ].map(([rel, kind, versions], i) => ({ runId: i % 2 ? "r2" : RUN_ID, taskId: i % 2 ? "t2" : "t1", title: TASKS.find((t) => t.id === (i % 2 ? "t2" : "t1")).title, rel, kind, versions, at: now - i * 7 * H })),
     run_file_review: (a) => ({ path: CHANGES[0].path, key: a.key, created: false, segments: [{ edits: 2, at: now - H, between: [], missing: false, hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [{ t: " ", s: "export async function conciliarLote(loteId: string) {" }, { t: "-", s: "  const tolerancia = 0.01;" }, { t: "+", s: `  const tolerancia = opciones.tolerancia ?? 0.005; // ver ${CWD}/docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md` }, { t: " ", s: "}" }] }] }], text: null, omitted: 0, state: "applied", why: null }),
     permissions_global: () => "seguro",
     settings_get: (a) => (a.key === "routines.paused" ? "0" : null),
@@ -332,6 +341,8 @@
       const rel = inside ? (p.startsWith(CWD + "/") ? p.slice(CWD.length + 1) : p) : `__ver/v1/${name}`;
       return { rel, path: p, name, kind, bytes: 123456, inside };
     },
+    preview_stat: () => ({ at: now - 60_000, size: 4096 }),
+    preview_versions: (a) => (/\.html$/.test(a.rel) ? [1, 2, 3].map((n) => ({ hash: `v${n}`, at: now - (4 - n) * 20 * 60_000, title: "Conciliar los pagos", runId: RUN_ID, current: n === 3, outside: false })) : []),
     preview_office: () => ({ pages: ["__ver/office/pagina-1.png", "__ver/office/pagina-2.png"], html: null, note: null }),
     attachment_preview: () => `data:image/png;base64,${PNG}`,
   };

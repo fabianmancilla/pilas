@@ -81,3 +81,9 @@ archivos»; lo que pasó una sola vez se dice tal cual («Buscó «Hitos 3 y 10�
 («› Razonamiento», se abre ahí; `ThoughtFoot`); si el modelo solo razonó y pasó a herramientas, es
 un paso tenue «Razonamiento» que no cuenta. Listar una carpeta dice cuál y cuántas cosas hay
 («Revisó qué hay en la carpeta del proyecto · 12 elementos»); en el escritorio, «Revisó la ventana».
+
+## 17. Turnos pasados en un renglón (21 dic)
+
+Una conversación real llegó a 48 turnos: para releer lo que pediste había que desplazarse por todo lo que Pilas contestó. Ahora los
+dos últimos turnos se ven completos y los de antes son un renglón (número, lo que pediste, cuánto tardó). A la derecha, la pila: una
+barra por turno, tan alta como lo que duró. Lo que pasó mientras no estabas sigue abierto. Detalle en `docs/DESIGN.md` › El lienzo.

@@ -2120,7 +2120,7 @@ impl Pool {
             let summary = text.unwrap_or_default();
             // Terminó con un bloque «:::opciones» (F5.3b): te espera con esa pregunta. Los avisos son
             // texto, así que van sin las marcas de los bloques. Un turno que terminó sin pregunta es una
-            // entrega, no algo «para revisar»: no crea aviso (se ve en Actividad y en la conversación).
+            // entrega, no algo «para revisar»: no crea aviso (se ve en el menú, en Inicio y en la conversación).
             let question = crate::runs::trailing_question(&summary);
             if question.is_some() || summary.trim_end().ends_with('?') {
                 let body = question.unwrap_or_else(|| crate::runs::without_block_marks(&summary));

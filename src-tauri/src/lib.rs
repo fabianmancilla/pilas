@@ -339,6 +339,7 @@ pub fn run() {
             work::turns_set_caps,
             work::pool_set_max_active,
             work::run_changes,
+            work::project_artifacts,
             work::retro_now,
             work::retro_jobs,
             work::run_file_review,

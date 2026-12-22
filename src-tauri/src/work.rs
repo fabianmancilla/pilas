@@ -727,6 +727,12 @@ pub async fn run_changes(db: DbState<'_>, pool: PoolState<'_>, run_id: String) -
     Ok(files)
 }
 
+/// Proyecto › Artifacts: lo que dejaron sus tareas y se puede ver (changes.rs).
+#[tauri::command]
+pub async fn project_artifacts(db: DbState<'_>, project_id: String) -> Result<Vec<changes::Artifact>, String> {
+    db.project_artifacts(&project_id)
+}
+
 /// Ajuste (pilas.db): cuántas ejecuciones trabajan a la vez (admission.rs).
 pub const MAX_ACTIVE_KEY: &str = "pool.max_active";
 

@@ -1,6 +1,6 @@
 # Proyectos, tareas, avance y rutinas — propuesta de UX
 
-Estado: **propuesta para decidir** (no implementado). Fecha: 8 dic 2026.
+Estado: propuesta del 8 dic 2026, ya construida. La navegación de §4 cambió el 21 dic: el menú lleva las conversaciones y el proyecto empieza por ellas (`docs/UX-INICIO-Y-NAVEGACION.md` §13).
 
 ## 1. Qué hacen hoy las herramientas de agentes (investigación)
 

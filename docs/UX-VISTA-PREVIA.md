@@ -316,3 +316,10 @@ se ve; servidor apagado → «no responde»).
 sigue acomodando a la escala real (con 150 % la página se veía corrida a la derecha): para la vista previa,
 `shot` sin tamaño. `click x y` da clics de verdad (también dentro del iframe) y `CDP_VENTANA='#vista?'`
 apunta a una ventana aparte.
+
+## 14. Al lado o en grande, y por proyecto (21 dic)
+
+Entre §13 y esta sección la vista previa fue solo un modal: no dejaba conversar mientras la veías. Ahora una página o una app abre
+**al lado** de la conversación y una imagen o un documento **en grande**; un botón pasa de uno a otro. El proyecto tiene su pestaña
+**Artifacts**, que sale del diario de cambios: no incluye lo que dejó un comando (Office, imágenes generadas) ni lo que está fuera de
+la carpeta de la tarea. Reglas en `docs/DESIGN.md` › El visor y Artifacts.

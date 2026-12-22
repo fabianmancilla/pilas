@@ -52,10 +52,24 @@ const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 const leafOf = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
 const dirOf = (rel: string) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "");
 
-/** Ancho automático: casi la mitad de lo que queda junto al menú. */
+/** Los archivos que caben como pestaña en un renglón de `w` px (letra de 13 px); los demás, en «N más». El que
+ *  se ve siempre está. */
+function fitTabs(list: Creation[], cur: Creation, w: number): Creation[] {
+  const size = (c: Creation) => (leafOf(c.rel) || "archivo nuevo").length * 7.2 + 18;
+  let left = w - 64 - size(cur);
+  const fit = new Set([cur]);
+  for (const c of list) {
+    if (c === cur) continue;
+    if ((left -= size(c)) < 0) break;
+    fit.add(c);
+  }
+  return list.filter((c) => fit.has(c));
+}
+
+/** Ancho automático: la mitad de lo que queda junto al menú. */
 function autoWidth(): number {
   const rail = document.querySelector<HTMLElement>(".nav-panel")?.offsetWidth ?? 56;
-  return Math.round(Math.max(400, Math.min(760, (window.innerWidth - rail) * 0.42)));
+  return Math.round(Math.max(400, Math.min(860, (window.innerWidth - rail) * 0.5)));
 }
 
 /** Un archivo de Office: el Office instalado lo dibuja en páginas (preview.rs › preview_office, con caché).
@@ -210,7 +224,7 @@ function FilePath({ rel }: { rel: string }) {
   );
 }
 
-export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend, onClose, modal = false, zoom = null, taskId, standalone = false }: {
+export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend, onClose, onBig, modal = false, zoom = null, taskId, standalone = false }: {
   runId: string;
   creations: Creation[];
   selected: string | null;
@@ -220,6 +234,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   /** «Señalar»: se SUMA a lo que estés escribiendo (sin él, como `onAsk`). */
   onAppend?: (text: string) => void;
   onClose: () => void;
+  /** «En grande»: lo mismo, en el visor. */
+  onBig?: () => void;
   /** Dentro del visor (modal): sin el borde que ensancha la orilla ni su ancho recordado. */
   modal?: boolean;
   /** Zoom del visor: null = ajustar · 0 = tamaño real · >1 = relativo a ajustar (imágenes y hojas). */
@@ -383,35 +399,34 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   }, [errors, cur, onAsk]);
   const lines = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
 
-  // El selector de archivo: en la orilla va en el renglón de arriba; en el visor, en la barra de abajo.
-  const picker = (
+  const pick = (c: Creation) => {
+    onSelect(c.rel === creations[0].rel ? null : c.rel);
+    setMenu(false);
+  };
+  const menuItems = (list: Creation[]) => (
+    <div className="pop-menu below pv-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setMenu(false))}>
+      {list.map((c) => (
+        <button key={c.rel} type="button" role="menuitem" className={`pv-mi${c.rel === cur.rel ? " is-on" : ""}`} onClick={() => pick(c)}>
+          <span className="pv-mi-k">{labelOf(c)}</span>
+          <FilePath rel={shownPath(c)} />
+          {c.live !== undefined ? <i className="pv-dot" /> : <span />}
+          <span className="pv-mi-t">{hm(c.at)}</span>
+        </button>
+      ))}
+    </div>
+  );
+  // Al lado de la conversación, una pestaña por archivo.
+  const tabs = modal || !cur ? [] : fitTabs(creations, cur, box.w);
+  const rest = creations.filter((c) => !tabs.includes(c));
+  // En el visor, el selector de archivo va en la barra.
+  const picker = cur && (
         <span className="pv-pick-wrap">
       <button type="button" className="pv-pick" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={creations.length < 2} title={creations.length < 2 ? shownPath(cur) : "Otro archivo de la tarea"}>
         <Icon name={KIND_ICON[cur.kind]} small />
         <FilePath rel={shownPath(cur)} />
         {creations.length > 1 && <Icon name="chev" small className="chev" />}
       </button>
-      {menu && (
-        <div className="pop-menu below pv-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setMenu(false))}>
-          {creations.map((c) => (
-            <button
-              key={c.rel}
-              type="button"
-              role="menuitem"
-              className={`pv-mi${c.rel === cur.rel ? " is-on" : ""}`}
-              onClick={() => {
-                onSelect(c.rel === creations[0].rel ? null : c.rel);
-                setMenu(false);
-              }}
-            >
-              <span className="pv-mi-k">{labelOf(c)}</span>
-              <FilePath rel={shownPath(c)} />
-              {c.live !== undefined ? <i className="pv-dot" /> : <span />}
-              <span className="pv-mi-t">{hm(c.at)}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {menu && menuItems(creations)}
     </span>
   );
 
@@ -443,23 +458,69 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
       .then(onClose)
       .catch((e) => notify(String(e), { tone: "error" }));
   const segView = codeable && <Segmented size="sm" label="Qué ver" value={view} onChange={setView} options={VIEW_OPTS} />;
+  const pointBtn = cur.kind === "page" && (
+    <Button
+      size="sm"
+      variant="ghost"
+      icon="pin"
+      className={picking ? "is-pressed" : undefined}
+      aria-pressed={picking}
+      disabled={!canPoint}
+      title={canPoint ? "Haz clic en algo de la página y escribe qué cambiar: va a tu mensaje con su selector (Esc cancela)" : "Señalar funciona en la Vista de la versión que se ve, cuando terminó de escribirse"}
+      onClick={() => {
+        setPicked(null);
+        setPicking((p) => !p);
+      }}
+    >
+      Señalar
+    </Button>
+  );
   const showFoot = !modal || standalone || errors.length > 0 || officeErr || !!picked || picking || noted > 0 || !!oldVer || outside.stamp !== null || outside.gone || cur.kind === "app";
 
   return (
-    <div className="pv" onKeyDown={(e) => !standalone && e.key === "Escape" && (e.stopPropagation(), onClose())}>
+    <div className={`pv${modal ? "" : " pv--side"}`} onKeyDown={(e) => !standalone && e.key === "Escape" && (e.stopPropagation(), onClose())}>
       {!modal && <div className="pv-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={resetWidth} title="Arrastra para cambiar el ancho · doble clic: automático" aria-hidden="true" />}
-      {/* En el visor no hace falta este renglón: el nombre y el cierre van en su barra; el selector de archivo pasa a la barra de abajo. */}
+      {/* En el visor, el nombre y el cierre van en su barra. */}
       {!modal && (
-      <div className="pv-head">
-        {picker}
-        <span className="grow" />
-        {segView}
-        <IconButton icon="x" label="Cerrar la vista previa (Esc)" onClick={onClose} />
-      </div>
+        <>
+          <div className="pv-head">
+            <h2>Artifacts</h2>
+            <span className="grow" />
+            {onBig && (
+              <Button size="sm" variant="ghost" title="Verlo en grande" onClick={onBig}>
+                En grande
+              </Button>
+            )}
+            {taskId && live === undefined && (
+              <Button size="sm" variant="ghost" title="En su propia ventana (otro monitor, junto al editor)" onClick={toWindow}>
+                Ventana aparte
+              </Button>
+            )}
+            <IconButton icon="x" label="Cerrar Artifacts (Esc)" onClick={onClose} />
+          </div>
+          <div className="pv-tabs">
+            <div className="pv-tablist" role="tablist" aria-label="Archivos de la conversación">
+              {tabs.map((c) => (
+                <button key={c.rel || c.toolId} type="button" role="tab" className="pv-tab" aria-selected={c === cur} title={`${labelOf(c)} · ${shownPath(c) || "archivo nuevo"}`} onClick={() => pick(c)}>
+                  {leafOf(c.rel) || "archivo nuevo"}
+                  {c.live !== undefined && <i className="pv-dot" />}
+                </button>
+              ))}
+            </div>
+            {rest.length > 0 && (
+              <span className="pv-pick-wrap">
+                <button type="button" className="linkbtn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+                  {rest.length} más
+                </button>
+                {menu && menuItems(rest)}
+              </span>
+            )}
+          </div>
+        </>
       )}
       <div className="pv-bar">
         {modal && picker}
-        {modal && segView}
+        {segView}
         {sized ? (
           <Segmented size="sm" label="Ancho del lienzo" value={dev} onChange={setDev} options={DEVS.map(([d, label, icon]) => ({ value: d, icon, ariaLabel: label }))} />
         ) : (
@@ -488,25 +549,9 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             </Button>
           </span>
         )}
-        {cur.kind === "page" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="pin"
-            className={picking ? "is-pressed" : undefined}
-            aria-pressed={picking}
-            disabled={!canPoint}
-            title={canPoint ? "Haz clic en algo de la página y escribe qué cambiar: va a tu mensaje con su selector (Esc cancela)" : "Señalar funciona en la Vista de la versión que se ve, cuando terminó de escribirse"}
-            onClick={() => {
-              setPicked(null);
-              setPicking((p) => !p);
-            }}
-          >
-            Señalar
-          </Button>
-        )}
+        {modal && pointBtn}
         {cur.kind === "app" && <IconButton icon="loop" label="Recargar" onClick={() => setAgain((n) => n + 1)} />}
-        {!standalone && taskId && live === undefined && <IconButton icon="open" label="Abrir en ventana aparte" onClick={toWindow} />}
+        {modal && !standalone && taskId && live === undefined && <IconButton icon="open" label="Abrir en ventana aparte" onClick={toWindow} />}
         <IconButton
           icon="browser"
           label={app ? `Abrir en ${app.app}` : cur.kind === "page" || cur.kind === "app" ? "Abrir en el navegador" : "Abrir con la app del sistema"}
@@ -685,6 +730,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             {outside.stamp !== null ? `Cambió por fuera · ${hm(outside.stamp)}` : `Lista · ${hm(cur.at)}`}
           </span>
         )}
+        {/* Al lado, «Señalar» va aquí (la barra es angosta); en el visor, en la barra. */}
+        {!modal && !picked && !picking && !oldVer && !noted && !errors.length && pointBtn}
       </div>
       )}
     </div>

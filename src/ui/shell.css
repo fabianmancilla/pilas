@@ -856,6 +856,13 @@
 .app.rail :is(.bank-slots, .bank-warn, .bank .pool-meter .full) {
   display: none;
 }
+/* Recogido no hay lugar para la barra: empujaba los íconos debajo de sus globos. Se desplaza igual. */
+.app.rail > .nav-panel .scroll {
+  scrollbar-width: none;
+}
+.app.rail > .nav-panel .scroll::-webkit-scrollbar {
+  display: none;
+}
 .app.rail .bank {
   padding: 8px 4px 4px;
 }

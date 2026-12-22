@@ -103,6 +103,32 @@ pub struct OtherRun {
     pub state: String,
 }
 
+/// Un archivo que se puede ver y que dejó una tarea del proyecto (Proyecto › Artifacts).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+    /// La última ejecución que lo cambió: con ella se abre en el visor.
+    pub run_id: String,
+    pub task_id: String,
+    /// De qué conversación.
+    pub title: String,
+    /// Su ruta dentro de la carpeta de esa ejecución, con `/`.
+    pub rel: String,
+    /// `page` | `image` | `doc` | `office` | `pdf` | `video` (visor.rs).
+    pub kind: String,
+    pub versions: i64,
+    pub at: i64,
+}
+
+/// La ruta dentro de `cwd`, con `/`; `None` si queda fuera.
+fn rel_in(path: &str, cwd: &str) -> Option<String> {
+    let root = path_key(cwd).trim_end_matches(['/', '\\']).to_string();
+    let rest = path_key(path).strip_prefix(&root)?.len();
+    let rel = path.get(path.len().checked_sub(rest)?..)?;
+    let inner = rel.strip_prefix(['/', '\\'])?;
+    (!root.is_empty() && !inner.is_empty() && !inner.split(['/', '\\']).any(|p| p == "..")).then(|| inner.replace('\\', "/"))
+}
+
 /// Un archivo que cambió una ejecución (Tarea › Cambios).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -461,6 +487,53 @@ impl Db {
         Ok((is_open(&last.state) || last.at >= mine_since).then_some(last))
     }
 
+    /// Lo que dejaron las tareas de un proyecto y se puede ver (Proyecto › Artifacts), lo último primero:
+    /// uno por archivo, con la última conversación que lo cambió. Solo lo que está en la carpeta de su
+    /// tarea y sigue en disco (fuera de ella, un agente escribe sus propias notas).
+    pub fn project_artifacts(&self, project_id: &str) -> R<Vec<Artifact>> {
+        type Row = (String, String, String, String, String, String, i64);
+        let rows: Vec<Row> = {
+            let conn = self.lock();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT c.path_key, c.path, c.after_hash, r.id, r.cwd, t.id || char(10) || t.title, c.at
+                     FROM changes c JOIN runs r ON r.id = c.run_id JOIN tasks t ON t.id = r.task_id
+                     WHERE t.project_id = ?1 ORDER BY c.at DESC, c.id DESC",
+                )
+                .map_err(err)?;
+            let rows = stmt
+                .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+                .map_err(err)?
+                .collect::<Result<_, _>>()
+                .map_err(err)?;
+            rows
+        };
+        let mut out: Vec<Artifact> = Vec::new();
+        let mut seen: std::collections::HashMap<String, (Option<usize>, std::collections::HashSet<String>)> = std::collections::HashMap::new();
+        for (key, path, after, run_id, cwd, task, at) in rows {
+            if let Some((i, hashes)) = seen.get_mut(&key) {
+                if hashes.insert(after) {
+                    if let Some(i) = i {
+                        out[*i].versions += 1;
+                    }
+                }
+                continue;
+            }
+            let kind = crate::visor::kind_of(Path::new(&path));
+            let rel = rel_in(&path, &cwd);
+            let shown = match (kind, rel) {
+                (Some(kind), Some(rel)) if Path::new(&path).is_file() => {
+                    let (task_id, title) = task.split_once('\n').unwrap_or((&task, ""));
+                    out.push(Artifact { run_id, task_id: task_id.into(), title: title.into(), rel, kind: kind.into(), versions: 1, at });
+                    Some(out.len() - 1)
+                }
+                _ => None,
+            };
+            seen.insert(key, (shown, std::collections::HashSet::from([after])));
+        }
+        Ok(out)
+    }
+
     /// Archivos que cambió una ejecución (el último primero), con quién más los tocó.
     pub fn changes_for_run(&self, run_id: &str) -> R<Vec<FileChanges>> {
         let conn = self.lock();
@@ -781,6 +854,38 @@ mod tests {
         }
         assert!(ChangeIn::from_json(&json!({"path": "a.ts"})).is_none(), "sin hash de después no sirve");
         assert!(ChangeIn::from_json(&json!({"after": "h"})).is_none());
+    }
+
+    #[test]
+    fn artifacts_del_proyecto() {
+        let (tmp, db) = setup();
+        let cwd = tmp.0.join("repo");
+        std::fs::create_dir_all(cwd.join("docs")).unwrap();
+        let p = |r: &str| cwd.join(r).to_string_lossy().into_owned();
+        for r in ["docs/panel.html", "notas.md", "a.rs"] {
+            std::fs::write(cwd.join(r), "x").unwrap();
+        }
+        std::fs::write(tmp.0.join("fuera.md"), "x").unwrap();
+        std::fs::create_dir_all(tmp.0.join("repo-2")).unwrap();
+        std::fs::write(tmp.0.join("repo-2/otro.md"), "x").unwrap();
+        let a = run(&db, "Panel", "closed", 1_000);
+        let b = run(&db, "Ajustes al panel", "review", 2_000);
+        db.conn_for_tests().execute("UPDATE runs SET cwd = ?1", [cwd.to_string_lossy()]).unwrap();
+        db.change_record(&a, &change(&p("notas.md"), None, "n1", 1, 0)).unwrap();
+        db.change_record(&a, &change(&p("docs/panel.html"), None, "h1", 1, 0)).unwrap();
+        db.change_record(&b, &change(&p("docs/panel.html"), Some("h1"), "h2", 1, 0)).unwrap();
+        db.change_record(&b, &change(&p("docs/panel.html"), Some("h2"), "h2", 0, 0)).unwrap();
+        db.change_record(&b, &change(&p("a.rs"), None, "r1", 1, 0)).unwrap();
+        db.change_record(&b, &change(&p("borrado.html"), None, "z1", 1, 0)).unwrap();
+        db.change_record(&b, &change(&tmp.0.join("fuera.md").to_string_lossy(), None, "f1", 1, 0)).unwrap();
+        db.change_record(&b, &change(&tmp.0.join("repo-2/otro.md").to_string_lossy(), None, "o1", 1, 0)).unwrap();
+        db.conn_for_tests().execute("UPDATE changes SET at = id", []).unwrap();
+
+        let got = db.project_artifacts(crate::db::GENERAL).unwrap();
+        let short: Vec<_> = got.iter().map(|x| (x.rel.as_str(), x.kind.as_str(), x.title.as_str(), x.versions)).collect();
+        assert_eq!(short, [("docs/panel.html", "page", "Ajustes al panel", 2), ("notas.md", "doc", "Panel", 1)], "ni código, ni lo borrado, ni lo de fuera (ni «repo-2», que empieza igual)");
+        assert_eq!(got[0].run_id, b);
+        assert!(db.project_artifacts("otro").unwrap().is_empty());
     }
 
     #[test]

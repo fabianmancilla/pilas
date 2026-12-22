@@ -6,7 +6,7 @@ Origen (21-dic-2026): dos veces un subagente se trabó y la única salida fue ce
 
 - **Bandeja** sobre la caja de escribir (`RunningTray`): subagentes y comandos de fondo de esa tarea. No depende del mensaje que los lanzó, así que sigue ahí aunque la conversación avance. Plegada dice cuántos hay y, si alguien calla, quién y desde cuándo.
 - **Todas las tareas** (`RunningPanel`): se abre en el pie del menú («2 de 4 tareas») desde cualquier pantalla. El pie lleva un contador ámbar si hay alguien callado.
-- **Contexto › Corriendo ahora**: los mismos renglones (`RunningList`), con su «Detener».
+- **Ficha › Corriendo ahora**: los mismos renglones (`RunningList`), con su «Detener».
 - Cada renglón: estado, qué hace ahora, modelo, tiempo y «Detener» siempre visible. Al abrirlo, sus últimos pasos (subagente) o sus últimas líneas (comando).
 
 Estados (`src/work/running.ts`, iguales para Claude Code y GLM): **sin novedad** (subagente que lleva 3 min sin señales), **trabajando**, **en cola** (espera lugar) y **ya no corre**.

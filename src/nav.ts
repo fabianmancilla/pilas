@@ -1,14 +1,16 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto (Tareas | Ruta | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto · Primera vez, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Conversaciones | Ruta | Artifacts | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto · Primera vez, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
 
-export type ProjectTab = "tasks" | "route" | "routines" | "notes" | "history";
+export type ProjectTab = "tasks" | "route" | "artifacts" | "routines" | "notes" | "history";
+/** Secciones de Ajustes (views/Settings.tsx); sin decir cuál, «general». */
+export type SettingsSection = "general" | "permissions" | "models" | "skills" | "blocks" | "desktop" | "pi";
 export type Route =
   | { kind: "home" }
   /** `section`: abrir en esa sección (p. ej. «pi» desde el aviso de versión nueva). */
-  | { kind: "settings"; section?: "pi" }
+  | { kind: "settings"; section?: SettingsSection }
   /** Equipo: quién hace el trabajo. `agent`: el abierto (su archivo, «nuevo» o «serie:Explore»). */
   | { kind: "team"; tab?: "agents" | "models"; agent?: string; model?: string }
   /** `id`: la rutina abierta («new» = una nueva; `prompt` y `projectId` la empiezan, p. ej. desde Ctrl+K › Programar). */

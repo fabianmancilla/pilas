@@ -53,14 +53,15 @@ import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
-import { isPanelOpen, togglePanel, usePanels } from "../ui/panels";
+import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
+import { Preview } from "./Preview";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
 import { TaskProposals } from "./Proposal";
 import { lastSeen, markSeen } from "../work/seen";
 import { RunningTray } from "../ui/work/Running";
 import { Viewer } from "../components/Viewer";
-import { creationsOf, relTo, type Creation } from "../ui/work/creations";
+import { creationKind, creationsOf, relTo, type Creation, type CreationKind } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { trailingQuestion } from "../ui/blocks/spec";
@@ -132,6 +133,11 @@ function dialogOfInbox(i: InboxItem): Dialog | null {
   const method = (p.method ?? r.method ?? "select") as Dialog["method"];
   return { id: p.dialogId, method, title: r.title ?? i.title, message: r.message, options: r.options ?? [], placeholder: r.placeholder, prefill: r.prefill, timeout: r.timeout, at: i.createdAt };
 }
+
+/** Las conversaciones que dejaste con «Artifacts» al lado: al volver, así siguen (mientras Pilas siga abierta). */
+const withArt = new Set<string>();
+/** Lo que se usa mientras conversas va al lado; una imagen o un documento, en el visor. */
+const besides = (kind: CreationKind | null) => kind === "page" || kind === "app";
 
 /** Tiempo fuera a partir del cual se marca «Desde que te fuiste» (como presence.rs). */
 const AWAY_MS = 5 * 60_000;
@@ -330,7 +336,16 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     setCtxSlot(document.getElementById("ctx-slot"));
     setBarSlot(document.getElementById("tb-slot"));
   }, []);
-  const fichaOpen = isPanelOpen("now", usePanels());
+  const panels = usePanels();
+  const artOpen = panels.art && !panels.overlay;
+  const fichaOpen = isPanelOpen("now", panels) && !artOpen;
+  // Al cerrar «Artifacts» su contenido se queda mientras la orilla se guarda (si no hay Ficha debajo).
+  const [artStays, setArtStays] = useState(false);
+  useEffect(() => {
+    if (artOpen) return setArtStays(true);
+    const t = setTimeout(() => setArtStays(false), isPanelOpen("now") ? 0 : 320);
+    return () => clearTimeout(t);
+  }, [artOpen]);
   /** Lo que te necesita (permiso, pregunta) está a la vista en la conversación. */
   const [needVisible, setNeedVisible] = useState(true);
   const showNeed = () => {
@@ -349,11 +364,30 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // El visor (modal): qué creación se ve (`pvSel`) y si está abierto. Ya no es una pestaña de la orilla.
   const [pvSel, setPvSel] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
+  /** El visor se abrió con «En grande»: al cerrarlo vuelve al lado. */
+  const fromSide = useRef(false);
   const mountedAt = useRef(Date.now());
   useEffect(() => {
     setPvSel(null);
     setViewerOpen(false);
+    fromSide.current = false;
     mountedAt.current = Date.now();
+    return () => setArt(false);
+  }, [id]);
+  /** Abrir algo que se puede ver, donde le toca (en ventanas angostas, siempre en el visor). */
+  const openArt = useCallback(
+    (rel: string | null, side: boolean) => {
+      setPvSel(rel);
+      if (side && !getPanels().overlay) {
+        withArt.add(id);
+        setArt(true);
+      } else setViewerOpen(true);
+    },
+    [id],
+  );
+  const closeArt = useCallback(() => {
+    withArt.delete(id);
+    setArt(false);
   }, [id]);
   // Visor (docs/UX-VISTA-PREVIA.md §12): lo que abres desde la conversación (una miniatura, un enlace, un
   // adjunto) se suma a las creaciones en el mismo panel, aunque esté fuera de la carpeta de la tarea.
@@ -368,10 +402,9 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
         const c: Creation = { rel: f.rel, path: f.path, kind: f.kind, at: Date.now(), toolId: `visor:${f.rel}` };
         setOpened((xs) => [c, ...xs.filter((x) => x.rel !== f.rel)]);
       }
-      setPvSel(f.rel);
-      setViewerOpen(true);
+      openArt(f.rel, besides(f.kind));
     },
-    [],
+    [openArt],
   );
   const openMention = useCallback(
     (mention: string) => {
@@ -388,14 +421,18 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       const rel = shown ? relTo(path, shown.cwd) : null;
       // Escrito fuera de la carpeta de la tarea: por el visor.
       if (shown && rel === null) return openMention(path);
-      setPvSel(rel);
-      setViewerOpen(true);
+      openArt(rel, besides(creationKind(path)));
     },
-    [shown?.id, shown?.cwd, openMention],
+    [shown?.id, shown?.cwd, openMention, openArt],
   );
   const viewable = useMemo(() => [...creations, ...opened.filter((o) => !creations.some((c) => c.rel === o.rel))], [creations, opened]);
+  // Al volver a una conversación que dejaste con «Artifacts» al lado, sigue así.
+  const anyArt = viewable.length > 0;
+  useEffect(() => {
+    if (anyArt && withArt.has(id)) setArt(true);
+  }, [id, anyArt]);
   // Lo nuevo que se escribe se sigue solo; la primera vez que la tarea crea algo que se puede ver
-  // (mientras la miras) la vista previa se abre sola.
+  // (mientras la miras) lo dice un aviso con «Ver».
   const newest = creations[0];
   useEffect(() => {
     if (!newest || newest.at < mountedAt.current) return;
@@ -403,14 +440,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     const key = `pilas.vista.abierta.${id}`;
     if (localStorage.getItem(key)) return;
     localStorage.setItem(key, "1");
-    // Un modal que se abre solo interrumpe: mejor un aviso con «Ver» (la miniatura de la conversación también abre).
+    // Nada se abre solo encima de lo que haces (la miniatura de la conversación también lo abre).
     const rel = newest.rel;
     toast(newest.kind === "app" ? `La app corre en ${rel}` : `Creó ${rel.slice(rel.lastIndexOf("/") + 1)}`, "info", {
       label: "Ver",
-      run: () => {
-        setPvSel(newest.live !== undefined ? null : rel);
-        setViewerOpen(true);
-      },
+      run: () => openArt(newest.live !== undefined ? null : rel, besides(newest.kind)),
     });
   }, [newest?.toolId]);
   const askFix = useCallback(
@@ -438,7 +472,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     pull();
     return onVistaAsk(id, pull);
   }, [id, appendAsk]);
-  const closeSide = useCallback(() => setViewerOpen(false), []);
+  const closeViewer = useCallback(() => {
+    setViewerOpen(false);
+    if (fromSide.current && !getPanels().overlay) setArt(true);
+    fromSide.current = false;
+  }, []);
   /** Cuándo empezó el turno en curso (el reloj de «Trabajando» cuenta el turno, no el intento). */
   const turnRef = useRef<{ run: string; user: string | null; at: number } | null>(null);
   // La caja crece con el texto (40 → 160 px) y vuelve a una línea al enviar.
@@ -856,11 +894,19 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
           </button>
         )}
         {viewable.length > 0 && (
-          <button type="button" className="cab-btn" aria-haspopup="dialog" title="Lo que creó: páginas, imágenes y documentos" onClick={() => { setPvSel(null); setViewerOpen(true); }}>
+          <button
+            type="button"
+            className="cab-btn"
+            data-edge="now"
+            aria-pressed={panels.overlay ? undefined : artOpen}
+            aria-haspopup={panels.overlay ? "dialog" : undefined}
+            title="Lo que creó: páginas, imágenes y documentos"
+            onClick={() => (artOpen ? closeArt() : openArt(null, true))}
+          >
             Artifacts<span className="n">{viewable.length}</span>
           </button>
         )}
-        <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={() => togglePanel("now")}>
+        <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={() => (withArt.delete(id), artOpen ? setPanel("now", true) : togglePanel("now"))}>
           Ficha
         </button>
         {canAcceptKey && (
@@ -1025,7 +1071,14 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
           </div>
         </section>
       </div>
-      {ctxSlot &&
+      {ctxSlot && (artOpen || artStays) && shown && anyArt && !panels.overlay
+        ? createPortal(
+            <ErrorBoundary name="Artifacts">
+              <Preview runId={shown.id} taskId={id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onAppend={appendQuiet} onClose={closeArt} onBig={() => { fromSide.current = true; setArt(false); setViewerOpen(true); }} />
+            </ErrorBoundary>,
+            ctxSlot,
+          )
+        : ctxSlot &&
         createPortal(
           <>
             <div className="ficha-head">
@@ -1121,7 +1174,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
         )}
       {viewerOpen && shown && (
         <ErrorBoundary name="Visor">
-          <Viewer runId={shown.id} taskId={id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onAppend={appendQuiet} onClose={closeSide} />
+          <Viewer runId={shown.id} taskId={id} creations={viewable} selected={pvSel} onSelect={setPvSel} onAsk={askFix} onAppend={appendQuiet} onSide={panels.overlay ? undefined : () => { fromSide.current = false; setViewerOpen(false); withArt.add(id); setArt(true); }} onClose={closeViewer} />
         </ErrorBoundary>
       )}
       {attemptOpen && (

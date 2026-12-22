@@ -498,8 +498,8 @@ export function OutputViewer({ title, text, onClose }: { title: string; text: st
     return () => window.removeEventListener("keydown", key, true);
   }, [onClose]);
   return (
-    <div className="viewer" role="dialog" aria-label={title}>
-      <div className="viewer-head">
+    <div className="outview" role="dialog" aria-label={title}>
+      <div className="outview-head">
         <b>{title}</b>
         <Button size="sm" onClick={() => void navigator.clipboard?.writeText(text)}>
           Copiar

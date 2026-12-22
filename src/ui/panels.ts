@@ -17,9 +17,16 @@ export type PanelState = {
   overlay: boolean;
   /** La sombra de fondo se va junto con un panel que se guarda (no de golpe). */
   scrimOut: boolean;
-  /** Ancho del panel de la orilla derecha cuando muestra la vista previa (px); `null` = el de siempre. */
+  /** Ancho del panel de la orilla derecha cuando muestra «Artifacts» (px); `null` = el de siempre. */
   nowW: number | null;
+  /** La orilla derecha muestra «Artifacts» (views/Task.tsx). No se guarda ni toca tu preferencia de la
+   *  Ficha: al cerrarlo, la orilla queda como estaba. En ventanas angostas no hay lugar: va en el visor. */
+  art: boolean;
+  /** Con «Artifacts» al lado y sin lugar para los tres, el menú se recoge a sus íconos y vuelve al cerrarlo. */
+  yielded: boolean;
 };
+/** Menos de esto y la conversación quedaría demasiado angosta con el menú abierto. */
+const ROOM = 1240;
 
 const KEY = "pilas-paneles";
 const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 899px)") : null;
@@ -34,7 +41,7 @@ function load(): Dock {
   }
 }
 
-let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null };
+let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null, art: false, yielded: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PanelState>) {
   state = { ...state, ...patch };
@@ -56,7 +63,7 @@ export function usePanels(): PanelState {
 }
 
 export const getPanels = () => state;
-export const isPanelOpen = (p: PanelId, s: PanelState = state) => (s.overlay ? s.open === p : s.dock[p]);
+export const isPanelOpen = (p: PanelId, s: PanelState = state) => (s.overlay ? s.open === p : p === "now" ? s.dock.now || s.art : s.dock.side && !s.yielded);
 
 let scrimTimer = 0;
 export function setPanel(p: PanelId, open: boolean) {
@@ -76,12 +83,17 @@ export function setPanel(p: PanelId, open: boolean) {
   } catch {
     /* sin almacenamiento: vale para esta sesión */
   }
-  set({ dock });
+  set(p === "now" ? { dock, art: false, yielded: false } : { dock, yielded: false });
 }
 
 export const togglePanel = (p: PanelId) => setPanel(p, !isPanelOpen(p));
 
-/** La vista previa ensancha la orilla derecha (docs/UX-VISTA-PREVIA.md); `null` la regresa. */
+/** «Artifacts» en la orilla derecha. */
+export function setArt(on: boolean) {
+  if (state.art !== on) set({ art: on, yielded: on && window.innerWidth < ROOM });
+}
+
+/** «Artifacts» ensancha la orilla derecha (docs/UX-VISTA-PREVIA.md); `null` la regresa. */
 export function setNowWidth(px: number | null) {
   if (state.nowW !== px) set({ nowW: px });
 }
@@ -98,8 +110,8 @@ export function panelClasses(s: PanelState, hasNow: boolean): string {
   const sideOpen = isPanelOpen("side", s);
   return [
     !sideOpen && "rail",
-    !s.overlay && !s.dock.side && "side-closed",
-    hasNow && !s.overlay && !s.dock.now && "now-closed",
+    !s.overlay && !sideOpen && "side-closed",
+    hasNow && !s.overlay && !isPanelOpen("now", s) && "now-closed",
     s.overlay && s.open === "side" && "side-open",
     hasNow && s.overlay && s.open === "now" && "now-open",
     s.scrimOut && "scrim-out",

@@ -1,16 +1,17 @@
 /**
- * Ajustes (F1.13): lo que vale para todos los proyectos. Modelos (para tareas nuevas y el barato de
- * títulos y retrospectivas), permisos, skills globales y salir de Pilas. La memoria tiene su propia
- * sección (views/Memory.tsx). Cada proyecto puede cambiar modelo y permisos en su encabezado.
+ * Ajustes (F1.13): lo que vale para todos los proyectos, una sección a la vez con su índice a la izquierda:
+ * General (cuántas tareas a la vez, avisos, salir), Permisos, Modelos y gasto, Skills, Bloques, Escritorio
+ * (arranque, atajo y, en macOS, el control de la pantalla) y Motor. La memoria tiene su propia
+ * sección (views/Memory.tsx). Cada proyecto puede cambiar modelo y permisos en su Ficha.
  */
 import { BlockCatalog } from "./BlockCatalog";
 import { PiSection } from "./PiSection";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
 import { Button, ViewBody, ViewPanel } from "../ui";
-import { navigate } from "../nav";
+import { navigate, type SettingsSection } from "../nav";
 import {
   getSetting,
   setAutostart,
@@ -285,19 +286,20 @@ function PlatformLine() {
   );
 }
 
-/** `section`: abrir ahí (p. ej. «pi», desde el aviso de versión nueva en Inicio). */
-export function SettingsView({ section }: { section?: "pi" } = {}) {
-  useEffect(() => {
-    if (!section) return;
-    // Las secciones cargan lo suyo al montarse: esperar a que exista.
-    let n = 0;
-    const t = setInterval(() => {
-      const el = document.getElementById(`ajustes-${section}`);
-      if (el || ++n > 20) clearInterval(t);
-      el?.closest(".vsec")?.scrollIntoView({ block: "start", behavior: "smooth" });
-    }, 100);
-    return () => clearInterval(t);
-  }, [section]);
+/** Las secciones, en el orden del índice. */
+const SECTIONS: Array<[SettingsSection, string]> = [
+  ["general", "General"],
+  ["permissions", "Permisos"],
+  ["models", "Modelos y gasto"],
+  ["skills", "Skills"],
+  ["blocks", "Bloques"],
+  ["desktop", "Escritorio"],
+  ["pi", "Motor"],
+];
+
+/** Una sección a la vez, con su índice a la izquierda. `section`: cuál (p. ej. «pi», desde el aviso de versión
+ *  nueva en Inicio); cambiar de sección es navegar: Alt+← vuelve. */
+export function SettingsView({ section = "general" }: { section?: SettingsSection } = {}) {
   const { k, reload } = useKnowledge(knowledgeGlobal, "global");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
@@ -358,127 +360,148 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
     }
   }
 
+  const page: Record<SettingsSection, () => ReactNode> = {
+    general: () => (
+      <Section title="General">
+        <label className="setting-row">
+          <span>Tareas trabajando a la vez</span>
+          <input
+            className="well cap-input"
+            type="number"
+            min={1}
+            max={8}
+            value={maxActive}
+            onChange={(e) => void pickMaxActive(Number(e.target.value))}
+            title="Las demás esperan en cola (y dicen por qué)"
+          />
+        </label>
+        <p className="muted small">
+          Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por
+          qué.
+        </p>
+        <label className="setting-row">
+          <span>Avisos de {SYSTEM}</span>
+          <input
+            type="checkbox"
+            checked={notify}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setNotify(on);
+              void setSetting(NOTIFY_KEY, on ? "1" : "0").catch(toastError);
+            }}
+          />
+        </label>
+        <p className="muted small">
+          Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
+          aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
+          <button type="button" className="linkbtn" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
+            Probar
+          </button>
+        </p>
+        <p className="muted small">Cerrar la ventana no sale: Pilas sigue en {MAC ? TRAY : "la bandeja de Windows (junto al reloj)"} para terminar lo que esté haciendo.</p>
+        <div>
+          <Button size="sm" variant="danger" onClick={() => void quitApp(false).catch(toastError)}>
+            Salir de Pilas
+          </Button>
+        </div>
+      </Section>
+    ),
+    permissions: () => (
+      <Section title="Permisos">
+        <label className="setting-row">
+          <span>Para conversaciones nuevas</span>
+          <Select
+            variant="quiet"
+            ariaLabel="Permisos para conversaciones nuevas"
+            value={perm}
+            onChange={(v) => void pickPerm(v as PermMode)}
+            options={[
+              { value: "seguro", label: "seguro", icon: "lock" },
+              { value: "estricto", label: "estricto", icon: "shield" },
+              { value: "auto", label: "auto", icon: "agent" },
+              { value: "mirar", label: "solo mirar", icon: "eye" },
+            ]}
+          />
+        </label>
+        <p className="muted small">{PERM_HELP[perm]}</p>
+      </Section>
+    ),
+    models: () => (
+      <>
+        <Section title="Modelos">
+          <p className="muted small">
+            Cuáles ves, el de las tareas nuevas y el barato están en{" "}
+            <button type="button" className="linkbtn" onClick={() => navigate({ kind: "team", tab: "models" })}>
+              Equipo › Modelos
+            </button>
+            .
+          </p>
+          {hasZai && (
+            <>
+              <label className="setting-row">
+                <span>Peticiones a la vez a z.ai (por modelo)</span>
+                <input
+                  className="well cap-input"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
+                  onChange={(e) => void pickZaiCap(Number(e.target.value))}
+                  title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
+                />
+              </label>
+              <p className="muted small">
+                El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
+              </p>
+            </>
+          )}
+        </Section>
+        <SpendSection />
+      </>
+    ),
+    skills: () => (
+      <SkillsSection
+        title="Skills globales"
+        skills={k?.skills ?? []}
+        tokens={k?.skillTokens ?? 0}
+        empty="Ninguno todavía. Pilas los escribe cuando aprende un procedimiento (o pídele «guarda esto como skill»)."
+        onChanged={() => void reload()}
+      />
+    ),
+    blocks: () => (
+      <Section title="Bloques de la conversación">
+        <BlockCatalog />
+      </Section>
+    ),
+    desktop: () => (
+      <>
+        <WindowsSection />
+        <DesktopSection />
+      </>
+    ),
+    pi: () => <PiSection />,
+  };
+
   return (
     <ViewPanel
       id="settings"
       title="Ajustes"
-      sub="Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su encabezado)."
+      sub="Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su Ficha)."
       meta={<PlatformLine />}
     >
       <ViewBody wide>
-      <div className="knowledge-cols">
-        <div>
-          <Section title="Modelos">
-            <p className="muted small">
-              Cuáles ves, el de las tareas nuevas y el barato están en{" "}
-              <button type="button" className="linkbtn" onClick={() => navigate({ kind: "team", tab: "models" })}>
-                Equipo › Modelos
+        <div className="set-cols">
+          <nav className="set-index" aria-label="Secciones de Ajustes">
+            {SECTIONS.map(([key, label]) => (
+              <button key={key} type="button" aria-current={key === section ? "page" : undefined} onClick={() => navigate({ kind: "settings", section: key })}>
+                {label}
               </button>
-              .
-            </p>
-            {hasZai && (
-              <>
-                <label className="setting-row">
-                  <span>Peticiones a la vez a z.ai (por modelo)</span>
-                  <input
-                    className="well cap-input"
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={caps["zai/*"] ?? DEFAULT_ZAI_CAP}
-                    onChange={(e) => void pickZaiCap(Number(e.target.value))}
-                    title="Tareas y subagentes se turnan para no pasarse del límite de tu plan (error 1302)"
-                  />
-                </label>
-                <p className="muted small">
-                  El límite de peticiones vale ya: con más tareas o subagentes a la vez, esperan su turno (tu plan aceptó 6 a la vez por modelo).
-                </p>
-              </>
-            )}
-          </Section>
-
-          <SpendSection />
-
-          <Section title="Bloques de la conversación">
-            <BlockCatalog />
-          </Section>
-
-          <Section title="Permisos">
-            <label className="setting-row">
-              <span>Para conversaciones nuevas</span>
-              <Select
-                variant="quiet"
-                ariaLabel="Permisos para conversaciones nuevas"
-                value={perm}
-                onChange={(v) => void pickPerm(v as PermMode)}
-                options={[
-                  { value: "seguro", label: "seguro", icon: "lock" },
-                  { value: "estricto", label: "estricto", icon: "shield" },
-                  { value: "auto", label: "auto", icon: "agent" },
-                  { value: "mirar", label: "solo mirar", icon: "eye" },
-                ]}
-              />
-            </label>
-            <p className="muted small">{PERM_HELP[perm]}</p>
-          </Section>
-
-          <Section title="Pilas">
-            <label className="setting-row">
-              <span>Tareas trabajando a la vez</span>
-              <input
-                className="well cap-input"
-                type="number"
-                min={1}
-                max={8}
-                value={maxActive}
-                onChange={(e) => void pickMaxActive(Number(e.target.value))}
-                title="Las demás esperan en cola (y dicen por qué)"
-              />
-            </label>
-            <p className="muted small">
-              Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por
-              qué.
-            </p>
-            <label className="setting-row">
-              <span>Avisos de {SYSTEM}</span>
-              <input
-                type="checkbox"
-                checked={notify}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  setNotify(on);
-                  void setSetting(NOTIFY_KEY, on ? "1" : "0").catch(toastError);
-                }}
-              />
-            </label>
-            <p className="muted small">
-              Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
-              aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
-              <button type="button" className="linkbtn" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
-                Probar
-              </button>
-            </p>
-            <p className="muted small">Cerrar la ventana no sale: Pilas sigue en {MAC ? TRAY : "la bandeja de Windows (junto al reloj)"} para terminar lo que esté haciendo.</p>
-            <div>
-              <Button size="sm" variant="danger" onClick={() => void quitApp(false).catch(toastError)}>
-                Salir de Pilas
-              </Button>
-            </div>
-          </Section>
-          <PiSection />
-          <WindowsSection />
-          <DesktopSection />
+            ))}
+          </nav>
+          <div className="set-page" key={section}>
+            {page[section]()}
+          </div>
         </div>
-        <div>
-          <SkillsSection
-            title="Skills globales"
-            skills={k?.skills ?? []}
-            tokens={k?.skillTokens ?? 0}
-            empty="Ninguno todavía. Pilas los escribe cuando aprende un procedimiento (o pídele «guarda esto como skill»)."
-            onChanged={() => void reload()}
-          />
-        </div>
-      </div>
       </ViewBody>
     </ViewPanel>
   );

@@ -254,6 +254,26 @@ Elegir la carpeta real de un proyecto ya se podía, pero nadie lo veía: era un 
 
 **Lo que queda para iterar contigo.** El acomodo de la Tarea (qué va en el encabezado y en la Ficha, dónde viven los intentos) y si Ajustes necesita un interruptor propio en vez de casillas. Resultados, Conocimiento e Historial todavía usan `App.css`.
 
+## 13. Layout: la conversación primero (21 dic)
+
+**Problema, medido en uso real** (221 turnos): 59 % termina en una decisión tuya, pero para llegar a una conversación había que pasar por su proyecto, el nombre del proyecto salía hasta 13 veces en una pantalla y la primera conversación del proyecto empezaba a 485 px.
+
+**Decisión: el menú lleva las conversaciones, y todo lo demás se abre cuando lo pides.**
+
+| Lugar | Antes | Ahora |
+|---|---|---|
+| Menú | Proyectos | Conversaciones por proyecto: lo pendiente primero, tres y «N más». Al pie, el banco |
+| Barra de la ventana | Selector de proyecto y buscador | El encabezado de la conversación, en una línea |
+| Orilla derecha | «Actividad», en todas las vistas | Solo en una conversación: Ficha o Artifacts, a pedido |
+| Inicio | Tarjetas y luego la misma lista de Actividad | Tu turno · Trabajando · Entregó mientras no estabas |
+| Conversación | Todos los turnos abiertos | Los dos últimos completos; los demás en un renglón, con la pila para saltar |
+| Proyecto | Carpeta, modelo y permisos arriba | Sus conversaciones; lo demás en su Ficha. Ruta, Artifacts y Rutinas, si las usas |
+| Ajustes | Una página larga | Siete secciones con índice |
+
+Lo que salió: `ProjectSwitcher.tsx`, `NowPanel.tsx` y `TaskSide.tsx`. Sus datos no se perdieron: «En marcha» (`docs/UX-EN-MARCHA.md`), Inicio y la Ficha los muestran.
+
+Pruebas: `node scripts/ui/menu-test.ts` (orden, estados y ⌘J) y `node scripts/ui/turnos-test.ts`.
+
 ## Fuentes
 
 1. Linear Docs, «Inbox»: https://linear.app/docs/inbox
