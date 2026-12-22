@@ -189,6 +189,7 @@
 .sa-steps { display: grid; gap: 1px; margin: 2px -4px 0; padding-top: 6px; border-top: 1px solid var(--hairline); }
 .sa-steps > .step { min-height: 26px; padding: 2px 4px; }
 .sa-empty { padding: 4px; font-size: 12.5px; color: var(--muted); }
+.sa-line { padding: 3px 0; font-size: 13px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
 .sa-steer { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
 .sa-steer textarea { height: 34px; resize: none; padding: 7px 10px; border: 0; border-radius: 9px; background: var(--well-bg); box-shadow: var(--sh-well); font: 13px var(--font); color: var(--text); }
 .sa-steer textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

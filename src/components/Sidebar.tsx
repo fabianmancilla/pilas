@@ -169,7 +169,8 @@ export function Sidebar({
   const known = useRef<Set<string> | null>(null);
   const [hold, setHold] = useState(false);
   const openId = route.kind === "task" ? route.id : null;
-  const waiting = convs.all.filter((c) => c.st === "turn" || c.st === "fail").length;
+  // La misma cuenta que «Tu turno» en Inicio: asuntos por atender (una conversación puede traer dos).
+  const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
   const memoryReview = useMemoryReview();
   useFlip(list, [convs.all.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`).join(), hold], convs.ready);

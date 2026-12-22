@@ -14,6 +14,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 registerHooks({ resolve: resolveTs });
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
 const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
+const { claudeCall, claudeLine } = await import("../../src/ui/work/claudeCall.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
 
@@ -380,6 +381,20 @@ caso("al pasar a una herramienta, lo que pensaba deja de decir «Pensando…»",
   assert.equal(thought(st.items), true);
   st = reducer(st, up({ type: "toolcall_start", contentIndex: 1, id: "c2", toolName: "write" }));
   assert.equal(thought(st.items), false);
+});
+
+caso("Claude Code lanzado por otro modelo: la misma tarjeta que un subagente", () => {
+  const T = (o: Record<string, unknown>) => ({ kind: "tool" as const, id: "c", callId: "c", name: "claude_code", args: { task: "# Migra el cron a Cloud Run\n\nDetalles: …" }, output: "", startedAt: 1, ...o });
+  const parts = groupItems([T({ status: "done" }), T({ id: "d", name: "Agent", status: "done" })] as never);
+  assert.deepEqual(parts.map((p) => p.kind), ["agents"], "junto a los demás, no como paso suelto");
+  const run = claudeCall(T({ status: "running", output: "▶ Claude Code iniciado (claude-opus-5-5) en /repo\n🧠 2 lecciones de memoria incluidas (a, b)\n💬 Reviso el cron actual\n→ Read infra/cron.yaml\n→ Bash npm test" }) as never);
+  assert.equal(run.desc, "Migra el cron a Cloud Run");
+  assert.equal(run.model, "claude-opus-5-5");
+  assert.deepEqual(run.lines, ["Reviso el cron actual", "Lee infra/cron.yaml", "Corre npm test"]);
+  assert.equal(run.result, undefined, "su avance no es su reporte");
+  const done = claudeCall(T({ status: "done", output: "Quedó migrado.\n\n[Claude Code · sesión abc · 12 turnos · 45 s · ≈ $0.120]", details: { numTurns: 12 } }) as never);
+  assert.deepEqual([done.result, done.turns, done.lines.length], ["Quedó migrado.", 12, 0]);
+  assert.equal(claudeLine("→ mcp__pilas__buscar algo"), "mcp__pilas__buscar algo", "una herramienta que no conoce se dice tal cual");
 });
 
 caso("si el mensaje termina sin correrla (límite de salida), la herramienta en escritura queda como fallida", () => {

@@ -15,6 +15,7 @@ import { replay } from "../motion";
 import { steerSubagent, stopSubagent, type SubagentView } from "../../pi/bridge";
 import type { Item, SubagentRecord } from "../../pi/store";
 import { notify } from "../toast";
+import { claudeCall } from "./claudeCall";
 import { describeTool, plain } from "./describe";
 import type { Step, ToolItem } from "./group";
 import { agoShort, hm, hms, span } from "./time";
@@ -45,6 +46,9 @@ export type AgentInfo = {
   command: boolean;
   /** Se le puede corregir el rumbo (los de Claude Code no). */
   canSteer: boolean;
+  /** Claude Code lanzado por otro modelo: su avance llega con la llamada, no en un archivo. */
+  lines?: string[];
+  turns?: number;
 };
 
 const STOPPED = new Set(["stopped", "aborted"]);
@@ -55,6 +59,26 @@ const resultOf = (output: string) => output.replace(/^Agent [^\n]*\n+/, "").trim
 export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Record<string, SubagentRecord>): AgentInfo[] {
   const claimed = new Set<string>();
   return tools.map((t) => {
+    if (t.name === "claude_code") {
+      const c = claudeCall(t);
+      const state: AgentState = t.status === "running" ? "run" : t.status === "error" ? (/cancelado/i.test(t.output) ? "stop" : "fail") : "done";
+      return {
+        id: null,
+        key: t.id,
+        label: "Claude Code",
+        desc: c.desc,
+        state,
+        start: t.startedAt,
+        end: state === "run" ? undefined : t.durationMs ? t.startedAt + t.durationMs : undefined,
+        model: c.model,
+        result: c.result,
+        error: state === "fail" ? t.output : undefined,
+        command: false,
+        canSteer: false,
+        lines: c.lines,
+        turns: c.turns,
+      };
+    }
     const detailId = typeof t.details?.agentId === "string" ? (t.details.agentId as string) : null;
     const desc = String(t.args.description ?? "");
     let v = detailId ? live.find((a) => a.id === detailId) : undefined;
@@ -144,7 +168,8 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   const [draft, setDraft] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const now = Date.now();
-  const line = live ? nowLine(steps, now) : null;
+  const said = a.lines?.[a.lines.length - 1];
+  const line = live ? (said ? { text: said, ago: 0, running: true, icon: "code" as const } : nowLine(steps, now)) : null;
   const quiet = !!line && line.ago > QUIET_MS && !line.running;
   const b = BADGE[a.state];
   const timeText = a.state === "run" ? `${hm(a.start)} · ${clock(now - a.start)}` : a.end ? fromTo(a.start, a.end) : hm(a.start);
@@ -191,7 +216,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
             <span className="txt">
               <Inline text={line.text} />
             </span>
-            <span className="ago">{quiet ? `sin novedades ${agoShort(line.ago)}` : agoShort(line.ago)}</span>
+            {!said && <span className="ago">{quiet ? `sin novedades ${agoShort(line.ago)}` : agoShort(line.ago)}</span>}
           </div>
         ) : (
           <div className="sa-now">
@@ -204,6 +229,14 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
       ) : a.result ? (
         <div className="sa-result">
           <Inline text={plainPreview(a.result).slice(0, 600)} />
+          {plainPreview(a.result).length > 600 && (
+            <>
+              {"… "}
+              <button type="button" className="linkbtn" onClick={() => onView(`${a.label}: ${a.desc}`, a.result!)}>
+                Ver completo
+              </button>
+            </>
+          )}
         </div>
       ) : null}
       {a.lastSteer && live && (
@@ -240,7 +273,16 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
         </div>
       )}
       <div className="sa-foot">
-        {a.command ? null : (
+        {a.command ? null : a.lines ? (
+          live ? (
+            <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.lines.length} onClick={() => setOpen((v) => !v)}>
+              <Icon name="chev" small className="chev" />
+              Lo último que hizo
+            </button>
+          ) : (
+            a.turns && <span className="sa-meta">{a.turns === 1 ? "1 turno de Claude" : `${a.turns} turnos de Claude`}</span>
+          )
+        ) : (
           <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.sessionFile} onClick={() => setOpen((v) => !v)} title={a.sessionFile ? undefined : "Sus pasos no quedaron guardados"}>
             <Icon name="chev" small className="chev" />
             {a.sessionFile ? (steps.length === 1 ? "1 paso" : `${steps.length} pasos`) : "sin pasos guardados"}
@@ -262,10 +304,11 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
       </div>
       {open && (
         <div className="sa-steps">
+          {live && a.lines?.map((l, i) => <div key={i} className="sa-line">{l}</div>)}
           {steps.map((s) => (
             <StepRow key={s.id} step={s} onView={onView} />
           ))}
-          {!steps.length && <div className="sa-empty">{data?.error ? `No pude leer sus pasos: ${data.error}` : "Todavía no hace nada."}</div>}
+          {!steps.length && !a.lines && <div className="sa-empty">{data?.error ? `No pude leer sus pasos: ${data.error}` : "Todavía no hace nada."}</div>}
         </div>
       )}
     </div>
@@ -315,6 +358,8 @@ export function useAgentNow(a: AgentInfo): string {
   const steps = useMemo(() => stepsOf(data?.items ?? []), [data]);
   const word = a.state === "wait" ? "en cola" : a.state === "stop" ? "detenido" : a.state === "fail" ? "falló" : "listo";
   if (!live) return a.end ? `${word} · ${fromTo(a.start, a.end).split(" · ")[0]}` : word;
+  const said = a.lines?.[a.lines.length - 1];
+  if (said) return said;
   const line = nowLine(steps, Date.now());
   return line ? plain(line.text) : a.command ? "corriendo…" : "empezando…";
 }

@@ -32,7 +32,7 @@ export const isEditCard = (t: ToolItem) => (t.name === "edit" || t.name === "wri
 
 /** Lanzar un subagente (pi-subagents o Claude Code) o un comando de fondo de Claude Code
  *  (`details.background`, engine/workers/claude-rpc.ts): tarjeta propia con su avance. */
-export const isAgentCall = (t: ToolItem) => t.name === "Agent" || t.details?.background === "command";
+export const isAgentCall = (t: ToolItem) => t.name === "Agent" || t.name === "claude_code" || t.details?.background === "command";
 
 /** Pasos de trámite: no cuentan como trabajo en el resumen del grupo. */
 export const isQuiet = (s: Step) => s.kind === "thought" || s.item.name === "task_plan";
