@@ -32,10 +32,23 @@ function foldersOf(files: string[]): string[] {
 
 export const leafAt = (path: string) => path.replace(/\/$/, "").split("/").pop() ?? path;
 
+/** Lo que se busca de una lista, listo una sola vez: con 20 mil archivos, hacerlo en cada letra se siente. */
+type Row = { path: string; p: string; leaf: string };
+const ready = new WeakMap<string[], Row[]>();
+function rowsOf(files: string[]): Row[] {
+  let rows = ready.get(files);
+  if (!rows) {
+    rows = [...files, ...foldersOf(files)].map((path) => {
+      const p = fold(path);
+      return { path, p, leaf: leafAt(p) };
+    });
+    ready.set(files, rows);
+  }
+  return rows;
+}
+
 /** Menor es mejor; `null`: no coincide. */
-function score(path: string, q: string): number | null {
-  const p = fold(path);
-  const leaf = leafAt(p);
+function score({ p, leaf }: Row, q: string): number | null {
   if (leaf === q || p === q) return 0;
   if (leaf.startsWith(q)) return 1;
   if (leaf.includes(q)) return 2;
@@ -49,12 +62,12 @@ function score(path: string, q: string): number | null {
 /** Los que se ofrecen: por el nombre, luego por la ruta; a igualdad, lo que cambió esta tarea y lo más corto. */
 export function rankFiles(files: string[], query: string, recent: string[] = [], limit = 7): string[] {
   const q = fold(query.replace(/\\/g, "/").replace(/^\.\//, ""));
-  const known = new Set(files);
-  const near = recent.filter((r) => known.has(r));
+  const known = recent.length ? new Set(files) : null;
+  const near = recent.filter((r) => known?.has(r));
   if (!q) return [...new Set([...near, ...[...files].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))])].slice(0, limit);
   const fresh = new Set(near);
-  return [...files, ...foldersOf(files)]
-    .map((path) => ({ path, s: score(path, q) }))
+  return rowsOf(files)
+    .map((r) => ({ path: r.path, s: score(r, q) }))
     .filter((x): x is { path: string; s: number } => x.s !== null)
     .sort((a, b) => a.s - b.s || Number(a.path.endsWith("/")) - Number(b.path.endsWith("/")) || Number(fresh.has(b.path)) - Number(fresh.has(a.path)) || a.path.length - b.path.length || a.path.localeCompare(b.path))
     .slice(0, limit)

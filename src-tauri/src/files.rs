@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 /// Más que esto no ayuda a elegir, y viaja entero a la ventana.
-const MAX_FILES: usize = 20_000;
+const MAX_FILES: usize = 60_000;
 const MAX_DIRS: usize = 3_000;
 const MAX_DEPTH: usize = 6;
 /// Lo que se instala o se genera; además de todo lo oculto. Solo donde no hay repo que lo diga.
