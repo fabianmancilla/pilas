@@ -6,7 +6,6 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Mermaid } from "./Mermaid";
 import { isViewablePath, useVisor } from "../ui/work/Visor";
 import { leafOf, linkPath } from "../ui/work/mentions";
-import "highlight.js/styles/github.css";
 
 /** Texto plano de los hijos de un nodo (para copiar el contenido de un bloque de código). */
 function plainText(node: ReactNode): string {

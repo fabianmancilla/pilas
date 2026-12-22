@@ -9,15 +9,16 @@
  * «Detener» no se cree la respuesta del motor: Rust confirma que dejó de correr. Si no, el renglón ofrece
  * «Forzar», que reinicia solo el motor de esa tarea.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { navigate } from "../../nav";
 import { runForce, runStop, type Run } from "../../work/api";
 import { ACTIVE_STATES } from "../../pi/runViews";
 import { countRunning, countText, isCommand, minutes, runningName, runningNow, runningState, runningWhen, steadyOrder, type BackgroundItem } from "../../work/running";
 import { stopBackground, useWork, waitBackground, type RunEntry } from "../../work/store";
+import { Filo, type FiloState } from "../Badge";
 import { Button, IconButton } from "../Button";
 import { Icon } from "../icons";
-import { collapse, useBump, useFlip } from "../motion";
+import { collapse, useBump, useFlip, useFogOut } from "../motion";
 import { notify } from "../toast";
 import { stepsOf } from "./Agents";
 import { useSubagentSteps } from "./subagentSteps";
@@ -37,9 +38,7 @@ async function force(runId: string, title: string) {
   }
 }
 
-function Dot({ st }: { st: ReturnType<typeof runningState> }) {
-  return <span className={`mr-dot is-${st}`} aria-hidden="true" />;
-}
+const FILO: Record<ReturnType<typeof runningState>, FiloState> = { run: "work", quiet: "turn", queued: "queue", ended: "done" };
 
 /** Los últimos pasos de un subagente, o lo último que escribió un comando. */
 function Detail({ it }: { it: BackgroundItem }) {
@@ -74,7 +73,7 @@ export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run
     <div className={`mr-row is-${st}`} data-flip={it.id} data-running={it.id}>
       <div className="mr-line">
         <button type="button" className="mr-main" aria-expanded={open} onClick={() => void toggle()} title={open ? "Ocultar" : "Ver qué está haciendo"}>
-          <Dot st={st} />
+          <Filo st={FILO[st]} />
           <span className="mr-txt">
             <span className="mr-name">{name}</span>
             {st !== "ended" && <small>{runningNow(it)}</small>}
@@ -201,7 +200,7 @@ export function RunningTray({ run, title }: { run: Run; title: string }) {
     <section ref={box} className={`mr-tray${quiet ? " is-quiet" : ""}`} aria-label="En marcha">
       <header>
         <button type="button" className="mr-head" aria-expanded={open} onClick={() => void toggle()}>
-          <Dot st={quiet ? "quiet" : n.run ? "run" : "queued"} />
+          <Filo st={quiet ? "turn" : n.run ? "work" : "queue"} />
           <b>
             En marcha <span ref={count}>{n.alive}</span>
           </b>
@@ -285,6 +284,7 @@ export function RunningPanel({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useFogOut(ref);
   useTick(true);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -306,8 +306,13 @@ export function RunningPanel({ onClose }: { onClose: () => void }) {
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
+  // Nace justo encima del banco, mida lo que mida.
+  const [up] = useState(() => {
+    const top = document.querySelector(".bank")?.getBoundingClientRect().top;
+    return top ? window.innerHeight - top + 4 : 112;
+  });
   return (
-    <div ref={ref} className="mr-panel" role="dialog" aria-label="En marcha" tabIndex={-1}>
+    <div ref={ref} className="mr-panel" style={{ "--up": `${up}px` } as CSSProperties} role="dialog" aria-label="En marcha" tabIndex={-1}>
       <header>
         <h2>En marcha</h2>
         <span className="mr-when">

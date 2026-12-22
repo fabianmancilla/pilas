@@ -36,7 +36,7 @@
 .cmp .is-rec { background: var(--hover); }
 .cmp thead .is-rec { border-radius: var(--r-m) var(--r-m) 0 0; }
 .cmp tr:last-child .is-rec { border-radius: 0 0 var(--r-m) var(--r-m); }
-.cmp .is-rec-tag { display: block; margin-top: 2px; font: 600 var(--fs-micro)/1 var(--font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+.cmp .is-rec-tag { display: block; margin-top: 2px; font: 600 var(--fs-micro)/1 var(--font);  color: var(--accent); }
 .cmp .ic.yes { color: var(--ok); }
 .cmp .ic.no { color: var(--err); }
 .why-rec { font-size: var(--fs-ui); color: var(--text-2); }

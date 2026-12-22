@@ -1,7 +1,94 @@
 /*
- * Sistema de diseño v0 · piezas (docs/DESIGN.md). Nombres propios para no chocar con App.css, que se
+ * Sistema de diseño · piezas (docs/DESIGN.md). Nombres propios para no chocar con App.css, que se
  * va adelgazando pantalla por pantalla.
  */
+
+/* ----- Filo: de quién es el turno, en 3 px (src/ui/Badge.tsx). Lo lleno sube desde abajo ----- */
+.filo {
+  position: relative;
+  display: block;
+  flex: none;
+  justify-self: center;
+  width: 3px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 2px;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 26%, transparent);
+  transition: color 300ms, background-color 300ms;
+}
+.filo > i {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: 50% 100%;
+  transition: transform 600ms var(--ease-out);
+}
+.filo.is-work > i {
+  transform: scaleY(var(--k, 1));
+}
+.filo.is-work > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--card) 85%, transparent), transparent);
+  transform: translateY(100%);
+  animation: filo-up 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.filo.is-open > i {
+  height: 45%;
+  transform: none;
+  animation: filo-sway 1.5s ease-in-out infinite alternate;
+}
+.filo.is-open > i::after {
+  content: none;
+}
+.filo.is-turn {
+  color: var(--warn);
+}
+.filo.is-fail {
+  color: var(--err);
+}
+.filo.is-done {
+  color: var(--ok);
+}
+.filo.is-queue {
+  color: var(--muted);
+  background: repeating-linear-gradient(currentColor 0 3px, transparent 3px 5.5px);
+}
+.filo.is-seen {
+  background: none;
+}
+.filo:is(.is-queue, .is-seen) > i {
+  display: none;
+}
+@keyframes filo-up {
+  70%,
+  100% {
+    transform: translateY(-100%);
+  }
+}
+@keyframes filo-sway {
+  to {
+    transform: translateY(122%);
+  }
+}
+
+/* ----- El marcador de lo elegido: uno por lista, viaja (src/ui/motion.ts › useMarker) ----- */
+.ind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--t-travel) var(--ease-spring), width var(--t-move) var(--ease-out), height var(--t-move) var(--ease-out), opacity var(--t-quick);
+}
+.ind.is-set {
+  opacity: 1;
+}
 
 /* ----- Íconos: SVG en línea, trazo fino ----- */
 .ic {
@@ -34,7 +121,11 @@
   color: var(--text);
   background: var(--key-bg);
   box-shadow: var(--sh-key);
-  transition: transform var(--t-press) ease, box-shadow var(--t-press) ease, background var(--t-quick) ease, color var(--t-quick);
+  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-press) ease, background var(--t-quick) ease, color var(--t-quick);
+}
+.btn:active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: var(--t-press);
 }
 .btn:hover {
   background: var(--key-bg-hover);
@@ -45,7 +136,7 @@
   box-shadow: var(--sh-key-on);
 }
 .btn--primary {
-  color: var(--on-accent);
+  color: var(--kp-ink);
   background: var(--kp-bg);
   box-shadow: var(--sh-kp);
 }
@@ -132,7 +223,6 @@
   overflow-x: hidden;
   display: grid;
   padding: 4px;
-  border: 1px solid var(--border);
   border-radius: var(--r-m);
   background: var(--card);
   box-shadow: var(--sh-md);
@@ -277,8 +367,6 @@
   line-height: 1.35;
   padding: 8px 10px 3px;
   font: 600 var(--fs-micro)/1 var(--font);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 /* Microinteracciones de las listas: presionar hunde la tecla (o encoge la quieta), el caret gira al abrir,
@@ -348,17 +436,15 @@
   flex: none;
   border-radius: var(--r-s);
   font: 600 var(--fs-micro)/1 var(--font);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .state-badge--need {
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--warn-tint);
+  color: var(--warn-ink);
 }
 .state-badge--review {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .state-badge--fail {
   background: var(--err-soft);
@@ -377,10 +463,9 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
-.state-badge--run .live {
-  width: 6px;
-  height: 6px;
-  margin-right: 1px;
+.state-badge .filo {
+  height: 11px;
+  margin: 0 1px 0 2px;
 }
 .state-badge--queued {
   background: var(--sunken);
@@ -433,7 +518,7 @@
   font-size: var(--fs-micro);
 }
 
-/* Contadores: teñidos y planos. Ámbar = te necesita; azul = corre; gris = lo demás. */
+/* Contadores: teñidos y planos. Naranja = te necesita; azul = corre; gris = lo demás. */
 .counter {
   display: inline-block;
   flex: none;
@@ -464,24 +549,14 @@
   height: 16px;
   color: var(--faint);
 }
-.st-icon .spin {
-  width: 13px;
-  height: 13px;
-}
-.st-icon:is(.working, .review, .doing) {
+.st-icon.doing {
   color: var(--accent);
 }
-.st-icon:is(.waiting, .need) {
-  color: var(--warn);
-}
-.st-icon:is(.queued, .stopped) {
+.st-icon.stopped {
   color: var(--muted);
 }
 .st-icon.done {
   color: var(--ok);
-}
-.st-icon.fail {
-  color: var(--err);
 }
 
 /* Lo que corre: un punto con un anillo que late, tranquilo. */
@@ -517,18 +592,15 @@
   border-top-color: var(--on-accent);
 }
 
-/* ----- Superficies ----- */
+/* ----- Superficies: `.panel` es la hoja de una vista; el menú y la orilla la visten de vidrio (shell.css) ----- */
 .panel {
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--pane-bg);
-  -webkit-backdrop-filter: var(--pane-blur);
-  backdrop-filter: var(--pane-blur);
-  border: 1px solid var(--pane-line);
   border-radius: var(--r-l);
-  box-shadow: var(--sh-pane);
+  background: var(--lienzo-bg);
+  box-shadow: var(--sh-lienzo);
 }
 .scroll {
   flex: 1;
@@ -782,7 +854,7 @@
   position: fixed;
   left: 50%;
   bottom: 18px;
-  z-index: 60;
+  z-index: 70;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -791,8 +863,8 @@
   pointer-events: none;
 }
 /* Donde abajo está la caja para escribir (Tarea), los avisos salen arriba para no taparla. */
-.app:has(.composer) .toasts {
-  top: 14px;
+.app:has(.compose) .toasts {
+  top: calc(var(--gap) + var(--cab-h) + 12px);
   bottom: auto;
 }
 .toast {
@@ -806,10 +878,12 @@
   border-radius: var(--r-m);
   background: var(--note-bg);
   color: var(--note-ink);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
   font-size: var(--fs-ui);
   box-shadow: var(--sh-note);
   pointer-events: auto;
-  animation: toast-in var(--t-move) var(--ease-out);
+  animation: toast-in var(--t-panel) var(--ease-out);
 }
 .toast:not(:has(.toast-act)) {
   padding-right: 14px;
@@ -863,11 +937,10 @@
 .palette-project .select { max-width: min(62vw, 460px); }
 .palette-project .select .select-label { max-width: 100%; }
 /* La paleta al DS: mismo papel, velo y sombra que el conmutador y el visor; los títulos de grupo se quedan. */
-.palette-overlay { background: var(--scrim); backdrop-filter: blur(3px); }
-.palette { border-color: var(--border); box-shadow: var(--sh-float); animation: rise-in var(--t-move) var(--ease-out); }
+.palette-overlay { background: var(--scrim); -webkit-backdrop-filter: var(--blur-scrim); backdrop-filter: var(--blur-scrim); animation: fade-in var(--t-quick) var(--ease-out); }
+.palette { border: 0; box-shadow: var(--sh-float); animation: rise-in var(--t-move) var(--ease-out); }
 .palette [cmdk-list] { scroll-padding-top: 6px; }
 .palette [cmdk-group-heading] { position: sticky; top: 0; z-index: 1; background: var(--card); }
-@media (prefers-reduced-motion: reduce) { .palette { animation: none; } }
 
 /* ===== v1 · Barrido (fase 5): iconos donde había glifos de texto ===== */
 .sys.is-fail { display: flex; align-items: flex-start; gap: 6px; }

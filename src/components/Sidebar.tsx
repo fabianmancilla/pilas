@@ -11,7 +11,8 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
 import { steadyConvs, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
-import { closeOverlay, Counter, Icon, IconButton, notify, replay, StateIcon, useFlip, type IconName, type TaskState } from "../ui";
+import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, replay, useFlip, useMarker, type FiloState, type IconName } from "../ui";
+import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
 import { Bank } from "./Bank";
@@ -79,7 +80,7 @@ function Tool({ icon, label, tip, current, onClick, extra }: { icon: IconName; l
   );
 }
 
-const ICON: Record<Exclude<ConvState, "idle">, TaskState> = { turn: "need", fail: "fail", work: "working", queue: "queued", new: "done" };
+const FILO: Record<ConvState, FiloState> = { turn: "turn", fail: "fail", work: "work", queue: "queue", new: "done", idle: "seen" };
 const SAYS: Record<ConvState, string> = { turn: "tu turno", fail: "falló", work: "trabajando", queue: "en cola", new: "entregó y no la has visto", idle: "" };
 
 function ConvRow({ c, current }: { c: Conv; current: boolean }) {
@@ -94,7 +95,7 @@ function ConvRow({ c, current }: { c: Conv; current: boolean }) {
       // Lo que te espera se abre en la decisión; lo que entregó, en la entrega.
       onClick={() => (closeOverlay(), navigate({ kind: "task", id: c.task.id, focus: c.st === "turn" ? "need" : c.st === "fail" || c.st === "new" ? "delivery" : undefined }))}
     >
-      {c.st === "idle" ? <span className="st-icon" /> : <StateIcon st={ICON[c.st]} label={SAYS[c.st]} />}
+      <Filo st={FILO[c.st]} k={c.k} label={SAYS[c.st] || undefined} />
       <span className="conv-t">{c.task.title}</span>
       {c.what && <small>{c.what}</small>}
     </button>
@@ -145,14 +146,31 @@ function ProjectGroup({ g, openId, current, hold, onNew }: { g: MenuGroup; openI
   );
 }
 
+/** Una luz detrás del vidrio por cada tarea que trabaja y otra si algo te espera: se nota sin leer nada. */
+function Glow({ working, waiting }: { working: number; waiting: boolean }) {
+  return (
+    <div className="glow" aria-hidden="true">
+      {[0, 1, 2, 3].map((i) => (
+        <i key={i} className={i < working ? "is-on" : undefined} />
+      ))}
+      <b className={waiting ? "is-on" : undefined} />
+    </div>
+  );
+}
+
 export function Sidebar({
   convs,
+  testInstance,
+  sideOpen,
   onNewTask,
   running,
   onRunning,
   onNext,
 }: {
   convs: Conversations;
+  /** Instancia de prueba: base, memoria y skills aparte. */
+  testInstance: boolean;
+  sideOpen: boolean;
   /** Abre «Nueva tarea o buscar», en un proyecto si se dice. */
   onNewTask: (projectId?: string) => void;
   /** «En marcha» abierta. */
@@ -165,7 +183,9 @@ export function Sidebar({
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
   const routinesPaused = useWork((s) => s.routines.paused);
+  const active = useWork((s) => s.pool.active);
   const list = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const known = useRef<Set<string> | null>(null);
   const [hold, setHold] = useState(false);
   const openId = route.kind === "task" ? route.id : null;
@@ -174,6 +194,9 @@ export function Sidebar({
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
   const memoryReview = useMemoryReview();
   useFlip(list, [convs.all.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`).join(), hold], convs.ready);
+
+  // Un solo marcador viaja a lo elegido.
+  useMarker(scroll, '.nav-link[aria-current="page"], .conv-row[aria-current="page"]');
 
   // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de cerrados) se resalta un
   // momento en su lugar.
@@ -196,6 +219,20 @@ export function Sidebar({
 
   return (
     <aside className="panel nav-panel" id="nav-panel" aria-label="Navegación">
+      <Glow working={active} waiting={waiting > 0} />
+      {/* La ventana se arrastra desde aquí (lo que no es botón); en macOS, los semáforos van al principio. */}
+      <header className="nav-head" data-tauri-drag-region="deep">
+        <div className="nav-brand">
+          <BrandMark />
+          <BrandWord />
+          {testInstance && (
+            <em className="test-tag" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
+              Prueba
+            </em>
+          )}
+        </div>
+        <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
+      </header>
       <div className="nav-top">
         <button type="button" className="newtask" title="Nueva tarea o buscar" data-kbd="Ctrl K" onClick={() => onNewTask()}>
           <Icon name="plus" />
@@ -205,13 +242,15 @@ export function Sidebar({
       </div>
 
       <div
-        className="scroll"
+        ref={scroll}
+        className="scroll nav-scroll"
         onPointerEnter={() => {
           list.current?.querySelectorAll("[data-flip]").forEach((e) => e.getAnimations().forEach((a) => a.finish()));
           setHold(true);
         }}
         onPointerLeave={() => setHold(false)}
       >
+        <i className="ind" aria-hidden="true" />
         <nav className="nav" aria-label="Inicio">
           <button type="button" className="nav-link" aria-current={route.kind === "home" ? "page" : undefined} title="Inicio" onClick={() => (closeOverlay(), navigate({ kind: "home" }))}>
             <Icon name="home" />

@@ -2,6 +2,7 @@
  * El banco, al pie del menú: los lugares para tareas a la vez (Ajustes › Pilas), cuáles están ocupados y
  * cuánto llevan. Cuenta tareas, no subagentes (esos van en «En marcha»), y vale igual para Claude Code y GLM.
  */
+import type { CSSProperties } from "react";
 import { navigate } from "../nav";
 import { useQuietCount } from "../ui/work/Running";
 import { clock, useTick } from "../ui/work/Work";
@@ -31,12 +32,13 @@ export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En 
       <div className="bank-slots">
         {slots.map((c, i) => {
           // Ocupado, pero su tarea aún no llega a esta ventana (un instante al abrir).
-          if (!c) return <span key={i} className={`bank-slot${i < pool.active ? " is-on" : ""}`}>{i < pool.active ? "en uso" : "libre"}</span>;
+          if (!c) return <span key={i} className={`bank-slot${i < pool.active ? " is-on is-open" : ""}`}><i aria-hidden="true" /><span>{i < pool.active ? "en uso" : "libre"}</span></span>;
           const ms = now - (c.run!.startedAt ?? c.run!.createdAt);
           const ask = c.st === "turn" || c.st === "fail";
           return (
-            <button key={c.task.id} type="button" className={`bank-slot is-on${ask || c.quiet ? " is-ask" : ""}`} title={`${c.task.title}\n${c.what ?? "trabajando"} · ${clock(ms)}`} aria-label={`${c.task.title}: ${c.what ?? "trabajando"}`} onClick={() => navigate({ kind: "task", id: c.task.id })}>
-              {short(ms)}
+            <button key={c.task.id} type="button" className={`bank-slot is-on${ask || c.quiet ? " is-ask" : c.k == null ? " is-open" : ""}`} style={c.k == null ? undefined : ({ "--k": Math.max(0.08, c.k) } as CSSProperties)} title={`${c.task.title}\n${c.what ?? "trabajando"} · ${clock(ms)}`} aria-label={`${c.task.title}: ${c.what ?? "trabajando"}`} onClick={() => navigate({ kind: "task", id: c.task.id })}>
+              <i aria-hidden="true" />
+              <span>{short(ms)}</span>
             </button>
           );
         })}

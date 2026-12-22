@@ -9,7 +9,7 @@
  */
 import { memo, useMemo, useRef, useState } from "react";
 import { Button } from "../Button";
-import { StateBadge } from "../Badge";
+import { Filo, StateBadge } from "../Badge";
 import { Icon } from "../icons";
 import { replay } from "../motion";
 import { steerSubagent, stopSubagent, type SubagentView } from "../../pi/bridge";
@@ -212,7 +212,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
       {live ? (
         line ? (
           <div className={`sa-now${quiet ? " is-quiet" : ""}`}>
-            {line.running ? <span className="spin" /> : <Icon name={line.icon} small />}
+            {line.running ? <Filo st="work" /> : <Icon name={line.icon} small />}
             <span className="txt">
               <Inline text={line.text} />
             </span>
@@ -220,7 +220,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
           </div>
         ) : (
           <div className="sa-now">
-            <span className="spin" />
+            <Filo st="work" />
             <span className="txt">{a.command ? "Corriendo…" : "Empezando…"}</span>
           </div>
         )

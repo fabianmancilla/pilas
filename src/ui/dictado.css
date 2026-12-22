@@ -33,12 +33,6 @@
     box-shadow: 0 0 0 8px transparent;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .dictado-btn.is-on {
-    animation: none;
-  }
-}
-
 /* Mientras graba: nivel y reloj; mientras transcribe: el círculo que gira. */
 .dictado-rec {
   display: inline-flex;

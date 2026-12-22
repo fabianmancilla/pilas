@@ -10,9 +10,10 @@
  * `scrollAll`: el encabezado se desplaza con el contenido (encabezados altos, como el del proyecto con su
  * carpeta); sin él, el encabezado y las pestañas se quedan y solo el cuerpo se desplaza.
  */
-import { createContext, useContext, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Counter } from "./Badge";
 import { Icon, type IconName } from "./icons";
+import { useMarker } from "./motion";
 import { rovingKeys, tabStop } from "./roving";
 
 const ScrollAll = createContext(false);
@@ -44,7 +45,7 @@ export function ViewPanel({
 }) {
   const head = title !== undefined && (
     <>
-      <header className="vp-head">
+      <header className="vp-head" data-tauri-drag-region="deep">
         <div className="vp-title">
           <h1 id={`${id}-title`}>{title}</h1>
           {actions && <div className="vp-actions">{actions}</div>}
@@ -103,9 +104,12 @@ export function ViewTabs<K extends string>({
   end?: ReactNode;
   className?: string;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useMarker(box, '[aria-selected="true"]');
   return (
     <div className={["vp-tabs-row", className].filter(Boolean).join(" ")}>
-      <div className="vp-tabs" role="tablist" aria-label={label} onKeyDown={rovingKeys}>
+      <div ref={box} className="vp-tabs" role="tablist" aria-label={label} onKeyDown={rovingKeys}>
+        <i className="ind" aria-hidden="true" />
         {tabs.map((t) => (
           <button key={t.key} type="button" className="vp-tab" role="tab" aria-selected={value === t.key} tabIndex={tabStop(value === t.key)} onClick={() => onPick(t.key)}>
             {t.icon && <Icon name={t.icon} small />}
@@ -157,8 +161,11 @@ export function Segmented<V extends string>({
   className?: string;
 }) {
   const item = role === "tablist" ? "tab" : "radio";
+  const box = useRef<HTMLDivElement>(null);
+  useMarker(box, ".is-on");
   return (
     <div
+      ref={box}
       className={["segmented", size === "sm" && "segmented--sm", block && "segmented--block", className].filter(Boolean).join(" ")}
       role={role}
       aria-label={label}
@@ -166,6 +173,7 @@ export function Segmented<V extends string>({
       aria-disabled={disabled || undefined}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => rovingKeys(e)}
     >
+      <i className="ind" aria-hidden="true" />
       {options.map((o) => {
         const on = o.value === value;
         return (

@@ -1,15 +1,16 @@
 /**
- * Movimiento (docs/UX-INICIO-Y-NAVEGACION.md §4.7): duraciones y curvas iguales a los tokens de CSS.
- * Con «reducir animaciones» de Windows no hay desplazamientos: solo cambios de estado.
+ * Movimiento (docs/DESIGN.md › Movimiento): duraciones y curvas iguales a los tokens de CSS. Las cosas viajan de
+ * donde estaban a donde quedan. Con «Reducido» (o «reducir animaciones» del sistema) no hay desplazamientos: solo
+ * cambios de estado.
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { isStill } from "./look";
 
 export const EASE_OUT = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 export const EASE_IN = "cubic-bezier(0.4, 0, 1, 1)";
 
-const media = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-/** «Reducir animaciones» (se lee cada vez: Windows lo puede cambiar con Pilas abierta). */
-export const reducedMotion = () => !!media?.matches;
+/** «Movimiento: Reducido» en Ajustes o «Reducir animaciones» del sistema (se lee cada vez: puede cambiar con Pilas abierta). */
+export const reducedMotion = isStill;
 
 /** Vuelve a correr una animación de CSS quitando y poniendo su clase. */
 export function replay(el: Element | null | undefined, cls: string) {
@@ -69,4 +70,136 @@ export async function collapse(el: HTMLElement, open: boolean) {
   const frames = open ? [{ height: "0px", opacity: 0 }, { height: `${h}px`, opacity: 1 }] : [{ height: `${h}px`, opacity: 1 }, { height: "0px", opacity: 0 }];
   await el.animate(frames, { duration: open ? 260 : 200, easing: open ? EASE_OUT : EASE_IN }).finished.catch(() => undefined);
   el.style.overflow = "";
+}
+
+/**
+ * Un solo marcador que viaja a lo elegido (menú, pestañas, selector, índice): el `<i className="ind">` que es
+ * hijo directo de `box` toma el lugar y el tamaño de lo que cumple `selector`. `box` va con `position: relative`.
+ * La primera vez, o si no había nada elegido, aparece en su lugar sin recorrer la lista.
+ */
+export function useMarker(box: RefObject<HTMLElement | null>, selector: string) {
+  const place = useRef((_: boolean) => undefined as void);
+  place.current = (travel) => {
+    const root = box.current;
+    const ind = root?.querySelector<HTMLElement>(":scope > .ind");
+    if (!root || !ind) return;
+    const el = root.querySelector<HTMLElement>(selector);
+    if (!el?.offsetParent) {
+      ind.classList.remove("is-set");
+      return;
+    }
+    // Posición de acomodo, no la de pantalla: una fila que todavía se desliza ya tiene su lugar.
+    let x = 0;
+    let y = 0;
+    for (let n: HTMLElement | null = el; n && n !== root; n = n.offsetParent as HTMLElement | null) {
+      x += n.offsetLeft;
+      y += n.offsetTop;
+    }
+    const jump = !travel || !ind.classList.contains("is-set");
+    if (jump) ind.style.transition = "none";
+    ind.style.width = `${el.offsetWidth}px`;
+    ind.style.height = `${el.offsetHeight}px`;
+    ind.style.transform = `translate(${x}px, ${y}px)`;
+    ind.classList.add("is-set");
+    if (jump) {
+      void ind.offsetWidth;
+      ind.style.transition = "";
+    }
+  };
+  useLayoutEffect(() => place.current(true));
+  // Lo de adentro creció o llegó la letra: el marcador se acomoda sin viajar.
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) first = false;
+      else place.current(false);
+    });
+    for (const c of [root, ...root.children]) if (!c.classList.contains("ind")) ro.observe(c);
+    return () => ro.disconnect();
+  }, [box]);
+}
+
+// ── Crecer desde donde lo tocaste ─────────────────────────────────────────────
+
+let hit: { rect: DOMRect; at: number } | null = null;
+if (typeof document !== "undefined")
+  document.addEventListener(
+    "click",
+    (e) => {
+      const el = (e.target as Element | null)?.closest?.("[data-grow]");
+      hit = el ? { rect: (el.querySelector("[data-grow-from]") ?? el).getBoundingClientRect(), at: performance.now() } : null;
+    },
+    true,
+  );
+
+/** Lo que se abre nace en lo que tocaste (`data-grow`: una miniatura, el panel de al lado) y crece hasta su lugar. */
+export function useGrow(ref: RefObject<HTMLElement | null>, when = true) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const from = hit;
+    hit = null;
+    if (!when || !el || !from || performance.now() - from.at > 600 || reducedMotion()) return;
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height || !from.rect.width) return;
+    el.animate(
+      [
+        { transformOrigin: "0 0", transform: `translate(${from.rect.left - b.left}px, ${from.rect.top - b.top}px) scale(${from.rect.width / b.width}, ${from.rect.height / b.height})`, opacity: 0.35 },
+        { transformOrigin: "0 0", transform: "none", opacity: 1 },
+      ],
+      { duration: 430, easing: EASE_OUT },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+// ── Irse empañándose, como el vidrio ──────────────────────────────────────────
+
+/** Al desmontarse deja una copia que se empaña y se apaga (130 ms). La copia no recibe clics. */
+export function useFogOut(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    return () => {
+      if (reducedMotion() || !el.isConnected) return;
+      const r = el.getBoundingClientRect();
+      const ghost = el.cloneNode(true) as HTMLElement;
+      ghost.querySelectorAll("iframe, video").forEach((x) => x.remove());
+      for (const x of [ghost, ...ghost.querySelectorAll("[id]")]) x.removeAttribute("id");
+      ghost.inert = true;
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.classList.add("se-va");
+      Object.assign(ghost.style, { position: "fixed", inset: "auto", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: "0", animation: "none", pointerEvents: "none" });
+      // En modo estricto React monta, desmonta y vuelve a montar: si sigue ahí, no se fue.
+      queueMicrotask(() => {
+        if (el.isConnected) return;
+        document.body.append(ghost);
+        ghost.animate([{ opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(7px)" }], { duration: 130, easing: EASE_IN, fill: "forwards" });
+        setTimeout(() => ghost.remove(), 130);
+      });
+    };
+  }, [ref]);
+}
+
+// ── Tu mensaje sale de la caja y llega a su lugar ─────────────────────────────
+
+let launch: { rect: DOMRect; at: number; last: Element | null } | null = null;
+const lastMine = () => [...document.querySelectorAll(".conv-col .me")].pop() ?? null;
+/** Al mandar: de dónde sale. */
+export function launchFrom(box: Element | null | undefined) {
+  if (box) launch = { rect: box.getBoundingClientRect(), at: performance.now(), last: lastMine() };
+}
+/** Tras acomodar la conversación: si ya está tu mensaje, llega desde la caja. */
+export function landMessage() {
+  if (!launch) return;
+  if (performance.now() - launch.at > 4000) return void (launch = null);
+  const me = lastMine();
+  if (!me || me === launch.last) return;
+  const { rect } = launch;
+  launch = null;
+  if (reducedMotion()) return;
+  const b = me.getBoundingClientRect();
+  (me as HTMLElement).style.animation = "none";
+  me.animate([{ transform: `translate(${Math.min(0, rect.left - b.left) / 3}px, ${rect.top - b.top}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: 430, easing: EASE_OUT });
 }

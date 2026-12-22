@@ -4,10 +4,6 @@
  * margen y el mismo lugar para la barra (`scrollbar-gutter`), y adentro una columna centrada de
  * `--np-max`. Así el título, el texto y las tarjetas empiezan en el mismo punto a cualquier ancho.
  */
-.app > .main.main--flush {
-  padding: 0;
-  overflow: hidden;
-}
 .np {
   --np-pad: 24px;
   --np-max: 1040px;
@@ -15,6 +11,10 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-l);
+  background: var(--lienzo-bg);
+  box-shadow: var(--sh-lienzo);
 }
 .np > .np-head {
   padding-inline: var(--np-pad);

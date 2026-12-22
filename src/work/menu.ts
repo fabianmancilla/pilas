@@ -20,6 +20,8 @@ export type Conv = {
   extra: string | null;
   /** Algo de fondo lleva rato sin señales: la palabra va en ámbar. */
   quiet: boolean;
+  /** Avance del plan, de 0 a 1; `null` si trabaja sin plan o no trabaja. */
+  k: number | null;
   /** Última vez que pasó algo (ms). */
   at: number;
 };
@@ -38,17 +40,25 @@ export type ConvContext = {
   now: number;
 };
 
-function steps(run: Run): string {
+function plan(run: Run | null): { done: number; n: number } | null {
   try {
-    const p = JSON.parse(run.planJson ?? "null") as { steps?: string[]; done?: number } | null;
+    const p = JSON.parse(run?.planJson ?? "null") as { steps?: string[]; done?: number } | null;
     const n = p?.steps?.length ?? 0;
     const done = p?.done ?? 0;
-    if (n > 1 && done < n) return `paso ${done + 1} de ${n}`;
+    return n > 1 && done < n ? { done, n } : null;
   } catch {
-    /* plan ilegible: se dice «trabajando» */
+    return null; // plan ilegible: se dice «trabajando»
   }
-  return "trabajando";
 }
+/** Cuánto lleva del plan, de 0 a 1; `null` sin plan. */
+export const progressOf = (run: Run | null): number | null => {
+  const p = plan(run);
+  return p && p.done / p.n;
+};
+const steps = (run: Run) => {
+  const p = plan(run);
+  return p ? `paso ${p.done + 1} de ${p.n}` : "trabajando";
+};
 
 export function convOf(task: Task, run: Run | null, ctx: ConvContext): Conv {
   const at = Math.max(task.updatedAt ?? 0, run?.endedAt ?? 0, run?.startedAt ?? 0);
@@ -57,7 +67,7 @@ export function convOf(task: Task, run: Run | null, ctx: ConvContext): Conv {
   const n = countRunning(run ? (ctx.background[run.id] ?? []) : [], ctx.now, asking);
   // Lo de fondo se dice después del estado: «tu turno · 3 en marcha», «paso 2 de 5 · 1 sin novedad».
   const extra = n.quiet ? `${n.quiet} sin novedad` : n.alive ? `${n.alive} en marcha` : "";
-  const say = (st: ConvState, word: string | null): Conv => ({ task, run, st, what: [word, extra].filter(Boolean).join(" · ") || null, extra: extra || null, quiet: n.quiet > 0, at });
+  const say = (st: ConvState, word: string | null): Conv => ({ task, run, st, what: [word, extra].filter(Boolean).join(" · ") || null, extra: extra || null, quiet: n.quiet > 0, k: st === "work" ? progressOf(run) : null, at });
   if (need === "failure" || run?.state === "failed") return say("fail", "falló");
   if (asking || need) return say("turn", "tu turno");
   if (run?.state === "queued") return say("queue", "en cola");

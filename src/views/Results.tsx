@@ -6,7 +6,9 @@
  * intento quedarse. También los diálogos de *Otro intento* y *Descartar*.
  */
 import { Icon } from "../ui/icons";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useFogOut } from "../ui/motion";
+import { Over } from "../ui/Over";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
@@ -391,12 +393,16 @@ function Modal({ label, onClose, children }: { label: string; onClose: () => voi
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
+  const veil = useRef<HTMLDivElement>(null);
+  useFogOut(veil);
   return (
-    <div className="palette-overlay" onMouseDown={onClose}>
-      <div className="dialog" role="dialog" aria-label={label} onMouseDown={(e) => e.stopPropagation()}>
-        {children}
+    <Over>
+      <div ref={veil} className="palette-overlay" onMouseDown={onClose}>
+        <div className="dialog" role="dialog" aria-label={label} onMouseDown={(e) => e.stopPropagation()}>
+          {children}
+        </div>
       </div>
-    </div>
+    </Over>
   );
 }
 

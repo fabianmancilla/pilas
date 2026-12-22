@@ -5,7 +5,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
-import { Tag, type StateTone } from "../Badge";
+import { Filo, Tag, type FiloState } from "../Badge";
 import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, plain } from "./describe";
 import { creationKind } from "./creations";
@@ -180,7 +180,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
       }}
     >
       <span className="rc">{canOpen && <Icon name="chev" small />}</span>
-      {running && !waiting ? <span className="spin" /> : <Icon name={waiting ? "lock" : icon} />}
+      {running && !waiting ? <Filo st="work" /> : <Icon name={waiting ? "lock" : icon} />}
       <div className="what">
         <span>
           <Inline text={title} />
@@ -368,7 +368,7 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen, onPrev
 /** Miniatura de lo que se escribió (sin scripts: solo cómo se ve); un clic la abre en la vista previa. */
 function Thumb({ html, svg, onClick }: { html: string; svg: string; onClick: () => void }) {
   return (
-    <button type="button" className="pv-thumb" onClick={onClick} aria-label="Abrir en la vista previa">
+    <button type="button" className="pv-thumb" data-grow onClick={onClick} aria-label="Abrir en la vista previa">
       {html ? <iframe sandbox="" tabIndex={-1} title="Miniatura" srcDoc={html} loading="lazy" /> : <img alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />}
       <span className="pv-thumb-cta">
         <Icon name="preview" small />
@@ -436,23 +436,23 @@ export function SysLine({ text, tone }: { text: string; tone?: "info" | "warn" |
 }
 
 export type StatusTone = "run" | "need" | "review" | "fail" | "ok" | "queued" | "idle";
-const STATUS_BADGE: Record<StatusTone, [StateTone, string, IconName | undefined]> = {
-  run: ["run", "Trabajando", undefined],
-  need: ["need", "Te necesita", "alert"],
-  review: ["review", "Para revisar", "eye"],
-  fail: ["fail", "Falló", "fail"],
-  ok: ["ok", "Hecha", "check"],
-  queued: ["queued", "En cola", "clock"],
-  idle: ["queued", "Lista", "circle"],
+const STATUS: Record<StatusTone, [FiloState, string]> = {
+  run: ["work", "Trabajando"],
+  need: ["turn", "Te necesita"],
+  review: ["done", "Entregó"],
+  fail: ["fail", "Falló"],
+  ok: ["done", "Hecha"],
+  queued: ["queue", "En cola"],
+  idle: ["queue", "Lista"],
 };
 
 /**
  * La línea de estado (§8): si va bien, si te necesita o si falló, con la acción que toca (íconos con
  * ayuda). Discreta, bajo la caja de escribir y su selector de modelo; el encabezado no repite el estado.
  */
-export function StatusLine({ tone, label, since, actions, children }: { tone: StatusTone; label?: string; since?: number | null; actions?: ReactNode; children: ReactNode }) {
+export function StatusLine({ tone, label, since, k, actions, children }: { tone: StatusTone; label?: string; since?: number | null; /** Avance del plan (0 a 1), si lo hay. */ k?: number | null; actions?: ReactNode; children: ReactNode }) {
   useTick(!!since);
-  const [, text] = STATUS_BADGE[tone];
+  const [filo, text] = STATUS[tone];
   const [prev, setPrev] = useState(tone);
   const arrive = prev !== tone && (tone === "need" || tone === "fail" || tone === "review");
   useEffect(() => {
@@ -461,7 +461,7 @@ export function StatusLine({ tone, label, since, actions, children }: { tone: St
   }, [tone]);
   return (
     <div className={`sline s-${tone}${arrive ? " arrive" : ""}`} role="status">
-      <i className="sdot" aria-hidden="true" />
+      <Filo st={filo} k={k} />
       <span className="lbl">{label ?? text}</span>
       <span className="what">{children}</span>
       {since ? (

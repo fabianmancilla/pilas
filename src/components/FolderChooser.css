@@ -10,8 +10,6 @@
 .fc h5 {
   margin: 4px 8px 6px;
   font: 600 var(--fs-micro)/1 var(--font);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 .fc .facts {

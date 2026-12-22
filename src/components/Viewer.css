@@ -8,7 +8,8 @@
   justify-content: center;
   padding: 22px;
   background: var(--scrim);
-  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: var(--blur-scrim);
+  backdrop-filter: var(--blur-scrim);
   animation: fade-in var(--t-quick) var(--ease-out);
 }
 .viewer {
@@ -16,12 +17,10 @@
   height: min(880px, 92vh);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  border: 1px solid var(--border);
+  overflow: hidden;
   border-radius: var(--r-l);
-  background: var(--card);
+  background: var(--lienzo-bg);
   box-shadow: var(--sh-float);
-  transform-origin: 50% 40%;
-  animation: rise-in var(--t-move) var(--ease-out);
 }
 .viewer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--hairline); }
 .viewer-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font: 600 var(--fs-ui)/1 var(--font); color: var(--text); }
@@ -60,4 +59,3 @@
   .viewer-body:has(.viewer-thumbs) { grid-template-columns: minmax(0, 1fr); }
   .viewer-foot { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .viewer-overlay, .viewer { animation: none; } }

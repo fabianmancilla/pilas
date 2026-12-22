@@ -6,11 +6,12 @@
  */
 import { BlockCatalog } from "./BlockCatalog";
 import { PiSection } from "./PiSection";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
-import { Button, ViewBody, ViewPanel } from "../ui";
+import { Button, Segmented, useMarker, ViewBody, ViewPanel } from "../ui";
+import { setLook, useLook, type Look } from "../ui/look";
 import { navigate, type SettingsSection } from "../nav";
 import {
   getSetting,
@@ -300,6 +301,8 @@ const SECTIONS: Array<[SettingsSection, string]> = [
 /** Una sección a la vez, con su índice a la izquierda. `section`: cuál (p. ej. «pi», desde el aviso de versión
  *  nueva en Inicio); cambiar de sección es navegar: Alt+← vuelve. */
 export function SettingsView({ section = "general" }: { section?: SettingsSection } = {}) {
+  const index = useRef<HTMLElement>(null);
+  useMarker(index, "[aria-current]");
   const { k, reload } = useKnowledge(knowledgeGlobal, "global");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
@@ -362,7 +365,9 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
 
   const page: Record<SettingsSection, () => ReactNode> = {
     general: () => (
-      <Section title="General">
+      <>
+      <LookSection />
+      <Section title="Trabajo y avisos">
         <label className="setting-row">
           <span>Tareas trabajando a la vez</span>
           <input
@@ -405,6 +410,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
           </Button>
         </div>
       </Section>
+      </>
     ),
     permissions: () => (
       <Section title="Permisos">
@@ -491,7 +497,8 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
     >
       <ViewBody wide>
         <div className="set-cols">
-          <nav className="set-index" aria-label="Secciones de Ajustes">
+          <nav ref={index} className="set-index" aria-label="Secciones de Ajustes">
+            <i className="ind" aria-hidden="true" />
             {SECTIONS.map(([key, label]) => (
               <button key={key} type="button" aria-current={key === section ? "page" : undefined} onClick={() => navigate({ kind: "settings", section: key })}>
                 {label}
@@ -504,5 +511,56 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
         </div>
       </ViewBody>
     </ViewPanel>
+  );
+}
+
+/** Aspecto: cómo se ve Pilas en esta computadora. Cambia al momento; «Sistema» sigue a macOS o Windows. */
+function LookSection() {
+  const look = useLook();
+  // La luz del tema se abre desde el botón que se tocó.
+  const pick = (patch: Partial<Look>) => setLook(patch, document.activeElement);
+  return (
+    <Section title="Aspecto">
+      <div className="setting-row">
+        <span id="look-theme">Tema</span>
+        <Segmented
+          size="sm"
+          labelledBy="look-theme"
+          value={look.theme}
+          onChange={(theme) => pick({ theme })}
+          options={[
+            { value: "system", label: "Sistema" },
+            { value: "day", label: "Día" },
+            { value: "night", label: "Noche" },
+          ]}
+        />
+      </div>
+      <div className="setting-row">
+        <span id="look-glass">Vidrio</span>
+        <Segmented
+          size="sm"
+          labelledBy="look-glass"
+          value={look.glass}
+          onChange={(glass) => pick({ glass })}
+          options={[
+            { value: "frost", label: "Esmerilado" },
+            { value: "solid", label: "Sólido", title: "Sin ver a través: más ligero para el equipo" },
+          ]}
+        />
+      </div>
+      <div className="setting-row">
+        <span id="look-motion">Movimiento</span>
+        <Segmented
+          size="sm"
+          labelledBy="look-motion"
+          value={look.motion}
+          onChange={(motion) => pick({ motion })}
+          options={[
+            { value: "full", label: "Completo" },
+            { value: "reduced", label: "Reducido" },
+          ]}
+        />
+      </div>
+    </Section>
   );
 }

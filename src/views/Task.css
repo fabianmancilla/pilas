@@ -1,9 +1,14 @@
 /*
- * Tarea: la conversación ocupa toda la vista; su encabezado va en la barra de la ventana (`.cab`) y lo demás
+ * Tarea: la conversación ocupa toda la vista; su encabezado va sobre ella, en vidrio (`.cab`) y lo demás
  * en la Ficha, el panel de la orilla (App.tsx). La conversación misma se viste con src/ui/work/work.css.
  */
 .task-body.is-conv { grid-template-columns: minmax(0, 1fr); }
 .task-body.is-conv > .chat { overflow: hidden; }
+
+.results-stream { padding-top: calc(var(--cab-pad) + 16px); }
+/* Un aviso de la rutina va fijo debajo del encabezado: ya nada pasa por detrás. */
+.task > .rt-banner { margin: calc(var(--cab-h) + 10px) 16px 0; }
+.task:has(> .rt-banner) { --cab-pad: 0px; }
 
 /* La caja de escribir y la línea de estado, abajo de la conversación. */
 .conv-dock { flex: none; }
@@ -17,7 +22,7 @@
 .ctx-plan li > .ic, .ctx-plan li > .spin { margin-top: 2px; }
 .ctx-plan li.is-done > .ic { color: var(--ok); }
 .ctx-plan li.is-now { color: var(--text); font-weight: 600; }
-.ctx-plan li.is-now > .spin { width: 12px; height: 12px; }
+.ctx-plan li.is-now > .filo { height: 14px; margin-top: 2px; }
 .ctx-plan li.is-todo { color: var(--muted); }
 .ctx-plan li.is-todo > .ic { color: var(--faint); }
 .ctx-more { margin: 2px 6px 6px; font-size: var(--fs-ui); }
@@ -34,7 +39,7 @@
 .ctx-ag:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ctx-ag:disabled { cursor: default; }
 .ag-dot { display: grid; place-items: center; width: 14px; height: 14px; }
-.ag-dot .spin { width: 12px; height: 12px; }
+.ag-dot .filo { height: 14px; }
 .ag-done .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .ag-fail .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
 .ag-stop .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--faint); }
@@ -46,15 +51,14 @@
 /* Contexto › Corriendo ahora: el agente principal no es botón (no tiene tarjeta a la cual ir). */
 div.ctx-ag { cursor: default; }
 div.ctx-ag:hover { background: none; }
-.ag-wait .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .ctx-files-sum .ctx-n { color: var(--text); }
 .ctx-actions { display: flex; flex-wrap: wrap; gap: 0 4px; }
 
-/* ===== El encabezado de la conversación, en la barra de la ventana ===== */
-.cab { container: cab / inline-size; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding-left: 6px; }
+/* ===== El encabezado de la conversación ===== */
+.cab { container: cab / inline-size; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .cab-name { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cab-project { flex: 0 1 auto; min-width: 48px; max-width: 36%; padding: 5px 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: 500 var(--fs-body)/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
-.cab-project:hover { background: var(--hover-pane); color: var(--accent); }
+.cab-project:hover { background: var(--hover); color: var(--accent); }
 .cab-name > .tag { flex: none; }
 .cab-sep { flex: none; color: var(--faint); }
 .cab h1 { flex: 0 1 auto; min-width: 0; margin: 0; font: var(--w-display) var(--fs-body)/1.3 var(--font); letter-spacing: var(--ls-display); }
@@ -62,10 +66,10 @@ div.ctx-ag:hover { background: none; }
 .cab h1:has(input) { flex: 1 1 auto; }
 .cab h1 > input { width: 100%; }
 .cab-acts { flex: none; display: flex; align-items: center; gap: 2px; }
-.cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: 500 var(--fs-ui)/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), box-shadow var(--t-quick), transform var(--t-press); }
-.cab-btn:hover:not(:disabled) { background: var(--hover-pane); color: var(--text); }
-.cab-btn:active:not(:disabled) { transform: scale(0.96); }
-.cab-btn[aria-pressed="true"] { background: var(--sel-bg); box-shadow: var(--sh-sel); color: var(--accent); }
+.cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: 500 var(--fs-ui)/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), transform var(--t-move) var(--ease-spring); }
+.cab-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.cab-btn:active:not(:disabled) { transform: scale(0.95); transition-duration: var(--t-press); }
+.cab-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .cab-btn:disabled { opacity: 0.5; cursor: default; }
 .cab-btn > .n { margin-left: 5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .cab :is(.cab-project, .cab-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

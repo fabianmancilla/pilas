@@ -119,13 +119,15 @@
   cursor: pointer;
   opacity: 0;
 }
-.pj-row > .st-icon {
+/* El filo ocupa lo mismo que la casilla que lo releva: el título no se corre. */
+.pj-row > .filo {
+  margin: 0 7px 0 6px;
   transition: opacity var(--t-quick);
 }
 .pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check {
   opacity: 1;
 }
-.pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check ~ .st-icon {
+.pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check ~ .filo {
   opacity: 0;
 }
 .pj-main {
@@ -224,10 +226,15 @@
 .pj-row:is(:hover, :focus-within) > :is(.pj-who, .pj-when) {
   opacity: 0;
 }
-@container vp (max-width: 620px) {
+@container vp (max-width: 760px) {
   .pj-who {
     display: none;
   }
+  .pj-ms {
+    max-width: 140px;
+  }
+}
+@container vp (max-width: 620px) {
   /* Las acciones necesitan su lugar: el título se los deja. */
   .pj-row:is(:hover, :focus-within) > .pj-main {
     margin-right: 60px;

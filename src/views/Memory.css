@@ -241,12 +241,6 @@
     opacity: 0.3;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mm-dot.is-wait {
-    animation: none;
-  }
-}
-
 /* Tarjetas (Por revisar, nota abierta, enseñar, llevar, traer) */
 .mm-card,
 .mm-rcard,
@@ -635,7 +629,7 @@
   margin: 4px 0 6px;
   font: 600 var(--fs-meta) var(--font);
   color: var(--muted);
-  text-transform: uppercase;
+  
   letter-spacing: 0.04em;
 }
 .mm-history ol {
@@ -720,10 +714,10 @@
   flex-wrap: wrap;
   gap: 6px;
   border-radius: var(--r-l);
-  background: var(--pane-bg);
-  -webkit-backdrop-filter: var(--pane-blur);
-  backdrop-filter: var(--pane-blur);
-  box-shadow: var(--sh-md);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--sh-glass);
 }
 .mm-selbar-n {
   font: 600 var(--fs-ui) var(--font);

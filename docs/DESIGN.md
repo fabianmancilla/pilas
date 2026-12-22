@@ -1,8 +1,8 @@
-# Sistema de diseño (v1)
+# Sistema de diseño (Celda)
 
 Vive en `src/ui/` (CSS con variables y componentes React pequeños, sin dependencias nuevas). Las pantallas lo importan de `../ui`. `main.tsx` carga `ui/index.css` antes que todo, así que lo de cada pantalla se apoya en él.
 
-El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. La maqueta de referencia es `Inicio v15.html` (las maquetas de diseño viven fuera de este repo).
+El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. El estilo es **Celda** (21-dic-2026): zinc, una letra hecha para no confundir `1 l I` ni `0 O`, dos colores con un solo significado cada uno y vidrio solo en lo que flota. Donde aquellos documentos digan «cuadrícula», «azul marino» o «Inter», vale esto. La maqueta vive fuera del repo.
 
 **Regla:** una pantalla nueva o rediseñada usa solo esto. `App.css` viste lo que aún no pasa al sistema (Proyecto, Tarea, Ruta, Rutinas, Ajustes, Ctrl+K y los diálogos) y se adelgaza pantalla por pantalla (F5.4). Para no chocar con él, las clases del sistema tienen nombres propios (`.btn--primary`, `.state-badge`, `.tag`, `.nav-panel`, `.now-panel`…).
 
@@ -11,47 +11,57 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | Archivo | Qué tiene |
 |---|---|
 | `tokens.css` | Color, tipografía, radios, sombras, movimiento, `@keyframes` y las variables registradas de los paneles (`--side-k`, `--now-k`) |
-| `components.css` | Íconos, botones, etiquetas, superficies, resultado en su lugar, ayudas y avisos |
+| `look.ts` | Aspecto: tema, vidrio y movimiento (`startLook`, `setLook`, `useLook`, `useNight`) |
+| `components.css` | Filo, marcador, íconos, botones, etiquetas, superficies, resultado en su lugar, ayudas y avisos |
 | `shell.css` | Estructura de la ventana: menú, vista y la orilla de la conversación (Ficha o Artifacts), el banco, asas y lo adaptable |
 | `icons.tsx` | `Icon`, `EdgeIcon` |
 | `Button.tsx` | `Button`, `IconButton`, `SplitButton`, `PopMenu` |
-| `Badge.tsx` | `StateBadge`, `Tag`, `Counter` |
+| `Badge.tsx` | `Filo`, `StateBadge`, `StateIcon`, `Tag`, `Counter` |
+| `Over.tsx` | Lo que va encima de toda la ventana (visor, diálogos), fuera de la hoja |
 | `toast.tsx` | `notify`, `dismissToast`, `undoLast`, `ToastHost` |
 | `tooltip.ts` | `installTooltips` |
 | `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
-| `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse` |
+| `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse`, `useMarker`, `useGrow`, `useFogOut`, `launchFrom`/`landMessage` |
 | `blocks/` | Bloques que escribe el modelo (F5.3b): `spec.ts` (catálogo), `Blocks.tsx` (`Block`) y `blocks.css` |
 | `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`), `Running.tsx` + `running.css` («En marcha») y `work.css` |
 
 ## Tokens
 
-**Color** (solo por variable; nada de colores sueltos en las pantallas):
+**Todo color, tamaño de letra y radio sale de `tokens.css`** y `scripts/ui/tokens-test.ts` lo cuida: falla si otra hoja escribe uno a mano o usa una variable que nadie define. El día va en `:root`; la noche redefine lo mismo en `[data-theme="night"]`.
 
 | Papel | Variables |
 |---|---|
-| Fondo (una cuadrícula de borde a borde) | `--bd-base`, `--grid`, `--bd-light-1`, `--bd-light-2` |
-| Superficies | `--pane-bg` (vidrio de los paneles), `--surface-2` (tarjetas), `--sunken` (hundido) |
-| Bordes | `--hairline`, `--border`, `--border-strong` |
-| Texto | `--text`, `--text-2`, `--muted`, `--faint` |
-| Acento (azul marino) | `--accent`, `--accent-hover`, `--accent-soft` |
-| Estados | `--ok`/`--ok-soft` (hecha), `--warn`/`--warn-soft`/`--warn-tint`/`--warn-ink` (te necesita), `--err`/`--err-soft` (falló) |
-| Campos tallados | `--well-bg` (su fondo; el hundido es `--sh-well`) |
+| Superficies | `--desk` (escritorio) · `--lienzo-bg` (la hoja) · `--card` (tarjeta) · `--sunken`, `--code-bg`, `--well-bg` (hundido) · `--page` (contenido ajeno: blanco también de noche) |
+| Líneas y texto | `--hairline`, `--border`, `--border-strong` · `--text`, `--text-2`, `--muted`, `--faint` |
+| **Azul: es de Pilas** (trabaja, se puede tocar) | `--accent`, `--accent-soft`, `--accent-line`, `--on-accent`, `--ring` |
+| **Naranja: es tuyo** (te toca, te espera, lleva rato callado) | `--warn`, `--warn-soft`, `--warn-tint`, `--warn-line`, `--warn-ink` |
+| Entregado y hecho: tinta | `--ok`, `--ok-soft`, `--ok-line` |
+| Falló | `--err`, `--err-soft`, `--err-line`, `--err-ink` |
+| Tu mensaje | `--me-bg`, `--me-ink` |
+| Diferencias y código | `--add-*`, `--del-*`, `--syn-*` |
+| Grupos (memoria, agentes) | `--cat-0` … `--cat-11`: no dicen nada más |
 
-**Tipografía (v1):** **Inter para todo** — UI, prosa y títulos — embebida (`ui/fonts/Inter-var-latin.woff2`, variable 100–900, SIL OFL 1.1; declarada en `ui/fonts.css`) para que Pilas se vea igual en macOS y en Windows. `--font` la usa con respaldo de Segoe UI/system-ui. El trato **display** (`--w-display: 700`, `--ls-display: -0.022em`) no es otra cara: es Inter a 700 con el tracking apretado, y va en los títulos de respuesta (`h1`–`h4`), el título de la decisión, el título de la tarea y la marca de Pilas; los encabezados de tabla van en versalitas (11.5 px, tracking 0.04 em). `--mono` (Cascadia/JetBrains/Consolas) solo en comandos, rutas y tiempos. Escala: 12 · 13 · 14 · 16 (prosa) · 17 (decisión) · 20. La prosa en Inter y no en serif: decisión de Fabian (18-dic) tras comparar Fraunces, Source Serif 4, Newsreader y Literata en `~/Desktop/outputs/pilas/redisenio/tipografias.html`.
+**Vidrio esmerilado.** Solo lo que flota sobre algo, en tres niveles: `--pane-bg` (menú y Ficha: detrás no pasa nada, no gasta desenfoque) · `--glass-bar` + `--blur-bar` (encabezado de la conversación y lo que pasa tras la caja de escribir) · `--glass` + `--blur` (bandeja y panel «En marcha», barra de selección), con `--glass-need` cuando te toca. Todos llevan su canto de luz (`--sh-glass`) y un grano fino. Lo que se lee largo va siempre sobre papel. Los menús y listas son sólidos: nacen dentro de algo que ya tiene vidrio y el suyo no vería lo de atrás. Con «Vidrio: Sólido» o «Reducir transparencia» del sistema (`data-glass="solid"`) son las mismas piezas sin ver a través.
 
-**Forma:** radios `--r-s` 6, `--r-m` 10, `--r-l` 14; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
+**Tipografía:** **Atkinson Hyperlegible Next** para todo y **Atkinson Hyperlegible Mono** solo en comandos, rutas y tiempos (Braille Institute, SIL OFL 1.1; `ui/fonts/`, variables 200–800). Embebidas, para que Pilas se vea igual en macOS y en Windows. No traen flechas ni ✓: esos los pone la letra del sistema. Los títulos son la misma letra a `--w-display` (680) y `--ls-display`. Sin versalitas. Siete tamaños por lo que son: `--fs-micro` 11.5 (globo, tecla) · `--fs-meta` 12.5 (dato) · `--fs-ui` 13.5 · `--fs-body` 14.5 · `--fs-prose` 16 · `--fs-title` 17.5 · `--fs-big` 21.
 
-**Volumen «Sutil»** (una sola luz, arriba a la izquierda: sombras abajo y un poco a la derecha, brillos en los cantos de arriba y de la izquierda):
+**Forma:** radios `--r-xs` 4, `--r-s` 5, `--r-m` 9, `--r-l` 13; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
+
+**Volumen** (una sola luz, arriba a la izquierda: sombras abajo y un poco a la derecha, brillos en los cantos de arriba y de la izquierda):
 
 | Variable | Para |
 |---|---|
-| `--sh-xs` | controles chicos |
-| `--sh-card` · `--sh-md` | tarjeta en reposo · al pasar el ratón o elegida |
-| `--sh-pane` · `--pane-blur` | paneles de vidrio |
-| `--groove` | carril «Profundo» donde se mete cada botón |
-| `--sh-well` | campos tallados (cajas de respuesta) |
+| `--sh-xs` · `--sh-sel` | controles chicos · lo elegido en el menú |
+| `--sh-card` · `--sh-md` | tarjeta en reposo · al pasar el ratón, o una lista abierta |
+| `--sh-lienzo` · `--sh-glass` · `--sh-float` | la hoja · el vidrio · lo que va encima de todo |
+| `--groove` | carril donde se mete cada botón |
+| `--sh-well` | campos tallados |
 
-**Movimiento:** `--t-press` 80 ms (presionar), `--t-quick` 140 ms (cambios chicos), `--t-move` 240 ms (abrir y cerrar), `--t-emph` 450 ms (énfasis), `--t-panel` 300 ms (paneles). Curvas: `--ease-out` al entrar, `--ease-in` al salir, `--ease-spring` solo en contadores y `--ease-panel` en los paneles.
+**Movimiento:** `--t-press` 80 ms, `--t-out` 130 (irse), `--t-quick` 140 (cambios chicos), `--t-move` 240 (abrir), `--t-panel` 300 (paneles), `--t-travel` 380 (el marcador), `--t-emph` 450. Curvas: `--ease-out` al entrar, `--ease-in` al salir, `--ease-spring` solo en lo que tocas o viaja, `--ease-panel` en los paneles.
+
+## Aspecto
+
+Ajustes › General › **Aspecto** (`look.ts`; se guarda en esta computadora): **Tema** Sistema · Día · Noche; **Vidrio** Esmerilado · Sólido; **Movimiento** Completo · Reducido. `startLook()` pone `data-theme`, `data-glass` y `data-motion` en la raíz antes de pintar (`main.tsx`), también en las ventanas aparte. Lo que se dibuja con los colores del tema (Mermaid) se vuelve a pintar con `useNight()`. La barra de la ventana en Windows sigue el tema: exige `core:window:allow-set-theme`.
 
 ## Acciones
 
@@ -74,9 +84,11 @@ Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta 
 
 Planas: sin brillo ni sombra.
 
-- `StateBadge`: el tipo de aviso con palabra, color e ícono. Tonos: `need` (ámbar: «Te necesita», «Pregunta»), `review` (azul: «Para revisar»), `fail` (rojo: «Falló»), `ok` (verde) y `routine` (gris: «Rutina»).
+- **`Filo`: de quién es el turno, en 3 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work` azul (con `k`, avance **conocido** del plan, se llena desde abajo; sin él va y viene: un nivel inventado se leería como dato) · `turn` naranja · `fail` rojo · `done` tinta (entregó) · `queue` punteado · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
+
+- `StateBadge`: el tipo de aviso con palabra, color e ícono. Tonos: `need` (naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok` y `review` (tinta), `routine` (gris: «Rutina»), `run` (azul, con su filo) y `queued` (gris).
 - `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo. `icon` pone un ícono chico antes, `tone="accent"` dice a qué pertenece («ya es «Pilas»») y `small` es para filas densas (listas de carpetas).
-- `Counter`: un número teñido. `warn` (ámbar) si algo te necesita, `run` (azul) para lo que corre y `calm` (gris) para lo demás; da un brinco breve cuando cambia.
+- `Counter`: un número teñido. `warn` (naranja) si algo te necesita, `run` (azul) para lo que corre y `calm` (gris) para lo demás; da un brinco breve cuando cambia.
 
 El modelo y el costo no van en las tarjetas: se ven en la tarea.
 
@@ -91,17 +103,18 @@ SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 p
 
 ## Estructura de la ventana
 
-**v1: la barra de títulos es de la app** (`components/Toolbar.tsx`, `.toolbar`). `.app` tiene dos renglones: la barra (`--tb-h`, 38 px) arriba, y abajo las tres columnas. La barra arrastra la ventana con `data-tauri-drag-region` en el elemento que recibe el mousedown (la barra, la marca y el hueco central; los controles no lo llevan); **exige `core:window:allow-start-dragging` y `core:window:allow-internal-toggle-maximize` en `capabilities/default.json`** — `core:default` no los trae y sin ellos el arrastre falla en silencio. Doble clic en la barra = zoom. `-webkit-app-region` no sirve: WKWebView lo ignora. A la izquierda la marca y el asa del menú; el resto es de la vista (`#tb-slot`): la conversación pone ahí su encabezado por un portal. En macOS la ventana no tiene barra nativa (`src-tauri/tauri.macos.conf.json`: `titleBarStyle: Overlay`, `hiddenTitle`, semáforos en `16, 19`: la `y` de `trafficLightPosition` no es el hueco superior sino el alto extra del contenedor de la barra — AppKit deja los botones 7 px sobre su fondo, así que el hueco real es `y − 7`; 19 los centra en los 38 px) y `.app.is-mac` fija `--lights-inset: 84px` para que la marca empiece después de los semáforos; en Windows la barra nativa se queda y el hueco es 0. Con menos de 900 px, los paneles que salen encima empiezan debajo de la barra.
+Sobre el escritorio (`--desk`) flotan, con `--gap` (10 px) alrededor, el **menú** de vidrio (`.nav-panel`), la **hoja** de papel (`.main`: `.lienzo` en Inicio y la conversación, `.panel` en las demás vistas) y, **solo en una conversación** (clase `has-now`), la orilla derecha (`.now-panel`): la **Ficha**, de vidrio, o **Artifacts**, de papel.
 
-Debajo de la barra, `.app` es una rejilla de tres columnas: el menú (`.nav-panel`), la vista (`.main`; en Inicio, `.main.main--home`) y, **solo en una conversación** (clase `has-now`), su orilla derecha (`.now-panel`): la **Ficha** o **Artifacts**.
-
-- Cada panel se mueve con una variable registrada: `--side-k` y `--now-k` (1 = afuera, 0 = recogido). De ella salen el ancho de su columna, la posición del panel y la de su asa, el velo y qué tanto se ve cada cosa (`--full`: lo que solo vive en el menú completo; `--mini`: lo que solo vive en la barra de íconos; `--room-r`: el lugar de la orilla derecha).
-- El menú va de `--side-w` (232 px) a `--rail` (56 px) y nunca desaparece. La orilla mide `--now-w` (300 px), empieza guardada y se abre desde los botones del encabezado. Con Artifacts se ensancha a la mitad de lo que queda junto al menú (`panels.nowW`; se arrastra y se recuerda).
+- **No hay barra de títulos.** La ventana se arrastra desde la cabecera del menú, el encabezado de la vista y la orilla de arriba (`.drag-edge`), con `data-tauri-drag-region` (`deep`: también sus hijos que no son controles); **exige `core:window:allow-start-dragging` y `core:window:allow-internal-toggle-maximize` en `capabilities/default.json`** — `core:default` no los trae y sin ellos el arrastre falla en silencio. `-webkit-app-region` no sirve: WKWebView lo ignora.
+- **macOS**: la ventana no tiene barra nativa (`src-tauri/tauri.macos.conf.json`: `titleBarStyle: Overlay`, `hiddenTitle`); los semáforos viven en la cabecera del menú (`22, 32`: la `y` es su centro) y `.app.is-mac` fija `--lights-inset`, un riel de 72 px donde caben y `--head-drop`, lo que baja el asa con el menú recogido. En **Windows** la barra nativa se queda.
+- **El encabezado de una conversación** (`.cab-bar` en `App.tsx`, `#tb-slot`; lo llena `Task.tsx` con un portal) flota esmerilado sobre la hoja: lo que lees pasa por debajo. Lo que se desplaza deja libre `--cab-pad`, y saltar a un punto lo descuenta (`padTop` en `chat.tsx`).
+- **Detrás del menú se enciende lo que corre** (`.glow`): una luz azul por tarea que trabaja y una tibia si algo te espera.
+- Cada panel se mueve con una variable registrada: `--side-k` y `--now-k` (1 = afuera, 0 = recogido). De ella salen el ancho de su columna, la posición de lo que lleva, el velo y qué tanto se ve cada cosa (`--full`: lo que solo vive en el menú completo; `--mini`: lo que solo vive en la barra de íconos).
+- El menú va de `--side-w` (276 px) a `--rail` (60 px; 72 en macOS) y nunca desaparece. La orilla mide `--now-w` (300 px), empieza guardada y se abre desde los botones del encabezado. Con Artifacts se ensancha a la mitad de lo que queda junto al menú (`panels.nowW`; se arrastra y se recuerda).
 - `usePanels()` da el estado, `setPanel` y `togglePanel` lo cambian, `panelClasses()` da las clases de `.app` y `closeOverlay()` recoge el que salió encima. Se guarda en `localStorage` (`pilas-paneles`). `setArt()` muestra Artifacts sin tocar esa preferencia: al cerrarlo la orilla queda como estaba. Si la ventana mide menos de 1240 px, el menú se recoge a sus íconos mientras Artifacts está al lado y vuelve solo (`yielded`).
 - Con menos de 900 px de ancho, los paneles salen encima con velo (`overlay`); Esc, un clic afuera o elegir otra vista los recoge.
-- `EdgeHandle`: el asa de cada panel; vive en la barra de títulos (la del menú junto a la marca, la de la orilla a la derecha). Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste).
+- `EdgeHandle`: el asa del menú, en su cabecera. Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste).
 - Atajos: Ctrl+B (menú), Ctrl+Alt+B (la orilla), Ctrl+J (la siguiente conversación que te espera).
-- Una vista que se desplaza por su cuenta (Inicio, «Nuevo proyecto») quita el margen de `.main` con `main--home` o `main--flush`.
 - Mientras arrastras algo del Explorador sobre la ventana, `.app` lleva `is-dropping` (`work/drop.ts`): el menú dice qué pasa si lo sueltas y las zonas para soltar se encienden.
 
 Trampas conocidas:
@@ -110,11 +123,18 @@ Trampas conocidas:
 - Lo que anima un cierre solo debe recortar mientras se cierra: si recorta siempre, corta la sombra de la tarjeta.
 - Un panel que sale encima (menos de 900 px) no puede conservar su casilla de la rejilla: con `position: absolute`, `top` se mide desde ella. Lleva `grid-area: auto`.
 - **Un nombre de clase, un solo dueño.** `.ag-row` vivía en la Ficha y en Equipo, y `.viewer` en el visor y en la salida de un paso: ganaba la hoja que cargara al final (el visor salía pegado a la esquina). Antes de nombrar, buscar el nombre en `src/**/*.css`.
-- No anidar `backdrop-filter` dentro de un panel que ya lo tiene, porque pinta una franja más blanca.
+- No anidar `backdrop-filter`: dentro de algo que ya lo tiene, el de adentro solo ve a su contenedor. Por eso el desenfoque de la caja de escribir va en `.conv-dock::before` y la bandeja puede tener el suyo.
+- Lo que va encima de toda la ventana se pinta con `Over`: la hoja de la conversación recorta y apila lo suyo, y el encabezado de vidrio quedaría por delante.
+- `useMarker` busca lo elegido dentro del contenedor: el propio marcador lleva `is-set`, no `is-on`, para no encontrarse a sí mismo.
 
 ## Movimiento
 
-- `reducedMotion()` lee al momento la preferencia de Windows («reducir animaciones»). Con ella activa, el CSS apaga transiciones y animaciones y el código salta directo al final.
+- `reducedMotion()` lee al momento Ajustes («Movimiento: Reducido») y la preferencia del sistema. Con ella activa, `data-motion="reduced"` apaga transiciones y animaciones en un solo lugar (el final de `tokens.css`) y el código salta directo al final.
+- `useMarker(caja, selector)`: **un solo marcador que viaja** a lo elegido (menú, pestañas, `Segmented`, índice de Ajustes, archivos de Artifacts). La caja va con `position: relative` y un `<i class="ind">` como hijo.
+- `useGrow(ref)`: lo que se abre **nace en lo que tocaste** (`data-grow` en la miniatura o el botón) y crece hasta su lugar. Hoy, el visor.
+- `useFogOut(ref)`: lo que flotaba **se va empañándose** (130 ms) en vez de desaparecer: visor, paleta, diálogos y «En marcha».
+- `launchFrom(caja)` y `landMessage()`: tu mensaje **sale de la caja de escribir** y llega a su lugar.
+- El tema se abre como una luz desde el botón que tocaste (`setLook`, View Transitions; sin soporte, cambia de golpe).
 - `replay(el, clase)` vuelve a lanzar una animación de CSS (resaltar, sacudir, asomarse).
 - `useBump(valor)` hace brincar un número cuando cambia.
 - `useFlip(contenedor, deps)` desliza las filas con `data-flip` a su nuevo lugar cuando cambia el orden; lo nuevo entra desde arriba y se resalta.
@@ -122,7 +142,7 @@ Trampas conocidas:
 
 Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el movimiento explica a dónde van las cosas; nada más brinca; lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar.
 
-**Microinteracciones (v1): cada pieza dice qué es con cómo responde.** Presionar hunde la tecla 3D (`--t-press`) o encoge la quieta (`scale(.97)`); el hover revela el ícono que se iba a volver azul y la lista que se abre gira su caret 180°; un valor que cambia da un brinco corto (`pop-in` en la etiqueta de un `Select`, `bump` en un contador) para que se note sin leer; la palomita de la opción elegida entra deslizándose (`rise-in`, `--t-quick`); las listas y menús crecen desde su esquina (`menu-in`); lo que corre lleva latido (`.live`, 2.4 s) y lo que llega se resalta una vez (`is-flash`). Duraciones: `--t-press` 80 ms, `--t-quick` 140 ms, `--t-move` 240 ms, `--t-emph` 450 ms. Nada anima por decoración: si un movimiento no explica causa, destino o cambio, no va. Con «reducir animaciones» todo salta al final.
+**Microinteracciones (v1): cada pieza dice qué es con cómo responde.** Presionar hunde la tecla 3D en 80 ms y la suelta con resorte, o encoge la quieta (`scale(.95)`); el «+» gira; la opción que eliges con el teclado se pinta desde la izquierda; el hover revela el ícono que se iba a volver azul y la lista que se abre gira su caret 180°; un valor que cambia da un brinco corto (`pop-in` en la etiqueta de un `Select`, `bump` en un contador) para que se note sin leer; la palomita de la opción elegida entra deslizándose (`rise-in`, `--t-quick`); las listas y menús crecen desde su esquina (`menu-in`); lo que corre lleva su filo y lo que llega se resalta una vez (`is-flash`). Nada anima por decoración: si un movimiento no explica causa, destino o cambio, no va. Con «reducir animaciones» todo salta al final.
 
 ## Componentes con datos
 
@@ -137,30 +157,28 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 
 | Pieza | Qué muestra | Reglas |
 |---|---|---|
-| `StepRow` | Un paso: chevron (si tiene detalle), ícono o círculo que gira, qué hizo en pasado (`title`) o qué hace (`act`), sus datos como `Tag` y cuánto tardó | Al abrirlo: el comando y las últimas 12 líneas; «Ver toda la salida» abre `OutputViewer` encima de la conversación (nunca una barra dentro de otra). Esperando permiso: candado y «espera tu permiso» en ámbar |
+| `StepRow` | Un paso: chevron (si tiene detalle), ícono o filo mientras corre, qué hizo en pasado (`title`) o qué hace (`act`), sus datos como `Tag` y cuánto tardó | Al abrirlo: el comando y las últimas 12 líneas; «Ver toda la salida» abre `OutputViewer` encima de la conversación (nunca una barra dentro de otra). Esperando permiso: candado y «espera tu permiso» en naranja |
 | `StepGroup` | Los pasos entre dos cosas que dice el modelo | Uno solo es su renglón; varios se pliegan en «N pasos» con íconos y resumen. Lo que corre y lo que falló siempre a la vista. «Pensó» y el plan son pasos tenues que no cuentan |
 | `EditCard` | Un archivo que cambió, con su diff corto | Nunca se pliega; «Ver en Resultados» |
 | `PermissionCard` | Un permiso, donde ocurrió | «No permitir» y `SplitButton` «Permitir ▾» (en esta tarea). Al contestarlo queda una `SysLine` antes del paso |
-| `StatusLine` | Una sola línea sobre la caja: Trabajando · Te necesita · Para revisar · Falló · En cola · Hecha · Lista | El encabezado no repite el estado. Lleva la acción que toca (Parar, Ver, Revisar cambios, Marcar hecha, Reintentar) y `MoreMenu` para lo demás |
+| `StatusLine` | Una sola línea bajo la caja, con su filo: Trabajando · Te necesita · Entregó · Falló · En cola · Hecha · Lista | El encabezado no repite el estado. Lleva la acción que toca (Parar, Ver, Revisar cambios, Marcar hecha, Reintentar) y `MoreMenu` para lo demás |
 | `describeTool` | El registro de herramientas (y, en `bash`, de programas: git, pruebas, compilar, buscar…) | Lo desconocido cae en «Corrió `comando`». Para una herramienta nueva: una entrada en `describe.ts` y su caso en `scripts/ui/conversacion-test.ts` |
 
 **Bloques que escribe el modelo** (`src/ui/blocks/`, F5.3b): `spec.ts` es el catálogo y la única fuente (lo que lee el modelo, ejemplo, mal escrito y `parse`); `Blocks.tsx` decide cómo se ve cada uno (`resultado`, `opciones`, `comparar`, `aviso`, `pasos`, `datos`) y `blocks.css` lo viste. El modelo nunca elige colores, tamaños ni íconos. Para agregar un bloque: su entrada en `spec.ts`, su pieza en `Blocks.tsx`, su caso en `scripts/ui/conversacion-test.ts`, medir el prompt con smoke y revisarlo en Ajustes › «Bloques de la conversación».
-
-`StateBadge` tiene dos tonos más para la línea de estado: `run` (Trabajando, con el punto que late) y `queued` (En cola).
 
 ## Vistas (F5.4): una sola estructura para cada sección
 
 `src/ui/View.tsx` + `ui/view.css`. Proyecto, Equipo, Memoria, Rutinas y Ajustes viven en la misma pieza; Inicio y la Tarea (lienzo) tienen la suya. Cada vista guarda lo propio en su CSS (`views/Project.css`, `Routines.css`, `Roadmap.css`…) con tokens; `App.css` ya solo viste lo que falta (Resultados y sus diálogos, Conocimiento e Historial, Ctrl+K, Markdown).
 
-- `ViewPanel`: el panel de vidrio que llena la columna central (10 px de margen; `main--flush` en `App.tsx`), con su encabezado: título (16 px, display), una frase (`sub`), acciones chicas a la derecha (`actions`) y lo que la sección necesite debajo (`meta`). Sin `title`, sin encabezado (una página interna pone el suyo). `scrollAll` hace que el encabezado se desplace con el contenido (el del proyecto, alto por su carpeta); sin él se quedan el encabezado y las pestañas.
-- `ViewTabs`: pestañas con subrayado del acento, su número (`Counter` calm) y `end` a la derecha en el mismo renglón; con poco ancho se desplazan a lo ancho. ←/→ eligen.
+- `ViewPanel`: la hoja que llena la columna central, con su encabezado: título (`--fs-big`, display), una frase (`sub`), acciones chicas a la derecha (`actions`) y lo que la sección necesite debajo (`meta`). Sin `title`, sin encabezado (una página interna pone el suyo). `scrollAll` hace que el encabezado se desplace con el contenido (el del proyecto, alto por su carpeta); sin él se quedan el encabezado y las pestañas.
+- `ViewTabs`: pestañas con un subrayado que viaja, su número (`Counter` calm) y `end` a la derecha en el mismo renglón; con poco ancho se desplazan a lo ancho. ←/→ eligen.
 - `ViewBody`: el cuerpo que se desplaza, con una columna centrada de 940 px (`wide`: todo el ancho).
-- `ViewSection`: un grupo con rótulo en versalitas, su número plano y una acción chica a la derecha. Sin caja: la pone lo que va dentro.
+- `ViewSection`: un grupo con rótulo, su número plano y una acción chica a la derecha. Sin caja: la pone lo que va dentro.
 - **Ajustes** va por secciones: el índice (`.set-index`) a la izquierda y una sección a la vez; con menos de 720 px, el índice pasa arriba. Cambiar de sección es navegar (`{ kind: "settings", section }`).
-- `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y la elegida en relieve. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato. Una opción sin `label` es solo ícono (con `ariaLabel`); `block` reparte el ancho (un campo de formulario); `disabled` apaga todo. Es el único: Memoria, Mapa, Llevar, agentes, vista previa, Conocimiento y la región de z.ai lo usan (antes había cuatro copias: `.seg`, `.mm-seg`, `.ag-seg`, `.pv-seg`).
+- `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y una sola tecla que viaja a la elegida. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato. Una opción sin `label` es solo ícono (con `ariaLabel`); `block` reparte el ancho (un campo de formulario); `disabled` apaga todo. Es el único: Memoria, Mapa, Llevar, agentes, vista previa, Conocimiento y la región de z.ai lo usan (antes había cuatro copias: `.seg`, `.mm-seg`, `.ag-seg`, `.pv-seg`).
 - `Section` (`components/ui.tsx`) es `ViewSection` con el nombre de siempre: un solo rótulo de grupo en toda la app.
 - Carriles (`.lanes`, `.lane`, `.lane-head`, `.lane-card`, `.lane-add`, `.lane-empty`): el tablero del proyecto y la Ruta. Columna hundida, tarjetas de papel; estados `.can-drop`, `.is-over`, `.is-dragging`, `.drop-before`. El número de columnas y su mínimo van en `--lanes` y `--lane-min`.
-- `StateIcon` (`ui/Badge.tsx`): el estado de una tarea en un ícono (trabajando gira; te necesita y espera en ámbar; falló en rojo; para revisar, en curso y lo que corre en azul; hecha en verde). Lo usan el menú, Inicio, las filas y tarjetas del proyecto y la Ruta (`Glyph` → `taskState()`).
+- `Glyph` (`components/ui.tsx` → `taskState()`): el `Filo` de una tarea en las listas. Donde se planea (la Ruta, «Para hoy») va `StateIcon`: el filo para lo que corre o te espera y un ícono para lo demás (siguiente, hecha, detenida).
 - `Tag tone="warn"`: una advertencia que se puede aceptar (vencida).
 - El panel es contenedor `vp` (`@container vp (…)`); una vista que necesita su propio nombre lo agrega (`container: vp team / inline-size`).
 
@@ -174,29 +192,29 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 
 ## El lienzo (v1): la conversación
 
-- **Lienzo** (`.lienzo`, tokens `--lienzo-bg`): la superficie blanca con borde y sombra donde transcurre una vista (hoy la Tarea). Los paneles de orilla son vidrio; esto es papel. La cuadrícula queda solo en los caños.
-- **Dos voces.** La tuya: bloque teñido (`--accent-soft`) a la derecha, `max-width: min(76%, 640px)`, radios `r-m r-m r-s r-m`, peso 600, con la etiqueta `TÚ` (`.who`). La de Pilas: su marca `π PILAS` (`.who.pilas`, quieta) sobre prosa plana. Columna `--prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px))`; lo ancho (tablas, código) se queda en su caja y se desplaza.
-- **Riel con traza** (`.tp::before/::after`): una línea continua a 44 px con una marca por parte; la tuya lleva la marca azul. La hora (`.tp-t`) solo cuando cambia el minuto.
+- **Hoja** (`.lienzo`, `--lienzo-bg`): el papel con canto y sombra donde transcurre la conversación.
+- **Dos voces.** La tuya: un bloque de tinta (`--me-bg`) a la derecha, `max-width: min(76%, 640px)`, radios `r-m r-m r-s r-m`, con la etiqueta «Tú» (`.who`). La de Pilas: su símbolo y su nombre (`.who.pilas`, quietos) sobre prosa plana. Columna `--prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px))`; lo ancho (tablas, código) se queda en su caja y se desplaza.
+- **Riel con traza** (`.tp::before/::after`): una línea continua a 44 px con una marca por parte; la tuya lleva la marca de tinta. La hora (`.tp-t`) solo cuando cambia el minuto.
 - **Turno** (`work/Turn.tsx`): los **dos últimos** se ven completos, con una línea quieta arriba (`Turno N · 18:37 → 18:55 · 18 min · 9 pasos · 4 archivos`). Los de antes son **un renglón** (`TurnLine`, `.acta`): número, lo que pediste y cuánto tardó. Un clic pasa de uno a otro y lo que tocas no cambia de lugar. Los turnos salen de los mensajes (`work/turns.ts`), así que se listan todos sin montar su contenido.
-- **Pila de turnos** (`work/TurnPile.tsx`, `.pile`): a la derecha, una barra por turno, tan alta como lo que duró; la que lees va en azul y un clic lleva a ese turno. Es un atajo del ratón (`aria-hidden`): con teclado se llega por los renglones. Se esconde si la conversación mide menos de 860 px.
+- **Pila de turnos** (`work/TurnPile.tsx`, `.pile`): a la derecha, una barra por turno, tan alta como lo que duró; la que lees va en azul, las vecinas del cursor crecen como bajo una lupa y un clic lleva a ese turno. Es un atajo del ratón (`aria-hidden`): con teclado se llega por los renglones. Se esconde si la conversación mide menos de 860 px.
 - **Saltar a algo plegado** (`work/reveal.ts`): `revealItem(id)` despliega su turno antes de buscarlo. Toda liga a un punto de la conversación pasa por ahí.
 - **Entrega** (`.deliver`): cierra cada turno terminado; una línea plana — `✓ Entregó · N pasos · archivos · Ver cambios` — sin otra tarjeta.
 - **Un subagente, una tarjeta** (`work/Agents.tsx`), lo haya lanzado quien sea: Claude Code llamado desde GLM (herramienta `claude_code`, leída en `work/claudeCall.ts`) se ve igual que un `Agent`. Su avance solo existe mientras corre, y se detiene con la tarea: no tiene «Detener» propio. Un reporte de más de 600 caracteres lleva «Ver completo».
-- **Decisión** (`work/Decision.tsx`): el mismo esqueleto para la pregunta del modelo (`:::opciones`), el permiso y la pregunta de Pi. Papel ámbar (los valores de `.wcard.is-need`), la pregunta a 600/16 px, el comando en `.out`, y las opciones como **renglones** (`.dopt`: radio, etiqueta, razón en una línea, `Recomendada`, su número). Teclado: `1…n` elige, `Enter` manda; nada se manda sin elegir (un permiso no se concede por accidente). Un clic manda directo. Debajo, la nota y las teclas.
-- **Barra de escribir flotante** (`.conv-dock` absoluto, desvanecido `linear-gradient(180deg, transparente, var(--lienzo-bg) 58%)`; `.conv-scroll` deja 190 px abajo): la **cápsula** 3D (tokens `--cap-bg`, `--sh-cap`, foco con anillo `--accent` al 18 %), dentro adjuntar y dictar planos y solo **Enviar** con relieve (`.cbtn--send`); Detener, plano. Debajo, la línea de estado a `--fs-status` (13 px) con modelo, razonamiento (compacto, solo si el modelo tiene algo que elegir), permisos y memoria como `Select` quiet; el modelo es lo único que se recorta.
+- **Decisión** (`work/Decision.tsx`): el mismo esqueleto para la pregunta del modelo (`:::opciones`), el permiso y la pregunta de Pi. Papel naranja (los valores de `.wcard.is-need`), la pregunta a `--fs-title`, el comando en `.out`, y las opciones como **renglones** (`.dopt`: radio, etiqueta, razón en una línea, `Recomendada`, su número). Teclado: `1…n` elige, `Enter` manda; nada se manda sin elegir (un permiso no se concede por accidente). Un clic manda directo. Debajo, la nota y las teclas.
+- **Barra de escribir flotante** (`.conv-dock` absoluto; lo que pasa detrás se empaña poco a poco; `.conv-scroll` deja 190 px abajo): la **cápsula** 3D (tokens `--cap-bg`, `--sh-cap`, foco con `--focus-halo`), dentro adjuntar y dictar planos y solo **Enviar** con relieve (`.cbtn--send`); Detener, plano. Debajo, la línea de estado a `--fs-status` con modelo, razonamiento (compacto, solo si el modelo tiene algo que elegir), permisos y memoria como `Select` quiet; el modelo es lo único que se recorta.
 - **Lo que te necesita** cuenta como visible solo si queda por encima de la barra flotante (`checkNeed` descuenta el alto de `.conv-dock`).
-- **Encabezado en una línea, en la barra de la ventana** (`.cab`, portal a `#tb-slot`): proyecto / título · `vencida` · **Cambios N** · **Artifacts N** · **Ficha** · Cerrar · `···`. La Ficha (orilla derecha) guarda plan, archivos, memoria, intento, hecho cuando, fecha, proyecto, hito y notas. Las propuestas para la ruta se deciden al final de la conversación que las hizo, no en la orilla.
+- **Encabezado en una línea, de vidrio** (`.cab`, portal a `#tb-slot`): proyecto / título · `vencida` · **Cambios N** · **Artifacts N** · **Ficha** · Cerrar · `···`. La Ficha (orilla derecha) guarda plan, archivos, memoria, intento, hecho cuando, fecha, proyecto, hito y notas. Las propuestas para la ruta se deciden al final de la conversación que las hizo, no en la orilla.
 
 Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del renglón se llena con `--ease-spring` en `--t-press`; la marca del riel no anima (es fija); la cápsula enciende su anillo con `--t-quick` al enfocar; el turno que se abre entra con `rise-in` y al que saltas desde la pila se le da `is-flash`.
 
 ## Presencia (v1): qué corre, dónde, y llévame al punto justo
 
 - **El menú es la lista de conversaciones** (`components/Sidebar.tsx`; lógica pura en `work/menu.ts`, `node scripts/ui/menu-test.ts`): por proyecto, primero lo pendiente (tu turno y fallas, trabajando, en cola, entregó sin ver) y luego las ya vistas, hasta tres y «N más». Los títulos envuelven. Con el cursor encima, nadie cambia de lugar.
-- **El banco** (`components/Bank.tsx`), al pie del menú: los lugares para **tareas** a la vez, cuáles están ocupados y cuánto llevan. Los subagentes no ocupan lugar. Un clic abre «En marcha» de todas las tareas.
+- **El banco** (`components/Bank.tsx`), al pie del menú: los lugares para **tareas** a la vez, cuáles están ocupados y cuánto llevan. Cada lugar es una pila que se llena con el avance del plan; sin plan, la carga va y viene. Los subagentes no ocupan lugar. Un clic abre «En marcha» de todas las tareas.
 - **Inicio contesta tres preguntas** (`views/Home.tsx`): **Tu turno** (se responde ahí mismo), **Trabajando** y **Entregó mientras no estabas** (lo que terminó y no has abierto: `work/seen.ts`). Arriba, la caja para empezar o buscar (`components/StartBox.tsx`). El panel «Actividad» ya no existe: repetía estas tres.
 - **Al punto justo**: `navigate({ kind: "task", id, focus })` con `focus: "need"` (la decisión que espera: `[data-need]`, al centro y con `is-flash`), `"delivery"` (la última entrega `.deliver`) o `"proposals"`. Un clic en un aviso del sistema (`attentionRequested` con ítem) abre la tarea en su punto, no en Inicio.
-- **En silencio** (`work/presence.ts`): Rust manda `RunPulse { run_id, idle_ms }` — uno por registro o línea de error (máx. uno por segundo) y, cada 30 s, el de toda ejecución viva sin salida desde hace 15 s o más. `store.touch` guarda cuándo habló por última vez cada ejecución. A los **90 s** sin novedad la línea de estado lo dice («1:40 sin novedad», ámbar) y su renglón del menú también; a los **4 min** («¿se colgó?», rojo) aparecen Reintentar y Detener. El vigilante de Rust sigue fallando la ejecución a los 5 min (15 con modelo local). Un motor que deja de emitir no se ve como «sigue trabajando».
-- **«En marcha»** (`work/Running.tsx`, `docs/UX-EN-MARCHA.md`): lo que corre de fondo se vigila y se detiene desde un lugar fijo, nunca solo desde el mensaje que lo lanzó. Bandeja sobre la caja de escribir (mide su alto en `--tray-h` y la conversación lo deja libre) y panel de todas las tareas desde el pie del menú. Ámbar = lleva 3 min sin novedad. Con el cursor encima, las filas no cambian de lugar.
+- **En silencio** (`work/presence.ts`): Rust manda `RunPulse { run_id, idle_ms }` — uno por registro o línea de error (máx. uno por segundo) y, cada 30 s, el de toda ejecución viva sin salida desde hace 15 s o más. `store.touch` guarda cuándo habló por última vez cada ejecución. A los **90 s** sin novedad la línea de estado lo dice («1:40 sin novedad», naranja) y su renglón del menú también; a los **4 min** («¿se colgó?», rojo) aparecen Reintentar y Detener. El vigilante de Rust sigue fallando la ejecución a los 5 min (15 con modelo local). Un motor que deja de emitir no se ve como «sigue trabajando».
+- **«En marcha»** (`work/Running.tsx`, `docs/UX-EN-MARCHA.md`): lo que corre de fondo se vigila y se detiene desde un lugar fijo, nunca solo desde el mensaje que lo lanzó. Bandeja sobre la caja de escribir (mide su alto en `--tray-h` y la conversación lo deja libre) y panel de todas las tareas desde el pie del menú. Naranja = lleva 3 min sin novedad. Con el cursor encima, las filas no cambian de lugar.
 - Microinteracciones: lo que te necesita llega con `is-flash` una vez; el reloj de lo que corre avanza cada segundo; la fila que calla no deja de latir, solo cambia de color.
 
 ## Lugares (v1): proyectos como lugares, cerrar sin ceremonia
@@ -211,7 +229,7 @@ Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del re
 
 - **Dos lugares, el mismo contenido** (`views/Preview.tsx`). Lo que se usa mientras conversas (una página, una app en `localhost`) abre **al lado**, en la orilla; una imagen o un documento, **en grande**, en el visor. «En grande» y «Al lado» pasan de uno a otro, y al cerrar el visor se vuelve a donde estaba. Con menos de 900 px no hay lugar al lado: todo va en el visor.
 - **Al lado**: título y acciones · una pestaña por archivo (las que caben en un renglón; las demás en «N más») · Vista o Código, tamaños, versiones · el lienzo · «Señalar» en el pie. Cada conversación recuerda si lo dejaste abierto.
-- **El visor es un modal** (`components/Viewer.tsx`, `Viewer.css`): papel centrado (`min(1280px, 94vw) × min(880px, 92vh)`), sombra de papel sobre la app atenuada (velo al 34 % + desenfoque de 3 px), entra con `rise-in`. Barra: nombre del archivo · hoja `‹ n / N ›` · zoom `− Ajustar +` · cerrar. Pie: `Esc` · `←`/`→` hoja · `+`/`−` zoom · `0` ajustar · «arrastra para moverte» · `⌘ + rueda`.
+- **El visor es un modal** (`components/Viewer.tsx`, `Viewer.css`): papel centrado (`min(1280px, 94vw) × min(880px, 92vh)`) sobre la app esmerilada (`--scrim` + `--blur-scrim`); nace en lo que tocaste (`useGrow`) y se va empañándose. Barra: nombre del archivo · hoja `‹ n / N ›` · zoom `− Ajustar +` · cerrar. Pie: `Esc` · `←`/`→` hoja · `+`/`−` zoom · `0` ajustar · «arrastra para moverte» · `⌘ + rueda`.
 - **Documentos** (Office por `preview_office`): miniaturas al costado (`.viewer-thumb`, la actual con anillo del acento), clic = ir a la hoja; la hoja a la vista se sigue con `IntersectionObserver`.
 - **Imágenes y hojas con zoom**: `null` = ajustar · `0` = tamaño real · pasos 125/150/200/300/400 %. Con zoom el escenario se arrastra (`.is-pan`, `cursor: grab`) y ⌘/Ctrl + rueda acerca o aleja. PDF y páginas en vivo siguen siendo los del `Preview`.
 - **Qué se ve** sigue siendo `views/Preview.tsx` (en modo `modal`: sin renglón propio ni pie; el selector de archivo pasa a su barra). Se abre desde la miniatura de una creación en la conversación, un enlace o adjunto (visor de menciones), una edición (`Ver`), o el aviso **«Creó informe.html · Ver»** cuando la tarea crea algo por primera vez (nada se abre solo encima de lo que haces).
@@ -223,4 +241,4 @@ Microinteracciones del lienzo: la decisión entra con `rise-in`; el radio del re
 - **Plataforma**: «Mostrar en Finder» en macOS, «Abrir en el Explorador» en Windows (`ProjectFolder`).
 - **Responsividad de 900 a 1920** (`auditar.mjs`: Inicio · General · Tarea · conmutador abierto): las pestañas del proyecto se desplazan a lo ancho en vez de partirse; la fila de un agente ya no aplasta su nombre cuando el alcance es largo (`.ag-row` con `minmax(160px, 1fr)` y las etiquetas con «…»).
 - **Lo que queda fuera de esta fase y se dice claro**: el CSS heredado de `App.css` (Inicio, Rutinas, Ajustes, Equipo: sus tarjetas, entradas y botones 3D con relieve) no se vació; esas vistas usan los componentes del DS donde tocan (Select, PopMenu, íconos) pero su superficie sigue siendo la anterior. La paleta de Ctrl+K conserva su estructura (cmdk) y solo cambió sus íconos.
-- La paleta (Ctrl+K) comparte el papel con el visor: mismo velo (34 % + desenfoque 3 px), borde, sombra y `rise-in`.
+- La paleta (Ctrl+K) comparte el papel y el velo esmerilado con el visor.

@@ -1,7 +1,32 @@
 /** Etiquetas planas (docs/DESIGN.md › Etiquetas): estado, datos y contadores. Sin relieve. */
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { useBump } from "./motion";
+
+/** De quién es el turno, en un filo de 3 px (docs/DESIGN.md › Filo). `work`: trabaja Pilas; `turn`: te toca;
+ *  `done`: entregó y no lo has visto; `seen`: nada pendiente (no se ve, guarda el lugar). */
+export type FiloState = "work" | "turn" | "fail" | "queue" | "done" | "seen";
+
+/**
+ * El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los subagentes y los pasos.
+ * `k` (0 a 1) es avance CONOCIDO (paso n de m): entonces se llena desde abajo. Sin él, lo que trabaja va y
+ * viene: un nivel inventado se leería como dato.
+ */
+export function Filo({ st, k, label, className }: { st: FiloState; k?: number | null; label?: string; className?: string }) {
+  const known = st === "work" && k != null;
+  return (
+    <span
+      className={["filo", `is-${st}`, st === "work" && !known && "is-open", className].filter(Boolean).join(" ")}
+      style={known ? ({ "--k": Math.max(0.12, Math.min(1, k)) } as CSSProperties) : undefined}
+      title={label}
+      aria-label={label}
+      role={label ? "img" : undefined}
+      aria-hidden={label ? undefined : true}
+    >
+      <i />
+    </span>
+  );
+}
 
 /** El vocabulario de estados: la misma palabra, color e ícono en toda la app. */
 export type StateTone = "need" | "review" | "fail" | "ok" | "routine" | "run" | "queued";
@@ -9,7 +34,7 @@ export type StateTone = "need" | "review" | "fail" | "ok" | "routine" | "run" | 
 export function StateBadge({ tone, icon, children }: { tone: StateTone; icon?: IconName; children: ReactNode }) {
   return (
     <span className={`state-badge state-badge--${tone}`}>
-      {tone === "run" ? <span className="live" aria-hidden="true" /> : icon && <Icon name={icon} small />}
+      {tone === "run" ? <Filo st="work" /> : icon && <Icon name={icon} small />}
       {children}
     </span>
   );
@@ -44,27 +69,18 @@ export function Tag({
   );
 }
 
-/** El estado de una tarea o conversación en un ícono (Actividad, filas del proyecto, tablero, ruta): el
- *  mismo vocabulario en toda la app. `working` gira; `need` y `waiting` en ámbar; `fail` en rojo. */
+/** El estado de una tarea donde se planea (tablero, ruta, listas de pendientes): lo que corre o te espera, con
+ *  su filo; lo demás (siguiente, hecha, detenida…), con un ícono. */
 export type TaskState = "working" | "waiting" | "queued" | "need" | "fail" | "review" | "doing" | "next" | "todo" | "done" | "stopped" | "archived";
-const STATE_ICON: Record<Exclude<TaskState, "working">, IconName> = {
-  waiting: "alert",
-  queued: "clock",
-  need: "alert",
-  fail: "fail",
-  review: "eye",
-  doing: "play",
-  next: "half",
-  todo: "circle",
-  done: "check",
-  stopped: "stop",
-  archived: "minus",
-};
+const STATE_ICON: Partial<Record<TaskState, IconName>> = { doing: "play", next: "half", todo: "circle", done: "check", stopped: "stop", archived: "minus" };
+/** Lo que corre, te espera o entregó, en filo; lo que no está en marcha no lleva. */
+export const FILO_OF: Record<TaskState, FiloState> = { working: "work", waiting: "turn", need: "turn", queued: "queue", fail: "fail", review: "done", doing: "seen", next: "seen", todo: "seen", done: "seen", stopped: "seen", archived: "seen" };
 
 export function StateIcon({ st, label, className }: { st: TaskState; label?: string; className?: string }) {
+  const icon = STATE_ICON[st];
   return (
     <span className={["st-icon", st, className].filter(Boolean).join(" ")} title={label} aria-label={label} role={label ? "img" : undefined}>
-      {st === "working" ? <span className="spin" aria-hidden="true" /> : <Icon name={STATE_ICON[st]} small />}
+      {icon ? <Icon name={icon} small /> : <Filo st={FILO_OF[st]} />}
     </span>
   );
 }
