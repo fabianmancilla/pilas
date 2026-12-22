@@ -129,8 +129,7 @@ kbd {
 .chat-more .link { font-size: 12px; }
 /* Selección múltiple (F2.9) */
 /* Gasto (F2.9) */
-.spend-table button.link { font-size: 13px; text-decoration: none; text-align: left; overflow-wrap: anywhere; }
-.spend-table button.link:hover { text-decoration: underline; }
+.spend-table .linkbtn { font-size: 13px; line-height: 1.35; text-align: left; overflow-wrap: anywhere; }
 .spend-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 6px; }
 .spend-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 3px 6px; border-bottom: 1px solid var(--border); text-transform: capitalize; }
 .spend-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); }

@@ -100,6 +100,8 @@
 .toolbar > .tb-grow {
   flex: 1;
   align-self: stretch;
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 /* Las asas van en el flujo de la barra (junto a la marca, a la derecha de la búsqueda): así nadie pasa

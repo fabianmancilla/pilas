@@ -440,7 +440,7 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
               qué.
             </p>
             <label className="setting-row">
-              <span>Avisos de Windows</span>
+              <span>Avisos de {SYSTEM}</span>
               <input
                 type="checkbox"
                 checked={notify}
@@ -452,13 +452,13 @@ export function SettingsView({ section }: { section?: "pi" } = {}) {
               />
             </label>
             <p className="muted small">
-              Solo cuando una tarea te pregunta algo, pide permiso o falla (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
+              Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
               aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
               <button type="button" className="linkbtn" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
                 Probar
               </button>
             </p>
-            <p className="muted small">Cerrar la ventana no sale: Pilas sigue en la bandeja de Windows (junto al reloj) para terminar lo que esté haciendo.</p>
+            <p className="muted small">Cerrar la ventana no sale: Pilas sigue en {MAC ? TRAY : "la bandeja de Windows (junto al reloj)"} para terminar lo que esté haciendo.</p>
             <div>
               <Button size="sm" variant="danger" onClick={() => void quitApp(false).catch(toastError)}>
                 Salir de Pilas

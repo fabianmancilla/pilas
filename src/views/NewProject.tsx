@@ -5,6 +5,7 @@
  * carpeta que Pilas le hará a la vista mientras escribes el nombre. Nada se crea hasta el botón, y
  * crear se puede deshacer. No es un diálogo: es una vista más, y Esc o la × regresan a donde estabas.
  */
+import { MAC } from "../ui/keys";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { canGoBack, currentRoute, goBack, navigate } from "../nav";
 import {
@@ -276,7 +277,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
               ) : (
                 <>
                   <FolderDropZone>
-                    <b>Arrastra aquí una carpeta</b> desde el Explorador
+                    <b>Arrastra aquí una carpeta</b> desde {MAC ? "el Finder" : "el Explorador"}
                   </FolderDropZone>
                   <FolderChooser onPick={(path) => void choose(path)} />
                 </>

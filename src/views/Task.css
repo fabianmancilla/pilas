@@ -28,9 +28,10 @@
 .ctx-mem-sec .memory .link { font-size: 12px; }
 .ctx-mem-sec .memory > p, .ctx-mem-sec .retro-status, .ctx-mem-sec .retro-actions { padding: 0 6px; }
 /* Pestañas del intento (ViewTabs) y sus datos a la derecha, en el mismo renglón. */
-.run-tabs { flex: none; margin-top: 0; padding: 4px 12px 0; }
+/* Sin ancho para todo, los datos del intento suben a su propio renglón; las pestañas se quedan sobre su línea. */
+.run-tabs { flex: none; flex-wrap: wrap-reverse; row-gap: 0; margin-top: 0; padding: 4px 12px 0; }
 .run-tabs > .vp-tabs { flex: none; }
-.run-tabs > .vp-tabs-end { flex: 1 1 0; justify-content: flex-end; min-width: 0; padding-bottom: 6px; }
+.run-tabs > .vp-tabs-end { flex: 1 1 380px; justify-content: flex-end; min-width: 0; padding-bottom: 6px; }
 .run-tabs .run-meta { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0; max-width: 100%; font-size: 12px; }
 /* En un solo renglón: con poco ancho se corta primero la carpeta (dice su ruta al pasar el ratón) y luego
    se angosta la lista de intentos; el gasto y la hora siempre se ven. */
