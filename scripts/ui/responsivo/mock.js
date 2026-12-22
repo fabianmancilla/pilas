@@ -320,6 +320,26 @@
       window.__git.checks = OPT.ci ?? [{ name: "build", state: "ok", url: "https://x/1" }, { name: "e2e", state: "run", url: "https://x/2" }];
       return window.__git.pr.url;
     },
+    // Conectores: uno listo, uno que pide sesión y uno que no arranca (`OPT.sinConectores`: ninguno).
+    connectors: async (a) => {
+      const i = a.input;
+      const c = (window.__con ??= OPT.sinConectores ? [] : [["linear", "web", "https://mcp.linear.app/mcp", "ok"], ["figma", "web", "https://mcp.figma.com/mcp", "auth"], ["base_de_datos_de_cobranza", "local", "npx -y @modelcontextprotocol/server-postgres postgresql://usuario@base-de-cobranza-produccion.aseguradora-del-norte.example.com:5432/cobranza", "error"]].map(([name, kind, where, st]) => ({ name, kind, where, st, enabled: true, secrets: [] })));
+      const tools = [["list_issues", "Listar pendientes", "Los pendientes del equipo, con filtros por estado, persona y proyecto.", true], ["create_issue", "Crear pendiente", "Crea un pendiente nuevo en el equipo que elijas.", false], ["get_document", "Ver documento", "", true]].map(([name, title, about, readOnly]) => ({ name, title, about, readOnly }));
+      const at = c.find((x) => x.name === i.name);
+      if (i.op === "list") return { servers: c, errors: [] };
+      if (i.op === "found") return { found: [{ from: "Claude Code", name: "pencil", where: "/Applications/Pencil.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64 --app desktop" }, { from: "Claude Code", project: "plataforma-cobranza", name: "produccion_solo_lectura", where: "bash /Users/usuario/.claude/tools/mcp-prod-db.sh" }, { from: "Cursor", name: "viejo", where: "", why: "usa SSE, una forma vieja de conectarse: busca su dirección nueva (suele terminar en /mcp)" }].filter((f) => !c.some((x) => x.name === f.name)) };
+      if (i.op === "check") return await new Promise((ok) => setTimeout(ok, 300)), { checks: c.filter((x) => !i.name || x.name === i.name).map((x) => ({ name: x.name, state: x.enabled ? x.st : "off", signedIn: x.kind === "web", tools: x.st === "ok" ? tools : [], error: x.st === "error" ? "Connection closed\nError: connect ECONNREFUSED 10.20.0.14:5432\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)" : undefined })) };
+      if (i.op === "add") {
+        if (i.name === "mal") throw "la dirección tiene que empezar con https://";
+        c.push({ name: i.name.toLowerCase(), kind: i.url ? "web" : "local", where: i.url ?? i.command, st: "ok", enabled: true, secrets: [] });
+        return { name: i.name.toLowerCase() };
+      }
+      if (i.op === "bring") return i.names.forEach((name) => c.push({ name, kind: "local", where: name, st: "ok", enabled: true, secrets: [] })), { brought: i.names };
+      if (i.op === "enable") at.enabled = i.on;
+      if (i.op === "remove") c.splice(c.indexOf(at), 1);
+      return { ok: true };
+    },
+    connector_login: (a) => new Promise((ok) => setTimeout(() => ((window.__con.find((x) => x.name === a.name).st = "ok"), ok({ tools: 3 })), 900)),
     project_files: () => [...CHANGES.map((c) => c.path.replace(`${CWD}/`, "")), "README.md", "package.json", "docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md", "docs/notas de la junta con Bancos.md", "infra/jobs/conciliacion.yaml", "packages/conciliacion/src/index.ts"],
     run_file_review: (a) => ({ path: CHANGES[0].path, key: a.key, created: false, segments: [{ edits: 2, at: now - H, between: [], missing: false, hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [{ t: " ", s: "export async function conciliarLote(loteId: string) {" }, { t: "-", s: "  const tolerancia = 0.01;" }, { t: "+", s: `  const tolerancia = opciones.tolerancia ?? 0.005; // ver ${CWD}/docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md` }, { t: " ", s: "}" }] }] }], text: null, omitted: 0, state: "applied", why: null }),
     permissions_global: () => "seguro",

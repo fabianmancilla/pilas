@@ -6,8 +6,9 @@
  * `title` va en pasado (ya pasó), `act` en presente (mientras corre). Lo que va entre `comillas
  * invertidas` se pinta como código.
  */
+import { connectorTool } from "../../work/connectors";
 
-export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "list" | "folder" | "loop" | "doc";
+export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "list" | "folder" | "loop" | "doc" | "open";
 
 export type StepInfo = {
   icon: StepIcon;
@@ -475,6 +476,10 @@ function describeRun(t: ToolLike): StepInfo {
     const app = str(a.name ?? a.app ?? a.text);
     return { icon: "desk", act, title, tags: app && op !== "type_text" ? [cut(app, 28)] : [] };
   }
+  // Buscar una herramienta antes de usarla: así llegan los conectores, con Pi y con Claude Code.
+  if (t.name === "tool_search" || t.name === "ToolSearch") return { icon: "search", act: "Busca la herramienta que necesita", title: "Buscó una herramienta", tags: [], quiet: true };
+  const ext = connectorTool(t.name);
+  if (ext) return { icon: "open", act: ext, title: ext, tags: [] };
   const v = a.command ?? a.path ?? a.file_path ?? a.task ?? a.pattern ?? a.query ?? a.name ?? "";
   const s = cut(str(v), 60);
   return { icon: "term", act: `${t.name}${s ? ` ${s}` : ""}`, title: `${t.name}${s ? ` · ${s}` : ""}`, tags: [] };

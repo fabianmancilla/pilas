@@ -1,10 +1,11 @@
 /**
  * Ajustes (F1.13): lo que vale para todos los proyectos, una sección a la vez con su índice a la izquierda:
- * General (cuántas tareas a la vez, avisos, salir), Permisos, Modelos y gasto, Skills, Bloques, Escritorio
+ * General (cuántas tareas a la vez, avisos, salir), Permisos, Modelos y gasto, Skills, Conectores, Bloques, Escritorio
  * (arranque, atajo y, en macOS, el control de la pantalla) y Motor. La memoria tiene su propia
  * sección (views/Memory.tsx). Cada proyecto puede cambiar modelo y permisos en su Ficha.
  */
 import { BlockCatalog } from "./BlockCatalog";
+import { ConnectorsSection } from "./Connectors";
 import { PiSection } from "./PiSection";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
@@ -296,6 +297,7 @@ const SECTIONS: Array<[SettingsSection, string]> = [
   ["permissions", "Permisos"],
   ["models", "Modelos y gasto"],
   ["skills", "Skills"],
+  ["connectors", "Conectores"],
   ["blocks", "Bloques"],
   ["desktop", "Escritorio"],
   ["pi", "Motor"],
@@ -515,6 +517,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
         onChanged={() => void reload()}
       />
     ),
+    connectors: () => <ConnectorsSection />,
     blocks: () => (
       <Section title="Bloques de la conversación">
         <BlockCatalog />

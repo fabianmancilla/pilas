@@ -2341,6 +2341,12 @@ impl Pool {
         if !expired.is_empty() {
             self.emit_pool();
         }
+        self.retire_idle(self.cfg.idle_timeout);
+    }
+
+    /// Apaga los procesos sin nada vivo que llevan ese rato sin usarse; siguen donde iban al escribirles. Con cero:
+    /// ya, para que tomen un cambio que solo se lee al arrancar (los conectores).
+    pub fn retire_idle(&self, after: Duration) {
         let candidates: Vec<String> = {
             let i = self.lock();
             i.live
@@ -2351,7 +2357,7 @@ impl Pool {
                         !l.tracker.open_dialogs.is_empty(),
                         l.tracker.background(),
                         l.last_used.elapsed(),
-                        self.cfg.idle_timeout,
+                        after,
                         i.admitted.contains(*id),
                     )
                 })

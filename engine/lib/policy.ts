@@ -514,6 +514,9 @@ const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 /** Herramientas MCP que solo observan (por nombre), por si el servidor no declara `readOnlyHint`. */
 const MCP_READ_ONLY = /^(get_|list_|zoom$|verify_state$|page$|check_permissions$|health_report$)/;
 
+/** Una herramienta de un conector que solo lee: no pregunta (salvo en estricto). */
+export const mcpReadOnly = (tool: string, hint?: boolean) => hint === true || MCP_READ_ONLY.test(tool);
+
 /** Archivos que un intérprete ejecuta: su contenido se revisa con las mismas reglas que un comando. */
 const SCRIPT_EXT = /\.(sh|bash|zsh|ps1|psm1|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|cmd|bat)$/i;
 /** Programas que ejecutan el archivo que se les pasa → sus opciones de código en línea (ese código ya
@@ -618,7 +621,7 @@ export function classify(
   if (toolName.startsWith("mcp__")) {
     const [, server = "mcp", tool = ""] = toolName.split("__");
     // Mirar (capturas, listas de ventanas) no pregunta; actuar sí. En estricto pregunta todo.
-    if (mode !== "estricto" && (hints?.readOnly === true || MCP_READ_ONLY.test(tool))) return null;
+    if (mode !== "estricto" && mcpReadOnly(tool, hints?.readOnly)) return null;
     const reason = server === "escritorio" ? "controlar el escritorio (clic, teclado, abrir apps)" : `usar la herramienta externa «${server}»`;
     return { key: `mcp:${server}`, reason, detail: `${tool} ${clip(JSON.stringify(input ?? {}), 200)}` };
   }

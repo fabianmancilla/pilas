@@ -41,6 +41,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
+import { enabledNames } from "../lib/conectores.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
 import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../lib/pi-subagent.ts";
@@ -247,7 +248,7 @@ const halted = () => (turn ? turn.aborted : stoppedByUser);
 /** Decide sobre una herramienta de Claude Code (hook `gate`). Fuera de un turno (un subagente o un
  *  comando de fondo que sigue tras el `result`) decide igual que dentro: la política y, si hace falta,
  *  te pregunta. Solo se niega todo si la detuviste. */
-async function gate(ev: GateEvent, gone?: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
+async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: boolean }): Promise<{ allow: true } | { allow: false; reason: string }> {
   // Detenida: nada más corre, aunque Claude aún no haya visto la interrupción.
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   const { name, args } = asPiTool(ev.tool_name, ev.tool_input ?? {});
@@ -256,7 +257,7 @@ async function gate(ev: GateEvent, gone?: AbortSignal): Promise<{ allow: true } 
     const why = await discardsOthers(String(args.command ?? ""), turn?.abort.signal);
     if (why) return { allow: false, reason: why };
   }
-  const risk = classify(rt.mode, name, args, where, projectRoot(where));
+  const risk = classify(rt.mode, name, args, where, projectRoot(where), hints);
   if (risk) {
     const d = await rt.ask({ who: "Claude Code", reason: risk.reason, detail: risk.detail, key: risk.key, tool: name }, undefined, gone);
     if (d === "deny" || halted()) {
@@ -765,9 +766,18 @@ function procEnded(p: Proc, why?: string) {
   if (turn && turn.proc === p) endTurn(turn.aborted ? undefined : why);
 }
 
+/** Un conector que no se conectó se dice una vez por conversación, como lo hace Pi. */
+const told = new Set<string>();
+function connectorProblem(name: string, kind: "auth" | "error", detail: string) {
+  if (told.has(name + kind)) return;
+  told.add(name + kind);
+  notify(kind === "auth" ? `El conector «${name}» pide iniciar sesión: Ajustes › Conectores.` : `El conector «${name}» no se conectó: ${detail.split("\n")[0].slice(0, 200)}`, "warning");
+}
+
 function startProc(): Proc {
   const stop = new AbortController();
-  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
+  const connectors = agentDir ? { agentDir, names: enabledNames(agentDir), onProblem: connectorProblem } : undefined;
+  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
   const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve() };
   p.ready = (async () => {
     const extra = await changes.start();

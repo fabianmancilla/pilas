@@ -491,6 +491,28 @@ try {
         return ppid === String(w.p.pid) && rest.join(" ") === "pi";
       });
 
+  // 13b. Conectores (conectores.ts): Claude Code recibe los de Pilas y pregunta lo mismo que Pi: leer no, escribir sí.
+  {
+    const notas = join(dir, "notas.txt");
+    const conf = { command: process.execPath, args: [join(here, "fixtures", "fake-mcp.mjs")], env: { NOTAS_FILE: notas }, exposure: "deferred" };
+    writeFileSync(join(agent, "mcp.json"), JSON.stringify({ mcpServers: { notas: conf, apagado: { ...conf, enabled: false }, pilas: conf, roto: { ...conf, env: { FAKE_MCP_DIE: "1" } } } }));
+    const conLog = join(dir, "mcp13.log");
+    const asked = [];
+    const wc = start(
+      ["--session-id", "r-13b"],
+      [{ tool: "mcp__notas__ver_nota", input: {} }, { tool: "mcp__notas__crear-nota", input: { texto: "hola" } }],
+      (m) => (asked.push(m.title), { value: "Permitir una vez" }),
+      { FAKE_CLAUDE_MCP_LOG: conLog },
+    );
+    await wc.turn("usa mis notas");
+    const servers = readLines(conLog).map((l) => l.server).sort();
+    check("conectores: recibe los encendidos, y ninguno que se haga pasar por Pilas", JSON.stringify(servers) === '["notas","roto"]', servers);
+    check("conectores: leer no pregunta y escribir sí, una vez", asked.length === 1 && /«notas»/.test(asked[0]) && readFileSync(notas, "utf8") === "hola\n", asked);
+    check("conectores: el que no se conecta se avisa", wc.events.some((e) => e.method === "notify" && /«roto» no se conectó/.test(e.message)));
+    await wc.stop();
+    rmSync(join(agent, "mcp.json"));
+  }
+
   // 14. Claude llama la herramienta con faux/m: Pi corre, su permiso 🔐 llega a Pilas y la respuesta
   //     vuelve; la tarjeta pasa de corriendo a terminado con pasos y costo; Claude recibe el texto final.
   const mcpLog = join(dir, "mcp14.log");

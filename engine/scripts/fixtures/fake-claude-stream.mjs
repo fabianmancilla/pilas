@@ -217,6 +217,8 @@ async function turn(text) {
       out({ type: "system", subtype: "compact_boundary", session_id: session, compact_metadata: { trigger: "auto", pre_tokens: 967_817, post_tokens: 177_496 } });
       continue;
     }
+    // Como el CLI: no puede llamar una herramienta MCP que su servidor aún no le ha dicho que tiene.
+    if (step.tool?.startsWith("mcp__")) await mcp.get(step.tool.split("__")[1])?.ready;
     await tool(step, `toolu_${n}_${i + 1}`, `msg_${n}_${i + 1}`);
   }
   reply(`listo: ${text.slice(0, 60)}`, `msg_${n}_fin`);

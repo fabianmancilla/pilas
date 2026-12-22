@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 
 export type ProjectTab = "tasks" | "route" | "artifacts" | "routines" | "notes" | "history";
 /** Secciones de Ajustes (views/Settings.tsx); sin decir cuál, «general». */
-export type SettingsSection = "general" | "permissions" | "models" | "skills" | "blocks" | "desktop" | "pi";
+export type SettingsSection = "general" | "permissions" | "models" | "skills" | "connectors" | "blocks" | "desktop" | "pi";
 export type Route =
   | { kind: "home" }
   /** `section`: abrir en esa sección (p. ej. «pi» desde el aviso de versión nueva). */

@@ -113,7 +113,8 @@ if (check.status !== 0 || !check.stdout.includes("carga ok")) {
   console.error(`El motor empaquetado no carga (${LOADS.join(", ")}):\n${(check.stderr || check.stdout).trim().split("\n").slice(-6).join("\n")}`);
   process.exit(1);
 }
-for (const f of [join(nm, "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"), join(nm, "@tintinweb", "pi-subagents", "src", "index.ts")]) {
+// El cliente MCP de Pi se importa por ruta (engine/lib/conectores.ts).
+for (const f of [join(nm, "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"), join(nm, "@earendil-works", "pi-coding-agent", "dist", "extensions", "mcp", "runtime.js"), join(nm, "@tintinweb", "pi-subagents", "src", "index.ts")]) {
   if (!existsSync(f)) {
     console.error(`Al motor empaquetado le falta ${f}`);
     process.exit(1);

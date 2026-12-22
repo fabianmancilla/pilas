@@ -2,6 +2,7 @@
  * Cliente de proyectos y tareas (src-tauri/src/work.rs). Contratos: docs/PLAN-PROYECTOS.md §5.
  * Los estados y sus reglas viven en Rust (model.rs); la UI solo pide cambios y pinta el resultado.
  */
+import type { Connector, ConnectorCheck, FoundConnector, NewConnector } from "./connectors";
 import type { Github, Repo } from "./git";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttachmentPayload } from "./attachments";
@@ -1205,3 +1206,20 @@ export function permissionLabel(key: string): string {
       return key;
   }
 }
+
+/** Conectores, Ajustes › Conectores (connectors.rs; engine/helpers/conectores.ts). */
+const connectors = <T>(input: Record<string, unknown>) => invoke<T>("connectors", { input });
+export const listConnectors = () => connectors<{ servers: Connector[]; errors: string[] }>({ op: "list" });
+export const checkConnectors = (name?: string) => connectors<{ checks: ConnectorCheck[] }>({ op: "check", name }).then((r) => r.checks);
+export const addConnector = (c: NewConnector) => connectors<{ name: string }>({ op: "add", ...c }).then((r) => r.name);
+export const enableConnector = (name: string, on: boolean) => connectors<unknown>({ op: "enable", name, on });
+export const removeConnector = (name: string) => connectors<unknown>({ op: "remove", name });
+export const logoutConnector = (name: string) => connectors<unknown>({ op: "logout", name });
+export const foundConnectors = () => connectors<{ found: FoundConnector[] }>({ op: "found" }).then((r) => r.found);
+export const bringConnectors = (names: string[]) => connectors<{ brought: string[] }>({ op: "bring", names }).then((r) => r.brought);
+export function loginConnector(name: string, onUrl: (url: string) => void) {
+  const onEvent = new Channel<{ event: string; url?: string }>();
+  onEvent.onmessage = (e) => e.event === "auth_url" && e.url && onUrl(e.url);
+  return invoke<{ tools: number }>("connector_login", { name, onEvent });
+}
+export const cancelConnectorLogin = () => invoke<void>("connector_login_cancel");

@@ -24,6 +24,7 @@ import { ASK_WAIT_S } from "./policy.ts";
 import { acquireTurn, releaseTurn } from "./turns.ts";
 
 export const HOOK = fileURLToPath(new URL("../guard/claude-hook.mjs", import.meta.url));
+export const CONNECTOR_MCP = fileURLToPath(new URL("../workers/conector-mcp.ts", import.meta.url));
 export const SUBAGENT_MCP = fileURLToPath(new URL("../workers/pilas-subagent-mcp.mjs", import.meta.url));
 /** Herramientas de Claude Code que cambian archivos. */
 export const WRITE_TOOLS = "Edit|Write|MultiEdit|NotebookEdit";
@@ -32,11 +33,16 @@ const isWrite = (tool: string) => WRITE_TOOLS.split("|").includes(tool);
 type Pending = { abs: string; key: string; lease?: string; before: Buffer | null; tool: string };
 /** Lo que decide `gate` sobre una herramienta (hook PreToolUse de Claude Code, tal cual). */
 export type GateEvent = { tool_name: string; tool_input: Record<string, any>; tool_use_id?: string; cwd?: string };
-export type Gate = (ev: GateEvent, gone?: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
+/** `readOnly`: herramienta de un conector que dice que solo lee (Pi le pasa lo mismo al guardián). */
+export type Gate = (ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: boolean }) => Promise<{ allow: true } | { allow: false; reason: string }>;
 /** Un pedido de subagente (servidor MCP) → su resultado para Claude. */
 export type SubagentRequest = { description?: unknown; task?: unknown; model?: unknown; toolUseId?: unknown };
 export type SubagentHandler = (req: SubagentRequest, signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
-type Opts = { changes?: boolean; gate?: Gate; subagent?: { handler: SubagentHandler; models: unknown[] } };
+/** Conectores de Pilas (conectores.ts) para este proceso, y qué hacer si uno no se conecta. */
+export type Connectors = { agentDir: string; names: string[]; onProblem: (name: string, kind: "auth" | "error", detail: string) => void };
+type Opts = { changes?: boolean; gate?: Gate; subagent?: { handler: SubagentHandler; models: unknown[] }; connectors?: Connectors };
+/** Claude Code cambia lo raro de los nombres por `_` y deja `-`; aquí da igual cuál. */
+const sameTool = (n: string) => n.replace(/[^A-Za-z0-9_]/g, "_");
 
 /** Cambios (y, con `gate`, permisos) de un proceso de Claude Code. */
 export class ClaudeChanges {
@@ -46,6 +52,8 @@ export class ClaudeChanges {
   private settingsFile?: string;
   private mcpFile?: string;
   private url?: string;
+  /** Las herramientas de los conectores que solo leen, por servidor (lo cuenta su puente). */
+  private readonly readOnly = new Map<string, Set<string>>();
   /** Cambios que anotó (para el reporte). */
   count = 0;
   private readonly cwd: string;
@@ -76,16 +84,14 @@ export class ClaudeChanges {
     };
     this.settingsFile = join(tmpdir(), `pilas-claude-${process.pid}-${this.token.slice(0, 8)}.json`);
     await writeFile(this.settingsFile, JSON.stringify(settings));
-    if (!this.opts.subagent) return ["--settings", this.settingsFile];
-    // El servidor MCP del «Subagente de Pilas»: sin shell (rutas con espacios en Windows y macOS).
+    const { subagent, connectors } = this.opts;
+    if (!subagent && !connectors?.names.length) return ["--settings", this.settingsFile];
+    // Sin shell (rutas con espacios en Windows y macOS): el «Subagente de Pilas» y un puente por conector.
+    const node = (args: string[], env: Record<string, string>) => ({ type: "stdio", command: process.execPath, args, env: { PILAS_CC_URL: this.url!, ...env } });
     const mcp = {
       mcpServers: {
-        pilas: {
-          type: "stdio",
-          command: process.execPath,
-          args: [SUBAGENT_MCP],
-          env: { PILAS_CC_URL: this.url, PILAS_SUBAGENT_MODELS: JSON.stringify(this.opts.subagent.models) },
-        },
+        ...(subagent ? { pilas: node([SUBAGENT_MCP], { PILAS_SUBAGENT_MODELS: JSON.stringify(subagent.models) }) } : {}),
+        ...Object.fromEntries((connectors?.names ?? []).map((n) => [n, node([CONNECTOR_MCP, n], { PI_CODING_AGENT_DIR: connectors!.agentDir })])),
       },
     };
     this.mcpFile = join(tmpdir(), `pilas-claude-mcp-${process.pid}-${this.token.slice(0, 8)}.json`);
@@ -113,12 +119,27 @@ export class ClaudeChanges {
     }
     try {
       const ev = JSON.parse(body);
-      out = phase === "gate" ? await this.gate(ev, goneWith(res)) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
+      if (phase === "conector") this.connector(ev);
+      else out = phase === "gate" ? await this.gate(ev, goneWith(res)) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
     } catch (e) {
       // `gate` que falla niega (el hook también niega si no le llega respuesta); `pre`/`post` no frenan.
       if (phase === "gate") out = { decision: "deny", reason: `Pilas no pudo revisar esta acción (${e instanceof Error ? e.message : e}).` };
     }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
+  }
+
+  /** Lo que cuenta el puente de un conector: qué herramientas solo leen, o por qué no se conectó. */
+  private connector(ev: any) {
+    const c = this.opts.connectors;
+    const server = String(ev?.server ?? "");
+    if (!c?.names.includes(server)) return;
+    if (Array.isArray(ev.tools)) this.readOnly.set(server, new Set(ev.tools.filter((t: any) => t?.readOnly === true).map((t: any) => sameTool(String(t.name)))));
+    else if (ev.problem) c.onProblem(server, ev.problem === "auth" ? "auth" : "error", String(ev.detail ?? ""));
+  }
+
+  private hints(tool: string): { readOnly?: boolean } | undefined {
+    const m = /^mcp__(.+?)__(.+)$/.exec(tool);
+    return m && this.readOnly.get(m[1])?.has(sameTool(m[2])) ? { readOnly: true } : undefined;
   }
 
   /** «Subagente de Pilas»: corre mientras la petición siga abierta (si se corta, se detiene). */
@@ -139,7 +160,7 @@ export class ClaudeChanges {
 
   /** Trabajador: permiso de CUALQUIER herramienta y, si escribe, el turno del archivo. */
   private async gate(ev: any, gone: AbortSignal): Promise<Record<string, unknown>> {
-    const verdict = await this.opts.gate!(ev, gone);
+    const verdict = await this.opts.gate!(ev, gone, this.hints(String(ev?.tool_name ?? "")));
     if (!verdict.allow) return { decision: "deny", reason: verdict.reason };
     if (this.opts.changes !== false && isWrite(String(ev?.tool_name ?? ""))) {
       const r = await this.pre(ev);

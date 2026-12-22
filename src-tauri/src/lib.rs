@@ -9,6 +9,7 @@ mod codex;
 mod worker;
 mod broker;
 mod changes;
+mod connectors;
 mod db;
 mod devserver;
 mod dictado;
@@ -294,6 +295,9 @@ pub fn run() {
             pi_update::pi_use,
             work::task_restore,
             files::project_files,
+            connectors::connectors,
+            connectors::connector_login,
+            connectors::connector_login_cancel,
             git::git_state,
             git::git_github,
             git::git_commit,
