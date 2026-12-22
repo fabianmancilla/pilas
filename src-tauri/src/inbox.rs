@@ -42,10 +42,17 @@ pub fn routine_outcome(item: &InboxItem) -> Option<String> {
     v.get("outcome").and_then(|o| o.as_str()).map(String::from)
 }
 
-/// ¿Llega como aviso de Windows? Pregunta, permiso y falla; de las rutinas, solo si falló o quedó
-/// un permiso pendiente (lo normal espera en Inicio).
+/// Un subagente que lleva rato sin señales (pool.rs › watch_quiet).
+pub fn is_quiet(item: &InboxItem) -> bool {
+    item.kind == "info" && item.payload.as_deref().is_some_and(|p| p.contains("\"quiet\""))
+}
+
+/// ¿Llega como aviso del sistema? Pregunta, permiso, falla y un subagente callado; de las rutinas, solo si
+/// falló o quedó un permiso pendiente (lo normal espera en Inicio).
 pub fn notifies(item: &InboxItem) -> bool {
-    KINDS.contains(&item.kind.as_str()) || matches!(routine_outcome(item).as_deref(), Some("denied" | "failed"))
+    KINDS.contains(&item.kind.as_str())
+        || is_quiet(item)
+        || matches!(routine_outcome(item).as_deref(), Some("denied" | "failed"))
 }
 /// Ajuste (Ajustes › Pilas): "0" apaga los avisos de Windows.
 pub const SETTING_KEY: &str = "notify.windows";
@@ -74,6 +81,7 @@ fn verb(item: &InboxItem) -> &'static str {
     match item.kind.as_str() {
         "permission" => "pide permiso",
         "question" => "te pregunta algo",
+        "info" if is_quiet(item) => "tiene un subagente callado",
         "routine" if routine_outcome(item).as_deref() == Some("denied") => "necesita un permiso",
         _ => "falló",
     }
@@ -460,6 +468,14 @@ mod tests {
         assert_eq!(compose(&[dq]).unwrap().body, "¿Qué base uso?\nOpciones: nueva · vieja");
         let f = item("i4", "failure", "c", "Tarea c", "Pi se cayó 4 veces en 120 s", None);
         assert_eq!(compose(&[f]).unwrap().title, "«Tarea c» falló");
+    }
+
+    #[test]
+    fn un_subagente_callado_avisa() {
+        let q = item("i9", "info", "a", "Tarea a", "«Revisar» lleva 10 min sin novedad.", Some(r#"{"quiet":"a1"}"#));
+        assert!(notifies(&q.item));
+        assert_eq!(compose(&[q]).unwrap().title, "«Tarea a» tiene un subagente callado");
+        assert!(!notifies(&item("i8", "info", "a", "Tarea a", "Se detuvo 1 proceso en segundo plano", None).item), "los demás «info» esperan en Inicio");
     }
 
     #[test]

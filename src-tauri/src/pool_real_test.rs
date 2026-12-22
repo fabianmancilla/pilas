@@ -1193,6 +1193,167 @@ fn claude_code_trabajo_de_fondo() {
     });
 }
 
+/// Espera a que la foto de «En marcha» de una ejecución cumpla algo.
+async fn wait_items(pool: &Arc<Pool>, run_id: &str, what: &str, ok: impl Fn(&[crate::runs::BackgroundItem]) -> bool, secs: u64) -> Vec<crate::runs::BackgroundItem> {
+    let t0 = Instant::now();
+    loop {
+        let items = pool.background_all().remove(run_id).unwrap_or_default();
+        if ok(&items) {
+            return items;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(secs), "no pasó: {what}; {items:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// «En marcha» con Claude Code **trabado** (no contesta `stop_task`): el comando enseña lo que va
+/// escribiendo, «Detener» dice la verdad (no pudo), «Forzar» cierra solo el proceso de esa tarea —la otra
+/// sigue—, lo vivo queda «detenido» en la conversación y el siguiente mensaje la retoma.
+/// `cargo test --lib -- --ignored en_marcha_claude_trabado --nocapture`.
+#[test]
+#[ignore = "lanza Node con un Claude Code falso"]
+fn en_marcha_claude_trabado() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-marcha-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|_: &Value| Reply::Text("no deberías verme".into()));
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let fake_claude = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+        let plan = json!([
+            {"tool": "Agent", "background": true, "description": "Contrastar la sección", "ms": 600_000},
+            {"tool": "Bash", "command": "git log", "background": true, "description": "Vigilar el CI", "ms": 600_000, "output": "arranca", "grow": ["7 de 9 en verde"]},
+        ]);
+        let (db, events, pool) = test_pool_cfg(
+            &tmp,
+            agent,
+            4,
+            &[
+                ("PILAS_PERMISSIONS", "seguro".to_string()),
+                ("PILAS_CLAUDE_BIN", fake_claude.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_PLAN", plan.to_string()),
+                ("FAKE_CLAUDE_TMP", tmp.0.to_string_lossy().into_owned()),
+                ("FAKE_CLAUDE_HANG_STOP", "1".to_string()),
+            ],
+            |cfg| {
+                cfg.reap_every = Duration::from_millis(200);
+                cfg.stop_grace = Duration::from_millis(1500);
+                cfg.quiet_notice = Duration::from_secs(4);
+            },
+        );
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let mut ids = vec![];
+        for title in ["Trabada", "La otra"] {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            let run = pool.start(NewRun { task_id: task.id, model: Some("claude-code/sonnet".into()), cwd: cwd.clone(), ..Default::default() }, "Lanza lo de fondo", false).unwrap();
+            ids.push(run.id);
+        }
+        let (stuck, other) = (ids[0].clone(), ids[1].clone());
+        for id in &ids {
+            wait_run(&db, id, "revisión con algo de fondo", |r| r.state == RunState::Review && r.activity.is_some(), 60).await;
+        }
+        // Se ven los dos, con lo que escribe el comando MIENTRAS corre.
+        let items = wait_items(&pool, &stuck, "la salida en vivo del comando", |i| i.iter().any(|x| x.is_command() && x.tail.as_deref().is_some_and(|t| t.contains("7 de 9"))), 20).await;
+        assert_eq!(items.len(), 2, "{items:?}");
+        let sub = items.iter().find(|x| !x.is_command()).unwrap().clone();
+        assert_eq!(sub.description.as_deref(), Some("Contrastar la sección"));
+        assert!(items.iter().all(|x| x.last_at.is_some()), "{items:?}");
+        // Callado: un aviso por el subagente; ninguno por el comando (un servidor calla y está bien).
+        let t0 = Instant::now();
+        let quiet = loop {
+            let q: Vec<_> = db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_deref() == Some(stuck.as_str()) && i.kind == "info").collect();
+            if !q.is_empty() {
+                break q;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(20), "nadie avisó del subagente callado");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(quiet.len() == 1 && quiet[0].body.contains("Contrastar la sección") && crate::inbox::notifies(&quiet[0]), "{quiet:?}");
+        // «Detener» no miente: Claude no contestó.
+        assert!(!pool.background_stop(&stuck, &sub.id).await.unwrap(), "dijo que se detuvo y sigue vivo");
+        assert_eq!(wait_items(&pool, &stuck, "sigue vivo", |i| i.len() == 2, 2).await.len(), 2);
+        // «Forzar»: solo su proceso.
+        let pid_other = pool.pid_of(&other).unwrap();
+        let run = pool.force(&stuck).await.unwrap();
+        assert!(pool.pid_of(&stuck).is_none() && !pool.background_all().contains_key(&stuck));
+        assert_eq!((run.state, run.activity.as_deref()), (RunState::Review, None), "ya había entregado: sigue en revisión");
+        assert_eq!(pool.pid_of(&other), Some(pid_other), "la otra tarea no se toca");
+        assert_eq!(pool.background_all().get(&other).map(Vec::len), Some(2));
+        let open: Vec<String> = db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_deref() == Some(stuck.as_str())).map(|i| i.body).collect();
+        assert!(open.is_empty(), "lo forzaste tú: sin avisos pendientes {open:?}");
+        assert!(matches!(events.lock().unwrap().iter().rev().find(|e| matches!(e, AppEvent::BackgroundChanged { run_id, .. } if *run_id == stuck)), Some(AppEvent::BackgroundChanged { items, .. }) if items.is_empty()));
+        // En la conversación quedó como detenido, no como «listo».
+        let file = run.session_file.clone().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let records: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["customType"] == "subagents:record").collect();
+        assert!(records.len() == 2 && records.iter().all(|r| r["data"]["status"] == "stopped"), "{records:?}");
+        // Y se le puede seguir escribiendo.
+        pool.prompt(&stuck, "sigue", crate::pool::PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &stuck, "retomó", |r| r.state == RunState::Review && r.activity.is_some(), 60).await;
+        assert!(pool.pid_of(&stuck).is_some());
+        pool.shutdown();
+    });
+}
+
+/// Lo mismo con GLM (Pi real, modelo falso que se cuelga): un subagente de fondo cuyo modelo no contesta
+/// se ve, avisa y se detiene de verdad; detener la tarea también detiene los suyos (abortar en Pi no los
+/// toca) y «Forzar» deja lo vivo anotado como detenido.
+/// `cargo test --lib -- --ignored en_marcha_pi_trabado --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn en_marcha_pi_trabado() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-marchapi-{}", new_id("d"))));
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let script: Script = Arc::new(|body: &Value| {
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            if msgs.iter().any(|m| text_of(m).contains("SUBAGENTE")) && !msgs.iter().any(|m| text_of(m).contains("Lanza dos")) {
+                return Reply::Hang;
+            }
+            let launched = msgs.iter().filter(|m| m["role"] == "tool").count();
+            match launched {
+                0 | 1 => Reply::Tool("Agent".into(), json!({"prompt": format!("SUBAGENTE {launched}"), "description": format!("Trabado {launched}"), "subagent_type": "general-purpose", "run_in_background": true})),
+                _ => Reply::Text("lanzados".into()),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, _events, pool) = test_pool_cfg(&tmp, agent, 4, &[("PILAS_PERMISSIONS", "seguro".to_string())], |cfg| {
+            cfg.reap_every = Duration::from_millis(200);
+            cfg.quiet_notice = Duration::from_secs(4);
+        });
+        let cwd = Some(repo.to_string_lossy().into_owned());
+        let start = |title: &str| {
+            let task = db.task_create(&NewTask { title: title.into(), ..Default::default() }).unwrap();
+            pool.start(NewRun { task_id: task.id, cwd: cwd.clone(), ..Default::default() }, "Lanza dos", false).unwrap().id
+        };
+        let id = start("GLM trabado");
+        let items = wait_items(&pool, &id, "los dos subagentes corriendo", |i| i.iter().filter(|x| x.status == "running").count() == 2, 60).await;
+        assert!(items.iter().all(|x| x.last_at.is_some() && x.description.as_deref().is_some_and(|d| d.starts_with("Trabado"))), "{items:?}");
+        let t0 = Instant::now();
+        while !db.inbox_list(true, None).unwrap().iter().any(|i| i.run_id.as_deref() == Some(id.as_str()) && crate::inbox::is_quiet(i)) {
+            assert!(t0.elapsed() < Duration::from_secs(20), "nadie avisó del subagente callado (la foto de cada segundo no es señal de vida)");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Detener uno: de verdad deja de correr, y el otro sigue.
+        assert!(pool.background_stop(&id, &items[0].id).await.unwrap(), "no se detuvo");
+        let left = wait_items(&pool, &id, "queda uno", |i| i.len() == 1, 5).await;
+        assert_eq!(left[0].id, items[1].id);
+        assert!(pool.background_stop(&id, &items[0].id).await.unwrap(), "uno que ya no corre cuenta como detenido");
+        assert!(pool.background_stop(&id, "x /otro").await.is_err(), "un id con espacios no llega al motor");
+        // «Forzar» con el otro vivo.
+        let run = pool.force(&id).await.unwrap();
+        assert!(!run.state.is_active() && pool.pid_of(&id).is_none());
+        let text = std::fs::read_to_string(run.session_file.as_deref().unwrap()).unwrap();
+        let stopped = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["customType"] == "subagents:record" && v["data"]["id"] == items[1].id.as_str() && v["data"]["status"] == "stopped").count();
+        assert_eq!(stopped, 1, "quedó anotado como detenido:\n{text}");
+        assert!(!db.inbox_list(true, None).unwrap().iter().any(|i| i.run_id.as_deref() == Some(id.as_str())), "sin avisos pendientes");
+        pool.shutdown();
+    });
+}
+
 /// Pi abre un turno por su cuenta (una extensión con `pi.sendMessage(…, {triggerTurn: true})` ya en
 /// revisión, como pi-subagents al terminar uno de fondo): la ejecución vuelve a «trabajando» y otra vez
 /// a revisión (antes se quedaba en revisión mientras Pi trabajaba, sin que se viera).

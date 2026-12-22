@@ -217,7 +217,8 @@ let turns = Promise.resolve();
 // Al lanzarlo: background_tasks_changed + task_started; el subagente corre sus `steps` (con
 // parent_tool_use_id, pasando por el hook) tras `ms`; al terminar: task_updated + task_notification +
 // background_tasks_changed y, salvo FAKE_CLAUDE_AUTO=0, un turno que el CLI abre solo (init → texto →
-// result). `stop_task` lo detiene (FAKE_CLAUDE_IGNORE_STOP=1: no puede).
+// result). `stop_task` lo detiene (FAKE_CLAUDE_IGNORE_STOP=1: no puede; FAKE_CLAUDE_HANG_STOP=1: ni contesta,
+// como un CLI trabado). Un comando con `grow: [renglones]` escribe uno cada 300 ms mientras corre.
 const tasks = new Map();
 let taskSeq = 0;
 let autoSeq = 0;
@@ -228,6 +229,7 @@ function startTask(type, step, toolUseId) {
   const description = step.description ?? step.command ?? "tarea";
   const outFile = join(process.env.FAKE_CLAUDE_TMP || tmpdir(), `fake-claude-${id}.output`);
   writeFileSync(outFile, type === "local_bash" ? `${step.output ?? `(salida simulada) ${step.command}`}\n` : "");
+  for (const [i, l] of (type === "local_bash" ? (step.grow ?? []) : []).entries()) setTimeout(() => tasks.has(id) && appendFileSync(outFile, `${l}\n`), 300 * (i + 1));
   const t = { type, description, toolUseId, outFile, step, timer: null };
   tasks.set(id, t);
   out({ type: "system", subtype: "background_tasks_changed", tasks: liveList(), session_id: session });
@@ -277,6 +279,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const sub = m.request?.subtype;
     if (sub === "initialize") return ok({ commands: [], claude_code_version: VERSION, models: MODELS });
     if (sub === "stop_task") {
+      if (process.env.FAKE_CLAUDE_HANG_STOP === "1") return;
       if (process.env.FAKE_CLAUDE_IGNORE_STOP === "1") return fail("StopTask: no se pudo");
       if (!tasks.has(m.request.task_id)) return fail(`StopTask: no existe ${m.request.task_id}`);
       finishTask(m.request.task_id, "stopped");

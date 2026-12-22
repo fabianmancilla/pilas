@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Título del diálogo con que el guardián pide turno y clave del widget con que lo suelta
@@ -68,6 +69,37 @@ pub enum Effect {
     TurnStarted,
 }
 
+/// Un subagente o comando de fondo vivo («En marcha»), de la foto `pilas:subagents`: igual para Claude Code
+/// (claude-rpc.ts) y para Pi (pilas-bridge.ts).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundItem {
+    pub id: String,
+    /// `command`: un comando de fondo; si no, un subagente.
+    pub kind: Option<String>,
+    #[serde(rename = "type")]
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub model: Option<String>,
+    /// `running` | `queued`.
+    pub status: String,
+    pub started_at: Option<i64>,
+    /// Su última señal (ms). La duración no cuenta: corre aunque esté trabado.
+    pub last_at: Option<i64>,
+    /// En qué va: `{tool, args, running, at}` (la ventana lo describe).
+    pub now: Option<Value>,
+    /// Comandos: sus últimas líneas.
+    pub tail: Option<String>,
+    pub session_file: Option<String>,
+    pub can_steer: Option<bool>,
+}
+
+impl BackgroundItem {
+    pub fn is_command(&self) -> bool {
+        self.kind.as_deref() == Some("command")
+    }
+}
+
 /// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
 pub const SUBAGENTS_KEY: &str = "pilas:subagents";
 /// Aviso de un diálogo abandonado por quien lo abrió (`{"closed": id}`).
@@ -106,8 +138,12 @@ pub struct Tracker {
     subagents_cost: f64,
     /// Hay un turno en curso (`agent_start` … `agent_settled`).
     turn_open: bool,
-    /// Subagentes o comandos de fondo que siguen vivos según la última foto (`running`/`queued`).
-    background: usize,
+    /// Subagentes y comandos de fondo que siguen vivos según la última foto (`running`/`queued`).
+    items: Vec<BackgroundItem>,
+    /// `items` cambió desde la última vez que el pool lo publicó.
+    items_dirty: bool,
+    /// El último registro fue una foto de subagentes en la que nada avanzó: no es señal de vida.
+    idle_snapshot: bool,
     /// Herramientas trabajando en este turno (`tool_execution_start` sin su `_end`).
     tools_running: usize,
     /// Modelo local: antes del primer token procesa el contexto en esta máquina (se dice «leyendo»);
@@ -119,6 +155,7 @@ impl Tracker {
     pub fn on_record(&mut self, v: &Value) -> Vec<Effect> {
         let mut out = Vec::new();
         let str_of = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+        self.idle_snapshot = false;
         match str_of("type") {
             "extension_ui_request" => {
                 let method = str_of("method");
@@ -158,13 +195,24 @@ impl Tracker {
                         out.push(Effect::ExtraCost(total - self.subagents_cost));
                         self.subagents_cost = total;
                     }
-                    let alive = info
+                    let items: Vec<BackgroundItem> = info
                         .get("agents")
                         .and_then(Value::as_array)
-                        .map(|a| a.iter().filter(|x| matches!(x.get("status").and_then(Value::as_str), Some("running" | "queued"))).count())
-                        .unwrap_or(0);
-                    if alive != self.background {
-                        self.background = alive;
+                        .map(|a| {
+                            a.iter()
+                                .filter(|x| matches!(x.get("status").and_then(Value::as_str), Some("running" | "queued")))
+                                .filter_map(|x| serde_json::from_value(x.clone()).ok())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let was = self.items.len();
+                    let alive = items.len();
+                    self.idle_snapshot = items == self.items;
+                    if !self.idle_snapshot {
+                        self.items = items;
+                        self.items_dirty = true;
+                    }
+                    if alive != was {
                         // Sin turno, lo que dice la ejecución es que algo sigue corriendo de fondo.
                         if !self.turn_open {
                             self.set_activity(background_activity(alive), &mut out);
@@ -256,7 +304,7 @@ impl Tracker {
                 let error = self.last_error.take();
                 // Lo de fondo no mantiene el turno abierto (un servidor de desarrollo nunca acaba): la
                 // ejecución se asienta y dice que algo sigue corriendo.
-                self.set_activity(background_activity(self.background), &mut out);
+                self.set_activity(background_activity(self.items.len()), &mut out);
                 out.push(Effect::TurnSettled { aborted, error });
             }
             _ => {}
@@ -272,7 +320,28 @@ impl Tracker {
 
     /// Subagentes o comandos de fondo vivos: mientras haya, el proceso no se apaga por inactividad.
     pub fn background(&self) -> usize {
-        self.background
+        self.items.len()
+    }
+
+    /// Lo que corre de fondo, uno por uno («En marcha»).
+    pub fn items(&self) -> &[BackgroundItem] {
+        &self.items
+    }
+
+    /// Los de fondo si cambiaron desde la última vez (para publicarlos una sola vez).
+    pub fn take_items(&mut self) -> Option<Vec<BackgroundItem>> {
+        std::mem::take(&mut self.items_dirty).then(|| self.items.clone())
+    }
+
+    /// El proceso se cierra a propósito («Forzar»): ya no hay nada vivo.
+    pub fn clear_items(&mut self) {
+        self.items.clear();
+        self.items_dirty = false;
+    }
+
+    /// ¿El último registro dice que algo avanzó? La foto de subagentes se repite aunque estén trabados.
+    pub fn moved(&self) -> bool {
+        !self.idle_snapshot
     }
 
     /// Lo que está haciendo según los eventos (para volver a mostrarlo al dejar de esperar turno).
@@ -506,6 +575,37 @@ mod tests {
         assert_eq!(feed(&mut t, &[settled]), vec![Effect::Activity(None), Effect::TurnSettled { aborted: false, error: None }]);
         assert_eq!(t.background(), 0);
         assert_eq!(background_activity(0), None);
+    }
+
+    /// «En marcha»: la foto se vuelve la lista de lo vivo; una foto igual a la anterior no es señal de
+    /// vida (el puente la repite cada segundo aunque el subagente esté trabado) ni se vuelve a publicar.
+    #[test]
+    fn lista_de_lo_que_corre_de_fondo() {
+        let mut t = Tracker::default();
+        let widget = |agents: Value| {
+            json!({"type": "extension_ui_request", "method": "setWidget", "widgetKey": SUBAGENTS_KEY,
+                   "widgetLines": [json!({"v": 1, "totalCostUsd": 0, "agents": agents}).to_string()]})
+        };
+        let one = |last: i64| {
+            json!([{"id": "a1", "type": "Explore", "description": "Revisar", "model": "glm-5.4", "status": "running", "startedAt": 1000, "lastAt": last,
+                    "durationMs": last * 7, "toolUses": 3, "now": {"tool": "bash", "args": {"command": "rg x"}, "running": true, "at": 900}, "canSteer": false},
+                   {"id": "c1", "kind": "command", "status": "running", "tail": "7 de 9", "startedAt": 500},
+                   {"id": "z", "status": "completed"}])
+        };
+        t.on_record(&widget(one(2000)));
+        assert!(t.moved());
+        let items = t.take_items().expect("cambió");
+        assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["a1", "c1"], "los terminados no van");
+        assert_eq!((items[0].last_at, items[0].label.as_deref(), items[0].can_steer), (Some(2000), Some("Explore"), Some(false)));
+        assert!(!items[0].is_command() && items[1].is_command() && items[1].tail.as_deref() == Some("7 de 9"));
+        t.on_record(&widget(one(2000)));
+        assert!(!t.moved() && t.take_items().is_none(), "una foto igual no es señal de vida");
+        t.on_record(&widget(one(3000)));
+        assert!(t.moved() && t.take_items().is_some());
+        t.on_record(&json!({"type": "message_update"}));
+        assert!(t.moved(), "cualquier otro registro sí");
+        t.on_record(&widget(json!([])));
+        assert_eq!((t.background(), t.take_items()), (0, Some(vec![])));
     }
 
     #[test]

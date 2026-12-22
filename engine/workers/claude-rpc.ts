@@ -39,6 +39,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
@@ -412,6 +413,8 @@ type BgTask = {
   result?: string;
   error?: string;
   sessionFile?: string;
+  /** Donde un comando de fondo va escribiendo su salida. */
+  outputFile?: string;
   updatedAt: number;
 };
 const SUBAGENTS_KEY = "pilas:subagents";
@@ -448,7 +451,10 @@ let bgTimer: ReturnType<typeof setTimeout> | undefined;
 function flushBg() {
   if (bgTimer) clearTimeout(bgTimer);
   bgTimer = undefined;
-  const agents = [...[...bg.values()].map(({ toolUseId: _t, backgrounded: _b, ...v }) => ({ ...v, canSteer: false })), ...subs.views()].sort((a, b) => a.startedAt - b.startedAt);
+  // `lastAt`: la última señal de cada uno, para que «En marcha» diga cuál se quedó callado.
+  const agents = [...[...bg.values()].map(({ toolUseId: _t, backgrounded: _b, outputFile, ...v }) => ({ ...v, canSteer: false, ...signal(v, outputFile) })), ...subs.views().map((v) => ({ ...v, ...signal(v) }))].sort((a, b) => a.startedAt - b.startedAt);
+  const shape = shapeOf(agents);
+  lastShape = shape;
   // `totalCostUsd`: solo lo de los subagentes de Pilas (otro modelo, otra cuenta). Lo que gastan los
   // subagentes propios de Claude Code ya va en el `total_cost_usd` del proceso (lo suma el siguiente
   // `result`); contarlo aquí lo duplicaría (runs.rs › ExtraCost).
@@ -456,7 +462,37 @@ function flushBg() {
 }
 const publishBg = () => {
   if (!bgTimer) bgTimer = setTimeout(flushBg, 150);
+  watchBg();
 };
+
+const reader = new ActivityReader();
+/** Última señal, en qué va y (comandos) lo último que escribió. */
+function signal(v: { kind: "agent" | "command"; sessionFile?: string; updatedAt: number }, outputFile?: string) {
+  const a = reader.read(v.kind, v.kind === "command" ? outputFile : v.sessionFile);
+  return { ...a, lastAt: Math.max(v.updatedAt, a.lastAt ?? 0) };
+}
+/** Lo que cambia la foto sin que Claude Code mande un evento: lo que cada uno escribe en su archivo. */
+let lastShape = "";
+const shapeOf = (agents: { id: string; status: string; lastAt?: number }[]) => agents.map((a) => `${a.id}:${a.status}:${a.lastAt}`).join("|");
+
+/** Mientras algo corre de fondo se mira su archivo cada 2 s y se publica solo si avanzó: un comando no
+ *  avisa de lo que escribe, y sin esto la tarjeta decía «Corriendo…» hasta el final. */
+let watchTimer: ReturnType<typeof setInterval> | undefined;
+function watchBg() {
+  if (watchTimer) return;
+  watchTimer = setInterval(() => {
+    const live = liveBg();
+    const pilas = subs.views().filter((v) => v.status === "running");
+    if (!live.length && !pilas.length) {
+      clearInterval(watchTimer);
+      watchTimer = undefined;
+      return;
+    }
+    const shape = shapeOf([...[...bg.values()].map((t) => ({ id: t.id, status: t.status, startedAt: t.startedAt, ...signal(t, t.outputFile) })), ...subs.views().map((v) => ({ id: v.id, status: v.status, startedAt: v.startedAt, ...signal(v) }))].sort((a, b) => a.startedAt - b.startedAt));
+    if (shape !== lastShape) flushBg();
+  }, 2000);
+  watchTimer.unref?.();
+}
 
 /** Pasos de un subagente: su conversación en un archivo con el formato de Pi, junto al de la sesión
  *  (`<sesión>.tareas/<llamada>.jsonl`, fuera de lo que importa sessions.rs), que la ventana lee igual
@@ -964,6 +1000,11 @@ function onClaude(p: Proc, ev: any) {
         // Lanzó algo de fondo (o un subagente): la tarjeta de la ventana la empata por `agentId`.
         const task = bg.get(bgByToolUse.get(b.tool_use_id) ?? "");
         const sub = subs.byToolUse(String(b.tool_use_id));
+        // El comando dice en su resultado dónde escribe: de ahí sale lo que enseña mientras corre.
+        if (task?.kind === "command" && !task.outputFile) {
+          task.outputFile = outputPathOf(text);
+          if (task.outputFile) publishBg();
+        }
         const details = task ? { agentId: task.id, ...(task.kind === "command" ? { background: "command", displayName: COMMAND_LABEL } : {}) } : sub ? { agentId: sub.id, modelName: sub.model } : {};
         const result = { content: [{ type: "text", text }], details };
         send({ type: "tool_execution_end", toolCallId: b.tool_use_id, toolName: name, result, isError: b.is_error === true });
@@ -1111,6 +1152,17 @@ async function slash(message: string): Promise<string | undefined> {
     if (!proc) return "Claude Code no está corriendo";
     const r = await stopBg(proc, t.id);
     return r.ok ? undefined : r.error;
+  }
+  if (cmd === "pilas-forzar") {
+    // «Forzar» (pool.rs › force): Claude Code no contestó. `procEnded` deja todo lo vivo como detenido en
+    // la conversación; después Pilas cierra este proceso y el siguiente mensaje la retoma con --resume.
+    stoppedByUser = true;
+    if (turn) turn.aborted = true;
+    subs.stopAll("Forzaste el cierre.");
+    const p = proc;
+    if (p?.c) killTree(p.c);
+    if (p) procEnded(p);
+    return;
   }
   notify(`/${cmd} no está disponible cuando la tarea la hace Claude Code.`, "warning");
 }

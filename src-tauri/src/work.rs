@@ -548,6 +548,24 @@ pub async fn run_stop(pool: PoolState<'_>, run_id: String) -> Result<Run, String
     pool.stop(&run_id).await
 }
 
+/// «Forzar»: cierra solo el proceso de esta tarea (con lo que lanzó) y conserva la conversación.
+#[tauri::command]
+pub async fn run_force(pool: PoolState<'_>, run_id: String) -> Result<Run, String> {
+    pool.force(&run_id).await
+}
+
+/// Lo que corre de fondo en cada ejecución («En marcha»), al abrir la ventana.
+#[tauri::command]
+pub async fn background_list(pool: PoolState<'_>) -> Result<std::collections::HashMap<String, Vec<crate::runs::BackgroundItem>>, String> {
+    Ok(pool.background_all())
+}
+
+/// Detiene un subagente o comando de cualquier tarea. `false`: no contestó y sigue corriendo.
+#[tauri::command]
+pub async fn background_stop(pool: PoolState<'_>, run_id: String, id: String) -> Result<bool, String> {
+    pool.background_stop(&run_id, &id).await
+}
+
 #[tauri::command]
 pub async fn run_rpc(pool: PoolState<'_>, run_id: String, command: Value, timeout_ms: Option<u64>) -> Result<Value, String> {
     pool.rpc(&run_id, command, Duration::from_millis(timeout_ms.unwrap_or(30_000))).await

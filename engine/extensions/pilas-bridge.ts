@@ -11,9 +11,11 @@
  * (los comandos de extensión se ejecutan al instante, incluso durante un turno):
  *   /pilas-steer <id> <mensaje>   corrige el rumbo de un subagente
  *   /pilas-stop <id>              lo detiene
+ *   /pilas-forzar                 Pilas va a cerrar este proceso: lo vivo queda «detenido» en la conversación
  */
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ActivityReader, type ActivityNow } from "../lib/activity.ts";
 
 const WIDGET_KEY = "pilas:subagents";
 const LIFECYCLE = [
@@ -49,6 +51,9 @@ type AgentView = {
   /** Su conversación en disco: la ventana lee de ahí sus pasos con hora (Pi la escribe al momento). */
   sessionFile?: string;
   updatedAt: number;
+  /** Su última señal (escribió algo, usó una herramienta, gastó tokens) y en qué va («En marcha»). */
+  lastAt?: number;
+  now?: ActivityNow;
 };
 
 type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
@@ -66,6 +71,10 @@ export default function (pi: ExtensionAPI) {
   let ui: UI | undefined;
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
+  const reader = new ActivityReader();
+
+  /** Lo que cambia cuando un subagente avanza (la duración no: esa corre aunque esté trabado). */
+  const pulseOf = (a: AgentView | undefined) => (a ? [a.status, a.toolUses, a.tokens?.total, a.tokens?.output, a.sessionFile].join("|") : "");
 
   const merge = (data: any) => {
     if (!data?.id) return;
@@ -92,6 +101,9 @@ export default function (pi: ExtensionAPI) {
       updatedAt: Date.now(),
     };
     next.costUsd = ownCost.get(data.id) ?? prev?.costUsd;
+    const act = reader.read("agent", next.sessionFile);
+    if (act.now) next.now = act.now;
+    next.lastAt = Math.max(prev?.lastAt ?? 0, act.lastAt ?? 0, pulseOf(prev) !== pulseOf(next) ? Date.now() : 0) || undefined;
     agents.set(data.id, next);
   };
 
@@ -205,6 +217,23 @@ export default function (pi: ExtensionAPI) {
       if (!id) return ctx.ui.notify("Uso: /pilas-stop <id>", "warning");
       const reply = await rpc("subagents:rpc:stop", { agentId: id, settleTimeoutMs: 5000 }, 10_000);
       if (!reply.success) ctx.ui.notify(`No pude detener ${id}: ${reply.error}`, "error");
+    },
+  });
+
+  // «Forzar» (pool.rs › force): Pilas mata este proceso enseguida. Sin esto, al reabrir la conversación
+  // esos subagentes saldrían como terminados.
+  pi.registerCommand("pilas-forzar", {
+    description: "Pilas: anota como detenidos los subagentes vivos (antes de cerrar el proceso)",
+    handler: async () => {
+      const now = Date.now();
+      for (const a of agents.values()) {
+        if (!ACTIVE.has(a.status ?? "")) continue;
+        a.status = "stopped";
+        a.completedAt = now;
+        a.error = "Forzaste el cierre.";
+        pi.appendEntry("subagents:record", { id: a.id, type: a.type, description: a.description, status: a.status, startedAt: a.startedAt, completedAt: now, sessionFile: a.sessionFile, error: a.error });
+      }
+      flush();
     },
   });
 }

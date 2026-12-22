@@ -2340,6 +2340,17 @@ impl Db {
     }
 
     /// Resuelve los avisos abiertos de una ejecución de ciertos tipos (y, si se da, de un diálogo).
+    /// Cierra el aviso de un subagente callado (`payload.quiet`), o todos los de esa ejecución.
+    pub fn inbox_resolve_quiet(&self, run_id: &str, id: Option<&str>, resolution: &str) -> R<usize> {
+        self.lock()
+            .execute(
+                "UPDATE inbox SET resolved_at = ?1, resolution = ?2 WHERE resolved_at IS NULL AND run_id = ?3 AND kind = 'info'
+                 AND json_extract(payload, '$.quiet') IS NOT NULL AND (?4 IS NULL OR json_extract(payload, '$.quiet') = ?4)",
+                rusqlite::params![now_ms(), resolution, run_id, id],
+            )
+            .map_err(err)
+    }
+
     pub fn inbox_resolve_for_run(&self, run_id: &str, kinds: &[&str], dialog_id: Option<&str>, resolution: &str) -> R<usize> {
         if kinds.is_empty() {
             return Ok(0);

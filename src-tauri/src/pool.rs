@@ -28,7 +28,7 @@ use crate::{
     model::{RunEvent, RunState, TaskEvent, TaskStatus},
     retro::{RetroDeps, RetroJobView, RetroQueue},
     proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
-    runs::{clip, is_turn_record, Dialog, Effect, Tracker},
+    runs::{clip, is_turn_record, BackgroundItem, Dialog, Effect, Tracker, SUBAGENTS_KEY},
 };
 
 /// Red de seguridad del repartidor: un turno que el guardián nunca soltó se libera solo.
@@ -83,6 +83,10 @@ pub struct PoolConfig {
     /// largo no manda nada.
     pub stall_timeout: Duration,
     pub stall_timeout_local: Duration,
+    /// Un subagente sin ninguna señal en este tiempo te avisa (no se detiene solo: los sanos también callan).
+    pub quiet_notice: Duration,
+    /// Cuánto se espera a que algo de fondo se detenga de verdad antes de ofrecer «Forzar».
+    pub stop_grace: Duration,
 }
 
 impl PoolConfig {
@@ -108,6 +112,8 @@ impl PoolConfig {
             retro_catch_up_after: Duration::from_secs(90),
             stall_timeout: Duration::from_secs(5 * 60),
             stall_timeout_local: Duration::from_secs(15 * 60),
+            quiet_notice: Duration::from_secs(10 * 60),
+            stop_grace: Duration::from_secs(8),
         }
     }
 }
@@ -121,6 +127,9 @@ pub enum AppEvent {
     /// Latido de cualquier ejecución viva: cuánto lleva su proceso sin mandar nada. La ventana lo usa
     /// para decir «sin novedad 1:40» (y ofrecer Reintentar/Detener) antes de que el vigilante la falle.
     RunPulse { run_id: String, idle_ms: u64 },
+    /// Lo que corre de fondo en una ejecución (subagentes y comandos), de todas y no solo de la abierta:
+    /// «En marcha» lo enseña y lo detiene desde cualquier pantalla. Vacío: ya no hay nada.
+    BackgroundChanged { run_id: String, items: Vec<BackgroundItem> },
     RunStderr { run_id: String, line: String },
     RunProcess { run_id: String, pid: u32, alive: bool, code: Option<i32> },
     RunChanged { run: Run },
@@ -187,6 +196,11 @@ struct Live {
     last_used: Instant,
     /// Lo último que mandó el proceso (registro o línea de stderr), para el vigilante.
     last_output: Instant,
+    /// Igual, sin contar la foto de subagentes: si el modelo del agente principal se cuelga, que un
+    /// subagente avance no lo tapa.
+    last_main: Instant,
+    /// Subagentes de los que ya se avisó que están callados (se vuelve a avisar si hablan y callan).
+    quiet_told: HashSet<String>,
     /// El último latido mandado a la ventana (como mucho uno por segundo).
     last_pulse: Instant,
     /// El vigilante ya dio por perdido su turno (se vuelve a vigilar en cuanto mande algo).
@@ -412,6 +426,11 @@ impl Pool {
         if !was_queued {
             if let Some(p) = self.proc_of(run_id) {
                 let _ = p.request(json!({"type": "abort"}), Duration::from_secs(10)).await;
+                // Con Pi, abortar no toca a los subagentes de fondo (Claude Code sí los detiene): quedarían
+                // trabajando en una tarea que ya detuviste.
+                for it in self.background_of(run_id) {
+                    let _ = p.request(stop_command(&it.id), Duration::from_secs(5)).await;
+                }
             }
             if run.origin == "routine" {
                 self.retire(run_id);
@@ -742,6 +761,140 @@ impl Pool {
 
     /// Comando RPC directo al proceso de una ejecución (p. ej. `get_messages`, comandos de los
     /// paneles). Si el proceso se apagó por inactividad, lo reanuda sin mandar ningún mensaje.
+    // ─────────────────────── «En marcha»: lo que corre de fondo ───────────────────────
+
+    /// Lo vivo de una ejecución (nada si su proceso no corre).
+    fn background_of(&self, run_id: &str) -> Vec<BackgroundItem> {
+        self.lock().live.get(run_id).map(|l| l.tracker.items().to_vec()).unwrap_or_default()
+    }
+
+    /// Lo vivo de todas las ejecuciones: lo pide la ventana al abrirse; después llegan los cambios.
+    pub fn background_all(&self) -> HashMap<String, Vec<BackgroundItem>> {
+        self.lock().live.iter().filter(|(_, l)| l.tracker.background() > 0).map(|(id, l)| (id.clone(), l.tracker.items().to_vec())).collect()
+    }
+
+    fn background_changed(&self, run_id: &str, items: Vec<BackgroundItem>) {
+        // El que habló o terminó ya no está callado: su aviso se cierra solo.
+        let now = crate::db::now_ms();
+        let limit = self.cfg.quiet_notice.as_millis() as i64;
+        let back: Vec<String> = {
+            let mut i = self.lock();
+            let told = match i.live.get_mut(run_id) {
+                Some(l) => {
+                    let still = |id: &String| items.iter().any(|x| &x.id == id && x.last_at.is_some_and(|t| now - t >= limit));
+                    let back: Vec<String> = l.quiet_told.iter().filter(|id| !still(id)).cloned().collect();
+                    back.iter().for_each(|id| {
+                        l.quiet_told.remove(id);
+                    });
+                    back
+                }
+                None => vec![],
+            };
+            told
+        };
+        let mut n = 0;
+        for id in &back {
+            n += self.db.inbox_resolve_quiet(run_id, Some(id), "volvió a dar señales").unwrap_or(0);
+        }
+        if items.is_empty() {
+            n += self.db.inbox_resolve_quiet(run_id, None, "ya no corre").unwrap_or(0);
+        }
+        if n > 0 {
+            self.emit(AppEvent::InboxChanged { item: None });
+        }
+        self.emit(AppEvent::BackgroundChanged { run_id: run_id.to_string(), items });
+    }
+
+    /// Detiene un subagente o comando y **confirma** que dejó de correr (`false`: no contestó, y la ventana
+    /// ofrece «Forzar»). No despierta procesos: si el de la tarea ya no corre, tampoco lo suyo.
+    pub async fn background_stop(&self, run_id: &str, id: &str) -> R<bool> {
+        if id.is_empty() || id.chars().any(char::is_whitespace) {
+            return Err("ese proceso no existe".into());
+        }
+        let gone = || !self.background_of(run_id).iter().any(|x| x.id == id);
+        let Some(proc) = self.proc_of(run_id) else { return Ok(true) };
+        if gone() {
+            return Ok(true);
+        }
+        let until = Instant::now() + self.cfg.stop_grace;
+        let me = self.arc();
+        let cmd = stop_command(id);
+        let grace = self.cfg.stop_grace;
+        // La respuesta no basta: Pi contesta «bien» aunque el subagente siga. Manda la foto.
+        tauri::async_runtime::spawn(async move {
+            let _ = proc.request(cmd, grace).await;
+            drop(me);
+        });
+        while Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            if gone() {
+                return Ok(true);
+            }
+        }
+        Ok(gone())
+    }
+
+    /// «Forzar»: algo de esta tarea no contesta. Cierra **solo** su proceso (con todo lo que lanzó); la
+    /// conversación se conserva y el siguiente mensaje la retoma. Antes le da 3 s para anotar lo que
+    /// estaba vivo como detenido.
+    pub async fn force(&self, run_id: &str) -> R<Run> {
+        let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        let Some(proc) = self.proc_of(run_id) else { return self.stop(run_id).await };
+        let run = if run.state.is_active() {
+            let (run, _) = self.db.run_apply(run_id, RunEvent::Stop)?;
+            self.expire_dialogs(run_id, "detenida");
+            run
+        } else {
+            run
+        };
+        let _ = proc.request(json!({"type": "prompt", "message": "/pilas-forzar"}), Duration::from_secs(3)).await;
+        if let Some(l) = self.lock().live.get_mut(run_id) {
+            l.stopping = true;
+            l.tracker.clear_items();
+        }
+        proc.kill();
+        let run = self.db.run_update(&run.id, &RunPatch { activity: Some(None), ..Default::default() })?;
+        self.emit(AppEvent::RunChanged { run: run.clone() });
+        self.after_state(&run);
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.lock().live.contains_key(run_id) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.emit_pool();
+        Ok(run)
+    }
+
+    /// Vigila a cada subagente por separado (`watch_stalls` solo mira al agente principal): uno que lleva
+    /// `quiet_notice` sin señales te avisa. No lo detiene. No cuentan los comandos (un servidor calla
+    /// horas y está bien), los que esperan lugar ni las tareas que esperan tu respuesta.
+    fn watch_quiet(&self) {
+        let now = crate::db::now_ms();
+        let limit = self.cfg.quiet_notice.as_millis() as i64;
+        let quiet: Vec<(String, BackgroundItem)> = {
+            let mut i = self.lock();
+            let mut out = Vec::new();
+            for (run_id, l) in i.live.iter_mut().filter(|(_, l)| !l.stopping && l.tracker.open_dialogs.is_empty()) {
+                for it in l.tracker.items() {
+                    let silent = !it.is_command() && it.status == "running" && it.last_at.is_some_and(|t| now - t >= limit);
+                    if silent && l.quiet_told.insert(it.id.clone()) {
+                        out.push((run_id.clone(), it.clone()));
+                    }
+                }
+            }
+            out
+        };
+        for (run_id, it) in quiet {
+            let min = (now - it.last_at.unwrap_or(now)) / 60_000;
+            let what = it.description.as_deref().or(it.label.as_deref()).unwrap_or("Un subagente");
+            let body = format!("«{}» lleva {} sin novedad. Ábrela para ver qué hace o detenerlo.", clip(what, 120), if min == 1 { "1 min".into() } else { format!("{min} min") });
+            let title = self.task_title(&run_id).unwrap_or_else(|| "Ejecución".into());
+            match self.db.inbox_add(&NewInbox { kind: "info".into(), run_id: Some(run_id), title, body, payload: Some(json!({"quiet": it.id})) }) {
+                Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
+                Err(e) => eprintln!("[pool] aviso: {e}"),
+            }
+        }
+    }
+
     pub async fn rpc(&self, run_id: &str, command: Value, timeout: Duration) -> R<Value> {
         let proc = self.wake(run_id).await?;
         let resp = proc.request(command, timeout).await?;
@@ -1486,6 +1639,8 @@ impl Pool {
                 tracker: Tracker::for_model(local),
                 last_used: Instant::now(),
                 last_output: Instant::now(),
+                last_main: Instant::now(),
+                quiet_told: HashSet::new(),
                 last_pulse: Instant::now(),
                 stalled: false,
                 stopping: false,
@@ -1502,20 +1657,32 @@ impl Pool {
     // ─────────────────────── Eventos del proceso ───────────────────────
 
     fn on_record(&self, run_id: &str, generation: u64, v: Value) {
-        let (effects, attached) = {
+        let (effects, attached, items, moved) = {
             let mut i = self.lock();
             let attached = i.attached.contains(run_id);
             let Some(l) = i.live.get_mut(run_id).filter(|l| l.generation == generation) else { return };
+            let effects = l.tracker.on_record(&v);
+            let moved = l.tracker.moved();
             l.last_used = Instant::now();
-            l.last_output = Instant::now();
-            l.stalled = false;
-            (l.tracker.on_record(&v), attached)
+            if moved {
+                l.last_output = Instant::now();
+            }
+            if v.get("widgetKey").and_then(Value::as_str) != Some(SUBAGENTS_KEY) {
+                l.last_main = Instant::now();
+                l.stalled = false;
+            }
+            (effects, attached, l.tracker.take_items(), moved)
         };
+        if let Some(items) = items {
+            self.background_changed(run_id, items);
+        }
         // Los turnos son entre Pi y Rust: la ventana no los ve.
         if attached && !is_turn_record(&v) {
             self.emit(AppEvent::RunEvent { run_id: run_id.to_string(), data: v });
         }
-        self.pulse(run_id, generation);
+        if moved {
+            self.pulse(run_id, generation);
+        }
         for e in effects {
             self.apply_effect(run_id, generation, e);
         }
@@ -1527,6 +1694,7 @@ impl Pool {
             let tail = match i.live.get_mut(run_id).filter(|l| l.generation == generation) {
                 Some(l) => {
                     l.last_output = Instant::now();
+                    l.last_main = Instant::now();
                     Some(&mut l.stderr_tail)
                 }
                 // El proceso ya salió: las líneas que llegan tarde van a su registro de salida.
@@ -1979,6 +2147,7 @@ impl Pool {
         let grants = self.lock().broker.drop_owner(&Owner { run_id: run_id.to_string(), generation });
         self.send_grants(grants);
         self.emit(AppEvent::RunProcess { run_id: run_id.to_string(), pid, alive: false, code });
+        self.background_changed(run_id, Vec::new());
         self.emit_pool();
         if background > 0 {
             // Lo de fondo (subagentes, comandos) murió con el proceso: nada muere en silencio.
@@ -2082,6 +2251,7 @@ impl Pool {
     fn reap(&self) {
         self.emit_pulses();
         self.watch_stalls();
+        self.watch_quiet();
         // Un modelo local que espera lugar en la GPU entra cuando el otro programa la suelta.
         if self.gpu_free_mb().is_some() {
             self.pump();
@@ -2198,7 +2368,7 @@ impl Pool {
                 .filter_map(|(id, l)| {
                     let local = i.slots.get(id).is_some_and(|s| s.local);
                     let limit = if local { self.cfg.stall_timeout_local } else { self.cfg.stall_timeout };
-                    (l.last_output.elapsed() >= limit).then(|| (id.clone(), l.generation, limit))
+                    (l.last_main.elapsed() >= limit).then(|| (id.clone(), l.generation, limit))
                 })
                 .collect()
         };
@@ -2434,6 +2604,11 @@ impl Pool {
 /// lugar en el pool (trabaja).
 fn idle_reapable(stopping: bool, asking: bool, background: usize, idle: Duration, idle_timeout: Duration, admitted: bool) -> bool {
     !stopping && !asking && background == 0 && idle >= idle_timeout && !admitted
+}
+
+/// «Detener» un subagente o comando: el mismo comando en Pi (pilas-bridge.ts) y en Claude Code (claude-rpc.ts).
+fn stop_command(id: &str) -> Value {
+    json!({"type": "prompt", "message": format!("/pilas-stop {id}")})
 }
 
 /// Aviso de Inicio cuando el proceso de una tarea se cierra con trabajo de fondo vivo.
