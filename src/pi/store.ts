@@ -1,3 +1,4 @@
+import { loadFrom, loadOf, nextLoad, tokensText, type Load } from "../work/load";
 import type { SkillsSnapshot } from "./bridge";
 import { imageOf, textOf, type BridgeEvent, type MemoryNoteView, type MemorySnapshot, type PiEvent, type RetroSnapshot, type SubagentSnapshot } from "./bridge";
 import type { RunState } from "../work/api";
@@ -113,6 +114,8 @@ export type State = {
   status: Status;
   items: Item[];
   usage: Usage;
+  /** Cuánto lleva la conversación (work/load.ts); `null` = aún no se sabe. */
+  load: Load | null;
   subagents: SubagentSnapshot | null;
   /** Subagentes de conversaciones leídas del disco, por id (para ver sus pasos). */
   records: Record<string, SubagentRecord>;
@@ -145,6 +148,7 @@ export const initialState: State = {
   status: "idle",
   items: [],
   usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
+  load: null,
   subagents: null,
   records: {},
   memory: null,
@@ -297,6 +301,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           cost: state.usage.cost + (u.cost?.total ?? 0),
           toolCost: state.usage.toolCost,
         },
+        load: nextLoad(state.load, loadOf(m)),
         items: updateAt(dropped ? dropPending(state.items, dropped) : state.items, index, (it) =>
           it.kind !== "assistant"
             ? it
@@ -372,7 +377,14 @@ function onPiEvent(state: State, e: PiEvent): State {
       return { ...state, queue: { steering: e.steering ?? [], followUp: e.followUp ?? [] } };
 
     case "compaction_start":
-      return notice(state, `Compactando contexto (${e.reason})…`, "info");
+      return notice(state, COMPACTING, "info");
+    case "compaction_end": {
+      if (e.aborted || !e.result) return { ...state, items: state.items.filter((it) => it.kind !== "notice" || it.text !== COMPACTING) };
+      const { tokensBefore: was, tokensAfter: is } = e.result as { tokensBefore?: number; tokensAfter?: number };
+      const how = was ? ` (iba en ${tokensText(was)}${is ? `, quedó en ${tokensText(is)}` : ""})` : "";
+      const next = { ...state, load: is ? { tokens: is, window: state.load?.window ?? null } : null, items: state.items.filter((it) => it.kind !== "notice" || it.text !== COMPACTING) };
+      return notice(next, `Se llenó: resumió lo anterior para seguir${how}.`, "info");
+    }
     case "auto_retry_start":
       // Por ritmo no es una falla: la línea de estado dice que espera su lugar (runs.rs › retry_text).
       return tooManyAtOnce(e.errorMessage) ? state : notice(state, `Reintento ${e.attempt}/${e.maxAttempts}: ${e.errorMessage}`, "warn");
@@ -389,6 +401,9 @@ function onPiEvent(state: State, e: PiEvent): State {
       return state;
   }
 }
+
+/** Mientras el motor resume lo anterior; al terminar lo reemplaza lo que pasó. */
+const COMPACTING = "Se llenó: está resumiendo lo anterior para seguir…";
 
 function onExtensionUi(state: State, e: PiEvent): State {
   switch (e.method) {
@@ -594,7 +609,7 @@ export function reducer(state: State, action: Action): State {
     case "hydrate": {
       const records: Record<string, SubagentRecord> = { ...state.records };
       for (const r of action.subagents ?? []) if (r?.id) records[r.id] = r;
-      return { ...state, items: itemsFromMessages(action.messages), records };
+      return { ...state, items: itemsFromMessages(action.messages), load: loadFrom(action.messages), records };
     }
     case "notice": {
       let at = -1;
@@ -605,7 +620,7 @@ export function reducer(state: State, action: Action): State {
       return { ...state, items };
     }
     case "clear":
-      return { ...state, items: [], usage: initialState.usage, subagents: null, records: {}, queue: initialState.queue };
+      return { ...state, items: [], usage: initialState.usage, load: null, subagents: null, records: {}, queue: initialState.queue };
     case "dialogDone": {
       const dialogs = state.dialogs.filter((d) => d.id !== action.id);
       return { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };

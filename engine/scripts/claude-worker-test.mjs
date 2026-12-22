@@ -259,6 +259,23 @@ try {
     await mine.stop();
   }
 
+  // 8c. La carga de la conversación: cada respuesta guarda cuánto le cabe a SU modelo (no al chico que usó de
+  //     paso), y si se llenó y resumió lo anterior, Pilas se entera con los mismos eventos que con Pi.
+  {
+    const w9 = start(["--session-id", "r-carga"], [{ tool: "compact" }], () => null);
+    const file = (await w9.req({ type: "get_state" })).data.sessionFile;
+    await w9.turn("hola");
+    const kept = readLines(file).filter((e) => e.type === "message" && e.message.role === "assistant").at(-1)?.message.usage;
+    check("la respuesta guarda cuánto le cabe a su modelo", kept?.contextWindow === 1_000_000 && kept.input === 100 && kept.cacheRead === 50, kept);
+    await w9.turn("otra");
+    const live = w9.events.filter((e) => e.type === "message_end").at(-1)?.message.usage;
+    check("y desde el segundo turno se sabe en vivo", live?.contextWindow === 1_000_000, live);
+    const start9 = w9.events.findIndex((e) => e.type === "compaction_start");
+    const end9 = w9.events.find((e) => e.type === "compaction_end");
+    check("se llenó: avisa que resume y cuánto quedó", start9 >= 0 && end9?.result.tokensBefore === 967_817 && end9.result.tokensAfter === 177_496 && !end9.aborted, end9);
+    await w9.stop();
+  }
+
   // 3. Sin respuesta de Pilas (no contestamos el permiso a tiempo): con dontAsk no corre.
   const w3 = start(["--session-id", "r-3"], [{ tool: "Bash", command: "rm -rf build2" }], () => ({ cancelled: true }));
   await w3.turn("borra");

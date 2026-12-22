@@ -615,6 +615,15 @@ function onSystem(p: Proc, ev: any) {
     case "init":
       autoTurn(p, true);
       return;
+    // Se llenó y resume lo anterior por su cuenta: con los mismos eventos que Pi.
+    case "status":
+      if (ev.status === "compacting") send({ type: "compaction_start", reason: "auto" });
+      return;
+    case "compact_boundary": {
+      const c = ev.compact_metadata ?? {};
+      send({ type: "compaction_end", reason: c.trigger ?? "auto", aborted: false, result: { tokensBefore: c.pre_tokens, tokensAfter: c.post_tokens } });
+      return;
+    }
     case "task_started":
       if (id) upsertBg(id, ev);
       break;
@@ -837,6 +846,16 @@ const userLine = (text: string, images: PiImage[] = []) => ({
   },
 });
 
+/** Cuánto le cabe al modelo de esta conversación: lo dice el `result` de cada turno (Pilas enseña la carga). */
+let contextWindow: number | undefined;
+/** El modelo exacto de la última respuesta («claude-opus-5-5»), para hallarlo en `modelUsage`. */
+let answeredBy = "";
+function learnWindow(usage: Record<string, { contextWindow?: number }> | undefined) {
+  const all = Object.entries(usage ?? {});
+  const [, own] = all.find(([k]) => answeredBy && k.startsWith(answeredBy)) ?? (all.length === 1 ? all[0] : []);
+  if (Number(own?.contextWindow) > 0) contextWindow = Number(own!.contextWindow);
+}
+
 function piMessage(blocks: any[], usage: any, stopReason: string, error?: string) {
   const u = usage ?? {};
   return {
@@ -845,7 +864,7 @@ function piMessage(blocks: any[], usage: any, stopReason: string, error?: string
     api: "claude-code",
     provider: PROVIDER,
     model,
-    usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cost: { total: 0 } },
+    usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, ...(contextWindow ? { contextWindow } : {}), cost: { total: 0 } },
     stopReason,
     ...(error ? { errorMessage: error } : {}),
     timestamp: Date.now(),
@@ -950,6 +969,7 @@ function onClaude(p: Proc, ev: any) {
       if (e.type === "message_start") {
         autoTurn(p);
         startMessage(e.message?.id ?? `m${Date.now()}`);
+        if (typeof e.message?.model === "string") answeredBy = e.message.model;
         if (e.message?.usage) current!.usage = { ...e.message.usage };
       } else if (e.type === "content_block_delta" && current) {
         const d = e.delta ?? {};
@@ -1018,7 +1038,9 @@ function onClaude(p: Proc, ev: any) {
       const total = Number(ev.total_cost_usd);
       const delta = Number.isFinite(total) ? Math.max(0, total - p.lastCost) : 0;
       if (Number.isFinite(total)) p.lastCost = total;
+      learnWindow(ev.modelUsage);
       if (held) {
+        if (contextWindow) held.usage.contextWindow = contextWindow;
         held.usage.cost.total = (held.usage.cost.total ?? 0) + delta;
         flushHeld();
         writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession } });

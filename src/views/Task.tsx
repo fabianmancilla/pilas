@@ -16,6 +16,7 @@ import {
   runAccept,
   runDialogReply,
   runDiscard,
+  runNewAttempt,
   runPrompt,
   runSetOptions,
   runStop,
@@ -46,9 +47,11 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toast, toastError } from "../components/ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, useRunChanges } from "./Results";
-import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
+import { Button, Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
 import { MAC } from "../ui/keys";
 import { launchFrom } from "../ui/motion";
+import { LoadMeter } from "../ui/work/LoadMeter";
+import { HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../work/load";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
@@ -813,7 +816,27 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     act(async () => {
       if ((await deleteTasksNoted([{ id, title: task.title }])) > 0) navigate({ kind: "project", id: task.projectId });
     });
+  // Seguir en una conversación nueva: primero se pide aquí el resumen, a la vista; con él listo, otro intento
+  // de la misma tarea lo recibe (mismos modelo, permisos y carpeta; esta queda en la Ficha).
+  const summary = isLast && !working && !starting ? handoffOf(view?.items ?? []) : null;
+  const moveOn = () =>
+    act(async () => {
+      if (!last || !summary) return;
+      const r = await runNewAttempt(id, { message: handoffMessage(summary), model: last.model ?? undefined, permissionMode: last.permissionMode ?? undefined, thinking: last.thinking ?? undefined, via: null });
+      await attemptStarted(r.run);
+      notify("Sigue aquí, con el resumen. La anterior está en la Ficha.");
+    });
+  const canMove = isLast && !!last && !!view?.items.length && !starting && task.status !== "archived";
+  const moveOption: MenuOption = {
+    key: "move-on",
+    label: "Seguir en una nueva",
+    hint: working ? "en cuanto termine, escribe aquí un resumen para que lo revises" : "primero escribe aquí un resumen para que lo revises",
+    onSelect: () => void send(working ? "follow_up" : "prompt", HANDOFF_ASK),
+  };
+  const load = isLast && view?.load ? { ...view.load, window: view.load.window ?? windowFrom(catalog?.models.find((m) => `${m.provider}/${m.id}` === effectiveModel)?.context) } : null;
+
   const taskMenu: MenuOption[] = [
+    ...(canMove && !summary ? [moveOption] : []),
     task.status === "archived"
       ? { key: "unarchive", label: "Desarchivar", hint: "vuelve a Backlog", onSelect: () => void act(() => moveTaskNoted(id, "backlog")) }
       : { key: "archive", label: "Archivar", hint: anyActive ? "está trabajando: detenla primero" : "sale de las listas; su conversación se conserva", onSelect: () => void archive() },
@@ -952,6 +975,14 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                     <ErrorBoundary name="Propuesta">
                       <TaskProposals taskId={task.id} planning={task.kind === "planning"} review={task.kind === "review"} />
                     </ErrorBoundary>
+                    {summary && (
+                      <div className="handoff">
+                        <p>La nueva empieza con este resumen y te espera. Si le falta algo, díselo allá.</p>
+                        <Button onClick={() => void moveOn()} disabled={busy}>
+                          Seguir en una nueva
+                        </Button>
+                      </div>
+                    )}
                     {dialogs.map((d) => (
                       <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />
                     ))}
@@ -1061,6 +1092,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                         { value: "off", label: "sin memoria", icon: "minus" },
                       ]}
                     />
+                    {load && canMove && <LoadMeter load={load} options={[moveOption]} />}
                   </div>
                 </>
               )}

@@ -47,6 +47,7 @@ const JS = [
   "scripts/ui/menu-test.ts",
   "scripts/ui/turnos-test.ts",
   "scripts/ui/buscar-test.ts",
+  "scripts/ui/carga-test.ts",
   "scripts/ui/escritorio-mac-test.ts",
   "scripts/ui/claude-actualizar-test.ts",
   "scripts/ui/adjuntos-test.ts",

@@ -2,7 +2,7 @@
  * Rust simulado para revisar la ventana en un navegador sin Tauri (scripts/ui/responsivo/auditar.mjs).
  * Se inyecta antes de que cargue la página. Datos a propósito LARGOS (nombres, rutas, URLs sin espacios,
  * 36 tareas, montos grandes): ahí es donde la ventana se desborda.
- * Opciones en `window.__PILAS_MOCK` (las pone el corredor): { welcome: bool, turnos: number de turnos
+ * Opciones en `window.__PILAS_MOCK` (las pone el corredor): { welcome: bool, carga: tokens que lleva, resumen: lo que se pidió para seguir en otra, turnos: number de turnos
  * anteriores en la conversación larga, subagentes: cuántos terminaron en ella }.
  */
 (() => {
@@ -106,7 +106,7 @@
   let seq = 0;
   const T = (mins) => now - 3 * H + mins * MIN;
   const user = (text, mins) => ({ role: "user", content: [{ type: "text", text }], timestamp: T(mins) });
-  const said = (text, mins, extra = {}) => ({ role: "assistant", content: [...(extra.thinking ? [{ type: "thinking", thinking: extra.thinking }] : []), ...(text ? [{ type: "text", text }] : []), ...(extra.tools ?? [])], model: "claude-opus-5-5", stopReason: extra.tools ? "toolUse" : "stop", timestamp: T(mins) });
+  const said = (text, mins, extra = {}) => ({ role: "assistant", content: [...(extra.thinking ? [{ type: "thinking", thinking: extra.thinking }] : []), ...(text ? [{ type: "text", text }] : []), ...(extra.tools ?? [])], model: "claude-opus-5-5", stopReason: extra.tools ? "toolUse" : "stop", timestamp: T(mins), ...(OPT.carga ? { usage: { input: 2, output: 300, cacheRead: OPT.carga, cacheWrite: 0, contextWindow: 1_000_000 } } : {}) });
   const call = (name, args) => ({ type: "toolCall", id: `c${++seq}`, name, arguments: args });
   const result = (c, text, mins, extra = {}) => ({ role: "toolResult", toolCallId: c.id, content: [{ type: "text", text }, ...(extra.image ? [{ type: "image", data: PNG, mimeType: "image/png" }] : [])], isError: !!extra.error, timestamp: T(mins), durationMs: extra.ms ?? 1800 });
   const step = (msgs, mins, name, args, out, extra) => {
@@ -163,7 +163,7 @@
   msgs.push(said(":::opciones ¿Qué hago con las 1,003 duplicadas?\n- Aplicar y borrar las copias duplicadas | Antes de borrar guardo las 1,003 en un archivo en el droplet; las citas de los eventos ya apuntarán a la nota original, así que nada queda roto (recomendada)\n- Aplicar sin borrar, solo con la marca | Las 1,363 quedan con su liga real y las citas corregidas, pero las duplicadas siguen contando dos veces\n- No aplicar todavía | Queda el archivo de correspondencias en el droplet para hacerlo después\n:::", 36));
   const SESSION = { path: RUNS.t1[1].sessionFile, id: "s1", cwd: CWD, name: null, parentSession: null, model: "claude-opus-5-5", messages: msgs,
     subagents: [{ id: "sa1", type: "general-purpose", description: "Revisar las pruebas de integración del conciliador contra staging y reportar las que fallan con su causa", status: "completed", startedAt: T(19), completedAt: T(20), result: "3 pruebas fallan" }] };
-  const SHORT_SESSION = (r) => ({ path: r.sessionFile, id: r.id, cwd: CWD, name: null, parentSession: null, model: "claude-opus-5-5", messages: [user(taskById(r.taskId)?.title ?? "Hola", 0), said("Va, empiezo por revisar la carpeta.", 1)], subagents: [] });
+  const SHORT_SESSION = (r) => ({ path: r.sessionFile, id: r.id, cwd: CWD, name: null, parentSession: null, model: "claude-opus-5-5", messages: [user(taskById(r.taskId)?.title ?? "Hola", 0), said("Va, empiezo por revisar la carpeta.", 1), ...(OPT.resumen ? [user(OPT.resumen, 2), said("**Qué buscas:** migrar el cron nocturno a Cloud Run Jobs con reintentos y avisos a Slack.\n\n**Hecho y comprobado:** el job corre a mano en staging.\n\n**Falta:** el disparador de las 2:00. Siguiente paso: `gcloud scheduler jobs create http conciliacion-nocturna`.\n\n**Importa:** rama `cron-a-jobs`, `infra/jobs/conciliacion.yaml`.", 3)] : [])], subagents: [] });
 
   // ───────────── Cambios en archivos (Resultados / Contexto) ─────────────
   const CHANGES = Array.from({ length: 14 }, (_, i) => ({

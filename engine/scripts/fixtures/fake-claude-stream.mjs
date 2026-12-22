@@ -5,7 +5,7 @@
 //   content} | {tool: "Edit", file_path, old_string, new_string}]) pasando por los hooks PreToolUse /
 //   PostToolUse de --settings como Claude Code: respeta `permissionDecision` (allow / deny) y, con
 //   `--permission-mode dontAsk`, sin «allow» explícito la herramienta NO corre. Bash no ejecuta nada:
-//   responde «(simulado) <comando>».
+//   responde «(simulado) <comando>». `{tool: "compact"}`: se llenó y resume lo anterior.
 // - contesta «listo: <mensaje>» y un `result` con costo acumulado (como el CLI real).
 // `initialize` contesta como el CLI real: su versión (FAKE_CLAUDE_VERSION, 2.1.999 si no) y a qué modelo
 // apunta cada alias (`models`); el `init` de cada turno trae `claude_code_version`.
@@ -190,13 +190,13 @@ async function mcpTool(step, id, mid, tool_input) {
 
 /** Texto final y `result` (con el costo acumulado del proceso, como el CLI real). */
 function reply(text, mid) {
-  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid, usage: { input_tokens: 100, cache_read_input_tokens: 50 } } } });
+  out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_start", message: { id: mid, model: "claude-falso-1", usage: { input_tokens: 100, cache_read_input_tokens: 50 } } } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   out({ type: "assistant", session_id: session, parent_tool_use_id: null, message: { id: mid, content: [{ type: "text", text }] } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_delta", usage: { output_tokens: 7 } } });
   out({ type: "stream_event", session_id: session, parent_tool_use_id: null, event: { type: "message_stop" } });
   cost += 0.01;
-  out({ type: "result", subtype: "success", is_error: false, result: text, session_id: session, num_turns: 1, total_cost_usd: cost, usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 0, output_tokens: 7 } });
+  out({ type: "result", subtype: "success", is_error: false, result: text, session_id: session, num_turns: 1, total_cost_usd: cost, usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 0, output_tokens: 7 }, modelUsage: { "claude-chico": { contextWindow: 200_000 }, "claude-falso-1[1m]": { contextWindow: 1_000_000 } } });
 }
 
 async function turn(text) {
@@ -206,6 +206,13 @@ async function turn(text) {
   const plan = JSON.parse(process.env.FAKE_CLAUDE_PLAN || "[]");
   for (const [i, step] of plan.entries()) {
     if (interrupted) break;
+    if (step.tool === "compact") {
+      // Se llenó: como el CLI real (visto en 2.1.3xx con /compact).
+      out({ type: "system", subtype: "status", status: "compacting", session_id: session });
+      out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: session });
+      out({ type: "system", subtype: "compact_boundary", session_id: session, compact_metadata: { trigger: "auto", pre_tokens: 967_817, post_tokens: 177_496 } });
+      continue;
+    }
     await tool(step, `toolu_${n}_${i + 1}`, `msg_${n}_${i + 1}`);
   }
   reply(`listo: ${text.slice(0, 60)}`, `msg_${n}_fin`);
