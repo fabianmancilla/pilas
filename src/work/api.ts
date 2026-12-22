@@ -210,6 +210,8 @@ export const projectFolderFor = (name: string, parent?: string | null) => invoke
 /** Deshacer «proyecto nuevo» o «abrir carpeta» (solo si aún no tiene nada). `removeFolder`: la carpeta la hizo Pilas; se borra si sigue vacía. Devuelve si la borró. */
 export const discardProject = (id: string, removeFolder: boolean) => invoke<boolean>("project_discard", { id, removeFolder });
 export const listFolders = (path?: string | null) => invoke<FolderListing>("folders_list", { path: path ?? null });
+/** Los archivos de una carpeta, para mencionarlos con @ (files.rs): relativos a ella y con `/`. */
+export const projectFiles = (cwd: string) => invoke<string[]>("project_files", { cwd });
 export const suggestedFolders = () => invoke<FolderEntry[]>("folders_suggested");
 export const folderInfo = (path: string) => invoke<FolderInfo>("folder_info", { path });
 /** La ventana se actualizó en caliente, pero la Pilas que corre (Rust) es la de antes y no conoce ese comando. */

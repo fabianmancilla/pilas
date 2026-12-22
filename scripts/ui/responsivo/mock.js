@@ -284,6 +284,7 @@
             ["docs/reportes/2026-11/grafica-cartera-vencida-por-aseguradora.svg", "image", 2],
             ...Array.from({ length: 15 }, (_, i) => [i % 3 ? `docs/plan-de-migracion-${i}.md` : "NOTAS.md".replace("NOTAS", `NOTAS-${i}`), "doc", 1 + (i % 4)]),
           ].map(([rel, kind, versions], i) => ({ runId: i % 2 ? "r2" : RUN_ID, taskId: i % 2 ? "t2" : "t1", title: TASKS.find((t) => t.id === (i % 2 ? "t2" : "t1")).title, rel, kind, versions, at: now - i * 7 * H })),
+    project_files: () => [...CHANGES.map((c) => c.path.replace(`${CWD}/`, "")), "README.md", "package.json", "docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md", "docs/notas de la junta con Bancos.md", "infra/jobs/conciliacion.yaml", "packages/conciliacion/src/index.ts"],
     run_file_review: (a) => ({ path: CHANGES[0].path, key: a.key, created: false, segments: [{ edits: 2, at: now - H, between: [], missing: false, hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [{ t: " ", s: "export async function conciliarLote(loteId: string) {" }, { t: "-", s: "  const tolerancia = 0.01;" }, { t: "+", s: `  const tolerancia = opciones.tolerancia ?? 0.005; // ver ${CWD}/docs/decisiones/2026-11-tolerancia-de-redondeo-por-banco.md` }, { t: " ", s: "}" }] }] }], text: null, omitted: 0, state: "applied", why: null }),
     permissions_global: () => "seguro",
     settings_get: (a) => (a.key === "routines.paused" ? "0" : null),

@@ -13,6 +13,7 @@ mod db;
 mod devserver;
 mod dictado;
 mod embed;
+mod files;
 mod folders;
 mod gguf;
 mod gpumem;
@@ -291,6 +292,7 @@ pub fn run() {
             pi_update::pi_try,
             pi_update::pi_use,
             work::task_restore,
+            files::project_files,
             folders::folders_list,
             folders::folders_suggested,
             folders::folder_info,

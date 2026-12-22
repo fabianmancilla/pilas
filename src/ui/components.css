@@ -384,6 +384,20 @@
 .pop-menu.is-list > button.is-selected > .ic {
   color: var(--text);
 }
+/* Archivos con @ (work/AtFiles.tsx): el foco sigue en la caja, así que la elegida se marca aquí. */
+.pop-menu.at-menu {
+  width: min(460px, 100%);
+  max-width: none;
+}
+.pop-menu.at-menu > button:hover {
+  background: none;
+}
+.pop-menu.at-menu > button.is-on {
+  background: var(--pick);
+}
+.pop-menu.at-menu > button > b {
+  font-weight: var(--w-read);
+}
 .pop-menu .pop-check {
   display: grid;
   place-items: center;

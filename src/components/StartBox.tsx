@@ -13,6 +13,7 @@ import { ModelSelect } from "../work/models";
 import { createTaskNoted, noteRun, useWork } from "../work/store";
 import { Button, Icon, notify, replay, Select } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
+import { useAtFiles } from "../ui/work/AtFiles";
 import { AttachChips, ComposeTools, useAttachments } from "./Attachments";
 import { PermissionsControl, type PermMode } from "./chat";
 import { suggestProject } from "./CommandPalette";
@@ -38,6 +39,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la pÃ
   const projectId = fixed ?? chosen ?? suggested?.id ?? GENERAL;
   const project = projects.find((p) => p.id === projectId);
   const ready = !!q || att.items.length > 0;
+  const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
 
   useEffect(() => {
     void permissionsGlobal()
@@ -117,8 +119,9 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la pÃ
           disabled={busy}
           onChange={(e) => setText(e.target.value)}
           onPaste={att.onPaste}
+          {...at.boxProps}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing || at.onKey(e)) return;
             if (e.key === "Escape" && !ready && onDone) {
               e.stopPropagation();
               onDone();
@@ -128,6 +131,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la pÃ
             void (e.ctrlKey || e.metaKey ? keep() : start());
           }}
         />
+        {at.menu}
         <div className="start-foot">
           {!fixed && (
             <Select variant="quiet" ariaLabel="Proyecto" title={!chosen && suggested ? "El proyecto que nombraste" : "DÃ³nde se crea"} value={projectId} onChange={setChosen} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))} />

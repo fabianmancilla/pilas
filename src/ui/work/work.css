@@ -427,7 +427,7 @@
 .conv-dock::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 0 0 var(--r-l) var(--r-l); background: linear-gradient(transparent, color-mix(in srgb, var(--lienzo-bg) 84%, transparent) 62%); -webkit-backdrop-filter: blur(13px); backdrop-filter: blur(13px); -webkit-mask-image: linear-gradient(transparent, #000 46%); mask-image: linear-gradient(transparent, #000 46%); }
 :root[data-glass="solid"] .conv-dock::before { background: linear-gradient(transparent, var(--lienzo-bg) 46%); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .conv-dock-in { pointer-events: auto; gap: 8px; }
-.compose { display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 7px; border-radius: var(--r-l); background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
+.compose { position: relative; display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 7px; border-radius: var(--r-l); background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
 .compose:focus-within { box-shadow: var(--sh-cap), var(--focus-halo); }
 .compose textarea { height: 36px; min-height: 36px; padding: 7px 4px 7px 8px; border-radius: 0; background: none; box-shadow: none; }
 .compose textarea:focus { outline: none; }

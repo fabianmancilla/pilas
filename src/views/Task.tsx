@@ -67,6 +67,7 @@ import { Viewer } from "../components/Viewer";
 import { creationKind, creationsOf, relTo, type Creation, type CreationKind } from "../ui/work/creations";
 import { VisorContext, type Visor } from "../ui/work/Visor";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
+import { useAtFiles } from "../ui/work/AtFiles";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { leaf } from "../ui/work/describe";
 import { atTime, whenAt } from "../ui/work/time";
@@ -238,6 +239,7 @@ export function TaskView({ id, focus, pane, on, others }: {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useDraft(id);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [draftModel, setDraftModel] = useState("");
   /** Razonamiento elegido antes de empezar (docs/UX-RAZONAMIENTO.md); null = sin elegir. */
   const [draftThinking, setDraftThinking] = useState<string | null>(null);
@@ -334,6 +336,10 @@ export function TaskView({ id, focus, pane, on, others }: {
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
   const files = useRunChanges(shown?.id ?? null);
+  // Mencionar archivos con @: los de su carpeta, primero los que ya cambió.
+  const cwd = shown?.cwd ?? project?.folder;
+  const touched = useMemo(() => (files && cwd ? files.map((f) => relTo(f.path, cwd)).filter((p): p is string => !!p) : undefined), [files, cwd]);
+  const atFiles = useAtFiles({ box: composerRef, value: draft, onChange: setDraft, cwd, recent: touched });
   const inbox = useWork((s) => s.inbox);
   // Lo que pidió antes de abrir la tarea (sin adjuntar no llegan sus eventos) está en Inicio con el mismo
   // id de diálogo: también va al final de la conversación, donde se contesta igual.
@@ -417,7 +423,6 @@ export function TaskView({ id, focus, pane, on, others }: {
     setTab("chat");
     requestAnimationFrame(() => root.current?.querySelector(".conv-scroll [data-need]")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
-  const composerRef = useRef<HTMLTextAreaElement>(null);
   // Otro camino desde un mensaje tuyo: su texto vuelve a la caja y al mandarlo sigue ahí un intento nuevo, con
   // una copia de la conversación hasta ese punto. `tail`: las rutas de lo que adjuntaste entonces, que van igual.
   const [fork, setFork] = useState<{ nth: number; said: string; tail: string; before: string } | null>(null);
@@ -1149,7 +1154,9 @@ export function TaskView({ id, focus, pane, on, others }: {
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onPaste={att.onPaste}
+                      {...atFiles.boxProps}
                       onKeyDown={(e) => {
+                        if (atFiles.onKey(e)) return;
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
                           submit(working ? "follow_up" : "prompt");
@@ -1159,6 +1166,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                       disabled={composerDisabled}
                       rows={1}
                     />
+                    {atFiles.menu}
                     <div className="btns">
                       <ComposeTools attachments={att} disabled={composerDisabled} className="cbtn cbtn--tool" />
                       <DictadoBoton target={composerRef} value={draft} onChange={setDraft} disabled={composerDisabled} />
