@@ -1,8 +1,14 @@
 @import "./fonts.css";
 /*
- * Sistema de diseño v0 · tokens (docs/DESIGN.md).
- * Una sola luz, arriba a la izquierda: las sombras caen abajo y un poco a la derecha, los brillos van en
- * los cantos de arriba y de la izquierda. Solo lo que se presiona tiene relieve; las etiquetas son planas.
+ * Sistema de diseño · tokens (docs/DESIGN.md). Estilo: Celda. Zinc, y dos colores con un solo significado cada
+ * uno: azul, trabaja Pilas; naranja, te toca a ti. Lo entregado va en tinta; el verde y el rojo quedan para las
+ * diferencias de un archivo y las fallas.
+ * Una sola luz, arriba a la izquierda: las sombras caen abajo y un poco a la derecha, los brillos van en los
+ * cantos de arriba y de la izquierda. Solo lo que se presiona tiene relieve; las etiquetas son planas.
+ *
+ * De aquí sale todo: fuera de este archivo no se escribe un color, un tamaño de letra ni un radio
+ * (scripts/ui/tokens-test.ts). El día va en `:root`; la noche redefine lo mismo en `[data-theme="night"]`.
+ * Quién los pone: src/ui/look.ts (Ajustes › General › Aspecto).
  */
 
 /* Paneles de orilla: una variable por panel (1 = afuera, 0 = recogido). De ella sale todo lo demás. */
@@ -18,100 +24,318 @@
 }
 
 :root {
-  /* ----- Color ----- */
-  --grid: rgba(148, 163, 184, 0.12);
-  --bd-base: #e9edf4;
-  --bd-light-1: rgba(255, 255, 255, 0.95);
-  --bd-light-2: rgba(206, 217, 240, 0.65);
-  --surface-2: #ffffff;
-  --sunken: #eef2f7;
-  --border: #dde3ec;
-  --border-strong: #c8d2e0;
-  --hairline: rgba(30, 40, 70, 0.07);
-  --text: #1c2433;
-  --text-2: #3d4a5f;
-  --muted: #6b778c;
-  --faint: #98a3b5;
-  --accent: #1f3a8a;
-  --accent-hover: #182f72;
-  --accent-soft: #e6ecfb;
-  --ok: #1a8a4a;
-  --ok-soft: #e2f4e9;
-  --warn: #a8650a;
-  --warn-soft: #fcefd9;
-  --warn-tint: #fbead0;
-  --warn-ink: #82500c;
-  --err: #b8302f;
-  --err-soft: #fbe6e5;
+  color-scheme: light;
+  /* ----- Superficies: escritorio < papel (`--lienzo-bg`) < tarjeta. `--sunken` y `--code-bg`, hundidas ----- */
+  --desk: radial-gradient(1000px 620px at 2% -8%, #f4f7f6, transparent 62%), linear-gradient(160deg, #d6dddb, #c6cfcd);
+  --lienzo-bg: #fbfcfb;
+  --card: #ffffff;
+  --sunken: #eef1ef;
+  --code-bg: #f3f5f4;
+  --well-bg: #f0f3f1;
+  /* Contenido ajeno (una página, un PDF, una imagen): blanco también de noche. */
+  --page: #ffffff;
+  /* Con el cursor encima: sobre papel y sobre el menú. Elegido, en el menú. */
+  --hover: rgba(21, 25, 27, 0.05);
+  --hover-pane: rgba(255, 255, 255, 0.42);
+  --sel-bg: rgba(251, 252, 251, 0.9);
+  /* Lo de atrás de un diálogo; el contorno que separa un globo de su ícono. */
+  --scrim: rgba(20, 26, 28, 0.3);
+  --halo: #e9eeec;
 
-  /* ----- Tipografía: 12 · 13 · 14 · 16 · 20. La mono solo para comandos, rutas y tiempos. ----- */
-  /* Tipografía (v1): Inter para todo (UI, prosa y títulos) — embebida, igual en macOS y Windows. El trato
-     «display» no es otra cara: es Inter a 700 con el tracking apretado (títulos de respuesta, decisiones,
-     título de la tarea, marca). El mono sigue siendo del sistema. */
-  --font: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --w-display: 700;
-  --ls-display: -0.022em;
-  --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", sans-serif;
-  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  /* ----- Vidrio esmerilado: solo lo que flota sobre algo. Tres niveles y su canto de luz -----
+     `pane`, el menú (detrás no pasa nada: no gasta desenfoque) · `bar`, encabezado y zona de escribir ·
+     `float`, bandeja, paneles, avisos y visor. `need`, el mismo cuando te toca. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 -.12'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.2'/%3E%3C/svg%3E");
+  --pane-bg: var(--grain), rgba(246, 249, 248, 0.56);
+  --pane-over: var(--grain), #e9eeec;
+  --glass-bar: var(--grain), rgba(251, 252, 251, 0.64);
+  --glass: var(--grain), rgba(251, 252, 251, 0.74);
+  --glass-need: var(--grain), rgba(255, 240, 231, 0.84);
+  --blur-bar: blur(15px) saturate(1.8);
+  --blur: blur(24px) saturate(1.7) contrast(0.55) brightness(1.2);
+  --blur-scrim: blur(16px) saturate(1.3);
+  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 1px 0 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(21, 25, 27, 0.1),
+    0 18px 38px -20px rgba(21, 25, 27, 0.42);
+  /* Lo que corre se enciende detrás del menú. */
+  --glow: rgba(63, 102, 255, 0.62);
+  --glow-you: rgba(221, 74, 23, 0.4);
 
-  /* ----- Radios (6 · 10 · 14); el espacio va de 4 en 4 ----- */
-  --r-s: 6px;
-  --r-m: 10px;
-  --r-l: 14px;
+  /* ----- Líneas y tinta ----- */
+  --hairline: rgba(21, 25, 27, 0.09);
+  --border: #dde2df;
+  --border-strong: #b9c2be;
+  --text: #15191b;
+  --text-2: #394144;
+  --muted: #566063;
+  --faint: #626c6f;
 
-  /* ----- Volumen «Sutil» ----- */
-  --pane-bg: rgba(255, 255, 255, 0.74);
-  --pane-blur: blur(16px) saturate(140%);
-  /* ----- Ventana integrada (v1): la barra de títulos es de la app; los semáforos viven dentro de ella.
-     En Windows la barra nativa se queda y el hueco de los semáforos es 0 (la app lo fija con .is-mac). ----- */
-  --tb-h: 38px;
+  /* ----- Significado: `accent` es de Pilas (trabaja, se puede tocar); `warn`, tuyo (te toca, te espera) -----
+     Cada uno: el color, su fondo (`soft`), su línea (`line`) y su tinta para texto (`ink`). */
+  --accent: #2145c7;
+  --accent-soft: #e6ebfb;
+  --accent-line: #b7c4f0;
+  --on-accent: #ffffff;
+  --ring: rgba(33, 69, 199, 0.42);
+  --focus-halo: 0 0 0 3px rgba(33, 69, 199, 0.22);
+  --warn: #dd4a17;
+  --warn-soft: #fef3ed;
+  --warn-tint: #fde2d5;
+  --warn-line: #f3c3ad;
+  --warn-ink: #a8380d;
+  --need-bg: var(--warn-soft);
+  --ok: #15191b;
+  --ok-soft: #e9edeb;
+  --ok-line: #b9c2be;
+  --err: #ab1740;
+  --err-soft: #fbe9ee;
+  --err-line: #ecbccb;
+  --err-ink: #8c1034;
+  /* Tu mensaje: el bloque de tinta. */
+  --me-bg: #15191b;
+  --me-ink: #fbfcfb;
+  /* Diferencias de un archivo. */
+  --add-bg: #e5f3ea;
+  --add-ink: #14572f;
+  --del-bg: #fbe9e8;
+  --del-ink: #8f2623;
+  /* Código: sobrio, sin arcoíris. */
+  --syn-key: #2145c7;
+  --syn-str: #1f6b45;
+  --syn-num: #a8380d;
+  --syn-name: #5a3d9e;
+  --syn-note: #687275;
+  /* Para distinguir grupos (memoria, agentes): no dicen nada más. */
+  --cat-0: #2f55b8;
+  --cat-1: #207a6b;
+  --cat-2: #a9661d;
+  --cat-3: #864a9f;
+  --cat-4: #ad3f55;
+  --cat-5: #4f7d2d;
+  --cat-6: #25719f;
+  --cat-7: #86702c;
+  --cat-8: #6065b0;
+  --cat-9: #2d7f86;
+  --cat-10: #90523a;
+  --cat-11: #5f696c;
+
+  /* ----- Avisos y ayudas: oscuros, siempre sobre todo lo demás ----- */
+  --note-bg: rgba(24, 29, 31, 0.82);
+  --note-err: rgba(130, 14, 46, 0.9);
+  --note-ink: #f3f6f4;
+  --note-btn: rgba(255, 255, 255, 0.14);
+  --note-btn-hover: rgba(255, 255, 255, 0.26);
+  --log-bg: #1a1f21;
+  --tip-bg: #15191b;
+  --label-bg: rgba(21, 25, 27, 0.76);
+
+  /* ----- Tipografía: una familia para todo; la mono, solo para comandos, rutas y tiempos ----- */
+  --font: "Atkinson Hyperlegible Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --display: var(--font);
+  --mono: "Atkinson Hyperlegible Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  --w-display: 680;
+  --ls-display: -0.018em;
+  /* Siete tamaños, por lo que son: globo o tecla · dato · interfaz · cuerpo · prosa · título · título grande. */
+  --fs-micro: 11.5px;
+  --fs-meta: 12.5px;
+  --fs-ui: 13.5px;
+  --fs-body: 14.5px;
+  --fs-prose: 16px;
+  --fs-title: 17.5px;
+  --fs-big: 21px;
+  --fs-brief: var(--fs-prose);
+  --fs-status: var(--fs-ui);
+
+  /* ----- Radios: tecla de teclado · fila o etiqueta · control o tarjeta · superficie. El espacio va de 4 en 4 ----- */
+  --r-xs: 4px;
+  --r-s: 5px;
+  --r-m: 9px;
+  --r-l: 13px;
+  --r-pill: 999px;
+
+  /* ----- Ventana: el menú y la hoja flotan sobre el escritorio con `--gap` alrededor. En macOS los semáforos
+     viven dentro del menú (.is-mac); `--cab-h`, el encabezado de una conversación ----- */
+  --gap: 10px;
+  --cab-h: 48px;
   --lights-inset: 0px;
-  /* Latido de «está trabajando»: el punto y su anillo (2.4 s). */
-  --pulse: var(--accent);
-  /* Roles de texto de la conversación (v1): prosa del sistema, tu mensaje, lo meta (tiempos, conteos) y la
-     línea de estado (legible a un golpe de vista, 13 px). */
-  --fs-prose: 15.5px;
-  --fs-brief: 15.5px;
-  --fs-meta: 12px;
-  --fs-status: 13px;
-  /* Lienzo (v1): la superficie blanca con borde y sombra donde transcurre una vista; la cuadrícula queda
-     solo en los caños. */
-  --lienzo-bg: #fafbfe;
-  /* Su volumen: brillo arriba, sombra de papel abajo y una luz difusa desde arriba a la izquierda. */
-  --sh-lienzo: inset 0 1px 0 var(--bd-light-1), var(--sh-pane), 0 28px 56px -24px rgba(12, 18, 34, 0.26);
-  --lienzo-light: radial-gradient(900px 420px at 8% -14%, rgba(255, 255, 255, 0.95), transparent 62%);
-  /* Cápsula (v1): la tecla 3D grande que sostiene la caja de escribir; dentro, controles planos. */
-  --cap-bg: linear-gradient(145deg, #ffffff, #f1f4f9);
-  --sh-cap: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), 0 0 0 1px rgba(6, 10, 22, 0.5),
-    0 12px 32px -10px rgba(12, 18, 34, 0.32);
-  --sh-xs: 0 1px 1px rgba(20, 28, 50, 0.05), 0 1px 3px -1px rgba(20, 28, 50, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 1px 2px rgba(20, 28, 50, 0.05),
-    0 4px 10px -3px rgba(20, 28, 50, 0.08), 0 12px 24px -12px rgba(20, 28, 50, 0.15);
-  --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(30, 40, 70, 0.03), 0 2px 4px rgba(20, 28, 50, 0.06),
-    0 8px 18px -4px rgba(20, 28, 50, 0.13), 0 22px 40px -16px rgba(20, 28, 50, 0.24);
-  --sh-pane: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 0 1px rgba(30, 40, 70, 0.05), 0 1px 1px rgba(12, 18, 34, 0.05),
-    0 4px 10px -2px rgba(12, 18, 34, 0.07), 0 18px 36px -14px rgba(12, 18, 34, 0.16);
-  /* Carril «Profundo»: el hueco sin borde donde se mete cada botón (casi negro pegado al botón). */
-  --groove: 0 0 0 1px rgba(6, 10, 22, 0.72), 0 0 1px 1.5px rgba(6, 10, 22, 0.45), 1px 1px 4px 1px rgba(12, 18, 34, 0.3),
-    3px 3px 12px rgba(12, 18, 34, 0.14), -1px -1px 2px rgba(12, 18, 34, 0.3);
-  /* Campo tallado (cajas de respuesta y campos de una línea): su fondo y su hundido. */
-  --well-bg: #f3f5f9;
-  --sh-well: inset 2px 2px 4px rgba(20, 28, 50, 0.14), inset -1px -1px 2px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(30, 40, 70, 0.06);
 
-  /* ----- Movimiento ----- */
+  /* ----- Volumen: una luz, arriba a la izquierda ----- */
+  --shade: rgb(21, 25, 27);
+  --sh-xs: 0 0 0 1px rgba(21, 25, 27, 0.08), 0 1px 2px rgba(21, 25, 27, 0.08);
+  --sh-sel: 0 0 0 1px rgba(21, 25, 27, 0.07), 0 2px 5px -2px rgba(21, 25, 27, 0.22);
+  --sh-card: 0 0 0 1px rgba(21, 25, 27, 0.09), 0 1px 2px rgba(21, 25, 27, 0.07), 0 10px 18px -12px rgba(21, 25, 27, 0.28);
+  --sh-md: 0 0 0 1px rgba(21, 25, 27, 0.1), 0 2px 5px rgba(21, 25, 27, 0.08), 0 18px 34px -14px rgba(21, 25, 27, 0.36);
+  --sh-float: var(--sh-glass), 0 30px 70px -24px rgba(0, 0, 0, 0.55);
+  --sh-lienzo: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(21, 25, 27, 0.09), 0 2px 3px rgba(21, 25, 27, 0.06), 0 22px 40px -22px rgba(21, 25, 27, 0.4);
+  --sh-page: 0 0 0 1px rgba(21, 25, 27, 0.08), 0 8px 22px -6px rgba(21, 25, 27, 0.16);
+  --sh-note: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 34px -10px rgba(0, 0, 0, 0.55);
+  --sh-inset: inset 0 1px 2px rgba(21, 25, 27, 0.08);
+  --sh-well: inset 1px 1px 3px rgba(21, 25, 27, 0.13), inset -1px -1px 1px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(21, 25, 27, 0.05);
+
+  /* ----- Teclas: cada botón se mete en su carril (`--groove`). `key`, la clara; `kp`, la principal ----- */
+  --groove: 0 0 0 1px rgba(16, 20, 22, 0.78), 1px 2px 5px rgba(16, 20, 22, 0.28), 3px 5px 14px rgba(16, 20, 22, 0.13);
+  --key-bg: linear-gradient(150deg, #ffffff, #edf0ee);
+  --key-bg-hover: linear-gradient(150deg, #ffffff, #f6f8f7);
+  --key-bg-on: linear-gradient(150deg, #e4e8e6, #f4f6f5);
+  --sh-key: inset 1px 1px 0 #ffffff, inset -1px -1px 1px rgba(21, 25, 27, 0.12), var(--groove);
+  --sh-key-on: inset 2px 2px 4px rgba(21, 25, 27, 0.2), inset -1px -1px 2px rgba(255, 255, 255, 0.9), var(--groove);
+  --kp-bg: linear-gradient(150deg, #3a5fe4, #1b39ab);
+  --kp-bg-hover: linear-gradient(150deg, #4a6ef0, #2145c0);
+  --kp-bg-on: linear-gradient(150deg, #19359f, #2f53d6);
+  --kp-ink: #ffffff;
+  --kp-seam: rgba(255, 255, 255, 0.26);
+  --kp-edge: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 1px rgba(5, 14, 54, 0.45);
+  --kp-edge-on: inset 2px 2px 5px rgba(5, 14, 54, 0.5);
+  --sh-kp: var(--kp-edge), var(--groove);
+  --sh-kp-on: var(--kp-edge-on), var(--groove);
+  /* La cápsula: la tecla grande que sostiene la caja de escribir; dentro, controles planos. */
+  --cap-bg: var(--key-bg);
+  --sh-cap: var(--sh-key), 0 14px 30px -14px rgba(21, 25, 27, 0.4);
+  /* La perilla de un interruptor. */
+  --knob: linear-gradient(150deg, #ffffff, #e6eae8);
+  --sh-knob: 0 1px 2px rgba(21, 25, 27, 0.35), inset 1px 1px 0 #ffffff;
+
+  /* ----- Movimiento: entrar 220–450 ms, salir la mitad. `spring` solo para lo que tocas o lo que viaja ----- */
   --t-press: 80ms;
   --t-quick: 140ms;
+  --t-out: 130ms;
   --t-move: 240ms;
-  --t-emph: 450ms;
   --t-panel: 300ms;
+  --t-travel: 380ms;
+  --t-emph: 450ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --ease-panel: cubic-bezier(0.2, 0, 0, 1);
 
-  font: 14px/1.45 var(--font);
+  font: var(--fs-body)/1.45 var(--font);
   color: var(--text);
-  background: var(--bd-base);
+  background: var(--desk) fixed;
+}
+
+/* ===== La noche: lo mismo, con otra luz. El brillo de los cantos baja y las sombras se vuelven más hondas. ===== */
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --desk: radial-gradient(1000px 620px at 2% -8%, #2a3235, transparent 62%), linear-gradient(160deg, #1a1f21, #121617);
+  --lienzo-bg: #212729;
+  --card: #293033;
+  --sunken: #1b2022;
+  --code-bg: #1c2123;
+  --well-bg: #1b2022;
+  --hover: rgba(255, 255, 255, 0.055);
+  --hover-pane: rgba(255, 255, 255, 0.06);
+  --sel-bg: rgba(48, 57, 60, 0.92);
+  --scrim: rgba(8, 11, 12, 0.5);
+  --halo: #262e30;
+
+  --pane-bg: var(--grain), rgba(38, 46, 49, 0.52);
+  --pane-over: var(--grain), #1f2628;
+  --glass-bar: var(--grain), rgba(33, 40, 42, 0.78);
+  --glass: var(--grain), rgba(38, 45, 48, 0.74);
+  --glass-need: var(--grain), rgba(66, 46, 36, 0.86);
+  --blur: blur(24px) saturate(1.6) contrast(0.6) brightness(0.6);
+  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 1px 0 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 22px 44px -18px rgba(0, 0, 0, 0.75);
+  --glow: rgba(63, 102, 255, 0.4);
+  --glow-you: rgba(255, 141, 95, 0.2);
+
+  --hairline: rgba(255, 255, 255, 0.09);
+  --border: #394346;
+  --border-strong: #566266;
+  --text: #eaeeec;
+  --text-2: #c5cdcb;
+  --muted: #a3afae;
+  --faint: #929d9d;
+
+  --accent: #93acff;
+  --accent-soft: #2a3557;
+  --accent-line: #465a94;
+  --on-accent: #10162b;
+  --ring: rgba(139, 166, 255, 0.5);
+  --focus-halo: 0 0 0 3px rgba(139, 166, 255, 0.26);
+  --warn: #ff8d5f;
+  --warn-soft: #33261f;
+  --warn-tint: #4a3226;
+  --warn-line: #6b4331;
+  --warn-ink: #ffb595;
+  --ok: #eaeeec;
+  --ok-soft: #313a3d;
+  --ok-line: #566266;
+  --err: #ff8aa4;
+  --err-soft: #3a222a;
+  --err-line: #6d3645;
+  --err-ink: #ffb0c1;
+  --me-bg: #e4e9e7;
+  --me-ink: #171b1d;
+  --add-bg: #1c3628;
+  --add-ink: #9fe3b8;
+  --del-bg: #3d2424;
+  --del-ink: #ffb3b0;
+  --syn-key: #93acff;
+  --syn-str: #8fd6a9;
+  --syn-num: #ffb595;
+  --syn-name: #cbb2ff;
+  --syn-note: #929d9d;
+  --cat-0: #8ea8f5;
+  --cat-1: #69c4b3;
+  --cat-2: #e0a462;
+  --cat-3: #cf9ae4;
+  --cat-4: #ef94a6;
+  --cat-5: #a3cf80;
+  --cat-6: #7fbde6;
+  --cat-7: #d3bd74;
+  --cat-8: #abb0f0;
+  --cat-9: #7ccbd2;
+  --cat-10: #dba084;
+  --cat-11: #aab4b6;
+
+  --note-bg: rgba(58, 67, 70, 0.84);
+  --note-err: rgba(126, 30, 56, 0.92);
+  --log-bg: #14181a;
+  --tip-bg: #3a4447;
+  --label-bg: rgba(12, 15, 16, 0.8);
+
+  --shade: rgb(0, 0, 0);
+  --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.35), 0 10px 18px -12px rgba(0, 0, 0, 0.6);
+  --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.45), 0 18px 34px -14px rgba(0, 0, 0, 0.75);
+  --sh-lienzo: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.45), 0 24px 44px -20px rgba(0, 0, 0, 0.7);
+  --sh-page: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 8px 22px -6px rgba(0, 0, 0, 0.6);
+  --sh-inset: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sh-well: inset 1px 1px 3px rgba(0, 0, 0, 0.45), inset -1px -1px 1px rgba(255, 255, 255, 0.04), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --groove: 0 0 0 1px rgba(0, 0, 0, 0.85), 1px 2px 5px rgba(0, 0, 0, 0.5);
+  --key-bg: linear-gradient(150deg, #3a4448, #293134);
+  --key-bg-hover: linear-gradient(150deg, #434e52, #30393c);
+  --key-bg-on: linear-gradient(150deg, #232a2d, #323b3e);
+  --sh-key: inset 1px 1px 0 rgba(255, 255, 255, 0.13), inset -1px -1px 1px rgba(0, 0, 0, 0.4), var(--groove);
+  --sh-key-on: inset 2px 2px 4px rgba(0, 0, 0, 0.5), inset -1px -1px 1px rgba(255, 255, 255, 0.05), var(--groove);
+  --kp-bg: linear-gradient(150deg, #5072ec, #2c4cc4);
+  --kp-bg-hover: linear-gradient(150deg, #5b7df4, #3455d0);
+  --kp-bg-on: linear-gradient(150deg, #2541ad, #4163de);
+  --kp-edge: inset 1px 1px 0 rgba(255, 255, 255, 0.28), inset -1px -1px 1px rgba(5, 14, 54, 0.6);
+  --knob: linear-gradient(150deg, #eef2f0, #b9c3c0);
+  --sh-knob: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* ===== «Vidrio: Sólido» (o «Reducir transparencia» del sistema): las mismas piezas, sin ver a través. ===== */
+:root[data-glass="solid"] {
+  --grain: linear-gradient(transparent, transparent);
+  --pane-bg: #e6ebe9;
+  --glass-bar: var(--lienzo-bg);
+  --glass: var(--card);
+  --glass-need: var(--warn-soft);
+  --blur-bar: none;
+  --blur: none;
+  --blur-scrim: none;
+  --glow: transparent;
+  --glow-you: transparent;
+  --scrim: rgba(14, 18, 20, 0.52);
+  --note-bg: #1c2224;
+  --note-err: #7e1130;
+}
+:root[data-theme="night"][data-glass="solid"] {
+  --pane-bg: #1e2426;
+  --note-bg: #3a4447;
 }
 
 html,
@@ -174,7 +398,7 @@ body,
 }
 @keyframes flash-bg {
   from {
-    background-color: rgba(31, 58, 138, 0.12);
+    background-color: var(--accent-soft);
   }
 }
 @keyframes ping {
@@ -230,4 +454,21 @@ body,
   85% {
     transform: none;
   }
+}
+
+/* ----- Movimiento reducido (Ajustes o el sistema; src/ui/look.ts): sin viajes; el estado cambia de golpe ----- */
+:root[data-motion="reduced"] :is(*, *::before, *::after) {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+:root[data-motion="reduced"] .filo.is-open > i {
+  height: 100%;
+}
+/* El tema se abre como una luz desde el botón (look.ts › setLook). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }

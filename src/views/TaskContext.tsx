@@ -5,7 +5,7 @@
  * (Ctrl+Alt+B) y entonces la conversación ocupa todo el ancho.
  */
 import { useMemo, useState } from "react";
-import { Counter, Icon, replay } from "../ui";
+import { Counter, Filo, Icon, replay } from "../ui";
 import { leaf } from "../ui/work/describe";
 import { agentInfos, useAgentNow, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
@@ -94,7 +94,7 @@ export function TaskContext({
               const st = i < plan.done ? "done" : i === plan.done && active ? "now" : "todo";
               return (
                 <li key={i} className={`is-${st}`}>
-                  {st === "now" ? <span className="spin" /> : <Icon name={st === "done" ? "check" : "circle"} small />}
+                  {st === "now" ? <Filo st="work" /> : <Icon name={st === "done" ? "check" : "circle"} small />}
                   <span>{s}</span>
                 </li>
               );
@@ -197,7 +197,7 @@ function MainRow({ m }: { m: MainNow }) {
   useTick(m.running && m.since > 0);
   return (
     <div className={`ctx-ag ${m.running ? "ag-run" : "ag-wait"}`}>
-      <span className="ag-dot">{m.running && <span className="spin" />}</span>
+      <span className="ag-dot"><Filo st={m.running ? "work" : "turn"} /></span>
       <span className="ag-txt">
         <b>Agente principal</b>
         <small>{m.text}</small>
@@ -221,7 +221,7 @@ function AgentRow({ a }: { a: AgentInfo }) {
   };
   return (
     <button type="button" className={`ctx-ag ag-${a.state}`} onClick={() => void go()} title={a.desc}>
-      <span className="ag-dot">{a.state === "run" && <span className="spin" />}</span>
+      <span className="ag-dot">{a.state === "run" && <Filo st="work" />}</span>
       <span className="ag-txt">
         <b>{a.label}</b>
         <small>{now}</small>

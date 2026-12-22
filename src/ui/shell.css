@@ -1,46 +1,43 @@
 /*
- * Estructura de la ventana: el menú y «Ahora» son paneles de orilla (docs/UX-INICIO-Y-NAVEGACION.md §10).
- * El menú se recoge hasta sus íconos; «Ahora» sale de la pantalla y deja su pestaña. Cada panel se mueve
- * con UNA variable registrada (--side-k, --now-k: 1 = afuera, 0 = recogido) y todo sale de ella: el ancho
- * de su columna, la posición del panel y la del asa, la sombra de fondo y qué tanto se ve cada cosa.
+ * Estructura de la ventana (docs/DESIGN.md › Ventana): sobre el escritorio flotan el menú, de vidrio, y la hoja,
+ * de papel, con `--gap` alrededor; en una conversación se suma la orilla derecha (Ficha o Artifacts).
+ * El menú se recoge hasta sus íconos; la orilla derecha sale de la pantalla. Cada panel se mueve con UNA variable
+ * registrada (--side-k, --now-k: 1 = afuera, 0 = recogido) y todo sale de ella: el ancho de su columna, la
+ * posición de lo que lleva y qué tanto se ve cada cosa.
  */
 .app {
-  --rail: 56px;
-  --side-w: 264px;
+  --rail: 60px;
+  --side-w: 276px;
   --now-w: 300px;
   --side-k: 1;
   --now-k: 1;
+  /* Cuánto baja lo del menú recogido para dejar libres los semáforos (macOS). */
+  --head-drop: 0px;
   /* Ancho del menú en cada momento: de sus íconos (--rail) a completo (--side-w). */
   --side-cur: calc(var(--rail) + (var(--side-w) - var(--rail)) * var(--side-k));
   /* Qué tanto se ve lo que solo vive en el menú completo y lo que solo vive en la barra de íconos. */
   --full: clamp(0, calc((var(--side-k) - 0.35) / 0.45), 1);
   --mini: clamp(0, calc((0.3 - var(--side-k)) / 0.3), 1);
-  /* Lugar para la pestaña de «Ahora» cuando se guarda. */
-  --room-r: calc((1 - var(--now-k)) * 36px);
   position: relative;
   height: 100vh;
   display: grid;
-  grid-template-columns: var(--side-cur) minmax(0, 1fr) calc(var(--now-w) * var(--now-k));
-  /* Renglón 1: la barra de títulos de la app (src/components/Toolbar.tsx); renglón 2: menú · vista · orilla. */
-  grid-template-rows: var(--tb-h) minmax(0, 1fr);
+  grid-template-columns: var(--side-cur) minmax(0, 1fr) calc((var(--now-w) + var(--gap)) * var(--now-k));
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--gap);
   overflow: clip;
-  background:
-    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
-    radial-gradient(1100px 560px at 12% -10%, var(--bd-light-1), transparent 62%),
-    radial-gradient(900px 640px at 108% -4%, var(--bd-light-2), transparent 60%),
-    var(--bd-base);
+  background: var(--desk);
   transition: --side-k var(--t-panel) var(--ease-panel), --now-k var(--t-panel) var(--ease-panel);
 }
-/* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay); los semáforos ocupan el
-   arranque de la nuestra y todo lo demás empieza después de ellos. */
+/* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay): los semáforos viven en la cabecera
+   del menú y la marca empieza después de ellos. */
 .app.is-mac {
-  --lights-inset: 84px;
+  --rail: 72px;
+  --lights-inset: 78px;
+  --head-drop: 32px;
 }
 /* Solo una conversación tiene orilla derecha (su Ficha). */
 .app:not(.has-now) {
-  --now-w: 0px;
-  --room-r: 0px;
+  --now-k: 0;
 }
 .app.side-closed {
   --side-k: 0;
@@ -56,95 +53,139 @@
   cursor: grabbing !important;
   user-select: none;
 }
-.app > .toolbar {
-  grid-column: 1 / -1;
-  grid-row: 1;
+.drag-edge {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 40;
+  height: var(--gap);
 }
 .app > .nav-panel {
   grid-column: 1;
-  grid-row: 2;
+  width: var(--side-cur);
 }
 .app > .main {
   grid-column: 2;
-  grid-row: 2;
-  padding: 0 10px 10px;
+  position: relative;
+  margin-left: var(--gap);
+  padding: 0;
+  overflow: visible;
 }
 .app > .now-panel {
   grid-column: 3;
-  grid-row: 2;
+  width: var(--now-w);
+  margin-left: var(--gap);
+  opacity: clamp(0, calc(var(--now-k) * 6), 1);
 }
-/* Lienzo (v1): la superficie blanca de una vista. Los paneles de orilla son vidrio; esto es papel con borde
-   y sombra, para que se distingan las piezas. La cuadrícula queda solo en los caños. */
-.lienzo {
-  background: var(--lienzo-light), var(--lienzo-bg);
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-l);
-  box-shadow: var(--sh-lienzo);
-}
-
-/* ----- Barra de títulos: arrastra la ventana; sus controles no -----
-   El arrastre lo da `data-tauri-drag-region` (Toolbar.tsx) en el elemento que recibe el mousedown; los
-   hijos de la marca dejan pasar el evento para que la marca también arrastre. */
-.toolbar {
-  position: relative;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: var(--tb-h);
-  padding: 0 10px 0 var(--lights-inset);
-}
-.toolbar .nav-brand > * {
-  pointer-events: none;
-}
-/* Lo que va al centro (título de la vista): crece y queda quieto, sin cortar lo de las orillas. */
-.toolbar > .tb-grow {
-  flex: 1;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-/* Las asas van en el flujo de la barra (junto a la marca, a la derecha de la búsqueda): así nadie pasa
-   debajo de nadie. Su flecha sigue apuntando a donde va el panel (--t). */
-.toolbar > .edge-handle {
-  position: static;
-  flex: none;
-  margin-right: max(0px, calc(var(--side-cur) - var(--lights-inset) - 142px));
-}
-/* Pegados a la orilla, sin esquinas ni margen; el canto interior sigue a la única luz. */
 .app > :is(.nav-panel, .now-panel) {
   position: relative;
   z-index: 2;
-  border: 0;
-  border-radius: 0;
+  background: var(--pane-bg);
+  box-shadow: var(--sh-glass);
 }
-.app > .nav-panel {
-  width: var(--side-cur);
-  border-right: 1px solid var(--hairline);
+/* Artifacts se lee como la hoja: papel, no vidrio. */
+.app.has-preview > .now-panel {
+  background: var(--lienzo-bg);
+  box-shadow: var(--sh-lienzo);
 }
-.app > .now-panel {
-  width: var(--now-w);
-  border-left: 1px solid rgba(255, 255, 255, 0.8);
+/* La hoja: donde se lee y se trabaja. Papel con canto y sombra. */
+.lienzo {
+  border-radius: var(--r-l);
+  background: var(--lienzo-bg);
+  box-shadow: var(--sh-lienzo);
+}
+
+/* ----- El encabezado de una conversación: vidrio sobre la hoja; lo que lees pasa por debajo ----- */
+.cab-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  height: var(--cab-h);
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: var(--r-l) var(--r-l) 0 0;
+  background: var(--glass-bar);
+  -webkit-backdrop-filter: var(--blur-bar);
+  backdrop-filter: var(--blur-bar);
 }
 
 /* ----- Menú ----- */
-.nav-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 10px 10px 6px;
+/* Lo que corre se enciende detrás de todo: una luz por tarea; otra, tibia y arriba, si algo te espera. */
+.glow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
 }
-/* La marca vive en la barra de títulos (siempre completa; el riel solo angosta el menú). */
+.glow > :is(i, b) {
+  position: absolute;
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--glow), transparent 68%);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 900ms, transform 900ms var(--ease-out);
+}
+.glow > i:nth-child(1) {
+  left: -70px;
+  bottom: -40px;
+}
+.glow > i:nth-child(2) {
+  left: 95px;
+  bottom: -70px;
+}
+.glow > i:nth-child(3) {
+  left: -90px;
+  bottom: 120px;
+}
+.glow > i:nth-child(4) {
+  left: 120px;
+  bottom: 80px;
+}
+.glow > b {
+  left: 60px;
+  top: -100px;
+  background: radial-gradient(circle, var(--glow-you), transparent 68%);
+}
+.glow > .is-on {
+  opacity: 0.8;
+  transform: none;
+}
+.glow > i.is-on {
+  animation: breathe 9s ease-in-out infinite alternate;
+}
+.glow > i.is-on:nth-child(even) {
+  animation-duration: 12s;
+}
+@keyframes breathe {
+  to {
+    transform: translate(16px, -20px) scale(1.12);
+  }
+}
+.nav-panel > :not(.glow) {
+  position: relative;
+}
+.nav-head {
+  flex: none;
+  height: calc(44px + var(--head-drop) * (1 - var(--side-k)));
+}
 .nav-brand {
+  position: absolute;
+  left: max(14px, var(--lights-inset));
+  top: 8px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-width: 0;
+  gap: 8px;
   height: 28px;
-  padding: 0 4px 0 2px;
-  color: var(--accent);
+  color: var(--text);
   white-space: nowrap;
+  opacity: var(--full);
+}
+.nav-brand > * {
+  pointer-events: none;
 }
 .nav-brand .brand-mark {
   flex: none;
@@ -156,40 +197,104 @@
   margin-top: 1px;
 }
 .nav-brand .test-tag {
-  margin-left: 8px;
   padding: 3px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--warn-tint);
   color: var(--warn-ink);
-  font: 700 10.5px/1 var(--font);
+  font: 600 var(--fs-micro)/1 var(--font);
   font-style: normal;
-  letter-spacing: 0.06em;
-  align-self: center;
+}
+/* El asa del menú: en la cabecera, a la derecha; recogido, al centro (en macOS, debajo de los semáforos). */
+.edge-handle {
+  --t: clamp(0, calc((0.35 - var(--side-k)) / 0.35), 1);
+  position: absolute;
+  top: calc(5px + var(--head-drop) * (1 - var(--side-k)));
+  right: calc(6px + (var(--rail) / 2 - 23px) * (1 - var(--side-k)));
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  touch-action: none;
+  transition: color var(--t-quick), background-color var(--t-quick), transform var(--t-move) var(--ease-spring);
+}
+.edge-handle .edge-ic {
+  width: 18px;
+  height: 18px;
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.edge-ic .col {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.22;
+}
+/* La flecha apunta a donde va el panel: hacia la orilla para guardarlo, hacia adentro para sacarlo. */
+.edge-ic .chev {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: rotate(calc(var(--t) * 180deg));
+}
+.edge-handle:hover {
+  color: var(--accent);
+  background-color: var(--hover-pane);
+}
+/* Al pasar el ratón el ícono se inclina hacia donde iría el panel. */
+.edge-handle:hover .edge-ic {
+  transform: translateX(calc((var(--t) * 2 - 1) * 1.5px));
+}
+.edge-handle:active {
+  transform: scale(0.94);
+  transition-duration: var(--t-press);
+}
+.edge-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.nav-top {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 2px 10px 6px;
 }
 .newtask {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
+  height: 36px;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 calc(10px + (var(--rail) / 2 - 28px) * (1 - var(--side-k)));
   overflow: hidden;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   color: var(--text);
-  background: linear-gradient(145deg, #ffffff, #eef1f6);
-  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 1px rgba(30, 40, 70, 0.1), var(--groove);
-  font: 600 13px/1 var(--font);
+  background: var(--key-bg);
+  box-shadow: var(--sh-key);
+  font: 600 var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--t-quick), box-shadow var(--t-press);
+  transition: background var(--t-quick), box-shadow var(--t-press), transform var(--t-move) var(--ease-spring);
+}
+.newtask .ic {
+  transition: transform var(--t-panel) var(--ease-spring);
 }
 .newtask:hover {
-  background: linear-gradient(145deg, #ffffff, #f4f6fa);
+  background: var(--key-bg-hover);
+}
+.newtask:hover .ic {
+  transform: rotate(90deg);
+}
+.newtask:active {
+  transform: translateY(1px) scale(0.99);
+  transition-duration: var(--t-press);
 }
 .newtask:is(:active, .is-pressed) {
-  background: linear-gradient(145deg, #e9edf3, #f6f8fb);
-  box-shadow: inset 2px 2px 4px rgba(20, 28, 50, 0.2), inset -1px -1px 2px rgba(255, 255, 255, 0.9), var(--groove);
+  background: var(--key-bg-on);
+  box-shadow: var(--sh-key-on);
 }
 .newtask:focus-visible {
   outline: 2px solid var(--accent);
@@ -199,13 +304,27 @@
   margin-left: auto;
   padding: 1px 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--sunken);
   color: var(--muted);
-  font: 11px var(--mono);
+  font: var(--fs-micro) var(--mono);
 }
-.nav-panel .scroll {
+/* Las filas se disuelven en las orillas en vez de cortarse. */
+.nav-scroll {
   overflow-x: hidden;
+  padding-top: 4px;
+  -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 22px), transparent);
+}
+/* El marcador que viaja a lo elegido (src/ui/motion.ts › useMarker). */
+.nav-scroll > .ind {
+  border-radius: var(--r-m);
+  background: var(--sel-bg);
+  box-shadow: var(--sh-sel);
+}
+.nav-scroll > :not(.ind) {
+  position: relative;
+  z-index: 1;
 }
 .nav {
   display: grid;
@@ -222,9 +341,9 @@
   width: 100%;
   min-width: 0;
   height: calc(36px - 4px * var(--side-k));
-  padding: 0 8px 0 12px;
+  padding: 0 8px 0 calc(12px + (var(--rail) / 2 - 28px) * (1 - var(--side-k)));
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--text-2);
   font: inherit;
@@ -233,14 +352,12 @@
   transition: transform var(--t-press) var(--ease-out), background var(--t-quick), color var(--t-quick);
 }
 .nav-link:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text);
 }
 .nav-link[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
-  color: var(--accent);
+  background: none;
   font-weight: 600;
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
 }
 .nav-link:active {
   transform: scale(0.98);
@@ -263,17 +380,17 @@
 }
 .nav-link .init {
   position: absolute;
-  left: 8px;
+  left: calc(var(--rail) / 2 - 20px);
   top: 50%;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   margin-top: -12px;
-  border-radius: 7px;
-  background: var(--sunken);
+  border-radius: var(--r-s);
+  background: var(--hover-pane);
   color: var(--text-2);
-  font: 700 11px/1 var(--font);
+  font: 600 var(--fs-meta)/1 var(--font);
   opacity: var(--mini);
   pointer-events: none;
 }
@@ -291,9 +408,9 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--fs-micro);
   line-height: 16px;
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
+  box-shadow: 0 0 0 2px var(--halo);
 }
 /* En los proyectos el contador se corre un poco más para no tapar las iniciales. */
 .nav-link.proj .counter.rail-badge {
@@ -302,7 +419,7 @@
 .nav-link .live.rail-live {
   right: 4px;
   bottom: 2px;
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
+  box-shadow: 0 0 0 2px var(--halo);
 }
 .nav-link.add {
   color: var(--muted);
@@ -312,14 +429,12 @@
   color: var(--accent);
 }
 .nav-link.add[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.6);
-  box-shadow: none;
-  font-weight: 500;
+  font-weight: 600;
 }
 /* Sin proyectos todavía: qué es un proyecto, en una línea. */
 .proj-empty {
   margin: 2px 6px 8px 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
   opacity: var(--full);
@@ -337,10 +452,10 @@
   place-items: center;
   padding: 16px;
   border: 2px dashed var(--accent);
-  border-radius: 12px;
-  background: rgba(230, 236, 251, 0.92);
+  border-radius: var(--r-l);
+  background: color-mix(in srgb, var(--accent-soft) 92%, transparent);
   color: var(--accent);
-  font: 600 13px/1.4 var(--font);
+  font: 600 var(--fs-ui)/1.4 var(--font);
   text-align: center;
   pointer-events: none;
   animation: fade-in var(--t-quick) var(--ease-out);
@@ -358,118 +473,36 @@
   border: 0;
   border-radius: var(--r-s);
   background: none;
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick);
 }
 .pool-meter:is(:hover, [aria-expanded="true"]) {
-  background: rgba(31, 58, 138, 0.06);
+  background: var(--hover);
   color: var(--text-2);
 }
 .pool-meter:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* ----- Asas: viven en la barra de títulos; la del menú junto a la marca, la de la orilla a la derecha ----- */
-.edge-handle {
-  position: absolute;
-  top: calc((var(--tb-h) - 34px) / 2);
-  z-index: 35;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  touch-action: none;
-  transition: color var(--t-quick), background-color var(--t-quick), transform var(--t-quick) var(--ease-out);
-}
-.edge-handle.l {
-  --t: clamp(0, calc((0.35 - var(--side-k)) / 0.35), 1);
-  left: calc(var(--lights-inset) + 68px);
-}
-/* «Ahora»/«Contexto»: a la derecha de la barra, antes de la búsqueda; su flecha apunta a donde va el panel. */
-.edge-handle.r {
-  --t: clamp(0, calc((0.35 - var(--now-k)) / 0.35), 1);
-  right: 8px;
-}
-.edge-handle .edge-ic {
-  width: 18px;
-  height: 18px;
-  transition: transform var(--t-quick) var(--ease-out);
-}
-.edge-ic .col {
-  fill: currentColor;
-  stroke: none;
-  opacity: 0.22;
-}
-/* La flecha apunta a donde va el panel: hacia la orilla para guardarlo, hacia adentro para sacarlo. */
-.edge-ic .chev {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: rotate(calc(var(--t) * 180deg));
-}
-.edge-handle:hover {
-  color: var(--accent);
-  background-color: rgb(31 58 138 / 0.08);
-}
-/* Al pasar el ratón el ícono se inclina hacia donde iría el panel. */
-.edge-handle.l:hover .edge-ic {
-  transform: translateX(calc((var(--t) * 2 - 1) * 1.5px));
-}
-.edge-handle.r:hover .edge-ic {
-  transform: translateX(calc((1 - var(--t) * 2) * 1.5px));
-}
-.edge-handle.l:active {
-  transform: scale(0.94);
-}
-.edge-handle.r:active {
-  transform: scale(0.94);
-}
-.edge-handle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-/* Pestaña de «Ahora»: cuántas tareas corren (azul) o esperan tu permiso (ámbar). */
-.edge-handle .counter.edge-count {
-  position: absolute;
-  top: -4px;
-  left: -7px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  font-size: 10.5px;
-  line-height: 18px;
-  opacity: var(--t);
-  box-shadow: 0 0 0 2px rgba(250, 251, 254, 0.95);
-  pointer-events: none;
-}
-.edge-handle.r.nudge {
-  animation: nudge-r 900ms var(--ease-out);
-}
-
 /* ----- Adaptable: responde al ancho de la ventana ----- */
 @media (max-width: 1150px) {
   .app {
-    --side-w: 236px;
+    --side-w: 248px;
     --now-w: 268px;
   }
 }
 @media (min-width: 1700px) {
   .app {
-    --side-w: 280px;
+    --side-w: 292px;
     --now-w: 340px;
   }
 }
 @media (min-width: 2600px) {
   .app {
-    --side-w: 296px;
+    --side-w: 308px;
     --now-w: 380px;
   }
 }
@@ -477,12 +510,9 @@
    de la orilla también encima. Elegir algo, un clic afuera o Esc los recogen. */
 @media (max-width: 899px) {
   .app {
-    --side-w: 264px;
+    --side-w: 276px;
     --now-w: min(320px, 86vw);
     grid-template-columns: var(--rail) minmax(0, 1fr);
-  }
-  .app.has-now {
-    --room-r: 36px;
   }
   .app.app {
     --side-k: 0;
@@ -495,22 +525,21 @@
     --now-k: 1;
   }
   .app > :is(.nav-panel, .now-panel) {
-    /* Sin casilla de la rejilla: `top` se mide desde la ventana, no desde el renglón 2. */
+    /* Sin casilla de la rejilla: flotan encima, con el mismo aire alrededor. */
     grid-area: auto;
     position: absolute;
-    top: var(--tb-h);
-    bottom: 0;
+    top: var(--gap);
+    bottom: var(--gap);
     z-index: 30;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 28%, transparent 60%), rgba(250, 251, 254, 0.95);
+    margin: 0;
+    background: var(--pane-over);
   }
   .app > .nav-panel {
-    left: 0;
-    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(12 18 34 / calc(0.3 * var(--side-k)));
+    left: var(--gap);
   }
   .app > .now-panel {
-    right: 0;
-    transform: translateX(calc((1 - var(--now-k)) * 100%));
-    box-shadow: var(--sh-pane), 0 0 44px -12px rgb(12 18 34 / calc(0.3 * var(--now-k)));
+    right: var(--gap);
+    transform: translateX(calc((1 - var(--now-k)) * (100% + 2 * var(--gap))));
   }
   .app > .main {
     grid-column: 2;
@@ -521,7 +550,7 @@
     position: absolute;
     inset: 0;
     z-index: 29;
-    background: rgba(12, 18, 34, 0.22);
+    background: var(--scrim);
     opacity: 0;
     pointer-events: none;
   }
@@ -531,36 +560,11 @@
   .app:is(.side-open, .now-open)::after {
     pointer-events: auto;
   }
-  .app.side-open .edge-handle.r,
-  .app.now-open .edge-handle.l {
-    z-index: 28;
-  }
   .app.now-open > .nav-panel {
     z-index: 27;
   }
   .kb-hint {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app,
-  .app *,
-  .app *::before,
-  .app *::after,
-  .app::after,
-  .tip,
-  .toast,
-  .toast::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-  }
-  .live::after {
-    animation: none;
-  }
-  .app :is(.btn, .newtask, .edge-handle, .att-box):hover {
-    transform: none;
   }
 }
 
@@ -579,14 +583,14 @@
   height: 28px;
   padding: 0 8px 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--muted);
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   cursor: pointer;
 }
 .proj-archived-head:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .proj-archived-head .chev {
@@ -598,7 +602,7 @@
 }
 .proj-archived-head .n {
   margin-left: auto;
-  font: 11px var(--mono);
+  font: var(--fs-micro) var(--mono);
 }
 .proj-archived-row {
   display: flex;
@@ -608,15 +612,15 @@
   height: 30px;
   padding: 0 8px 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
-  font: 13px var(--font);
+  font: var(--fs-ui) var(--font);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
 }
 .proj-archived-row:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .proj-archived-row:focus-visible {
@@ -632,7 +636,7 @@
 }
 .proj-archived-row .act {
   display: none;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--accent);
 }
 .proj-archived-row:is(:hover, :focus-visible) .act {
@@ -642,7 +646,7 @@
 /* ----- Conversaciones por proyecto (docs/DESIGN.md › Menú) ----- */
 .nav-ask {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--warn-ink);
 }
@@ -698,17 +702,17 @@
 }
 .conv-row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: 8px;
+  grid-template-columns: 3px minmax(0, 1fr);
+  column-gap: 10px;
   row-gap: 1px;
   align-items: start;
   width: 100%;
   padding: 6px 8px 6px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--text);
-  font: 500 13px/1.35 var(--font);
+  font: 500 var(--fs-ui)/1.35 var(--font);
   text-align: left;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick), transform var(--t-press) var(--ease-out);
@@ -718,7 +722,7 @@
   font-weight: 400;
 }
 .conv-row:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
 }
 .conv-row:active {
   transform: scale(0.985);
@@ -731,8 +735,7 @@
   outline-offset: -2px;
 }
 .conv-row[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
+  background: none;
 }
 /* Los títulos envuelven; de uno larguísimo se ven tres renglones y el resto al pasar el cursor. */
 .conv-t {
@@ -742,12 +745,12 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.conv-row > .st-icon {
+.conv-row > .filo {
   margin-top: 1px;
 }
 .conv-row > small {
   grid-column: 2;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 400;
   color: var(--muted);
 }
@@ -761,17 +764,17 @@
 }
 .conv-more {
   justify-self: start;
-  margin-left: 28px;
+  margin-left: 17px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--muted);
-  font: 12px var(--font);
+  font: var(--fs-meta) var(--font);
   cursor: pointer;
 }
 .conv-more:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text-2);
 }
 .app.rail :is(.conv-rows, .pj-gx, .nav-ask) {
@@ -783,45 +786,95 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  padding: 10px 10px 4px;
+  padding: 12px 14px 4px;
   border-top: 1px solid var(--hairline);
 }
 .bank-slots {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
-  gap: 6px;
+  gap: 8px 10px;
+  padding-right: 4px;
 }
+/* Cada lugar es una pila: lo único de la app, con el logo, que lo es. Dentro sube lo que lleva de su plan; sin
+   plan, la carga va y viene (no se inventa un nivel). */
 .bank-slot {
+  --k: 0;
+  --c: var(--border-strong);
+  position: relative;
   display: grid;
   place-items: center;
-  height: 26px;
+  height: 28px;
   min-width: 0;
   padding: 0 2px;
-  border: 0;
-  border-radius: 7px;
+  border: 1.5px solid var(--c);
+  border-radius: var(--r-s);
   background: none;
-  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted);
-  font: 11.5px/1 var(--mono);
+  font: var(--fs-micro)/1 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.bank-slot::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 3px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--c);
+}
+.bank-slot > i {
+  position: absolute;
+  inset: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.bank-slot > i::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--c);
+  opacity: 0.24;
+  transform: scaleX(var(--k));
+  transform-origin: 0 50%;
+  transition: transform 700ms var(--ease-out), background 300ms, opacity var(--t-quick);
+}
+.bank-slot > span {
+  position: relative;
+}
 .bank-slot.is-on {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px rgba(31, 58, 138, 0.34);
-  color: var(--accent);
+  --c: var(--accent);
+  color: var(--text);
   font-weight: 600;
   cursor: pointer;
-  animation: pop-in var(--t-move) var(--ease-out);
-  transition: background var(--t-quick), transform var(--t-press);
+  transition: transform var(--t-move) var(--ease-spring), border-color 300ms;
+}
+.bank-slot.is-on.is-open > i::before {
+  width: 42%;
+  transform: none;
+  animation: slot-sweep 1.9s ease-in-out infinite alternate;
+}
+@keyframes slot-sweep {
+  to {
+    transform: translateX(138%);
+  }
+}
+.bank-slot.is-on:hover > i::before {
+  opacity: 0.4;
 }
 .bank-slot.is-on:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
+  transition-duration: var(--t-press);
 }
 .bank-slot.is-ask {
-  background: var(--warn-soft);
-  box-shadow: inset 0 0 0 1px rgba(168, 101, 10, 0.4);
-  color: var(--warn-ink);
+  --c: var(--warn);
+}
+.bank-slot.is-ask > i::before {
+  width: auto;
+  transform: none;
+  animation: none;
 }
 .bank-cap {
   display: flex;
@@ -842,10 +895,10 @@
 .bank-warn {
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--warn-ink);
-  font: 600 12px var(--font);
+  font: 600 var(--fs-meta) var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick);
@@ -871,7 +924,7 @@
 }
 .app.rail .bank .pool-meter .mini {
   display: inline;
-  font: 600 12px var(--mono);
+  font: 600 var(--fs-meta) var(--mono);
 }
 .app.rail .bank.is-quiet .pool-meter .mini {
   color: var(--warn-ink);
@@ -892,10 +945,10 @@
   height: 28px;
   padding: 0 7px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--text-2);
-  font: 12.5px/1 var(--font);
+  font: var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
@@ -904,16 +957,16 @@
   display: none;
 }
 .nav-tool:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
   color: var(--text);
 }
 .nav-tool:active {
   transform: scale(0.96);
 }
 .nav-tool[aria-current="page"] {
-  background: linear-gradient(180deg, #fff, #f6f8fc);
-  box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06);
-  color: var(--accent);
+  background: var(--sel-bg);
+  box-shadow: var(--sh-sel);
+  color: var(--text);
   font-weight: 600;
 }
 .app.rail .nav-tools {

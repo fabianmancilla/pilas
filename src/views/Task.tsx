@@ -1,6 +1,6 @@
 /**
  * Tarea (F1.8): su conversación ocupa toda la vista. El encabezado (proyecto / título · Cambios · Artifacts ·
- * Ficha · Cerrar) va en la barra de la ventana, y lo demás (plan, archivos, memoria, intento, fecha, notas)
+ * Ficha · Cerrar) flota en vidrio sobre ella, y lo demás (plan, archivos, memoria, intento, fecha, notas)
  * en la Ficha, que se abre cuando la pides. «Cambios» muestra lo que modificó (F2.7, `Results.tsx`).
  * Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada: escribir la continúa.
  */
@@ -38,6 +38,7 @@ import type { Dialog, Item } from "../pi/store";
 import { rpc, setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, useRunView } from "../pi/runViews";
 import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, updateTaskNoted, useWork } from "../work/store";
+import { progressOf } from "../work/menu";
 import { silenceText, useRunSilence } from "../work/presence";
 import { MilestoneSelect } from "./Roadmap";
 import { useModels } from "../work/catalog";
@@ -53,6 +54,7 @@ import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
 import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
+import { launchFrom } from "../ui/motion";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
@@ -329,7 +331,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     return () => setCurrentRun(null);
   }, [isLast, last?.id]);
 
-  // Dos portales: el encabezado va en la barra de la ventana (Toolbar.tsx) y la Ficha en la orilla (App.tsx).
+  // Dos portales (App.tsx): el encabezado, en `.cab-bar`, y la Ficha, en la orilla.
   const [ctxSlot, setCtxSlot] = useState<HTMLElement | null>(null);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -858,8 +860,10 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     el?.focus();
   };
   const submit = (mode: PromptMode) => {
+    if (last && !draft.trim() && !att.items.length) return shake();
+    // Tu mensaje sale de la caja y llega a su lugar en la conversación.
+    launchFrom(composerRef.current?.closest(".compose"));
     if (!last) return void execute();
-    if (!draft.trim() && !att.items.length) return shake();
     void send(mode);
   };
   const queued = view ? [...view.queue.steering, ...view.queue.followUp] : [];
@@ -872,7 +876,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       vencida
     </Tag>
   );
-  // Una sola línea, en la barra de la ventana: de qué proyecto es, cómo se llama y lo que se abre desde aquí.
+  // Una sola línea, sobre la conversación: de qué proyecto es, cómo se llama y lo que se abre desde aquí.
   const head = (
     <div className="cab">
       <div className="cab-name">
@@ -1064,7 +1068,7 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
                   </div>
                 </>
               )}
-              <StatusLine tone={sl.tone} label={sl.label} since={sl.since} actions={sl.actions}>
+              <StatusLine tone={sl.tone} label={sl.label} since={sl.since} k={sl.tone === "run" ? progressOf(last) : null} actions={sl.actions}>
                 {sl.what}
               </StatusLine>
             </div>

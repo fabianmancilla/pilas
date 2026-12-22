@@ -11,11 +11,11 @@
   border-top: 0;
 }
 .prov-row b {
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .prov-row small {
   display: block;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 
@@ -30,12 +30,12 @@
 .prov-join input {
   height: 32px;
   min-width: 0;
-  font: 13px var(--mono);
+  font: var(--fs-ui) var(--mono);
 }
 .prov-hint {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -47,7 +47,7 @@
   gap: 6px;
 }
 .prov-wait {
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 /* z.ai: región del Coding Plan, arriba de la llave. */

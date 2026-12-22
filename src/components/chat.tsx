@@ -9,6 +9,8 @@ import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Icon, reducedMotion, replay, Select, StateBadge } from "../ui";
+import { BrandMark } from "../ui/Brand";
+import { landMessage } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
 import { Turn, TurnLine } from "../ui/work/Turn";
@@ -288,9 +290,7 @@ const ChatPart = memo(function ChatPart({
       const { text, files } = splitAttachments(part.text);
       return (
         <div className="me">
-          <span className="who">
-            <i className="mk" aria-hidden="true">T</i>Tú
-          </span>
+          <span className="who">Tú</span>
           {text && <div>{text}</div>}
           <SentAttachments files={files} />
         </div>
@@ -453,7 +453,7 @@ export function ChatWindow({
     const b = el.getBoundingClientRect();
     // La barra de escribir flota encima del final: lo que queda debajo de ella no está a la vista.
     const dock = el.parentElement?.querySelector<HTMLElement>(".conv-dock")?.offsetHeight ?? 0;
-    onNeedVisible(a.top < b.bottom - dock - 16 && a.bottom > b.top + 24);
+    onNeedVisible(a.top < b.bottom - dock - 16 && a.bottom > b.top + padTop(el) + 6);
   };
   // Tras un salto de Pilas (abrir en «Desde que te fuiste») no se sigue el final hasta que tú muevas la
   // conversación (rueda, teclado, arrastrar): en una conversación corta la marca queda cerca del final
@@ -473,7 +473,7 @@ export function ChatWindow({
     let at: string | null = rows[0]?.dataset.turn ?? null;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) at = rows[rows.length - 1]?.dataset.turn ?? null;
     else {
-      const line = el.getBoundingClientRect().top + el.clientHeight / 4;
+      const line = el.getBoundingClientRect().top + padTop(el) + el.clientHeight / 4;
       for (const r of rows) {
         if (r.getBoundingClientRect().top > line) break;
         at = r.dataset.turn ?? at;
@@ -519,7 +519,7 @@ export function ChatWindow({
     const m = el?.querySelector<HTMLElement>(".away-sep");
     if (!el || !m) return false;
     // Debajo del aviso de arriba (que se queda fijo), con un poco de lo de antes a la vista.
-    const top = m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 72;
+    const top = m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 54 - padTop(el);
     pinned.current = true;
     el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
     stick.current = false;
@@ -531,7 +531,7 @@ export function ChatWindow({
     const target = jump.current ? el.querySelector<HTMLElement>(`[data-turn="${CSS.escape(jump.current)}"]`) : null;
     if (target) {
       jump.current = null;
-      el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20), behavior: reducedMotion() ? "auto" : "smooth" });
+      el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20 - padTop(el)), behavior: reducedMotion() ? "auto" : "smooth" });
       replay(target, "is-flash");
     } else if (keepFromBottom.current !== null) {
       el.scrollTop = el.scrollHeight - keepFromBottom.current; // lo que leías se queda donde estaba
@@ -548,6 +548,7 @@ export function ChatWindow({
     }
     checkNeed();
     checkReading();
+    landMessage();
   });
   const hidden = Math.min(from, items.length);
   const more = () => {
@@ -605,7 +606,8 @@ export function ChatWindow({
             {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
             {p.kind === "say" && before && before !== "say" && (
               <div className="who pilas" aria-label="Pilas">
-                <span className="mk" aria-hidden="true">π</span>Pilas
+                <BrandMark size={18} />
+                Pilas
               </div>
             )}
             <ErrorBoundary name="mensaje">
@@ -695,6 +697,8 @@ export function ChatWindow({
   );
 }
 
+/** Lo que tapa arriba el encabezado de vidrio (work.css › --cab-pad), con su aire. */
+const padTop = (el: Element) => parseFloat(getComputedStyle(el).paddingTop) || 0;
 const NO_FOLDS: Record<string, boolean> = {};
 const NO_AGENTS: SubagentView[] = [];
 const NO_RECORDS: Record<string, SubagentRecord> = {};

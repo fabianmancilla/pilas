@@ -1,7 +1,8 @@
 /** Piezas pequeñas compartidas por las vistas: texto editable, avisos flotantes, estado, fechas. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
-import { notify, StateIcon, ViewSection, type TaskState } from "../ui";
+import { progressOf } from "../work/menu";
+import { Filo, FILO_OF, notify, StateIcon, ViewSection, type TaskState } from "../ui";
 import { modKey } from "../ui/keys";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
@@ -174,9 +175,10 @@ export function taskState(task: Task, run: Run | null): { st: TaskState; label: 
   }
 }
 
-export function Glyph({ task, run }: { task: Task; run: Run | null }) {
+/** El estado en una lista de conversaciones: el filo. `plan` (la ruta): también dice siguiente, hecha, detenida… */
+export function Glyph({ task, run, plan }: { task: Task; run: Run | null; plan?: boolean }) {
   const g = taskState(task, run);
-  return <StateIcon st={g.st} label={g.label} />;
+  return plan ? <StateIcon st={g.st} label={g.label} /> : <Filo st={FILO_OF[g.st]} k={progressOf(run)} label={g.label} />;
 }
 
 // ─────────────────────── Fechas ───────────────────────

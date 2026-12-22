@@ -14,6 +14,7 @@ import { Markdown } from "../components/Markdown";
 import { previewOffice, previewOpen, previewProbe, previewReveal, previewStat, previewVersions, previewWindow, type PreviewVersion } from "../work/api";
 import { MAC } from "../ui/keys";
 import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
+import { useMarker } from "../ui/motion";
 import { setNowWidth } from "../ui/panels";
 import { hm } from "../ui/work/time";
 import "./Preview.css";
@@ -259,6 +260,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   const [errors, setErrors] = useState<ConsoleError[]>([]);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const tabBox = useRef<HTMLDivElement>(null);
+  useMarker(tabBox, '[aria-selected="true"]');
   const live = cur?.live;
   // Fase 2: cambios hechos por fuera y versiones del diario (‹ ›, comparar con la anterior).
   const outside = useOutsideChange(runId, cur);
@@ -487,7 +490,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             <h2>Artifacts</h2>
             <span className="grow" />
             {onBig && (
-              <Button size="sm" variant="ghost" title="Verlo en grande" onClick={onBig}>
+              <Button size="sm" variant="ghost" title="Verlo en grande" data-grow onClick={onBig}>
                 En grande
               </Button>
             )}
@@ -499,7 +502,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             <IconButton icon="x" label="Cerrar Artifacts (Esc)" onClick={onClose} />
           </div>
           <div className="pv-tabs">
-            <div className="pv-tablist" role="tablist" aria-label="Archivos de la conversación">
+            <div ref={tabBox} className="pv-tablist" role="tablist" aria-label="Archivos de la conversación">
+              <i className="ind" aria-hidden="true" />
               {tabs.map((c) => (
                 <button key={c.rel || c.toolId} type="button" role="tab" className="pv-tab" aria-selected={c === cur} title={`${labelOf(c)} · ${shownPath(c) || "archivo nuevo"}`} onClick={() => pick(c)}>
                   {leafOf(c.rel) || "archivo nuevo"}

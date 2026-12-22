@@ -21,6 +21,7 @@ const conv = (id: string, state: string | null, more = {}, c = {}) => M.convOf(t
 
 // En qué va
 check("espera tu respuesta: tu turno", conv("a", "needs_you").st === "turn" && conv("a", "needs_you").what === "tu turno");
+check("el avance es del plan; sin plan, no se inventa", conv("a", "working", { planJson: JSON.stringify({ steps: ["1", "2", "3", "4"], done: 1 }) }).k === 0.25 && conv("a", "working").k === null && conv("a", "needs_you").k === null);
 check("un permiso pendiente también, aunque la ejecución diga que trabaja", conv("a", "working", {}, { needs: new Map([["a", "permission"]]) }).st === "turn");
 check("falló", conv("a", "failed").st === "fail" && conv("a", "review", {}, { needs: new Map([["a", "failure"]]) }).st === "fail");
 const plan = JSON.stringify({ steps: ["1", "2", "3"], done: 1 });

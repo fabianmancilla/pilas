@@ -17,6 +17,18 @@ pub const TURN_KEY: &str = "pilas:turno";
 /// sin aceptar tienen otras tareas en este repositorio). Lo responde el pool; nunca llega a la UI.
 pub const QUERY_KEY: &str = "pilas:consulta";
 
+/// z.ai rechazó una llamada por ir muchas a la vez o muy seguidas. Su código, no el 429: con ese mismo número
+/// dice que se acabó el plan (1308). Los mismos que engine/lib/provider-error.ts › tooManyAtOnce.
+pub fn too_many_at_once(error: &str) -> bool {
+    error.contains("429") && ["\"1302\"", "\"1303\"", "\"1305\""].iter().any(|c| error.contains(c))
+}
+
+/// «reintentando 1/5: …»; por ritmo no es una falla: lo dice en palabras y sin el JSON del proveedor.
+fn retry_text(attempt: i64, max: i64, error: &str) -> String {
+    let why = if too_many_at_once(error) { "z.ai está al tope, espera su lugar".into() } else { clip(error, 60) };
+    format!("reintentando {attempt}/{max}: {why}")
+}
+
 /// Registro del canal de turnos o de consultas: el pool no lo reenvía a la ventana.
 pub fn is_turn_record(v: &Value) -> bool {
     let title = v.get("title").and_then(Value::as_str);
@@ -290,12 +302,11 @@ impl Tracker {
             "auto_retry_start" => {
                 let attempt = v.get("attempt").and_then(Value::as_i64).unwrap_or(0);
                 let max = v.get("maxAttempts").and_then(Value::as_i64).unwrap_or(0);
-                let why = clip(str_of("errorMessage"), 60);
-                self.set_activity(Some(format!("reintentando {attempt}/{max}: {why}")), &mut out);
+                self.set_activity(Some(retry_text(attempt, max, str_of("errorMessage"))), &mut out);
             }
             "auto_retry_end" if v.get("success") == Some(&Value::Bool(false)) => {
                 let e = v.get("finalError").and_then(Value::as_str).unwrap_or("los reintentos fallaron");
-                self.last_error = Some(clip(e, 300));
+                self.last_error = Some(if too_many_at_once(e) { "z.ai siguió al tope después de varios intentos.".into() } else { clip(e, 300) });
             }
             "agent_settled" => {
                 self.turn_open = false;
@@ -692,7 +703,7 @@ mod tests {
                 json!({"type": "agent_settled", "aborted": false}),
             ],
         );
-        assert!(fx.contains(&Effect::Activity(Some("reintentando 1/2: 429: {\"code\":\"1302\"}".into()))));
+        assert!(fx.contains(&Effect::Activity(Some("reintentando 1/2: z.ai está al tope, espera su lugar".into()))));
         assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: Some("429: Rate limit reached".into()) }));
         // El siguiente turno empieza limpio.
         let fx = feed(&mut t, &[json!({"type": "agent_start"}), json!({"type": "agent_settled", "aborted": false})]);

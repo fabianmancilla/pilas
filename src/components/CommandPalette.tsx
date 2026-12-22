@@ -5,6 +5,7 @@
  * *Ir a…* un proyecto o una tarea.
  */
 import { Icon } from "../ui/icons";
+import { useFogOut } from "../ui/motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { currentRoute, navigate } from "../nav";
@@ -69,6 +70,8 @@ function contextProject(): string | null {
 
 export function CommandPalette({ initialMode, projectId: given, onClose }: { initialMode: "now" | "backlog"; /** Proyecto donde se pidió (el «+» del menú, «Nueva tarea» de un proyecto). */ projectId?: string; onClose: () => void }) {
   const projects = useWork((s) => s.projects);
+  const veil = useRef<HTMLDivElement>(null);
+  useFogOut(veil);
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(given ?? null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
@@ -180,7 +183,7 @@ export function CommandPalette({ initialMode, projectId: given, onClose }: { ini
     );
 
   return (
-    <div className="palette-overlay" onMouseDown={onClose}>
+    <div ref={veil} className="palette-overlay" onMouseDown={onClose}>
       <div className="palette" role="dialog" aria-label="Captura rápida" onMouseDown={(e) => e.stopPropagation()}>
         <Command
           shouldFilter={false}

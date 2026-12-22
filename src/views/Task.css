@@ -1,9 +1,14 @@
 /*
- * Tarea: la conversación ocupa toda la vista; su encabezado va en la barra de la ventana (`.cab`) y lo demás
+ * Tarea: la conversación ocupa toda la vista; su encabezado va sobre ella, en vidrio (`.cab`) y lo demás
  * en la Ficha, el panel de la orilla (App.tsx). La conversación misma se viste con src/ui/work/work.css.
  */
 .task-body.is-conv { grid-template-columns: minmax(0, 1fr); }
 .task-body.is-conv > .chat { overflow: hidden; }
+
+.results-stream { padding-top: calc(var(--cab-pad) + 16px); }
+/* Un aviso de la rutina va fijo debajo del encabezado: ya nada pasa por detrás. */
+.task > .rt-banner { margin: calc(var(--cab-h) + 10px) 16px 0; }
+.task:has(> .rt-banner) { --cab-pad: 0px; }
 
 /* La caja de escribir y la línea de estado, abajo de la conversación. */
 .conv-dock { flex: none; }
@@ -11,61 +16,60 @@
 
 /* «Contexto» */
 .ctx-panel .now-sec { padding: 0 4px; }
-.ctx-count { font: 12px var(--mono); color: var(--muted); }
+.ctx-count { font: var(--fs-meta) var(--mono); color: var(--muted); }
 .ctx-plan { margin: 0; padding: 0 6px 6px; list-style: none; display: grid; gap: 4px; }
-.ctx-plan li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.ctx-plan li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--fs-ui); line-height: 1.4; color: var(--text-2); }
 .ctx-plan li > .ic, .ctx-plan li > .spin { margin-top: 2px; }
 .ctx-plan li.is-done > .ic { color: var(--ok); }
 .ctx-plan li.is-now { color: var(--text); font-weight: 600; }
-.ctx-plan li.is-now > .spin { width: 12px; height: 12px; }
+.ctx-plan li.is-now > .filo { height: 14px; margin-top: 2px; }
 .ctx-plan li.is-todo { color: var(--muted); }
 .ctx-plan li.is-todo > .ic { color: var(--faint); }
-.ctx-more { margin: 2px 6px 6px; font-size: 12.5px; }
-.ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: 11px; }
+.ctx-more { margin: 2px 6px 6px; font-size: var(--fs-ui); }
+.ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: var(--fs-micro); }
 /* La memoria trae su propio encabezado (RecallBlock): se viste como los demás del panel. */
 .ctx-mem-sec .memory > .side-head { display: flex; align-items: center; gap: 8px; padding: 12px 4px 6px; }
-.ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 13px/1 var(--font); }
-.ctx-mem-sec .memory .link { font-size: 12px; }
+.ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 var(--fs-ui)/1 var(--font); }
+.ctx-mem-sec .memory .link { font-size: var(--fs-meta); }
 .ctx-mem-sec .memory > p, .ctx-mem-sec .retro-status, .ctx-mem-sec .retro-actions { padding: 0 6px; }
 /* Contexto › Agentes (docs/UX-CONVERSACION.md §12): en qué va cada subagente; clic = su tarjeta. */
 .ag-list { display: grid; gap: 2px; }
-.ctx-ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: 8px; background: none; text-align: left; font: 13px var(--font); color: var(--text-2); cursor: pointer; }
-.ctx-ag:hover:not(:disabled) { background: rgba(31, 58, 138, 0.06); }
+.ctx-ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: var(--r-m); background: none; text-align: left; font: var(--fs-ui) var(--font); color: var(--text-2); cursor: pointer; }
+.ctx-ag:hover:not(:disabled) { background: var(--hover); }
 .ctx-ag:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ctx-ag:disabled { cursor: default; }
 .ag-dot { display: grid; place-items: center; width: 14px; height: 14px; }
-.ag-dot .spin { width: 12px; height: 12px; }
+.ag-dot .filo { height: 14px; }
 .ag-done .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .ag-fail .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
 .ag-stop .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--faint); }
 .ag-txt { min-width: 0; display: grid; }
 .ag-txt b { font-weight: 600; color: var(--text); }
-.ag-txt small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ag-t { font: 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.ag-txt small { font-size: var(--fs-meta); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-t { font: var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
 
 /* Contexto › Corriendo ahora: el agente principal no es botón (no tiene tarjeta a la cual ir). */
 div.ctx-ag { cursor: default; }
 div.ctx-ag:hover { background: none; }
-.ag-wait .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .ctx-files-sum .ctx-n { color: var(--text); }
 .ctx-actions { display: flex; flex-wrap: wrap; gap: 0 4px; }
 
-/* ===== El encabezado de la conversación, en la barra de la ventana ===== */
-.cab { container: cab / inline-size; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding-left: 6px; }
+/* ===== El encabezado de la conversación ===== */
+.cab { container: cab / inline-size; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .cab-name { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
-.cab-project { flex: 0 1 auto; min-width: 48px; max-width: 36%; padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 500 13.5px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
-.cab-project:hover { background: rgba(255, 255, 255, 0.7); color: var(--accent); }
+.cab-project { flex: 0 1 auto; min-width: 48px; max-width: 36%; padding: 5px 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: 500 var(--fs-body)/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.cab-project:hover { background: var(--hover); color: var(--accent); }
 .cab-name > .tag { flex: none; }
 .cab-sep { flex: none; color: var(--faint); }
-.cab h1 { flex: 0 1 auto; min-width: 0; margin: 0; font: var(--w-display) 14px/1.3 var(--font); letter-spacing: var(--ls-display); }
+.cab h1 { flex: 0 1 auto; min-width: 0; margin: 0; font: var(--w-display) var(--fs-body)/1.3 var(--font); letter-spacing: var(--ls-display); }
 .cab h1 > .editable { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cab h1:has(input) { flex: 1 1 auto; }
 .cab h1 > input { width: 100%; }
 .cab-acts { flex: none; display: flex; align-items: center; gap: 2px; }
-.cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 500 13px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), box-shadow var(--t-quick), transform var(--t-press); }
-.cab-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.7); color: var(--text); }
-.cab-btn:active:not(:disabled) { transform: scale(0.96); }
-.cab-btn[aria-pressed="true"] { background: linear-gradient(180deg, #fff, #f6f8fc); box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06); color: var(--accent); }
+.cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: 500 var(--fs-ui)/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), transform var(--t-move) var(--ease-spring); }
+.cab-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.cab-btn:active:not(:disabled) { transform: scale(0.95); transition-duration: var(--t-press); }
+.cab-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .cab-btn:disabled { opacity: 0.5; cursor: default; }
 .cab-btn > .n { margin-left: 5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .cab :is(.cab-project, .cab-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -76,16 +80,16 @@ div.ctx-ag:hover { background: none; }
 
 /* ===== La Ficha: lo demás de la tarea, en la orilla ===== */
 .ficha-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px 18px; }
-.ficha-head h2 { flex: 1; margin: 0; font: var(--w-display) 15px/1.3 var(--font); letter-spacing: var(--ls-display); }
+.ficha-head h2 { flex: 1; margin: 0; font: var(--w-display) var(--fs-prose)/1.3 var(--font); letter-spacing: var(--ls-display); }
 .ctx-panel .side-slot > .scroll { padding: 0 14px 24px; }
 .ctx-panel :is(.ag-txt small, .ctx-n) { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-.ficha-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 6px 10px; font-size: 13px; }
-.ficha-rows > .run-when, .ficha-rows > .usage, .ficha-cwd { font-size: 12px; color: var(--muted); }
+.ficha-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 6px 10px; font-size: var(--fs-ui); }
+.ficha-rows > .run-when, .ficha-rows > .usage, .ficha-cwd { font-size: var(--fs-meta); color: var(--muted); }
 .ficha-cwd { overflow-wrap: anywhere; }
 .ficha-rows .select { justify-self: start; max-width: 100%; }
 .ficha-rows > .notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .ts-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: center; }
-.ts-l { font-size: 12.5px; color: var(--muted); }
+.ts-l { font-size: var(--fs-ui); color: var(--muted); }
 .ts-inline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ts-row .editable.done-when { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .iconbtn.is-on { color: var(--warn); }

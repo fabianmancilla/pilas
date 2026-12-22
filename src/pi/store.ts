@@ -374,9 +374,11 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "compaction_start":
       return notice(state, `Compactando contexto (${e.reason})…`, "info");
     case "auto_retry_start":
-      return notice(state, `Reintento ${e.attempt}/${e.maxAttempts}: ${e.errorMessage}`, "warn");
+      // Por ritmo no es una falla: la línea de estado dice que espera su lugar (runs.rs › retry_text).
+      return tooManyAtOnce(e.errorMessage) ? state : notice(state, `Reintento ${e.attempt}/${e.maxAttempts}: ${e.errorMessage}`, "warn");
     case "auto_retry_end":
-      return e.success ? state : notice(state, `Falló tras reintentos: ${e.finalError}`, "error");
+      if (e.success) return state;
+      return notice(state, tooManyAtOnce(e.finalError) ? "z.ai siguió al tope después de varios intentos. Escríbele para que siga, o cambia de modelo." : `Falló tras reintentos: ${e.finalError}`, "error");
     case "extension_error":
       return notice(state, `Error en extensión ${e.extensionPath}: ${e.error}`, "error");
 
@@ -491,6 +493,9 @@ function endWaiting(items: Item[]): Item[] {
   const now = Date.now();
   return items.map((it) => (it.kind === "tool" && it.waitingSince ? { ...it, waitedMs: waitedMs(it, now), waiting: undefined, waitingSince: undefined } : it));
 }
+
+/** z.ai: muchas a la vez o muy seguidas (los códigos de engine/lib/provider-error.ts › tooManyAtOnce). */
+const tooManyAtOnce = (error: unknown) => /429/.test(String(error)) && /"130[235]"/.test(String(error));
 
 function notice(state: State, text: string, tone: "info" | "warn" | "error" = "info"): State {
   return { ...state, items: [...state.items, { kind: "notice", id: uid("n"), text, tone, at: Date.now() }] };

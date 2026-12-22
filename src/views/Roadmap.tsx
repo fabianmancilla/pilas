@@ -389,7 +389,7 @@ export function RoadmapView({ project }: { project: Project }) {
                 onClick={() => navigate({ kind: "task", id: t.id })}
                 {...taskDragProps(t)}
               >
-                <Glyph task={t} run={runFor(t)} />
+                <Glyph task={t} run={runFor(t)} plan />
                 <span className="rm-chip-title">{t.title}</span>
               </button>
             ))}
@@ -634,7 +634,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
         <ul className="rm-tasks">
           {tasks.map((t) => (
             <li key={t.id} className={t.status === "done" ? "is-done" : ""} title="Clic: abrir · arrastra a otro hito" onClick={() => navigate({ kind: "task", id: t.id })} {...taskDragProps(t)}>
-              <Glyph task={t} run={runFor(t)} />
+              <Glyph task={t} run={runFor(t)} plan />
               <span className="rm-task-title">{t.title}</span>
             </li>
           ))}

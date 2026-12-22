@@ -6,7 +6,6 @@
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
-import { Toolbar } from "./components/Toolbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
@@ -82,11 +81,8 @@ export default function App() {
   const [testInstance, setTestInstance] = useState(false);
   // Sin animar al abrir: los paneles aparecen ya en su lugar.
   const [settled, setSettled] = useState(false);
-  const home = route.kind === "home";
   // La orilla derecha solo existe en una conversación (su Ficha o «Artifacts»): la llena la tarea con un portal.
   const ctx = route.kind === "task";
-  // Vistas que viven en su propio panel (ViewPanel, NewProject, Welcome): sin el margen ni el desplazamiento de `.main`.
-  const flush = route.kind === "new-project" || route.kind === "team" || route.kind === "memory" || route.kind === "welcome" || route.kind === "project" || route.kind === "routines" || route.kind === "settings";
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
@@ -228,12 +224,15 @@ export default function App() {
   return (
     <div
       className={`app ${ctx ? "has-now" : ""} ${panelClasses(panels, ctx)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
-      style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 360px))` } as CSSProperties) : undefined}
+      style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 4 * var(--gap) - 350px))` } as CSSProperties) : undefined}
     >
-      <Toolbar testInstance={testInstance} sideOpen={sideOpen} />
-      <Sidebar convs={convs} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />
+      {/* La orilla de arriba también arrastra la ventana. */}
+      <div className="drag-edge" data-tauri-drag-region aria-hidden="true" />
+      <Sidebar convs={convs} testInstance={testInstance} sideOpen={sideOpen} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />
 
-      <main className={`main${home ? " main--home" : ""}${flush ? " main--flush" : ""}`}>
+      <main className="main">
+        {/* El encabezado de una conversación: lo llena Task.tsx con un portal y flota, esmerilado, sobre ella. */}
+        {ctx && <header className="cab-bar" id="tb-slot" data-tauri-drag-region="deep" />}
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">

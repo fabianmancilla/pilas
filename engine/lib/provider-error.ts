@@ -21,3 +21,9 @@ export function providerError(raw: string): { status: number; text: string } {
 export function rejectsKey(e: { status: number; text: string }): boolean {
   return e.status === 401 || e.status === 403 || /invalid.*(key|token)|api key|unauthori[sz]ed|authentication/i.test(e.text);
 }
+
+/** z.ai rechazó la llamada por ir muchas a la vez o muy seguidas (1302, 1303, 1305). El 429 solo no basta: con
+ *  ese mismo número dice que se acabó el plan (1308). Igual que src-tauri/src/runs.rs › too_many_at_once. */
+export function tooManyAtOnce(raw: string | undefined): boolean {
+  return !!raw && raw.includes("429") && /"130[235]"/.test(raw);
+}

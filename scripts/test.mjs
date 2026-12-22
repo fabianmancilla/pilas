@@ -32,6 +32,7 @@ const JS = [
   "engine/scripts/escritorio-test.ts",
   "engine/scripts/check-test.ts",
   "engine/scripts/claude-config-test.ts",
+  "engine/scripts/pi-subagent-test.ts",
   "engine/scripts/claude-worker-test.mjs",
   "engine/scripts/codex-worker-test.mjs",
   "scripts/ui/conversacion-test.ts",
@@ -47,6 +48,7 @@ const JS = [
   "scripts/ui/adjuntos-test.ts",
   "scripts/ui/dictado-test.ts",
   "scripts/ui/visor-test.ts",
+  "scripts/ui/tokens-test.ts",
 ];
 
 const failed = [];

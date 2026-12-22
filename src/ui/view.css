@@ -1,17 +1,12 @@
 /* Vistas de sección (src/ui/View.tsx; docs/DESIGN.md › Vistas): el panel de vidrio, su encabezado, sus
    pestañas, el cuerpo que se desplaza, los grupos con rótulo y el selector segmentado. Solo tokens. */
 
-/* La vista llena la columna central, pegada a la barra y con 10 px de margen; el panel se encarga de su propio desplazamiento. */
-.app > .main.main--flush {
-  padding: 0;
-  overflow: hidden;
-}
+/* La vista llena la columna central; el panel se encarga de su propio desplazamiento. */
 .view {
   height: 100%;
   min-height: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  padding: 0 10px 10px;
 }
 .view-panel {
   min-width: 0;
@@ -20,7 +15,7 @@
 
 /* ----- Encabezado ----- */
 .vp-head {
-  padding: 14px 20px 0;
+  padding: 14px 24px 0;
   display: grid;
   gap: 4px;
   min-width: 0;
@@ -38,8 +33,8 @@
   flex: 1 1 240px;
   min-width: 0;
   margin: 0;
-  font: 600 16px/1.3 var(--display);
-  letter-spacing: -0.005em;
+  font: var(--w-display) var(--fs-big)/1.25 var(--display);
+  letter-spacing: var(--ls-display);
 }
 .vp-actions {
   display: flex;
@@ -49,7 +44,7 @@
   gap: 8px 12px;
 }
 .vp-sub {
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--text-2);
   min-width: 0;
@@ -61,16 +56,17 @@
   min-width: 0;
 }
 
-/* ----- Pestañas: subrayado del acento en la elegida ----- */
+/* ----- Pestañas: el subrayado viaja a la elegida ----- */
 .vp-tabs-row {
   display: flex;
   align-items: flex-end;
   gap: 12px;
-  margin-top: 8px;
-  padding: 0 14px;
+  margin-top: 6px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--hairline);
 }
 .vp-tabs {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -91,11 +87,9 @@
   align-items: center;
   gap: 6px;
   border: 0;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
-  margin-bottom: -1px;
   background: none;
-  font: 600 13px var(--font);
+  font: 600 var(--fs-ui) var(--font);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
@@ -106,7 +100,9 @@
 }
 .vp-tab[aria-selected="true"] {
   color: var(--text);
-  border-bottom-color: var(--accent);
+}
+:is(.vp-tabs, .pv-tablist) > .ind {
+  border-bottom: 2px solid var(--accent);
 }
 .vp-tab:focus-visible {
   outline: 2px solid var(--accent);
@@ -125,7 +121,7 @@
   scrollbar-gutter: stable both-edges;
 }
 .vp-body {
-  padding: 16px 20px 48px;
+  padding: 18px 24px 48px;
 }
 .view-panel.is-scroll-all > .vp-scroll {
   padding-bottom: 0;
@@ -162,47 +158,53 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font: 700 11.5px/1.3 var(--font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  font: 600 var(--fs-body)/1.3 var(--font);
+  color: var(--text);
 }
 .vsec-count {
-  font-size: 11px;
+  font-size: var(--fs-micro);
   font-weight: 600;
   letter-spacing: 0;
   color: var(--muted);
-  background: rgba(30, 40, 70, 0.07);
-  border-radius: 9px;
+  background: var(--sunken);
+  border-radius: var(--r-m);
   padding: 0 6px;
 }
 .vsec-end {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
-/* ----- Selector segmentado: carril tallado y la opción elegida en relieve ----- */
+/* ----- Selector segmentado: carril tallado y una sola tecla que viaja a la opción elegida ----- */
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--r-m);
   background: var(--well-bg);
   box-shadow: var(--sh-well);
 }
+.segmented > .ind {
+  border-radius: var(--r-s);
+  background: var(--card);
+  box-shadow: var(--sh-xs);
+}
 .segmented > button {
+  position: relative;
+  z-index: 1;
   height: 26px;
   padding: 0 12px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: none;
-  font: 600 12.5px var(--font);
+  font: 600 var(--fs-ui) var(--font);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
@@ -212,9 +214,7 @@
   color: var(--text-2);
 }
 .segmented > button.is-on {
-  background: var(--surface-2);
   color: var(--text);
-  box-shadow: var(--sh-xs);
 }
 .segmented > button:active:not(.is-on):not(:disabled) {
   transform: scale(0.97);
@@ -248,7 +248,7 @@
 .segmented--sm > button {
   height: 22px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 /* ----- Carriles (tableros): columnas hundidas con tarjetas de papel; las comparten Proyecto › Tablero y
@@ -271,11 +271,11 @@
   padding: 8px;
   border-radius: var(--r-l);
   background: var(--sunken);
-  box-shadow: inset 0 1px 2px rgba(12, 18, 34, 0.06);
+  box-shadow: var(--sh-inset);
   transition: background var(--t-quick);
 }
 .lane.can-drop {
-  outline: 1.5px dashed rgba(31, 58, 138, 0.32);
+  outline: 1.5px dashed var(--ring);
   outline-offset: -4px;
 }
 .lane.is-over {
@@ -287,10 +287,8 @@
   gap: 6px;
   min-width: 0;
   padding: 2px 4px 4px;
-  font: 700 11.5px/1.3 var(--font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  font: 600 var(--fs-ui)/1.3 var(--font);
+  color: var(--text-2);
 }
 .lane-hint {
   margin-left: auto;
@@ -301,11 +299,11 @@
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
 }
 .lane-empty {
   padding: 18px 0;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--faint);
   text-align: center;
 }
@@ -316,7 +314,7 @@
   min-width: 0;
   padding: 9px 11px;
   border-radius: var(--r-m);
-  background: var(--surface-2);
+  background: var(--card);
   box-shadow: var(--sh-card);
   cursor: pointer;
   transition: box-shadow var(--t-quick), opacity var(--t-quick);
@@ -338,10 +336,10 @@
   width: 100%;
   height: 30px;
   padding: 0 10px;
-  border: 1px dashed rgba(30, 40, 70, 0.18);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--r-s);
   background: transparent;
-  font: 12.5px var(--font);
+  font: var(--fs-ui) var(--font);
   color: var(--text);
   transition: background var(--t-quick), border-color var(--t-quick);
 }
@@ -349,15 +347,20 @@
   color: var(--muted);
 }
 .lane-add:hover {
-  border-color: rgba(31, 58, 138, 0.35);
+  border-color: var(--ring);
 }
 .lane-add:focus {
   outline: none;
   border-style: solid;
   border-color: var(--accent);
-  background: var(--surface-2);
+  background: var(--card);
 }
 
+@container vp (max-width: 760px) {
+  .vp-title h1 {
+    font-size: var(--fs-title);
+  }
+}
 @container vp (max-width: 620px) {
   .vp-head {
     padding-inline: 14px;

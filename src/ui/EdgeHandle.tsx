@@ -3,9 +3,8 @@
  * puntero fija --side-k / --now-k) y, al soltarlo, se queda afuera o se recoge según dónde quedó o hacia
  * dónde lo aventaste; CSS termina el viaje desde ahí.
  */
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { EdgeIcon } from "./icons";
-import { replay } from "./motion";
 import { isPanelOpen, setPanel, togglePanel, usePanels, type PanelId } from "./panels";
 
 type Drag = { x0: number; k0: number; k: number; w: number; moved: boolean; lx: number; lt: number; v: number; app: HTMLElement };
@@ -16,30 +15,18 @@ export function EdgeHandle({
   label,
   tip,
   kbd,
-  count = 0,
-  waiting = 0,
 }: {
   panel: PanelId;
   controls: string;
   label: string;
   tip: string;
   kbd: string;
-  /** Pestaña de «Ahora»: lo que corre (azul) o espera tu permiso (ámbar). */
-  count?: number;
-  waiting?: number;
 }) {
   const s = usePanels();
   const open = isPanelOpen(panel, s);
   const ref = useRef<HTMLButtonElement>(null);
   const drag = useRef<Drag | null>(null);
   const swallowClick = useRef(false);
-
-  // Algo se detuvo a pedir permiso con «Ahora» guardado: la pestaña se asoma una vez.
-  const lastWaiting = useRef(waiting);
-  useEffect(() => {
-    if (waiting > lastWaiting.current && !open) replay(ref.current, "nudge");
-    lastWaiting.current = waiting;
-  }, [waiting, open]);
 
   const end = () => {
     const d = drag.current;
@@ -58,7 +45,7 @@ export function EdgeHandle({
     <button
       ref={ref}
       type="button"
-      className={`edge-handle ${panel === "side" ? "l" : "r"}`}
+      className="edge-handle"
       id={`handle-${panel}`}
       aria-controls={controls}
       aria-expanded={open}
@@ -101,7 +88,6 @@ export function EdgeHandle({
       onPointerCancel={end}
     >
       <EdgeIcon side={panel === "side" ? "l" : "r"} />
-      {panel === "now" && count > 0 && <span className={`counter edge-count${waiting ? "" : " counter--run"}`}>{count}</span>}
     </button>
   );
 }

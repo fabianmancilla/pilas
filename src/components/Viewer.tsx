@@ -10,7 +10,8 @@ import { previewUrl, type Creation } from "../ui/work/creations";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/icons";
 import { kbd } from "../ui/keys";
-import { reducedMotion } from "../ui/motion";
+import { reducedMotion, useFogOut, useGrow } from "../ui/motion";
+import { Over } from "../ui/Over";
 import "./Viewer.css";
 
 const STEPS = [1, 1.25, 1.5, 2, 3, 4];
@@ -127,10 +128,17 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomable, cur?.rel]);
 
+  // Nace en la miniatura (o el botón) que tocaste y se va empañándose.
+  const box = useRef<HTMLDivElement>(null);
+  const veil = useRef<HTMLDivElement>(null);
+  useGrow(box);
+  useFogOut(veil);
+
   if (!cur) return null;
   return (
-    <div className="viewer-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`viewer${zoom !== null ? " is-zoomed" : ""}${zoom !== null && zoom > 0 ? " is-real" : ""}`} role="dialog" aria-modal="true" aria-label={`Visor de ${cur.rel}`} style={{ "--vz": zoom === null ? 1 : zoom || 1 } as React.CSSProperties}>
+    <Over>
+    <div ref={veil} className="viewer-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={box} className={`viewer${zoom !== null ? " is-zoomed" : ""}${zoom !== null && zoom > 0 ? " is-real" : ""}`} role="dialog" aria-modal="true" aria-label={`Visor de ${cur.rel}`} style={{ "--vz": zoom === null ? 1 : zoom || 1 } as React.CSSProperties}>
         <div className="viewer-bar">
           <span className="viewer-title" title={cur.path ?? cur.rel}>
             <Icon name={cur.kind === "image" ? "file" : cur.kind === "video" ? "play" : cur.kind === "app" ? "browser" : "doc"} small />
@@ -184,5 +192,6 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
         </div>
       </div>
     </div>
+    </Over>
   );
 }

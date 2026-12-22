@@ -2,18 +2,18 @@
    La única paleta propia es la categórica del mapa (12 tonos apagados que conviven con el azul marino). */
 
 .mm {
-  --mm-c0: #3b5bab;
-  --mm-c1: #2f8a7a;
-  --mm-c2: #c07a2c;
-  --mm-c3: #8a4fa3;
-  --mm-c4: #b4465a;
-  --mm-c5: #5f8f3a;
-  --mm-c6: #2f7fb5;
-  --mm-c7: #a3863a;
-  --mm-c8: #6a6fb8;
-  --mm-c9: #3f9aa0;
-  --mm-c10: #9a5b3c;
-  --mm-c11: #6b7486;
+  --mm-c0: var(--cat-0);
+  --mm-c1: var(--cat-1);
+  --mm-c2: var(--cat-2);
+  --mm-c3: var(--cat-3);
+  --mm-c4: var(--cat-4);
+  --mm-c5: var(--cat-5);
+  --mm-c6: var(--cat-6);
+  --mm-c7: var(--cat-7);
+  --mm-c8: var(--cat-8);
+  --mm-c9: var(--cat-9);
+  --mm-c10: var(--cat-10);
+  --mm-c11: var(--cat-11);
 }
 /* Cuerpo: alcances a la izquierda, contenido a la derecha */
 .mm-body {
@@ -57,7 +57,7 @@
   border: 0;
   border-radius: var(--r-s);
   background: none;
-  font: 500 13px var(--font);
+  font: 500 var(--fs-ui) var(--font);
   color: var(--text-2);
   text-align: left;
   cursor: pointer;
@@ -69,7 +69,7 @@
   flex: none;
 }
 .mm-scope:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--hover-pane);
   color: var(--text);
 }
 .mm-scope[aria-current="true"] {
@@ -95,7 +95,7 @@
   white-space: nowrap;
 }
 .mm-scope-n {
-  font: 500 11.5px var(--mono);
+  font: 500 var(--fs-meta) var(--mono);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -123,7 +123,7 @@
   margin: 0;
   padding: 8px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .mm-error {
   margin: 0;
@@ -134,11 +134,11 @@
   border-radius: var(--r-m);
   background: var(--err-soft);
   color: var(--err);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .mm-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -147,7 +147,7 @@
   color: var(--warn-ink);
 }
 .mm-why {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-more {
@@ -168,11 +168,11 @@
 }
 .mm-sec-head h2 {
   margin: 0;
-  font: 600 13.5px var(--display);
+  font: 600 var(--fs-body) var(--display);
   color: var(--text);
 }
 .mm-count {
-  font: 500 12px var(--mono);
+  font: 500 var(--fs-meta) var(--mono);
   color: var(--muted);
 }
 .mm .rule {
@@ -199,7 +199,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 /* Lo de la derecha (confianza, cuidado, núcleo) va junto: si no cabe, baja entero y alineado a la derecha. */
@@ -213,11 +213,11 @@
 }
 .mm-engine-trust,
 .mm-engine-tend {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-engine-r {
-  font: 500 11.5px var(--mono);
+  font: 500 var(--fs-meta) var(--mono);
   color: var(--muted);
 }
 .mm-dot {
@@ -241,19 +241,13 @@
     opacity: 0.3;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mm-dot.is-wait {
-    animation: none;
-  }
-}
-
 /* Tarjetas (Por revisar, nota abierta, enseñar, llevar, traer) */
 .mm-card,
 .mm-rcard,
 .mm-fresh,
 .mm-tl-card {
   grid-template-columns: minmax(0, 1fr);
-  background: var(--surface-2);
+  background: var(--card);
   border-radius: var(--r-m);
   box-shadow: var(--sh-card);
 }
@@ -270,7 +264,7 @@
 }
 .mm-card-head h3 {
   margin: 0;
-  font: 600 13.5px var(--display);
+  font: 600 var(--fs-body) var(--display);
 }
 .mm-card-head > .ic {
   width: 16px;
@@ -282,7 +276,7 @@
   min-height: 56px;
   padding: 8px 10px;
   resize: vertical;
-  font: 400 13.5px/1.5 var(--font);
+  font: 400 var(--fs-body)/1.5 var(--font);
   color: var(--text);
 }
 
@@ -305,7 +299,7 @@
   border: 0;
   background: none;
   text-align: left;
-  font: 400 13.5px/1.5 var(--font);
+  font: 400 var(--fs-body)/1.5 var(--font);
   color: var(--text);
   cursor: pointer;
 }
@@ -328,7 +322,7 @@
   padding: 8px 10px;
   border-radius: var(--r-s);
   background: var(--well-bg);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
 }
 /* Pilas propone: las notas de origen se abren; el texto propuesto se corrige antes de aplicarlo. */
@@ -347,7 +341,7 @@
   gap: 4px;
 }
 .mm-prop-example {
-  font: 400 12px/1.45 var(--mono);
+  font: 400 var(--fs-meta)/1.45 var(--mono);
   overflow-wrap: anywhere;
 }
 .mm-prop-text .mm-textarea {
@@ -358,7 +352,7 @@
   margin: 0;
   padding: 2px 0 2px 10px;
   border-left: 2px solid var(--accent);
-  font: 400 13.5px/1.5 var(--font);
+  font: 400 var(--fs-body)/1.5 var(--font);
   color: var(--text);
 }
 
@@ -376,7 +370,7 @@
   min-height: 32px;
   align-items: center;
   border-top: 1px solid var(--hairline);
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
 }
 .mm-fact > .ic {
   width: 13px;
@@ -385,7 +379,7 @@
   color: var(--accent);
 }
 .mm-evid {
-  font: 500 11.5px var(--mono);
+  font: 500 var(--fs-meta) var(--mono);
   color: var(--text-2);
 }
 .mm-evid.is-missing {
@@ -417,7 +411,7 @@
   border: 0;
   background: none;
   text-align: left;
-  font: 400 13px/1.4 var(--font);
+  font: 400 var(--fs-ui)/1.4 var(--font);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,7 +422,7 @@
   color: var(--accent);
 }
 .mm-fresh-meta {
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -440,7 +434,7 @@
   border-radius: var(--r-m);
   background: var(--well-bg);
   box-shadow: var(--sh-well);
-  font: 400 13px/1.55 var(--font);
+  font: 400 var(--fs-ui)/1.55 var(--font);
   white-space: pre-wrap;
   color: var(--text);
 }
@@ -495,7 +489,7 @@
 }
 .mm-row:hover,
 .mm-row.is-checked {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--hover-pane);
 }
 .mm-row.is-checked {
   box-shadow: inset 0 0 0 1px var(--accent-soft);
@@ -524,10 +518,10 @@
 .mm-row-main:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .mm-row-text {
-  font: 400 13.5px/1.45 var(--font);
+  font: 400 var(--fs-body)/1.45 var(--font);
   color: var(--text);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -539,11 +533,11 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-row-when {
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--faint);
   white-space: nowrap;
   padding-top: 2px;
@@ -554,7 +548,7 @@
   color: var(--accent);
 }
 .mm-tag {
-  font: 500 11.5px var(--mono);
+  font: 500 var(--fs-meta) var(--mono);
   color: var(--accent);
 }
 .mm-tag.is-edit {
@@ -562,7 +556,7 @@
   align-items: center;
   gap: 2px;
   padding: 1px 4px 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent-soft);
 }
 .mm-tag.is-edit button {
@@ -596,7 +590,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 .mm-tags > .ic,
@@ -611,7 +605,7 @@
   height: 24px;
   border: 0;
   background: none;
-  font: 400 12.5px var(--font);
+  font: 400 var(--fs-ui) var(--font);
   color: var(--text);
 }
 .mm-tag-input:focus {
@@ -623,19 +617,19 @@
 .mm-expires .well {
   width: auto;
   height: 28px;
-  font: 400 12.5px var(--font);
+  font: 400 var(--fs-ui) var(--font);
 }
 .mm-fact {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   color: var(--muted);
 }
 .mm-history h3,
 .mm-side-h {
   margin: 4px 0 6px;
-  font: 600 12px var(--font);
+  font: 600 var(--fs-meta) var(--font);
   color: var(--muted);
-  text-transform: uppercase;
+  
   letter-spacing: 0.04em;
 }
 .mm-history ol {
@@ -650,7 +644,7 @@
 .mm-history li {
   display: flex;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--text-2);
 }
@@ -696,14 +690,14 @@
   border-radius: var(--r-s);
   background: var(--warn-soft);
   color: var(--warn-ink);
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
 }
 .mm-merge-list {
   margin: 0;
   padding-left: 18px;
   display: grid;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 
@@ -720,13 +714,13 @@
   flex-wrap: wrap;
   gap: 6px;
   border-radius: var(--r-l);
-  background: var(--pane-bg);
-  -webkit-backdrop-filter: var(--pane-blur);
-  backdrop-filter: var(--pane-blur);
-  box-shadow: var(--sh-md);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--sh-glass);
 }
 .mm-selbar-n {
-  font: 600 12.5px var(--font);
+  font: 600 var(--fs-ui) var(--font);
   margin-right: 6px;
 }
 .mm-selbar-tag {
@@ -747,7 +741,7 @@
 .mm-field {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-opts {
@@ -759,7 +753,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 .mm-opt input,
@@ -780,7 +774,7 @@
   border-radius: var(--r-s);
   background: var(--warn-soft);
   color: var(--warn-ink);
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
 }
 .mm-check-line.is-bad {
   background: var(--err-soft);
@@ -798,7 +792,7 @@
   padding: 8px 10px;
   border-radius: var(--r-s);
   background: var(--ok-soft);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text);
 }
 .mm-done > .ic {
@@ -814,7 +808,7 @@
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--r-m);
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text-2);
 }
 .mm-drop p {
@@ -830,14 +824,14 @@
   grid-column: 1 / -1;
 }
 .mm-ask-q {
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--text-2);
   font-style: italic;
 }
 .mm-summary {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text);
 }
 .mm-bring-group {
@@ -849,7 +843,7 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .mm-bring-list {
   display: grid;
@@ -866,7 +860,7 @@
   align-items: start;
   padding: 7px 10px;
   border-top: 1px solid var(--hairline);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   cursor: pointer;
 }
@@ -886,7 +880,7 @@
 }
 .mm-bring-match,
 .mm-bring-flag {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-bring-flag {
@@ -916,7 +910,7 @@
 }
 .mm-tl-day {
   margin: 8px 0 2px;
-  font: 600 12px var(--font);
+  font: 600 var(--fs-meta) var(--font);
   color: var(--muted);
   text-transform: capitalize;
 }
@@ -930,7 +924,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .mm-tl-head > .ic {
   width: 15px;
@@ -943,7 +937,7 @@
   border-radius: var(--r-s);
   background: var(--well-bg);
   text-align: left;
-  font: 400 12.5px/1.5 var(--font);
+  font: 400 var(--fs-ui)/1.5 var(--font);
   color: var(--text-2);
   cursor: pointer;
 }
@@ -957,13 +951,13 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
 }
 .mm-tl-tag {
   flex: none;
   min-width: 74px;
-  font: 600 11.5px var(--font);
+  font: 600 var(--fs-meta) var(--font);
   color: var(--muted);
 }
 .mm-tl-link {
@@ -972,7 +966,7 @@
   background: none;
   text-align: left;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--text);
   cursor: pointer;
 }
@@ -1002,7 +996,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
 }
 .mm-tl-skill {
   display: grid;
@@ -1014,7 +1008,7 @@
   padding: 8px 12px;
   border-radius: var(--r-s);
   background: var(--well-bg);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 .mm-tl-line {
   display: flex;
@@ -1023,7 +1017,7 @@
   border: 0;
   background: none;
   text-align: left;
-  font: 400 13px/1.45 var(--font);
+  font: 400 var(--fs-ui)/1.45 var(--font);
   color: var(--text);
   cursor: pointer;
 }
@@ -1033,7 +1027,7 @@
 .mm-tl-when {
   flex: none;
   width: 72px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--faint);
 }
 
@@ -1049,9 +1043,9 @@
   align-items: center;
   gap: 8px;
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent-soft);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--accent);
 }
 .mm-map {
@@ -1070,7 +1064,7 @@
   width: calc(100% - 294px);
   margin: 0;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   color: var(--muted);
   pointer-events: none;
 }
@@ -1106,7 +1100,7 @@
   stroke-width: 1;
 }
 .mm-nodes circle {
-  stroke: #fff;
+  stroke: var(--lienzo-bg);
   stroke-width: 1.5;
   cursor: pointer;
   transition: opacity var(--t-quick) var(--ease-out);
@@ -1135,7 +1129,7 @@
   gap: 4px 14px;
   padding: 6px 10px;
   border-top: 1px solid var(--hairline);
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .mm-graph-legend > span {
@@ -1160,12 +1154,12 @@
   gap: 8px;
   padding: 8px 12px 12px;
   border-radius: var(--r-m);
-  background: var(--surface-2);
+  background: var(--card);
   box-shadow: var(--sh-card);
 }
 .mm-map-text {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   color: var(--text);
 }
@@ -1188,7 +1182,7 @@
 .mm-neigh .mm-tl-link {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1203,7 +1197,7 @@
 }
 .mm-topics li.is-on {
   border-radius: var(--r-m);
-  background: var(--surface-2);
+  background: var(--card);
   box-shadow: var(--sh-card);
   padding-bottom: 8px;
 }
@@ -1218,12 +1212,12 @@
   border-radius: var(--r-s);
   background: none;
   text-align: left;
-  font: 500 12.5px var(--font);
+  font: 500 var(--fs-ui) var(--font);
   color: var(--text-2);
   cursor: pointer;
 }
 button.mm-topic:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--hover-pane);
 }
 .mm-topic-name {
   flex: 1;

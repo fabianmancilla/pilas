@@ -10,7 +10,7 @@ import type { BackgroundItem } from "./running";
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
 /** Uso de un recurso del repartidor de turnos (broker.rs): modelo remoto, modelo local o escritorio. */
-export type TurnUse = { resource: string; label: string; inUse: number; cap: number; waiting: number };
+export type TurnUse = { resource: string; label: string; inUse: number; cap: number; waiting: number; /** El cupo se ajusta solo (z.ai sin uno puesto a mano). */ auto?: boolean };
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",

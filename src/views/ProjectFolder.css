@@ -9,9 +9,9 @@
   max-width: 860px;
   margin: 8px 0 4px;
   padding: 12px 14px;
-  border: 1px solid rgba(30, 40, 70, 0.08);
+  border: 1px solid var(--hairline);
   border-radius: var(--r-m);
-  background: linear-gradient(180deg, #fff, #fcfdfe);
+  background: var(--card);
   box-shadow: var(--sh-card);
 }
 .pf-main {
@@ -31,16 +31,16 @@
   min-width: 0;
 }
 .pf-k {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .pf-path {
   overflow-wrap: anywhere;
-  font: 12.5px/1.4 var(--mono);
+  font: var(--fs-ui)/1.4 var(--mono);
   color: var(--text);
 }
 .pf-m {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -62,7 +62,7 @@
 }
 .pf-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
 }

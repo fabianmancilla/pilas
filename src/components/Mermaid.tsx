@@ -5,22 +5,42 @@
  * dibujar: se queda el último que sí salió y, si nunca salió, se ve el código.
  */
 import { useEffect, useRef, useState } from "react";
+import { isNight, useNight } from "../ui/look";
 
 type MermaidApi = typeof import("mermaid").default;
 let api: Promise<MermaidApi> | null = null;
 function load(): Promise<MermaidApi> {
-  api ??= import("mermaid").then((m) => {
-    m.default.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      // Un diagrama con errores no deja su «bomba» pegada al final de la ventana.
-      suppressErrorRendering: true,
-      theme: "neutral",
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font") || "Segoe UI, sans-serif",
-    });
-    return m.default;
-  });
+  api ??= import("mermaid").then((m) => m.default);
   return api;
+}
+/** Con los colores del tema que se ve (de día o de noche). */
+function dress(m: MermaidApi) {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  m.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    // Un diagrama con errores no deja su «bomba» pegada al final de la ventana.
+    suppressErrorRendering: true,
+    theme: "base",
+    fontFamily: v("--font") || "Segoe UI, sans-serif",
+    themeVariables: {
+      darkMode: isNight(),
+      background: v("--card"),
+      primaryColor: v("--sunken"),
+      primaryBorderColor: v("--border-strong"),
+      primaryTextColor: v("--text"),
+      secondaryColor: v("--accent-soft"),
+      tertiaryColor: v("--code-bg"),
+      lineColor: v("--muted"),
+      textColor: v("--text"),
+      edgeLabelBackground: v("--card"),
+      noteBkgColor: v("--warn-soft"),
+      noteTextColor: v("--text"),
+      noteBorderColor: v("--warn-line"),
+    },
+  });
+  return m;
 }
 
 let seq = 0;
@@ -29,12 +49,13 @@ export function Mermaid({ code, fallback }: { code: string; fallback: React.Reac
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const id = useRef(`mmd-${++seq}`);
+  const night = useNight();
   useEffect(() => {
     let off = false;
     // Espera a que el texto se asiente (mientras se escribe llega a pedazos).
     const t = setTimeout(() => {
       load()
-        .then((m) => m.render(`${id.current}-${Date.now()}`, code))
+        .then((m) => dress(m).render(`${id.current}-${Date.now()}`, code))
         .then(({ svg }) => {
           if (off) return;
           setSvg(svg);
@@ -46,7 +67,7 @@ export function Mermaid({ code, fallback }: { code: string; fallback: React.Reac
       off = true;
       clearTimeout(t);
     };
-  }, [code]);
+  }, [code, night]);
   if (!svg) {
     return (
       <>

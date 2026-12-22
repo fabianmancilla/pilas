@@ -2,10 +2,10 @@
 export { Icon, EdgeIcon, type IconName } from "./icons";
 export { Button, IconButton, PopMenu, SplitButton, type ButtonVariant, type MenuOption } from "./Button";
 export { Select, type SelectOption } from "./Select";
-export { Counter, StateBadge, StateIcon, Tag, type StateTone, type TaskState } from "./Badge";
+export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, type StateTone, type TaskState } from "./Badge";
 export { EdgeHandle } from "./EdgeHandle";
 export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePanel, usePanels, type PanelId } from "./panels";
-export { collapse, EASE_IN, EASE_OUT, reducedMotion, replay, useBump, useFlip } from "./motion";
+export { collapse, EASE_IN, EASE_OUT, reducedMotion, replay, useBump, useFlip, useFogOut, useGrow, useMarker } from "./motion";
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";
 export { installTooltips } from "./tooltip";
 export { rovingKeys, tabStop } from "./roving";
