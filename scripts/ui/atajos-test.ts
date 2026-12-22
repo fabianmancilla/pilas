@@ -1,29 +1,30 @@
-// La hoja de atajos dice todos los que hay (src/ui/shortcuts.ts).
-// node scripts/ui/atajos-test.ts
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { SHORTCUTS } from "../../src/ui/shortcuts.ts";
+/**
+ * Cómo se escriben los atajos en cada sistema (src/ui/keys.ts): en Windows igual que siempre; en Mac, con Cmd.
+ *   node scripts/ui/atajos-test.ts
+ */
+import assert from "node:assert/strict";
+import { combo, kbd, modKey } from "../../src/ui/keys.ts";
 
-const root = join(import.meta.dirname, "../../src");
-const norm = (k: string) => k.replace("Mayús", "Shift");
-const listed = new Set(SHORTCUTS.flatMap((g) => g.items.flatMap((s) => s.keys)).map(norm));
-let bad = 0;
-let seen = 0;
-for (const f of readdirSync(root, { recursive: true, encoding: "utf8" })) {
-  if (!/\.tsx?$/.test(f) || /shortcuts\.ts$/.test(f)) continue;
-  const text = readFileSync(join(root, f), "utf8");
-  const found = [...text.matchAll(/(?:data-kbd|kbd)=(?:"([^"]+)"|\{"([^"]+)"\})/g), ...text.matchAll(/\bkbd\("([^"]+)"\)/g), ...text.matchAll(/ATAJO = "([^"]+)"/g)];
-  for (const m of found) {
-    const key = norm(m[1] ?? m[2]);
-    if (key === "Ctrl") continue; // el nombre de la tecla en un texto, no un atajo
-    // Esc cierra lo que esté abierto en todos lados; Mayús Enter en la búsqueda ya se ve junto a su botón.
-    if (key === "Esc" || (key === "Shift Enter" && /ConvFind/.test(f))) continue;
-    seen++;
-    if (!listed.has(key)) (bad++, console.log(`✘ «${key}» (src/${f}) no está en la hoja de atajos`));
-  }
-}
-const whats = SHORTCUTS.flatMap((g) => g.items.map((s) => `${g.title}: ${s.what}`));
-if (new Set(whats).size !== whats.length) (bad++, console.log("✘ hay renglones repetidos"));
-if (seen < 10) (bad++, console.log(`✘ solo encontré ${seen} teclas en el código: ¿cambió cómo se escriben?`));
-if (!bad) console.log(`✔ las ${seen} teclas que anuncian los botones están en la hoja`);
-if (bad) process.exit(1);
+// Windows: nada cambia.
+for (const t of ["Ctrl K", "Ctrl Z", "Ctrl B", "Ctrl Alt B", "Esc", "Enter", "Supr"]) assert.equal(kbd(t, false), t);
+assert.equal(combo("Nada trabajando. Ctrl+K para empezar algo.", false), "Nada trabajando. Ctrl+K para empezar algo.");
+assert.equal(combo("Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya", false), "Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya");
+assert.equal(modKey({ ctrlKey: true, metaKey: false }, false), true);
+assert.equal(modKey({ ctrlKey: false, metaKey: true }, false), false, "en Windows la tecla Win no cuenta como Ctrl");
+
+// Mac: símbolos en las teclas, en el orden de Apple (⌥ antes de ⌘).
+assert.equal(kbd("Ctrl K", true), "⌘K");
+assert.equal(kbd("Ctrl Z", true), "⌘Z");
+assert.equal(kbd("Ctrl Alt B", true), "⌥⌘B");
+assert.equal(kbd("Ctrl Enter", true), "⌘↩");
+assert.equal(kbd("Enter", true), "↩");
+assert.equal(kbd("Supr", true), "⌫");
+assert.equal(kbd("Esc", true), "Esc");
+// En el texto corrido, con palabras (como Ajustes: «Cmd+K»).
+assert.equal(combo("Nada trabajando. Ctrl+K para empezar algo.", true), "Nada trabajando. Cmd+K para empezar algo.");
+assert.equal(combo("Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya", true), "Enter: al backlog · Cmd+Enter: a Siguiente · Opción+Enter: empieza ya");
+assert.equal(modKey({ ctrlKey: false, metaKey: true }, true), true);
+assert.equal(modKey({ ctrlKey: true, metaKey: false }, true), true, "Control sigue funcionando en Mac");
+assert.equal(modKey({ ctrlKey: false, metaKey: false }, true), false);
+
+console.log("✔ atajos: 21 casos");

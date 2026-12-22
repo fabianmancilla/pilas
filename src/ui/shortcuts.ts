@@ -1,6 +1,6 @@
 /**
  * Todos los atajos, para la hoja de ⌘/ (ShortcutSheet.tsx). Se escriben como en Windows (keys.ts los traduce).
- * `node scripts/ui/atajos-test.ts` revisa que ninguna tecla que anuncia un botón falte aquí.
+ * `node scripts/ui/hoja-atajos-test.ts` revisa que ninguna tecla que anuncia un botón falte aquí.
  */
 export type Shortcut = { keys: string[]; what: string };
 export type ShortcutGroup = { title: string; items: Shortcut[] };
