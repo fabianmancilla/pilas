@@ -1,16 +1,14 @@
 /**
- * Proyecto (F1.7, F1.13): encabezado con objetivo, carpeta, lo que usan sus tareas (modelo y permisos)
- * y el avance de lo que está en Ahora (F4.1); pestañas Tareas (lista agrupada por estado o tablero:
- * crear en línea, editar, mover, fecha, "para hoy"), Ruta (F4.2: hitos), Rutinas, Notas y skills
- * (memoria, skills y retrospectivas del proyecto) e Historial.
+ * Proyecto: sus conversaciones. Arriba, el nombre, «Ficha del proyecto» (objetivo, carpeta, con qué trabajan
+ * sus tareas, gasto y cerrar) y «Nueva tarea». Pestañas: Conversaciones (lista por momento, o tablero),
+ * Skills (memoria, skills y retrospectivas) e Historial; Ruta (F4.2) y Rutinas aparecen cuando las usas.
  */
-import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { Button, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
+import { StartBox } from "../components/StartBox";
+import { Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
 import { workerLabel } from "../work/workers";
 import { combo } from "../ui/keys";
-import { DictadoBoton } from "../ui/Dictado";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
@@ -18,12 +16,12 @@ import { NowProgress, RoadmapView, useMilestones } from "./Roadmap";
 import {
   costsByProject,
   fmtUsd,
+  listRoutines,
   listTasks,
   monthStart,
   ownCost,
   localDate,
   permissionsGlobal,
-  quickStart,
   runAccept,
   taskRun,
   updateProject,
@@ -41,7 +39,7 @@ import { ProjectKnowledge } from "./Knowledge";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
-import { archiveProjectNoted, createTaskNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
@@ -83,20 +81,10 @@ type Selectable = { selected: boolean; selecting: boolean; onSelect: (range: boo
 function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | null; today: string; sel?: Selectable; milestone?: string }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = canRunTask(task, run);
-  // Qué pasa y quién: la línea de la ejecución (o «entregó hace…» cuando ya terminó) y el modelo o agente.
+  // Qué pasa ahora (o qué falta); quién la hace y cuándo se movió van en su columna.
   const who = run?.model ? workerLabel(run.model, null, true) : null;
-  const base = run
-    ? isActive(run)
-      ? runLine(run)
-      : run.state === "review"
-        ? `entregó ${fmtAgo(run.endedAt ?? task.updatedAt)}`
-        : runLine(run)
-    : task.status === "done"
-      ? `hecha ${fmtAgo(task.doneAt)}`
-      : task.doneWhen
-        ? `hecho cuando: ${task.doneWhen}`
-        : "";
-  const sub = [base, who].filter(Boolean).join(" · ");
+  const sub = run && (isActive(run) || run.state === "failed" || run.state === "stopped") ? runLine(run) : !run && task.status !== "done" && task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
+  const when = fmtAgo(task.status === "done" ? task.doneAt : (run?.endedAt ?? task.updatedAt));
   // Cerrar sin ceremonia: en una conversación entregada, la marca de hecha aparece al pasar el ratón (o con E).
   const canDone = task.status !== "done" && task.status !== "archived" && (!run || run.state === "review" || run.state === "stopped" || run.state === "failed");
   const done = () => {
@@ -147,152 +135,57 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
           </Tag>
         </span>
       )}
-      {canDone && task.status !== "done" && (
-        <IconButton
-          className="pj-act is-done"
-          icon="check"
-          label="Marcar hecha"
-          kbd="E"
-          onClick={(e) => {
-            e.stopPropagation();
-            done();
-          }}
-        />
-      )}
       {due && (
         <Tag small tone={due.late && task.status !== "done" ? "warn" : undefined}>
           {due.isToday ? "hoy" : due.text}
         </Tag>
       )}
-      <IconButton
-        className={`pj-act is-sun${task.today ? " is-on" : ""}`}
-        icon="sun"
-        label={task.today ? "Quitar de Hoy" : "Para hoy"}
-        aria-pressed={task.today}
-        onClick={(e) => {
-          e.stopPropagation();
-          void updateTaskNoted(task.id, { today: !task.today }).catch(toastError);
-        }}
-      />
-      {canRun && (
+      {task.today && (
+        <span className="pj-today" title="Para hoy">
+          <Icon name="sun" small />
+        </span>
+      )}
+      {who && <span className="pj-who">{who}</span>}
+      <span className="pj-when">{when}</span>
+      <span className="pj-acts">
+        {canDone && task.status !== "done" && (
+          <IconButton
+            className="pj-act is-done"
+            icon="check"
+            label="Marcar hecha"
+            kbd="E"
+            onClick={(e) => {
+              e.stopPropagation();
+              done();
+            }}
+          />
+        )}
         <IconButton
-          className="pj-act is-run"
-          icon="play"
-          label="Ejecutar ahora (su contexto va en el primer mensaje)"
+          className={`pj-act is-sun${task.today ? " is-on" : ""}`}
+          icon="sun"
+          label={task.today ? "Quitar de Hoy" : "Para hoy"}
+          aria-pressed={task.today}
           onClick={(e) => {
             e.stopPropagation();
-            void runTask(task);
+            void updateTaskNoted(task.id, { today: !task.today }).catch(toastError);
           }}
         />
-      )}
-      <MoveMenu task={task} run={run} />
-    </div>
-  );
-}
-
-/** Alta rápida (Proyecto › Tareas). Lo que escribes es lo que hay que hacer: si es largo, va a las notas
- *  y el título lo pone el modelo barato. En General (tareas sueltas y conversaciones rápidas) Enter la
- *  empieza ya, como Ctrl+K › Hazlo ahora, y Ctrl+Enter la guarda en el Backlog. En un proyecto, Enter la
- *  guarda en el Backlog, Ctrl+Enter en Siguiente y Alt+Enter (o ▶ Empezar) la empieza. Shift+Enter: otra
- *  línea. */
-function QuickAdd({ projectId }: { projectId: string }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  // Adjuntos (pegar, soltar o el clip): con «Empezar» van en el primer mensaje; al Backlog, a las notas.
-  const att = useAttachments();
-  const box = useRef<HTMLTextAreaElement>(null);
-  const general = projectId === GENERAL;
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 168)}px`;
-  }, [text]);
-  async function add(status: "backlog" | "next") {
-    // Solo adjuntos, sin texto: el título son sus nombres.
-    const title = text.trim() || att.items.map((d) => d.name).join(", ");
-    if (!title || busy) return;
-    setBusy(true);
-    try {
-      const files = await att.payload();
-      await createTaskNoted({ projectId, title, status, source: "quick" }, files.length ? files : undefined);
-      setText("");
-      att.clear();
-      toast(status === "next" ? "Tarea agregada a Siguiente" : "Tarea agregada al Backlog");
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function start() {
-    const message = text.trim();
-    if ((!message && !att.items.length) || busy) return;
-    setBusy(true);
-    try {
-      const files = await att.payload();
-      const r = await quickStart({ message, projectId, ...(files.length ? { attachments: files } : {}) });
-      adoptStarted(r.run);
-      noteRun(r.run, r.task);
-      setText("");
-      att.clear();
-      navigate({ kind: "task", id: r.task.id });
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const hasText = text.trim() !== "" || att.items.length > 0;
-  const startBtn = (
-    <Button key="start" size="sm" icon="play" variant={general ? "primary" : "secondary"} disabled={busy} onClick={() => void start()} title={general ? "Empezar ya (Enter)" : "Empezar ya (Alt+Enter)"}>
-      Empezar
-    </Button>
-  );
-  const saveBtn = (
-    <Button key="save" size="sm" variant={general ? "secondary" : "primary"} disabled={busy} onClick={() => void add("backlog")} title={combo(general ? "Guardar para después (Ctrl+Enter)" : "Guardar para después (Enter) · Ctrl+Enter: a Siguiente")}>
-      Al backlog
-    </Button>
-  );
-  return (
-    <div className="pj-add">
-    <AttachChips attachments={att} />
-    <div className={`pj-add-box${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
-      <textarea
-        ref={box}
-        rows={1}
-        className="pj-add-text"
-        placeholder={combo(
-          general
-            ? "¿Qué hacemos?   Enter: empieza ya · Ctrl+Enter: al backlog · Shift+Enter: otra línea"
-            : "+ Nueva tarea…   Enter: al backlog · Ctrl+Enter: a Siguiente · Alt+Enter: empieza ya",
+        {canRun && (
+          <IconButton
+            className="pj-act is-run"
+            icon="play"
+            label="Ejecutar ahora (su contexto va en el primer mensaje)"
+            onClick={(e) => {
+              e.stopPropagation();
+              void runTask(task);
+            }}
+          />
         )}
-        value={text}
-        disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-        onPaste={att.onPaste}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-          e.preventDefault();
-          const ctrl = e.ctrlKey || e.metaKey;
-          if (general) void (ctrl ? add("backlog") : start());
-          else if (e.altKey) void start();
-          else void add(ctrl ? "next" : "backlog");
-        }}
-      />
-      <ComposeTools attachments={att} disabled={busy} />
-      <DictadoBoton target={box} value={text} onChange={setText} disabled={busy} />
-      {hasText && <div className="pj-add-actions">{general ? [startBtn, saveBtn] : [saveBtn, startBtn]}</div>}
-    </div>
+        <MoveMenu task={task} run={run} />
+      </span>
     </div>
   );
 }
-
-/** Las secciones fijas; «En curso» y «Te necesitan» se arman con las ejecuciones (abajo). */
-const LIST_GROUPS: Array<[TaskStatus, string]> = [
-  ["next", "Siguiente"],
-  ["backlog", "Backlog"],
-];
 
 /** Barra de la selección múltiple (F2.9): ejecutar en paralelo, mover y «para hoy» a la vez. */
 function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Task) => Run | null; clear: () => void }) {
@@ -413,54 +306,43 @@ function useSelection(order: string[]) {
 type MsName = (t: Task) => string | undefined;
 
 function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
-  const [showDone, setShowDone] = useState(false);
-  // Portada del proyecto = sus conversaciones: lo que te espera primero, luego lo que está en curso (con
-  // ejecución viva o recién entregado), Siguiente y Backlog; «hecha» se pliega al final.
-  const needs = byLastTouched(tasks.filter((t) => { const r = runFor(t); return r?.state === "needs_you" || r?.state === "failed"; }), runFor);
-  const course = byLastTouched(tasks.filter((t) => !needs.includes(t) && (t.status === "doing" || t.status === "review" || (runFor(t) && isActive(runFor(t)!)))), runFor);
-  const rest: Array<[string, string, Task[]]> = LIST_GROUPS.map(([status, label]) => [status, label, byLastTouched(tasks.filter((t) => t.status === status && !course.includes(t)), runFor)]);
-  const groups: Array<[string, string, Task[]]> = [["needs", "Te necesitan", needs], ["course", "En curso", course], ...rest];
-  const order = [...groups.flatMap(([, , items]) => items), ...(showDone ? done : [])].map((t) => t.id);
+  const [allDone, setAllDone] = useState(false);
+  // Por momento: lo que se mueve o te espera, lo entregado, lo que sigue y lo cerrado.
+  const asks = (t: Task) => ["needs_you", "failed"].includes(runFor(t)?.state ?? "");
+  const running = (t: Task) => !!runFor(t) && isActive(runFor(t)!);
+  const by = (f: (t: Task) => boolean) => byLastTouched(tasks.filter(f), runFor);
+  const now = [...by(asks), ...by((t) => !asks(t) && running(t))];
+  const open = (t: Task) => !now.includes(t);
+  const closed = allDone ? done : done.slice(0, 5);
+  const groups: Array<[string, Task[], number]> = [
+    ["Ahora", now, now.length],
+    ["Entregadas", by((t) => open(t) && (t.status === "doing" || t.status === "review")), 0],
+    ["Siguiente", by((t) => open(t) && t.status === "next"), 0],
+    ["Backlog", by((t) => open(t) && t.status === "backlog"), 0],
+    ["Cerradas", closed, done.length],
+  ];
+  const order = groups.flatMap(([, items]) => items).map((t) => t.id);
   const { sel, toggle, clear } = useSelection(order);
   const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
   const picked = [...tasks, ...done].filter((t) => sel.has(t.id));
   return (
     <div className="pj-list">
-      {groups.map(([status, label, items]) => {
-        if (!items.length && (status === "needs" || status === "course" || status === "next")) return null;
-        return (
-          <ViewSection key={status} title={label} count={items.length}>
-            {items.length === 0 ? (
-              <p className="pj-empty">{status === "next" ? combo("Lo que harás pronto. Usa Ctrl+Enter al agregar o ⋯ › Siguiente.") : "Sin tareas."}</p>
-            ) : (
-              <div className="pj-rows">
-                {items.map((t) => (
-                  <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
-                ))}
-              </div>
+      {groups.map(([label, items, count]) =>
+        items.length === 0 ? null : (
+          <ViewSection key={label} title={label} count={count || items.length}>
+            <div className="pj-rows">
+              {items.map((t) => (
+                <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
+              ))}
+            </div>
+            {label === "Cerradas" && done.length > 5 && (
+              <button type="button" className="linkbtn pj-more" aria-expanded={allDone} onClick={() => setAllDone((v) => !v)}>
+                {allDone ? "Ver menos" : `${done.length - 5} más`}
+              </button>
             )}
           </ViewSection>
-        );
-      })}
-      <ViewSection
-        title="Hechas"
-        count={done.length}
-        end={
-          done.length > 0 && (
-            <button type="button" className="linkbtn" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
-              {showDone ? "ocultar" : "ver"}
-            </button>
-          )
-        }
-      >
-        {showDone && (
-          <div className="pj-rows">
-            {done.map((t) => (
-              <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
-            ))}
-          </div>
-        )}
-      </ViewSection>
+        ),
+      )}
       {picked.length > 0 && <SelectionBar tasks={picked} runFor={runFor} clear={clear} />}
     </div>
   );
@@ -470,11 +352,11 @@ const BOARD: Array<[TaskStatus, string, boolean]> = [
   ["backlog", "Backlog", true],
   ["next", "Siguiente", true],
   ["doing", "En curso", false],
-  ["review", "Revisión", false],
-  ["done", "Hechas", true],
+  ["review", "Entregadas", false],
+  ["done", "Cerradas", true],
 ];
 
-/** Tablero: arrastrar entre Backlog, Siguiente y Hechas (En curso y Revisión los pone el sistema). */
+/** Tablero: arrastrar entre Backlog, Siguiente y Cerradas (En curso y Entregadas los pone el sistema). */
 function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [drag, setDrag] = useState<Task | null>(null);
   const [over, setOver] = useState<{ status: TaskStatus; before: string | null } | null>(null);
@@ -664,24 +546,57 @@ const saveProject = (id: string) => (patch: ProjectPatch) =>
     .then(refreshProjects)
     .catch(toastError);
 
-/** Lo de la derecha del título: el avance de Ahora, lo gastado este mes y «Cerrar proyecto». */
-function ProjectActions({ project }: { project: Project }) {
-  const isGeneral = project.id === GENERAL;
+/** «Ficha del proyecto»: qué quiere lograr, dónde trabaja, con qué, cuánto lleva y cerrarlo. */
+function ProjectFicha({ project }: { project: Project }) {
+  const general = project.id === GENERAL;
+  const save = saveProject(project.id);
   return (
-    <>
-      {!isGeneral && <NowProgress projectId={project.id} />}
-      <ProjectSpend projectId={project.id} />
-      {!isGeneral && (
-        <Button
-          variant="ghost"
-          size="sm"
-          title="Cerrar el proyecto (sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú o en el conmutador de la barra)"
-          onClick={() => void archiveProjectNoted(project)}
-        >
-          Cerrar proyecto
-        </Button>
-      )}
-    </>
+    <div className="pj-ficha">
+      {!general && <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />}
+      <ProjectFolder project={project} />
+      <ProjectDefaults project={project} save={save} />
+      <div className="pj-ficha-end">
+        {!general && <NowProgress projectId={project.id} />}
+        <ProjectSpend projectId={project.id} />
+        {!general && (
+          <Button variant="ghost" size="sm" title="Sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú" onClick={() => void archiveProjectNoted(project)}>
+            Cerrar proyecto
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Cuántas rutinas tiene (`null` = cargando): sin ninguna, su pestaña no se ve. */
+function useRoutineCount(projectId: string): number | null {
+  const rev = useWork((s) => s.routines.rev);
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setN(null);
+    void listRoutines(projectId)
+      .then((r) => alive && setN(r.routines.length))
+      .catch(() => alive && setN(0));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, rev]);
+  return n;
+}
+
+/** Lo que el proyecto todavía no usa: se agrega cuando hace falta. */
+function AddTabs({ missing, onPick }: { missing: ProjectTab[]; onPick: (t: ProjectTab) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!missing.length) return null;
+  const SAY: Partial<Record<ProjectTab, [string, string]>> = { route: ["Ruta", "los hitos hacia su objetivo"], routines: ["Rutina", "algo que Pilas haga sola a su hora"] };
+  return (
+    <span className="pj-selbar-menu">
+      <button type="button" className="linkbtn pj-addtab" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        Agregar {missing.map((m) => SAY[m]![0].toLowerCase()).join(" o ")}
+      </button>
+      {open && <PopMenu below options={missing.map((m) => ({ key: m, label: SAY[m]![0], hint: SAY[m]![1], onSelect: () => (setOpen(false), onPick(m)) }))} onClose={() => setOpen(false)} />}
+    </span>
   );
 }
 
@@ -692,14 +607,15 @@ function ProjectRoutines({ projectId }: { projectId: string }) {
 }
 
 /** Pestañas del proyecto. Cambiar de pestaña es navegar: Alt+← vuelve. */
-function projectTabs(id: string): ViewTab<ProjectTab>[] {
-  return [
-    { key: "tasks", label: "Tareas" },
-    ...(id !== GENERAL ? [{ key: "route" as const, label: "Ruta" }] : []),
+function projectTabs(uses: (t: ProjectTab) => boolean): ViewTab<ProjectTab>[] {
+  const all: ViewTab<ProjectTab>[] = [
+    { key: "tasks", label: "Conversaciones" },
+    { key: "route", label: "Ruta" },
     { key: "routines", label: "Rutinas" },
     { key: "notes", label: "Skills" },
     { key: "history", label: "Historial" },
   ];
+  return all.filter((t) => uses(t.key));
 }
 
 export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
@@ -709,6 +625,9 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [done, setDone] = useState<Task[]>([]);
   const [mode, setModeState] = useState<Mode>(() => (localStorage.getItem(`pilas:vista:${id}`) as Mode) || "list");
+  const [ficha, setFicha] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const routines = useRoutineCount(id);
   const today = localDate();
   const loadedFor = useRef(id);
 
@@ -717,6 +636,8 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     if (loadedFor.current !== id) {
       loadedFor.current = id;
       setTasks(null);
+      setFicha(false);
+      setAdding(false);
     }
   }, [id]);
   useEffect(() => {
@@ -755,39 +676,59 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     );
   const isGeneral = id === GENERAL;
   const save = saveProject(id);
+  const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
+  const uses = (t: ProjectTab) => (t === "route" ? !isGeneral && (tab === "route" || !!milestones?.length) : t === "routines" ? tab === "routines" || !!routines : true);
+  const missing = (["route", "routines"] as ProjectTab[]).filter((t) => !uses(t) && !(t === "route" && (isGeneral || !milestones)) && !(t === "routines" && routines === null));
+  const empty = tasks !== null && !tasks.length && !done.length;
   return (
     <ViewPanel
       id="project"
       scrollAll
       title={isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}
-      sub={isGeneral ? "Tareas sueltas y conversaciones rápidas." : <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />}
-      actions={<ProjectActions project={project} />}
-      meta={
+      sub={ficha ? undefined : isGeneral ? "Tareas sueltas y conversaciones rápidas." : project.goal || undefined}
+      actions={
         <>
-          <ProjectFolder project={project} />
-          <ProjectDefaults project={project} save={save} />
+          <Button variant="ghost" size="sm" aria-expanded={ficha} title="Objetivo, carpeta, modelo, permisos y gasto" onClick={() => setFicha((v) => !v)}>
+            Ficha del proyecto
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon="plus"
+            aria-expanded={adding}
+            onClick={() => {
+              if (tab !== "tasks") go("tasks");
+              setAdding((v) => (tab === "tasks" ? !v : true));
+            }}
+          >
+            Nueva tarea
+          </Button>
         </>
       }
+      meta={ficha ? <ProjectFicha project={project} /> : undefined}
       tabs={
         <ViewTabs
           label="Secciones del proyecto"
-          tabs={projectTabs(id)}
+          tabs={projectTabs(uses)}
           value={tab === "route" && isGeneral ? "tasks" : tab}
-          onPick={(t) => navigate({ kind: "project", id, tab: t })}
+          onPick={go}
           end={
-            tab === "tasks" && (
-              <Segmented
-                role="tablist"
-                size="sm"
-                label="Vista de las tareas"
-                value={mode}
-                onChange={setMode}
-                options={[
-                  { value: "list", label: "Lista", icon: "list" },
-                  { value: "board", label: "Tablero", icon: "table" },
-                ]}
-              />
-            )
+            <>
+              <AddTabs missing={missing} onPick={go} />
+              {tab === "tasks" && (
+                <Segmented
+                  role="tablist"
+                  size="sm"
+                  label="Vista de las conversaciones"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "list", icon: "list", ariaLabel: "Lista", title: "Lista" },
+                    { value: "board", icon: "table", ariaLabel: "Tablero", title: "Tablero" },
+                  ]}
+                />
+              )}
+            </>
           }
         />
       }
@@ -810,9 +751,11 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
         </ViewBody>
       ) : (
         <ViewBody wide={mode === "board"}>
-          <QuickAdd projectId={id} />
+          {(adding || empty) && <StartBox key={id} projectId={id} autoFocus={adding} onDone={() => setAdding(false)} />}
           {tasks === null ? (
             <p className="pj-empty">Cargando…</p>
+          ) : empty ? (
+            <p className="pj-empty">Aquí van a quedar las conversaciones de este proyecto.</p>
           ) : mode === "list" ? (
             <ListView tasks={tasks} done={done} runFor={runFor} today={today} msName={msName} />
           ) : (

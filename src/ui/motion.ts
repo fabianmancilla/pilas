@@ -33,17 +33,19 @@ export function useBump<T extends HTMLElement>(value: unknown): RefObject<T | nu
 
 /**
  * Listas que se reacomodan (FLIP): cada hijo con `data-flip="<clave>"` se desliza de donde estaba a donde
- * quedó; lo nuevo entra desde arriba y se resalta. `deps` = lo que cambia el orden.
+ * quedó; lo nuevo entra desde arriba y se resalta. `deps` = lo que cambia el orden. Las posiciones se miden
+ * dentro del contenedor: si te desplazaste entre un cambio y otro, eso no cuenta como movimiento.
  */
-export function useFlip(container: RefObject<HTMLElement | null>, deps: unknown[]) {
+export function useFlip(container: RefObject<HTMLElement | null>, deps: unknown[], /** Ya cargó: lo que aparece al llenarse la lista no es nuevo. */ ready = true) {
   const last = useRef<Map<string, number> | null>(null);
   useLayoutEffect(() => {
     const root = container.current;
     if (!root) return;
     const els = [...root.querySelectorAll<HTMLElement>("[data-flip]")];
-    const now = new Map(els.map((el) => [el.dataset.flip!, el.getBoundingClientRect().top]));
+    const zero = root.getBoundingClientRect().top - root.scrollTop;
+    const now = new Map(els.map((el) => [el.dataset.flip!, el.getBoundingClientRect().top - zero]));
     const prev = last.current;
-    last.current = now;
+    last.current = ready ? now : null;
     if (!prev || reducedMotion()) return;
     for (const el of els) {
       const was = prev.get(el.dataset.flip!);

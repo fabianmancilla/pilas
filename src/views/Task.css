@@ -1,6 +1,6 @@
 /*
- * Tarea (F5.3a): la conversación ocupa la columna; «Contexto» va en el panel de la orilla (App.tsx,
- * mismo lugar que «Ahora»). La conversación misma se viste con src/ui/work/work.css.
+ * Tarea: la conversación ocupa toda la vista; su encabezado va en la barra de la ventana (`.cab`) y lo demás
+ * en la Ficha, el panel de la orilla (App.tsx). La conversación misma se viste con src/ui/work/work.css.
  */
 .task-body.is-conv { grid-template-columns: minmax(0, 1fr); }
 .task-body.is-conv > .chat { overflow: hidden; }
@@ -27,28 +27,12 @@
 .ctx-mem-sec .memory > .side-head h3 { flex: 1; margin: 0; font: 600 13px/1 var(--font); }
 .ctx-mem-sec .memory .link { font-size: 12px; }
 .ctx-mem-sec .memory > p, .ctx-mem-sec .retro-status, .ctx-mem-sec .retro-actions { padding: 0 6px; }
-/* Pestañas del intento (ViewTabs) y sus datos a la derecha, en el mismo renglón. */
-/* Sin ancho para todo, los datos del intento suben a su propio renglón; las pestañas se quedan sobre su línea. */
-.run-tabs { flex: none; flex-wrap: wrap-reverse; row-gap: 0; margin-top: 0; padding: 4px 12px 0; }
-.run-tabs > .vp-tabs { flex: none; }
-.run-tabs > .vp-tabs-end { flex: 1 1 380px; justify-content: flex-end; min-width: 0; padding-bottom: 6px; }
-.run-tabs .run-meta { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0; max-width: 100%; font-size: 12px; }
-/* En un solo renglón: con poco ancho se corta primero la carpeta (dice su ruta al pasar el ratón) y luego
-   se angosta la lista de intentos; el gasto y la hora siempre se ven. */
-.run-tabs .run-meta > * { flex: none; }
-.run-tabs .run-meta > .attempt { flex: 0 1 auto; min-width: 120px; }
-.run-tabs .run-meta .cwd { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Ventana baja: la conversación conserva su alto. */
-@media (max-height: 700px) {
-  .task-fields .editable.done-when { -webkit-line-clamp: 1; }
-}
-
 /* Contexto › Agentes (docs/UX-CONVERSACION.md §12): en qué va cada subagente; clic = su tarjeta. */
 .ag-list { display: grid; gap: 2px; }
-.ag-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: 8px; background: none; text-align: left; font: 13px var(--font); color: var(--text-2); cursor: pointer; }
-.ag-row:hover:not(:disabled) { background: rgba(31, 58, 138, 0.06); }
-.ag-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ag-row:disabled { cursor: default; }
+.ctx-ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: 8px; background: none; text-align: left; font: 13px var(--font); color: var(--text-2); cursor: pointer; }
+.ctx-ag:hover:not(:disabled) { background: rgba(31, 58, 138, 0.06); }
+.ctx-ag:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ctx-ag:disabled { cursor: default; }
 .ag-dot { display: grid; place-items: center; width: 14px; height: 14px; }
 .ag-dot .spin { width: 12px; height: 12px; }
 .ag-done .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
@@ -58,41 +42,50 @@
 .ag-txt b { font-weight: 600; color: var(--text); }
 .ag-txt small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-t { font: 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
-.run-meta .run-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
 /* Contexto › Corriendo ahora: el agente principal no es botón (no tiene tarjeta a la cual ir). */
-div.ag-row { cursor: default; }
-div.ag-row:hover { background: none; }
+div.ctx-ag { cursor: default; }
+div.ctx-ag:hover { background: none; }
 .ag-wait .ag-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .ctx-files-sum .ctx-n { color: var(--text); }
 .ctx-actions { display: flex; flex-wrap: wrap; gap: 0 4px; }
 
-/* ===== v1 · La tarea en una línea (fase 2) ===== */
-/* Arriba de la conversación, una sola línea: volver, el pulso, el título (envuelve hasta dos renglones) y
-   «Ficha». Lo demás de la tarea vive en la ficha y en Contexto. */
-.task-head { gap: 8px; }
-.task-title-row { gap: 8px; }
-.task .task-title-row h1 { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
-.task .task-title-row h1 .editable { display: inline; white-space: normal; }
-.task-back.iconbtn { color: var(--muted); }
-.task-back.iconbtn:hover { color: var(--text); }
-.task-title-row .chip.late { flex: none; }
-.sheet-wrap { position: relative; flex: none; }
-.sheet-btn { font-size: 13px; text-decoration: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; }
-.sheet-btn:hover, .sheet-btn[aria-expanded="true"] { color: var(--text); background: rgba(31, 58, 138, 0.06); }
-.pop-menu.task-sheet { left: auto; right: 0; width: min(460px, calc(100vw - 48px)); padding: 12px 14px; display: grid; gap: 12px; }
-.ts-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
-.ts-l { font: 600 11px/1 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+/* ===== El encabezado de la conversación, en la barra de la ventana ===== */
+.cab { container: cab / inline-size; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding-left: 6px; }
+.cab-name { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cab-project { flex: 0 1 auto; min-width: 48px; max-width: 36%; padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 500 13.5px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.cab-project:hover { background: rgba(255, 255, 255, 0.7); color: var(--accent); }
+.cab-name > .tag { flex: none; }
+.cab-sep { flex: none; color: var(--faint); }
+.cab h1 { flex: 0 1 auto; min-width: 0; margin: 0; font: var(--w-display) 14px/1.3 var(--font); letter-spacing: var(--ls-display); }
+.cab h1 > .editable { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cab h1:has(input) { flex: 1 1 auto; }
+.cab h1 > input { width: 100%; }
+.cab-acts { flex: none; display: flex; align-items: center; gap: 2px; }
+.cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 500 13px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), box-shadow var(--t-quick), transform var(--t-press); }
+.cab-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.7); color: var(--text); }
+.cab-btn:active:not(:disabled) { transform: scale(0.96); }
+.cab-btn[aria-pressed="true"] { background: linear-gradient(180deg, #fff, #f6f8fc); box-shadow: var(--sh-xs), 0 0 0 1px rgba(30, 40, 70, 0.06); color: var(--accent); }
+.cab-btn:disabled { opacity: 0.5; cursor: default; }
+.cab-btn > .n { margin-left: 5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cab :is(.cab-project, .cab-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Sin lugar para todo, se va primero el proyecto (el menú ya dice dónde estás). */
+@container cab (max-width: 640px) {
+  .cab-project, .cab-sep { display: none; }
+}
+
+/* ===== La Ficha: lo demás de la tarea, en la orilla ===== */
+.ficha-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px 18px; }
+.ficha-head h2 { flex: 1; margin: 0; font: var(--w-display) 15px/1.3 var(--font); letter-spacing: var(--ls-display); }
+.ctx-panel .side-slot > .scroll { padding: 0 14px 24px; }
+.ctx-panel :is(.ag-txt small, .ctx-n) { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.ficha-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 6px 10px; font-size: 13px; }
+.ficha-rows > .run-when, .ficha-rows > .usage, .ficha-cwd { font-size: 12px; color: var(--muted); }
+.ficha-cwd { overflow-wrap: anywhere; }
+.ficha-rows .select { justify-self: start; max-width: 100%; }
+.ficha-rows > .notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ts-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: center; }
+.ts-l { font-size: 12.5px; color: var(--muted); }
 .ts-inline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ts-row .editable.done-when { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-.ts-row .link { font-size: 13px; text-decoration: none; }
-.ts-row .link.has { font-weight: 600; }
 .iconbtn.is-on { color: var(--warn); }
-.task-sheet .select { justify-self: start; max-width: 100%; }
-/* Título de la tarea con el trato display (Inter 700, tracking apretado). */
-.task .task-title-row h1 { font-weight: var(--w-display); letter-spacing: var(--ls-display); }
-/* La marca de «hecha» del título: discreta, aparece al pasar el ratón por la cabecera. */
-.task-title-row .title-done { opacity: 0; transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press); }
-.task-head:hover .title-done, .task-title-row:focus-within .title-done { opacity: 1; }
-.task-title-row .title-done:hover { color: var(--ok); transform: scale(1.12); }
-.task-title-row .title-done:active { transform: scale(0.94); }

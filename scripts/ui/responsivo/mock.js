@@ -223,7 +223,7 @@
     project_get: (a) => PROJECTS.find((p) => p.id === a.id) ?? null,
     runs_open: () => openRuns(),
     background_list: () => {
-      emit({ kind: "poolChanged", active: 3, queued: 1, live: 4, maxActive: 4, turns: [] });
+      emit({ kind: "poolChanged", active: 2, queued: 1, live: 4, maxActive: 4, turns: [] });
       return BACKGROUND;
     },
     // «trabado» no contesta; los demás se detienen al momento.
@@ -345,7 +345,7 @@
     ev({ type: "tool_execution_start", toolCallId: "live1", toolName: "bash", args: { command: `cd ${CWD} && npm run test:integracion -- --runInBand --testPathPattern=conciliacion/lotes --coverage --coverageReporters=text-summary` } });
     ev({ type: "tool_execution_start", toolCallId: "live2", toolName: "Agent", args: { description: "Comparar los montos de Banorte contra el estado de cuenta PDF página por página", subagent_type: "general-purpose", prompt: "…" } });
     ev({ type: "tool_execution_start", toolCallId: "live3", toolName: "Bash", args: { command: "npm run dev -- --port 5173 --host 0.0.0.0", run_in_background: true } });
-    emit({ kind: "poolChanged", active: 3, queued: 1, live: 4, maxActive: 4, turns: [{ resource: "anthropic/*", label: "claude-opus-5-5", inUse: 3, cap: 5, waiting: 2 }, { resource: "desktop", label: "el escritorio", inUse: 1, cap: 1, waiting: 0 }] });
+    emit({ kind: "poolChanged", active: 2, queued: 1, live: 4, maxActive: 4, turns: [{ resource: "anthropic/*", label: "claude-opus-5-5", inUse: 3, cap: 5, waiting: 2 }, { resource: "desktop", label: "el escritorio", inUse: 1, cap: 1, waiting: 0 }] });
   }
   window.__emit = emit;
 

@@ -8,12 +8,6 @@
 .app.pv-dragging iframe { pointer-events: none; }
 
 /* Pestañas: Vista previa · Contexto */
-.side-tabs { display: flex; align-items: center; gap: 2px; padding: 12px 10px 2px 12px; }
-.side-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; white-space: nowrap; border: 0; border-radius: 8px; background: none; font: 600 13px var(--font); color: var(--muted); cursor: pointer; }
-.side-tab .ic { width: 15px; height: 15px; }
-.side-tab:hover { background: rgba(31, 58, 138, 0.06); color: var(--text-2); }
-.side-tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
-.side-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pv-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pv-pulse 1.4s var(--ease-out) infinite; }
 @keyframes pv-pulse { 0% { box-shadow: 0 0 0 0 rgba(31, 58, 138, 0.45); } 70% { box-shadow: 0 0 0 6px rgba(31, 58, 138, 0); } 100% { box-shadow: 0 0 0 0 rgba(31, 58, 138, 0); } }
 

@@ -1,17 +1,16 @@
 /**
- * Estructura de la ventana (F5.1): el menú y «Ahora» son paneles de orilla (src/ui/shell.css) y en medio
- * va la vista de la ruta: Inicio · Proyecto · Tarea · Rutinas · Ajustes. Pilas abre en Inicio; cerrar la
+ * Estructura de la ventana: el menú (tus conversaciones por proyecto) y, en una conversación, su Ficha son
+ * paneles de orilla (src/ui/shell.css); en medio va la vista de la ruta: Inicio · Proyecto · Tarea · Rutinas ·
+ * Ajustes. Pilas abre en Inicio; cerrar la
  * ventana la oculta en la bandeja (F1.11).
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
-import { ActivityPanel } from "./views/NowPanel";
 import { RunningPanel } from "./ui/work/Running";
-import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { ProjectView } from "./views/Project";
 import { TaskView } from "./views/Task";
 import { SettingsView } from "./views/Settings";
@@ -28,14 +27,15 @@ import { appInfo } from "./work/api";
 import { listen } from "@tauri-apps/api/event";
 import { queueAsk } from "./work/vistaAsk";
 import { useModels } from "./work/catalog";
+import { useConversations } from "./work/conversations";
+import { nextWaiting } from "./work/menu";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
-import { ACTIVE_STATES } from "./pi/runViews";
 import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import { MAC } from "./ui/keys";
 import "./App.css";
 
-type Palette = { mode: "now" | "backlog" } | null;
+type Palette = { mode: "now" | "backlog"; projectId?: string } | null;
 
 /** «¿Salir de Pilas?» cuando algo trabaja (lo pide Rust: bandeja › Salir o `pilas --salir`). */
 function QuitDialog({ active }: { active: number }) {
@@ -74,7 +74,6 @@ export default function App() {
   const ready = useWork((s) => s.ready);
   const quitAsk = useWork((s) => s.quitAsk);
   const returned = useWork((s) => s.returned);
-  const runs = useWork((s) => s.runs);
   const panels = usePanels();
   const dropping = useDropping();
   const [palette, setPalette] = useState<Palette>(null);
@@ -84,12 +83,8 @@ export default function App() {
   // Sin animar al abrir: los paneles aparecen ya en su lugar.
   const [settled, setSettled] = useState(false);
   const home = route.kind === "home";
-  // La Tarea usa el mismo lugar de la orilla derecha para su «Contexto» (F5.3a): lo llena con un portal.
+  // La orilla derecha solo existe en una conversación (su Ficha o «Artifacts»): la llena la tarea con un portal.
   const ctx = route.kind === "task";
-  // La orilla derecha es «Actividad» en todas las vistas (en una tarea, con Contexto y Vista previa como pestañas).
-  // Inicio ya es Actividad (su columna trae Corriendo · Entregó · Para hoy · Recientes): no lleva la orilla.
-  // Las secciones del sistema (Equipo, Memoria, Rutinas, Ajustes) no llevan la orilla de Actividad: no trabajan ahí.
-  const hasNow = !(route.kind === "home" || route.kind === "new-project" || route.kind === "welcome" || route.kind === "team" || route.kind === "memory" || route.kind === "routines" || route.kind === "settings");
   // Vistas que viven en su propio panel (ViewPanel, NewProject, Welcome): sin el margen ni el desplazamiento de `.main`.
   const flush = route.kind === "new-project" || route.kind === "team" || route.kind === "memory" || route.kind === "welcome" || route.kind === "project" || route.kind === "routines" || route.kind === "settings";
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
@@ -159,6 +154,16 @@ export default function App() {
     closeOverlay();
   }, [routeKey]);
 
+  const convs = useConversations();
+  const goNext = useRef(() => undefined as void);
+  goNext.current = () => {
+    const next = nextWaiting(convs.groups, currentRoute().kind === "task" ? (currentRoute() as { id: string }).id : null);
+    if (next) navigate({ kind: "task", id: next.task.id, focus: next.st === "fail" ? "delivery" : "need" });
+    else notify(convs.all.some((c) => c.st === "turn" || c.st === "fail") ? "Es la única que te espera." : "Nada te espera.");
+  };
+  const onNext = useCallback(() => goNext.current(), []);
+  const newTask = useCallback((projectId?: string) => setPalette({ mode: "now", projectId }), []);
+
   const paletteOpen = !!palette;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -167,11 +172,15 @@ export default function App() {
         e.preventDefault();
         setPalette((p) => (p ? null : { mode: "now" }));
       } else if (mod && !e.shiftKey && (e.key.toLowerCase() === "b" || (MAC && e.code === "KeyB"))) {
-        // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: «Ahora» (en Inicio). En Mac, Opción cambia
+        // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: la Ficha (en una conversación). En Mac, Opción cambia
         // la letra (⌥B = «∫»): ahí cuenta la tecla.
         e.preventDefault();
         if (!e.altKey) togglePanel("side");
         else if (document.getElementById("now-panel")) togglePanel("now");
+      } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        // Ctrl+J: la siguiente que te espera (otra vez: la que sigue).
+        e.preventDefault();
+        goNext.current();
       } else if (e.key === "Escape" && !paletteOpen) {
         const p = closeOverlay();
         if (p) document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
@@ -197,7 +206,7 @@ export default function App() {
     // Ventana angosta: un clic afuera del panel que salió lo recoge.
     const away = (e: PointerEvent) => {
       const t = e.target as Element | null;
-      if (t && !t.closest(".nav-panel, .now-panel, .edge-handle, .palette-overlay, .toasts")) closeOverlay();
+      if (t && !t.closest(".nav-panel, .now-panel, .edge-handle, [data-edge], .palette-overlay, .toasts")) closeOverlay();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
@@ -213,38 +222,22 @@ export default function App() {
     };
   }, [paletteOpen]);
 
-  // «Actividad» en la barra: cuenta lo que corre; en ámbar lo que te necesita (permiso, pregunta o falla).
-  const now = useMemo(() => {
-    const active = Object.values(runs).filter((e) => ACTIVE_STATES.has(e.run.state));
-    const waiting = active.filter((e) => e.run.state === "needs_you").length + Object.values(runs).filter((e) => e.run.state === "failed").length;
-    return { count: active.filter((e) => e.run.state !== "queued" && e.run.state !== "needs_you").length, waiting };
-  }, [runs]);
   const sideOpen = isPanelOpen("side", panels);
   const nowOpen = isPanelOpen("now", panels);
-  const nowTip = `${nowOpen ? "Ocultar" : "Mostrar"} la actividad${!ctx ? "" : " y el contexto"}${
-    !nowOpen && now.count ? ` · ${[now.count - now.waiting > 0 && `${now.count - now.waiting} trabajando`, now.waiting > 0 && `${now.waiting} te necesita${now.waiting === 1 ? "" : "n"}`].filter(Boolean).join(", ")}` : ""
-  }`;
 
   return (
     <div
-      className={`app ${hasNow ? "has-now" : ""} ${panelClasses(panels, hasNow)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
+      className={`app ${ctx ? "has-now" : ""} ${panelClasses(panels, ctx)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
       style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 360px))` } as CSSProperties) : undefined}
     >
-      <Toolbar
-        testInstance={testInstance}
-        sideOpen={sideOpen}
-        now={hasNow ? { label: "Actividad", tip: nowTip, count: now.count, waiting: now.waiting } : null}
-        onSearch={() => setPalette({ mode: "now" })}
-      >
-        <ProjectSwitcher />
-      </Toolbar>
-      <Sidebar onNewTask={() => setPalette({ mode: "now" })} running={marcha} onRunning={() => setMarcha((v) => !v)} />
+      <Toolbar testInstance={testInstance} sideOpen={sideOpen} />
+      <Sidebar convs={convs} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />
 
       <main className={`main${home ? " main--home" : ""}${flush ? " main--flush" : ""}`}>
         {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
         {ready && (
           <ErrorBoundary key={routeKey} name="vista">
-            {route.kind === "home" && <HomeView />}
+            {route.kind === "home" && <HomeView convs={convs} />}
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "task" && <TaskView id={route.id} focus={route.focus} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}
@@ -257,16 +250,13 @@ export default function App() {
         )}
       </main>
 
-      {/* La orilla solo existe donde tiene lugar (hasNow); sin ella no se renderiza ni apretada. */}
-      {hasNow && !ctx && <ActivityPanel open={nowOpen} />}
       {ctx && (
-        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Actividad, contexto y vista previa" inert={!nowOpen}>
-          {/* La tarea pone aquí sus pestañas (Actividad · Vista previa · Contexto) y lo de cada una (TaskSide.tsx). */}
+        <aside className="panel now-panel ctx-panel" id="now-panel" aria-label="Ficha y Artifacts" inert={!nowOpen}>
           <div className="side-slot" id="ctx-slot" />
         </aside>
       )}
 
-      {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
+      {palette && <CommandPalette initialMode={palette.mode} projectId={palette.projectId} onClose={() => setPalette(null)} />}
       {marcha && (
         <ErrorBoundary name="En marcha">
           <RunningPanel onClose={() => setMarcha(false)} />

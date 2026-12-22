@@ -1,10 +1,10 @@
 /**
- * Tarea (F1.8): el chat de su ejecución + encabezado (estado, "hecho cuando", fecha, notas,
- * proyecto, intento, modelo y permisos) + panel Trabajos + Aceptar / Pedir cambios / Otro intento /
- * Descartar. Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada:
- * escribir continúa su conversación. Pestañas Conversación · Resultados (F2.7, `Results.tsx`).
+ * Tarea (F1.8): su conversación ocupa toda la vista. El encabezado (proyecto / título · Cambios · Artifacts ·
+ * Ficha · Cerrar) va en la barra de la ventana, y lo demás (plan, archivos, memoria, intento, fecha, notas)
+ * en la Ficha, que se abre cuando la pides. «Cambios» muestra lo que modificó (F2.7, `Results.tsx`).
+ * Sin ejecución: ▶ Ejecutar (su contexto va en el primer mensaje). Hecha o importada: escribir la continúa.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { navigate } from "../nav";
 import { RoutineRunBanner } from "./Routines";
@@ -48,15 +48,16 @@ import { workerLabel } from "../work/workers";
 import { usePrices } from "../work/billing";
 import { ChatWindow, DialogCard, fmtTokens, PermissionsControl, type PermMode } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { EditableText, Glyph, toast, toastError } from "../components/ui";
+import { EditableText, toast, toastError } from "../components/ui";
 import { combo } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, Results, appliedCount, shortPath, useRunChanges } from "./Results";
-import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag, ViewTabs } from "../ui";
+import { Icon, IconButton, notify, reducedMotion, replay, type MenuOption, Select, Tag } from "../ui";
+import { isPanelOpen, togglePanel, usePanels } from "../ui/panels";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
 import { TaskContext } from "./TaskContext";
-import { TaskSide, type SideTab } from "./TaskSide";
-import { ActivityBody, useNeeds } from "./NowPanel";
+import { TaskProposals } from "./Proposal";
+import { lastSeen, markSeen } from "../work/seen";
 import { RunningTray } from "../ui/work/Running";
 import { Viewer } from "../components/Viewer";
 import { creationsOf, relTo, type Creation } from "../ui/work/creations";
@@ -79,8 +80,6 @@ function useDraft(taskId: string): [string, (v: string) => void] {
     },
   ];
 }
-
-/** Trabajos del panel: los más recientes (los demás siguen en la conversación). */
 
 /** Métricas de este intento (tokens sin lo que ya llevaba la conversación que continúa, y tiempo) y,
  *  solo si se paga por uso (work/billing.ts), su precio y el de toda la tarea. */
@@ -136,7 +135,6 @@ function dialogOfInbox(i: InboxItem): Dialog | null {
 
 /** Tiempo fuera a partir del cual se marca «Desde que te fuiste» (como presence.rs). */
 const AWAY_MS = 5 * 60_000;
-const seenKey = (taskId: string) => `pilas.vista.${taskId}`;
 
 /**
  * Desde cuándo no veías esta tarea (docs/UX-CONVERSACION.md §12): la última vez que la dejaste
@@ -147,9 +145,9 @@ function useAwaySince(taskId: string): number | null {
   const returned = useWork((s) => s.returned);
   const [since, setSince] = useState<number | null>(null);
   useEffect(() => {
-    const v = Number(localStorage.getItem(seenKey(taskId)) || 0);
+    const v = lastSeen(taskId);
     setSince(v && Date.now() - v >= AWAY_MS ? v : null);
-    const save = () => localStorage.setItem(seenKey(taskId), String(Date.now()));
+    const save = () => markSeen(taskId);
     window.addEventListener("beforeunload", save);
     return () => {
       // Un instante después: en desarrollo React desmonta y vuelve a montar al abrir, y guardar ya
@@ -167,39 +165,6 @@ function useAwaySince(taskId: string): number | null {
   return since;
 }
 
-/** «Ficha»: la tarjeta con lo demás de la tarea (hecho cuando, fecha, proyecto, hito, notas). Se abre bajo su botón. */
-function TaskSheet({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", away, true);
-    window.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  return (
-    <span className="sheet-wrap" ref={ref}>
-      <button type="button" className="linkbtn sheet-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        Ficha
-      </button>
-      {open && (
-        <div className="pop-menu below task-sheet" role="dialog" aria-label="Ficha de la tarea">
-          {children}
-        </div>
-      )}
-    </span>
-  );
-}
-
 export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "need" | "delivery" }) {
   const cached = useWork((s) => s.tasks[id]);
   const awaySince = useAwaySince(id);
@@ -207,8 +172,8 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   // decisión que te espera («need») o a la última entrega («delivery»). Resaltado un momento.
   useEffect(() => {
     if (!focus) return;
-    if (focus === "need" || focus === "delivery") setTab("chat");
-    const sel = focus === "proposals" ? ".task .proposal" : focus === "need" ? ".conv-scroll [data-need]" : ".task .deliver";
+    setTab("chat");
+    const sel = focus === "proposals" ? ".conv-scroll .proposal" : focus === "need" ? ".conv-scroll [data-need]" : ".task .deliver";
     let tries = 0;
     const t = window.setInterval(() => {
       const all = document.querySelectorAll<HTMLElement>(sel);
@@ -223,8 +188,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   }, [focus, id]);
   const projects = useWork((s) => s.projects);
   const openRuns = useWork((s) => s.runs);
-  // Lo que te necesita en cualquier parte: el contador de la pestaña «Actividad».
-  const needsCount = useNeeds().length;
   const [task, setTask] = useState<Task | null>(cached ?? null);
   const [missing, setMissing] = useState(false);
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -236,14 +199,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const [draftPerm, setDraftPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
   /** Conversación o Resultados (F2.7). */
   const [tab, setTab] = useState<"chat" | "results">("chat");
   const [attemptOpen, setAttemptOpen] = useState(false);
   /** Descartar con cambios en la carpeta: cuántos archivos (abre el diálogo). */
   const [discardApplied, setDiscardApplied] = useState<number | null>(null);
-  /** Ejecución para la que ya se eligió la pestaña al abrir (en revisión con cambios → Resultados). */
-  const autoTab = useRef<string | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const reloadRuns = useCallback(async () => {
@@ -262,7 +222,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     setTab("chat");
     setAttemptOpen(false);
     setDiscardApplied(null);
-    autoTab.current = null;
     setDraftModel("");
     setDraftPerm(null);
     void getTask(id)
@@ -358,22 +317,20 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     resultsRef.current?.scrollTo(0, 0);
   }, [tab, shown?.id]);
 
-  // Al abrir una tarea en revisión que cambió archivos, se ve primero lo que hizo (Resultados).
-  useEffect(() => {
-    if (!shown || files === null || autoTab.current === shown.id) return;
-    autoTab.current = shown.id;
-    if (shown.state === "review" && files.length > 0) setTab("results");
-  }, [shown, files]);
-
   // Los paneles (memoria, skills, …) y `rpc()` hablan con la ejecución abierta.
   useEffect(() => {
     setCurrentRun(isLast && last ? last.id : null);
     return () => setCurrentRun(null);
   }, [isLast, last?.id]);
 
-  // «Contexto» va en el panel de la orilla que pone App.tsx (mismo lugar que «Ahora»): un portal.
+  // Dos portales: el encabezado va en la barra de la ventana (Toolbar.tsx) y la Ficha en la orilla (App.tsx).
   const [ctxSlot, setCtxSlot] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => setCtxSlot(document.getElementById("ctx-slot")), []);
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setCtxSlot(document.getElementById("ctx-slot"));
+    setBarSlot(document.getElementById("tb-slot"));
+  }, []);
+  const fichaOpen = isPanelOpen("now", usePanels());
   /** Lo que te necesita (permiso, pregunta) está a la vista en la conversación. */
   const [needVisible, setNeedVisible] = useState(true);
   const showNeed = () => {
@@ -389,13 +346,11 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
 
   // Vista previa (docs/UX-VISTA-PREVIA.md): lo que crea la ejecución que se ve, funcionando a la derecha.
   const creations = useMemo(() => (shown ? creationsOf(view?.items ?? [], shown.cwd) : []), [view?.items, shown?.id, shown?.cwd]);
-  const [sideTab, setSideTab] = useState<SideTab>("context");
   // El visor (modal): qué creación se ve (`pvSel`) y si está abierto. Ya no es una pestaña de la orilla.
   const [pvSel, setPvSel] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const mountedAt = useRef(Date.now());
   useEffect(() => {
-    setSideTab("context");
     setPvSel(null);
     setViewerOpen(false);
     mountedAt.current = Date.now();
@@ -623,7 +578,6 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
     setPicked(null);
     setAttemptOpen(false);
     setTab("chat");
-    autoTab.current = run.id;
     await reloadRuns();
   }
 
@@ -874,130 +828,58 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
   const sendLabel = !last ? "Ejecutar" : working ? "Encolar: se entrega al terminar" : question ? "Responder" : "Enviar";
   const today = localDate();
 
+  const late = !!task.dueDate && task.dueDate < today && task.status !== "done";
+  const vencida = late && (
+    <Tag small tone="warn">
+      vencida
+    </Tag>
+  );
+  // Una sola línea, en la barra de la ventana: de qué proyecto es, cómo se llama y lo que se abre desde aquí.
+  const head = (
+    <div className="cab">
+      <div className="cab-name">
+        <button type="button" className="cab-project" title={`Ver las conversaciones de ${project?.name ?? "General"}`} onClick={() => navigate({ kind: "project", id: task.projectId })}>
+          {project?.name ?? "General"}
+        </button>
+        <span className="cab-sep" aria-hidden="true">
+          /
+        </span>
+        <h1>
+          <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
+        </h1>
+        {vencida}
+      </div>
+      <div className="cab-acts">
+        {(tab === "results" || !!files?.length) && (
+          <button type="button" className="cab-btn" aria-pressed={tab === "results"} title={tab === "results" ? "Volver a la conversación" : "Los archivos que cambió, con su diferencia"} onClick={() => setTab(tab === "results" ? "chat" : "results")}>
+            Cambios{files?.length ? <span className="n">{files.length}</span> : null}
+          </button>
+        )}
+        {viewable.length > 0 && (
+          <button type="button" className="cab-btn" aria-haspopup="dialog" title="Lo que creó: páginas, imágenes y documentos" onClick={() => { setPvSel(null); setViewerOpen(true); }}>
+            Artifacts<span className="n">{viewable.length}</span>
+          </button>
+        )}
+        <button type="button" className="cab-btn" data-edge="now" aria-pressed={fichaOpen} aria-controls="now-panel" title="Plan, archivos, memoria y datos de la tarea" data-kbd="Ctrl Alt B" onClick={() => togglePanel("now")}>
+          Ficha
+        </button>
+        {canAcceptKey && (
+          <button type="button" className="cab-btn" title="Marcarla hecha: sale del menú y queda en su proyecto" data-kbd="Ctrl Shift Enter" onClick={() => void accept()} disabled={busy}>
+            Cerrar
+          </button>
+        )}
+        <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
+      </div>
+    </div>
+  );
+
   return (
     <div className="task lienzo">
-      <header className="task-head">
-        {/* Una sola línea: volver, el pulso, el título y «Ficha» (lo demás de la tarea vive ahí y en Contexto). */}
-        <div className="task-title-row">
-          <IconButton
-            icon="chevl"
-            className="task-back"
-            label={`Volver a ${project?.name ?? "el proyecto"}`}
-            onClick={() => navigate({ kind: "project", id: task.projectId })}
-          />
-          <Glyph task={task} run={last && last.state !== "closed" ? last : null} />
-          <h1>
-            <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
-          </h1>
-          {task.dueDate && task.dueDate < today && task.status !== "done" && (
-            <Tag small tone="warn">
-              vencida
-            </Tag>
-          )}
-          <div className="spacer" />
-          {/* Cerrar sin ceremonia: en una conversación entregada, la marca de hecha al pasar el ratón por el título (o ⌘⇧Enter). */}
-          {canAcceptKey && <IconButton icon="check" className="title-done" label="Hecha (⌘⇧Enter)" onClick={() => void accept()} disabled={busy} />}
-          <TaskSheet>
-            <div className="ts-row">
-              <span className="ts-l">Hecho cuando</span>
-              <EditableText
-                className="done-when"
-                value={task.doneWhen}
-                title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
-                placeholder="¿Cómo sabremos que está hecha?"
-                onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
-              />
-            </div>
-            <div className="ts-row">
-              <span className="ts-l">Fecha</span>
-              <div className="ts-inline">
-                <input type="date" className="well due" value={task.dueDate ?? ""} aria-label="Fecha" title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
-                <IconButton
-                  icon="sun"
-                  className={task.today ? "is-on" : ""}
-                  label={task.today ? "Quitar de Hoy" : "Para hoy"}
-                  aria-pressed={task.today}
-                  onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
-                />
-                {task.dueDate && task.dueDate < today && task.status !== "done" && (
-                  <Tag small tone="warn">
-                    vencida
-                  </Tag>
-                )}
-              </div>
-            </div>
-            <div className="ts-row">
-              <span className="ts-l">Proyecto</span>
-              <Select
-                variant="quiet"
-                className="project-move"
-                ariaLabel="Proyecto de la tarea"
-                value={task.projectId}
-                title="Mover la tarea a otro proyecto"
-                onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
-                options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
-              />
-            </div>
-            <div className="ts-row">
-              <span className="ts-l">Hito</span>
-              <MilestoneSelect task={task} />
-            </div>
-            <div className="ts-row">
-              <span className="ts-l">Notas</span>
-              <button type="button" className={`linkbtn${task.notes ? " has" : ""}`} aria-expanded={showNotes} onClick={() => setShowNotes((v) => !v)}>
-                {showNotes ? "Ocultar las notas" : task.notes ? "Mostrar las notas •" : "Escribir notas"}
-              </button>
-            </div>
-          </TaskSheet>
-          <MoreMenu below label="Más acciones de la tarea" options={taskMenu} disabled={busy} />
-        </div>
-        {showNotes && (
-          <div className="notes">
-            <EditableText multiline value={task.notes} placeholder={combo("Notas, enlaces, contexto (Ctrl+Enter guarda)…")} onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
-          </div>
-        )}
-        <RoutineRunBanner task={task} run={shown ?? null} />
-      </header>
+      {barSlot && createPortal(head, barSlot)}
+      <RoutineRunBanner task={task} run={shown ?? null} />
 
       <div className="task-body is-conv">
         <section className="chat conv">
-          {shown && (
-            <ViewTabs
-              className="run-tabs"
-              label="Conversación o resultados"
-              value={tab}
-              onPick={setTab}
-              tabs={[
-                { key: "chat", label: "Conversación" },
-                { key: "results", label: "Resultados", count: files?.length, countTitle: files?.length === 1 ? "1 archivo cambiado" : `${files?.length ?? 0} archivos cambiados` },
-              ]}
-              end={
-              <div className="run-meta">
-                {runs.length > 1 ? (
-                  <Select
-                    variant="quiet"
-                    className="attempt"
-                    ariaLabel="Intento que se muestra"
-                    value={shown?.id ?? ""}
-                    onChange={(v) => setPicked(v === last?.id ? null : v)}
-                    title="Intentos de esta tarea"
-                    options={runs.map((r) => ({
-                      value: r.id,
-                      label: `Intento ${r.attempt} de ${runs.length}${r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}`,
-                    }))}
-                  />
-                ) : (
-                  <span className="muted">Intento 1</span>
-                )}
-                <RunWhen run={shown} />
-                <span className="mono cwd" title={shown.cwd}>
-                  {shortPath(shown.cwd)}
-                </span>
-                <RunUsage run={shown} runs={runs ?? []} />
-              </div>
-              }
-            />
-          )}
           {tab === "results" && shown ? (
             <div className="stream results-stream" ref={resultsRef}>
               <ErrorBoundary name="Resultados">
@@ -1018,7 +900,17 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
               since={isLast ? awaySince : null}
               endedAt={shown?.endedAt ?? null}
               tail={
-                isLast && dialogs.length > 0 && dialogs.map((d) => <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />)
+                isLast && (
+                  <>
+                    {/* Lo que propuso para la ruta se decide aquí, donde lo propuso. */}
+                    <ErrorBoundary name="Propuesta">
+                      <TaskProposals taskId={task.id} planning={task.kind === "planning"} review={task.kind === "review"} />
+                    </ErrorBoundary>
+                    {dialogs.map((d) => (
+                      <DialogCard key={d.id} d={d} onReply={(reply) => replyDialog(d.id, reply)} />
+                    ))}
+                  </>
+                )
               }
             >
               {!last && (
@@ -1135,17 +1027,96 @@ export function TaskView({ id, focus }: { id: string; focus?: "proposals" | "nee
       </div>
       {ctxSlot &&
         createPortal(
-          <TaskSide
-            tab={sideTab}
-            onTab={setSideTab}
-            activity={<ActivityBody />}
-            needs={needsCount}
-            context={
+          <>
+            <div className="ficha-head">
+              <h2>Ficha</h2>
+              <IconButton icon="x" label="Guardar la ficha" kbd="Ctrl Alt B" onClick={() => togglePanel("now")} />
+            </div>
+            <div className="scroll">
               <ErrorBoundary name="Contexto">
-                <TaskContext taskId={task.id} projectId={task.projectId} kind={task.kind} run={shown ?? null} view={view} files={files} title={task.title} onOpenResults={openResults} />
+                <TaskContext projectId={task.projectId} run={shown ?? null} view={view} files={files} title={task.title} onOpenResults={openResults} />
               </ErrorBoundary>
-            }
-          />,
+              {shown && (
+                <section className="now-sec">
+                  <div className="now-head">
+                    <h4>{runs.length > 1 ? "Intentos" : "Este intento"}</h4>
+                  </div>
+                  <div className="ficha-rows">
+                    {runs.length > 1 && (
+                      <Select
+                        variant="quiet"
+                        className="attempt"
+                        ariaLabel="Intento que se muestra"
+                        value={shown.id}
+                        onChange={(v) => setPicked(v === last?.id ? null : v)}
+                        title="Intentos de esta tarea"
+                        options={runs.map((r) => ({
+                          value: r.id,
+                          label: `Intento ${r.attempt} de ${runs.length}${r.via === "claude_code" ? " · Claude Code" : r.model ? ` · ${workerLabel(r.model, undefined, true)}` : ""}`,
+                        }))}
+                      />
+                    )}
+                    <RunWhen run={shown} />
+                    <RunUsage run={shown} runs={runs} />
+                    <span className="mono ficha-cwd" title={shown.cwd}>
+                      {shortPath(shown.cwd)}
+                    </span>
+                  </div>
+                </section>
+              )}
+              <section className="now-sec">
+                <div className="now-head">
+                  <h4>La tarea</h4>
+                  {vencida}
+                </div>
+                <div className="ficha-rows">
+                  <div className="ts-row">
+                    <span className="ts-l">Hecho cuando</span>
+                    <EditableText
+                      className="done-when"
+                      value={task.doneWhen}
+                      title={task.doneWhen ? `${task.doneWhen} (clic para editar)` : undefined}
+                      placeholder="¿Cómo sabremos que está hecha?"
+                      onSave={(v) => updateTaskNoted(id, { doneWhen: v }).catch(toastError)}
+                    />
+                  </div>
+                  <div className="ts-row">
+                    <span className="ts-l">Fecha</span>
+                    <div className="ts-inline">
+                      <input type="date" className="well due" value={task.dueDate ?? ""} aria-label="Fecha" title="Fecha" onChange={(e) => void updateTaskNoted(id, { dueDate: e.target.value }).catch(toastError)} />
+                      <IconButton
+                        icon="sun"
+                        className={task.today ? "is-on" : ""}
+                        label={task.today ? "Quitar de Hoy" : "Para hoy"}
+                        aria-pressed={task.today}
+                        onClick={() => void updateTaskNoted(id, { today: !task.today }).catch(toastError)}
+                      />
+                    </div>
+                  </div>
+                  <div className="ts-row">
+                    <span className="ts-l">Proyecto</span>
+                    <Select
+                      variant="quiet"
+                      className="project-move"
+                      ariaLabel="Proyecto de la tarea"
+                      value={task.projectId}
+                      title="Mover la tarea a otro proyecto"
+                      onChange={(v) => void updateTaskNoted(id, { projectId: v }).catch(toastError)}
+                      options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))}
+                    />
+                  </div>
+                  <div className="ts-row">
+                    <span className="ts-l">Hito</span>
+                    <MilestoneSelect task={task} />
+                  </div>
+                  <div className="notes">
+                    <span className="ts-l">Notas</span>
+                    <EditableText multiline value={task.notes} placeholder={combo("Notas, enlaces, contexto (Ctrl+Enter guarda)…")} onSave={(v) => updateTaskNoted(id, { notes: v }).catch(toastError)} />
+                  </div>
+                </div>
+              </section>
+            </div>
+          </>,
           ctxSlot,
         )}
       {viewerOpen && shown && (

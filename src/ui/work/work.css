@@ -8,7 +8,7 @@
    encoge sola al abrir o cerrar el menú y el Contexto (docs/UX-CONVERSACION.md §15). */
 .conv { position: relative; container: conv / inline-size; }
 .stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: #c8d2e0 transparent; padding: 18px 20px 28px; }
-.conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
+.conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
 .me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in 240ms var(--ease-out) both; }
 .me > div { padding: 10px 15px; border-radius: 16px 16px 6px 16px; background: var(--accent-soft); color: var(--text); font-size: var(--fs, 14px); line-height: 1.5; overflow-wrap: anywhere; }
 .me > small { font-size: 11.5px; color: var(--faint); }
@@ -79,7 +79,7 @@
 .sys::before, .sys::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--hairline); }
 .sys.is-fail { color: var(--err); }
 .conv-dock { position: relative; padding: 10px 20px 14px; border-top: 1px solid var(--hairline); }
-.conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
+.conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
 .plan-dots { display: inline-flex; gap: 3px; margin-left: 2px; vertical-align: 1px; }
 .plan-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(31, 58, 138, 0.18); }
 .plan-dots i.is-on { background: var(--accent); }
@@ -151,7 +151,7 @@
 .away-sep { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0 2px 58px; font-size: 12.5px; font-weight: 600; color: var(--warn-ink); }
 .away-sep .lbl { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--warn-soft); }
 .away-sep .rule { height: 1px; background: var(--warn); opacity: 0.45; }
-.away-bar { position: sticky; top: -18px; z-index: 5; display: flex; align-items: center; gap: 12px; max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1160px); margin: -6px auto 10px; padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; box-shadow: var(--sh-xs); }
+.away-bar { position: sticky; top: -18px; z-index: 5; display: flex; align-items: center; gap: 12px; max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); margin: -6px auto 10px; padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; box-shadow: var(--sh-xs); }
 .away-bar .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .away-bar .linkbtn { flex: none; color: var(--warn-ink); font-weight: 600; }
 .away-bar .iconbtn { flex: none; color: var(--warn-ink); }
@@ -491,5 +491,5 @@
 .sline .quiet { flex: none; color: var(--warn); font-weight: 600; }
 /* Lo que hace se corta con «…»; el aviso de silencio no: va fuera del recorte. */
 .sline .what { display: flex; align-items: center; gap: 6px; }
-.sline .what > .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sline .what > :is(.act, b) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sline .quiet.hard { color: var(--err); }

@@ -1,7 +1,45 @@
 /* Proyecto (views/Project.tsx; F5.4): la vista vive en ViewPanel (ui/View.tsx) con el encabezado que se
    desplaza; aquí solo lo propio del proyecto, con tokens. Filas, alta rápida, selección y tablero. */
 
-/* ----- Encabezado: carpeta y «Sus tareas usan» ----- */
+/* ----- Ficha del proyecto: objetivo, carpeta y «Sus tareas usan» ----- */
+.pj-ficha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 6px;
+  font-size: 13px;
+  animation: rise-in var(--t-move) var(--ease-out);
+}
+/* El encabezado y la lista comparten columna: los títulos quedan bajo el nombre del proyecto. */
+.project :is(.vp-head, .vp-tabs-row) {
+  width: 100%;
+  max-width: 1160px;
+  margin-inline: auto;
+}
+.project .vp-body:not(.is-wide) > .vp-inner {
+  max-width: 1120px;
+}
+.pj-ficha-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.pj-ficha-end > .btn {
+  margin-left: auto;
+}
+.pj-addtab,
+.pj-more {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.pj-more {
+  justify-self: start;
+  margin: 4px 0 0 34px;
+}
+.project .start {
+  margin-bottom: 0;
+}
 .project .pf {
   margin: 0;
 }
@@ -27,60 +65,6 @@
   color: var(--muted);
 }
 
-/* ----- Alta rápida: un campo tallado que crece con el texto; los botones aparecen al escribir ----- */
-.pj-add {
-  display: grid;
-  gap: 8px;
-}
-.pj-add-box {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  min-height: 40px;
-  padding: 4px 6px 4px 12px;
-  border-radius: var(--r-m);
-  background: var(--well-bg);
-  box-shadow: var(--sh-well);
-  transition: box-shadow var(--t-quick);
-}
-.pj-add-box:focus-within {
-  outline: 2px solid rgba(31, 58, 138, 0.35);
-  outline-offset: 2px;
-}
-.pj-add-box.is-drop {
-  outline: 2px dashed rgba(31, 58, 138, 0.45);
-  outline-offset: 2px;
-}
-.pj-add-text {
-  flex: 1;
-  min-width: 0;
-  min-height: 32px;
-  max-height: 168px;
-  padding: 6px 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  resize: none;
-  overflow-y: auto;
-  font: 13.5px/1.45 var(--font);
-  color: var(--text);
-}
-.pj-add-text::placeholder {
-  color: var(--faint);
-}
-.pj-add-text:focus {
-  outline: none;
-}
-.pj-add-box .compose-tools {
-  align-self: center;
-}
-.pj-add-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 0 2px 4px;
-}
-
 /* ----- Lista: grupos con rótulo y filas que se iluminan al pasar ----- */
 .pj-list {
   display: grid;
@@ -99,6 +83,7 @@
   color: var(--muted);
 }
 .pj-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -123,19 +108,25 @@
   background: var(--accent-soft);
   box-shadow: none;
 }
+/* La casilla ocupa el lugar del estado mientras pasas el cursor o eliges varias. */
 .pj-check {
-  flex: none;
+  position: absolute;
+  left: 11px;
   width: 15px;
   height: 15px;
-  margin: 0 -2px 0 0;
+  margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
   opacity: 0;
 }
-.pj-row:hover .pj-check,
-.pj-row:focus-within .pj-check,
-.pj-row.is-selecting .pj-check {
+.pj-row > .st-icon {
+  transition: opacity var(--t-quick);
+}
+.pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check {
   opacity: 1;
+}
+.pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check ~ .st-icon {
+  opacity: 0;
 }
 .pj-main {
   flex: 1;
@@ -145,24 +136,27 @@
   gap: 1px;
 }
 .pj-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.35;
   color: var(--text);
 }
 .pj-sub {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--muted);
 }
 /* El hito no le quita el lugar al título: se corta él (dice su nombre al pasar el ratón). */
 .pj-ms {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 40%;
+  max-width: 180px;
   display: flex;
 }
 /* Los botones de la fila se revelan al pasar el ratón; «para hoy» encendido se queda a la vista. */
@@ -192,11 +186,52 @@
 .pj-act.is-done:active {
   transform: scale(0.94);
 }
-.pj-row :is(.pj-act.is-done, .pj-act.is-sun:not(.is-on), .pj-act.is-run, .more-menu) {
+/* Quién y cuándo, en su columna; al pasar el cursor ahí mismo aparecen las acciones. */
+.pj-who,
+.pj-when {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: opacity var(--t-quick);
+}
+.pj-when {
+  min-width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pj-today {
+  flex: none;
+  display: grid;
+  color: var(--warn);
+}
+.pj-acts {
+  position: absolute;
+  right: 6px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-quick);
+}
+.pj-row:is(:hover, :focus-within) > .pj-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pj-row:is(:hover, :focus-within) > :is(.pj-who, .pj-when) {
   opacity: 0;
 }
-.pj-row:is(:hover, :focus-within) :is(.pj-act, .more-menu) {
-  opacity: 1;
+@container vp (max-width: 620px) {
+  .pj-who {
+    display: none;
+  }
+  /* Las acciones necesitan su lugar: el título se los deja. */
+  .pj-row:is(:hover, :focus-within) > .pj-main {
+    margin-right: 60px;
+  }
 }
 
 /* ----- Selección múltiple: la barra de abajo, siempre a la vista mientras eliges ----- */

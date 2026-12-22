@@ -1,15 +1,16 @@
 /**
- * Inicio (F5.2, docs/UX-INICIO-Y-NAVEGACION.md): «Necesita tu atención», con cada aviso atendido ahí
- * mismo. La tarjeta confirma el resultado en su lugar, se cierra y los vecinos se acomodan; quitarla (×)
- * y «Marcar hecha» se pueden deshacer (5 s o Ctrl+Z). Los grupos siguen el orden del menú y nada más
- * brinca. En pantallas anchas, el aviso completo se ve a un lado. «Ahora» es el panel de la derecha
- * (NowPanel.tsx).
+ * Inicio (docs/UX-INICIO-Y-NAVEGACION.md) contesta tres preguntas: qué está en tu turno, qué trabaja y qué
+ * entregó mientras no estabas. «Tu turno» se atiende ahí mismo: la tarjeta confirma el resultado en su lugar,
+ * se cierra y las vecinas se acomodan; quitarla (×) y «Marcar hecha» se pueden deshacer (5 s o Ctrl+Z). Lo de
+ * la derecha sale de las mismas conversaciones que el menú (work/conversations.ts): dan la misma cuenta.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { navigate, type Route } from "../nav";
 import {
   allowAndRetry,
   getSetting,
+  listTasks,
+  localDate,
   RETRY_MESSAGE,
   GENERAL,
   openRoutineOutput,
@@ -30,15 +31,18 @@ import {
   type RoutineOutcome,
   type Task,
 } from "../work/api";
-import { dialogAnswered } from "../pi/runViews";
+import { ACTIVE_STATES, dialogAnswered } from "../pi/runViews";
 import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
-import { fmtAgo, toastError } from "../components/ui";
-import { kbd } from "../ui/keys";
+import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
+import { combo, kbd } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
-import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
-import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, Tag, useBump, type IconName, type StateTone } from "../ui";
+import type { Conversations } from "../work/conversations";
+import type { Conv } from "../work/menu";
+import { minutes } from "../work/running";
+import { markSeen } from "../work/seen";
+import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone } from "../ui";
 import { useModels } from "../work/catalog";
-import { ActivityBody } from "./NowPanel";
+import { StartBox } from "../components/StartBox";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { needsPiModel } from "../work/onboarding";
 import "./Home.css";
@@ -102,8 +106,7 @@ function plain(md: string): string {
 type Model = {
   kind: Kind;
   title: string;
-  /** Dos renglones en la tarjeta; completo en el detalle. */
-  body: string;
+  /** Lo que dice el aviso, completo. */
   full: string;
   tags: { text: string; code?: boolean; title?: string }[];
   dialog: { id: string; method: string; options: string[]; placeholder?: string } | null;
@@ -112,7 +115,7 @@ type Model = {
   reply: "dialog" | "prompt" | null;
 };
 
-function describe(item: InboxItem, task: Task | undefined, files: number | undefined): Model {
+function describe(item: InboxItem, task: Task | undefined): Model {
   const payload = parsePayload(item.payload);
   const routine = item.kind === "routine" ? routineOutcome(item) : null;
   const dialog =
@@ -143,7 +146,6 @@ function describe(item: InboxItem, task: Task | undefined, files: number | undef
     }
   } else if (item.kind === "review") {
     kind = "review";
-    if (files) tags.push({ text: files === 1 ? "1 archivo" : `${files} archivos` });
   } else if (item.kind === "failure") {
     kind = "failure";
   } else if (routine) {
@@ -165,7 +167,7 @@ function describe(item: InboxItem, task: Task | undefined, files: number | undef
     kind = "info";
   }
   if (!full && item.title && item.title !== title) full = item.title;
-  return { kind, title, body: full.replace(/\s*\n\s*/g, " "), full, tags, dialog, routine, reply };
+  return { kind, title, full, tags, dialog, routine, reply };
 }
 
 // ─────────────────────── Resolver una tarjeta ───────────────────────
@@ -428,14 +430,14 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
 }
 
 /** Caja de respuesta: crece con el texto; Enter envía. Vacía, tiembla en lugar de avisar. */
-function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void; big?: boolean }) {
+function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const grow = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, big ? 64 : 32), 132)}px`;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 32), 132)}px`;
   };
   const send = async () => {
     if (sending) return;
@@ -454,7 +456,6 @@ function ReplyBox({ placeholder, onSend, onOpen, big }: { placeholder: string; o
         rows={1}
         placeholder={placeholder}
         value={text}
-        style={big ? { height: 64 } : undefined}
         onChange={(e) => {
           setText(e.target.value);
           grow(e.target);
@@ -525,20 +526,16 @@ function AttCard({
   fx,
   entering,
   flashSeq,
-  selected,
   ctx,
   project,
-  onPick,
 }: {
   item: InboxItem;
   model: Model;
   fx: Fx | undefined;
   entering: boolean;
   flashSeq: number;
-  selected: boolean;
   ctx: Ctx;
   project?: Project;
-  onPick: (id: string) => void;
 }) {
   const k = KIND[model.kind];
   const box = useRef<HTMLElement>(null);
@@ -571,9 +568,9 @@ function AttCard({
   const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
   const gone = fx?.phase === "gone";
   return (
-    <div className={`att-card${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}${selected ? " is-sel" : ""}`} data-id={item.id}>
+    <div className={`att-card${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}`} data-id={item.id}>
       <div className="in">
-        <article ref={box} className="att-box" tabIndex={-1} data-card={item.id} onClick={() => onPick(item.id)} onFocus={() => onPick(item.id)}>
+        <article ref={box} className="att-box" tabIndex={-1} data-card={item.id}>
           <div className="card-hd">
             <StateBadge tone={k.tone} icon={k.icon}>
               {k.label}
@@ -592,7 +589,7 @@ function AttCard({
               }}
             />
           </div>
-          {model.body && <div className="card-body">{model.body}</div>}
+          {model.full && <div className="card-body">{model.full}</div>}
           {model.reply ? (
             <>
               {model.tags.length > 0 && (
@@ -641,62 +638,7 @@ function GroupLabel({ project, count }: { project: Project | undefined; count: n
   );
 }
 
-/** En pantallas anchas: el aviso completo, sin salir de Inicio. */
-function Detail({ item, model, fx, ctx, project }: { item: InboxItem | null; model: Model | null; fx: Fx | undefined; ctx: Ctx; project?: Project }) {
-  if (!item || !model) return <div className="detail-empty">Elige un aviso para verlo completo aquí, sin salir de Inicio.</div>;
-  const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
-  if (outcome)
-    return (
-      <div className={`big-outcome ${outcome[0]}`}>
-        <Icon name={outcome[1]} drawn />
-        <b>{fx?.label ?? outcome[2]}</b>
-      </div>
-    );
-  const k = KIND[model.kind];
-  return (
-    <div className="detail-body" key={item.id}>
-      <StateBadge tone={k.tone} icon={k.icon}>
-        {k.label}
-      </StateBadge>
-      <h2>{model.title}</h2>
-      <div className="where">
-        {project?.name ?? "General"} · {fmtAgo(item.createdAt) === "ahora" ? "ahora" : `hace ${fmtAgo(item.createdAt)}`}
-      </div>
-      {model.tags.length > 0 && (
-        <div className="card-tags">
-          <Tags model={model} />
-        </div>
-      )}
-      {model.full && <div className="full">{model.full}</div>}
-      {model.reply ? (
-        <ReplyBox big placeholder={model.dialog?.placeholder || "Respóndele aquí (Enter envía)"} onSend={replyHandler(item, model, ctx.resolve)} />
-      ) : (
-        <div className="card-acts">
-          <Actions item={item} model={model} ctx={ctx} project={project} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─────────────────────── Avisos de arriba ───────────────────────
-
-/** «Mientras no estabas» (F2.9): lo que terminó y lo que espera desde que la ventana se quedó sola un buen rato. */
-function AwayNotice() {
-  const a = useAway();
-  if (!a) return null;
-  const list = a.tasks.map((t) => `${t.failed ? "✗" : "✓"} ${t.title}`).join("\n");
-  return (
-    <div className="att-notice away-bar" title={list || undefined}>
-      <span>
-        <strong>Mientras no estabas</strong> <span className="muted">({fmtSpan(a.until - a.since)})</span>: {awayText(a)}
-      </span>
-      <Button variant="ghost" size="sm" onClick={dismissAway}>
-        Entendido
-      </Button>
-    </div>
-  );
-}
 
 /** Primera vez (o sin cuentas): sin un modelo de Pi no corre ninguna tarea. Abre el asistente de primera vez. */
 function NoProviderNotice() {
@@ -745,11 +687,128 @@ function ImportNotice() {
   );
 }
 
+// ─────────────────────── Trabajando · Entregó · Para hoy ───────────────────────
+
+/** Una conversación en un renglón: en qué va, y te lleva al punto justo. */
+function ConvLine({ c, project, time, focus, children }: { c: Conv; project?: Project; time: string; focus?: "delivery"; children?: ReactNode }) {
+  return (
+    <button type="button" className={`now-row is-${c.st}${c.quiet ? " is-quiet" : ""}`} data-flip={c.task.id} title={c.task.title} onClick={() => navigate({ kind: "task", id: c.task.id, focus })}>
+      <StateIcon st={c.st === "new" ? "done" : c.st === "queue" ? "queued" : "working"} />
+      <span className="now-t">{c.task.title}</span>
+      <span className="now-tm">{time}</span>
+      <span className="now-s">
+        {project?.name ?? "General"}
+        {children}
+      </span>
+    </button>
+  );
+}
+
+type Changed = { n: number; added: number; removed: number };
+
+function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<string, Project> }) {
+  const version = useWork((s) => s.tasksVersion);
+  const working = convs.all.filter((c) => c.st === "work" || c.st === "queue").sort((a, b) => Number(a.st === "queue") - Number(b.st === "queue") || (a.run?.startedAt ?? 0) - (b.run?.startedAt ?? 0));
+  const delivered = convs.all.filter((c) => c.st === "new").sort((a, b) => b.at - a.at);
+  const list = useRef<HTMLElement>(null);
+  useTick(15_000, working.length > 0);
+
+  // Cuánto cambió cada entrega (una consulta por intento).
+  const [changed, setChanged] = useState<Record<string, Changed>>({});
+  const asked = useRef(new Set<string>());
+  const runIds = delivered.map((c) => c.run!.id).join();
+  useEffect(() => {
+    for (const id of runIds.split(",").filter(Boolean)) {
+      if (asked.current.has(id)) continue;
+      asked.current.add(id);
+      void runChanges(id)
+        .then((l) => setChanged((m) => ({ ...m, [id]: { n: l.length, added: l.reduce((a, f) => a + f.added, 0), removed: l.reduce((a, f) => a + f.removed, 0) } })))
+        .catch(() => asked.current.delete(id));
+    }
+  }, [runIds]);
+
+  // «Para hoy» solo aparece si marcaste algo.
+  const day = localDate();
+  const [today, setToday] = useState<Task[]>([]);
+  useEffect(() => {
+    void listTasks({ today: day }).then(setToday).catch(toastError);
+  }, [version, day]);
+  const listed = new Set([...working, ...delivered].map((c) => c.task.id));
+  const [allToday, setAllToday] = useState(false);
+  const forToday = today.filter((t) => !listed.has(t.id) && t.status !== "done" && t.status !== "archived");
+
+  useFlip(list, [working.map((c) => c.task.id).join(), delivered.map((c) => c.task.id).join(), forToday.map((t) => t.id).join()]);
+  return (
+    <section className="ini-side" ref={list} aria-label="Lo demás">
+      <h2 className="ini-h">
+        Trabajando {working.length > 0 && <span className="n">{working.length}</span>}
+      </h2>
+      {working.length === 0 && <p className="ini-none">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</p>}
+      {working.map((c) => {
+        const run = c.run;
+        const line = c.st === "queue" ? "en cola" : run && ACTIVE_STATES.has(run.state) ? runLine(run) : null;
+        return (
+          <ConvLine key={c.task.id} c={c} project={projectOf[c.task.projectId]} time={run && c.st === "work" ? minutes(Date.now() - (run.startedAt ?? run.createdAt)) : ""}>
+            {line && ` · ${line}`}
+            {c.extra && <b className={c.quiet ? "quiet" : undefined}> · {c.extra}</b>}
+          </ConvLine>
+        );
+      })}
+      {delivered.length > 0 && (
+        <>
+          <h2 className="ini-h">
+            Entregó mientras no estabas <span className="n">{delivered.length}</span>
+            <button type="button" className="linkbtn" onClick={() => delivered.forEach((c) => markSeen(c.task.id))}>
+              Marcar vistas
+            </button>
+          </h2>
+          {delivered.map((c) => {
+            const f = changed[c.run!.id];
+            return (
+              <ConvLine key={c.task.id} c={c} project={projectOf[c.task.projectId]} time={fmtAgo(c.run!.endedAt ?? c.at)} focus="delivery">
+                {!!f?.n && (
+                  <>
+                    {` · ${f.n === 1 ? "1 archivo" : `${f.n} archivos`} `}
+                    <span className="lines-delta">
+                      <span className="plus">+{f.added}</span>
+                      <span className="minus">−{f.removed}</span>
+                    </span>
+                  </>
+                )}
+              </ConvLine>
+            );
+          })}
+        </>
+      )}
+      {forToday.length > 0 && (
+        <>
+          <h2 className="ini-h">
+            Para hoy <span className="n">{forToday.length}</span>
+          </h2>
+          {(allToday ? forToday : forToday.slice(0, 5)).map((t) => (
+            <button key={t.id} type="button" className="now-row" data-flip={t.id} title={t.title} onClick={() => navigate({ kind: "task", id: t.id })}>
+              <StateIcon st={t.status === "next" ? "next" : t.status === "backlog" ? "todo" : "doing"} />
+              <span className="now-t">{t.title}</span>
+              <span className="now-tm">{t.dueDate ? fmtDue(t.dueDate, day).text : ""}</span>
+              <span className="now-s">{projectOf[t.projectId]?.name ?? "General"}</span>
+            </button>
+          ))}
+          {forToday.length > 5 && (
+            <button type="button" className="linkbtn ini-more" aria-expanded={allToday} onClick={() => setAllToday((v) => !v)}>
+              {allToday ? "Ver menos" : `${forToday.length - 5} más`}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 // ─────────────────────── Inicio ───────────────────────
 
 const inField = (el: Element | null) => !!el && ((el as HTMLElement).isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export function HomeView() {
+export function HomeView({ convs }: { convs: Conversations }) {
   const inbox = useWork((s) => s.inbox);
   const tasks = useWork((s) => s.tasks);
   const projects = useWork((s) => s.projects);
@@ -768,24 +827,7 @@ export function HomeView() {
   }, []);
   const [flashes, setFlashes] = useState<Record<string, number>>({});
   const flash = useCallback((id: string) => setFlashes((f) => ({ ...f, [id]: (f[id] ?? 0) + 1 })), []);
-  const [selected, setSelected] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const detailRef = useRef<HTMLElement>(null);
-  const detailShown = () => !!detailRef.current && getComputedStyle(detailRef.current).display !== "none";
-
-  // Archivos que cambió cada intento para revisar (un dato que sirve para decidir).
-  const [files, setFiles] = useState<Record<string, number>>({});
-  const asked = useRef(new Set<string>());
-  useEffect(() => {
-    for (const i of inbox) {
-      if (i.kind !== "review" || !i.runId || asked.current.has(i.runId)) continue;
-      const runId = i.runId;
-      asked.current.add(runId);
-      void runChanges(runId)
-        .then((list) => setFiles((f) => ({ ...f, [runId]: list.length })))
-        .catch(() => undefined);
-    }
-  }, [inbox]);
 
   // Lo que ya se quitó y lo que vuelve: se limpia cuando la lista de Rust lo confirma.
   useEffect(() => {
@@ -806,7 +848,7 @@ export function HomeView() {
   const displayed = useMemo(() => {
     const ids = new Set(inbox.map((i) => i.id));
     // Un turno terminado es una entrega, no algo «para revisar»: Rust ya no crea esos avisos; si llegara uno
-    // viejo, Inicio no lo muestra (se ve en la conversación y en Actividad).
+    // viejo, Inicio no lo muestra (se ve en la conversación y en «Entregó mientras no estabas»).
     const list = inbox.filter((i) => i.kind !== "review" && fxs.current.get(i.id)?.phase !== "hidden");
     for (const fx of fxs.current.values()) if (!ids.has(fx.item.id) && fx.phase !== "hidden") list.push(fx.item);
     return list;
@@ -848,9 +890,9 @@ export function HomeView() {
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
   const models = useMemo(() => {
     const m: Record<string, Model> = {};
-    for (const i of displayed) m[i.id] = describe(i, i.taskId ? tasks[i.taskId] : undefined, i.runId ? files[i.runId] : undefined);
+    for (const i of displayed) m[i.id] = describe(i, i.taskId ? tasks[i.taskId] : undefined);
     return m;
-  }, [displayed, tasks, files]);
+  }, [displayed, tasks]);
   const total = inbox.filter((i) => i.kind !== "review").length - [...fxs.current.values()].filter((f) => f.phase !== "back" && f.item.kind !== "review" && inbox.some((i) => i.id === f.item.id)).length;
 
   const order = () => [...(scroll.current?.querySelectorAll<HTMLElement>(".att-card:not(.gone)") ?? [])].map((c) => c.dataset.id!);
@@ -912,7 +954,6 @@ export function HomeView() {
             () => {
               if (!live()) return;
               setFx(item.id, { ...fxs.current.get(item.id)!, phase: "hidden" });
-              setSelected((s) => (s === item.id ? null : s));
               if (hadFocus) requestAnimationFrame(() => focusCard(next));
               // Por si Rust nunca lo quita (no debería): vuelve a mostrarse en 10 s.
               window.setTimeout(() => live() && setFx(item.id, null), 10_000);
@@ -940,10 +981,6 @@ export function HomeView() {
     [resolve],
   );
 
-  const pick = useCallback((id: string) => {
-    if (detailShown()) setSelected(id);
-  }, []);
-
   // Llegaste con un clic en el aviso de Windows (F2.5): se trae a la vista y se resalta.
   useEffect(() => {
     if (!attention?.itemId) return;
@@ -952,7 +989,6 @@ export function HomeView() {
       const card = scroll.current?.querySelector<HTMLElement>(`.att-card[data-id="${CSS.escape(id)}"]`);
       card?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
       flash(id);
-      if (detailShown()) setSelected(id);
     });
   }, [attention?.seq, attention?.itemId, flash]);
 
@@ -994,61 +1030,45 @@ export function HomeView() {
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 
-  const sel = selected ? (displayed.find((i) => i.id === selected) ?? null) : null;
-
   return (
-    <div className="inicio">
-      <section className="att" aria-label="Te necesitan">
-        <div className="col-head">
-          <h1>Te necesitan</h1>
-          {total > 0 && <Counter value={total} />}
-        </div>
-        <div className="scroll" ref={scroll}>
+    <div className="inicio lienzo">
+      <div className="scroll" ref={scroll}>
+        <div className="ini-in">
           <NoProviderNotice />
           <ImportNotice />
-          <AwayNotice />
-          {groups.length ? (
-            <>
-              {groups.map(([pid, items]) => (
-                <section key={pid} className="att-group">
-                  <GroupLabel project={projectOf[pid]} count={items.filter((i) => !fxs.current.get(i.id)?.outcome).length} />
-                  <div className="att-cards">
-                    {items.map((i) => (
-                      <AttCard
-                        key={i.id}
-                        item={i}
-                        model={models[i.id]}
-                        fx={fxs.current.get(i.id)}
-                        entering={entering.current.has(i.id)}
-                        flashSeq={flashes[i.id] ?? 0}
-                        selected={selected === i.id}
-                        ctx={ctx}
-                        project={projectOf[pid]}
-                        onPick={pick}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
-              <p className="kb-hint">
-                <kbd>↑</kbd>
-                <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl B")}</kbd> menú
-              </p>
-            </>
-          ) : (
-            <AllClear />
-          )}
-          {/* Inicio = Actividad + lo que te necesita: debajo, lo que corre, lo que entregó, Para hoy y Recientes. */}
-          <ErrorBoundary name="Actividad">
-            <ActivityBody flat skipNeeds />
-          </ErrorBoundary>
+          <StartBox />
+          <div className="ini-cols">
+            <section className="ini-turn" aria-label="Tu turno">
+              <h1 className="ini-h">
+                Tu turno {total > 0 && <Counter value={total} />}
+              </h1>
+              {groups.length ? (
+                <>
+                  {groups.map(([pid, items]) => (
+                    <section key={pid} className="att-group">
+                      <GroupLabel project={projectOf[pid]} count={items.filter((i) => !fxs.current.get(i.id)?.outcome).length} />
+                      <div className="att-cards">
+                        {items.map((i) => (
+                          <AttCard key={i.id} item={i} model={models[i.id]} fx={fxs.current.get(i.id)} entering={entering.current.has(i.id)} flashSeq={flashes[i.id] ?? 0} ctx={ctx} project={projectOf[pid]} />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                  <p className="kb-hint">
+                    <kbd>↑</kbd>
+                    <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl J")}</kbd> siguiente que te espera
+                  </p>
+                </>
+              ) : (
+                <AllClear />
+              )}
+            </section>
+            <ErrorBoundary name="Trabajando">
+              <Side convs={convs} projectOf={projectOf} />
+            </ErrorBoundary>
+          </div>
         </div>
-      </section>
-      <section ref={detailRef} className="panel att-detail" aria-label="Aviso completo">
-        <div className="scroll">
-          <Detail item={sel} model={sel ? models[sel.id] : null} fx={sel ? fxs.current.get(sel.id) : undefined} ctx={ctx} project={sel ? projectOf[sel.projectId ?? GENERAL] : undefined} />
-        </div>
-      </section>
+      </div>
     </div>
   );
 }

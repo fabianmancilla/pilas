@@ -1,0 +1,67 @@
+/**
+ * Las conversaciones abiertas de todos los proyectos, con su estado (work/menu.ts): el menú, el banco, ⌘J e
+ * Inicio leen de aquí, así dan la misma cuenta.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRoute } from "../nav";
+import { ACTIVE_STATES } from "../pi/runViews";
+import { useTick } from "../components/ui";
+import { GENERAL, listTasks, type Task } from "./api";
+import { convOf, menuGroups, type Conv, type MenuGroup } from "./menu";
+import { useNeeds } from "./needs";
+import { seenAt, useSeenVersion } from "./seen";
+import { useWork, type RunEntry } from "./store";
+
+export type Conversations = { groups: MenuGroup[]; all: Conv[]; ready: boolean };
+
+export function useConversations(): Conversations {
+  const route = useRoute();
+  const projects = useWork((s) => s.projects);
+  const runs = useWork((s) => s.runs);
+  const background = useWork((s) => s.background);
+  const version = useWork((s) => s.tasksVersion);
+  const seen = useSeenVersion();
+  const needs = useNeeds();
+  const [open, setOpen] = useState<Task[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void listTasks({ statuses: ["doing", "review"] })
+      .then((l) => alive && setOpen(l))
+      .catch(() => alive && setOpen((o) => o ?? []));
+    return () => {
+      alive = false;
+    };
+  }, [version]);
+  // «Sin novedad» aparece solo con que pase el tiempo.
+  useTick(15_000, Object.keys(background).length > 0);
+  // La que estás viendo ya la viste, aunque su hora se guarde hasta que la dejas.
+  const visited = useRef(new Map<string, number>());
+  const openId = route.kind === "task" ? route.id : null;
+  if (openId) visited.current.set(openId, Date.now());
+
+  const last = useMemo(() => {
+    const m = new Map<string, RunEntry>();
+    for (const e of Object.values(runs)) {
+      const prev = m.get(e.task.id);
+      if (!prev || e.run.attempt > prev.run.attempt) m.set(e.task.id, e);
+    }
+    return m;
+  }, [runs]);
+
+  const minute = Math.floor(Date.now() / 15_000);
+  return useMemo(() => {
+    const tasks = new Map<string, Task>((open ?? []).map((t) => [t.id, t]));
+    // Lo que trabaja (o quedó en cola) aunque su tarea esté en Siguiente; y lo recién cambiado, sin esperar la lista.
+    for (const e of last.values()) if (ACTIVE_STATES.has(e.run.state) || tasks.has(e.task.id)) tasks.set(e.task.id, e.task);
+    const ctx = {
+      needs: new Map(needs.map((n) => [n.taskId, n.kind])),
+      seenAt: (id: string) => (id === openId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
+      background,
+      now: Date.now(),
+    };
+    const all = [...tasks.values()].filter((t) => t.status !== "done" && t.status !== "archived").map((t) => convOf(t, last.get(t.id)?.run ?? null, ctx));
+    const groups = menuGroups(projects, all, GENERAL);
+    return { groups, all: groups.flatMap((g) => g.convs), ready: open !== null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, last, needs, background, projects, openId, seen, minute]);
+}

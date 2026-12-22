@@ -67,10 +67,10 @@ function contextProject(): string | null {
   return null;
 }
 
-export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | "backlog"; onClose: () => void }) {
+export function CommandPalette({ initialMode, projectId: given, onClose }: { initialMode: "now" | "backlog"; /** Proyecto donde se pidió (el «+» del menú, «Nueva tarea» de un proyecto). */ projectId?: string; onClose: () => void }) {
   const projects = useWork((s) => s.projects);
   const [text, setText] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
+  const [chosen, setChosen] = useState<string | null>(given ?? null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
   const [convs, setConvs] = useState<ConversationHit[]>([]);
   const [mem, setMem] = useState<MemHit[]>([]);

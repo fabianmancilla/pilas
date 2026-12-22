@@ -1,22 +1,20 @@
 /**
- * Menú (docs/UX-INICIO-Y-NAVEGACION.md §3 B y §10): vistas del sistema arriba (Inicio, General), la
- * sección Proyectos con su «+», y Rutinas y Ajustes aparte, con lo que corre y lo que te necesita en cada
- * uno. Es un panel de orilla que se recoge hasta sus íconos: ahí los proyectos se ven por sus iniciales y
- * los contadores pasan a la esquina del ícono. Debajo de los proyectos, siempre a la vista, las dos
- * maneras de empezar uno: «Abrir carpeta…» y «Proyecto nuevo» (las dos abren «Nuevo proyecto», §11).
+ * Menú (docs/DESIGN.md › Menú): tus conversaciones por proyecto, con de quién es el turno. Lo que tiene algo
+ * pendiente va arriba y siempre a la vista; de lo demás, tres por proyecto y «N más». Al pie, el banco (los
+ * lugares para tareas a la vez) y las vistas del sistema. Es un panel de orilla que se recoge hasta sus
+ * íconos: ahí cada proyecto se ve por sus iniciales, con lo que corre o te espera en la esquina.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { archiveProjectNoted, turnsTitle, unarchiveProjectNoted, useWork, waitingTurns } from "../work/store";
-import { closeOverlay, collapse, Counter, Icon, IconButton, notify, replay, type IconName } from "../ui";
+import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
+import type { Conversations } from "../work/conversations";
+import { steadyConvs, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
+import { closeOverlay, Counter, Icon, IconButton, notify, replay, StateIcon, useFlip, type IconName, type TaskState } from "../ui";
 import { kbd } from "../ui/keys";
-import { useQuietCount } from "../ui/work/Running";
 import { useMemoryReview } from "../work/memory";
-
-type Live = { working: boolean; attention: number; /** «Qué hace ahora» bajo el nombre del proyecto (solo si algo corre ahí). */ what: string | null; need: boolean; n: number };
-
+import { Bank } from "./Bank";
 
 /** Los proyectos archivados, plegados al final de la lista: de aquí vuelven. */
 function ArchivedProjects({ projects }: { projects: Project[] }) {
@@ -70,197 +68,178 @@ export function initials(name: string): string {
   return w.slice(0, 1).toUpperCase() + w.slice(1, 2).toLowerCase();
 }
 
-function NavLink({
-  icon,
-  label,
-  current,
-  live,
-  onClick,
-  tip,
-  proj,
-  add,
-  extra,
-}: {
-  icon: IconName;
-  label: string;
-  current: boolean;
-  live?: Live;
-  onClick: () => void;
-  tip?: string;
-  proj?: boolean;
-  /** Una acción para empezar algo («Abrir carpeta…»), no un lugar: más tenue. */
-  add?: boolean;
-  extra?: React.ReactNode;
-}) {
-  const n = live?.attention ?? 0;
-  const working = !!live?.working;
-  const what = live?.what ?? null;
+/** Una vista del sistema (Equipo, Memoria, Rutinas, Ajustes): ícono y nombre. */
+function Tool({ icon, label, tip, current, onClick, extra }: { icon: IconName; label: string; tip: string; current: boolean; onClick: () => void; extra?: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      className={`nav-link${proj ? " proj" : ""}${add ? " add" : ""}${what ? " has-what" : ""}`}
-      aria-current={current ? "page" : undefined}
-      title={tip ?? label}
-      onClick={() => {
-        closeOverlay();
-        onClick();
-      }}
-    >
+    <button type="button" className="nav-tool" aria-current={current ? "page" : undefined} title={tip} aria-label={label} onClick={() => (closeOverlay(), onClick())}>
       <Icon name={icon} />
-      {/* Las iniciales y el contador del riel repiten lo de al lado: los lectores de pantalla no los leen dos veces. */}
-      {proj && (
-        <span className="init" aria-hidden="true">
-          {initials(label)}
-        </span>
-      )}
-      <span className="nav-txt">
-        <span className="label">{label}</span>
-        {what && (
-          <span className={`now-what${live?.need ? " is-need" : ""}`} aria-live="polite">
-            {what}
-          </span>
-        )}
-      </span>
+      <span className="label">{label}</span>
       {extra}
-      {working && <span className="live" />}
-      {n > 0 && <Counter value={n} />}
-      {working && <span className="live rail-live" aria-hidden="true" />}
-      {n > 0 && (
-        <span className="counter rail-badge" aria-hidden="true">
-          {n}
-        </span>
-      )}
     </button>
   );
 }
 
-export function Sidebar({ onNewTask, running, onRunning }: { onNewTask: () => void; /** «En marcha» abierta. */ running: boolean; onRunning: () => void }) {
+const ICON: Record<Exclude<ConvState, "idle">, TaskState> = { turn: "need", fail: "fail", work: "working", queue: "queued", new: "done" };
+const SAYS: Record<ConvState, string> = { turn: "tu turno", fail: "falló", work: "trabajando", queue: "en cola", new: "entregó y no la has visto", idle: "" };
+
+function ConvRow({ c, current }: { c: Conv; current: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`conv-row is-${c.st}${c.quiet ? " is-quiet" : ""}`}
+      data-flip={c.task.id}
+      data-conv={c.task.id}
+      aria-current={current ? "page" : undefined}
+      title={c.task.title}
+      // Lo que te espera se abre en la decisión; lo que entregó, en la entrega.
+      onClick={() => (closeOverlay(), navigate({ kind: "task", id: c.task.id, focus: c.st === "turn" ? "need" : c.st === "fail" || c.st === "new" ? "delivery" : undefined }))}
+    >
+      {c.st === "idle" ? <span className="st-icon" /> : <StateIcon st={ICON[c.st]} label={SAYS[c.st]} />}
+      <span className="conv-t">{c.task.title}</span>
+      {c.what && <small>{c.what}</small>}
+    </button>
+  );
+}
+
+function ProjectGroup({ g, openId, current, hold, onNew }: { g: MenuGroup; openId: string | null; current: boolean; hold: boolean; onNew: (projectId: string) => void }) {
+  const [all, setAll] = useState(false);
+  const p = g.project;
+  const general = p.id === GENERAL;
+  const order = useRef<string[]>([]);
+  const next = visibleConvs(g.convs, all, openId);
+  const rows = steadyConvs(order.current, next.shown, hold);
+  useLayoutEffect(() => {
+    order.current = rows.map((c) => c.task.id);
+  });
+  const ask = g.convs.filter((c) => c.st === "turn" || c.st === "fail").length;
+  const working = g.convs.some((c) => c.st === "work");
+  return (
+    <section className="pj-group" data-project={p.id}>
+      <div className="pj-gh">
+        <button type="button" className="nav-link proj" aria-current={current ? "page" : undefined} title={p.goal ? `${p.name}\n${p.goal}` : p.name} onClick={() => (closeOverlay(), navigate({ kind: "project", id: p.id }))}>
+          <span className="init" aria-hidden="true">
+            {initials(p.name)}
+          </span>
+          <span className="label">{p.name}</span>
+          {working && <span className="live rail-live" aria-hidden="true" />}
+          {ask > 0 && (
+            <span className="counter rail-badge" aria-hidden="true">
+              {ask}
+            </span>
+          )}
+        </button>
+        {!general && <IconButton icon="check" className="pj-gx" label={`Cerrar el proyecto ${p.name} (vuelve desde Cerrados)`} onClick={() => void archiveProjectNoted(p)} />}
+        <IconButton icon="plus" className="pj-gx" label={`Nueva tarea en ${p.name}`} onClick={() => onNew(p.id)} />
+      </div>
+      <div className="conv-rows">
+        {rows.map((c) => (
+          <ConvRow key={c.task.id} c={c} current={openId === c.task.id} />
+        ))}
+        {(next.more > 0 || all) && (
+          <button type="button" className="conv-more" data-flip={`mas:${p.id}`} aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {all ? "Ver menos" : `${next.more} más`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function Sidebar({
+  convs,
+  onNewTask,
+  running,
+  onRunning,
+  onNext,
+}: {
+  convs: Conversations;
+  /** Abre «Nueva tarea o buscar», en un proyecto si se dice. */
+  onNewTask: (projectId?: string) => void;
+  /** «En marcha» abierta. */
+  running: boolean;
+  onRunning: () => void;
+  /** Ir a la siguiente que te espera. */
+  onNext: () => void;
+}) {
   const route = useRoute();
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
-  const inbox = useWork((s) => s.inbox);
-  // Lo que Inicio muestra: los avisos abiertos que no son «para revisar» (un turno terminado es una entrega).
-  const shown = useMemo(() => inbox.filter((i) => i.kind !== "review"), [inbox]);
-  const pool = useWork((s) => s.pool);
   const routinesPaused = useWork((s) => s.routines.paused);
-  // Proyecto de la tarea abierta, para resaltar su proyecto en el menú.
-  const taskProject = useWork((s) => (route.kind === "task" ? (s.tasks[route.id]?.projectId ?? null) : null));
-  const [listOpen, setListOpen] = useState(() => localStorage.getItem("pilas-proyectos") !== "0");
   const list = useRef<HTMLDivElement>(null);
   const known = useRef<Set<string> | null>(null);
-
-  const live = useMemo(() => {
-    const m: Record<string, Live> = {};
-    const get = (id: string) => (m[id] ??= { working: false, attention: 0, what: null, need: false, n: 0 });
-    for (const e of Object.values(runs)) {
-      if (!ACTIVE_STATES.has(e.run.state)) continue;
-      const l = get(e.task.projectId);
-      l.working = true;
-      if (e.run.state === "needs_you") l.need = true;
-      else if (e.run.state !== "queued" && e.run.state !== "waiting") {
-        l.n++;
-        l.what ??= e.run.activity ?? null;
-      }
-    }
-    for (const v of Object.values(m)) v.what = v.need ? "te necesita" : v.n > 1 ? `${v.n} trabajando` : v.n === 1 ? (v.what ?? "trabajando") : null;
-    for (const i of shown) get(i.projectId ?? GENERAL).attention++;
-    return m;
-  }, [runs, shown]);
+  const [hold, setHold] = useState(false);
+  const openId = route.kind === "task" ? route.id : null;
+  const waiting = convs.all.filter((c) => c.st === "turn" || c.st === "fail").length;
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
+  const memoryReview = useMemoryReview();
+  useFlip(list, [convs.all.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`).join(), hold], convs.ready);
 
-  // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de archivados) se
-  // resalta un momento en su lugar.
+  // Un proyecto que acaba de aparecer (lo creaste, abriste una carpeta o volvió de cerrados) se resalta un
+  // momento en su lugar.
   useLayoutEffect(() => {
     const ids = new Set(projects.map((p) => p.id));
     const before = known.current;
     known.current = ids;
-    if (!before) return;
+    if (!before?.size) return;
     for (const id of ids) {
       if (before.has(id)) continue;
-      const el = list.current?.querySelector<HTMLElement>(`[data-project="${id}"] > .nav-link`);
+      const el = list.current?.querySelector<HTMLElement>(`[data-project="${id}"] .nav-link`);
+      el?.scrollIntoView({ block: "nearest" });
       if (el) replay(el, "flash-bg");
     }
   }, [projects]);
-
-  const isOn = (id: string) => (route.kind === "project" && route.id === id) || (route.kind === "task" && taskProject === id);
-  const general = projects.find((p) => p.id === GENERAL);
-  const others = projects.filter((p) => p.id !== GENERAL);
-  const toggleList = async () => {
-    const open = !listOpen;
-    localStorage.setItem("pilas-proyectos", open ? "1" : "0");
-    if (open) {
-      setListOpen(true);
-      requestAnimationFrame(() => list.current && void collapse(list.current, true));
-    } else {
-      if (list.current) await collapse(list.current, false);
-      setListOpen(false);
-    }
-  };
-  const waiting = waitingTurns(pool.turns);
-  const memoryReview = useMemoryReview();
-  const quiet = useQuietCount();
-  // Cuenta tareas, no subagentes: esos van en «En marcha».
-  const poolText = [`${pool.active} de ${pool.maxActive} tareas`, pool.queued > 0 && `${pool.queued} en cola`].filter(Boolean).join(" · ");
+  // La conversación abierta queda a la vista en el menú (llegaste por un aviso, por ⌘J o con ⌘K).
+  useEffect(() => {
+    if (openId) list.current?.querySelector(`[data-conv="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [openId]);
 
   return (
     <aside className="panel nav-panel" id="nav-panel" aria-label="Navegación">
       <div className="nav-top">
-        <button type="button" className="newtask" title="Nueva tarea" data-kbd="Ctrl K" onClick={onNewTask}>
+        <button type="button" className="newtask" title="Nueva tarea o buscar" data-kbd="Ctrl K" onClick={() => onNewTask()}>
           <Icon name="plus" />
-          <span>Nueva tarea</span>
+          <span>Nueva tarea o buscar</span>
           <kbd>{kbd("Ctrl K")}</kbd>
         </button>
       </div>
 
-      <div className="scroll">
-        <nav className="nav" aria-label="Vistas">
-          <NavLink icon="home" label="Inicio" current={route.kind === "home"} live={{ working: false, attention: shown.length, what: null, need: false, n: 0 }} onClick={() => navigate({ kind: "home" })} />
-          {general && (
-            <NavLink icon="tray" label="General" tip="General: tareas sueltas" current={isOn(GENERAL)} live={live[GENERAL]} onClick={() => navigate({ kind: "project", id: GENERAL })} />
-          )}
+      <div
+        className="scroll"
+        onPointerEnter={() => {
+          list.current?.querySelectorAll("[data-flip]").forEach((e) => e.getAnimations().forEach((a) => a.finish()));
+          setHold(true);
+        }}
+        onPointerLeave={() => setHold(false)}
+      >
+        <nav className="nav" aria-label="Inicio">
+          <button type="button" className="nav-link" aria-current={route.kind === "home" ? "page" : undefined} title="Inicio" onClick={() => (closeOverlay(), navigate({ kind: "home" }))}>
+            <Icon name="home" />
+            <span className="label">Inicio</span>
+            {waiting > 0 && <span className="nav-ask">{waiting} en tu turno</span>}
+            {waiting > 0 && (
+              <span className="counter rail-badge" aria-hidden="true">
+                {waiting}
+              </span>
+            )}
+          </button>
         </nav>
-        <div className="nav-sec">
-          <h3>Proyectos</h3>
-          <IconButton icon="plus" label="Abrir una carpeta o crear un proyecto" onClick={() => navigate({ kind: "new-project", focus: "new" })} />
-          <IconButton icon="chev" label={listOpen ? "Ocultar proyectos" : "Mostrar proyectos"} aria-expanded={listOpen} onClick={() => void toggleList()} />
-        </div>
-        <div ref={list} className={`nav-projects${listOpen ? "" : " closed"}`}>
-          {others.map((p) => (
-            <div key={p.id} data-project={p.id} className="proj-row">
-<div className="nav-item">
-                              <NavLink proj icon="folder" label={p.name} tip={p.goal ? `${p.name}\n${p.goal}` : p.name} current={isOn(p.id)} live={live[p.id]} onClick={() => navigate({ kind: "project", id: p.id })} />
-                <button type="button" className="nav-x" title="Cerrar el proyecto (vuelve desde Cerrados o con el conmutador de la barra)" aria-label={`Cerrar el proyecto ${p.name}`} onClick={(e) => { e.stopPropagation(); void archiveProjectNoted(p); }}>
-                  <Icon name="check" small />
-                </button>
-              </div>
-            </div>
+        <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
+          {convs.groups.map((g) => (
+            <ProjectGroup key={g.project.id} g={g} openId={openId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
           ))}
-          <ArchivedProjects projects={projects} />
         </div>
-        <div className="proj-add">
-          {others.length === 0 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
-          <NavLink
-            add
-            icon="folderOpen"
-            label="Abrir carpeta…"
-            tip="Abrir una carpeta que ya tienes"
-            current={route.kind === "new-project" && route.focus !== "new"}
-            onClick={() => navigate({ kind: "new-project", focus: "open" })}
-          />
-          <NavLink
-            add
-            icon="folderPlus"
-            label="Proyecto nuevo"
-            tip="Proyecto nuevo, con su propia carpeta"
-            current={route.kind === "new-project" && route.focus === "new"}
-            onClick={() => navigate({ kind: "new-project", focus: "new" })}
-          />
-        </div>
+        {projects.length <= 1 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
+        <button type="button" className="nav-link add" aria-current={route.kind === "new-project" ? "page" : undefined} title="Abrir una carpeta que ya tienes o empezar un proyecto nuevo" onClick={() => (closeOverlay(), navigate({ kind: "new-project", focus: "open" }))}>
+          <Icon name="folderPlus" />
+          <span className="label">Agregar proyecto</span>
+        </button>
+        <ArchivedProjects projects={projects} />
       </div>
 
-      <div className="nav-bottom">
-        <NavLink icon="agent" label="Equipo" tip="Equipo: los agentes y los modelos que hacen el trabajo" current={route.kind === "team"} onClick={() => navigate({ kind: "team" })} />
-        <NavLink
+      <Bank convs={convs.all} open={running} onOpen={onRunning} onNext={onNext} />
+      <nav className="nav-tools" aria-label="Sistema">
+        <Tool icon="agent" label="Equipo" tip="Equipo: los agentes y los modelos que hacen el trabajo" current={route.kind === "team"} onClick={() => navigate({ kind: "team" })} />
+        <Tool
           icon="mem"
           label="Memoria"
           tip={memoryReview > 0 ? `Memoria: ${memoryReview} ${memoryReview === 1 ? "nota espera" : "notas esperan"} que decidas` : "Memoria: lo que Pilas sabe, de dónde lo sacó; corregir, enseñar, llevar y traer"}
@@ -268,30 +247,16 @@ export function Sidebar({ onNewTask, running, onRunning }: { onNewTask: () => vo
           onClick={() => navigate({ kind: "memory" })}
           extra={memoryReview > 0 ? <Counter value={memoryReview} tone="calm" title="Esperan que decidas" /> : undefined}
         />
-        <NavLink
+        <Tool
           icon="loop"
           label="Rutinas"
           tip={routinesPaused ? "Rutinas (en pausa: no corren a su hora)" : "Rutinas: lo que Pilas hace sola a su hora"}
           current={route.kind === "routines"}
-          live={{ working: routineRunning, attention: 0, what: null, need: false, n: 0 }}
           onClick={() => navigate({ kind: "routines" })}
-          extra={routinesPaused ? <span className="paused-tag">en pausa</span> : undefined}
+          extra={routinesPaused ? <Icon name="clock" small /> : routineRunning ? <span className="live" /> : undefined}
         />
-        <NavLink icon="gear" label="Ajustes" tip="Ajustes: modelos, permisos y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
-        <button
-          type="button"
-          className={`pool-meter${quiet ? " is-quiet" : ""}`}
-          aria-expanded={running}
-          onClick={onRunning}
-          title={["Ver todo lo que corre y detenerlo", `Hasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`, waiting > 0 && `${waiting} esperando turno`, turnsTitle(pool.turns)].filter(Boolean).join("\n")}
-        >
-          <span>{poolText}</span>
-          <div className="meter">
-            <i style={{ width: `${Math.min(100, (pool.active / Math.max(1, pool.maxActive)) * 100)}%` }} />
-          </div>
-          {quiet > 0 && <Counter value={quiet} title={quiet === 1 ? "1 subagente sin novedad" : `${quiet} subagentes sin novedad`} />}
-        </button>
-      </div>
+        <Tool icon="gear" label="Ajustes" tip="Ajustes: permisos, avisos, gasto y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
+      </nav>
     </aside>
   );
 }

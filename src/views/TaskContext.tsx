@@ -1,8 +1,7 @@
 /**
- * «Contexto» de una tarea (F5.3a, docs/UX-CONVERSACION.md §6 variante B): el panel de la orilla derecha,
- * en el lugar de «Ahora» en Inicio. Arriba lo que corre AHORA (el agente principal, sus subagentes y los
+ * Lo primero de la Ficha de una tarea (la orilla derecha, docs/UX-CONVERSACION.md §6). Arriba lo que corre AHORA (el agente principal, sus subagentes y los
  * comandos en segundo plano); luego el plan, los archivos que cambiaron (plegados a un resumen: el detalle
- * está en Resultados), los agentes que ya terminaron y la memoria que usó. Se guarda con su asa
+ * está en Cambios), los agentes que ya terminaron y la memoria que usó. Se guarda con su asa
  * (Ctrl+Alt+B) y entonces la conversación ocupa todo el ancho.
  */
 import { useMemo, useState } from "react";
@@ -20,24 +19,19 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { toastError } from "../components/ui";
 import type { State as RunView } from "../pi/store";
 import { planOf, type FileChange, type Run } from "../work/api";
-import { TaskProposals } from "./Proposal";
 import "./Task.css";
 
 const ACTIVE = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
 
 export function TaskContext({
-  taskId,
   projectId,
-  kind,
   run,
   view,
   files,
   title,
   onOpenResults,
 }: {
-  taskId: string;
   projectId: string;
-  kind: string;
   run: Run | null;
   view: RunView | null;
   files: FileChange[] | null;
@@ -67,10 +61,6 @@ export function TaskContext({
   const removed = files?.reduce((n, f) => n + f.removed, 0) ?? 0;
   return (
     <>
-      <ErrorBoundary name="Propuesta">
-        <TaskProposals taskId={taskId} planning={kind === "planning"} review={kind === "review"} />
-      </ErrorBoundary>
-
       <section className="now-sec">
         <div className="now-head">
           <h4>Corriendo ahora</h4>
@@ -123,7 +113,7 @@ export function TaskContext({
           <>
             <div className="ctx-file ctx-files-sum">
               <Icon name="edit" small />
-              <span className="ctx-n">{files.length === 1 ? "1 archivo cambió" : `${files.length} archivos cambiaron`}</span>
+              <span className="ctx-n">{files.length === 1 ? "1 archivo" : `${files.length} archivos`}</span>
               <span className="lines-delta">
                 <span className="plus">+{added}</span>
                 <span className="minus">−{removed}</span>
@@ -145,7 +135,7 @@ export function TaskContext({
                 {showFiles ? "Ocultar lista" : "Ver lista"}
               </button>
               <button type="button" className="linkbtn ctx-more" onClick={onOpenResults}>
-                Revisar en Resultados
+                Ver los cambios
               </button>
             </div>
           </>
@@ -205,7 +195,7 @@ export function TaskContext({
 function MainRow({ m }: { m: MainNow }) {
   useTick(m.running && m.since > 0);
   return (
-    <div className={`ag-row ${m.running ? "ag-run" : "ag-wait"}`}>
+    <div className={`ctx-ag ${m.running ? "ag-run" : "ag-wait"}`}>
       <span className="ag-dot">{m.running && <span className="spin" />}</span>
       <span className="ag-txt">
         <b>Agente principal</b>
@@ -228,7 +218,7 @@ function AgentRow({ a }: { a: AgentInfo }) {
     replay(card, "is-flash");
   };
   return (
-    <button type="button" className={`ag-row ag-${a.state}`} onClick={go} disabled={!a.id} title={a.desc}>
+    <button type="button" className={`ctx-ag ag-${a.state}`} onClick={go} disabled={!a.id} title={a.desc}>
       <span className="ag-dot">{a.state === "run" && <span className="spin" />}</span>
       <span className="ag-txt">
         <b>{a.label}</b>

@@ -1,7 +1,7 @@
 /* Vistas de sección (src/ui/View.tsx; docs/DESIGN.md › Vistas): el panel de vidrio, su encabezado, sus
    pestañas, el cuerpo que se desplaza, los grupos con rótulo y el selector segmentado. Solo tokens. */
 
-/* La vista llena la columna central con un margen de 10 px; el panel se encarga de su propio desplazamiento. */
+/* La vista llena la columna central, pegada a la barra y con 10 px de margen; el panel se encarga de su propio desplazamiento. */
 .app > .main.main--flush {
   padding: 0;
   overflow: hidden;
@@ -11,7 +11,7 @@
   min-height: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  padding: 10px;
+  padding: 0 10px 10px;
 }
 .view-panel {
   min-width: 0;

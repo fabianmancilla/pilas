@@ -1,7 +1,8 @@
 /**
- * Paneles de orilla (docs/UX-INICIO-Y-NAVEGACION.md §10): el menú (`side`) se recoge hasta sus íconos y
- * «Ahora» (`now`) sale de la pantalla. En ventanas anchas se acomodan junto a la lista y Pilas recuerda
- * cómo los dejaste; en angostas salen encima de la lista y se recogen solos.
+ * Paneles de orilla (docs/UX-INICIO-Y-NAVEGACION.md §10): el menú (`side`) se recoge hasta sus íconos y la
+ * orilla derecha de una conversación (`now`: su Ficha o «Artifacts») sale de la pantalla: empieza guardada y
+ * se abre cuando la pides. En ventanas anchas se acomodan junto a la vista y Pilas recuerda cómo los
+ * dejaste; en angostas salen encima y se recogen solos.
  */
 import { useSyncExternalStore } from "react";
 
@@ -25,10 +26,11 @@ const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 899px)
 
 function load(): Dock {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Dock>;
-    return { side: d.side !== false, now: d.now !== false };
+    // `ficha`: antes ahí iba «Actividad», abierta en todas las vistas; esa preferencia (`now`) ya no aplica.
+    const d = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { side?: boolean; ficha?: boolean };
+    return { side: d.side !== false, now: d.ficha === true };
   } catch {
-    return { side: true, now: true };
+    return { side: true, now: false };
   }
 }
 
@@ -70,7 +72,7 @@ export function setPanel(p: PanelId, open: boolean) {
   }
   const dock = { ...state.dock, [p]: open };
   try {
-    localStorage.setItem(KEY, JSON.stringify(dock));
+    localStorage.setItem(KEY, JSON.stringify({ side: dock.side, ficha: dock.now }));
   } catch {
     /* sin almacenamiento: vale para esta sesión */
   }

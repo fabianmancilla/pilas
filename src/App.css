@@ -451,19 +451,6 @@ button.link.recall-toggle { text-align: left; text-decoration: none; }
 
 /* ---------- Tarea ---------- */
 .task { container: tarea / inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-/* Columna angosta (menú y Contexto abiertos a 900 px, vista previa): proyecto e hito caben en un renglón. */
-.task-head { flex: none; display: flex; flex-direction: column; gap: 6px; }
-.crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.crumbs .link { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; text-decoration: none; }
-.crumbs .link:hover { text-decoration: underline; }
-.task-title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.task-title-row h1 { margin: 0; min-width: 0; font-size: 20px; letter-spacing: -0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-fields { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
-.field-label { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
-.done-when { flex: 1 1 260px; min-width: 0; }
-/* En dos renglones a lo más: con la ventana angosta o baja, la conversación conserva su alto (el texto
-   completo sale al pasar el ratón y al editarlo). */
-.editable.done-when { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .due { padding: 2px 6px; font-size: 12.5px; }
 .task-fields .link { font-size: 12.5px; text-decoration: none; }
 .task-fields .link.has { font-weight: 600; }

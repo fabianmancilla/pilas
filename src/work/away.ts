@@ -33,10 +33,10 @@ export function dismissAway() {
   emit();
 }
 
-/** «3 listas para revisar · 1 falló · 2 te esperan · $0.12» */
+/** «3 entregaron · 1 falló · 2 te esperan · $0.12» */
 export function awayText(a: AwaySummary): string {
   const parts: string[] = [];
-  if (a.done) parts.push(a.done === 1 ? "1 lista para revisar" : `${a.done} listas para revisar`);
+  if (a.done) parts.push(a.done === 1 ? "1 entregó" : `${a.done} entregaron`);
   if (a.failed) parts.push(a.failed === 1 ? "1 falló" : `${a.failed} fallaron`);
   if (a.waiting) parts.push(a.waiting === 1 ? "1 te espera" : `${a.waiting} te esperan`);
   if (a.routines) parts.push(a.routines === 1 ? "1 rutina corrió" : `${a.routines} rutinas corrieron`);
