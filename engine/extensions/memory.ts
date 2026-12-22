@@ -6,6 +6,8 @@
  *   1b Cuaderno   lo comprobado del proyecto actual → otra sección fija (tope 600 tokens; docs/UX-MEMORIA.md §20)
  *   3 Lecciones   lesson/fact en SQLite → por turno, las más relevantes dentro de PILAS_MEMORY_BUDGET (800 tokens);
  *                 puntaje y corte en lib/memory-recall.ts (docs/UX-MEMORIA.md §19 y §22)
+ *   3b De Claude  lo que Claude Code aprendió por su cuenta, solo lectura → su índice fijo y hasta 2 notas por turno
+ *                 (lib/claude-memory.ts; docs/UX-MEMORIA.md §23)
  *   4 Episodios   episode en SQLite → solo con memory_search
  * Las capas 0 (sesión), 2 (AGENTS.md) y 5 (skills) las resuelve Pi.
  *
@@ -26,12 +28,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lessonsFor } from "../lib/lessons.ts";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 import { externalSources, memoryOff, noteExternal, restoreMemoryMode, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
-import { lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
+import { lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallMark, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
 
 type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
 
 export default function (pi: ExtensionAPI) {
-  const { dir, embedder, store } = memoryRuntime();
+  const { dir, embedder, store, claude } = memoryRuntime();
   const corePath = join(dir, "core.md");
 
   let ui: UI | undefined;
@@ -42,6 +44,7 @@ export default function (pi: ExtensionAPI) {
   // Cuaderno del proyecto: qué notas van fijas en el prompt (no compiten en el recuerdo de cada turno).
   let notebook = NO_NOTEBOOK();
   let notebookLogged = "";
+  let fromClaude: string | undefined;
 
   const project = () => projectRoot(cwd);
 
@@ -66,7 +69,7 @@ export default function (pi: ExtensionAPI) {
   const publish = () => {
     if (!ui) return;
     try {
-      ui.setWidget(MEMORY_WIDGET, [JSON.stringify(memorySnapshot({ embedder, store, corePath, core, project: project(), notebook, recall }))]);
+      ui.setWidget(MEMORY_WIDGET, [JSON.stringify(memorySnapshot({ embedder, store, claude, corePath, core, project: project(), notebook, recall }))]);
     } catch {
       /* UI no lista */
     }
@@ -89,6 +92,10 @@ export default function (pi: ExtensionAPI) {
     restoreMemoryMode(ctx.sessionManager.getEntries() as any[], (type, data) => pi.appendEntry(type, data));
     applyMode();
     publish();
+    void embedder
+      .warmup()
+      .then(() => claude?.backfill(project()))
+      .catch(() => undefined);
   });
 
   // Lo que entra de fuera (la sesión principal; lo de los subagentes lo anota el guardián). Se anota
@@ -123,6 +130,18 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(`Memoria: no pude armar el cuaderno (${err instanceof Error ? err.message : err})`, "warning");
     }
 
+    // Lo que Claude Code sabe de esta carpeta (claude-memory.ts): su índice y dónde está lo de sus repositorios.
+    // Se arma una vez por proceso, para no rehacer el prompt cada vez que Claude guarda algo.
+    try {
+      if (memoryOff()) delete event.systemPromptOptions.sections["memoria_claude"];
+      else {
+        fromClaude ??= claude?.prompt(project(), { index: true }) ?? "";
+        if (fromClaude) event.systemPromptOptions.sections["memoria_claude"] = fromClaude;
+      }
+    } catch (err) {
+      ctx.ui.notify(`Memoria: no pude leer la de Claude Code (${err instanceof Error ? err.message : err})`, "warning");
+    }
+
     if (event.messageType === "user" && event.prompt?.trim()) {
       try {
         const branch = ctx.sessionManager.getBranch() as any[];
@@ -133,9 +152,10 @@ export default function (pi: ExtensionAPI) {
           session: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null,
           compactedAt: Math.max(0, ...branch.filter((e) => e.type === "compaction").map((e) => Date.parse(e.timestamp) || 0)),
           notebook: notebook.ids,
+          claude,
         });
         // Rastro para la retrospectiva (no entra al contexto del modelo).
-        if (recall) pi.appendEntry("pilas-recall", { query: event.prompt.slice(0, 300), ids: recall.hits.map((h) => h.id) });
+        if (recall) pi.appendEntry("pilas-recall", recallMark(recall));
       } catch (err) {
         ctx.ui.notify(`Memoria: no pude buscar (${err instanceof Error ? err.message : err})`, "warning");
       }
@@ -147,7 +167,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("context", async (event) => {
     if (!recall) return;
     const msgs = event.messages as any[];
-    const block = recallBlock(recall.hits);
+    const block = recallBlock(recall.hits, recall.claude);
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m.role !== "user") continue;
@@ -190,7 +210,7 @@ export default function (pi: ExtensionAPI) {
       async execute(_id: string, params: any, _signal: unknown, _onUpdate: unknown, ctx: any) {
         cwd = ctx.cwd;
         persistExternal();
-        const r = await runMemoryTool(name, params, { store, project: project(), session: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null });
+        const r = await runMemoryTool(name, params, { store, claude, project: project(), session: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null });
         if (name !== "memory_search") publish();
         return { content: [{ type: "text", text: r.text }], details: r.details };
       },

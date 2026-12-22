@@ -98,7 +98,8 @@ export type SubagentSnapshot = {
 };
 
 /** Estado de memoria que publica engine/extensions/memory.ts. */
-export type MemoryNoteView = { id: string; kind: string; scope: string; text: string; score?: number; via?: string; uses?: number };
+/** `kind: "claude"`: una nota de Claude Code (engine/lib/claude-memory.ts), con su repositorio, archivo y fecha. */
+export type MemoryNoteView = { id: string; kind: string; scope: string; text: string; score?: number; via?: string; uses?: number; from?: string; path?: string; at?: number };
 export type MemorySnapshot = {
   v: 1;
   engine: string;
@@ -113,6 +114,8 @@ export type MemorySnapshot = {
   off?: boolean;
   /** Cuántas fuentes de fuera leyó la conversación (lo que guarde espera tu visto bueno). */
   external?: number;
+  /** Notas de Claude Code que esta tarea puede usar. */
+  claude?: number;
   lastRecall: { query: string; tokens: number; ms: number; notes: MemoryNoteView[] } | null;
 };
 

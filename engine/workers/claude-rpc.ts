@@ -53,7 +53,7 @@ import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { externalInSession, externalSources, memoryOff, noteExternal, restoreMemoryMode, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
-import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
+import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallMark, recallOf, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
@@ -355,7 +355,7 @@ function openSession() {
       }
       // Qué notas tiene ya Claude de esta conversación (se pierden al resumirse).
       if (e.type === "custom" && e.customType === "pilas-recall") {
-        lastRecalled = { query: String(e.data?.query ?? ""), ids: Array.isArray(e.data?.ids) ? e.data.ids : [] };
+        lastRecalled = e.data;
         delivered.add(Object.entries(e.data?.sent ?? {}).map(([id, at]) => ({ id, updatedAt: Number(at) })));
       }
       if (e.type === "custom" && e.customType === "pilas-compact") compacted(Date.parse(e.timestamp) || 0);
@@ -392,7 +392,7 @@ let fixed: { core: Core; notebook: ReturnType<typeof NO_NOTEBOOK> } = { core: { 
 let notebookLogged = "";
 let recall: Recall | undefined;
 /** Lo último que se usó según la sesión (al reabrirla, para la ventana). */
-let lastRecalled: { query: string; ids: string[] } | undefined;
+let lastRecalled: Parameters<typeof recallOf>[0];
 
 /** La memoria de Pilas, o `undefined` si no se pudo abrir: Claude trabaja igual, sin ella. */
 const mem = (() => {
@@ -420,15 +420,16 @@ function openMemory() {
   if (!mem) return;
   try {
     fixed.core = readCore(mem.corePath);
-    const hits = (lastRecalled?.ids ?? []).flatMap((id) => mem.store.get(id) ?? []).filter((n) => n.state !== "archived");
-    if (hits.length) recall = { query: lastRecalled!.query, hits: hits.map((n) => ({ ...n, score: 0, via: "embeddings" as const, cos: null, lex: 0 })), tokens: 0, ms: 0 };
+    recall = recallOf(lastRecalled, mem.store, mem.claude);
     const counts = mem.store.count();
-    if (counts.lesson + counts.fact + counts.episode > 0) {
+    if (counts.lesson + counts.fact + counts.episode + (mem.claude?.count(mem.project) ?? 0) > 0) {
       void mem.embedder
         .warmup()
         .then(() => mem.store.backfill())
         .catch(() => undefined)
-        .finally(publishMemory);
+        .finally(publishMemory)
+        .then(() => mem.claude?.backfill(mem.project))
+        .catch(() => undefined);
     }
   } catch (e) {
     notify(`Memoria: ${e instanceof Error ? e.message : e}`, "warning");
@@ -445,6 +446,13 @@ function memoryPrompt(): string[] {
     notify(`Memoria: no pude armar el cuaderno (${e instanceof Error ? e.message : e})`, "warning");
     fixed = { ...fixed, notebook: NO_NOTEBOOK() };
   }
+  let repos = "";
+  try {
+    // Su índice de esta carpeta ya lo carga él; de los demás repositorios se le dice dónde está.
+    if (!memoryOff()) repos = (mem.claude?.prompt(mem.project, { index: false }) ?? "").replace(/\bmemory_(search|save)\b/g, `${PILAS_MCP}memory_$1`);
+  } catch (e) {
+    notify(`Memoria: no pude leer las notas de sus repositorios (${e instanceof Error ? e.message : e})`, "warning");
+  }
   const key = [...fixed.notebook.ids].join(",");
   if (key !== notebookLogged) {
     notebookLogged = key;
@@ -458,7 +466,8 @@ function memoryPrompt(): string[] {
       : [
           "Pilas has a long-term memory that every model shares. Notes that may apply arrive in <memoria_relevante> next to a user message: Pilas adds them, the user did not write them. " +
             "They come from other conversations: use what fits, ignore the rest and verify whatever may have changed. Search for more with mcp__pilas__memory_search. " +
-            `${SAVE_GUIDELINE.replace("memory_save", "mcp__pilas__memory_save")} Your own memory files are not visible to the other models.`,
+            SAVE_GUIDELINE.replace("memory_save", "mcp__pilas__memory_save"),
+          ...(repos ? [repos] : []),
         ]),
   ];
 }
@@ -471,16 +480,18 @@ async function besides(text: string, previous: string): Promise<{ block?: string
     // Cambiaste «Siempre presente» con la conversación abierta: se le dice, sin reiniciarlo.
     const core = readCore(mem.corePath);
     const changed = core.text !== fixed.core.text;
-    const found = await recallTurn(mem.store, { text, previous, project: mem.project, session: sessionFile, compactedAt, notebook: fixed.notebook.ids });
+    const found = await recallTurn(mem.store, { text, previous, project: mem.project, session: sessionFile, compactedAt, notebook: fixed.notebook.ids, claude: mem.claude });
     const fresh = delivered.fresh(found?.hits ?? []);
-    const parts = [...(changed ? [`<siempre_presente>\nEl usuario lo cambió; ahora dice:\n${core.text}\n</siempre_presente>`] : []), ...(fresh.length ? [recallBlock(fresh)] : [])];
+    const freshClaude = delivered.fresh(found?.claude ?? []);
+    const parts = [...(changed ? [`<siempre_presente>\nEl usuario lo cambió; ahora dice:\n${core.text}\n</siempre_presente>`] : []), ...(fresh.length || freshClaude.length ? [recallBlock(fresh, freshClaude)] : [])];
     return {
       block: parts.length ? parts.join("\n\n") : undefined,
       sent: () => {
         fixed.core = core;
-        delivered.add(fresh);
+        const sent = [...fresh, ...freshClaude];
+        delivered.add(sent);
         recall = found;
-        if (found) custom("pilas-recall", { query: text.slice(0, 300), ids: found.hits.map((h) => h.id), sent: Object.fromEntries(fresh.map((h) => [h.id, h.updatedAt])) });
+        if (found) custom("pilas-recall", { ...recallMark(found), sent: Object.fromEntries(sent.map((h) => [h.id, h.updatedAt])) });
         publishMemory();
       },
     };
@@ -494,7 +505,7 @@ const memoryTools = {
   specs: MEMORY_TOOLS.map((name) => ({ name, description: MEMORY_SPECS[name].description, inputSchema: MEMORY_SPECS[name].parameters })),
   run: async (name: string, args: unknown) => {
     persistExternal();
-    const r = await runMemoryTool(name as MemoryTool, args, { store: mem!.store, project: mem!.project, session: sessionFile });
+    const r = await runMemoryTool(name as MemoryTool, args, { store: mem!.store, claude: mem!.claude, project: mem!.project, session: sessionFile });
     if (name !== "memory_search") publishMemory();
     return { text: r.text };
   },

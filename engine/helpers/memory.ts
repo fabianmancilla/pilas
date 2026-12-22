@@ -19,7 +19,9 @@ import { exportNotes, previewImport, applyImport, type ExportFormat, type Import
 import { missingEvidence, showPath } from "../lib/memory-evidence.ts";
 import { memoryMap } from "../lib/memory-map.ts";
 import { applySuggestion, lastTend, tend, type CoreIO } from "../lib/memory-tend.ts";
+import { ClaudeMemory } from "../lib/claude-memory.ts";
 import { FIND_MIN } from "../lib/memory-recall.ts";
+import { lastRecallMark, recallNotes, recallOf } from "../lib/memory-turn.ts";
 import { isState, normalizeTags, stale, type Verdict } from "../lib/memory-rules.ts";
 import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
 
@@ -141,8 +143,9 @@ async function run(input: Input): Promise<unknown> {
       return { note: out(n, store), events: store.events(n.id) };
     }
     case "used": {
-      const { store } = open();
-      return { notes: store.usedLastIn(String(input.session ?? "")).map(({ id, kind, scope, text }) => ({ id, kind, scope, text })) };
+      const { store, embedder } = open();
+      const last = recallOf(lastRecallMark(String(input.session ?? "")), store, new ClaudeMemory(join(memDir(), "claude-notes.db"), embedder));
+      return { notes: last ? recallNotes(last) : [] };
     }
     case "create": {
       const { store } = open();

@@ -5,9 +5,11 @@
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Embedder } from "./embedder.ts";
+import { ClaudeMemory } from "./claude-memory.ts";
 import { MemoryStore } from "./memory-store.ts";
 
-export type MemoryRuntime = { dir: string; embedder: Embedder; store: MemoryStore };
+/** `claude`: lo que sabe Claude Code (solo lectura). Sin ella, si no se pudo abrir su copia. */
+export type MemoryRuntime = { dir: string; embedder: Embedder; store: MemoryStore; claude?: ClaudeMemory };
 
 const KEY = Symbol.for("pilas.memory.runtime");
 
@@ -16,7 +18,14 @@ export function memoryRuntime(): MemoryRuntime {
   if (!g[KEY]) {
     const dir = join(getAgentDir(), "memory");
     const embedder = new Embedder();
-    g[KEY] = { dir, embedder, store: new MemoryStore(join(dir, "memory.db"), embedder) };
+    const store = new MemoryStore(join(dir, "memory.db"), embedder);
+    let claude: ClaudeMemory | undefined;
+    try {
+      claude = new ClaudeMemory(join(dir, "claude-notes.db"), embedder);
+    } catch (e) {
+      console.error(`[pilas] no pude abrir las notas de Claude Code: ${e instanceof Error ? e.message : e}`);
+    }
+    g[KEY] = { dir, embedder, store, claude };
   }
   return g[KEY]!;
 }

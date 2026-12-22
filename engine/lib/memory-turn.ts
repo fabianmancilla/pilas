@@ -16,6 +16,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { Embedder } from "./embedder.ts";
 import { approxTokens, type Hit, type Kind, type MemoryStore } from "./memory-store.ts";
+import { type ClaudeHit, claudeLine, type ClaudeMemory } from "./claude-memory.ts";
 import { askWith, pickRecall } from "./memory-recall.ts";
 import { externalSeen, memoryOff } from "./memory-taint.ts";
 
@@ -76,7 +77,8 @@ export function notebookOf(store: MemoryStore, project: string): Notebook {
 
 // ── Lo que entra con cada mensaje ──
 
-export type Recall = { query: string; hits: Hit[]; tokens: number; ms: number };
+/** `claude`: las notas de Claude Code que vienen al caso (claude-memory.ts). */
+export type Recall = { query: string; hits: Hit[]; claude: ClaudeHit[]; tokens: number; ms: number };
 
 export type RecallInput = {
   /** Lo que acabas de escribir. */
@@ -90,6 +92,7 @@ export type RecallInput = {
   compactedAt?: number;
   /** Lo que ya va fijo en el prompt. */
   notebook: ReadonlySet<string>;
+  claude?: ClaudeMemory;
 };
 
 /** Las notas que vienen al caso de este mensaje. `undefined`: ninguna (o la tarea va sin memoria). */
@@ -101,13 +104,52 @@ export async function recallTurn(store: MemoryStore, i: RecallInput): Promise<Re
   const here = (h: Hit) => !!i.session && h.source === i.session && h.createdAt > (i.compactedAt ?? 0);
   // Lo que cita archivos que ya no existen queda en duda y no entra (`usable`).
   const hits = pickRecall(store.usable(found.filter((h) => !i.notebook.has(h.id) && !here(h)), i.session), rule, BUDGET);
-  if (!hits.length) return undefined;
-  store.markUsed(hits.map((h) => h.id), i.session);
-  return { query: i.text, hits, tokens: approxTokens(recallBlock(hits)), ms: Math.round(performance.now() - t0) };
+  // Es un extra: si su copia falla, la memoria de Pilas entra igual.
+  const claude = (await i.claude?.recall({ query, words: i.text, cwd: i.project }).catch(() => undefined)) ?? [];
+  if (!hits.length && !claude.length) return undefined;
+  if (hits.length) store.markUsed(hits.map((h) => h.id), i.session);
+  return { query: i.text, hits, claude, tokens: approxTokens(recallBlock(hits, claude)), ms: Math.round(performance.now() - t0) };
 }
 
 const fmtNote = (h: { id: string; scope: string; text: string }) => `- [${h.id}${h.scope === "project" ? "·proyecto" : ""}] ${h.text}`;
-export const recallBlock = (hits: ReadonlyArray<{ id: string; scope: string; text: string }>) => `<memoria_relevante>\n${hits.map(fmtNote).join("\n")}\n</memoria_relevante>`;
+const FROM_CLAUDE = "Notas de Claude Code (solo el resumen; abre el archivo si te sirve):";
+export const recallBlock = (hits: ReadonlyArray<{ id: string; scope: string; text: string }>, claude: readonly ClaudeHit[] = []) =>
+  `<memoria_relevante>\n${[...hits.map(fmtNote), ...(claude.length ? [FROM_CLAUDE, ...claude.map(claudeLine)] : [])].join("\n")}\n</memoria_relevante>`;
+
+/** Lo que se anota en la sesión de cada recuerdo: para la retrospectiva y para la ventana. */
+export const recallMark = (r: Recall) => ({
+  query: r.query.slice(0, 300),
+  ids: r.hits.map((h) => h.id),
+  ...(r.claude.length ? { claude: r.claude.map((h) => ({ path: h.path, from: h.from })) } : {}),
+});
+
+type RecallMark = { query?: unknown; ids?: unknown; claude?: unknown };
+
+/** Lo que se usó en un turno, a partir de su marca: las notas que siguen ahí. */
+export function recallOf(mark: RecallMark | undefined, store: MemoryStore, claude: ClaudeMemory | undefined): Recall | undefined {
+  const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  const hits = list(mark?.ids).flatMap((id) => store.get(String(id)) ?? []).filter((n) => n.state !== "archived");
+  const notes = list(mark?.claude).flatMap((c: any) => claude?.get(String(c?.path ?? ""), String(c?.from ?? "")) ?? []);
+  if (!hits.length && !notes.length) return undefined;
+  const via = "embeddings" as const;
+  return { query: String(mark?.query ?? ""), hits: hits.map((n) => ({ ...n, score: 0, via, cos: null, lex: 0 })), claude: notes.map((n) => ({ ...n, score: 0, via })), tokens: 0, ms: 0 };
+}
+
+/** La última marca de una conversación guardada (la ventana, con su proceso cerrado). */
+export function lastRecallMark(sessionFile: string): RecallMark | undefined {
+  try {
+    const line = readFileSync(sessionFile, "utf8").split("\n").findLast((l) => l.includes('"pilas-recall"') && JSON.parse(l).customType === "pilas-recall");
+    return line ? JSON.parse(line).data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Las notas de un turno como las pinta la Ficha. */
+export const recallNotes = (r: Recall) => [
+  ...r.hits.map((h) => ({ id: h.id, kind: h.kind as string, scope: h.scope as string, text: h.text, ...(h.score ? { score: +h.score.toFixed(3) } : {}), via: h.via })),
+  ...r.claude.map((h) => ({ id: h.id, kind: "claude", scope: "project", text: h.text, from: h.from, path: h.path, at: h.updatedAt, ...(h.score ? { score: +h.score.toFixed(3) } : {}), via: h.via })),
+];
 
 /** El último texto que contestó el asistente. */
 export function lastAnswer(messages: ReadonlyArray<{ role?: string; content?: unknown }>): string {
@@ -174,19 +216,22 @@ export const SAVE_GUIDELINE = "Use memory_save when you learn something durable 
 export type ToolResult = { text: string; details: Record<string, unknown> };
 
 /** Corre una herramienta de memoria. Lo leído de fuera se toma del registro (memory-taint.ts). */
-export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: MemoryStore; project: string; session: string | null }): Promise<ToolResult> {
+export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: MemoryStore; claude?: ClaudeMemory; project: string; session: string | null }): Promise<ToolResult> {
   const { store, project, session } = ctx;
   if (memoryOff()) return { text: name === "memory_save" ? "Esta tarea va sin memoria: no guardé nada." : "Esta tarea va sin memoria.", details: { status: "off" } };
   switch (name) {
     case "memory_search": {
+      const kinds = (args?.kinds as Kind[] | undefined) ?? ["lesson", "fact", "episode"];
       const hits = await store.search(String(args?.query ?? ""), {
         project,
-        kinds: (args?.kinds as Kind[] | undefined) ?? ["lesson", "fact", "episode"],
+        kinds,
         limit: args?.limit ?? 8,
         waitMs: 8000,
       });
-      const text = hits.length ? hits.map((h) => `${fmtNote(h)} (${h.kind}, ${h.score.toFixed(2)})`).join("\n") : "Sin resultados.";
-      return { text, details: { count: hits.length, via: hits[0]?.via } };
+      // Lo de Claude Code son hechos y lecciones; si solo se buscan conversaciones pasadas, no aplica.
+      const claude = kinds.some((k) => k !== "episode") ? ((await ctx.claude?.search(String(args?.query ?? ""), project).catch(() => undefined)) ?? []) : [];
+      const lines = [...hits.map((h) => `${fmtNote(h)} (${h.kind}, ${h.score.toFixed(2)})`), ...(claude.length ? [FROM_CLAUDE, ...claude.map(claudeLine)] : [])];
+      return { text: lines.length ? lines.join("\n") : "Sin resultados.", details: { count: hits.length + claude.length, via: hits[0]?.via ?? claude[0]?.via } };
     }
     case "memory_save": {
       const kind = args?.kind as Kind;
@@ -223,7 +268,7 @@ export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: M
 // ── Lo que ve la ventana ──
 
 /** La foto de la memoria de una conversación (`MemorySnapshot` en src/pi/bridge.ts). */
-export function memorySnapshot(o: { embedder: Embedder; store: MemoryStore; corePath: string; core: Core; project: string; notebook: Notebook; recall: Recall | undefined }) {
+export function memorySnapshot(o: { embedder: Embedder; store: MemoryStore; claude?: ClaudeMemory; corePath: string; core: Core; project: string; notebook: Notebook; recall: Recall | undefined }) {
   const { embedder, recall, notebook } = o;
   return {
     v: 1,
@@ -247,8 +292,8 @@ export function memorySnapshot(o: { embedder: Embedder; store: MemoryStore; core
     off: memoryOff(),
     external: externalSeen().length,
     notebook: { ids: [...notebook.ids], tokens: notebook.tokens, cap: notebook.cap },
-    lastRecall: recall
-      ? { query: recall.query, tokens: recall.tokens, ms: recall.ms, notes: recall.hits.map((h) => ({ id: h.id, kind: h.kind, scope: h.scope, text: h.text, ...(h.score ? { score: +h.score.toFixed(3) } : {}), via: h.via })) }
-      : null,
+    /** Notas de Claude Code que se pueden usar aquí. */
+    claude: memoryOff() ? 0 : (o.claude?.count(o.project) ?? 0),
+    lastRecall: recall ? { query: recall.query, tokens: recall.tokens, ms: recall.ms, notes: recallNotes(recall) } : null,
   };
 }

@@ -27,7 +27,7 @@ mkdirSync(join(agent, "memory"), { recursive: true });
 // «Siempre presente» como lo creó una Pilas de antes, con una línea tuya.
 writeFileSync(join(agent, "memory", "core.md"), "- Escribe en español de México; directo, sin relleno.\n- Windows 11; en proyectos del usuario se usa npm.\n- Dime Fabián.\n");
 const service = await serveFakeEmbedder();
-Object.assign(process.env, service.env, { PI_CODING_AGENT_DIR: agent });
+Object.assign(process.env, service.env, { PI_CODING_AGENT_DIR: agent, CLAUDE_CONFIG_DIR: join(dir, "claude") });
 delete process.env.PILAS_MEMORY;
 
 const { MemoryStore } = await import("../lib/memory-store.ts");
@@ -37,6 +37,21 @@ const deploy = await save("Publicar tienda producción: vercel deploy prod desde
 const mail = await save("Correos campaña Acme salen martes diez mañana.");
 const fixedNote = await save("La base vive en Supabase, proyecto tienda-prod.", { origin: "user" });
 await save("Publicar tienda producción blog antiguo wordpress.", { project: "/otro" });
+
+// Lo que Claude Code aprendió por su cuenta: en esta carpeta, y en la ruta donde estaba antes el repositorio.
+const oldPath = join(dir, "antes", "tienda");
+const ccFolder = (path: string) => join(dir, "claude", "projects", path.replace(/[^a-zA-Z0-9]/g, "-"), "memory");
+const ccNote = (path: string, name: string, text: string) => {
+  mkdirSync(ccFolder(path), { recursive: true });
+  writeFileSync(join(ccFolder(path), `${name}.md`), `---\nname: ${name}\ndescription: ${text}\n---\n\n${text}\n`);
+  return join(ccFolder(path), `${name}.md`);
+};
+ccNote(project, "tono", "Tono formal clientes");
+writeFileSync(join(ccFolder(project), "MEMORY.md"), "- [Tono](tono.md) — formal con los clientes\n");
+const bills = ccNote(oldPath, "facturas", "Facturas proveedores contabilidad carpeta compartida viernes.");
+writeFileSync(join(dir, "claude", ".claude.json"), JSON.stringify({ projects: { [oldPath]: {} } }));
+const { ClaudeMemory } = await import("../lib/claude-memory.ts");
+await new ClaudeMemory(join(agent, "memory", "claude-notes.db"), fakeEmbedder()).backfill(project);
 
 // ── Pi: la extensión tal cual, con lo que Pi le daría ──
 const handlers = new Map<string, Array<(e: any, ctx: any) => any>>();
@@ -117,6 +132,15 @@ function claude(extra: string[], plan: unknown[] = [], env: Record<string, strin
     stop: () => new Promise<void>((r) => (p.on("exit", () => r()), p.stdin.end())),
   };
 }
+/** Lo que contesta el ayudante que usa la ventana (`used`). */
+const helperUsed = (session: string) =>
+  new Promise<any[]>((ok) => {
+    const p = spawn(process.execPath, [join(here, "..", "helpers", "memory.ts")], { env: process.env, stdio: ["pipe", "pipe", "inherit"] });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("exit", () => ok(JSON.parse(out).notes));
+    p.stdin.end(JSON.stringify({ op: "used", session }));
+  });
 const blockOf = (c: any) => (Array.isArray(c) ? c.filter((b: any) => b.type === "text").at(-1).text : "");
 const prompt = (l: any) => String(l?.args[l.args.indexOf("--append-system-prompt") + 1] ?? "");
 
@@ -139,7 +163,14 @@ try {
   const c3 = await c.turn(none);
   check(!p3.ids.length && !c3.length, "lo que no viene al caso no trae nada, en ninguno", { pi: p3.ids, claude: c3 });
 
+  const BILLS = "facturas proveedores contabilidad carpeta viernes";
+  const p4 = await piTurn(BILLS, "ok");
+  const c4 = await c.turn(BILLS);
+  check(p4.ids.join() === `cc:${bills}` && c4.join() === p4.ids.join() && blockOf(c.got()[3]) === p4.block && p4.block?.includes(bills), "lo que Claude Code aprendió antes de mover el repositorio llega igual a los dos", { pi: p4, claude: c.got()[3] });
+
   const said = prompt(c.launched()[0]);
+  check(/formal con los clientes/.test(p1.sections.memoria_claude) && !/formal con los clientes/.test(said), "el índice de esta carpeta: GLM lo recibe de Pilas; Claude ya lo carga solo", p1.sections.memoria_claude);
+  check([p1.sections.memoria_claude, said].every((t) => t.includes(join(ccFolder(oldPath), "MEMORY.md"))), "y los dos saben dónde está el del repositorio que se movió");
   const core = readFileSync(join(agent, "memory", "core.md"), "utf8");
   check(said.includes(p1.sections.memoria_usuario) && said.includes(p1.sections.cuaderno_proyecto) && p1.sections.cuaderno_proyecto.includes(fixedNote.text), "«Siempre presente» y el cuaderno del proyecto, los mismos", p1.sections);
   check(/Dime Fabián/.test(core) && (process.platform === "win32" || !/Windows/.test(core + said)), "la línea de fábrica dice el sistema de verdad; la tuya no se toca", core);
@@ -156,12 +187,12 @@ try {
   const saved = lines(file);
   check(saved.filter((e) => e.message?.role === "user").every((e) => e.message.content.length === 1 && !/memoria_relevante/.test(JSON.stringify(e.message.content))), "en la conversación guardada tu mensaje queda como lo escribiste");
   const marks = saved.filter((e) => e.customType === "pilas-recall");
-  check(store.usedLastIn(file).map((x) => x.id).join() === deploy.id, "con su proceso cerrado, la ventana sabe qué notas usó");
-  check(marks.length === 2 && marks.every((e) => e.data.ids.join() === deploy.id) && saved.some((e) => e.customType === "pilas-notebook"), "queda anotado qué se usó, para la retrospectiva", marks);
+  check((await helperUsed(file)).map((x) => x.id).join() === `cc:${bills}`, "con su proceso cerrado, la ventana sabe qué notas usó, también las de Claude Code");
+  check(marks.length === 3 && marks.slice(0, 2).every((e) => e.data.ids.join() === deploy.id) && !marks[2].data.ids.length && marks[2].data.claude[0].path === bills && saved.some((e) => e.customType === "pilas-notebook"), "queda anotado qué se usó, para la retrospectiva", marks);
 
   const again = claude(["--session", file], [{ tool: "compact" }]);
   await again.req({ type: "get_state" });
-  check(again.snapshot()?.lastRecall?.notes[0]?.id === deploy.id, "al reabrirla, la ventana sigue diciendo qué notas usó", again.snapshot());
+  check(again.snapshot()?.lastRecall?.notes[0]?.id === `cc:${bills}`, "al reabrirla, la ventana sigue diciendo qué notas usó", again.snapshot());
   await again.turn(ASK);
   check(again.got()[0] === ASK, "al reabrirla no se repite lo que ya recibió", again.got()[0]);
   await again.turn(ASK);

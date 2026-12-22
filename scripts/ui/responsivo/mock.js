@@ -383,6 +383,7 @@
             notes: [
               { id: "k3v9qz", kind: "lesson", scope: "project", text: "Las conciliaciones se corren con `npm run conciliar -- --mes=2026-11`; sin el mes toma el actual y reescribe el reporte." },
               { id: "p7x2ma", kind: "fact", scope: "project", text: "El banco manda los archivos con el corte de las 18:00 hora de Ciudad de México." },
+              { id: "cc:/x/pruebas-lentas.md", kind: "claude", scope: "project", text: "Las pruebas de extremo a extremo tardan más los lunes; conviene correrlas por partes.", from: "plataforma-cobranza-conciliacion-bancaria-monorepo", path: "/x/pruebas-lentas.md", at: Date.UTC(2026, 11, 8, 18) },
             ],
           }
         : null,

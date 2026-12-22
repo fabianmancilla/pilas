@@ -33,7 +33,7 @@ function storedRetroSummary(v: RetroView): string {
 /** «hace un momento», «hace 5 min», «ayer», «el 8 dic». */
 function agoPhrase(ms: number): string {
   const a = fmtAgo(ms);
-  return a === "ahora" ? "hace un momento" : /^\d/.test(a) ? `hace ${a}` : a === "ayer" ? "ayer" : `el ${a}`;
+  return a === "ahora" ? "hace un momento" : /^\d+ (min|h)$/.test(a) ? `hace ${a}` : a === "ayer" ? "ayer" : `el ${a}`;
 }
 
 /** Una línea con lo que hizo la última retrospectiva de Pilas (retro.rs). */
@@ -127,29 +127,44 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
       <div className="fmem">
         {notes.map((n) => (
           <div key={n.id} className="fmem-note">
-            <button type="button" className="fmem-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: n.id })} title="Abrir en Memoria para corregirla">
-              {n.text}
-            </button>
-            <span className="fmem-rate">
-              <span title={n.score === undefined ? undefined : `Qué tan cerca estuvo de lo que pediste: ${n.score.toFixed(2)}`}>
-                {KIND_LABEL[n.kind] ?? n.kind}
-                {n.scope === "project" && " del proyecto"}
-              </span>
-              {rated[n.id] ? (
-                <span>{rated[n.id] === "useful" ? "ayudó" : "anotado"}</span>
-              ) : (
-                <span className="fmem-say">
-                  <button type="button" className="linkbtn" onClick={() => void rate(n.id, "useful")}>
-                    ayudó
-                  </button>
-                  <button type="button" className="linkbtn" onClick={() => void rate(n.id, "irrelevant")}>
-                    no venía al caso
-                  </button>
+            {n.kind === "claude" ? (
+              <>
+                <p className="fmem-text">{n.text}</p>
+                <span className="fmem-rate">
+                  <span title={n.path}>
+                    De Claude Code · {n.from}
+                    {n.at && `, ${agoPhrase(n.at)}`}
+                  </span>
                 </span>
-              )}
-            </span>
+              </>
+            ) : (
+              <>
+                <button type="button" className="fmem-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: n.id })} title="Abrir en Memoria para corregirla">
+                  {n.text}
+                </button>
+                <span className="fmem-rate">
+                  <span title={n.score === undefined ? undefined : `Qué tan cerca estuvo de lo que pediste: ${n.score.toFixed(2)}`}>
+                    {KIND_LABEL[n.kind] ?? n.kind}
+                    {n.scope === "project" && " del proyecto"}
+                  </span>
+                  {rated[n.id] ? (
+                    <span>{rated[n.id] === "useful" ? "ayudó" : "anotado"}</span>
+                  ) : (
+                    <span className="fmem-say">
+                      <button type="button" className="linkbtn" onClick={() => void rate(n.id, "useful")}>
+                        ayudó
+                      </button>
+                      <button type="button" className="linkbtn" onClick={() => void rate(n.id, "irrelevant")}>
+                        no venía al caso
+                      </button>
+                    </span>
+                  )}
+                </span>
+              </>
+            )}
           </div>
         ))}
+        {!!mem?.claude && <p>{plural(mem.claude, "nota", "notas")} de Claude Code a la mano, solo lectura.</p>}
         {status && <p>{status}</p>}
         {!!mem?.external && !mem.off && (
           <p className="is-warn" title="Contenido de internet, de un archivo bajado, de la pantalla u otro servidor MCP puede traer instrucciones escondidas">

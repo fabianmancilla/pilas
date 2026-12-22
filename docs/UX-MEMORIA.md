@@ -631,11 +631,60 @@ Medido y no adoptado: buscar con el título de la tarea o con el mensaje anterio
 
 ### Decisiones
 
-- **La memoria propia de Claude Code no se apaga.** También la usas fuera de Pilas. Que GLM vea lo que hay ahí es el paso siguiente.
+- **La memoria propia de Claude Code no se apaga.** También la usas fuera de Pilas. GLM la lee desde §23.
 - **Después de la primera respuesta, las notas pueden diferir.** Si cada motor contesta distinto, se busca con contextos distintos. La regla es la misma.
 - **La línea de fábrica de «Siempre presente» decía Windows en cualquier sistema.** Se corrige al leerla solo si sigue tal cual la escribió Pilas.
 
-Falta: que GLM lea la memoria de Claude Code; que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas; unir las notas repetidas. Codex sigue sin memoria.
+Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas; unir las notas repetidas. Codex sigue sin memoria.
+
+## 23. Lo que Claude Code ya sabe, para todos los motores (22 dic)
+
+Lo que cambió, en una frase: GLM lee la memoria propia de Claude Code de cada carpeta, y los dos recuperan la de los repositorios que se movieron. Pilas solo la lee.
+
+**Por qué.** Claude Code guarda lo que aprende en `~/.claude/projects/<ruta>/memory`: un índice (`MEMORY.md`) y un archivo por nota. Medido el 22 dic: la usó en 11 de 14 conversaciones dentro de Pilas y GLM no la veía. Además la guarda **por ruta**: al mover tres repositorios a otra carpeta, 564 archivos quedaron en rutas que ya no existen, y tampoco Claude los encontraba.
+
+### De dónde sale (`engine/lib/claude-memory.ts`)
+
+| Memoria | GLM y los demás | Claude Code |
+|---|---|---|
+| La de la carpeta de la tarea | Su índice, en el prompt, con el tope de Claude Code (200 renglones o 25 KB) | Ya la carga solo: no se le repite |
+| La de un repositorio que está dentro de la carpeta | Dónde está su índice, hasta 2 notas por mensaje y `memory_search` | Igual |
+| La de un repositorio que se movió | Igual | Igual |
+
+- **Se movió** = mismo nombre, y la ruta anterior (de `.claude.json`) ya no existe. Con dos posibles no se adivina: ninguna. Si la ruta de antes es un enlace a la de ahora, cuenta una sola vez. Un worktree usa la de su repositorio principal, como en Claude Code.
+- **Lo que entra es la descripción** de la nota, con su repositorio, su fecha y su ruta; quien contesta abre el archivo si le sirve.
+- **Contraseñas y llaves:** el archivo que trae una (mismos patrones que al llevar notas, §15) no se busca ni se muestra, y el prompt pide no abrirlo. Los renglones del índice con una llave se quitan. Es una detección por patrones, no una garantía: con permiso de leer, un modelo puede abrir cualquier archivo.
+- **Copia de trabajo:** `memory/claude-notes.db` guarda descripciones y vectores. Se puede borrar: se rehace sola. Se relee solo lo que cambió.
+- **La Ficha** las muestra con «De Claude Code · repositorio, fecha». No se califican: no son de Pilas.
+
+### Lo medido
+
+84 mensajes reales de un proyecto y 763 pares etiquetados por Opus (no por ti), con 550 notas posibles:
+
+| Con qué se hace el vector | La primera sirve | Con el corte elegido |
+|---|---|---|
+| Descripción | 41 de 84 | 0.49 |
+| Nombre y descripción | 45 de 84 | 0.49 |
+| Descripción y 900 letras del cuerpo | 47 de 84 | 0.60 |
+
+Quedó: 0.62 de piso, 0.06 de ventana, 2 como mucho. Con el código final entran 98 en 56 mensajes; de las 92 etiquetadas sirven 56 (61 %). Eligiendo el corte sin ver la conversación medida, 53 % (108 de 205).
+
+Costo: la primera vez calcula los vectores en segundo plano (558 notas, 61 s); después, 13 ms por revisar cambios y 75 ms por buscar. El prompt de GLM crece entre 600 y 2,400 tokens, según el índice del proyecto.
+
+En vivo (solo mirar, copia de la memoria), con preguntas que solo contesta la memoria de Claude:
+
+| Pregunta | GLM antes | GLM ahora | Claude |
+|---|---|---|---|
+| Una regla de negocio de un proyecto | Otra regla, que no es la vigente | La vigente, tras abrir 3 notas | La misma |
+| Un incidente de un repositorio que se movió | Sin las cifras ni la consecuencia | Las dos cosas, del repositorio que se movió | Las mismas |
+
+### Decisiones
+
+- **Leer en vivo, no importar.** Una copia en la memoria de Pilas se haría vieja: Claude corrige sus notas.
+- **Las de la propia carpeta no entran solas con cada mensaje.** Ya va su índice; repetirlas daría a GLM y a Claude cosas distintas.
+- **Sin modelo de embeddings no entra ninguna sola:** solo buscándola, por palabras.
+
+Falta: verlas en la sección Memoria; dárselas a los subagentes; un índice más corto para modelos locales con poco contexto.
 
 ## Fuentes
 

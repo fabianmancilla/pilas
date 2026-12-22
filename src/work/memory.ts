@@ -3,6 +3,7 @@
  * ayudante del motor (el único que escribe en la memoria). Sin dependencias de la UI: lo usan la vista
  * Memoria, el menú (su número) y el panel de la tarea.
  */
+import type { MemoryNoteView } from "../pi/bridge";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RetroResult } from "./api";
@@ -126,7 +127,7 @@ const call = <T>(op: string, args: object = {}) => invoke<T>("memory", { op, arg
 export const memoryOverview = () => call<MemOverview>("overview");
 export const memoryNote = (id: string) => call<{ note: MemNote; events: MemEvent[] }>("note", { id });
 /** Las notas que entraron en el último turno de una conversación que usó alguna (cuando su proceso ya se cerró). */
-export const memoryUsed = (session: string) => call<{ notes: Array<{ id: string; kind: MemKind; scope: "global" | "project"; text: string }> }>("used", { session });
+export const memoryUsed = (session: string) => call<{ notes: MemoryNoteView[] }>("used", { session });
 export const memoryCreate = (input: { text: string; kind: MemKind; scope: "global" | "project"; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null; force?: boolean }) =>
   call<{ status: "saved" | "updated" | "similar"; note: MemNote; score?: number }>("create", input);
 export const memoryUpdate = (id: string, patch: Partial<{ text: string; kind: MemKind; scope: "global" | "project"; project: string | null; tags: string[]; pinned: boolean; expiresAt: number | null; notebookOff: boolean }>) =>

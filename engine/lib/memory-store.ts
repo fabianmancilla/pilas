@@ -1045,14 +1045,6 @@ export class MemoryStore {
     return (this.db.prepare("SELECT DISTINCT note_id FROM note_events WHERE kind = 'imported' AND json_extract(detail, '$.import') = ?").all(importId) as any[]).map((r) => r.note_id);
   }
 
-  /** Las notas que entraron en el último turno de una conversación que usó alguna (la ventana, sin su proceso). */
-  usedLastIn(session: string): Note[] {
-    const rows = this.db
-      .prepare("SELECT DISTINCT note_id FROM note_events WHERE kind = 'used' AND session = ?1 AND at = (SELECT MAX(at) FROM note_events WHERE kind = 'used' AND session = ?1)")
-      .all(session) as any[];
-    return rows.flatMap((r) => this.get(r.note_id) ?? []).filter((n) => n.state !== "archived");
-  }
-
   /** Se usó en un turno (o en la tarea de un subagente): suma y deja rastro en su historia. */
   markUsed(ids: string[], session: string | null = null) {
     const stmt = this.db.prepare("UPDATE notes SET uses = uses + 1, last_used = ? WHERE id = ?");
