@@ -3,15 +3,15 @@
  *   node scripts/ui/conversacion-test.ts
  */
 import assert from "node:assert/strict";
-import { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, partialArgs, testCounts } from "../../src/ui/work/describe.ts";
-import { editDiff, groupItems } from "../../src/ui/work/group.ts";
 import type { Item } from "../../src/pi/store.ts";
 import { atTime, dayLabel, hm, span, whenAt, whenRange } from "../../src/ui/work/time.ts";
 import { registerHooks } from "node:module";
 import { resolveTs } from "./ts-resolve.mjs";
 
-// store.ts importa sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
+// store.ts y describe.ts importan sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
+const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, partialArgs, testCounts } = await import("../../src/ui/work/describe.ts");
+const { editDiff, groupItems } = await import("../../src/ui/work/group.ts");
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
 const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
 const { claudeCall, claudeLine } = await import("../../src/ui/work/claudeCall.ts");
@@ -36,6 +36,13 @@ caso("rutas cortas", () => {
   assert.equal(leaf(""), ".");
 });
 
+caso("un conector se lee igual con Claude Code y con GLM", () => {
+  const [cc, pi] = [describeTool(tool("mcp__notas__crear-nota", { texto: "x" })), describeTool(tool("mcp__notas__crear_nota", { texto: "x" }))];
+  assert.equal(cc.title, "Notas: crear nota");
+  assert.deepEqual(cc, pi);
+  assert.deepEqual(describeTool(tool("ToolSearch", { query: "notas" })), describeTool(tool("tool_search", { query: "notas" })));
+  assert.equal(describeTool(tool("mcp__escritorio__click", {})).icon, "desk", "el escritorio conserva lo suyo");
+});
 caso("git fetch con ramas nuevas", () => {
   const out = "From github.com:x/y\n   1a2b3c4..5d6e7f8  main       -> origin/main\n * [new branch]      feat/x     -> origin/feat/x\n";
   const d = describeCommand("cd C:/dev/web && git fetch origin", out, false);
