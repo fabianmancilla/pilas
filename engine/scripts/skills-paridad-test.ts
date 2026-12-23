@@ -75,7 +75,14 @@ async function claude(plan: unknown[], o: { cwd?: string; mode?: string; env?: R
   const req = (c: Record<string, unknown>) => new Promise<any>((r) => (waiting.set(`q${++seq}`, r), p.stdin.write(`${JSON.stringify({ ...c, id: `q${seq}` })}\n`)));
   const done = new Promise<void>((r) => (settled = r));
   await req({ type: "prompt", message: "hazlo" });
-  await Promise.race([done, new Promise((_, no) => setTimeout(() => no(new Error("el turno no terminó")), 40_000))]);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([done, new Promise((_, no) => (late = setTimeout(() => no(new Error("tarde")), 40_000)))]).catch(async () => {
+    // Se dice qué turno fue y en qué iba, y no se deja vivo al trabajador (tiene abierta la memoria).
+    const code = p.exitCode;
+    if (code === null) await new Promise((r) => (p.on("exit", r), p.kill()));
+    throw new Error(`el turno ${n} no terminó${code === null ? "" : ` (el trabajador se cayó, código ${code})`}: ${JSON.stringify(plan).slice(0, 300)}\nlanzado: ${existsSync(args)}; servidor MCP: ${existsSync(mcp)}\núltimos eventos:\n${events.slice(-8).map((e) => `  ${JSON.stringify(e).slice(0, 260)}`).join("\n")}`);
+  });
+  clearTimeout(late);
   const file = (await req({ type: "get_state" })).data.sessionFile as string;
   for (let i = 0; i < 100 && !lines(mcp).length; i++) await new Promise((r) => setTimeout(r, 50)); // el servidor MCP arranca aparte
   await new Promise<void>((r) => (p.on("exit", () => r()), p.stdin.end()));
@@ -184,7 +191,14 @@ try {
   failed++;
   console.error("FALLA", e);
 } finally {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  try {
+    // La extensión de Pi abrió aquí la memoria: en Windows, un archivo abierto no se puede borrar.
+    const { store: notes, claude: ccNotes } = (await import("../lib/memory-runtime.ts")).memoryRuntime();
+    for (const o of [notes, ccNotes]) o?.db.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (e) {
+    console.error(`(no se pudo borrar ${dir}: ${e instanceof Error ? e.message : e})`); // no tapa lo que falló
+  }
 }
 console.log(failed ? `\n${failed} FALLA(S)` : "\ntodo bien");
 process.exit(failed ? 1 : 0);

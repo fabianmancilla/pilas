@@ -13,12 +13,13 @@
  * - Nada de `~/.claude` entra aquí (lib/claude-config.ts).
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { basename, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { cosine, type Embedder } from "./embedder.ts";
+import { writeFileAtomic } from "./json-file.ts";
 import { MAX_DESC, parseSkill, type Scope, SkillStore } from "./skills-store.ts";
 
 /** Los que trae Pilas (Pi los recibe con `--skill`: src-tauri/src/pi.rs › builtin_skills). */
@@ -111,10 +112,13 @@ export function claudePlugin(agentDir: string, store: SkillStore, project: strin
   mkdirSync(links, { recursive: true });
   const manifest = join(dir, ".claude-plugin", "plugin.json");
   const wanted = JSON.stringify({ name: PLUGIN, version: "1.0.0", description: "Skills de Pilas" });
-  if (!existsSync(manifest) || readFileSync(manifest, "utf8") !== wanted) {
-    writeFileSync(`${manifest}.${process.pid}`, wanted);
-    renameSync(`${manifest}.${process.pid}`, manifest);
+  let current = "";
+  try {
+    current = readFileSync(manifest, "utf8");
+  } catch {
+    /* no existe, u otra tarea lo está poniendo justo ahora (Windows) */
   }
+  if (current !== wanted) writeFileAtomic(manifest, wanted);
   const byName = new Map(skills.map((s) => [s.name, s]));
   for (const entry of readdirSync(links)) {
     const path = join(links, entry);

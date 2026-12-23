@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SkillStore, parseSkill } from "../lib/skills-store.ts";
 
-const root = mkdtempSync(join(tmpdir(), "pilas-skills-"));
+const root = mkdtempSync(join(tmpdir(), "pilas-skills-José-")); // con acento: así puede llamarse tu usuario
 const proj = join(root, "proyecto");
 const store = new SkillStore(join(root, "global"));
 let fail = 0;
@@ -58,7 +58,7 @@ check("cuenta usos", store.find("publicar-pilas", null)?.uses === 2);
 check("reconoce SKILL.md leído", store.skillOfFile(s.file, null) === "publicar-pilas");
 
 const bk = store.delete("publicar-pilas", null);
-check("delete borra y deja respaldo", !existsSync(s.dir) && existsSync(join(bk, "SKILL.md")));
+check("delete borra y deja respaldo completo", !existsSync(s.dir) && ["SKILL.md", "references/firmas.md", "scripts/build.ps1"].every((f) => existsSync(join(bk, f))));
 check(".trash no se lista como skill", store.list(null).length === 0 && readdirSync(join(root, "global")).includes(".trash"));
 
 rmSync(root, { recursive: true, force: true });

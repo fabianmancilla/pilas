@@ -9,7 +9,7 @@
  * - sin secretos (claves, tokens, llaves privadas);
  * - antes de cambiar o borrar, copia a `.trash/` (se puede deshacer a mano).
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, isAbsolute } from "node:path";
 import { readJsonFile, updateJsonFile } from "./json-file.ts";
 
@@ -91,6 +91,17 @@ export function validate(name: string, description: string, body?: string): stri
   return undefined;
 }
 
+/** Copia una carpeta archivo por archivo. No con `cpSync`: en Windows cierra el proceso, sin error que atrapar,
+ *  si la ruta lleva acentos («C:\Users\José»), y con él la tarea que mejoraba el skill. */
+function copyDir(from: string, to: string) {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from)) {
+    const src = join(from, entry);
+    if (statSync(src).isDirectory()) copyDir(src, join(to, entry));
+    else copyFileSync(src, join(to, entry));
+  }
+}
+
 type Usage = Record<string, { uses: number; lastUsed: number }>;
 
 export class SkillStore {
@@ -160,7 +171,7 @@ export class SkillStore {
   private backup(s: SkillInfo, why: string) {
     const trash = join(dirname(s.dir), ".trash", `${s.name}-${new Date().toISOString().replace(/[:.]/g, "-")}-${why}`);
     mkdirSync(dirname(trash), { recursive: true });
-    cpSync(s.dir, trash, { recursive: true });
+    copyDir(s.dir, trash);
     return trash;
   }
 

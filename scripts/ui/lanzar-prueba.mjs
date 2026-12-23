@@ -73,7 +73,8 @@ async function buildAgent() {
     if (existsSync(join(realAgent, f))) copyFileSync(join(realAgent, f), join(agent, f));
   }
   if (existsSync(join(realAgent, "bin"))) symlinkSync(join(realAgent, "bin"), bin, "junction");
-  if (existsSync(join(realAgent, "skills"))) cpSync(join(realAgent, "skills"), join(agent, "skills"), { recursive: true });
+  // `filter`: sin él, `cpSync` cierra Node en Windows si la ruta lleva acentos (engine/lib/skills-store.ts › copyDir).
+  if (existsSync(join(realAgent, "skills"))) cpSync(join(realAgent, "skills"), join(agent, "skills"), { recursive: true, filter: () => true });
   if (existsSync(join(realAgent, "memory", "core.md"))) copyFileSync(join(realAgent, "memory", "core.md"), join(agent, "memory", "core.md"));
   if (existsSync(join(realAgent, "memory", "memory.db"))) await vacuumInto(join(realAgent, "memory", "memory.db"), join(agent, "memory", "memory.db"));
   console.log(`agente de prueba en ${agent}`);
