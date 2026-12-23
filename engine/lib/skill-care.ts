@@ -119,7 +119,7 @@ Para "create":
 - scope: "project" si solo sirve en ese proyecto (su código, sus servidores, su nube); "global" si sirve igual en cualquier otro. Con PROYECTO: ninguno, siempre "global".
 
 Para "improve":
-- edits: los menos posibles. old es un trozo EXACTO del texto actual, copiado letra por letra, que aparece una sola vez; new lo sustituye (incluye old si solo agregas algo después). No reescribas lo que está bien ni quites pasos, trampas o comandos que siguen sirviendo.
+- edits: los menos posibles, y que al leerlo completo sigan estando todos los pasos y comandos que sirven. Si agregas un paso, renumera los que siguen. old es un trozo EXACTO del texto actual, copiado letra por letra, que aparece una sola vez; new lo sustituye (incluye old si solo agregas algo después). No reescribas lo que está bien ni quites pasos, trampas o comandos que siguen sirviendo.
 - description: null si la actual sirve.`;
 
 const clean = (s: unknown) => (typeof s === "string" ? s.trim() : "");
@@ -156,14 +156,28 @@ const skillText = (s: { name: string; file: string }) => {
   return `### ${s.name}\ndescription: ${meta.description ?? ""}\n\n${body.trim()}`;
 };
 
-/** Cuánto del texto de antes deja de estar (0 a 1), por renglones. */
+/** Cuánto del texto de antes deja de estar (0 a 1), por palabras. No por renglones: agregar un paso al principio
+ *  renumera los demás y parecería que se borraron todos; rechazarlo empujaba al modelo a quitar pasos para caber. */
 export function cutOf(before: string, after: string): number {
-  const left = new Set(after.split("\n").map((l) => l.trim()));
-  const lines = before.split("\n").map((l) => l.trim()).filter(Boolean);
-  const gone = lines.filter((l) => !left.has(l)).reduce((n, l) => n + l.length, 0);
-  // Un renglón que solo creció no se perdió.
-  const grown = lines.filter((l) => !left.has(l) && [...left].some((x) => x.includes(l))).reduce((n, l) => n + l.length, 0);
-  return (gone - grown) / Math.max(1, lines.reduce((n, l) => n + l.length, 0));
+  const words = (t: string) => t.split(/\s+/).filter((w) => w && !/^\d+[.)]$/.test(w));
+  const left = new Map<string, number>();
+  for (const w of words(after)) left.set(w, (left.get(w) ?? 0) + 1);
+  let gone = 0;
+  let all = 0;
+  for (const w of words(before)) {
+    const n = left.get(w) ?? 0;
+    all += w.length;
+    if (n) left.set(w, n - 1);
+    else gone += w.length;
+  }
+  return gone / Math.max(1, all);
+}
+
+/** Comandos, rutas y nombres (lo que va entre comillas invertidas o en un bloque de código) que ya no estarían. */
+export function lostCode(before: string, after: string): string[] {
+  const blocks = [...before.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)].flatMap((m) => m[1].split("\n"));
+  const spans = [...before.replace(/^```[\s\S]*?^```/gm, "").matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
+  return [...new Set([...blocks, ...spans].map((c) => c.trim()).filter((c) => c.length > 3 && !after.includes(c)))];
 }
 
 /** Lo que contestó el modelo → el borrador listo para enseñar. Error, en palabras para el modelo, si no cumple. */
@@ -257,6 +271,7 @@ export async function refine(d: Draft, deps: CareDeps, count: () => void): Promi
   const waiting = drafts.list(["open"]).filter((x) => x.id !== d.id && (x.scope === "global" || x.project === d.project));
   const talk = talkOf(d);
   let problem = "";
+  let confirmed = false;
   for (let left = 3; ; left--) {
     const prompt = [
       `PROYECTO: ${d.project ?? "ninguno"}`,
@@ -265,19 +280,28 @@ export async function refine(d: Draft, deps: CareDeps, count: () => void): Promi
       ...(full.length ? [`TEXTO ACTUAL COMPLETO:\n${full.join("\n\n")}`] : []),
       `BORRADORES QUE YA ESPERAN:\n${waiting.map((x) => `- ${x.name}${x.action === "improve" ? " (mejora)" : ""}: ${x.description ?? x.why}`).join("\n") || "(ninguno)"}`,
       `CONVERSACIÓN (resumida):\n${talk}`,
-      ...(problem ? [`TU RESPUESTA ANTERIOR NO SIRVIÓ: ${problem}. Corrígela y contesta otra vez con el JSON completo.`] : []),
+      ...(problem ? [problem] : []),
     ].join("\n\n");
     count();
     const reply = await deps.complete!(SYSTEM, prompt);
     try {
-      return settle(d, parse(reply.text), store, shown);
+      const done = settle(d, parse(reply.text), store, shown);
+      if (done.action !== "improve" || !done.edits?.length) return done;
+      const p = store.preview({ name: done.name, project: d.project, edits: done.edits, description: done.description });
+      const lost = lostCode(p.before, p.after);
+      if (!lost.length || confirmed) return lost.length ? { ...done, lost } : done;
+      // Un comando que desaparece puede ser justo lo que estaba mal, o un paso que se perdió: que lo mire otra vez.
+      confirmed = true;
+      left++;
+      problem = `REVISA TU RESPUESTA. Con esos cambios el skill quedaría así:\n${p.after.trim()}\n\nYa no dice: ${lost.map((c) => `\`${c}\``).join(", ")}. Léelo como quien lo va a seguir: si falta un paso o un comando, contesta con los edits corregidos. Si lo quitaste porque estaba mal o porque otro lo sustituye, contesta lo mismo: ${JSON.stringify({ decision: "improve", name: done.name, edits: done.edits, description: done.description ?? null, why: done.why })}`;
     } catch (e) {
       if (e instanceof NeedText) {
         show(e.skill);
-        problem = `para mejorar «${e.skill}» usa el TEXTO ACTUAL COMPLETO que ahora va arriba`;
-      } else problem = e instanceof Error ? e.message : String(e);
-      console.error(`[skills] ${d.name}: ${problem}`);
-      if (left <= 1) throw new Error(`no salió un borrador que se pueda usar: ${problem}`);
+      }
+      const why = e instanceof NeedText ? `para mejorar «${e.skill}» usa el TEXTO ACTUAL COMPLETO que ahora va arriba` : e instanceof Error ? e.message : String(e);
+      console.error(`[skills] ${d.name}: ${why}`);
+      if (left <= 1) throw new Error(`no salió un borrador que se pueda usar: ${why}`);
+      problem = `TU RESPUESTA ANTERIOR NO SIRVIÓ: ${why}. Corrígela y contesta otra vez con el JSON completo.`;
     }
   }
 }

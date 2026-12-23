@@ -35,6 +35,8 @@ export type Draft = {
   body?: string;
   /** Para mejorar: qué cambia. Nunca el skill entero. */
   edits?: Edit[];
+  /** Comandos o nombres que el skill ya no diría: se enseñan, por si uno hacía falta. */
+  lost?: string[];
   files?: DraftFile[];
   /** Lo sospechoso de uno que trajiste de fuera. */
   flags?: string[];

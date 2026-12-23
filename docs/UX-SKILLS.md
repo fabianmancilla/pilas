@@ -128,13 +128,17 @@ Con la app abierta sobre una copia de datos reales, sin tocarla, y seis tareas h
 | Contar inventario | GLM | bien | «ayudó», sin propuesta |
 | Preparar un boletín | Claude | bien; la tarea falla por un dato | «ayudó», sin propuesta |
 
-Primera pasada, sola, a los 10 minutos de abrir: 3.5 minutos y 25 llamadas a GLM 5.4. Juzgó 12 usos (las seis de la tabla y seis de antes), 9 propuestas, 1 idea descartada y 6 para la siguiente.
+Corrió sola dos veces: a los 10 minutos de abrir (3.5 minutos, 25 llamadas a GLM 5.4) y 30 después (1.6 minutos, 9 llamadas). Juzgó 12 usos, los seis de la tabla y seis de antes; dejó 14 propuestas y 2 ideas descartadas, y nada en espera.
+
+**Lo que destapó**: la corrección de *Respaldar pedidos* agregaba el paso que faltaba y borraba el de exportar. La culpa era del candado que cuida que no se vacíe un skill: contaba por renglones, y agregar un paso al principio renumera los demás, así que rechazaba la corrección buena (4 de 5 veces) y empujaba al modelo a quitar pasos (la quinta). Ahora se cuenta por palabras, y si un comando desaparece el modelo ve cómo quedaría el skill y confirma; lo que ya no diría se enseña en la tarjeta. Repetido 5 veces con las dos correcciones: 10 de 10 bien, con menos llamadas.
+
+Aceptadas las dos, se repitieron las tareas: salieron a la primera, sin errores.
 
 ### Límites
 
 - El juicio es de un modelo. En duda dice «ayudó»: prefiere no proponer.
 - Precisar uno que se abre de más solo se ha probado con un modelo falso: en los datos reales hubo un caso y hacen falta dos.
-- No se ha visto si las correcciones aceptadas hacen que un skill falle menos con el tiempo.
+- Que lo corregido funcione se vio una vez por skill, no con el tiempo.
 
 Pruebas: `skills-borradores-test.ts` (qué se propone) y `cargo test --lib el_cuidado_de_skills_corre_solo` (que arranque solo y se repita).
 

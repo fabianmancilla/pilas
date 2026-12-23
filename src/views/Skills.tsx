@@ -3,7 +3,7 @@
  * Un solo lugar para decidir: lo que propone crear, mejorar o retirar espera en «Por revisar», y lo decidido se
  * puede deshacer. Proyecto › Skills enseña los suyos con las mismas piezas.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { fmtAgo, toastError } from "../components/ui";
@@ -154,6 +154,21 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
       {d.flags && d.flags.length > 0 && (
         <p className="sk-stale">
           <Icon name="alert" small /> Léelo antes de aceptarlo: {d.flags.join(", ")}.
+        </p>
+      )}
+      {d.lost && d.lost.length > 0 && (
+        <p className="sk-stale">
+          <Icon name="alert" small />
+          <span>
+            Ya no diría{" "}
+            {d.lost.slice(0, 4).map((c, i) => (
+              <Fragment key={c}>
+                {i > 0 && ", "}
+                <code>{c}</code>
+              </Fragment>
+            ))}
+            {d.lost.length > 4 && ` y ${d.lost.length - 4} más`}.
+          </span>
         </p>
       )}
       {d.stale && (

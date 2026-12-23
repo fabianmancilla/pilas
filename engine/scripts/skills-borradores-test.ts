@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { care, cutOf, piecesFor, reviewedOf, takeIdeas } from "../lib/skill-care.ts";
+import { care, cutOf, lostCode, piecesFor, reviewedOf, takeIdeas } from "../lib/skill-care.ts";
 import { DraftStore } from "../lib/skill-drafts.ts";
 import { retireReason, SkillUses } from "../lib/skill-uses.ts";
 import { parseSkill, SkillStore } from "../lib/skills-store.ts";
@@ -152,6 +152,30 @@ check("sin respuesta lo vuelve a intentar, tres veces", tries.map((t) => t.faile
 answers["mucho"] = [];
 const none = await care({ ...deps, complete: undefined }, [{ session: S.d, at: 9, skills: [{ action: "create", name: "mucho", why: "x" }] }]);
 check("sin modelo con cuenta, las ideas esperan", none.left === 1 && by("mucho").state === "raw");
+drafts.remove(by("mucho").id);
+
+// Agregar un paso al principio renumera los demás: no es borrarlos.
+const shiftedSteps = steps.split("\n").map((l, i) => l.replace(/^\d+\./, `${i + 2}.`)).join("\n");
+const addFirst = (kept: string, why: string) => ({ decision: "improve", name: "publicar-pagina", edits: [{ old: steps, new: `1. Antes de nada corre \`cerrar-dia\`.\n${kept}` }], description: null, why });
+const fixAt = (n: number) => [{ session: S.c, at: n, skills: [{ action: "patch" as const, name: "publicar-pagina", why: "Falta un paso al principio" }] }];
+const again2 = () => drafts.list().filter((d) => d.name === "publicar-pagina" && d.from.session === S.c).forEach((d) => drafts.remove(d.id));
+answers["publicar-pagina"] = [addFirst(shiftedSteps, "Faltaba cerrar el día.")];
+const ins = await care(deps, fixAt(11));
+const inserted = drafts.list(["open"]).find((d) => d.from.session === S.c && d.name === "publicar-pagina");
+check("agregar un paso al principio pasa a la primera, sin perder ninguno", ins.calls === 1 && ins.proposed === 1 && !inserted?.lost, [ins, inserted?.problem]);
+again2();
+// Se le cae un comando: lo ve y lo regresa. Si insiste, pasa, y la tarjeta lo dice.
+const dropped = shiftedSteps.replace("corre `comando-7`", "corre lo de siempre");
+answers["publicar-pagina"] = [addFirst(dropped, "x"), addFirst(shiftedSteps, "x")];
+asked["publicar-pagina"] = [];
+const back = await care(deps, fixAt(12));
+const fixedUp = drafts.list(["open"]).find((d) => d.from.session === S.c && d.name === "publicar-pagina");
+check("si un comando desaparece, el modelo ve cómo queda y lo puede regresar", back.calls === 2 && !fixedUp?.lost && /Ya no dice: `comando-7`/.test(asked["publicar-pagina"][1]) && /quedaría así:[\s\S]*Antes de nada corre/.test(asked["publicar-pagina"][1]), [back, fixedUp?.lost]);
+again2();
+answers["publicar-pagina"] = [addFirst(dropped, "x"), addFirst(dropped, "x")];
+await care(deps, fixAt(13));
+check("si lo confirma, se propone y se dice qué ya no estaría", drafts.list(["open"]).find((d) => d.from.session === S.c && d.name === "publicar-pagina")?.lost?.join() === "comando-7");
+again2();
 
 // Con poco tiempo, primero lo que corrige un skill que ya usas.
 answers["publicar-pagina"] = [{ decision: "no", why: "Ya lo dice." }];
@@ -182,7 +206,6 @@ const judge = async (system: string, prompt: string) => {
   if (/Escribes la descripción/.test(system)) return { text: JSON.stringify({ description: "Úsalo cuando haya que publicar la página principal. Sube y revisa. No para el blog ni para otras páginas.", why: "Se abría con otras páginas." }), model: "falso/m" };
   return { text: JSON.stringify({ decision: "improve", name: "publicar-pagina", edits: [{ old: "3. Paso número 3: corre \`comando-3\`", new: "3. Paso número 3: corre \`comando-3 --nuevo\`" }], description: null, why: "El paso 3 cambió." }), model: "falso/m" };
 };
-drafts.remove(by("mucho").id);
 const deaf = [{ session: used("sordo", "publicar-pagina", "caso bien."), at: Date.now() + 500, skills: [] }];
 const lost: number[] = [];
 for (let i = 0; i < 5; i++) lost.push((await care({ ...deps, complete: async () => ({ text: "no sé", model: "falso/m" }) }, deaf)).calls);
@@ -224,7 +247,8 @@ for (const d of [fixed!, precise!]) drafts.remove(d.id);
 const long = Array.from({ length: 4000 }, (_, i) => (i === 700 ? "ASISTENTE: el inventario se cuenta con contador --todo" : `ASISTENTE: renglón cualquiera número ${i}`)).join("\n");
 const pick = piecesFor(long, "contar inventario con contador --todo", 20_000);
 check("de una conversación larga lee lo que habla de la idea y el final", pick.length <= 21_000 && pick.includes("contador --todo") && pick.includes("número 3999") && pick.includes("[…]"));
-check("agregar a un renglón no cuenta como quitarlo", cutOf("a uno\nb dos", "a uno y más\nb dos") === 0 && cutOf("aaaa\nbbbb", "bbbb") === 0.5);
+check("agregar a un renglón no cuenta como quitarlo", cutOf("a uno\nb dos", "a uno y más\nb dos") === 0 && cutOf("aaaa\nbbbb", "bbbb") === 0.5 && cutOf("1. uno\n2. dos", "1. cero\n2. uno\n3. dos") === 0);
+check("los comandos se comparan también dentro de bloques", lostCode("corre `npm test`\n```sh\nnpm run build\nls\n```\n", "corre `npm test`\n```sh\nls\n```\n").join() === "npm run build");
 
 // ── El ayudante, como lo llama la ventana ──
 const helper = (input: object) => {

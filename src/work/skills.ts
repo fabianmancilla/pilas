@@ -42,6 +42,8 @@ export type SkillDraft = {
   before?: string;
   after?: string;
   beforeDescription?: string;
+  /** Comandos o nombres que el skill ya no diría. */
+  lost?: string[];
   files?: Array<{ path: string; bytes: number; script: boolean }>;
   /** Lo sospechoso de uno que trajiste de fuera. */
   flags?: string[];
