@@ -179,7 +179,7 @@ export function sessionHead(path: string | null): { project?: string; engine?: E
 export const engineOfProvider = (provider: string): Engine => (provider === "claude-code" ? "claude" : provider === "codex" ? "codex" : "pi");
 
 /** Rutas completas que menciona un texto, existan o no todavía (`~/…`, `/…`, `C:\\…`). */
-const PATHS = /(?:~|\/[\w.-]+|\b[A-Za-z]:)(?:[\\/][\w.@-]+)+/g;
+const PATHS = /(?:~|\/[^\\/\s"'`<>|*?,;:()[\]{}«»]+|\b[A-Za-z]:)(?:[\\/][^\\/\s"'`<>|*?,;:()[\]{}«»]+)+/g;
 
 /** Los proyectos que hay: los que tienen notas, donde se aprendió algo y los que citan estas notas. */
 export function projectsOf(store: MemoryStore, notes: Note[]): string[] {

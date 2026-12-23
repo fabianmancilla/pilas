@@ -139,9 +139,11 @@ for (let i = 0; i < 3; i++) await store.save({ text: `Conversación ${i}: se arr
 const photoA = await store.save({ text: "Las fotos nuevas de producto se suben cuadradas a la carpeta catálogo antes de cada campaña grande con fondo blanco", kind: "lesson", scope: "project", project: repo, source: null, origin: "tool", force: true });
 const photoB = await store.save({ text: "Las fotos nuevas de producto se suben cuadradas a la carpeta catálogo antes de cada campaña grande con marca discreta", kind: "lesson", scope: "project", project: repo, source: null, origin: "tool", force: true });
 const wide = (text: string, extra: Record<string, unknown> = {}) => store.save({ text, kind: "lesson", scope: "global", project: null, source: null, origin: "retro", force: true, ...extra } as any);
-mkdirSync(join(dir, "blog", ".git"), { recursive: true });
+// Con acento y «~1», como las carpetas de usuario en Windows (`C:\Users\RUNNER~1`).
+const blog = join(dir, "Añil~1", "blog");
+mkdirSync(join(blog, ".git"), { recursive: true });
 const ofShop = await wide("El catálogo de la tienda se regenera de noche.");
-const ofBlog = await wide(`El blog compila desde ${join(dir, "blog", "no-existe-todavia", "x.ts")}.`);
+const ofBlog = await wide(`El blog compila desde ${join(blog, "no-existe-todavia", "x.ts")}.`);
 const ofClaude = await wide("Para esperar un despliegue usa la herramienta Monitor.");
 const gone2 = await wide("El teclado estaba agotado el martes.");
 const stays = await wide("Docker necesita estar abierto antes de compilar imágenes.");
@@ -189,7 +191,7 @@ check(!sug.some((s) => s.notes.includes(photoA.note.id)) && areDistinct(store, s
 await store.update(photoB.note.id, { text: `${store.get(photoB.note.id)!.text} siempre` });
 check(!areDistinct(store, store.get(photoA.note.id)!, store.get(photoB.note.id)!), "…mientras ninguna cambie de texto");
 const moveOf = (id: string) => sug.find((s) => s.notes[0] === id && ["scope", "engine", "old"].includes(s.kind));
-check(moveOf(ofShop.note.id)?.detail?.project === repo && moveOf(ofBlog.note.id)?.detail?.project === join(dir, "blog"), "una «para todo» que es de un proyecto: propone ese (también si solo lo cita)");
+check(moveOf(ofShop.note.id)?.detail?.project === repo && moveOf(ofBlog.note.id)?.detail?.project === blog, "una «para todo» que es de un proyecto: propone ese (también si solo lo cita)");
 check(moveOf(ofClaude.note.id)?.kind === "engine" && moveOf(gone2.note.id)?.kind === "old" && !moveOf(stays.note.id), "de un solo motor, caducada, y la que está bien se queda");
 check(!moveOf(mine.note.id) && !prompts.some((p) => p.startsWith("PROYECTOS:") && p.includes("Yo digo que")), "lo que enseñaste tú para todo no se revisa");
 await applySuggestion(store, moveOf(ofShop.note.id)!.id);
