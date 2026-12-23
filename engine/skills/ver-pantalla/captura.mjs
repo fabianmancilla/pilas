@@ -74,29 +74,37 @@ if (opts.plan) {
 const out = resolve(opts.out);
 mkdirSync(out, { recursive: true });
 
+const exe = browser(); // antes que la carpeta: si no hay ninguno, no deja una vacía
 const profile = mkdtempSync(join(tmpdir(), "pilas-pantalla-"));
-const chrome = spawn(browser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--mute-audio", "--allow-file-access-from-files", "about:blank"], { stdio: "ignore", windowsHide: true });
+const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--mute-audio", "--allow-file-access-from-files", "about:blank"], { stdio: "ignore", windowsHide: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ended = false;
-function finish(code, report) {
+/** Pide al navegador que se cierre; se pone al conectarse con él. */
+let close = () => {};
+async function finish(code, report) {
   if (ended) return;
   ended = true;
   console.log(JSON.stringify(report, null, 1));
-  const clean = () => {
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      /* Windows a veces lo suelta más tarde: es una carpeta temporal */
-    }
-    process.exit(code);
-  };
-  chrome.once("exit", clean);
-  setTimeout(clean, 3000);
+  // Por las buenas y, si no, a la fuerza. Sus procesos hijos pueden seguir escribiendo un momento en el perfil (y
+  // Windows lo suelta tarde): se borra hasta que de verdad ya no esté.
+  const gone = new Promise((r) => (chrome.exitCode !== null || chrome.signalCode || !chrome.pid ? r() : chrome.once("exit", r)));
+  close();
+  await Promise.race([gone, sleep(2000)]);
   chrome.kill("SIGKILL");
+  for (let i = 0, calm = 0; i < 40 && calm < 3; i++) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+    } catch {
+      /* se intenta otra vez */
+    }
+    await sleep(100);
+    calm = existsSync(profile) ? 0 : calm + 1;
+  }
+  process.exit(code);
 }
 chrome.on("error", (e) => finish(1, { error: `no pude abrir el navegador: ${e.message}` }));
 setTimeout(() => finish(1, { error: `pasaron ${opts.timeout} s sin terminar`, url }), Number(opts.timeout) * 1000).unref();
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function connect() {
   const file = join(profile, "DevToolsActivePort");
   for (let i = 0; i < 200 && !(existsSync(file) && readFileSync(file, "utf8").includes("\n")); i++) await sleep(50);
@@ -138,6 +146,7 @@ try {
     events.get(m.method)?.(p);
     events.delete(m.method);
   };
+  close = () => void send("Browser.close").catch(() => {});
   for (const d of ["Page", "Runtime", "Network"]) await send(`${d}.enable`);
   if (opts.dark) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   const js = async (expression) => {
@@ -188,7 +197,7 @@ try {
     if (!shot) await shoot("pantalla", size);
     for (const o of await js(wide)) note(report.overflow, sizes.length > 1 ? `a ${size.width}: ${o}` : o);
   }
-  finish(0, report);
+  await finish(0, report);
 } catch (e) {
-  finish(1, { error: e.message, ...report });
+  await finish(1, { error: e.message, ...report });
 }

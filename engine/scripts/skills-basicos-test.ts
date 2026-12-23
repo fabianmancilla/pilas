@@ -33,8 +33,10 @@ const page = join(dir, "bocéto.html");
 writeFileSync(page, `<!doctype html><meta charset="utf-8"><style>body{margin:20px}#m{display:none}#m.on{display:block}.ancho{width:700px}</style>
 <button id="abrir" onclick="document.getElementById('m').classList.add('on')">Abrir</button><div id="m"><input name="correo"></div><div class="ancho">caja</div><div style="height:1500px"></div>
 <script>console.error("algo salió mal"); if (location.search.includes("roto")) nada.de.nada;</script>`);
+const temp = join(root, "tmp");
+mkdirSync(temp);
 const run = (...args: string[]) => {
-  const p = spawnSync(process.execPath, [tool, ...args], { cwd: root, encoding: "utf8", timeout: 120_000 });
+  const p = spawnSync(process.execPath, [tool, ...args], { cwd: root, encoding: "utf8", timeout: 120_000, env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
   try {
     return { code: p.status, ...JSON.parse(p.stdout) };
   } catch {
@@ -52,7 +54,8 @@ if (/no encontré Chrome/.test(two.error ?? "") && !process.env.CI) {
   const steps = run(`${page}?roto=1`, "--out", join(root, "capturas"), "--scale", "1", "--full", "--plan", plan);
   check("llega a un estado con clics y texto, y saca la página completa", steps.code === 0 && steps.values?.[0] === "ana@tienda.mx" && steps.shots?.[0].height > 1500 && /menú-abierto\.png$/.test(steps.shots[0].file) && steps.console?.some((c: string) => /nada is not defined/.test(c)), steps);
   check("lo que no se puede abrir falla en palabras", run("http://127.0.0.1:9/").code === 1 && /no se pudo abrir/.test(run("http://127.0.0.1:9/").error) && /no existe el archivo/.test(run("nada.html").error));
-  check("no deja perfiles temporales", !readdirSync(tmpdir()).some((x) => x.startsWith("pilas-pantalla-")) || process.platform === "win32");
+  const left = readdirSync(temp, { recursive: true }).map(String).filter((x) => x.startsWith("pilas-pantalla-"));
+  check("no deja perfiles temporales", !left.length || process.platform === "win32", left.slice(0, 12));
 }
 
 rmSync(root, { recursive: true, force: true, maxRetries: 5 });
