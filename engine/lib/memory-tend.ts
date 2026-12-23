@@ -25,6 +25,7 @@ import { citedEvidence, citedScripts, missingEvidence } from "./memory-evidence.
 import { approxTokens } from "./memory-recall.ts";
 import { DAY_MS, DOUBT_DAYS, SIMILAR_AT, stale } from "./memory-rules.ts";
 import type { MemoryStore, Note, Suggestion } from "./memory-store.ts";
+import { frictionsOf } from "./friction.ts";
 import { recordFrictions, type Complete } from "./retro-core.ts";
 import { memoryWasOff } from "./memory-taint.ts";
 
@@ -90,7 +91,8 @@ const clipText = (s: string, n: number) => {
  * la retrospectiva la guardara). Sin subagentes ni conversaciones sin memoria.
  */
 export function scanFrictions(store: MemoryStore, dir: string, now = Date.now()): number {
-  const since = Math.max(Number(store.meta("friction.scan") ?? 0), now - FRICTION_DAYS * DAY_MS);
+  // «.2»: desde que cuentan también los errores de las conversaciones con Claude Code y Codex (§24).
+  const since = Math.max(Number(store.meta("friction.scan.2") ?? 0), now - FRICTION_DAYS * DAY_MS);
   let newest = since;
   let n = 0;
   const walk = (d: string, depth: number) => {
@@ -119,7 +121,7 @@ export function scanFrictions(store: MemoryStore, dir: string, now = Date.now())
     }
   };
   walk(dir, 0);
-  store.setMeta("friction.scan", String(Math.floor(newest)));
+  store.setMeta("friction.scan.2", String(Math.floor(newest)));
   return n;
 }
 
@@ -132,9 +134,12 @@ function frictionsOfFile(store: MemoryStore, path: string): number {
   }
   const entries: any[] = [];
   let cwd: string | undefined;
+  // Con Claude Code o Codex, de antes de que anotaran sus errores: se sacan de las herramientas que fallaron.
+  const derive = text.includes('"isError":true') && !text.includes('"kind":"error_herramienta"');
   for (const line of text.split("\n")) {
     // Solo lo que hace falta: el encabezado, su nombre, la fricción y si se pidió sin memoria.
-    if (!line.includes('"type":"session') && !line.includes('"pilas-friction"') && !line.includes('"pilas-no-memory"')) continue;
+    const wanted = line.includes('"type":"session') || line.includes('"pilas-friction"') || line.includes('"pilas-no-memory"') || (derive && (line.includes('"isError":true') || line.includes('"toolCall"')));
+    if (!wanted) continue;
     try {
       const e = JSON.parse(line);
       if (e.type === "session") {
@@ -148,7 +153,7 @@ function frictionsOfFile(store: MemoryStore, path: string): number {
     }
   }
   if (memoryWasOff(entries)) return 0;
-  const frictions = entries.filter((e) => e.type === "custom" && e.customType === "pilas-friction").map((e) => e.data);
+  const frictions = frictionsOf(entries);
   return frictions.length ? recordFrictions(store, path, cwd, frictions) : 0;
 }
 

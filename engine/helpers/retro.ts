@@ -4,8 +4,8 @@
  *
  *   echo '{"sessionFile":"…","model":"zai/glm-5-turbo","fallbackModel":"zai/glm-5.4","force":false,"cwd":"…"}' | node engine/helpers/retro.ts
  *   → {"status":"hecha","episode":"…","lessons":[…],"feedback":1,"skills":[…],"model":"zai/glm-5-turbo","ms":1234}
- *     status: hecha · omitida (subagente o pocos turnos) · al día (sin cambios desde la última) ·
- *             ocupada (otro proceso la está haciendo)
+ *     status: hecha · sigue (es larga y le quedan partes: Pilas la vuelve a encolar) · omitida (subagente
+ *             o pocos turnos) · al día (sin cambios desde la última) · ocupada (otro proceso la está haciendo)
  *   ó {"error":"…"}
  *
  * Con PI_CODING_AGENT_DIR = ~/.pilas/agent (memoria, skills, cuentas y modelos de Pilas) y, si Pilas
@@ -18,6 +18,9 @@ import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { needsRetro, retroSessionFile } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
 import { leave } from "../lib/helper-exit.ts";
+
+/** Cada parte tarda ~10–40 s: pasado esto no empieza otra. Deja sitio a la última antes del tope de retro.rs. */
+const BUDGET_MS = 120_000;
 
 type Input = { sessionFile?: string; model?: string; fallbackModel?: string | null; force?: boolean; cwd?: string | null };
 
@@ -51,6 +54,7 @@ async function main() {
   const r = await retroSessionFile({ store, skills, complete, model: name }, sessionFile, `pilas-${process.pid}`, {
     force: !!input.force,
     fallbackCwd: input.cwd ?? undefined,
+    budgetMs: BUDGET_MS,
   });
   if (r.status === "error") throw new Error(r.reason ?? "la retrospectiva falló");
   const o = r.outcome;

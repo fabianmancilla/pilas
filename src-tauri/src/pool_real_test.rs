@@ -1770,7 +1770,9 @@ fn retro_al_terminar() {
             2,
             &[("PILAS_RETRO", "1".to_string()), ("PILAS_RETRO_MIN_TURNS", "2".to_string()), ("PILAS_PERMISSIONS", "auto".to_string())],
         );
-        let folder = tmp.0.join("repo");
+        // En macOS la carpeta temporal es un enlace (/var → /private/var) y la memoria guarda la ruta real.
+        let base = if cfg!(windows) { tmp.0.clone() } else { std::fs::canonicalize(&tmp.0).unwrap() };
+        let folder = base.join("repo");
         std::fs::create_dir_all(folder.join(".git")).unwrap();
         let project = db.project_create("Repo", "", Some(&folder.to_string_lossy())).unwrap();
         let task = db.task_create(&NewTask { title: "Revisar el README".into(), project_id: Some(project.id.clone()), ..Default::default() }).unwrap();
@@ -1834,21 +1836,7 @@ fn retro_al_terminar() {
         assert_eq!(h[0].retro.as_ref().and_then(|r| r["lessons"].as_array()).map(Vec::len), Some(1));
 
         // La puesta al día no la repite (ya está al día) y no vuelve a llamar al modelo.
-        assert_eq!(pool.retro_catch_up(), 1);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let n = events.lock().unwrap().iter().filter(|e| matches!(e, AppEvent::RetroChanged { run_id, state, .. } if run_id == &run.id && state == "done")).count();
-            if n == 2 {
-                break;
-            }
-            assert!(Instant::now() < deadline, "la puesta al día no terminó");
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        let last = events.lock().unwrap().iter().rev().find_map(|e| match e {
-            AppEvent::RetroChanged { result: Some(r), .. } => Some(r.clone()),
-            _ => None,
-        });
-        assert_eq!(last.as_ref().map(|r| r["status"].clone()), Some(json!("al día")), "{last:?}");
+        assert_eq!(pool.retro_catch_up(), 0);
         assert_eq!(retros.load(std::sync::atomic::Ordering::SeqCst), 1, "una sola llamada de retrospectiva al modelo");
         lap("la puesta al día la encontró al día");
         pool.shutdown();

@@ -635,7 +635,7 @@ Medido y no adoptado: buscar con el título de la tarea o con el mensaje anterio
 - **Después de la primera respuesta, las notas pueden diferir.** Si cada motor contesta distinto, se busca con contextos distintos. La regla es la misma.
 - **La línea de fábrica de «Siempre presente» decía Windows en cualquier sistema.** Se corrige al leerla solo si sigue tal cual la escribió Pilas.
 
-Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas; unir las notas repetidas. Codex sigue sin memoria.
+Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); ~~que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas~~ (§24); unir las notas repetidas. Codex sigue sin memoria.
 
 ## 23. Lo que Claude Code ya sabe, para todos los motores (22 dic)
 
@@ -686,6 +686,40 @@ En vivo (solo mirar, copia de la memoria), con preguntas que solo contesta la me
 - **Sin modelo de embeddings no entra ninguna sola:** solo buscándola, por palabras.
 
 Falta: dárselas a los subagentes; un índice más corto para modelos locales con poco contexto.
+
+## 24. Aprende de toda la conversación, con cualquier motor (22 dic)
+
+Lo que fallaba, medido con 26 conversaciones reales:
+
+- **Leía el 24 %.** De cada conversación tomaba 14,000 letras: el inicio y el final. En las largas, entre 6 y 10 %.
+- **Con Claude Code y Codex no se anotaba nada de lo que salía mal.** 57 errores de herramienta sin registrar, y tampoco tus correcciones a media tarea.
+- **Un repaso que fallaba se perdía.** El error solo iba a la consola, y al abrir Pilas se miraban las 10 conversaciones más nuevas, contando las que ya estaban al día: con diez encima, no volvía a entrar.
+
+### Cómo quedó
+
+- **Se lee completa, por partes** (`retro-core.ts › cuts`): de unas 48,000 letras ya resumidas, que empiezan en un mensaje tuyo. Cada parte lleva el resumen de lo anterior, el final de lo ya leído y las lecciones que ya salieron, para corregirlas si más adelante se desmienten.
+- **Nada se repite ni se pierde.** Después de cada parte se guarda lo aprendido y hasta dónde llegó (`upto`). Si se corta, sigue ahí; si la conversación continúa, solo se repasa lo nuevo. Una nota se califica una vez por conversación, y repetir una lección en la misma conversación no la confirma.
+- **La fricción es una sola** (`friction.ts`): la anotan igual Pi, Claude Code y Codex. En las conversaciones de antes, los errores se sacan de las herramientas que fallaron. Lo que tú cortas al detener o corregir no cuenta como error.
+- **Lo que falla se dice y se reintenta** (`retro_failures`, esquema v5): a los 10 minutos, a la hora y después cada 6 horas. Memoria › Cómo lo aprendió tiene «Sin repasar», con el motivo y un botón; la Ficha también lo dice.
+- **Al abrir y cada 10 minutos** se buscan las terminadas de los últimos 30 días sin repasar. Una de antes de este cambio cuenta como pendiente: si era corta solo se marca; si era larga, se lee completa.
+
+### Lo medido
+
+| | Antes | Ahora |
+|---|---|---|
+| Texto leído de las conversaciones que se repasan | 24 % | 100 % |
+| Lecciones de las 20 conversaciones repasadas | 37 | 84 |
+| Tropiezos registrados (errores, correcciones, turnos detenidos) | 61, ninguno con Claude Code | 118, 57 con Claude Code |
+| Repasos pendientes o a medias | 1 perdido, 12 a medias | 0 |
+
+- Ponerse al día con las 26 tardó unos 5 minutos y medio, una sola vez, con GLM-5-turbo. Cada parte, de 5 a 26 segundos.
+- Tamaño de la parte: con 24,000 letras salieron 66 lecciones de las cuatro más largas, varias ya superadas más adelante en la misma conversación; con 48,000, 31. Con la instrucción de no guardar lo que caduca, 33 y mejores.
+
+### Límites
+
+- Las lecciones las escribe un modelo barato: en esas cuatro, una dio por vigente un error que la misma conversación ya había arreglado. Se corrige sola si otra conversación la desmiente, o a mano.
+- Los pares de notas parecidas (≥ 0.80) suben de 10 a 15: falta unirlas.
+- Si solo hay cuenta de Claude Code, no hay modelo para repasar: queda en «Sin repasar» y lo dice.
 
 ## Fuentes
 

@@ -1497,6 +1497,14 @@ impl Db {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
+    /// La ejecución de una conversación (la más reciente, si la retomó otra).
+    pub fn run_of_session(&self, session_file: &str) -> R<Option<String>> {
+        self.lock()
+            .query_row("SELECT id FROM runs WHERE session_file = ?1 ORDER BY created_at DESC LIMIT 1", [session_file], |r| r.get(0))
+            .optional()
+            .map_err(err)
+    }
+
     /// (archivo de sesión, tarea, título) de las ejecuciones con sesión: de un proyecto o de todos.
     /// Sirve para ubicar las retrospectivas (que se guardan por archivo de sesión).
     pub fn session_tasks(&self, project_id: Option<&str>) -> R<Vec<(String, String, String)>> {

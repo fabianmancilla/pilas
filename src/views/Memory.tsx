@@ -170,7 +170,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
       tabs={
         <ViewTabs
           label="Secciones de Memoria"
-          tabs={tabs.map(([key, label]) => ({ key, label, count: key === "know" ? review : undefined, countTitle: "Esperan que decidas" }))}
+          tabs={tabs.map(([key, label]) => ({ key, label, count: key === "know" ? review : key === "learned" ? data?.retroFailures?.length : undefined, countTitle: key === "know" ? "Esperan que decidas" : "Sin repasar" }))}
           value={tab}
           onPick={(k) => go({ tab: k })}
         />

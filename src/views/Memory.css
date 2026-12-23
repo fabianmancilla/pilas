@@ -1070,6 +1070,20 @@
 .mm-tl-line:hover .mm-tl-text {
   color: var(--text);
 }
+.mm-fail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 2px;
+}
+.mm-fail-what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
 .mm-tl-when {
   flex: none;
   width: 72px;

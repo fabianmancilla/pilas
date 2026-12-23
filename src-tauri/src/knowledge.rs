@@ -64,6 +64,8 @@ pub struct RetroView {
     pub model: Option<String>,
     /// Lo que guardó retro.ts (episodio, lecciones, calificaciones, borradores de skill).
     pub result: Value,
+    /// Por qué no salió la última vez que se intentó (`retro_failures`), si después no ha salido.
+    pub failed: Option<String>,
     pub task_id: Option<String>,
     pub task_title: Option<String>,
 }
@@ -210,6 +212,7 @@ pub fn retros(conn: &Connection, sessions: &HashMap<String, (String, String)>, o
             at,
             model,
             result,
+            failed: None,
             task_id: task.map(|t| t.0.clone()),
             task_title: task.map(|t| t.1.clone()),
         });
@@ -277,6 +280,7 @@ pub fn retro_of_session(conn: &Connection, file: &str) -> Option<RetroView> {
                 at: r.get(1)?,
                 model: r.get(2)?,
                 result: result.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null),
+                failed: None,
                 task_id: None,
                 task_title: None,
             })
@@ -436,7 +440,11 @@ pub async fn retro_of_run(db: DbState<'_>, run_id: String) -> Result<Option<Retr
     let run = db.run_get(&run_id)?.ok_or("la ejecución no existe")?;
     let Some(file) = run.session_file else { return Ok(None) };
     let Some(conn) = open_memory(&pi::agent_dir()?)? else { return Ok(None) };
-    Ok(retro_of_session(&conn, &file).map(|v| RetroView { task_id: Some(run.task_id), ..v }))
+    // Sin la tabla (memoria de antes del esquema v5), sin fallos.
+    let failed = conn.query_row("SELECT error, at FROM retro_failures WHERE session_file = ?1", [&file], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).ok();
+    let view = retro_of_session(&conn, &file)
+        .or_else(|| failed.as_ref().map(|f| RetroView { session_file: file, at: f.1, model: None, result: json!({}), failed: None, task_id: None, task_title: None }));
+    Ok(view.map(|v| RetroView { task_id: Some(run.task_id), failed: failed.map(|f| f.0), ..v }))
 }
 
 /// Proyecto › Historial: los episodios de la retrospectiva (qué se pidió, qué se logró, qué quedó).

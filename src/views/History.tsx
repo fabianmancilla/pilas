@@ -28,7 +28,7 @@ const timeOf = (ms: number) => new Date(ms).toLocaleTimeString("es-MX", { hour: 
 
 /** Etiqueta de una lección según lo que hizo la retrospectiva con ella. */
 const lessonTag = (status: string) =>
-  status === "saved" ? "aprendió" : status === "updated" ? "corrigió" : status.startsWith("reforzada") ? "confirmó" : status;
+  status === "saved" ? "aprendió" : status === "updated" ? "corrigió" : status === "similar" || status.startsWith("reforzada") ? "confirmó" : status;
 
 function byDay(entries: HistoryEntry[]): Array<[string, HistoryEntry[]]> {
   const out: Array<[string, HistoryEntry[]]> = [];

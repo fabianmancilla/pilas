@@ -41,6 +41,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { cliCommand } from "../lib/cli-proc.ts";
 // Igual que Claude Code: en Unix, grupo propio + vigía si el engine muere (process-tree.ts).
+import { correction, cutByYou, INTERRUPTED, stopped, toolError, type Friction } from "../lib/friction.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
 import { goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
@@ -496,6 +497,10 @@ let lastText = "";
 let held: any | undefined;
 /** Herramientas abiertas: id del item de Codex → nombre de Pi. */
 const openTools = new Map<string, string>();
+/** Con qué se llamó cada herramienta que corre: si falla, para saber qué fue (friction.ts). */
+const toolArgs = new Map<string, unknown>();
+/** Lo que salió mal o corregiste, para la retrospectiva (igual que con Pi). */
+const friction = (f: Friction) => writeEntry({ type: "custom", customType: "pilas-friction", data: f });
 
 function piMessage(blocks: any[], stopReason: string, error?: string) {
   return {
@@ -542,6 +547,7 @@ function toolCallMessage(id: string, name: string, args: Record<string, any>) {
   send({ type: "message_end", message });
   writeEntry({ type: "message", message });
   openTools.set(id, name);
+  toolArgs.set(id, args);
   send({ type: "tool_execution_start", toolCallId: id, toolName: name, args });
 }
 
@@ -550,6 +556,8 @@ function finishTool(id: string, name: string, text: string, isError: boolean) {
   const result = { content: [{ type: "text", text }], details: {} };
   send({ type: "tool_execution_end", toolCallId: id, toolName: name, result, isError });
   writeEntry({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: name, content: result.content, isError, timestamp: Date.now() } });
+  if (isError && !cutByYou(text)) friction(toolError(name, toolArgs.get(id), text));
+  toolArgs.delete(id);
 }
 
 /** Una herramienta corrió sin pasar por el hook: se detiene todo (codex-policy.ts, capa 3). */
@@ -824,7 +832,8 @@ function endTurn(error?: string) {
     writeEntry({ type: "message", message });
   }
   flushHeld();
-  for (const [id, name] of [...openTools]) finishTool(id, name, "(interrumpido)", true);
+  for (const [id, name] of [...openTools]) finishTool(id, name, INTERRUPTED, true);
+  if (t.aborted) friction(stopped());
   t.abort.abort();
   send({ type: "agent_end", messages: [] });
   send({ type: "agent_settled", aborted: t.aborted });
@@ -930,6 +939,7 @@ async function onCommand(c: any) {
       const t = turn;
       recordUser(message, images);
       t.queue.push({ text: message, images });
+      if (c.streamingBehavior === "steer") friction(correction(message));
       if (c.streamingBehavior === "steer" && t.proc && !t.proc.ended) {
         t.proc.interrupted = true;
         killTree(t.proc.c);

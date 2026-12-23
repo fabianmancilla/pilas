@@ -4,7 +4,8 @@
  *   fricción (automática, 0 tokens) → retrospectiva (modelo barato, fuera del contexto) → memoria
  *
  * 1. Fricción: errores de herramientas, turnos abortados y correcciones del usuario a mitad de
- *    un turno (steer) se guardan como entradas `pilas-friction` en la sesión (no entran al contexto).
+ *    un turno (steer) se guardan como entradas `pilas-friction` en la sesión (engine/lib/friction.ts:
+ *    lo mismo hacen los trabajadores de Claude Code y Codex; no entran al contexto).
  * 2. Retrospectiva (engine/lib/retro-core.ts): un modelo barato (PILAS_RETRO_MODEL; vacío = el de
  *    la conversación) recibe la sesión resumida + fricciones + notas usadas + lecciones parecidas
  *    existentes, y devuelve episodio, lecciones nuevas o corregidas, veredicto sobre las notas usadas
@@ -26,8 +27,8 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
 import { SkillStore } from "../lib/skills-store.ts";
 import { completeQuick } from "../lib/thinking.ts";
+import { correction, stopped, toolError, type Friction } from "../lib/friction.ts";
 import {
-  clip,
   MIN_USER_TURNS,
   needsRetro,
   retroSessionFile,
@@ -85,7 +86,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   // ---------- 1. fricción (sin tokens) ----------
-  const friction = (kind: string, detail: string) => pi.appendEntry("pilas-friction", { kind, detail: clip(detail, 400), at: Date.now() });
+  const friction = (f: Friction) => pi.appendEntry("pilas-friction", f);
 
   // `tool_execution_end` no trae los argumentos: se guardan al empezar (para saber qué comando falló).
   const argsOf = new Map<string, unknown>();
@@ -95,13 +96,13 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_execution_end", async (event: any) => {
     const args = event.args ?? argsOf.get(event.toolCallId);
     argsOf.delete(event.toolCallId);
-    if (event.isError) friction("error_herramienta", `${event.toolName} ${clip(args, 150)} → ${clip(textOf(event.result?.content), 250)}`);
+    if (event.isError) friction(toolError(event.toolName, args, textOf(event.result?.content)));
   });
   pi.on("input", async (event: any) => {
-    if (event.streamingBehavior === "steer") friction("correccion_usuario", event.text);
+    if (event.streamingBehavior === "steer") friction(correction(event.text));
   });
   pi.on("agent_settled", async (event: any) => {
-    if (event.aborted) friction("turno_abortado", "el usuario detuvo el turno");
+    if (event.aborted) friction(stopped());
   });
 
   // ---------- 2. retrospectiva ----------
@@ -173,7 +174,7 @@ export default function (pi: ExtensionAPI) {
       void enqueue(sessionFile, true, async () => {
         if (!store.claimRetro(sessionFile, owner)) return "ocupada";
         try {
-          return await runRetro(deps(ctx), { sessionFile, entries, cwd: ctx.cwd }, { force: true });
+          return await runRetro(deps(ctx), { sessionFile, entries, cwd: ctx.cwd }, { force: true, beat: () => void store.claimRetro(sessionFile, owner) });
         } finally {
           store.releaseRetro(sessionFile, owner);
         }

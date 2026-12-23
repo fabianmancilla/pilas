@@ -230,6 +230,8 @@ try {
   await w8.turn("escribe");
   check("mirar: preguntó, y el sandbox read-only no dejó escribir", w8.events.some((e) => e.method === "select") && !existsSync(join(project, "mirar.txt")) && lastArgs().includes('sandbox_mode="read-only"'));
   check("mirar: la conversación dice que Codex no aplicó el cambio", w8.events.some((e) => e.type === "tool_execution_end" && e.isError && /no aplicó/.test(e.result.content[0].text)));
+  const f8 = readFileSync((await w8.req({ type: "get_state" })).data.sessionFile, "utf8").split("\n").filter((l) => l.includes('"pilas-friction"')).map((l) => JSON.parse(l).data);
+  check("lo que falló queda registrado, como con Pi", f8.some((f) => f.kind === "error_herramienta" && /no aplicó/.test(f.detail)), f8);
   await w8.stop();
 
   // 6. Detener a media herramienta: se mata el árbol (Codex y el comando que lanzó).
@@ -255,6 +257,9 @@ try {
     }
   }
   check("detener: turno abortado y el comando hijo de Codex murió", ok9 && end9?.aborted === true && child > 0 && !alive, { ok9, end9, child, alive });
+  const frictionIn = async (w) => readFileSync((await w.req({ type: "get_state" })).data.sessionFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.customType === "pilas-friction").map((e) => e.data);
+  const f9 = await frictionIn(w9);
+  check("detener: queda registrado, y lo cortado no cuenta como error", f9.length === 1 && f9[0].kind === "turno_abortado", f9);
   await w9.stop();
 
   // 10. Adjuntos (src-tauri/src/attachments.rs): la imagen que pegaste le llega a Codex con `--image`

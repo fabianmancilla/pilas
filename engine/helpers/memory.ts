@@ -134,6 +134,7 @@ async function run(input: Input): Promise<unknown> {
         core: readCore(),
         retros: store.retros(Number(input.retros) || 80),
         skippedRetros: store.skippedRetros(),
+        retroFailures: store.retroFailures(),
         imports: store.imports(),
         // Cuántas veces ayudó o no cada nota en los últimos 90 días ya está en sus contadores; aquí,
         // lo que la ventana necesita para «Cómo lo aprendió»: qué pasó con cada nota y cuándo.

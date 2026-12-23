@@ -98,7 +98,7 @@ export type SaveResult =
 const EMBED_MODEL_NAME = "embeddinggemma-300m";
 /** v2: estados, historia, Papelera (M1) · v3: cuaderno, vigencia, evidencia y sugerencias (M6). */
 /** Versión del esquema (`PRAGMA user_version`); al subirla, respaldo `memory.db.antes-v<N>.bak`. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 /** Estados que todavía cuentan como «en la memoria» (todo menos la Papelera). */
 const LIVE: readonly State[] = ["pending", "new", "active", "doubt"];
 
@@ -138,6 +138,18 @@ function parseList(s: unknown): string[] {
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
+  }
+}
+
+/** ¿Ya no existe el proceso que tomó el reclamo (`pi-<pid>`, `pilas-<pid>`)? Si no se sabe, no. */
+function ownerGone(owner: string): boolean {
+  const pid = Number(owner.match(/^(?:pi|pilas)-(\d+)$/)?.[1]);
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
@@ -312,7 +324,15 @@ export class MemoryStore {
       sig TEXT,
       PRIMARY KEY (session, at, kind)
     );
-    CREATE INDEX IF NOT EXISTS frictions_sig ON frictions(sig, at)`);
+    CREATE INDEX IF NOT EXISTS frictions_sig ON frictions(sig, at);
+    -- Esquema v5 (§24): las retrospectivas que fallaron, hasta que salga una. También la escribe Rust (retro.rs)
+    -- cuando el ayudante ni siquiera pudo contestar.
+    CREATE TABLE IF NOT EXISTS retro_failures (
+      session_file TEXT PRIMARY KEY,
+      at INTEGER NOT NULL,
+      tries INTEGER NOT NULL DEFAULT 1,
+      error TEXT NOT NULL
+    )`);
     const v = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
     if (v < 2) {
       // La calificación neta de antes se reparte en los dos contadores.
@@ -982,11 +1002,14 @@ export class MemoryStore {
   /**
    * Toma la retrospectiva de una sesión (F2.10): una sola a la vez entre todos los procesos (la
    * extensión de cada tarea y el ayudante que lanza Pilas). Un reclamo de más de `ttlMs` es de un
-   * proceso que murió: se puede retomar. Devuelve si quedó para `owner`.
+   * proceso que murió: se puede retomar (antes, si se ve que su proceso ya no está: Pilas se cerró a
+   * media retrospectiva). Devuelve si quedó para `owner`.
    */
   claimRetro(sessionFile: string, owner: string, ttlMs = 15 * 60_000): boolean {
     const now = Date.now();
     return withBusyRetry(() => {
+      const held = (this.db.prepare("SELECT owner FROM retro_claims WHERE session_file = ?").get(sessionFile) as any)?.owner;
+      if (held && held !== owner && ownerGone(held)) this.db.prepare("DELETE FROM retro_claims WHERE session_file = ? AND owner = ?").run(sessionFile, held);
       const r = this.db
         .prepare(
           `INSERT INTO retro_claims (session_file, owner, at) VALUES (?, ?, ?)
@@ -1002,7 +1025,35 @@ export class MemoryStore {
     withBusyRetry(() => this.db.prepare("DELETE FROM retro_claims WHERE session_file = ? AND owner = ?").run(sessionFile, owner));
   }
 
+  /** Lo último que dejó la retrospectiva de una sesión (también si se omitió). */
+  retro(sessionFile: string): RetroRecord | undefined {
+    const r = this.db.prepare("SELECT * FROM retros WHERE session_file = ?").get(sessionFile) as any;
+    if (!r) return undefined;
+    let result: unknown = null;
+    try {
+      result = JSON.parse(r.result ?? "null");
+    } catch {
+      /* dañado: como si no dijera nada */
+    }
+    return { sessionFile: r.session_file, at: r.at, model: r.model, result };
+  }
+
+  /** La retrospectiva de esta sesión falló: queda dicho hasta que salga una. */
+  failRetro(sessionFile: string, error: string) {
+    withBusyRetry(() =>
+      this.db
+        .prepare("INSERT INTO retro_failures (session_file, at, tries, error) VALUES (?, ?, 1, ?) ON CONFLICT(session_file) DO UPDATE SET at = excluded.at, tries = tries + 1, error = excluded.error")
+        .run(sessionFile, Date.now(), error.slice(0, 500)),
+    );
+  }
+
+  /** Las que siguen sin salir, la más reciente primero. */
+  retroFailures(): Array<{ sessionFile: string; at: number; tries: number; error: string }> {
+    return (this.db.prepare("SELECT * FROM retro_failures ORDER BY at DESC LIMIT 50").all() as any[]).map((r) => ({ sessionFile: r.session_file, at: r.at, tries: r.tries, error: r.error }));
+  }
+
   saveRetro(r: RetroRecord) {
+    this.db.prepare("DELETE FROM retro_failures WHERE session_file = ?").run(r.sessionFile);
     this.db
       .prepare("INSERT OR REPLACE INTO retros (session_file, at, model, result) VALUES (?, ?, ?, ?)")
       .run(r.sessionFile, r.at, r.model, JSON.stringify(r.result));

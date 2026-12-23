@@ -46,7 +46,12 @@
   const MEMORIA = {
     notes: NOTES, episodes: 12, core: { path: `${HOME}/.pilas/agent/memory/core.md`, text: "- Escribe en español de México; directo.\n- En los proyectos se usa npm.", tokens: 24, cap: 150 },
     retros: Array.from({ length: 6 }, (_, i) => ({ sessionFile: `s${i}`, at: now - i * DAY, model: "glm", task: { id: "t1", title: "Conciliar los pagos de pólizas de gastos médicos mayores contra los estados de cuenta" }, result: { userTurns: 14 + i, episode: { text: EPISODE }, lessons: [{ status: "saved", id: `n${i * 3}`, text: NOTES[i * 3].text }], feedback: [], skills: [] } })),
-    skippedRetros: 3, imports: [], events: [], notebooks: {}, trusted: [], tend: null,
+    skippedRetros: 3,
+    retroFailures: [
+      { sessionFile: "f1", at: now - 20 * 60_000, tries: 1, error: "el ayudante retro tardó más de 300 s", runId: "r1", task: { id: "t1", title: "Conciliar los pagos de pólizas de gastos médicos mayores contra los estados de cuenta" } },
+      { sessionFile: "f2", at: now - 5 * H, tries: 3, error: `ENOENT: no such file or directory, open '${LONG_PATH}'`, runId: null },
+    ],
+    imports: [], events: [], notebooks: {}, trusted: [], tend: null,
     places: [{ key: LONG_DIR, id: "cobranza", name: PROJECTS[1].name, archived: false }, { key: `${HOME}/Dev/pilas`, id: "pilas", name: "Pilas", archived: false }],
     projects: PROJECTS.map((p) => ({ id: p.id, name: p.name, key: p.folder, archived: false })),
     suggestions: [{ id: "g1", at: now, kind: "merge", notes: ["n4", "n8"], text: NOTES[4].text, detail: { score: 0.86 }, status: "open" }],

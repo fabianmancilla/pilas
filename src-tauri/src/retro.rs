@@ -7,8 +7,10 @@
 //! - Sin duplicados: una sesión no se encola dos veces; el ayudante toma el reclamo de la sesión en
 //!   la memoria (`retro_claims`, F2.10: también lo respeta `/pilas-retro` de Pi en una terminal) y no
 //!   la repite si ya está al día (sin cambios desde la última).
+//! - Una conversación larga se lee por partes: si el ayudante contesta `sigue`, vuelve a la cola.
 //! - Los procesos de Pi del pool no hacen su propia puesta al día (`PILAS_RETRO_CATCHUP=0`): al abrir
-//!   Pilas, esta cola revisa las últimas conversaciones terminadas que quedaron sin retrospectiva.
+//!   Pilas y cada rato, esta cola revisa las conversaciones terminadas que siguen sin retrospectiva,
+//!   también las que fallaron (`retro_failures` en la memoria: Memoria las dice), cada vez más espaciadas.
 //! - `PILAS_RETRO=0` la apaga (y las pruebas la apagan salvo la suya: no tocan la memoria real).
 
 use std::{
@@ -31,11 +33,15 @@ use crate::{
     pool::{AppEvent, Sink},
 };
 
-/// Una retrospectiva con el modelo barato tarda ~10–40 s; esto es solo un tope.
-const HELPER_TIMEOUT: Duration = Duration::from_secs(240);
-/// Puesta al día al abrir Pilas: conversaciones terminadas en estos días, las más recientes primero.
-pub const CATCH_UP_DAYS: i64 = 7;
-pub const CATCH_UP_MAX: usize = 10;
+/// Cada parte tarda ~10–40 s con el modelo barato y el ayudante no empieza otra pasados 2 min
+/// (`BUDGET_MS` en engine/helpers/retro.ts); esto es solo un tope.
+const HELPER_TIMEOUT: Duration = Duration::from_secs(300);
+/// Puesta al día: conversaciones terminadas en estos días, las más recientes primero.
+pub const CATCH_UP_DAYS: i64 = 30;
+/// Cada cuánto se vuelve a mirar si quedó alguna sin revisar.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Al volver a mirar, las que acaban de terminar se dejan: su proceso sigue vivo y, al apagarse, entran solas.
+pub const SWEEP_MIN_AGE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetroJob {
@@ -178,20 +184,24 @@ impl RetroQueue {
         self.lock().views()
     }
 
-    /// Al abrir Pilas: las conversaciones terminadas de los últimos días (el ayudante salta rápido las
-    /// que ya están al día).
-    pub fn catch_up(&self) -> usize {
+    /// Las conversaciones terminadas de los últimos días que siguen sin revisar (o que fallaron y ya toca
+    /// intentar otra vez). Primero se descartan las que están al día: contarlas dentro del tope dejaba
+    /// fuera para siempre a una que falló y tenía diez más nuevas encima.
+    pub fn catch_up(&self, min_age: Duration) -> usize {
         if !self.enabled() {
             return 0;
         }
-        let since = now_ms() - CATCH_UP_DAYS * 24 * 3600 * 1000;
-        let runs = self.db.runs_finished_since(since, CATCH_UP_MAX).unwrap_or_default();
+        let now = now_ms();
+        let runs = self.db.runs_finished_since(now - CATCH_UP_DAYS * 24 * 3600 * 1000, 1000).unwrap_or_default();
+        let memory = Memory::open(&self.agent_dir);
         let mut n = 0;
         for run in runs {
-            if let Some(f) = run.session_file.as_deref().filter(|f| std::path::Path::new(f).is_file()) {
-                self.push(&run.id, f, false);
-                n += 1;
+            let Some(f) = run.session_file.as_deref() else { continue };
+            if run.ended_at.is_some_and(|t| now - t < min_age.as_millis() as i64) || !memory.pending(f, now) {
+                continue;
             }
+            self.push(&run.id, f, false);
+            n += 1;
         }
         n
     }
@@ -200,15 +210,21 @@ impl RetroQueue {
         loop {
             let Some(job) = self.lock().next() else { return };
             self.emit(&job, "running", None, None);
-            let started = Instant::now();
+            let (started, at) = (Instant::now(), now_ms());
             match self.run_one(&job).await {
                 Ok(v) => {
                     let status = v.get("status").and_then(Value::as_str).unwrap_or("hecha").to_string();
                     eprintln!("[retro] {} → {status} ({} ms)", job.session_file, started.elapsed().as_millis());
-                    self.emit(&job, "done", Some(v), None);
+                    if status == "sigue" {
+                        // Larga: lo leído ya quedó guardado; lo que falta, detrás de las demás.
+                        self.push(&job.run_id, &job.session_file, false);
+                    } else {
+                        self.emit(&job, "done", Some(v), None);
+                    }
                 }
                 Err(e) => {
                     eprintln!("[retro] {} → error: {e}", job.session_file);
+                    note_failure(&self.agent_dir, &job.session_file, at, &e);
                     self.emit(&job, "error", None, Some(e));
                 }
             }
@@ -218,7 +234,7 @@ impl RetroQueue {
     async fn run_one(&self, job: &RetroJob) -> Result<Value, String> {
         // Lo más común en la puesta al día: ya está al día. Se sabe sin lanzar el ayudante ni arrancar
         // el servicio de embeddings (~640 MB) para nada.
-        if !job.force && up_to_date(&self.agent_dir, &job.session_file) {
+        if !job.force && Memory::open(&self.agent_dir).up_to_date(&job.session_file) {
             return Ok(json!({ "status": "al día", "ms": 0 }));
         }
         let run = self.db.run_get(&job.run_id)?;
@@ -254,13 +270,61 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// Como `needsRetro` de engine/lib/retro-core.ts, al revés: la conversación no cambió más de 1 min
-/// después de su última retrospectiva (o ya no existe). Sin memoria todavía: no está al día.
-fn up_to_date(agent_dir: &Path, session_file: &str) -> bool {
-    let Ok(meta) = std::fs::metadata(session_file) else { return true };
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(i64::MAX);
-    let Ok(Some(conn)) = crate::knowledge::open_memory(agent_dir) else { return false };
-    crate::knowledge::retro_of_session(&conn, session_file).is_some_and(|v| mtime.saturating_sub(v.at) <= 60_000)
+/// Lo que la memoria sabe de cada conversación: su última retrospectiva y si la última vez falló.
+struct Memory(Option<rusqlite::Connection>);
+
+impl Memory {
+    fn open(agent_dir: &Path) -> Memory {
+        Memory(crate::knowledge::open_memory(agent_dir).ok().flatten())
+    }
+
+    /// Como `needsRetro` de engine/lib/retro-core.ts, al revés: la conversación no cambió más de 1 min
+    /// después de su última retrospectiva y esa la leyó completa (o ya no existe). Sin memoria todavía:
+    /// no está al día.
+    fn up_to_date(&self, session_file: &str) -> bool {
+        let Ok(meta) = std::fs::metadata(session_file) else { return true };
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(i64::MAX);
+        let Some(conn) = &self.0 else { return false };
+        crate::knowledge::retro_of_session(conn, session_file).is_some_and(|v| {
+            // Le quedan partes, o es de antes de leer por partes (sin `upto`: de las largas leyó solo el inicio y el final).
+            let halfway = v.result["more"] == json!(true) || (v.result["lessons"].is_array() && v.result["upto"].is_null());
+            mtime.saturating_sub(v.at) <= 60_000 && !halfway
+        })
+    }
+
+    /// ¿Hay que encolarla ahora? Sin revisar y, si falló, pasado su descanso.
+    fn pending(&self, session_file: &str, now: i64) -> bool {
+        let failed = self.0.as_ref().and_then(|c| {
+            c.query_row("SELECT at, tries FROM retro_failures WHERE session_file = ?1", [session_file], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).ok()
+        });
+        failed.is_none_or(|(at, tries)| now - at >= rest_after(tries)) && !self.up_to_date(session_file)
+    }
+}
+
+/// Descanso antes de volver a intentar una que falló (sin red, sin cupo, el modelo caído): 10 min, 1 h y
+/// después cada 6 h.
+fn rest_after(tries: i64) -> i64 {
+    let min = 60_000;
+    match tries {
+        ..=1 => 10 * min,
+        2 => 60 * min,
+        _ => 360 * min,
+    }
+}
+
+/// Deja dicho en la memoria que falló, si el ayudante no alcanzó a hacerlo (se pasó del tiempo, no
+/// arrancó, no hay modelo con cuenta). `started` = cuándo se lanzó.
+fn note_failure(agent_dir: &Path, session_file: &str, started: i64, error: &str) {
+    let Some(conn) = Memory::open(agent_dir).0 else { return };
+    // Una memoria de antes del esquema v5 no tiene la tabla: la crea el motor en cuanto la abre.
+    let r = conn.execute(
+        "INSERT INTO retro_failures (session_file, at, tries, error) VALUES (?1, ?2, 1, ?3) \
+         ON CONFLICT(session_file) DO UPDATE SET at = excluded.at, tries = tries + 1, error = excluded.error WHERE retro_failures.at < ?4",
+        rusqlite::params![session_file, now_ms(), error.chars().take(500).collect::<String>(), started],
+    );
+    if let Err(e) = r {
+        eprintln!("[retro] no se pudo anotar el fallo: {e}");
+    }
 }
 
 #[cfg(test)]
@@ -279,16 +343,45 @@ mod tests {
         let session = dir.join("s.jsonl");
         std::fs::write(&session, "{}\n").unwrap();
         let file = session.to_string_lossy().into_owned();
-        assert!(!up_to_date(&dir, &file), "sin memoria todavía: hay que revisarla");
+        assert!(!Memory::open(&dir).up_to_date(&file), "sin memoria todavía: hay que revisarla");
         let conn = rusqlite::Connection::open(dir.join("memory").join("memory.db")).unwrap();
         conn.execute_batch("CREATE TABLE retros (session_file TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT, result TEXT);").unwrap();
-        assert!(!up_to_date(&dir, &file), "sin retrospectiva: hay que revisarla");
+        assert!(!Memory::open(&dir).up_to_date(&file), "sin retrospectiva: hay que revisarla");
         conn.execute("INSERT INTO retros VALUES (?1, ?2, 'falso/m1', '{}')", rusqlite::params![file.replace('\\', "/").to_uppercase(), now_ms()]).unwrap();
-        assert!(up_to_date(&dir, &file), "con retrospectiva posterior (la ruta se compara sin mayúsculas ni tipo de barra)");
+        assert!(Memory::open(&dir).up_to_date(&file), "con retrospectiva posterior (la ruta se compara sin mayúsculas ni tipo de barra)");
         let later = SystemTime::now() + Duration::from_secs(120);
         std::fs::File::options().write(true).open(&session).unwrap().set_modified(later).unwrap();
-        assert!(!up_to_date(&dir, &file), "la conversación siguió después: hay que revisarla otra vez");
-        assert!(up_to_date(&dir, &dir.join("no-existe.jsonl").to_string_lossy()), "ya no existe: nada que revisar");
+        assert!(!Memory::open(&dir).up_to_date(&file), "la conversación siguió después: hay que revisarla otra vez");
+        assert!(Memory::open(&dir).up_to_date(&dir.join("no-existe.jsonl").to_string_lossy()), "ya no existe: nada que revisar");
+
+        // Leída a medias, o de antes de leer por partes: falta, aunque no haya cambiado.
+        let set = |result: &str| conn.execute("UPDATE retros SET at = ?1, result = ?2", rusqlite::params![now_ms() + 120_000, result]).unwrap();
+        for (result, done) in [
+            (r#"{"lessons":[],"upto":{"n":9}}"#, true),
+            (r#"{"lessons":[],"upto":{"n":4},"more":true}"#, false),
+            (r#"{"lessons":[]}"#, false),
+            (r#"{"skipped":"pocos turnos"}"#, true),
+        ] {
+            set(result);
+            assert_eq!(Memory::open(&dir).up_to_date(&file), done, "{result}");
+        }
+
+        // Falló: queda anotado una vez por intento y descansa cada vez más antes de volver a la cola.
+        set(r#"{"lessons":[]}"#);
+        note_failure(&dir, &file, now_ms(), "sin tabla todavía: no truena");
+        assert!(Memory::open(&dir).pending(&file, now_ms()));
+        conn.execute_batch("CREATE TABLE retro_failures (session_file TEXT PRIMARY KEY, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL);").unwrap();
+        let tries = || conn.query_row("SELECT tries FROM retro_failures", [], |r| r.get::<_, i64>(0)).unwrap();
+        note_failure(&dir, &file, now_ms(), "el ayudante retro tardó más de 300 s");
+        note_failure(&dir, &file, now_ms() - 5_000, "el mismo intento: ya lo anotó el ayudante");
+        assert_eq!(tries(), 1);
+        let (now, min) = (now_ms(), 60_000);
+        assert!(!Memory::open(&dir).pending(&file, now) && Memory::open(&dir).pending(&file, now + 11 * min));
+        note_failure(&dir, &file, now + min, "otra vez");
+        assert_eq!(tries(), 2);
+        assert!(!Memory::open(&dir).pending(&file, now + 30 * min) && Memory::open(&dir).pending(&file, now + 61 * min));
+        set(r#"{"lessons":[],"upto":{"n":9}}"#);
+        assert!(!Memory::open(&dir).pending(&file, now + 61 * min), "ya salió");
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }

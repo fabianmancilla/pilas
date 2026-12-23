@@ -462,8 +462,8 @@ export type AppEvent =
 
 /** Lo que devuelve el ayudante de la retrospectiva (engine/helpers/retro.ts). */
 export type RetroJobResult = {
-  /** hecha · omitida (subagente o pocos turnos) · al día (sin cambios desde la última) · ocupada */
-  status: "hecha" | "omitida" | "al día" | "ocupada";
+  /** hecha · sigue (le quedan partes) · omitida (subagente o pocos turnos) · al día (sin cambios desde la última) · ocupada */
+  status: "hecha" | "sigue" | "omitida" | "al día" | "ocupada";
   reason?: string;
   episode?: string | null;
   lessons?: Array<{ status: string; text: string }>;
@@ -1039,9 +1039,11 @@ export type RetroResult = {
   skills?: SkillCandidate[];
   frictions?: number;
   userTurns?: number;
+  /** Es larga y le quedan partes por leer. */
+  more?: boolean;
   error?: string;
 };
-export type RetroView = { sessionFile: string; at: number; model: string | null; result: RetroResult; taskId: string | null; taskTitle: string | null };
+export type RetroView = { sessionFile: string; at: number; model: string | null; result: RetroResult; /** Por qué no salió la última vez, si después no ha salido. */ failed?: string | null; taskId: string | null; taskTitle: string | null };
 export type Knowledge = {
   /** Clave de memoria del proyecto (raíz git o carpeta); null en Ajustes. */
   key: string | null;

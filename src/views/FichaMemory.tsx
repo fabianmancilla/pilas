@@ -8,7 +8,7 @@ import { navigate } from "../nav";
 import { runRetro, type MemoryNoteView, type MemorySnapshot, type RetroSnapshot } from "../pi/bridge";
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView } from "../work/api";
 import { useWork } from "../work/store";
-import { KIND_LABEL, memoryRate, memoryUsed } from "../work/memory";
+import { KIND_LABEL, memoryRate, memoryUsed, retroWhy } from "../work/memory";
 import { fmtAgo } from "../components/ui";
 import { Button, Fold } from "../ui";
 
@@ -18,6 +18,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 function storedRetroSummary(v: RetroView): string {
   const res = v.result ?? {};
   if (res.skipped) return res.skipped === "pocos turnos" ? "Muy corta para repasarla." : `No se repasa (${res.skipped}).`;
+  if (v.failed) return retroSummary(null, v.failed);
   if (res.error) return `La última retrospectiva falló: ${res.error}`;
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   const lessons = res.lessons ?? [];
@@ -38,10 +39,12 @@ function agoPhrase(ms: number): string {
 
 /** Una línea con lo que hizo la última retrospectiva de Pilas (retro.rs). */
 function retroSummary(result: RetroJobResult | null, error: string | null): string {
-  if (error) return `La retrospectiva falló: ${error}`;
+  if (error) return `No se pudo repasar: ${retroWhy(error)}. Pilas lo vuelve a intentar sola.`;
   if (!result) return "";
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   switch (result.status) {
+    case "sigue":
+      return "Es larga: la sigue repasando por partes.";
     case "hecha": {
       const learned = result.lessons?.length ? n(result.lessons.length, "lección nueva", "lecciones nuevas") : "sin lecciones nuevas";
       const parts = [result.episode ? "resumen en el Historial" : null, learned, result.skills?.length ? `propuso ${n(result.skills.length, "skill", "skills")}` : null];
@@ -105,7 +108,7 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
   const raw = retro?.last;
   const last = raw && !(raw as { skipped?: string }).skipped && sessionFile && raw.sessionFile && same(raw.sessionFile, sessionFile) ? raw : null;
   const fresh = (stored?.result?.lessons ?? []).filter((l) => l.status === "saved" || l.status === "updated").length;
-  const failed = !job && (!!done?.error || !!stored?.result?.error);
+  const failed = !job && (!!done?.error || !!stored?.failed || !!stored?.result?.error);
   const said = [notes.length && plural(notes.length, "nota usada", "notas usadas"), fresh && plural(fresh, "lección nueva", "lecciones nuevas")].filter(Boolean).join(" · ");
   const value = job ? (job.state === "running" ? "repasando…" : "en cola") : failed ? "falló el repaso" : mem?.off ? "apagada" : said || "nada nuevo";
   const status = done?.error

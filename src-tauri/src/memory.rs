@@ -119,6 +119,13 @@ fn annotate(db: &Db, op: &str, reply: &mut Value) -> Result<(), String> {
             reply["projects"] = Value::Array(pl.list);
             tag_tasks(reply.get_mut("notes"), "source", &sessions);
             tag_tasks(reply.get_mut("retros"), "sessionFile", &sessions);
+            tag_tasks(reply.get_mut("retroFailures"), "sessionFile", &sessions);
+            if let Some(Value::Array(failures)) = reply.get_mut("retroFailures") {
+                for f in failures {
+                    let run = f.get("sessionFile").and_then(Value::as_str).and_then(|s| db.run_of_session(s).ok().flatten());
+                    f["runId"] = json!(run);
+                }
+            }
             tag_tasks(reply.get_mut("events"), "session", &sessions);
         }
         "note" => {

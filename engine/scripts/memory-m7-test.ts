@@ -139,6 +139,17 @@ sessionFile("sin-memoria", [{ type: "custom", customType: "pilas-no-memory", dat
 sessionFile("subagente", [{ type: "session_info", name: "Explore#1a2b3c4d" }]);
 check(scanFrictions(store, join(dir, "sessions")) === 3, "lee la fricción de las conversaciones (no de subagentes ni de las que van sin memoria)");
 check(scanFrictions(store, join(dir, "sessions")) === 0, "solo lo que cambió desde la última vez");
+writeFileSync(
+  join(sessions, "con-claude.jsonl"),
+  [
+    { type: "session", cwd: repo },
+    { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "psql -c x" } }] } },
+    { type: "message", message: { role: "toolResult", toolCallId: "c1", toolName: "bash", isError: true, content: [{ type: "text", text: "psql: error: Connection refused" }], timestamp: Date.now() } },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n"),
+);
+check(scanFrictions(store, join(dir, "sessions")) === 1 && store.frictionsSince(0).some((f) => /con-claude/.test(f.session) && !!f.sig?.startsWith("bash | psql -c")), "también los errores de una conversación con Claude Code que no los anotó");
 const asked: string[] = [];
 const model: Complete = async (system, prompt) => {
   asked.push(system.slice(0, 30));

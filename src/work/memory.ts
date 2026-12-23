@@ -65,6 +65,7 @@ export type MemTend = { at: number; ms: number; evidenced: number; missing: numb
 
 export type MemEvent = { id: number; noteId: string; at: number; kind: string; session: string | null; detail: Record<string, any> | null; task?: TaskRef };
 export type MemRetro = { sessionFile: string; at: number; model: string; result: RetroResult | null; task?: TaskRef };
+export type RetroFailure = { sessionFile: string; at: number; tries: number; error: string; runId: string | null; task?: TaskRef };
 export type MemImport = { id: string; at: number; title: string; format: string; count: number; source: string | null };
 /** Una clave de memoria de proyecto con su nombre (y su proyecto de Pilas, si lo hay). */
 export type MemPlace = { key: string; id: string | null; name: string; archived: boolean };
@@ -76,6 +77,8 @@ export type MemOverview = {
   core: { path: string; text: string; tokens: number; cap: number };
   retros: MemRetro[];
   skippedRetros: number;
+  /** Las que no se pudieron repasar y siguen pendientes (Pilas las vuelve a intentar). */
+  retroFailures?: RetroFailure[];
   imports: MemImport[];
   events: MemEvent[];
   places: MemPlace[];
@@ -226,3 +229,13 @@ export function useMemoryReview(): number {
 
 /** Cómo se llama cada clase de nota. */
 export const KIND_LABEL: Record<string, string> = { lesson: "lección", fact: "dato", episode: "episodio" };
+
+/** Por qué no se pudo repasar una conversación, en palabras. Lo que no se reconoce va tal cual. */
+export function retroWhy(error: string): string {
+  if (/tardó más de/i.test(error)) return "tardó demasiado";
+  if (/ningún modelo con cuenta/i.test(error)) return "no hay un modelo con cuenta para hacerlo";
+  if (/\b429\b|rate.?limit|quota|usage limit/i.test(error)) return "el modelo llegó a su límite de uso";
+  if (/fetch failed|network|socket|timed? ?out|ENOTFOUND|ECONN|EAI_AGAIN/i.test(error)) return "no hubo conexión con el modelo";
+  if (/formato pedido/i.test(error)) return "el modelo contestó algo que no se entiende";
+  return error;
+}

@@ -26,7 +26,7 @@ use crate::{
     db::{Db, Denied, InboxItem, NewInbox, NewRun, Run, RunPatch, Task, R},
     embed::EmbedService,
     model::{RunEvent, RunState, TaskEvent, TaskStatus},
-    retro::{RetroDeps, RetroJobView, RetroQueue},
+    retro::{RetroDeps, RetroJobView, RetroQueue, SWEEP_EVERY, SWEEP_MIN_AGE},
     proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
     runs::{clip, is_turn_record, BackgroundItem, Dialog, Effect, Tracker, SUBAGENTS_KEY},
 };
@@ -275,16 +275,25 @@ impl Pool {
         });
         let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone(), embed, retro });
         pool.recover_after_restart();
-        // Retrospectivas que quedaron pendientes (Pilas se cerró antes): sin estorbar el arranque.
+        // Retrospectivas que quedaron pendientes (Pilas se cerró antes, o fallaron): sin estorbar el arranque
+        // y otra vez cada rato, con Pilas abierta.
         let weak = Arc::downgrade(&pool);
         let delay = pool.cfg.retro_catch_up_after;
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(delay).await;
-            if let Some(p) = weak.upgrade() {
-                let n = p.retro.catch_up();
+            let mut min_age = Duration::ZERO; // recién abierta: ninguna conversación sigue viva
+            loop {
+                let Some(p) = weak.upgrade() else { break };
+                if !p.retro.enabled() {
+                    break;
+                }
+                let n = p.retro.catch_up(min_age);
                 if n > 0 {
                     eprintln!("[retro] puesta al día: {n} conversaciones por revisar");
                 }
+                drop(p);
+                min_age = SWEEP_MIN_AGE;
+                tokio::time::sleep(SWEEP_EVERY).await;
             }
         });
         // La memoria se cuida sola en ratos libres (tend.rs, M6).
@@ -1204,7 +1213,7 @@ impl Pool {
     /// Puesta al día de retrospectivas (pruebas; al abrir Pilas corre sola).
     #[cfg(test)]
     pub fn retro_catch_up(&self) -> usize {
-        self.retro.catch_up()
+        self.retro.catch_up(Duration::ZERO)
     }
 
     /// Nada trabajando, esperándote ni en cola, y ninguna retrospectiva: un rato libre (tend.rs).

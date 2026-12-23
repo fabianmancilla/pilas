@@ -8,8 +8,8 @@ import { Button, Icon, notify, StateBadge, type StateTone } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { navigate } from "../nav";
-import { skillApply, type SkillCandidate } from "../work/api";
-import { memoryImportUndo, type MemImport, type MemOverview, type MemRetro } from "../work/memory";
+import { retroNow, skillApply, type SkillCandidate } from "../work/api";
+import { memoryImportUndo, retroWhy, type MemImport, type MemOverview, type MemRetro, type RetroFailure } from "../work/memory";
 import { useWork } from "../work/store";
 import { inScope, KIND_NAME, normKey } from "./Memory";
 
@@ -18,7 +18,7 @@ const VERDICT: Record<string, [StateTone, string]> = {
   irrelevant: ["routine", "no venía al caso"],
   wrong: ["fail", "incorrecta"],
 };
-const LESSON: Record<string, string> = { saved: "Aprendió", updated: "Corrigió", duplicate: "Ya la sabía", similar: "Reforzó" };
+const LESSON: Record<string, string> = { saved: "Aprendió", updated: "Corrigió", duplicate: "Ya la sabía", similar: "Ya la sabía" };
 
 type Item = { at: number; key: string } & ({ type: "retro"; r: MemRetro } | { type: "import"; i: MemImport });
 
@@ -94,6 +94,7 @@ export function LearnedTab({ data, scope, onChanged }: { data: MemOverview; scop
           Al terminar una conversación, Pilas la revisa: guarda un resumen, aprende lecciones, califica las notas que usó y, si algo se repite, propone un skill.
           {data.skippedRetros > 0 && ` ${data.skippedRetros} ${data.skippedRetros === 1 ? "conversación fue muy corta" : "conversaciones fueron muy cortas"} para revisar.`}
         </p>
+        <Failures list={data.retroFailures ?? []} />
         {edits.length > 0 && (
           <section className="mm-sec" aria-labelledby="mm-edits-h">
             <div className="mm-sec-head">
@@ -142,6 +143,47 @@ export function LearnedTab({ data, scope, onChanged }: { data: MemOverview; scop
   );
 }
 
+/** Las que no se pudieron repasar: Pilas las vuelve a intentar sola; aquí se ve por qué y se puede pedir ya. */
+function Failures({ list }: { list: RetroFailure[] }) {
+  const jobs = useWork((s) => s.retro.jobs);
+  if (!list.length) return null;
+  return (
+    <section className="mm-sec" aria-labelledby="mm-fails-h">
+      <div className="mm-sec-head">
+        <h2 id="mm-fails-h">Sin repasar</h2>
+        <span className="mm-count">{list.length}</span>
+        <span className="rule" />
+      </div>
+      <p className="mm-hint">Pilas lo vuelve a intentar sola.</p>
+      {list.map((f) => {
+        const job = f.runId ? jobs[f.runId] : undefined;
+        return (
+          <div key={f.sessionFile} className="mm-fail">
+            <div className="mm-fail-what">
+              {f.task ? (
+                <button type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: f.task!.id })}>
+                  {f.task.title}
+                </button>
+              ) : (
+                <span>Conversación sin tarea</span>
+              )}
+              <span className="mm-why" title={f.error}>
+                No se pudo: {retroWhy(f.error)} · {fmtAgo(f.at)}
+                {f.tries > 1 && ` · ${f.tries} intentos`}
+              </span>
+            </div>
+            {f.runId && (
+              <Button size="sm" disabled={!!job} onClick={() => void retroNow(f.runId!).catch(toastError)}>
+                {job ? (job.state === "running" ? "Repasando…" : "En cola") : "Repasar"}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemOverview; projectId?: string; onChanged: () => void }) {
   const [full, setFull] = useState(false);
   const res = r.result!;
@@ -165,6 +207,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
           {new Date(r.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
           {res.userTurns !== undefined && ` · ${res.userTurns} turnos`}
           {res.frictions ? ` · ${res.frictions} ${res.frictions === 1 ? "tropiezo" : "tropiezos"}` : ""}
+          {res.more && " · le falta una parte"}
         </span>
       </div>
       {res.error ? (
@@ -182,7 +225,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
             const n = l.id ? byId.get(l.id) : undefined;
             return (
               <div key={i} className="mm-tl-row">
-                <span className="mm-tl-tag">{LESSON[l.status] ?? l.status}</span>
+                <span className="mm-tl-tag">{LESSON[l.status] ?? (l.status.startsWith("reforzada") ? LESSON.similar : l.status)}</span>
                 {n ? (
                   <button type="button" className="mm-tl-link" onClick={() => open(n.id)}>
                     {n.text}

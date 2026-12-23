@@ -2,13 +2,15 @@
 // Uso: node engine/scripts/retro-test.ts
 // Verifica: digest/omitidas (subagente, pocos turnos), episodio + lección + calificación en la
 // memoria, «al día» si la sesión no cambió, el reclamo entre procesos (uno solo a la vez, caduca),
-// y que otro proceso ve las notas nuevas de inmediato (vectores leídos de la base).
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+// que otro proceso ve las notas nuevas de inmediato (vectores leídos de la base), y §24: una larga se lee
+// completa y por partes, sigue donde se quedó, solo repasa lo nuevo, y lo que falla queda anotado.
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Embedder } from "../lib/embedder.ts";
 import { MemoryStore } from "../lib/memory-store.ts";
-import { digest, needsRetro, retroSessionFile, type Complete } from "../lib/retro-core.ts";
+import { frictionsOf } from "../lib/friction.ts";
+import { cuts, digest, needsRetro, PART_CHARS, readSessionFile, retroSessionFile, type Complete } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
 
 const dir = join(tmpdir(), `pilas-retro-test-${process.pid}`);
@@ -45,9 +47,11 @@ function session(name: string, opts: { turns: number; subagent?: boolean }) {
 }
 
 let calls = 0;
+let lastPrompt = "";
 const complete: Complete = async (_system, prompt) => {
   calls++;
-  check(prompt.includes("FRICCIÓN error_herramienta") && prompt.includes(used.note.id), "el prompt lleva la fricción y la nota usada");
+  lastPrompt = prompt;
+  if (calls === 1) check(prompt.includes("FRICCIÓN error_herramienta") && prompt.includes(used.note.id), "el prompt lleva la fricción y la nota usada");
   return {
     model: "falso/m1",
     text: JSON.stringify({
@@ -81,7 +85,8 @@ check(store.get(used.note.id)!.helpful === 1, "la nota usada quedó calificada c
 // 3. Sin cambios en la sesión: al día (no se repite).
 check((await retroSessionFile(deps, real, "b")).status === "al día", "otra vez sin cambios: al día");
 check(calls === 1, "no se volvió a llamar al modelo");
-// La sesión siguió (se modificó 2 min después): toca otra vez, y el episodio se actualiza (no se duplica).
+// La sesión siguió (un turno más, 2 min después): toca otra vez, y el episodio se actualiza (no se duplica).
+appendFileSync(real, `${line({ type: "message", message: { role: "user", content: "Ahora mide la RAM" } })}\n`);
 const later = new Date(Date.now() + 120_000);
 utimesSync(real, later, later);
 check(needsRetro(store, real), "la sesión siguió: necesita retrospectiva");
@@ -99,7 +104,10 @@ const again = await retroSessionFile(deps, real, "b");
 check(again.status === "hecha" && calls === 2, "liberado: se hace");
 const episodes = (store.db.prepare("SELECT COUNT(*) AS n FROM notes WHERE kind = 'episode' AND source = ?").get(real) as any).n;
 check(episodes === 1, `un solo episodio por sesión (${episodes})`);
-check(again.outcome?.lessons[0].status.startsWith("reforzada"), "la misma lección: reforzada, no duplicada");
+check(again.outcome?.lessons.length === 1 && store.get(again.outcome.lessons[0].id!)!.useful === 0, "la misma lección en la misma conversación: ni se duplica ni cuenta como confirmada");
+const shown = lastPrompt.slice(lastPrompt.indexOf("SESIÓN:"));
+check(shown.includes("Ahora mide la RAM") && !shown.includes("Paso 1") && lastPrompt.includes("RESUMEN HASTA AQUÍ"), "solo se repasa lo nuevo, con el resumen de lo de antes");
+check(store.get(used.note.id)!.useful === 1, "la nota ya calificada no se califica otra vez");
 
 // 5. Otro proceso (otra instancia sobre la misma base) ve la lección con su vector: la encuentra.
 const other = new MemoryStore(join(dir, "memory.db"), embedder);
@@ -107,6 +115,79 @@ const late = await store.save({ text: "El servicio de embeddings compartido escu
 const hits = await other.search("¿en qué dirección escucha el servicio de embeddings?", { project: null, kinds: ["fact"], limit: 3 });
 check(hits[0]?.id === late.note.id, "una nota guardada por otro proceso se encuentra");
 check((other as any).vectors.has(late.note.id), "…con su vector leído de la base (no solo por palabras)");
+
+// 6. Una larga: se lee completa, por partes que empiezan en un mensaje tuyo, y cada cosa una sola vez.
+const TURNS = 60;
+const chunk = Math.ceil((PART_CHARS * 2.6) / TURNS / 1500);
+const long = join(dir, "larga.jsonl");
+const rows: any[] = [{ type: "session", id: "s0", cwd: project }];
+for (let i = 1; i <= TURNS; i++) {
+  rows.push({ type: "message", id: `u${i}`, message: { role: "user", content: `Turno-${i}: ${"detalle del pedido ".repeat(90)}` } });
+  for (let k = 0; k < chunk; k++) rows.push({ type: "message", id: `a${i}-${k}`, message: { role: "assistant", content: [{ type: "text", text: `Respuesta ${i}. ${"avance ".repeat(120)}` }, { type: "toolCall", id: `t${i}-${k}`, name: "bash", arguments: { command: "npm test" } }] } });
+  if (i % 20 === 1) rows.push({ type: "custom", id: `r${i}`, customType: "pilas-recall", data: { ids: [used.note.id] } });
+}
+writeFileSync(long, rows.map(line).join("\n") + "\n");
+const ends = cuts(rows);
+check(ends.length >= 2 && ends[ends.length - 1] === rows.length && ends.slice(0, -1).every((e) => rows[e].message?.role === "user"), `partes que empiezan en un mensaje tuyo (${ends.length})`);
+const prompts: string[] = [];
+let failAt = 2;
+const byParts: Complete = async (_s, prompt) => {
+  if (prompts.length + 1 === failAt) throw new Error("429 rate limit");
+  prompts.push(prompt.slice(prompt.indexOf("\n\nSESIÓN")));
+  return { model: "falso/m1", text: JSON.stringify({ episode: `Resumen hasta la parte ${prompts.length}.`, lessons: [], feedback: [{ id: used.note.id, verdict: "useful" }], skill_candidates: [{ name: `skill-${prompts.length}`, why: "se repite" }] }) };
+};
+const partDeps = { ...deps, complete: byParts };
+const before = store.get(used.note.id)!.useful;
+const cut = await retroSessionFile(partDeps, long, "a");
+check(cut.status === "error" && store.retroFailures().some((f) => f.sessionFile === long && f.tries === 1 && f.error.includes("429")), "si falla, queda anotado con su motivo");
+check((store.retro(long)?.result as any)?.more === true && needsRetro(store, long), "lo ya leído queda guardado y sigue pendiente");
+await retroSessionFile(partDeps, long, "a");
+check(store.retroFailures()[0]?.tries === 2, "otro intento fallido: cuenta 2");
+failAt = 0;
+const slice = await retroSessionFile(partDeps, long, "a", { budgetMs: -1 });
+check(ends.length === 2 ? slice.status === "hecha" : slice.status === "sigue" && prompts.length === 2, `se acabó su tiempo: sigue la próxima vez (${slice.status})`);
+const rest = await retroSessionFile(partDeps, long, "a");
+check(rest.status === "hecha" || ends.length === 2, "termina las que faltaban");
+const heard = prompts.join("\n");
+check(Array.from({ length: TURNS }, (_, i) => heard.split(`Turno-${i + 1}:`).length - 1).every((n) => n === 1), "leyó todos los mensajes, cada uno una sola vez, aunque falló a la mitad");
+// Al retomar se vuelve a repartir lo que falta: puede salir una parte más, nunca otra vez lo ya leído.
+check(prompts.length <= ends.length + 1, `una llamada por parte (${prompts.length} de ${ends.length})`);
+check(store.retroFailures().length === 0 && !needsRetro(store, long), "al salir se quita el fallo y queda al día");
+check(store.get(used.note.id)!.useful === before + 1, "la nota que salió en varias partes se califica una vez");
+check((store.retro(long)?.result as any).skills.length <= 2 && store.findBySource(long, "episode")!.text === `Resumen hasta la parte ${prompts.length}.`, "un resumen de toda la conversación y a lo más 2 skills propuestos");
+
+// 7. El modelo contesta algo que no es JSON: se le pregunta una vez más.
+let bad = 0;
+const odd = session("rara", { turns: 2 });
+const r7 = await retroSessionFile({ ...deps, complete: async () => ({ model: "falso/m1", text: bad++ ? '{"episode":"Quedó."}' : "Claro, aquí va:" }) }, odd, "a");
+check(r7.status === "hecha" && bad === 2, `respuesta rota: se pregunta otra vez (${r7.status})`);
+
+// 8. De antes de leer por partes: la corta solo se marca; la larga se vuelve a leer completa.
+const legacy = (f: string) => store.saveRetro({ sessionFile: f, at: Date.now(), model: "falso/m1", result: { lessons: [], feedback: [], skills: [] } });
+const asked = calls;
+legacy(odd);
+check(needsRetro(store, odd) && (await retroSessionFile(deps, odd, "a")).status === "al día" && calls === asked && !needsRetro(store, odd), "corta: ya se había leído completa, no llama al modelo");
+legacy(long);
+prompts.length = 0;
+await retroSessionFile(partDeps, long, "a");
+check(prompts.length === ends.length, "larga: se lee completa");
+
+// 9. Quien tenía el reclamo ya no existe (Pilas se cerró a media retrospectiva): no se esperan los 15 min.
+check(store.claimRetro(odd, "pilas-999999999") && store.claimRetro(odd, "b"), "reclamo de un proceso muerto: se retoma ya");
+store.releaseRetro(odd, "b");
+check(store.claimRetro(odd, `pilas-${process.pid}`) && !store.claimRetro(odd, "b"), "reclamo de un proceso vivo: se respeta");
+
+// 10. Con Claude Code o Codex, de antes de que anotaran sus errores: salen de las herramientas que fallaron.
+const toolRows = [
+  { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "x1", name: "bash", arguments: { command: "psql -c x" } }] } },
+  { type: "message", timestamp: "2026-12-01T10:00:00.000Z", message: { role: "toolResult", toolCallId: "x1", toolName: "bash", isError: true, content: [{ type: "text", text: "psql: error: Connection refused" }] } },
+  { type: "message", message: { role: "toolResult", toolCallId: "x2", toolName: "bash", isError: true, content: [{ type: "text", text: "(interrumpido)" }], timestamp: 5 } },
+  { type: "message", message: { role: "toolResult", toolCallId: "x3", toolName: "bash", isError: true, content: [{ type: "text", text: "The user doesn't want to proceed with this tool use. The tool use was rejected" }], timestamp: 6 } },
+];
+const f10 = frictionsOf(toolRows);
+check(f10.length === 1 && f10[0].at === Date.parse("2026-12-01T10:00:00.000Z") && f10[0].detail.startsWith('bash {"command":"psql -c x"} → psql: error'), "errores sacados de la conversación (sin contar lo que tú detuviste)");
+check(frictionsOf([...toolRows, { type: "custom", customType: "pilas-friction", data: { kind: "error_herramienta", detail: "y", at: 9 } }]).length === 1, "si ya los anota, no se cuentan dos veces");
+check(readSessionFile(long).entries.length === rows.length, "la sesión no se toca");
 
 other.db.close();
 store.db.close();

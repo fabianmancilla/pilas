@@ -46,6 +46,7 @@ import { createInterface } from "node:readline";
 import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { enabledNames } from "../lib/conectores.ts";
+import { correction, cutByYou, INTERRUPTED, stopped, toolError, type Friction } from "../lib/friction.ts";
 import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
 import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../lib/pi-subagent.ts";
@@ -374,6 +375,8 @@ function openSession() {
 // ─────────────────────────── Memoria (engine/lib/memory-turn.ts) ───────────────────────────
 
 const custom = (customType: string, data: Record<string, unknown>) => writeEntry({ type: "custom", customType, data });
+/** Lo que salió mal o corregiste, para la retrospectiva (igual que con Pi). */
+const friction = (f: Friction) => custom("pilas-friction", f);
 /** Lo leído de fuera, a la sesión: lo que se aprenda desde ahí espera tu visto bueno (como con Pi). */
 function persistExternal() {
   const fresh = unsavedExternal();
@@ -556,6 +559,8 @@ let current: { id: string; blocks: any[]; usage?: any; streamed: boolean } | und
 let held: any | undefined;
 /** Herramientas abiertas: id → nombre de Pi. */
 const openTools = new Map<string, string>();
+/** Con qué se llamó cada herramienta que corre: si falla, para saber qué fue (friction.ts). */
+const toolArgs = new Map<string, unknown>();
 /** Progreso de los subagentes de Claude (Task), por herramienta padre. */
 const subProgress = new Map<string, string[]>();
 
@@ -1202,6 +1207,7 @@ function onClaude(p: Proc, ev: any) {
           const { name, args } = asPiTool(b.name, b.input ?? {});
           c.blocks.push({ type: "toolCall", id: b.id, name, arguments: args });
           openTools.set(b.id, name);
+          toolArgs.set(b.id, args);
           send({ type: "tool_execution_start", toolCallId: b.id, toolName: name, args });
         }
       }
@@ -1231,6 +1237,8 @@ function onClaude(p: Proc, ev: any) {
         const result = { content: [{ type: "text", text }], details };
         send({ type: "tool_execution_end", toolCallId: b.tool_use_id, toolName: name, result, isError: b.is_error === true });
         writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, ...(task || sub ? { details } : {}), isError: b.is_error === true, timestamp: Date.now() } });
+        if (b.is_error === true && !cutByYou(text)) friction(toolError(name, toolArgs.get(b.tool_use_id), text));
+        toolArgs.delete(b.tool_use_id);
         if (b.is_error !== true && !gated.has(String(b.tool_use_id))) bypassed(p, name);
       }
       break;
@@ -1282,11 +1290,13 @@ function endTurn(error?: string) {
   }
   flushHeld();
   for (const [id, name] of openTools) {
-    const content = [{ type: "text", text: "(interrumpido)" }];
+    const content = [{ type: "text", text: INTERRUPTED }];
     send({ type: "tool_execution_end", toolCallId: id, toolName: name, result: { content, details: {} }, isError: true });
     writeEntry({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: name, content, isError: true, timestamp: Date.now() } });
   }
   openTools.clear();
+  toolArgs.clear();
+  if (t.aborted) friction(stopped());
   subProgress.clear();
   t.abort.abort();
   // La foto de lo de fondo, antes del fin del turno: Rust cuenta con ella al asentarlo (runs.rs).
@@ -1473,6 +1483,7 @@ async function onCommand(c: any) {
       // Trabajando: «steer» corrige ya (interrumpe y sigue con esto); si no, va en cola.
       const t = turn;
       recordUser(message, images);
+      if (c.streamingBehavior === "steer") friction(correction(message));
       if (c.streamingBehavior === "steer" && (current || openTools.size > 0 || t.outstanding > 0)) interrupt(t);
       void push(t, message, images);
       return respond(id, type, { disposition: c.streamingBehavior === "steer" ? "steered" : "queued" });

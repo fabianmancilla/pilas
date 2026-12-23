@@ -138,6 +138,10 @@ try {
   const call = entries.find((e) => e.message?.content?.some?.((b) => b.type === "toolCall"));
   check("toolCall con id, name y arguments", call && call.message.content[0].name === "bash" && call.message.content[0].arguments.command === "git status", call);
 
+  const frictionIn = (f) => readLines(f).filter((e) => e.customType === "pilas-friction").map((e) => e.data);
+  const err1 = frictionIn(file);
+  check("lo que falló queda registrado con su comando, como con Pi", err1.length === entries.filter((e) => e.message?.role === "toolResult" && e.message.isError).length && err1[0].kind === "error_herramienta" && err1[0].detail.startsWith('bash {"command":"rm -rf build"} → ') && err1[0].at > 0, err1);
+
   // 2. Reabrir la conversación: --resume con la sesión de Claude y el costo de antes.
   const w2 = start(["--session", file], [], () => ({ value: "Permitir una vez" }));
   await w2.turn("¿Sigues?");
@@ -235,6 +239,8 @@ try {
   });
   await w9.req({ type: "prompt", message: "borra" });
   check("corregir con un permiso esperando: la tarjeta se cierra", await asked9, w9.events.filter((e) => e.method === "select" || e.widgetKey === "pilas:dialogo"));
+  const file9 = (await w9.req({ type: "get_state" })).data.sessionFile;
+  check("tu corrección a media tarea queda registrada", frictionIn(file9).some((f) => f.kind === "correccion_usuario" && f.detail === "mejor no"), frictionIn(file9));
   await w9.stop();
 
   // 8b. Muere quien preguntó (el proceso del hook) fuera de una corrección: la tarjeta también se cierra. Y el
@@ -391,6 +397,8 @@ try {
   );
   const r11 = await w11.turn("haz algo");
   check("stop: el turno termina abortado", r11.end.type === "agent_settled" && r11.end.aborted === true, r11.end);
+  const file11 = (await w11.req({ type: "get_state" })).data.sessionFile;
+  check("stop: queda registrado que la detuviste", frictionIn(file11).filter((f) => f.kind === "turno_abortado").length === 1, frictionIn(file11));
   await waitFor(() => widgetOf(w11)?.agents?.[0]?.status === "completed", 8000);
   await new Promise((r) => setTimeout(r, 400));
   const a11 = widgetOf(w11)?.agents?.[0];
