@@ -14,8 +14,9 @@ import { DatabaseSync } from "node:sqlite";
 import { projectRoot } from "./project.ts";
 import { type Complete, digest, readSessionFile, type SkillCandidate } from "./retro-core.ts";
 import { type Draft, draftId, DraftStore } from "./skill-drafts.ts";
-import { ASK_DESC, type Edit, parseSkill, type SkillInfo, SkillStore, validate } from "./skills-store.ts";
+import { ASK_DESC, hiddenBy, triggerError, type Edit, parseSkill, type SkillInfo, SkillStore, validate } from "./skills-store.ts";
 import { skillSet } from "./skills-turn.ts";
+import { retireReason, since, SkillUses, type Verdict } from "./skill-uses.ts";
 
 /** Lo que lee de la conversación, ya resumida: los trozos que hablan de la idea y el final. */
 const TALK_CHARS = 40_000;
@@ -31,39 +32,53 @@ export type CareDeps = {
   /** Carpetas que no son un proyecto (General): lo de ahí solo puede ser para todo. */
   loose?: string[];
   maxCalls?: number;
-  /** Antes de cada uno (renovar el turno). */
-  beat?: () => void;
+  /** Proyectos cuyos skills también se revisan, además de los generales. */
+  projects?: string[];
   /** Pasado este tiempo no empieza otro: sigue en la próxima pasada. */
   budgetMs?: number;
 };
-export type CareReport = { at: number; ms: number; ideas: number; proposed: number; dropped: number; failed: number; left: number; calls: number };
+export type CareReport = { at: number; ms: number; ideas: number; tuned: number; judged: number; proposed: number; dropped: number; failed: number; left: number; calls: number };
 
 // ─────────────────────────── Las ideas de los repasos ───────────────────────────
 
-/** Lo que propuso cada repaso (`memory.db`, solo lectura). */
-export function ideasOf(memoryDb: string): Array<{ session: string; at: number; skill: SkillCandidate }> {
+export type Reviewed = { session: string; at: number; skills: SkillCandidate[] };
+
+/** Las conversaciones que ya se repasaron y qué skills propuso cada repaso (`memory.db`, solo lectura). */
+export function reviewedOf(memoryDb: string): Reviewed[] {
   if (!existsSync(memoryDb)) return [];
   // No `readOnly`: con Pilas cerrada SQLite no puede abrir así una base WAL. `query_only` impide escribir.
   const db = new DatabaseSync(memoryDb);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA query_only = 1");
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'retros'").get()) return [];
-    const rows = db.prepare("SELECT session_file AS session, at, result FROM retros WHERE result LIKE '%\"skills\":[{%'").all() as Array<{ session: string; at: number; result: string }>;
-    return rows.flatMap((r) => ((JSON.parse(r.result).skills ?? []) as SkillCandidate[]).filter((s) => s?.name && s.why).map((skill) => ({ session: r.session, at: r.at, skill })));
+    const rows = db.prepare("SELECT session_file AS session, at, result FROM retros").all() as Array<{ session: string; at: number; result: string | null }>;
+    return rows.map((r) => {
+      let skills: SkillCandidate[] = [];
+      try {
+        skills = (JSON.parse(r.result ?? "{}")?.skills ?? []).filter((s: SkillCandidate) => s?.name && s.why);
+      } catch {
+        /* un repaso dañado no trae ideas */
+      }
+      return { session: r.session, at: r.at, skills };
+    });
   } finally {
     db.close();
   }
 }
 
+/** El proyecto de una conversación; `null` si fue en General o en una carpeta que ya no está. */
+function projectOf(cwd: string | undefined, loose: string[]): string | null {
+  const root = cwd ? projectRoot(cwd) : null;
+  return root && !loose.includes(root) && existsSync(root) ? root : null;
+}
+
 /** Guarda como `raw` las ideas que aún no se han visto. */
-export function takeIdeas(drafts: DraftStore, ideas: ReturnType<typeof ideasOf>, loose: string[] = []): number {
+export function takeIdeas(drafts: DraftStore, reviewed: Reviewed[], loose: string[] = []): number {
   let n = 0;
-  for (const { session, at, skill } of ideas) {
+  for (const { session, at, skill } of reviewed.flatMap((r) => r.skills.map((skill) => ({ ...r, skill })))) {
     const id = draftId(session, skill.name);
     if (drafts.get(id)) continue;
-    const cwd = existsSync(session) ? readSessionFile(session).cwd : undefined;
-    const root = cwd ? projectRoot(cwd) : null;
-    const project = root && !loose.includes(root) && existsSync(root) ? root : null;
+    const project = projectOf(existsSync(session) ? readSessionFile(session).cwd : undefined, loose);
     drafts.put({
       v: 1,
       id,
@@ -99,7 +114,7 @@ why: una frase corta para el usuario, en español claro y con palabras que exist
 
 Para "create":
 - name: minúsculas-con-guiones, corto y claro.
-- description: UNA línea de ${ASK_DESC} letras como máximo, con esta forma: «Úsalo cuando <situación concreta en que hace falta>. <Qué hace>. No para <lo parecido en que NO va>.» Con lo que el usuario diría, no con la solución. El modelo decide si lo abre leyendo solo esto.
+- description: UNA línea de ${ASK_DESC} letras como máximo, con esta forma: «Úsalo cuando <situación concreta en que hace falta>. <Qué hace>. No para <lo parecido en que NO va>.» La situación con lo que el usuario diría, no con la solución, y sin citar una frase literal. El «No para» lleva solo lo que de verdad se confunde. El modelo decide si lo abre leyendo solo esto.
 - body: markdown en español, hasta 6000 letras: pasos numerados con los comandos y rutas que funcionaron, las trampas con su porqué y cómo comprobar que quedó. Lo que cambia cada vez (fechas, ramas, números de PR, IDs, archivos de esa tarea) va como <marcador>. Nada de lo que caduca, nada de «en esta conversación», ni llaves o contraseñas (di dónde están, no cuáles son). Solo lo que la conversación respalda.
 - scope: "project" si solo sirve en ese proyecto (su código, sus servidores, su nube); "global" si sirve igual en cualquier otro. Con PROYECTO: ninguno, siempre "global".
 
@@ -158,10 +173,10 @@ export function settle(d: Draft, reply: any, store: SkillStore, shown: Set<strin
   if (reply?.decision === "improve") {
     const name = clean(reply.name);
     const target = store.find(name, d.project);
-    if (!target) throw new Error(`no existe un skill de Pilas llamado «${name}»`);
+    if (!target) throw new Error(skillSet(store, d.project).some((s) => s.name === name) ? `«${name}» viene con Pilas y no se cambia: si ya cubre esto, es "no"` : `no existe el skill «${name}»`);
     if (!shown.has(name)) throw new NeedText(name);
     const edits: Edit[] = (Array.isArray(reply.edits) ? reply.edits : []).filter((e: any) => typeof e?.old === "string" && typeof e?.new === "string" && e.old !== e.new);
-    const description = clean(reply.description) || undefined;
+    const description = clean(reply.description).replace(/\s+/g, " ") || undefined;
     const p = store.preview({ name, project: d.project, edits, description });
     const cut = cutOf(p.before, p.after);
     if (cut > MAX_CUT) throw new Error(`esos cambios quitan el ${Math.round(cut * 100)} % del texto; cambia solo lo que está mal y conserva lo demás`);
@@ -171,10 +186,10 @@ export function settle(d: Draft, reply: any, store: SkillStore, shown: Set<strin
   const name = clean(reply.name);
   const description = clean(reply.description).replace(/\s+/g, " ");
   const body = clean(reply.body);
-  const err = validate(name, description, body);
+  const scope = reply.scope === "project" && d.project ? "project" : "global";
+  const err = validate(name, description, body) ?? hiddenBy(name, scope);
   if (err) throw new Error(err);
   if (store.find(name, d.project)) throw new Error(`ya hay un skill «${name}»: si le falta algo, es "improve"; si es otra cosa, usa otro nombre`);
-  const scope = reply.scope === "project" && d.project ? "project" : "global";
   return { ...d, state: "open", action: "create", name, description, body, scope, project: scope === "project" ? d.project : null, why, edits: undefined, problem: undefined };
 }
 
@@ -267,18 +282,125 @@ export async function refine(d: Draft, deps: CareDeps, count: () => void): Promi
   }
 }
 
+// ─────────────────────────── ¿Sirvió? ───────────────────────────
+
+const JUDGE = `Un asistente abrió un SKILL (un procedimiento guardado) durante una conversación. Con la CONVERSACIÓN, di si sirvió.
+
+Responde SOLO con JSON válido: {"verdict":"helped"|"unneeded"|"failed","why":string,"fix":string|null}
+
+- "helped": siguió sus pasos y le sirvieron, aunque esa tarea haya necesitado además pasos propios.
+- "unneeded": lo abrió pero no venía al caso: lo que se pedía era otra cosa y no usó sus pasos.
+- "failed": usó sus pasos y uno está mal, ya no es así, o falta uno, y eso costó un error o que el usuario corrigiera. Tiene que ser culpa del SKILL y volver a pasar la próxima vez. Un error de la tarea, del código o de la red no cuenta.
+El SKILL va como está hoy: si ya trae esa corrección, no es "failed".
+En duda entre "helped" y "failed", "helped".
+
+- why: una frase corta para el usuario, en español claro.
+- fix: solo con "failed": qué hay que corregir o agregar en el skill, concreto, con el comando o el dato correcto que muestra la conversación. Si la conversación no enseña lo correcto, el veredicto no es "failed".`;
+
+async function judgeUses(p: { session: string; names: string[]; at: number }, deps: CareDeps, uses: SkillUses, count: () => void) {
+  const { entries, cwd } = readSessionFile(p.session);
+  const project = projectOf(cwd, deps.loose ?? []);
+  for (const name of p.names) {
+    const s = deps.store.find(name, project);
+    if (!s) continue; // ya no está, o viene con Pilas
+    const from = entries.findIndex((e: any) => e.customType === "pilas-skill-use" && e.data?.name === name);
+    const when = Date.parse((entries[from] as any)?.timestamp ?? "") || p.at;
+    // Desde un poco antes de abrirlo: qué se pedía.
+    const talk = piecesFor(digest(entries.slice(Math.max(0, from - 12))).transcript, `${s.name.replace(/-/g, " ")} ${s.description}`);
+    count();
+    const j = parse((await deps.complete!(JUDGE, `SKILL:\n${skillText(s)}\n\nCONVERSACIÓN (resumida, desde que lo abrió):\n${talk}`)).text);
+    const verdict: Verdict = ["helped", "unneeded", "failed"].includes(j.verdict) ? j.verdict : "helped";
+    const fix = clean(j.fix);
+    uses.add(name, { session: p.session, at: when, verdict: verdict === "failed" && !fix ? "helped" : verdict, why: clean(j.why).slice(0, 300) });
+    const id = draftId(p.session, name);
+    // Lo del equipo no se propone cambiar; y si el repaso ya había dejado esa idea, es la misma.
+    if (verdict !== "failed" || !fix || s.place === "repo" || deps.drafts.get(id)) continue;
+    deps.drafts.put({ v: 1, id, at: p.at, state: "raw", action: "improve", name, scope: s.scope, project: s.scope === "project" ? project : null, why: fix, from: { kind: "chat", session: p.session } });
+  }
+}
+
+// ─────────────────────────── Cuándo se abre ───────────────────────────
+
+const WHEN = `Escribes la descripción de un skill de Pilas: la única línea que otro modelo lee para decidir si lo abre. Si es vaga, se abre cuando no toca y estorba; si le falta la situación, no se abre cuando hace falta.
+
+Responde SOLO con JSON válido: {"description": string, "why": string}
+
+- description: UNA línea de ${ASK_DESC} letras como máximo, con esta forma: «Úsalo cuando <situación concreta en que hace falta>. <Qué hace>. No para <lo parecido en que NO va>.»
+- La situación, con las palabras que diría el usuario al pedirlo, no con las del procedimiento. Si sirve para dos situaciones, di las dos. Descríbela: no cites una frase literal.
+- En «No para», solo lo que de verdad se confunde: tareas del mismo tema que el texto del skill no cubre, y lo que hace otro de los OTROS SKILLS que se le parece. No menciones los que no tienen nada que ver.
+- Solo lo que dice el texto del skill. No agregues usos que no tiene.
+- why: una frase corta para el usuario, en español claro: qué se gana.`;
+
+/** Dos veces sin venir al caso con esta misma descripción: hay que precisarla. */
+const misfiresOf = (s: SkillInfo, uses: SkillUses) => {
+  const list = since(s, uses.of(s.name)).filter((u) => u.verdict === "unneeded").map((u) => u.why);
+  return list.length < 2 ? [] : list;
+};
+const tuneId = (s: SkillInfo, project: string | null) => draftId("cuándo", project ?? "", s.name, s.description);
+
+/** Los que hay que precisar y aún no tienen propuesta (ni la descartaste). Los del equipo no se tocan. */
+export function toTune(project: string | null, deps: Pick<CareDeps, "store" | "drafts">, uses: SkillUses): SkillInfo[] {
+  return deps.store.list(project).filter((s) => {
+    if (s.scope !== (project ? "project" : "global") || s.place === "repo" || !misfiresOf(s, uses).length) return false;
+    const known = deps.drafts.get(tuneId(s, project));
+    return (!known || known.state === "raw") && !deps.drafts.list(["open"]).some((d) => d.action === "improve" && d.name === s.name && d.description);
+  });
+}
+
+/** Propone otra descripción para uno que se abre cuando no toca. Una vez por texto. */
+async function tuneOne(s: SkillInfo, project: string | null, deps: CareDeps, id: string, misfires: string[], count: () => void): Promise<Draft> {
+  const others = deps.store.list(project).filter((x) => x.name !== s.name);
+  let problem = "";
+  for (let left = 3; ; left--) {
+    const prompt = [`SKILL:\n${skillText(s)}`, `OTROS SKILLS:\n${others.map((x) => `- ${x.name}: ${x.description}`).join("\n") || "(ninguno)"}`, `SE ABRIÓ SIN VENIR AL CASO (el «No para» tiene que cubrirlo):\n${misfires.map((m) => `- ${m}`).join("\n")}`, ...(problem ? [`TU RESPUESTA ANTERIOR NO SIRVIÓ: ${problem}. Corrígela.`] : [])].join("\n\n");
+    count();
+    const reply = await deps.complete!(WHEN, prompt);
+    try {
+      const j = parse(reply.text);
+      const description = clean(j.description).replace(/\s+/g, " ");
+      const vague = triggerError(description);
+      if (vague) throw new Error(vague);
+      deps.store.preview({ name: s.name, project, description });
+      return { v: 1, id, at: Date.now(), state: "open", action: "improve", name: s.name, scope: s.scope, project, why: clean(j.why).slice(0, 300) || "Dice cuándo sí y cuándo no usarlo.", from: { kind: "care" }, description, edits: [] };
+    } catch (e) {
+      problem = e instanceof Error ? e.message : String(e);
+      if (left <= 1) throw e;
+    }
+  }
+}
+
 /** Una pasada: recoge las ideas nuevas y escribe los borradores que alcance. */
-export async function care(deps: CareDeps, ideas: ReturnType<typeof ideasOf>): Promise<CareReport> {
+export async function care(deps: CareDeps, reviewed: Reviewed[]): Promise<CareReport> {
   const at = Date.now();
-  const report: CareReport = { at, ms: 0, ideas: takeIdeas(deps.drafts, ideas, deps.loose), proposed: 0, dropped: 0, failed: 0, left: 0, calls: 0 };
-  const raw = deps.drafts.list(["raw"]).reverse(); // las más viejas primero
-  for (const d of raw) {
-    if (!deps.complete || report.calls >= (deps.maxCalls ?? 40) || Date.now() - at > (deps.budgetMs ?? 200_000)) {
+  const uses = new SkillUses(deps.drafts.dir);
+  const report: CareReport = { at, ms: 0, ideas: takeIdeas(deps.drafts, reviewed, deps.loose), tuned: 0, judged: 0, proposed: 0, dropped: 0, failed: 0, left: 0, calls: 0 };
+  const room = () => !!deps.complete && report.calls < (deps.maxCalls ?? 40) && Date.now() - at <= (deps.budgetMs ?? 200_000);
+  // ¿Sirvieron los que se abrieron? Lo que falló queda como idea y se escribe aquí mismo, abajo.
+  for (const p of uses.pending(reviewed)) {
+    if (!room()) {
       report.left++;
       continue;
     }
     try {
-      deps.beat?.();
+      await judgeUses(p, deps, uses, () => void report.calls++);
+      report.judged += p.names.length;
+      uses.done(p.session, p.at);
+    } catch (e) {
+      console.error(`[skills] no pude juzgar ${p.names.join(", ")}: ${e instanceof Error ? e.message : e}`);
+      report.failed++;
+      uses.failed(p.session, p.at);
+    }
+  }
+  uses.save();
+  // Primero lo que corrige uno que ya usas; luego lo nuevo. Dentro de cada grupo, lo más viejo.
+  const fixes = (d: Draft) => (d.action === "improve" ? 0 : 1);
+  const raw = deps.drafts.list(["raw"]).filter((d) => d.from.kind === "chat").sort((a, b) => fixes(a) - fixes(b) || a.at - b.at);
+  for (const d of raw) {
+    if (!room()) {
+      report.left++;
+      continue;
+    }
+    try {
       const done = deps.drafts.put(await refine(d, deps, () => void report.calls++));
       if (done.state === "open") report.proposed++;
       else report.dropped++;
@@ -288,6 +410,38 @@ export async function care(deps: CareDeps, ideas: ReturnType<typeof ideasOf>): P
       const problem = e instanceof Error ? e.message : String(e);
       deps.drafts.put({ ...d, tries, problem, ...(tries >= MAX_TRIES ? { state: "dropped" as const } : {}) });
       report.failed++;
+    }
+  }
+  // Los que ya existen: retirar lo que no se usa y precisar los que se abren cuando no toca. Los del equipo no se tocan.
+  for (const project of [null, ...(deps.projects ?? [])]) {
+    for (const s of deps.store.list(project)) {
+      if (s.scope !== (project ? "project" : "global") || s.place === "repo") continue;
+      const bye = retireReason(s, uses.of(s.name));
+      if (bye) {
+        const id = draftId("retirar", project ?? "", s.name, String(s.lastUsed ?? 0));
+        if (!deps.drafts.get(id)) {
+          deps.drafts.put({ v: 1, id, at, state: "open", action: "retire", name: s.name, scope: s.scope, project, why: bye, from: { kind: "care" } });
+          report.proposed++;
+        }
+      }
+    }
+    for (const s of toTune(project, deps, uses)) {
+      if (retireReason(s, uses.of(s.name))) continue;
+      const id = tuneId(s, project);
+      const known = deps.drafts.get(id);
+      if (!room()) {
+        report.left++;
+        continue;
+      }
+      try {
+        deps.drafts.put(await tuneOne(s, project, deps, id, misfiresOf(s, uses), () => void report.calls++));
+        report.tuned++;
+        report.proposed++;
+      } catch (e) {
+        const tries = (known?.tries ?? 0) + 1;
+        deps.drafts.put({ v: 1, id, at, state: tries >= MAX_TRIES ? "dropped" : "raw", action: "improve", name: s.name, scope: s.scope, project, why: "Decir cuándo sí y cuándo no usarlo.", from: { kind: "care" }, tries, problem: e instanceof Error ? e.message : String(e) });
+        report.failed++;
+      }
     }
   }
   report.ms = Date.now() - at;

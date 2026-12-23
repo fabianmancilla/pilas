@@ -22,10 +22,6 @@ use tauri::State;
 
 use crate::{db::Db, helpers, knowledge, pool::Pool};
 
-/// Primera revisión después de abrir Pilas (después de la puesta al día de retrospectivas).
-const FIRST_AFTER: Duration = Duration::from_secs(10 * 60);
-/// Cada cuánto se vuelve a mirar si toca (y si no hay nada trabajando).
-const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Una pasada al día como mucho (la de «Revisar ahora» también cuenta).
 const MIN_GAP_MS: i64 = 20 * 3600 * 1000;
 const HELPER_TIMEOUT: Duration = Duration::from_secs(300);
@@ -63,13 +59,14 @@ pub async fn run(pool: &Pool, db: &Db, with_model: bool) -> Result<Value, String
     r
 }
 
-/// El ciclo de fondo (lo arranca el pool al crearse).
-pub fn spawn(pool: Weak<Pool>, db: Arc<Db>) {
+/// El ciclo de fondo (lo arranca el pool al crearse, con sus tiempos): `after` para la primera revisión y cada `every`
+/// se vuelve a mirar si toca y si no hay nada trabajando.
+pub fn spawn(pool: Weak<Pool>, db: Arc<Db>, after: Duration, every: Duration) {
     if std::env::var("PILAS_TEND").is_ok_and(|v| v == "0") {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_AFTER).await;
+        tokio::time::sleep(after).await;
         loop {
             let Some(p) = pool.upgrade() else { break };
             let ctx = p.helper_ctx();
@@ -91,7 +88,7 @@ pub fn spawn(pool: Weak<Pool>, db: Arc<Db>) {
                 }
             }
             drop(p);
-            tokio::time::sleep(CHECK_EVERY).await;
+            tokio::time::sleep(every).await;
         }
     });
 }

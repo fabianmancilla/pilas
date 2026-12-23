@@ -20,7 +20,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { projectRoot } from "../lib/project.ts";
 import { SkillStore } from "../lib/skills-store.ts";
-import { runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
+import { runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, SKILL_WHEN, skillUsed } from "../lib/skills-turn.ts";
 
 const WIDGET_KEY = "pilas:skills";
 const PROMPT_WARN_TOKENS = 1500; // aviso cuando las descripciones ya pesan mucho en cada prompt
@@ -83,7 +83,7 @@ export default function (pi: ExtensionAPI) {
     label: "Skills",
     description: SKILL_SPEC.description,
     promptSnippet: "Create or improve reusable skills (procedures) for future sessions",
-    promptGuidelines: [SKILL_GUIDELINE],
+    promptGuidelines: [SKILL_WHEN, SKILL_GUIDELINE],
     parameters: SKILL_SPEC.parameters,
     async execute(_id, p, _signal, _onUpdate, ctx) {
       cwd = ctx.cwd;

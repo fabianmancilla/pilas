@@ -21,6 +21,9 @@ export type Skill = {
   updated: number;
   uses: number;
   lastUsed?: number;
+  /** De las conversaciones ya repasadas: en cuántas se abrió y en cuántas ayudó. */
+  judged?: number;
+  helped?: number;
 };
 export type SkillEdit = { old: string; new: string };
 export type SkillDraft = {
@@ -39,6 +42,9 @@ export type SkillDraft = {
   before?: string;
   after?: string;
   beforeDescription?: string;
+  files?: Array<{ path: string; bytes: number; script: boolean }>;
+  /** Lo sospechoso de uno que trajiste de fuera. */
+  flags?: string[];
   /** Ya no se puede aplicar, y por qué. */
   stale?: string;
   /** Por qué no se propuso. */
@@ -70,6 +76,13 @@ export const draftUndo = (id: string) => call<SkillDraft>("undo", { id });
 export const skillDelete = (name: string, project?: string) => call<{ backup: string }>("delete", { name, project: project ?? null });
 export const skillRestore = (backup: string, project?: string) => call<Skill>("restore", { backup, project: project ?? null });
 export const skillAdopt = (name: string, project: string) => call<Skill>("adopt", { name, project });
+export type PackResult = { path: string; filename: string; names: string[]; skipped: Array<{ name: string; why: string }>; review: Array<{ name: string; has: string[] }> };
+/** Llevar los de un proyecto (o los generales) en un archivo; `dry`: solo ver qué iría. */
+export const skillsExport = (title: string, project?: string, dry = false) => call<PackResult>("export", { title, project: project ?? null, dry });
+export type UnpackResult = { title: string; added: string[]; same: string[]; left: Array<{ name: string; why: string }> };
+/** Traer un paquete: cada skill entra como borrador, donde lo traigas. */
+export const skillsImport = (content: string, project?: string) => call<UnpackResult>("import", { content, project: project ?? null });
+export const draftFile = (id: string, path: string) => call<{ text: string | null }>("file", { id, path });
 export const skillsCareNow = () => invoke<CareReport>("skills_care_now");
 
 // ─── Cuántos te esperan (el número del menú) ───

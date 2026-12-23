@@ -19,7 +19,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { cosine, type Embedder } from "./embedder.ts";
 import { writeFileAtomic } from "./json-file.ts";
-import { MAX_DESC, projectSlug, type Scope, SkillStore } from "./skills-store.ts";
+import { ASK_DESC, projectSlug, type Scope, SkillStore } from "./skills-store.ts";
 
 /** Los que trae Pilas (Pi los recibe con `--skill`: src-tauri/src/pi.rs › builtin_skills). */
 export const BUILTIN_SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
@@ -166,11 +166,11 @@ export const SKILL_TOOL = "skill_manage";
 /** Cómo la ve el modelo, sea cual sea el motor. */
 export const SKILL_SPEC = {
   description:
-    "Create or improve your own skills (reusable procedures, loaded on demand). create: name + description (one line: what it does and when to use it) + body (markdown steps, pitfalls, verification). patch: exact old→new replacement in SKILL.md and/or new description. write_file: supporting file under references/, scripts/, templates/ or assets/. delete. scope 'project' = only this repo.",
+    "Create or improve your own skills (reusable procedures, loaded on demand). create: name + description + body (markdown steps, pitfalls, verification). patch: exact old→new replacement in SKILL.md and/or new description. write_file: supporting file under references/, scripts/, templates/ or assets/. delete. scope 'project' = only this repo.",
   parameters: Type.Object({
     action: StringEnum(["create", "patch", "write_file", "delete"] as const),
     name: Type.String({ description: "lowercase-with-hyphens" }),
-    description: Type.Optional(Type.String({ description: `≤${MAX_DESC} chars, one line` })),
+    description: Type.Optional(Type.String({ description: `One line, ≤${ASK_DESC} chars, decides when it gets loaded: «Úsalo cuando <concrete situation, in the user's words>. <What it does>. No para <similar cases where it does NOT apply>.»` })),
     body: Type.Optional(Type.String()),
     scope: Type.Optional(StringEnum(["global", "project"] as const)),
     old: Type.Optional(Type.String()),
@@ -180,6 +180,13 @@ export const SKILL_SPEC = {
     force: Type.Optional(Type.Boolean({ description: "create even if a similar skill exists" })),
   }),
 };
+/**
+ * Cuándo abrir uno, para los modelos que reciben la lista en el prompt (Pi). Sin esto GLM los abría por parecido de
+ * tema: 13 de 50 mensajes con alguno de más; con esto, 5. Claude Code no la lleva: ya abre pocos de más, y con ella
+ * dejaba de abrir los que sí tocaban (docs/UX-SKILLS.md §3).
+ */
+export const SKILL_WHEN =
+  "Skills: cada uno es un procedimiento, no información sobre un tema. Abre uno solo cuando vayas a hacer justo lo que dice su «Úsalo cuando», en el momento en que lo sepas, aunque sea a media tarea. Que hable del mismo proyecto o de algo parecido no basta, y si su «No para» describe lo que toca, no lo abras. Si el mensaje no alcanza para saberlo, averigua primero.";
 export const SKILL_GUIDELINE =
   "After finishing a non-trivial task you would do the same way again, or when the user corrects how something must be done, save or patch the procedure with skill_manage. Patch a skill you used if it was wrong or missing steps. Not for one-off facts (use memory_save).";
 

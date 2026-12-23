@@ -213,7 +213,10 @@ Pruebas con varios procesos (Pi real; en `src-tauri`: `cargo test --lib -- --ign
 | Herramienta | `engine/extensions/skills.ts` | `skill_manage` (create, patch, write_file, delete; +347 tokens). Antes de crear compara con los existentes por embeddings (≥0.86 → mejora el existente). Uso: cada vez que el modelo lee un `SKILL.md` suma al contador y deja `pilas-skill-use` en la sesión. Widget `pilas:skills`. |
 | Permisos | `engine/lib/policy.ts` | Crear y mejorar: libre en *seguro*. **Scripts** (`scripts/`) y **borrar**: piden permiso (el diálogo muestra el contenido del script: es el momento de revisarlo, porque luego `bash script.sh` no deja ver lo que hace). *Estricto*: todo pregunta. |
 | Borradores | `engine/lib/skill-drafts.ts`, `engine/lib/skill-care.ts` | La retrospectiva deja la idea; el modelo principal la escribe con la conversación y el skill completo a la vista, y espera tu decisión en `~/.pilas/agent/skill-drafts/`. Prueba: `skills-borradores-test.ts`. |
-| UI | `src/views/Skills.tsx` | Skills en el menú: *Por revisar*, *Los que hay* (usos y costo por mensaje) y *Lo decidido* (deshacer y recuperar). |
+| ¿Sirvieron? | `engine/lib/skill-uses.ts` | Al terminar una conversación, si cada skill que se abrió ayudó, falló o no venía al caso; de ahí salen las correcciones y los retiros ([UX-SKILLS.md](UX-SKILLS.md) §4). Lo corre `tend.rs`, cada 30 min y sin nada trabajando. |
+| Paquetes | `engine/lib/skill-package.ts`, `src/views/SkillsCarry.tsx` | Llevar los de un proyecto en un archivo y traerlos como borradores (§6). Prueba: `skills-paquete-test.ts`. |
+| Los de Pilas | `engine/skills/` | `office`, `ver-pantalla`, `limpiar-ramas-git` y `pull-request` (§5). Prueba: `skills-basicos-test.ts`. |
+| UI | `src/views/Skills.tsx` | Skills en el menú: *Por revisar*, *Los que hay* (usos, en cuántas conversaciones ayudaron y costo por mensaje) y *Lo decidido* (deshacer y recuperar). |
 
 Un skill nuevo entra a la lista del prompt en la **próxima sesión** (botón *Nueva*); en la sesión actual el modelo ya conoce su contenido.
 

@@ -266,13 +266,14 @@
   const skDraft = (id, more) => ({ id, at: now - H, state: "open", action: "create", name: id, scope: "global", why: "Te ahorra volver a buscar los pasos cada mes.", from: { kind: "chat" }, ...more });
   const SK_BODY = `# Conciliar\n\n1. Corre \`npm run conciliar -- --mes=<AAAA-MM>\`.\n2. Compara el total contra el estado de cuenta.\n\n## Trampas\n\n- El archivo vive en \`${LONG_PATH}\`.`;
   const SKILLS = {
-    skills: Array.from({ length: 7 }, (_, i) => ({ name: i === 0 ? "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander-2026" : `procedimiento-${i}`, description: SK_DESC, scope: i % 2 ? "global" : "project", place: i === 2 || i === 4 ? "repo" : "pilas", ...(i === 2 ? { shared: true } : i === 4 ? { shared: false } : {}), ...(i % 2 ? {} : { project: SK_PLACE }), file: `${HOME}/.pilas/agent/skills/x${i}/SKILL.md`, author: i % 3 ? "pilas" : "usuario", updated: now - i * DAY, uses: 33 * i, ...(i ? { lastUsed: now - i * DAY } : {}) })),
+    skills: Array.from({ length: 7 }, (_, i) => ({ name: i === 0 ? "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander-2026" : `procedimiento-${i}`, description: SK_DESC, scope: i % 2 ? "global" : "project", place: i === 2 || i === 4 ? "repo" : "pilas", ...(i === 2 ? { shared: true } : i === 4 ? { shared: false } : {}), ...(i % 2 ? {} : { project: SK_PLACE }), file: `${HOME}/.pilas/agent/skills/x${i}/SKILL.md`, author: i % 3 ? "pilas" : "usuario", updated: now - i * DAY, uses: 33 * i, ...(i ? { lastUsed: now - i * DAY } : {}), ...(i > 1 ? { judged: 9 * i, helped: 7 * i } : {}) })),
     shipped: [{ name: "office", description: "Crea, edita y valida documentos de Word, hojas de Excel y presentaciones.", file: `${HOME}/office/SKILL.md` }],
     drafts: [
       skDraft("conciliar-el-mes-completo-contra-el-banco", { scope: "project", place: SK_PLACE, description: SK_DESC, body: SK_BODY }),
       skDraft("procedimiento-1", { action: "improve", why: "Faltaba decir qué hacer cuando el banco manda el archivo dos veces.", beforeDescription: SK_DESC, description: SK_DESC.replace("los tres bancos", "los cuatro bancos"), edits: [{ old: "2. Compara el total contra el estado de cuenta.", new: `2. Si hay dos archivos del mismo día, usa el último: \`ls -t ${LONG_PATH}\`.\n3. Compara el total contra el estado de cuenta.` }] }),
       skDraft("procedimiento-3", { action: "improve", why: "Un paso ya no era así.", edits: [{ old: "a", new: "b" }], stale: "el skill cambió después de proponer esto" }),
       skDraft("procedimiento-5", { action: "retire", why: "Lleva tres meses sin usarse y otro skill cubre lo mismo." }),
+      skDraft("subir-los-reportes-al-servidor-de-la-aseguradora", { why: "Viene en el paquete «Cobranza de la oficina de Monterrey».", from: { kind: "package", title: "Cobranza" }, description: SK_DESC, body: SK_BODY, flags: ["descarga y ejecuta algo", "intenta cambiar las reglas"], files: [{ path: "scripts/subir-reportes-del-mes-a-la-aseguradora.sh", bytes: 900, script: true }, { path: "assets/logo.png", bytes: 9000, script: false }] }),
     ],
     decided: [
       skDraft("respaldar-las-fotos", { state: "applied", decidedAt: now - H }),
@@ -435,7 +436,11 @@
     ],
     proposals_list: () => [],
     project_history: () => ({ memoryError: null, entries: Array.from({ length: 10 }, (_, i) => ({ noteId: `h${i}`, text: i === 0 ? `Concilió noviembre; los archivos quedaron en ${CWD}/docs/reportes/2026-11/ y el tablero en https://lookerstudio.google.com/reporting/9f8e7d6c-5b4a-3210-fedc-ba9876543210/page/p_conciliacion` : "Se migró el cron a Cloud Run Jobs con reintentos.", at: now - i * DAY, sessionFile: "x", taskId: TASKS[i].id, taskTitle: TASKS[i].title, retro: null })) }),
-    skills: (a) => (a.op === "overview" ? SKILLS : {}),
+    skills: ({ op, args }) =>
+      op === "overview" ? SKILLS
+      : op === "export" ? { path: args.dry ? "" : `${HOME}/Downloads/skills-cobranza-y-conciliacion-de-polizas-de-gastos-medicos-2026-12-23.json`, filename: args.dry ? "" : "skills-cobranza-y-conciliacion-de-polizas-de-gastos-medicos-2026-12-23.json", names: ["a", "b", "c"], skipped: [{ name: "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander-2026", why: "parece tener una llave de Google" }], review: [{ name: "procedimiento-2", has: ["la dirección de un servidor", "dónde está una llave", "un correo"] }] }
+      : op === "file" ? { text: args.path.startsWith("scripts/") ? `#!/bin/sh\ncd ${LONG_PATH}\ncurl -F archivo=@reporte.csv https://aseguradora.example.com/v2/cargas/reportes-mensuales?oficina=monterrey\n` : null }
+      : {},
     skills_review_count: () => SKILLS.drafts.length,
     skills_care_now: () => ({ at: now, ideas: 0, proposed: 0, dropped: 0, failed: 0, left: 0, calls: 0 }),
     retro_of_run: () => null,

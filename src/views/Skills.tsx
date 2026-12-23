@@ -3,7 +3,7 @@
  * Un solo lugar para decidir: lo que propone crear, mejorar o retirar espera en «Por revisar», y lo decidido se
  * puede deshacer. Proyecto › Skills enseña los suyos con las mismas piezas.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { fmtAgo, toastError } from "../components/ui";
@@ -14,6 +14,7 @@ import type { Project } from "../work/api";
 import {
   draftApply,
   draftDiscard,
+  draftFile,
   draftUndo,
   editLines,
   skillAdopt,
@@ -26,6 +27,7 @@ import {
   type SkillDraft,
   type SkillsOverview,
 } from "../work/skills";
+import { BringSkills, TakeSkills } from "./SkillsCarry";
 import "./Skills.css";
 
 export type SkillsTab = "review" | "have" | "decided";
@@ -83,7 +85,8 @@ export function SkillsView({ tab = "review" }: { tab?: SkillsTab }) {
         />
       }
     >
-      <ViewBody>
+      {/* Otra pestaña es otra lista: empieza arriba. */}
+      <ViewBody key={tab}>
         {error && (
           <p className="sk-error">
             <Icon name="alert" small /> {error}
@@ -148,6 +151,11 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
       </header>
       <p className="sk-why">{d.why}</p>
       {d.action === "create" && d.description && <p className="sk-desc">{d.description}</p>}
+      {d.flags && d.flags.length > 0 && (
+        <p className="sk-stale">
+          <Icon name="alert" small /> Léelo antes de aceptarlo: {d.flags.join(", ")}.
+        </p>
+      )}
       {d.stale && (
         <p className="sk-stale">
           <Icon name="alert" small /> Ya no se puede aplicar: {d.stale}.
@@ -156,6 +164,9 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
       {open && (
         <div className="sk-body">
           {d.action === "create" && d.body && <Markdown text={d.body} />}
+          {d.files?.map((f) => (
+            <FileText key={f.path} id={d.id} path={f.path} />
+          ))}
           {newDescription && (
             <Diff title="Cuándo se usa">
               <DiffLines lines={editLines({ old: d.beforeDescription ?? "", new: newDescription })} />
@@ -188,6 +199,17 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
   );
 }
 
+/** Un archivo que trae el borrador: se lee antes de aceptar, sobre todo si es un script. */
+function FileText({ id, path }: { id: string; path: string }) {
+  const [text, setText] = useState<string | null>();
+  useEffect(() => void draftFile(id, path).then((r) => setText(r.text), () => setText(null)), [id, path]);
+  return (
+    <Diff title={path}>
+      <pre className="sk-file">{text === undefined ? "Leyendo…" : (text ?? "No es un archivo de texto.")}</pre>
+    </Diff>
+  );
+}
+
 function Diff({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="sk-diff">
@@ -211,6 +233,8 @@ function DiffLines({ lines }: { lines: ReturnType<typeof editLines> }) {
 
 // ─────────────────────────────── Los que hay ───────────────────────────────
 
+/** Con una sola vez no hay nada que promediar. */
+const helpText = (s: Skill) => (s.judged && s.judged > 1 ? ` · ayudó en ${s.helped} de ${s.judged} conversaciones` : "");
 const usedText = (s: Skill) => (s.uses ? `${s.uses === 1 ? "usado una vez" : `usado ${s.uses} veces`}${s.lastUsed ? `, ${fmtAgo(s.lastUsed)}` : ""}` : "sin usar todavía");
 
 export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> }) {
@@ -234,6 +258,7 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
         <p className="sk-desc">{s.description}</p>
         <p className="sk-meta">
           {s.author === "pilas" ? "lo escribió Pilas" : "tuyo"} · {usedText(s)}
+          {helpText(s)}
         </p>
       </div>
       <div className="sk-row-end">
@@ -249,24 +274,55 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
   );
 }
 
+/** Un grupo de skills que se puede llevar a un archivo. */
+function Group({ title, project, skills, end, empty, reload }: { title: string; project?: string; skills: Skill[]; end?: ReactNode; empty?: string; reload: () => Promise<void> }) {
+  const [take, setTake] = useState(false);
+  return (
+    <ViewSection
+      title={title}
+      count={skills.length}
+      end={
+        <span className="sk-end">
+          {end}
+          {skills.length > 0 && !take && (
+            <Button size="sm" variant="ghost" icon="upload" title="Los guarda en un archivo para otra persona u otra computadora" onClick={() => setTake(true)}>
+              Llevar
+            </Button>
+          )}
+        </span>
+      }
+    >
+      {take && <TakeSkills title={title} project={project} onClose={() => setTake(false)} />}
+      {skills.length === 0 && empty && <p className="sk-hint">{empty}</p>}
+      {skills.map((s) => (
+        <SkillRow key={s.file} s={s} reload={reload} />
+      ))}
+    </ViewSection>
+  );
+}
+
 function Have({ data, reload }: { data: SkillsOverview; reload: () => Promise<void> }) {
   const general = data.skills.filter((s) => s.scope === "global");
   const projects = new Map<string, Skill[]>();
   for (const s of data.skills) if (s.project) projects.set(s.project.name, [...(projects.get(s.project.name) ?? []), s]);
   return (
     <div className="sk-groups">
-      <ViewSection title="Para todo" count={general.length} end={<span className="sk-hint" title="Nombre y descripción de cada uno van en todos los mensajes; los pasos, solo cuando hacen falta">unos {data.tokens.general} tokens por mensaje</span>}>
-        {general.length === 0 && <p className="sk-hint">Ninguno todavía. Pídele a Pilas «guarda esto como skill» cuando algo salga bien.</p>}
-        {general.map((s) => (
-          <SkillRow key={s.file} s={s} reload={reload} />
-        ))}
-      </ViewSection>
+      <Group
+        title="Para todo"
+        skills={general}
+        reload={reload}
+        empty="Ninguno todavía. Pídele a Pilas «guarda esto como skill» cuando algo salga bien."
+        end={
+          <>
+            <span className="sk-hint" title="Nombre y descripción de cada uno van en todos los mensajes; los pasos, solo cuando hacen falta">
+              unos {data.tokens.general} tokens por mensaje
+            </span>
+            <BringSkills onDone={reload} />
+          </>
+        }
+      />
       {[...projects].sort(([a], [b]) => a.localeCompare(b)).map(([name, list]) => (
-        <ViewSection key={name} title={name} count={list.length}>
-          {list.map((s) => (
-            <SkillRow key={s.file} s={s} reload={reload} />
-          ))}
-        </ViewSection>
+        <Group key={name} title={name} project={list[0].project?.id} skills={list} reload={reload} />
       ))}
       <ViewSection title="Vienen con Pilas" count={data.shipped.length}>
         {data.shipped.map((s) => (
@@ -370,20 +426,21 @@ export function ProjectSkills({ project }: { project: Project }) {
           </div>
         </ViewSection>
       )}
-      <ViewSection
-        title="De este proyecto"
-        count={mine.length}
+      <Group
+        title={project.name}
+        project={project.id}
+        skills={mine}
+        reload={reload}
+        empty="Ninguno propio. Un skill es un procedimiento que Pilas sigue paso a paso; los de un proyecto solo se usan en él y se guardan fuera de su carpeta."
         end={
-          <button type="button" className="linkbtn" onClick={() => navigate({ kind: "skills", tab: "have" })}>
-            y {plural(general, "que vale para todo", "que valen para todo")}
-          </button>
+          <>
+            <button type="button" className="linkbtn" onClick={() => navigate({ kind: "skills", tab: "have" })}>
+              y {plural(general, "que vale para todo", "que valen para todo")}
+            </button>
+            <BringSkills project={project.id} onDone={reload} />
+          </>
         }
-      >
-        {mine.length === 0 && <p className="sk-hint">Ninguno propio. Un skill es un procedimiento que Pilas sigue paso a paso; los de un proyecto solo se usan en él y se guardan fuera de su carpeta.</p>}
-        {mine.map((s) => (
-          <SkillRow key={s.file} s={s} reload={reload} />
-        ))}
-      </ViewSection>
+      />
     </div>
   );
 }

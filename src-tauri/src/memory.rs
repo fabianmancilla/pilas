@@ -195,23 +195,28 @@ pub async fn run(db: &Db, pool: &Pool, op: &str, args: Option<Value>) -> Result<
     annotate(db, op, &mut reply)?;
     if op == "export" {
         if let Some(p) = reply.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
-            exported().lock().unwrap_or_else(|e| e.into_inner()).insert(norm(p));
+            remember_export(p);
         }
     }
     Ok(reply)
 }
 
-/// Archivos que Memoria guardó en esta sesión: lo único que `memory_reveal` muestra.
+/// Memoria o Skills acaban de guardar este archivo: ya se puede mostrar.
+pub fn remember_export(path: &str) {
+    exported().lock().unwrap_or_else(|e| e.into_inner()).insert(norm(path));
+}
+
+/// Archivos que Memoria y Skills guardaron en esta sesión: lo único que `memory_reveal` muestra.
 fn exported() -> &'static Mutex<HashSet<String>> {
     static SET: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
     SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Muestra en el Explorador un archivo que Memoria acaba de guardar (Llevar › Mostrar).
+/// Muestra en el Explorador un archivo que Memoria o Skills acaban de guardar (Llevar › Mostrar).
 #[tauri::command]
 pub fn memory_reveal(path: String) -> Result<(), String> {
     if !exported().lock().unwrap_or_else(|e| e.into_inner()).contains(&norm(&path)) {
-        return Err("ese archivo no lo guardó Memoria".into());
+        return Err("ese archivo no lo guardó Pilas".into());
     }
     crate::platform::reveal(Path::new(&path))
 }

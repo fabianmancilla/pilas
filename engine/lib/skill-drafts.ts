@@ -36,6 +36,8 @@ export type Draft = {
   /** Para mejorar: qué cambia. Nunca el skill entero. */
   edits?: Edit[];
   files?: DraftFile[];
+  /** Lo sospechoso de uno que trajiste de fuera. */
+  flags?: string[];
   /** Por qué no se propuso, o qué falló la última vez. */
   problem?: string;
   tries?: number;

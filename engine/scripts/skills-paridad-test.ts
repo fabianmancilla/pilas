@@ -30,6 +30,8 @@ const { SkillStore } = await import("../lib/skills-store.ts");
 const { claudePlugin, claudePluginDir, safeForClaude, skillSet, skillUsed } = await import("../lib/skills-turn.ts");
 const store = new SkillStore(join(agent, "skills"));
 const body = "# Pasos\n\n1. Corre `npm run build`.\n2. Comprueba que `dist/` tenga el archivo nuevo.\n3. Sube la carpeta y abre la página.";
+/** Los que vienen con Pilas (src-tauri/src/pi.rs › builtin_skills se los da a Pi uno por uno). */
+const SHIPPED = readdirSync(join(here, "..", "skills")).filter((n) => existsSync(join(here, "..", "skills", n, "SKILL.md"))).sort();
 const make = (name: string, scope: "global" | "project" = "global", p = project) => store.create({ name, description: `Úsalo cuando haya que ${name.replace(/-/g, " ")}. Hace los pasos y los comprueba.`, body, scope, project: p });
 make("publicar-la-pagina");
 make("revisar-facturas");
@@ -42,7 +44,7 @@ const names = () => skillSet(store, project).map((s) => s.name).sort();
 // ── Pi de verdad, sin conexión ni modelo ──
 function piSees(cwd: string): string[] {
   const cli = join(here, "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
-  const r = spawnSync(process.execPath, [cli, "--mode", "rpc", "--no-session", "--agent-dir", agent, "--offline", "--no-mcp", "-e", join(here, "..", "extensions", "skills.ts"), "--skill", join(here, "..", "skills", "office")], {
+  const r = spawnSync(process.execPath, [cli, "--mode", "rpc", "--no-session", "--agent-dir", agent, "--offline", "--no-mcp", "-e", join(here, "..", "extensions", "skills.ts"), ...SHIPPED.flatMap((n) => ["--skill", join(here, "..", "skills", n)])], {
     cwd,
     input: `${JSON.stringify({ id: 1, type: "get_commands" })}\n`,
     encoding: "utf8",
@@ -109,13 +111,13 @@ try {
   // ── Los mismos skills ──
   const pi = piSees(project);
   const c = await claude([{ tool: "Skill", skill: "pilas:publicar-la-pagina" }, { tool: "Skill", skill: "verify" }, { tool: "Skill", skill: "pilas:no-existe" }]);
-  check(pi.join() === ["abrir-la-tienda", "cerrar-la-tienda", "office", "publicar-la-pagina", "revisar-facturas"].join(), "Pi ve los generales, el de Pilas y los del proyecto (el que guarda Pilas y el del repositorio)", pi);
+  check(pi.join() === ["abrir-la-tienda", "cerrar-la-tienda", "publicar-la-pagina", "revisar-facturas", ...SHIPPED].sort().join(), "Pi ve los generales, el de Pilas y los del proyecto (el que guarda Pilas y el del repositorio)", pi);
   check(c.sees.join() === pi.join() && names().join() === pi.join(), "Claude ve exactamente los mismos", { pi, claude: c.sees });
   check(piSees(join(project, "web")).join() === pi.join() && (await claude([], { cwd: join(project, "web") })).sees.join() === pi.join(), "desde una carpeta de adentro del proyecto, también");
   const other = join(dir, "otro");
   mkdirSync(join(other, ".git"), { recursive: true });
   const otherC = await claude([], { cwd: other });
-  check(!piSees(other).some((n) => /tienda/.test(n)) && !otherC.sees.some((n) => /tienda/.test(n)) && otherC.sees.length === 3 && otherC.plugin !== c.plugin, "el de un proyecto no aparece en otro", otherC.sees);
+  check(!piSees(other).some((n) => /tienda/.test(n)) && !otherC.sees.some((n) => /tienda/.test(n)) && otherC.sees.length === 2 + SHIPPED.length && otherC.plugin !== c.plugin, "el de un proyecto no aparece en otro", otherC.sees);
 
   // ── Usarlo se anota y se cuenta ──
   const used = c.saved.filter((e) => e.customType === "pilas-skill-use").map((e) => e.data.name);
@@ -136,15 +138,17 @@ try {
   check([c, withMemory].every((x) => /patch the procedure with mcp__pilas__skill_manage/.test(x.prompt)) && /use mcp__pilas__memory_save/.test(withMemory.prompt) && !/memory_save/.test(c.prompt), "y la misma indicación de cuándo usarla, con los nombres que ve Claude (sin memoria no se la menciona)");
   const T = "mcp__pilas__skill_manage";
   const made = await claude([
-    { tool: T, input: { action: "create", name: "contar-inventario", description: "Úsalo cuando haya que contar el inventario de la tienda. Compara contra el sistema.", body, scope: "project" } },
+    { tool: T, input: { action: "create", name: "contar-inventario", description: "Úsalo cuando haya que contar el inventario de la tienda. Compara contra el sistema. No para pedir mercancía.", body, scope: "project" } },
     { tool: T, input: { action: "patch", name: "pilas:contar-inventario", old: "3. Sube la carpeta", new: "3. Revisa y sube la carpeta" } },
-    { tool: T, input: { action: "create", name: "Mal Nombre", description: "Úsalo cuando haya que probar un nombre que no vale para nada.", body } },
+    { tool: T, input: { action: "create", name: "Mal Nombre", description: "Úsalo cuando haya que probar un nombre que no vale. No para otra cosa.", body } },
     { tool: T, input: { action: "write_file", name: "contar-inventario", path: "scripts/contar.sh", content: "echo contar\n" } },
     { tool: T, input: { action: "delete", name: "revisar-facturas" } },
+    { tool: T, input: { action: "create", name: "siempre-abierto", description: "Todo de la tienda.", body } },
   ], { answer: "Rechazar" });
   const file = join(store.projectHome(project), "contar-inventario", "SKILL.md");
   check(existsSync(file) && /3\. Revisa y sube la carpeta/.test(readFileSync(file, "utf8")) && /author: "pilas"/.test(readFileSync(file, "utf8")), "Claude crea y mejora con las mismas reglas (también si lo nombra «pilas:…»)", made.ends.map((e) => e.result.content[0].text));
   check(made.ends[2].isError && /nombre inválido/.test(made.ends[2].result.content[0].text), "lo que no cumple vuelve como error, para que lo corrija");
+  check(made.ends[5].isError && /cuándo usarlo/.test(made.ends[5].result.content[0].text) && !store.find("siempre-abierto", project), "no se crea uno con una descripción que no dice nada", made.ends[5]?.result);
   check(made.asked.length === 2 && /script ejecutable/.test(made.asked[0]) && /borrar el skill/.test(made.asked[1]) && !existsSync(join(store.projectHome(project), "contar-inventario", "scripts")) && readdirSync(join(project, ".pi", "skills")).length === 1 && store.find("revisar-facturas", null), "guardar un script o borrar pregunta, y «Rechazar» lo impide", made.asked);
   check(made.notices.includes("Nuevo skill: contar-inventario"), "avisa que nació uno", made.notices);
   check((await claude([])).sees.includes("contar-inventario") && piSees(project).includes("contar-inventario"), "en la siguiente conversación ya lo ven los dos");
@@ -160,7 +164,7 @@ try {
   claudePlugin(agent, store, project);
   check(!readdirSync(links).includes("contar-inventario") && existsSync(join(links, "carpeta-ajena", "nota.txt")) && existsSync(store.find("publicar-la-pagina", null)!.file), "quita el enlace de uno borrado, sin tocar los demás ni nada que no sea un enlace");
   rmSync(join(links, "carpeta-ajena"), { recursive: true });
-  const many = await Promise.all(Array.from({ length: 6 }, () => new Promise<number | null>((r) => spawn(process.execPath, ["--input-type=module", "-e", `const {claudePlugin}=await import(${JSON.stringify(new URL("../lib/skills-turn.ts", import.meta.url).href)});const {SkillStore}=await import(${JSON.stringify(new URL("../lib/skills-store.ts", import.meta.url).href)});const p=claudePlugin(${JSON.stringify(agent)},new SkillStore(${JSON.stringify(join(agent, "skills"))}),${JSON.stringify(other)}+"-nuevo");process.exit(p.names.length===3?0:1)`], { stdio: "inherit", env: process.env }).on("exit", r))));
+  const many = await Promise.all(Array.from({ length: 6 }, () => new Promise<number | null>((r) => spawn(process.execPath, ["--input-type=module", "-e", `const {claudePlugin}=await import(${JSON.stringify(new URL("../lib/skills-turn.ts", import.meta.url).href)});const {SkillStore}=await import(${JSON.stringify(new URL("../lib/skills-store.ts", import.meta.url).href)});const p=claudePlugin(${JSON.stringify(agent)},new SkillStore(${JSON.stringify(join(agent, "skills"))}),${JSON.stringify(other)}+"-nuevo");process.exit(p.names.length===${2 + SHIPPED.length}?0:1)`], { stdio: "inherit", env: process.env }).on("exit", r))));
   check(many.every((x) => x === 0), "seis tareas a la vez en un proyecto nuevo no se estorban", many);
 
   // ── Lo que un repositorio ajeno no puede meter ──
@@ -183,7 +187,7 @@ try {
   const ran = await claude([{ tool: "Bash", command: `bash "${script}"` }], { answer: "Rechazar" });
   check(ran.asked.length === 1 && /limpiar\.sh/.test(ran.asked[0]) && ran.ends[0].isError, "un script de un skill no esconde lo que hace: se pregunta, como con Pi", ran.asked);
   const old = await claude([], { env: { FAKE_CLAUDE_NO_PLUGINS: "1" } });
-  check(old.notices.some((m) => /no cargó 5 skills de Pilas/.test(m)), "si Claude Code deja de cargarlos, se avisa", old.notices);
+  check(old.notices.some((m) => m.includes(`no cargó ${4 + SHIPPED.length} skills de Pilas`)), "si Claude Code deja de cargarlos, se avisa", old.notices);
 
   // ── Editar su SKILL.md con las herramientas normales ──
   const own = store.find("publicar-la-pagina", null)!;
@@ -196,7 +200,7 @@ try {
   rmSync(join(project, ".pi"), { recursive: true });
   rmSync(join(agent, "project-skills"), { recursive: true });
   const none = await claude([]);
-  check(none.sees.join() === "office" && piSees(project).join() === "office", "sin skills propios quedan los de Pilas, en los dos", none.sees);
+  check(none.sees.join() === SHIPPED.join() && piSees(project).join() === SHIPPED.join(), "sin skills propios quedan los de Pilas, en los dos", none.sees);
 } catch (e) {
   failed++;
   console.error("FALLA", e);

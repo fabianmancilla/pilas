@@ -1731,6 +1731,88 @@ fn embeddings_compartidos() {
     });
 }
 
+/// El cuidado de los skills arranca solo al abrir Pilas y se repite (tend.rs), sin que nadie lo pida: un skill que
+/// lleva meses sin usarse acaba en una propuesta de retiro. Con algo trabajando espera. Sin modelo ni Pi, solo Node.
+#[test]
+fn el_cuidado_de_skills_corre_solo() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-cuidado-{}", new_id("d"))));
+        let agent = tmp.0.join("agent");
+        let skill = agent.join("skills").join("adornar-navidad");
+        std::fs::create_dir_all(&skill).unwrap();
+        let file = skill.join("SKILL.md");
+        let text = "---\nname: adornar-navidad\ndescription: \"Úsalo cuando toque adornar la tienda. No para otras fechas.\"\nmetadata:\n  created: \"2020-01-01\"\n---\n\n# Adornar\n\n1. Saca las cajas.\n2. Pon las luces y revisa que prendan.\n";
+        std::fs::write(&file, text).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(120 * 24 * 3600);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        let waiting = || crate::skills::open_drafts(&agent);
+        let seen = |want: i64, secs: u64| {
+            let waiting = &waiting;
+            async move {
+                let t0 = Instant::now();
+                while waiting() != want && t0.elapsed() < Duration::from_secs(secs) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                waiting()
+            }
+        };
+        let (_db, _events, pool) = test_pool_cfg(&tmp, agent.clone(), 1, &[("PILAS_RETRO", "1".into())], |cfg| {
+            cfg.shared_embeddings = false;
+            cfg.retro_catch_up_after = Duration::from_secs(3600);
+            cfg.tend_after = Duration::from_millis(1500);
+            cfg.tend_every = Duration::from_millis(500);
+        });
+        assert_eq!(waiting(), 0, "al abrir no estorba");
+        assert_eq!(seen(1, 60).await, 1, "la primera pasada llegó sola");
+        assert!(file.is_file(), "propone retirarlo; no lo quita");
+        std::fs::remove_dir_all(agent.join("skill-drafts")).unwrap();
+        assert_eq!(seen(1, 60).await, 1, "y se repite");
+        pool.shutdown();
+    });
+}
+
+/// Tareas reales en una Pilas aparte, para ver después qué hace con ellas la app abierta (repaso, cuidado de la memoria
+/// y de los skills). `PILAS_TAREAS`: un JSON `{home, folder, tasks: [{title, model, message, session?}]}`; `home` es una
+/// carpeta como `PILAS_HOME`, con su copia de `agent/`; `session`, una conversación que se sigue. Deja las tareas
+/// aceptadas y sus conversaciones ahí.
+/// `PILAS_TAREAS=<archivo> cargo test --lib -- --ignored tareas_reales_en_una_copia --nocapture`.
+#[test]
+#[ignore = "gasta tokens: modelos reales"]
+fn tareas_reales_en_una_copia() {
+    let Ok(plan) = std::env::var("PILAS_TAREAS") else { return };
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan).unwrap()).unwrap();
+    let home = PathBuf::from(plan["home"].as_str().unwrap());
+    let agent = home.join("agent");
+    assert_ne!(Some(home.clone()), dirs::home_dir().map(|h| h.join(".pilas")), "nunca sobre la real");
+    tauri::async_runtime::block_on(async {
+        let db = Arc::new(Db::open(&home.join("pilas.db"), Paths { projects_dir: home.join("Pilas"), backups_dir: None }).unwrap());
+        let mut cfg = PoolConfig::new(crate::pi::engine_dir(), agent);
+        cfg.extra_env = vec![("PILAS_RETRO_CATCHUP".into(), "0".into()), ("PILAS_DESKTOP".into(), "0".into()), ("PILAS_PERMISSIONS".into(), "auto".into())];
+        cfg.max_active = 3;
+        let pool = Pool::new(db.clone(), cfg, Arc::new(|_| {}));
+        let folder = plan["folder"].as_str().unwrap();
+        let project = db.projects_list(true).unwrap().into_iter().find(|p| p.folder == folder).unwrap_or_else(|| db.project_create("Tienda de prueba", "", Some(folder)).unwrap());
+        let runs: Vec<(String, String)> = plan["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                let title = t["title"].as_str().unwrap().to_string();
+                let task = db.task_create(&NewTask { title: title.clone(), project_id: Some(project.id.clone()), ..Default::default() }).unwrap();
+                let run = NewRun { task_id: task.id, model: t["model"].as_str().map(String::from), permission_mode: Some("auto".into()), session_file: t["session"].as_str().map(String::from), ..Default::default() };
+                (title, pool.start(run, t["message"].as_str().unwrap(), false).unwrap().id)
+            })
+            .collect();
+        for (title, id) in runs {
+            let r = wait_run(&db, &id, &title, |r| matches!(r.state, RunState::Review | RunState::Failed | RunState::NeedsYou), 600).await;
+            println!("{title} · {:?} · {:?} · {:?} · {}", r.state, r.model, r.error, r.session_file.unwrap_or_default());
+            pool.close(&id, true).unwrap();
+        }
+        pool.shutdown();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+}
+
 /// F2.4: al aceptar una tarea, Pilas hace la retrospectiva de su conversación (una a la vez, con el
 /// ayudante y el modelo falso) y el episodio aparece en Proyecto › Historial con su tarea. La puesta al
 /// día no la repite. Memoria en una carpeta temporal.

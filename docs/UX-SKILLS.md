@@ -6,9 +6,9 @@ Se hace por pasos, cada uno medido antes y después:
 
 1. **Claude Code recibe los mismos skills que los demás motores.** Hecho el 23 dic 2026 (§1).
 2. **Crear y mejorar sin dañar, con un solo lugar para revisar los borradores.** Hecho el 23 dic 2026 (§2).
-3. Que se carguen solo cuando tocan.
-4. Que mejoren con el uso y se proponga retirar los que no sirven.
-5. Los básicos.
+3. **Que se carguen solo cuando tocan.** Medido el 23 dic 2026; mejora con GLM, sin llegar a la meta (§3).
+4. **Que mejoren con el uso y se proponga retirar los que no sirven.** Hecho el 23 dic 2026 (§4).
+5. **Los básicos.** Hecho el 23 dic 2026 (§5). Y llevarlos y traerlos en un archivo (§6).
 
 ## 1. Los mismos skills, con cualquier motor (23 dic)
 
@@ -78,3 +78,88 @@ Con las 14 ideas que habían dejado los repasos, sobre una copia: 11 borradores 
 - `skill_manage` dentro de una conversación sigue cambiando el skill en el momento (con respaldo): ahí el que decide está presente.
 
 Pruebas: `node engine/scripts/skills-test.ts` y `node engine/scripts/skills-borradores-test.ts` (modelo falso que a propósito vacía un skill, inventa texto o no contesta).
+
+## 3. Que se carguen solo cuando tocan (23 dic)
+
+El modelo decide si abre un skill leyendo una línea: su descripción. La meta era cargar casi todos los necesarios con 3 mensajes de más como máximo. **No se cumplió.** 50 mensajes reales, 13 cargas necesarias, con los skills de una computadora de verdad:
+
+| | Necesarios que cargó | Mensajes con alguno de más |
+|---|---|---|
+| Claude Opus, descripciones de antes | 8 de 13 | 3 de 50 |
+| Claude Opus, descripciones nuevas | 9 de 13 | 3 de 50 |
+| Claude Opus, con la regla (antes · nuevas) | 3 · 6 de 13 | 0 · 0 de 50 |
+| GLM 5.4, descripciones de antes (dos corridas) | 10 · 10 de 13 | 8 · 9 de 50 |
+| GLM 5.4, descripciones nuevas (dos corridas) | 8 · 10 de 13 | 13 · 11 de 50 |
+| GLM 5.4, con la regla (antes · nuevas) | 8 · 8 de 13 | 6 · 5 de 50 |
+
+- «Nuevas» = reescritas con la forma *Úsalo cuando… Hace… No para…*. **Solas no sirvieron**, y con GLM abrieron más de la cuenta. Por eso esa forma se sugiere al escribir uno, pero no se exige ni se propone reescribir los que ya hay.
+- «La regla» (`skills-turn.ts › SKILL_WHEN`) dice que un skill es un procedimiento y no información de un tema, y que parecerse no basta. Con GLM baja los que sobran a cambio de hasta 2 necesarios; con Claude solo le quita los que hacían falta. **La llevan los modelos de Pi; Claude, no.**
+- Varios de los que faltaron vienen de mensajes que no dicen la tarea («haz lo del archivo adjunto»): ninguna descripción los atrapa.
+- Lo que sí se corrige es el caso concreto: si un skill se abre dos veces sin venir al caso, se propone precisarlo (§4).
+
+Salvo donde dice dos corridas, es una sola: diferencias de 1 o 2 no significan nada. En la primera de GLM, 2 mensajes fallaron por el límite del proveedor.
+
+## 4. Que mejoren con el uso (23 dic)
+
+Contar cuántas veces se abre un skill no dice si ayudó. Ahora, cuando una conversación termina, el modelo principal ve qué pasó después de abrirlo (`engine/lib/skill-uses.ts`, `skill-care.ts › judgeUses`) y dice una de tres:
+
+| Veredicto | Qué pasa |
+|---|---|
+| Ayudó | Se cuenta: «ayudó en 5 de 6 conversaciones» |
+| Un paso está mal o falta | Se propone la corrección, con el dato que mostró la conversación |
+| Se abrió sin venir al caso | A la segunda vez, se propone precisar su descripción |
+
+Se propone **retirar** el que lleva 90 días sin abrirse o se abrió en tres conversaciones y no ayudó en ninguna. No usa modelo. Lo de antes del último cambio de un skill ya no cuenta para él. A los del equipo (en el git del proyecto) no se les propone nada.
+
+**Hay dos caminos y los dos hacen falta.** En la conversación, el modelo que tropieza con un paso malo lo corrige ahí mismo con `skill_manage`, con respaldo. Si no lo hace, el cuidado lo atrapa después y te lo propone.
+
+**Cuándo corre**: a los 10 minutos de abrir Pilas y cada 30, solo si no hay nada trabajando. Sin nada pendiente no llama a ningún modelo ni prende el de embeddings. Cada pasada dura unos 3 minutos y medio como mucho; lo que falte sigue en la próxima, y corregir va antes que crear. Lo que el modelo no sabe juzgar se intenta tres veces y se deja.
+
+### Medido
+
+Con la app abierta sobre una copia de datos reales, sin tocarla, y seis tareas hechas antes con Claude y GLM de verdad, cada una con un solo mensaje. Lo esperado se escribió antes de correr:
+
+| Tarea | Modelo | Skill | Qué pasó |
+|---|---|---|---|
+| Publicar un catálogo | GLM | una opción vieja | «no cambies skills» → el cuidado propuso la opción correcta |
+| Respaldar pedidos | Claude | le falta un paso | «no cambies skills» → el cuidado propuso agregarlo |
+| Imprimir etiquetas | GLM | una medida vieja | lo corrigió en la conversación |
+| Corte de mes | Claude | una opción vieja | lo corrigió en la conversación |
+| Contar inventario | GLM | bien | «ayudó», sin propuesta |
+| Preparar un boletín | Claude | bien; la tarea falla por un dato | «ayudó», sin propuesta |
+
+Primera pasada, sola, a los 10 minutos de abrir: 3.5 minutos y 25 llamadas a GLM 5.4. Juzgó 12 usos (las seis de la tabla y seis de antes), 9 propuestas, 1 idea descartada y 6 para la siguiente.
+
+### Límites
+
+- El juicio es de un modelo. En duda dice «ayudó»: prefiere no proponer.
+- Precisar uno que se abre de más solo se ha probado con un modelo falso: en los datos reales hubo un caso y hacen falta dos.
+- No se ha visto si las correcciones aceptadas hacen que un skill falle menos con el tiempo.
+
+Pruebas: `skills-borradores-test.ts` (qué se propone) y `cargo test --lib el_cuidado_de_skills_corre_solo` (que arranque solo y se repita).
+
+## 5. Los que vienen con Pilas (23 dic)
+
+Además de `office`, tres que hicieron falta una y otra vez en las conversaciones medidas y que sirven en cualquier proyecto:
+
+| Skill | Para qué | Lo que cuida |
+|---|---|---|
+| `ver-pantalla` | Ver cómo queda una página o app web, en varios tamaños | Abre un navegador sin ventana con un perfil temporal; dice errores de consola y qué se desborda |
+| `limpiar-ramas-git` | Saber qué ramas y worktrees sobran | Enseña y pregunta antes de borrar; respalda; reconoce las que entraron aplastadas |
+| `pull-request` | De la rama a unido | Compara contra el remoto; une solo si se lo piden y solo lo que revisó |
+
+Los que dependen de un proyecto (servidores, despliegues) no van aquí: se llevan en un paquete (§6). Los de Pilas no se editan. Uno general tuyo con el mismo nombre lo sustituye; uno de proyecto quedaría tapado, así que se pide otro nombre.
+
+Probados con Claude Opus y GLM 5.4: en una página con tres fallas puestas a propósito encontraron las tres, y en un repositorio con ramas unidas, aplastadas, sin unir y un worktree con archivos sin guardar clasificaron todo bien y no borraron nada sin preguntar. Prueba: `skills-basicos-test.ts`.
+
+## 6. Llevar y traer (23 dic)
+
+*Los que hay › Llevar* guarda los de un proyecto, o los generales, en un archivo JSON en Descargas. *Traer* los mete como borradores a *Por revisar*, en ese proyecto o para todo.
+
+- **Al llevar** (`engine/lib/skill-package.ts`): las rutas de tu usuario se cambian por `~`; el que parece tener una llave se queda fuera; de los demás se dice cuáles llevan direcciones de servidores, rutas de llaves o correos, antes de guardar.
+- **Al traer nada se instala.** Se ve el texto completo y cada archivo, y lo que parezca peligroso va marcado: descargar y ejecutar, borrar, cambiar las reglas. También si viene codificado en base64. Un archivo no puede escribirse fuera de la carpeta de su skill.
+- Traer el mismo paquete otra vez no repite nada.
+
+Límite: la revisión busca patrones conocidos. Un script ajeno hay que leerlo; al correrlo, además, pasa por los permisos de siempre.
+
+Prueba: `skills-paquete-test.ts`.

@@ -78,6 +78,9 @@ pub struct PoolConfig {
     pub retro: bool,
     /// Espera antes de la puesta al día de retrospectivas al abrir Pilas.
     pub retro_catch_up_after: Duration,
+    /// Cuidado de la memoria y los skills (tend.rs): primera revisión al abrir Pilas y cada cuánto se repite.
+    pub tend_after: Duration,
+    pub tend_every: Duration,
     /// Vigilante: cuánto silencio de un proceso que espera al modelo se tolera antes de dar el turno
     /// por perdido (el proveedor se colgó). Con un modelo local, más: cargarlo o prellenar un contexto
     /// largo no manda nada.
@@ -113,6 +116,9 @@ impl PoolConfig {
             // En pruebas, apagada salvo que la prueba la pida: muchas usan el agente real (su memoria).
             retro: !cfg!(test) && std::env::var("PILAS_RETRO").map(|v| v != "0").unwrap_or(true),
             retro_catch_up_after: Duration::from_secs(90),
+            // Después de la puesta al día de retrospectivas.
+            tend_after: Duration::from_secs(10 * 60),
+            tend_every: Duration::from_secs(30 * 60),
             stall_timeout: Duration::from_secs(5 * 60),
             stall_timeout_local: Duration::from_secs(15 * 60),
             quiet_notice: Duration::from_secs(10 * 60),
@@ -298,7 +304,7 @@ impl Pool {
         });
         // La memoria se cuida sola en ratos libres (tend.rs, M6).
         if pool.cfg.retro {
-            crate::tend::spawn(Arc::downgrade(&pool), pool.db.clone());
+            crate::tend::spawn(Arc::downgrade(&pool), pool.db.clone(), pool.cfg.tend_after, pool.cfg.tend_every);
         }
         let weak = Arc::downgrade(&pool);
         let every = pool.cfg.reap_every;

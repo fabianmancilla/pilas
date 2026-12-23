@@ -7,7 +7,8 @@
  *   → {"skills":[…],"drafts":[…],…}   ó   {"error":"…"}
  *
  * Operaciones: overview · apply · discard · undo (un borrador, `id`) · delete · restore · adopt (un skill) ·
- * care (escribe los borradores pendientes; `noModel`: solo recoge las ideas) · move-project (`from`, `to`).
+ * care (escribe los borradores pendientes; `noModel`: solo recoge las ideas) · move-project (`from`, `to`) ·
+ * export (`dry`: solo revisar) · import (`content`) · file (un archivo de un borrador, para leerlo).
  * `projects` lo pone Rust desde la base; la ventana solo manda `project` (su id). Con PI_CODING_AGENT_DIR = la
  * carpeta del agente.
  */
@@ -17,8 +18,10 @@ import { leave } from "../lib/helper-exit.ts";
 import { writeFileAtomic } from "../lib/json-file.ts";
 import { pilasDir } from "../lib/pilas-home.ts";
 import { projectRoot } from "../lib/project.ts";
-import { care, type CareReport, ideasOf } from "../lib/skill-care.ts";
-import { DraftStore } from "../lib/skill-drafts.ts";
+import { care, type CareReport, reviewedOf, toTune } from "../lib/skill-care.ts";
+import { draftId, DraftStore } from "../lib/skill-drafts.ts";
+import { packSkills, unpackSkills } from "../lib/skill-package.ts";
+import { SkillUses } from "../lib/skill-uses.ts";
 import { parseSkill, type SkillInfo, SkillStore } from "../lib/skills-store.ts";
 import { BUILTIN_SKILLS, skillSet } from "../lib/skills-turn.ts";
 
@@ -54,10 +57,12 @@ function keyOf(id: unknown): string | null {
 const tokensOf = (list: Array<{ name: string; description: string; file: string }>) => Math.round(list.reduce((n, s) => n + s.name.length + s.description.length + s.file.length + 30, 0) / 3.5);
 
 function overview() {
+  const uses = new SkillUses(drafts.dir);
   const nameOf = (key: string | null) => (key ? real.find((p) => p.key === key) : undefined);
   const view = (s: SkillInfo, key: string | null) => {
     const p = nameOf(key);
-    return { ...s, dir: undefined, ...(p ? { project: { id: p.id, name: p.name } } : {}), ...(s.place === "repo" ? { shared: store.tracked(s) } : {}) };
+    const judged = uses.of(s.name);
+    return { ...s, dir: undefined, ...(judged.length ? { judged: judged.length, helped: judged.filter((u) => u.verdict === "helped").length } : {}), ...(p ? { project: { id: p.id, name: p.name } } : {}), ...(s.place === "repo" ? { shared: store.tracked(s) } : {}) };
   };
   const general = store.list(null);
   const keys = [...new Set(real.map((p) => p.key))];
@@ -86,14 +91,18 @@ function overview() {
 }
 
 async function runCare() {
-  const ideas = ideasOf(join(dir, "memory", "memory.db"));
-  const pending = drafts.list(["raw"]).length > 0 || ideas.length > 0;
+  const reviewed = reviewedOf(join(dir, "memory", "memory.db"));
+  const keys = [...new Set(real.map((p) => p.key))];
+  const uses = new SkillUses(drafts.dir);
+  const tune = [null, ...keys].some((key) => toTune(key, { store, drafts }, uses).length);
+  const news = reviewed.some((r) => r.skills.some((s) => !drafts.get(draftId(r.session, s.name))));
+  const pending = drafts.list(["raw"]).length > 0 || news || tune || uses.pending(reviewed).length > 0;
   // El modelo principal, y nunca uno local: esto corre sin nadie mirando. Sin nada pendiente ni se busca.
   const { helperModel } = await import("../lib/helper-model.ts");
   const model = pending && !input.noModel ? await helperModel({ model: input.model, remoteOnly: true }) : undefined;
   const loose = projects.filter((p) => p.id === GENERAL).map((p) => p.key);
-  const report: CareReport & { model?: string } = { ...(await care({ store, drafts, complete: model?.complete, loose, maxCalls: input.maxCalls }, ideas)), model: model?.name };
-  if (report.ideas || report.calls) writeFileAtomic(CARE, JSON.stringify(report));
+  const report: CareReport & { model?: string } = { ...(await care({ store, drafts, complete: model?.complete, loose, projects: keys, maxCalls: input.maxCalls }, reviewed)), model: model?.name };
+  if (report.ideas || report.calls || report.proposed) writeFileAtomic(CARE, JSON.stringify(report));
   return report;
 }
 
@@ -115,6 +124,16 @@ async function main(): Promise<unknown> {
       return store.restore(String(input.backup ?? ""), keyOf(input.project));
     case "adopt":
       return store.adopt(name, keyOf(input.project) ?? "");
+    case "export":
+      return packSkills(store, { project: keyOf(input.project), title: String(input.title ?? "").trim() || "Pilas", dry: !!input.dry, dir: typeof input.dir === "string" && input.dir ? input.dir : undefined });
+    case "import":
+      return unpackSkills(store, drafts, { content: String(input.content ?? ""), project: keyOf(input.project) });
+    case "file": {
+      const f = drafts.get(id)?.files?.find((x) => x.path === input.path);
+      if (!f) throw new Error("ese archivo ya no está");
+      const data = readFileSync(join(drafts.filesDir(id), f.path));
+      return { text: data.includes(0) ? null : data.toString("utf8") };
+    }
     case "move-project": {
       // Cambiaste la carpeta de un proyecto (lo pide Rust): lo suyo se va con él.
       const from = String(input.from ?? "");

@@ -1,6 +1,6 @@
 ---
 name: office
-description: Create, edit and check PowerPoint (.pptx), Excel (.xlsx/.csv) and Word (.docx) files; the installed Microsoft Office (Windows or Mac) recalculates, renders pages to PNG and converts .ppt/.xls/.doc.
+description: Úsalo cuando haya que crear, editar o revisar un archivo de PowerPoint, Excel o Word, o sacarle PDF o imágenes. Lo arma y lo comprueba con el Office instalado. No para solo leer datos de un .csv ni para escribir un texto que no va en un archivo de Office.
 ---
 
 # Office files

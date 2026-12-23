@@ -30,6 +30,9 @@ const OPS: &[(&str, u64)] = &[
     ("delete", 30),
     ("restore", 30),
     ("adopt", 30),
+    ("export", 60),
+    ("import", 60),
+    ("file", 15),
 ];
 /// El ayudante deja de empezar borradores a los 200 s; esto es por si uno tarda de más.
 const CARE_TIMEOUT: Duration = Duration::from_secs(420);
@@ -48,7 +51,13 @@ pub async fn run(db: &Db, op: &str, args: Option<Value>) -> Result<Value, String
     };
     input["op"] = json!(op);
     input["projects"] = projects(db)?;
-    helpers::run(&pi::engine_dir(), &pi::agent_dir()?, "skills", &input, Duration::from_secs(secs)).await
+    let reply = helpers::run(&pi::engine_dir(), &pi::agent_dir()?, "skills", &input, Duration::from_secs(secs)).await?;
+    if op == "export" {
+        if let Some(p) = reply["path"].as_str().filter(|p| !p.is_empty()) {
+            crate::memory::remember_export(p);
+        }
+    }
+    Ok(reply)
 }
 
 /// Skills › todo.
@@ -65,9 +74,8 @@ pub async fn care(pool: &Pool, db: &Db) -> Result<Value, String> {
     let ctx = pool.helper_ctx();
     let r = match projects(db) {
         Ok(projects) => {
-            let mut env = pool.embed_env().unwrap_or_default();
-            env.extend(ctx.extra_env);
-            helpers::run_env(&ctx.engine, &ctx.agent_dir, "skills", &json!({ "op": "care", "projects": projects }), CARE_TIMEOUT, &env).await
+            // Sin `embed_env`: no compara textos, y pedirlo cargaría el modelo de embeddings cada media hora para nada.
+            helpers::run_env(&ctx.engine, &ctx.agent_dir, "skills", &json!({ "op": "care", "projects": projects }), CARE_TIMEOUT, &ctx.extra_env).await
         }
         Err(e) => Err(e),
     };
@@ -90,7 +98,7 @@ pub async fn move_project(from: &Path, to: &Path, others: &[String]) -> Result<u
     Ok(reply["moved"].as_u64().unwrap_or(0))
 }
 
-fn open_drafts(agent: &Path) -> i64 {
+pub(crate) fn open_drafts(agent: &Path) -> i64 {
     let Ok(entries) = std::fs::read_dir(agent.join("skill-drafts")) else { return 0 };
     entries
         .flatten()

@@ -6,7 +6,7 @@
  * - generales: `<agente>/skills/<nombre>`;
  * - de un proyecto: `<agente>/project-skills/<proyecto>/<nombre>`, FUERA de su repositorio (podrían acabar
  *   publicados con él: suelen traer servidores y rutas). Los que ya trae un repositorio en `.pi/skills` se leen
- *   igual (`place: "repo"`); si dos se llaman igual, manda el de Pilas.
+ *   igual (`place: "repo"`); si dos se llaman igual, manda el general y luego el de Pilas.
  *
  * Garantías (las prueba engine/scripts/skills-test.ts):
  * - nombre y descripción con límites estrictos; al mejorar, del encabezado solo cambian la descripción y la fecha;
@@ -19,6 +19,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readJsonFile, updateJsonFile, writeFileAtomic } from "./json-file.ts";
 
 export type Scope = "global" | "project";
@@ -48,7 +49,7 @@ export const MAX_DESC = 300;
 /** Lo que se le pide al modelo: si se pasa un poco, aún cabe. */
 export const ASK_DESC = 240;
 export const MAX_BODY = 16_000;
-const SUBDIRS = ["references", "scripts", "templates", "assets"];
+export const SUBDIRS = ["references", "scripts", "templates", "assets"];
 
 const SECRET_RES: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
@@ -184,6 +185,35 @@ function copyDir(from: string, to: string) {
 
 type Usage = Record<string, { uses: number; lastUsed: number }>;
 
+/**
+ * ¿La descripción dice cuándo sí y cuándo no? Devuelve qué le falta, en palabras para el modelo; `null` si está
+ * completa. Es la forma que se sugiere, no un requisito: medida con 50 mensajes, sola no hizo que se abrieran mejor
+ * (docs/UX-SKILLS.md §3). Se exige en lo que escribe Pilas: los skills que trae y la descripción que propone para uno
+ * que ya se abrió sin venir al caso (skill-care.ts).
+ */
+export function triggerError(description: string): string | null {
+  const d = description.trim();
+  if (!/^(úsalo|usalo|úsala|use (it |this )?(when|for|if))\b/i.test(d)) return "la descripción debe empezar con «Úsalo cuando <situación concreta>»: el modelo decide si lo abre leyendo solo eso";
+  if (!/\b(no para|no (lo uses|usarlo|usar)|not for|don't use|do not use)\b/i.test(d)) return "la descripción debe terminar con «No para <lo parecido en que NO va>»: sin eso se abre cuando no toca";
+  return null;
+}
+
+const SHIPPED = fileURLToPath(new URL("../skills/", import.meta.url));
+/** Uno de un proyecto con el nombre de uno que trae Pilas quedaría escondido: el modelo ve el de Pilas. (Uno general sí
+ *  lo sustituye.) Devuelve por qué no, o `null`. */
+export function hiddenBy(name: string, scope: Scope): string | null {
+  return scope === "project" && NAME_RE.test(name) && existsSync(join(SHIPPED, name, "SKILL.md")) ? `Pilas ya trae un skill «${name}» y taparía al del proyecto: usa otro nombre` : null;
+}
+
+/** La ruta de un archivo de apoyo dentro del skill, con `/`; error si se sale de sus carpetas. */
+export function supportPath(path: string): string {
+  const rel = normalize(path).replace(/\\/g, "/");
+  if (isAbsolute(path) || /^[a-z]:/i.test(path) || rel.split("/").includes("..") || !SUBDIRS.some((d) => rel.startsWith(`${d}/`) && rel.length > d.length + 1)) {
+    throw new Error(`ruta no permitida «${path}»: debe ser relativa y empezar con ${SUBDIRS.join("/, ")}/`);
+  }
+  return rel;
+}
+
 /** Carpeta de un proyecto dentro de Pilas: su nombre, legible, y una marca de su ruta. La misma ruta da siempre la
  *  misma, aunque llegue con otras mayúsculas (Windows y macOS no las distinguen) o el acento en dos piezas. */
 export function projectSlug(project: string): string {
@@ -272,10 +302,10 @@ export class SkillStore {
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** El del proyecto antes que el general; el de Pilas antes que el del repositorio. */
+  /** El mismo que ve el modelo si dos se llaman igual (skills-turn.ts › skillSet): el general, luego el que guarda
+   *  Pilas de ese proyecto y al final el del repositorio. */
   find(name: string, project: string | null): SkillInfo | undefined {
-    const all = this.list(project).filter((s) => s.name === name);
-    return all.find((s) => s.scope === "project" && s.place === "pilas") ?? all.find((s) => s.scope === "project") ?? all[0];
+    return this.list(project).find((s) => s.name === name);
   }
 
   private need(name: string, project: string | null): SkillInfo {
@@ -352,7 +382,7 @@ export class SkillStore {
   }
 
   create(input: { name: string; description: string; body: string; scope: Scope; project: string | null; source?: string | null }): SkillInfo {
-    const err = validate(input.name, input.description, input.body);
+    const err = validate(input.name, input.description, input.body) ?? hiddenBy(input.name, input.scope);
     if (err) throw new Error(err);
     if (this.find(input.name, input.project)) throw new Error(`ya existe el skill «${input.name}»; usa action "patch" para mejorarlo`);
     const dir = join(this.ensureHome(input.scope, input.project), input.name);
@@ -393,10 +423,7 @@ export class SkillStore {
   /** Archivo de apoyo (references/, scripts/, templates/, assets/). */
   writeFile(input: { name: string; project: string | null; path: string; content: string }): { file: string; isScript: boolean } {
     const s = this.need(input.name, input.project);
-    const rel = normalize(input.path).replace(/\\/g, "/");
-    if (isAbsolute(input.path) || rel.startsWith("..") || !SUBDIRS.some((d) => rel.startsWith(`${d}/`))) {
-      throw new Error(`ruta no permitida «${input.path}»: debe ser relativa y empezar con ${SUBDIRS.join("/, ")}/`);
-    }
+    const rel = supportPath(input.path);
     if (input.content.length > 200_000) throw new Error("archivo demasiado grande (máx. 200 KB)");
     const secret = findSecret(input.content);
     if (secret) throw new Error(`parece contener un secreto (${secret})`);
