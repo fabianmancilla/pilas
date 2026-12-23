@@ -43,7 +43,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ActivityReader, outputPathOf } from "../lib/activity.ts";
@@ -66,7 +66,7 @@ import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 import { readScripts } from "../guard/scripts.ts";
 import { SkillStore } from "../lib/skills-store.ts";
-import { claudePlugin, claudePluginDir, pilasSkill, runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
+import { claudePlugin, claudePluginDir, guardSkillFile, pilasSkill, runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
 
 // ─────────────────────────── Argumentos ───────────────────────────
 
@@ -317,6 +317,11 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
   const where = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : cwd;
   if (name === "bash" || name === "powershell") {
     const why = await discardsOthers(String(args.command ?? ""), turn?.abort.signal);
+    if (why) return { allow: false, reason: why };
+  }
+  // Su SKILL.md se cambia con skill_manage; sus demás archivos, con respaldo antes.
+  if (name === "edit" || name === "write") {
+    const why = guardSkillFile(skills, projectRoot(where), resolve(where, String(args.path ?? "")), `${PILAS_MCP}${SKILL_TOOL}`);
     if (why) return { allow: false, reason: why };
   }
   // Los scripts de un skill no esconden lo que hacen: su contenido pasa por las mismas reglas que un comando.

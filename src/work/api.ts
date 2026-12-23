@@ -1002,32 +1002,8 @@ export const setGlobalPermissions = (mode: "seguro" | "estricto" | "auto" | "mir
 /** Ajuste con el modelo barato (títulos y retrospectivas). */
 export const CHEAP_MODEL_KEY = "model:cheap";
 
-// ─────────────────────── Notas y skills (F1.13) ───────────────────────
+// ─────────────────────── Lo que dejó el repaso (F1.13) ───────────────────────
 
-export type NoteView = {
-  id: string;
-  kind: "lesson" | "fact" | "episode" | string;
-  scope: "global" | "project" | string;
-  project: string | null;
-  text: string;
-  source: string | null;
-  createdAt: number;
-  updatedAt: number;
-  uses: number;
-  lastUsed: number | null;
-  /** Calificación de las retrospectivas (+ útil, − estorba). */
-  helpful: number;
-};
-export type SkillInfo = {
-  name: string;
-  description: string;
-  scope: "global" | "project";
-  author: string;
-  uses: number;
-  lastUsed: number | null;
-  updated: number;
-  file: string;
-};
 export type SkillCandidate = { action?: "create" | "patch"; name: string; why: string; description?: string; body?: string; scope?: "global" | "project" };
 /** Lo que guarda la retrospectiva por sesión (engine/lib/retro-core.ts). */
 export type RetroResult = {
@@ -1044,27 +1020,6 @@ export type RetroResult = {
   error?: string;
 };
 export type RetroView = { sessionFile: string; at: number; model: string | null; result: RetroResult; /** Por qué no salió la última vez, si después no ha salido. */ failed?: string | null; taskId: string | null; taskTitle: string | null };
-export type Knowledge = {
-  /** Clave de memoria del proyecto (raíz git o carpeta); null en Ajustes. */
-  key: string | null;
-  notes: NoteView[];
-  skills: SkillInfo[];
-  /** Lo que cuestan las descripciones de skills en cada prompt (estimado). */
-  skillTokens: number;
-  retros: RetroView[];
-  corePath: string | null;
-  coreText: string | null;
-  memoryError: string | null;
-};
-export const knowledgeProject = (projectId: string) => invoke<Knowledge>("knowledge_project", { projectId });
-export const knowledgeGlobal = () => invoke<Knowledge>("knowledge_global");
-export const memoryForget = (id: string) => invoke<void>("memory_forget", { id });
-/** Borra un skill (queda respaldo en .trash). Con proyecto = un skill de ese proyecto. */
-export const skillDelete = (name: string, projectId?: string | null) => invoke<string>("skill_delete", { projectId: projectId ?? null, name });
-/** Crea o mejora un skill con un borrador de la retrospectiva. */
-export const skillApply = (candidate: SkillCandidate, projectId?: string | null, source?: string | null) =>
-  invoke<{ ok: boolean; action: "created" | "patched"; name: string; file: string }>("skill_apply", { projectId: projectId ?? null, candidate, source: source ?? null });
-
 // ─────────────────────── Rutinas (F3) ───────────────────────
 
 export type Routine = {

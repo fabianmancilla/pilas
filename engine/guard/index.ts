@@ -28,6 +28,7 @@
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
@@ -39,6 +40,8 @@ import { tooManyAtOnce } from "../lib/provider-error.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
 import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
 import { readScripts } from "./scripts.ts";
+import { SkillStore } from "../lib/skills-store.ts";
+import { guardSkillFile } from "../lib/skills-turn.ts";
 
 export default function (pi: ExtensionAPI) {
   const rt = guardRuntime();
@@ -137,6 +140,12 @@ export default function (pi: ExtensionAPI) {
     // --- cambios de otras tareas: git no los descarta (en cualquier modo; antes de preguntar) ---
     if (event.toolName === "bash" || event.toolName === "powershell") {
       const why = await discardsOthers(String(event.input?.command ?? ""), ctx);
+      if (why) return { block: true, reason: why };
+    }
+
+    // --- skills: su SKILL.md se cambia con skill_manage; lo demás, con respaldo antes ---
+    if (event.toolName === "edit" || event.toolName === "write") {
+      const why = guardSkillFile(new SkillStore(join(getAgentDir(), "skills")), projectRoot(ctx.cwd), resolveLikePi(String(event.input?.path ?? ""), ctx.cwd));
       if (why) return { block: true, reason: why };
     }
 

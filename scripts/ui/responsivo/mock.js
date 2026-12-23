@@ -260,12 +260,30 @@
     { name: "Explore", label: "Explorar", description: "Busca en el código sin cambiar nada.", instructions: "", model: null, thinking: null, caps: "mirar", tools: [], maxTurns: 20, projectId: null, builtin: "Explore", promptMode: null, path: null, lastTest: null },
     { name: "redactor", label: "Redactor_de_reportes_para_la_junta_semanal_de_cobranza", description: "Escribe reportes.", instructions: "", model: "zai/glm-5.4", thinking: "medio", caps: "editar", tools: ["read", "write", "edit", "bash", "grep", "find", "ls", "web_fetch", "web_search"], maxTurns: 25, projectId: null, builtin: null, promptMode: null, path: `${HOME}/.pilas/agent/agents/redactor.md`, lastTest: null, disabled: true },
   ];
-  const knowledge = (key) => ({
-    key, memoryError: null, skillTokens: 4321, corePath: `${CWD}/AGENTS.md`, coreText: "# Reglas del proyecto\n\nNunca toques producción sin permiso.",
-    notes: Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, kind: ["lesson", "fact", "episode"][i % 3], scope: i % 2 ? "global" : "project", project: key, text: i === 1 ? `La ruta buena del layout es ${CWD}/data/layouts/bbva/LAYOUT_H2H_ESTADO_DE_CUENTA_MT940_V4.2_2026_definitivo.pdf` : "Los montos de Banorte vienen con coma de miles y punto decimal; los de Santander con espacio de miles. Normalizar antes de comparar.", source: `${HOME}/.pilas/agent/sessions/x.jsonl`, createdAt: now - i * DAY, updatedAt: now - i * DAY, uses: 120 - i, lastUsed: now - i * H, helpful: 5 - i })),
-    skills: Array.from({ length: 6 }, (_, i) => ({ name: i === 0 ? "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander" : `skill-${i}`, description: "Cómo leer los layouts de estados de cuenta de los tres bancos y normalizar montos, fechas y referencias antes de conciliar.", scope: i % 2 ? "global" : "project", author: "retro", uses: 33 * i, lastUsed: now - i * DAY, updated: now - i * DAY, file: `${CWD}/.pi/skills/conciliacion/SKILL.md` })),
-    retros: [{ sessionFile: "x", at: now - DAY, model: "zai/glm-5.4", taskId: "t3", taskTitle: TASKS[2].title, result: { episode: { id: "e1", text: "Concilió noviembre; 312 pendientes." }, lessons: [{ status: "nueva", text: "Normalizar montos antes de comparar." }], skills: [{ action: "create", name: "conciliacion-bancaria", why: "Se repitió tres veces." }], userTurns: 6 } }],
-  });
+  // Skills: nombres sin espacios, descripciones al límite, una mejora con renglones largos y una que ya no cabe.
+  const SK_DESC = "Úsalo cuando haya que leer los layouts de estados de cuenta de los tres bancos y normalizar montos, fechas y referencias antes de conciliar. Compara contra el estado de cuenta. No para los reportes de la junta.";
+  const SK_PLACE = { id: "cobranza", name: PROJECTS.find((p) => p.id === "cobranza").name };
+  const skDraft = (id, more) => ({ id, at: now - H, state: "open", action: "create", name: id, scope: "global", why: "Te ahorra volver a buscar los pasos cada mes.", from: { kind: "chat" }, ...more });
+  const SK_BODY = `# Conciliar\n\n1. Corre \`npm run conciliar -- --mes=<AAAA-MM>\`.\n2. Compara el total contra el estado de cuenta.\n\n## Trampas\n\n- El archivo vive en \`${LONG_PATH}\`.`;
+  const SKILLS = {
+    skills: Array.from({ length: 7 }, (_, i) => ({ name: i === 0 ? "conciliacion-bancaria-layouts-h2h-bbva-banorte-santander-2026" : `procedimiento-${i}`, description: SK_DESC, scope: i % 2 ? "global" : "project", place: i === 2 || i === 4 ? "repo" : "pilas", ...(i === 2 ? { shared: true } : i === 4 ? { shared: false } : {}), ...(i % 2 ? {} : { project: SK_PLACE }), file: `${HOME}/.pilas/agent/skills/x${i}/SKILL.md`, author: i % 3 ? "pilas" : "usuario", updated: now - i * DAY, uses: 33 * i, ...(i ? { lastUsed: now - i * DAY } : {}) })),
+    shipped: [{ name: "office", description: "Crea, edita y valida documentos de Word, hojas de Excel y presentaciones.", file: `${HOME}/office/SKILL.md` }],
+    drafts: [
+      skDraft("conciliar-el-mes-completo-contra-el-banco", { scope: "project", place: SK_PLACE, description: SK_DESC, body: SK_BODY }),
+      skDraft("procedimiento-1", { action: "improve", why: "Faltaba decir qué hacer cuando el banco manda el archivo dos veces.", beforeDescription: SK_DESC, description: SK_DESC.replace("los tres bancos", "los cuatro bancos"), edits: [{ old: "2. Compara el total contra el estado de cuenta.", new: `2. Si hay dos archivos del mismo día, usa el último: \`ls -t ${LONG_PATH}\`.\n3. Compara el total contra el estado de cuenta.` }] }),
+      skDraft("procedimiento-3", { action: "improve", why: "Un paso ya no era así.", edits: [{ old: "a", new: "b" }], stale: "el skill cambió después de proponer esto" }),
+      skDraft("procedimiento-5", { action: "retire", why: "Lleva tres meses sin usarse y otro skill cubre lo mismo." }),
+    ],
+    decided: [
+      skDraft("respaldar-las-fotos", { state: "applied", decidedAt: now - H }),
+      skDraft("borrar-ramas-viejas", { state: "dropped", problem: "Fue de una sola vez." }),
+      skDraft("abrir-la-tienda", { state: "discarded", decidedAt: now - DAY, scope: "project", place: SK_PLACE }),
+    ],
+    waiting: 2,
+    gone: [{ name: "publicar-la-pagina", at: now - 3 * DAY, why: "deleted", dir: "x", scope: "global" }],
+    tokens: { general: 640, projects: { cobranza: 980 } },
+    care: null,
+  };
 
   const visorKind = (p) => (/\.(png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html?$/i.test(p) ? "page" : /\.md$/i.test(p) ? "doc" : /\.(pptx|docx|xlsx)$/i.test(p) ? "office" : /\.pdf$/i.test(p) ? "pdf" : null);
 
@@ -417,8 +435,9 @@
     ],
     proposals_list: () => [],
     project_history: () => ({ memoryError: null, entries: Array.from({ length: 10 }, (_, i) => ({ noteId: `h${i}`, text: i === 0 ? `Concilió noviembre; los archivos quedaron en ${CWD}/docs/reportes/2026-11/ y el tablero en https://lookerstudio.google.com/reporting/9f8e7d6c-5b4a-3210-fedc-ba9876543210/page/p_conciliacion` : "Se migró el cron a Cloud Run Jobs con reintentos.", at: now - i * DAY, sessionFile: "x", taskId: TASKS[i].id, taskTitle: TASKS[i].title, retro: null })) }),
-    knowledge_project: (a) => knowledge(a.projectId),
-    knowledge_global: () => knowledge(null),
+    skills: (a) => (a.op === "overview" ? SKILLS : {}),
+    skills_review_count: () => SKILLS.drafts.length,
+    skills_care_now: () => ({ at: now, ideas: 0, proposed: 0, dropped: 0, failed: 0, left: 0, calls: 0 }),
     retro_of_run: () => null,
     // La Ficha con el proceso cerrado: las notas que entraron en el último turno.
     memory_stamp: () => "1",

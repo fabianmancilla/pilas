@@ -13,13 +13,13 @@
  *   en la sesión actual el modelo ya conoce su contenido.
  * Widget "pilas:skills"; comandos /pilas-skills, /pilas-skill-delete <nombre>.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { projectRoot } from "../lib/project.ts";
-import { SkillStore, parseSkill } from "../lib/skills-store.ts";
+import { SkillStore } from "../lib/skills-store.ts";
 import { runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
 
 const WIDGET_KEY = "pilas:skills";
@@ -60,12 +60,12 @@ export default function (pi: ExtensionAPI) {
     publish();
   });
 
-  // Los del proyecto: Pi no los carga solo, porque Pilas no marca la carpeta como de confianza (con eso Pi
+  // Los del proyecto (los que guarda Pilas y los que trae el repositorio): Pi no los carga solo, porque Pilas no marca la carpeta como de confianza (con eso Pi
   // también correría extensiones y ajustes del repositorio). Se le dan solo los skills.
   pi.on("resources_discover", async (event: any) => {
     cwd = event.cwd ?? cwd;
-    const dir = store.projectDirFor(project());
-    return existsSync(dir) ? { skillPaths: [dir] } : undefined;
+    const dirs = [store.projectHome(project()), store.repoDir(project())].filter((d) => existsSync(d));
+    return dirs.length ? { skillPaths: dirs } : undefined;
   });
 
   // Uso: el modelo "carga" un skill leyendo su SKILL.md.
@@ -98,31 +98,6 @@ export default function (pi: ExtensionAPI) {
     description: "Pilas: publica la lista de skills para la UI",
     handler: async (_a, ctx: any) => {
       ui = ctx.ui as UI;
-      publish();
-    },
-  });
-
-  // Aplicar un borrador de la retrospectiva (lo pide el usuario con un clic en la UI).
-  pi.registerCommand("pilas-skill-apply", {
-    description: "Pilas: crea o mejora un skill con el borrador de la retrospectiva (argumento: JSON en base64)",
-    handler: async (args, ctx: any) => {
-      ui = ctx.ui as UI;
-      cwd = ctx.cwd;
-      try {
-        const c = JSON.parse(Buffer.from((args ?? "").trim(), "base64").toString("utf8"));
-        if (!c?.name || !c?.body) throw new Error("borrador incompleto");
-        const existing = store.find(c.name, project());
-        if (existing) {
-          const current = parseSkill(readFileSync(existing.file, "utf8")).body;
-          store.patch({ name: c.name, project: project(), old: current, new: c.body, description: c.description || undefined });
-          ui.notify(`Skill «${c.name}» mejorado (respaldo en .trash).`, "info");
-        } else {
-          store.create({ name: c.name, description: c.description ?? "", body: c.body, scope: c.scope === "project" ? "project" : "global", project: project(), source: c.source ?? null });
-          ui.notify(`Skill «${c.name}» creado. Estará en la lista desde la próxima sesión.`, "info");
-        }
-      } catch (err) {
-        ui.notify(`No pude aplicar el skill: ${err instanceof Error ? err.message : err}`, "error");
-      }
       publish();
     },
   });

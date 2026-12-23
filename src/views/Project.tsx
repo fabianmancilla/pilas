@@ -36,7 +36,7 @@ import {
 } from "../work/api";
 import { byLastTouched } from "../work/order";
 import { ModelSelect, ThinkingSelect } from "../work/models";
-import { ProjectKnowledge } from "./Knowledge";
+import { ProjectSkills } from "./Skills";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
@@ -741,7 +741,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     >
       {tab === "notes" ? (
         <ViewBody wide>
-          <ProjectKnowledge project={project} />
+          <ProjectSkills project={project} />
         </ViewBody>
       ) : tab === "routines" ? (
         <ViewBody wide>

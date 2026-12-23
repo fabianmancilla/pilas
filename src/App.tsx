@@ -16,6 +16,7 @@ import { SettingsView } from "./views/Settings";
 import { TeamView } from "./views/Team";
 import { MemoryView } from "./views/Memory";
 import { RoutinesView } from "./views/Routines";
+import { SkillsView } from "./views/Skills";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
 import { WelcomeView } from "./views/Welcome";
 import { folderLeaf } from "./components/FolderChooser";
@@ -288,6 +289,7 @@ export default function App() {
             {route.kind === "settings" && <SettingsView section={route.section} />}
             {route.kind === "team" && <TeamView tab={route.tab} agent={route.agent} model={route.model} />}
             {route.kind === "memory" && <MemoryView tab={route.tab} scope={route.scope} note={route.note} bring={route.bring} teach={route.teach} />}
+            {route.kind === "skills" && <SkillsView tab={route.tab} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} name={route.name} />}
             {route.kind === "welcome" && <WelcomeView />}

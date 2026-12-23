@@ -76,6 +76,14 @@ pub fn spawn(pool: Weak<Pool>, db: Arc<Db>) {
             if !ctx.enabled {
                 break;
             }
+            // Los skills que dejaron pendientes los repasos (skills.rs): sin nada pendiente termina al momento.
+            if p.quiet() {
+                match crate::skills::care(&p, &db).await {
+                    Ok(v) if v["calls"].as_i64().unwrap_or(0) > 0 || v["ideas"].as_i64().unwrap_or(0) > 0 => eprintln!("[skills] cuidado: {v}"),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("[skills] cuidado: error: {e}"),
+                }
+            }
             if p.quiet() && due(last_tend(&ctx.agent_dir), now_ms()) {
                 match run(&p, &db, true).await {
                     Ok(v) => eprintln!("[memoria] cuidado: {v}"),

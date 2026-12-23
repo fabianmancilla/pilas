@@ -15,6 +15,15 @@ const PATHS = {
     </>
   ),
   folder: <path d="M4 7.5V18h16V9.5h-8l-2-2z" />,
+  /** Un procedimiento: un paso tras otro, hasta comprobar. */
+  steps: (
+    <>
+      <circle cx="6" cy="5.5" r="2" />
+      <path d="M6 7.5v7.5a3 3 0 0 0 3 3h2" />
+      <path d="M11.5 5.5H19M10 11.5h9" />
+      <path d="M14 18l2 2 4-4" />
+    </>
+  ),
   loop: (
     <>
       <path d="M19 12a7 7 0 0 1-12 5" />

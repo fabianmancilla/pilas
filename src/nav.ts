@@ -1,12 +1,12 @@
 /**
- * Navegación (sin dependencias): Inicio · Proyecto (Conversaciones | Ruta | Artifacts | Rutinas | Notas y skills | Historial) · Tarea · Rutinas · Ajustes · Nuevo proyecto · Primera vez, con atrás/adelante
+ * Navegación (sin dependencias): Inicio · Proyecto (Conversaciones | Ruta | Artifacts | Rutinas | Skills | Historial) · Tarea · Memoria · Skills · Rutinas · Ajustes · Nuevo proyecto · Primera vez, con atrás/adelante
  * (Alt+← / Alt+→ y los botones laterales del ratón). Pilas siempre abre en Inicio.
  */
 import { useSyncExternalStore } from "react";
 
 export type ProjectTab = "tasks" | "route" | "artifacts" | "routines" | "notes" | "history";
 /** Secciones de Ajustes (views/Settings.tsx); sin decir cuál, «general». */
-export type SettingsSection = "general" | "permissions" | "models" | "skills" | "connectors" | "blocks" | "desktop" | "pi";
+export type SettingsSection = "general" | "permissions" | "models" | "connectors" | "blocks" | "desktop" | "pi";
 export type Route =
   | { kind: "home" }
   /** `section`: abrir en esa sección (p. ej. «pi» desde el aviso de versión nueva). */
@@ -23,6 +23,8 @@ export type Route =
    * «trash» o la clave de un proyecto; `note` la nota abierta; `bring` abre «Traer»; `teach` «Enseñar».
    */
   | { kind: "memory"; tab?: "know" | "map" | "learned"; scope?: string; note?: string; bring?: boolean; teach?: boolean }
+  /** Skills (docs/UX-SKILLS.md): por revisar · los que hay · lo decidido. */
+  | { kind: "skills"; tab?: "review" | "have" | "decided" }
   /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
   | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
@@ -34,7 +36,7 @@ const forward: Route[] = [];
 const listeners = new Set<() => void>();
 
 const key = (r: Route) =>
-  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}:${r.name ?? ""}` : ""}${r.kind === "memory" ? `:${r.tab ?? ""}:${r.scope ?? ""}:${r.note ?? ""}:${r.bring ? 1 : 0}:${r.teach ? 1 : 0}` : ""}`;
+  `${r.kind}:${"id" in r ? r.id : ""}:${r.kind === "project" ? (r.tab ?? "tasks") : ""}${r.kind === "routines" ? `:${r.prompt ?? ""}:${r.projectId ?? ""}` : ""}${r.kind === "task" ? `:${r.focus ?? ""}` : ""}${r.kind === "settings" ? `:${r.section ?? ""}` : ""}${r.kind === "skills" ? `:${r.tab ?? ""}` : ""}${r.kind === "team" ? `:${r.tab ?? ""}:${r.agent ?? ""}:${r.model ?? ""}` : ""}${r.kind === "new-project" ? `:${r.focus ?? ""}:${r.chosen ?? ""}:${r.name ?? ""}` : ""}${r.kind === "memory" ? `:${r.tab ?? ""}:${r.scope ?? ""}:${r.note ?? ""}:${r.bring ? 1 : 0}:${r.teach ? 1 : 0}` : ""}`;
 const same = (a: Route, b: Route) => key(a) === key(b);
 const emit = () => listeners.forEach((l) => l());
 

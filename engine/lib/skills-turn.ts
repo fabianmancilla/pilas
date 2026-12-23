@@ -12,15 +12,14 @@
  *   temporal: Claude recibe esa ruta en la conversación y la sigue usando cuando la retomas.
  * - Nada de `~/.claude` entra aquí (lib/claude-config.ts).
  */
-import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
-import { basename, join, normalize, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { cosine, type Embedder } from "./embedder.ts";
 import { writeFileAtomic } from "./json-file.ts";
-import { MAX_DESC, parseSkill, type Scope, SkillStore } from "./skills-store.ts";
+import { MAX_DESC, projectSlug, type Scope, SkillStore } from "./skills-store.ts";
 
 /** Los que trae Pilas (Pi los recibe con `--skill`: src-tauri/src/pi.rs › builtin_skills). */
 export const BUILTIN_SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
@@ -69,6 +68,25 @@ export function skillUsed(store: SkillStore, project: string | null, file: unkno
   return name;
 }
 
+/**
+ * El modelo va a escribir un archivo con sus herramientas normales. Si es de un skill que guarda Pilas:
+ * - el `SKILL.md` se cambia con `skill_manage`, que valida, respalda y no deja vaciarlo: devuelve por qué no;
+ * - los demás archivos (scripts, referencias) se dejan escribir, con un respaldo del skill antes.
+ */
+export function guardSkillFile(store: SkillStore, project: string | null, path: string, tool = SKILL_TOOL): string | undefined {
+  // El archivo puede no existir todavía: se ubica por su carpeta.
+  let dir = resolve(path);
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  const at = real(dir);
+  const s = store.list(project).find((x) => x.place === "pilas" && !relative(real(x.dir), at).startsWith("..") && !isAbsolute(relative(real(x.dir), at)));
+  if (!s) return undefined;
+  if (/^skill\.md$/i.test(basename(path)) && same(dirname(path), s.dir)) {
+    return `Los skills se cambian con ${tool} (action "patch", name "${s.name}", old y new): así se revisan y quedan con respaldo. No edites su SKILL.md directamente.`;
+  }
+  store.backup(s, "file");
+  return undefined;
+}
+
 // ─────────────────────────── Claude Code ───────────────────────────
 
 /** `pilas:<nombre>` → `<nombre>`; `undefined` si no es de Pilas (los de fábrica de Claude Code). */
@@ -76,8 +94,7 @@ export const pilasSkill = (skill: unknown): string | undefined => (typeof skill 
 
 /** Dónde vive el plugin de un proyecto. */
 export function claudePluginDir(agentDir: string, project: string): string {
-  const slug = basename(project).replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 40) || "raiz";
-  return join(agentDir, "claude-skills", `${slug}-${createHash("sha256").update(resolve(project)).digest("hex").slice(0, 8)}`);
+  return join(agentDir, "claude-skills", projectSlug(project));
 }
 
 /** Lo único que puede traer el encabezado de un skill para Claude Code. Lo demás hace cosas por su cuenta

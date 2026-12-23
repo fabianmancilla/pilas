@@ -41,7 +41,7 @@ function byDay(entries: HistoryEntry[]): Array<[string, HistoryEntry[]]> {
   return out;
 }
 
-function HistoryCard({ e, projectId }: { e: HistoryEntry; projectId: string }) {
+function HistoryCard({ e }: { e: HistoryEntry }) {
   const [full, setFull] = useState(false);
   const lessons = (e.retro?.lessons ?? []).filter((l) => !l.status.startsWith("error"));
   const skills = e.retro?.skills ?? [];
@@ -68,8 +68,8 @@ function HistoryCard({ e, projectId }: { e: HistoryEntry; projectId: string }) {
             </div>
           ))}
           {skills.length > 0 && (
-            <button className="link small" onClick={() => navigate({ kind: "memory", tab: "learned", scope: `project:${projectId}` })}>
-              Propuso {skills.length === 1 ? `el skill «${skills[0].name}»` : `${skills.length} skills`}: revísalo en Memoria › Cómo lo aprendió →
+            <button className="link small" onClick={() => navigate({ kind: "skills" })}>
+              Propuso {skills.length === 1 ? `el skill «${skills[0].name}»` : `${skills.length} skills`}: {skills.length === 1 ? "revísalo" : "revísalos"} en Skills →
             </button>
           )}
         </div>
@@ -138,7 +138,7 @@ export function ProjectHistory({ project }: { project: Project }) {
           <section key={label} className="history-day">
             <h3 className="history-day-title">{label}</h3>
             {entries.map((e) => (
-              <HistoryCard key={e.noteId} e={e} projectId={project.id} />
+              <HistoryCard key={e.noteId} e={e} />
             ))}
           </section>
         ))

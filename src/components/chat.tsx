@@ -1,7 +1,7 @@
 /**
  * Piezas del chat de una tarea: mensajes, herramientas, diálogos, permisos, subagentes y lo que
  * recordó el último turno. La memoria, los skills y las retrospectivas completas viven en
- * Proyecto › Notas y skills y en Ajustes (views/Knowledge.tsx, F1.13).
+ * Memoria (views/Memory.tsx) y Skills (views/Skills.tsx).
  */
 import { SentAttachments } from "./Attachments";
 import { FileCards, useVisor } from "../ui/work/Visor";

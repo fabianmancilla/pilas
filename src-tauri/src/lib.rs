@@ -46,6 +46,7 @@ mod runs;
 mod schedule;
 mod scheduler;
 mod sessions;
+mod skills;
 // Solo lo usa Windows (platform/windows.rs); sus pruebas son puras y corren en las dos.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod shellenv;
@@ -361,18 +362,16 @@ pub fn run() {
             tray::app_info,
             work::permissions_set_global,
             pi::models_set_default,
-            knowledge::knowledge_project,
             knowledge::project_history,
             knowledge::retro_of_run,
-            knowledge::knowledge_global,
-            knowledge::memory_forget,
             memory::memory,
             memory::memory_stamp,
             memory::memory_review_count,
             memory::memory_reveal,
             tend::memory_tend_now,
-            knowledge::skill_delete,
-            knowledge::skill_apply,
+            skills::skills,
+            skills::skills_care_now,
+            skills::skills_review_count,
             scheduler::routines_list,
             scheduler::routine_get,
             scheduler::routine_preview,

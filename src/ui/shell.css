@@ -973,31 +973,37 @@
   color: var(--warn-ink);
 }
 
-/* ----- Las vistas del sistema: sus nombres en un renglón; en el riel, sus íconos ----- */
+/* ----- Las vistas del sistema: ícono y nombre, todas del mismo ancho, con lo que te espera sobre el ícono;
+   en el riel, solo el ícono ----- */
 .nav-tools {
-  display: flex;
-  justify-content: space-between;
-  padding: 0 8px 10px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 0 8px 8px;
 }
 .nav-tool {
   position: relative;
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   min-width: 0;
-  height: 28px;
-  padding: 0 7px;
+  height: 44px;
+  padding: 0;
   border: 0;
   border-radius: var(--r-s);
   background: none;
   color: var(--text-2);
-  font: var(--fs-ui)/1 var(--font);
+  font: var(--fs-meta)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
 }
-.nav-tool > .ic:first-child {
-  display: none;
+.nav-tool > :is(.counter, .live, .ic.sm) {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 8px);
 }
 .nav-tool:hover {
   background: var(--hover-pane);
@@ -1013,21 +1019,18 @@
   font-weight: var(--w-name);
 }
 .app.rail .nav-tools {
-  flex-direction: column;
+  grid-auto-flow: row;
   gap: 1px;
 }
 .app.rail .nav-tool {
   justify-content: center;
   height: 34px;
 }
-.app.rail .nav-tool > .ic:first-child {
-  display: block;
-}
 .app.rail .nav-tool > .label {
   display: none;
 }
 .app.rail .nav-tool > :is(.counter, .live, .ic.sm) {
-  position: absolute;
   top: 2px;
   right: 0;
+  left: auto;
 }

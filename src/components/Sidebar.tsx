@@ -16,6 +16,7 @@ import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, useF
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd, modKey } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
+import { useSkillsReview } from "../work/skills";
 import { Bank } from "./Bank";
 
 /** Los proyectos archivados, plegados al final de la lista: de aquí vuelven. */
@@ -203,6 +204,7 @@ export function Sidebar({
   const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
   const memoryReview = useMemoryReview();
+  const skillsReview = useSkillsReview();
   useFlip(list, [groups.map((g) => `${g.project.id}:${g.convs.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`)}`).join(), hold], convs.ready);
 
   // Un solo marcador viaja a lo elegido.
@@ -297,6 +299,14 @@ export function Sidebar({
           extra={memoryReview > 0 ? <Counter value={memoryReview} tone="calm" title="Esperan que decidas" /> : undefined}
         />
         <Tool
+          icon="steps"
+          label="Skills"
+          tip={skillsReview > 0 ? `Skills: ${skillsReview} ${skillsReview === 1 ? "propuesta espera" : "propuestas esperan"} que decidas` : "Skills: los procedimientos que Pilas sigue paso a paso"}
+          current={route.kind === "skills"}
+          onClick={() => navigate({ kind: "skills" })}
+          extra={skillsReview > 0 ? <Counter value={skillsReview} tone="calm" title="Esperan que decidas" /> : undefined}
+        />
+        <Tool
           icon="loop"
           label="Rutinas"
           tip={routinesPaused ? "Rutinas (en pausa: no corren a su hora)" : "Rutinas: lo que Pilas hace sola a su hora"}
@@ -304,7 +314,7 @@ export function Sidebar({
           onClick={() => navigate({ kind: "routines" })}
           extra={routinesPaused ? <Icon name="clock" small /> : routineRunning ? <span className="live" /> : undefined}
         />
-        <Tool icon="gear" label="Ajustes" tip="Ajustes: permisos, avisos, gasto y skills" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
+        <Tool icon="gear" label="Ajustes" tip="Ajustes: permisos, avisos y gasto" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
       </nav>
     </aside>
   );

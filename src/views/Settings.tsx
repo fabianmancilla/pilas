@@ -25,7 +25,6 @@ import {
   type PlatformInfo,
   desktopPermissions,
   desktopOpenSettings,
-  knowledgeGlobal,
   notifyTest,
   permissionsGlobal,
   quitApp,
@@ -41,7 +40,6 @@ import {
   NOTIFY_KEY,
   TURN_CAPS_KEY,
 } from "../work/api";
-import { SkillsSection, useKnowledge } from "./Knowledge";
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/catalog";
@@ -296,7 +294,6 @@ const SECTIONS: Array<[SettingsSection, string]> = [
   ["general", "General"],
   ["permissions", "Permisos"],
   ["models", "Modelos y gasto"],
-  ["skills", "Skills"],
   ["connectors", "Conectores"],
   ["blocks", "Bloques"],
   ["desktop", "Escritorio"],
@@ -308,7 +305,6 @@ const SECTIONS: Array<[SettingsSection, string]> = [
 export function SettingsView({ section = "general" }: { section?: SettingsSection } = {}) {
   const index = useRef<HTMLElement>(null);
   useMarker(index, "[aria-current]");
-  const { k, reload } = useKnowledge(knowledgeGlobal, "global");
   const [perm, setPerm] = useState<PermMode>("seguro");
   const [caps, setCaps] = useState<Record<string, number>>({});
   // El cupo de z.ai solo tiene sentido con z.ai conectado.
@@ -507,15 +503,6 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
         </Section>
         <SpendSection />
       </>
-    ),
-    skills: () => (
-      <SkillsSection
-        title="Skills globales"
-        skills={k?.skills ?? []}
-        tokens={k?.skillTokens ?? 0}
-        empty="Ninguno todavía. Pilas los escribe cuando aprende un procedimiento (o pídele «guarda esto como skill»)."
-        onChanged={() => void reload()}
-      />
     ),
     connectors: () => <ConnectorsSection />,
     blocks: () => (

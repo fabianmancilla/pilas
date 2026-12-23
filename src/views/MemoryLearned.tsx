@@ -6,9 +6,8 @@
 import { useMemo, useState } from "react";
 import { Button, Icon, notify, StateBadge, type StateTone } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
-import { Markdown } from "../components/Markdown";
 import { navigate } from "../nav";
-import { retroNow, skillApply, type SkillCandidate } from "../work/api";
+import { retroNow, type SkillCandidate } from "../work/api";
 import { memoryImportUndo, retroWhy, type MemImport, type MemOverview, type MemRetro, type RetroFailure } from "../work/memory";
 import { useWork } from "../work/store";
 import { inScope, KIND_NAME, normKey } from "./Memory";
@@ -124,7 +123,7 @@ export function LearnedTab({ data, scope, onChanged }: { data: MemOverview; scop
                 <li key={it.key}>
                   {head && <h3 className="mm-tl-day">{head}</h3>}
                   {it.type === "retro" ? (
-                    <RetroEntry r={it.r} data={data} projectId={it.r.task ? tasks[it.r.task.id]?.projectId : undefined} onChanged={onChanged} />
+                    <RetroEntry r={it.r} data={data} />
                   ) : (
                     <ImportEntry i={it.i} notes={importNotes.get(it.i.id) ?? []} data={data} onChanged={onChanged} />
                   )}
@@ -184,7 +183,7 @@ function Failures({ list }: { list: RetroFailure[] }) {
   );
 }
 
-function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemOverview; projectId?: string; onChanged: () => void }) {
+function RetroEntry({ r, data }: { r: MemRetro; data: MemOverview }) {
   const [full, setFull] = useState(false);
   const res = r.result!;
   const lessons = res.lessons ?? [];
@@ -261,7 +260,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
             </div>
           )}
           {skills.map((c, i) => (
-            <SkillDraft key={i} c={c} projectId={projectId} source={r.sessionFile} onApplied={onChanged} />
+            <SkillIdea key={i} c={c} />
           ))}
           {!lessons.length && !skills.length && !res.episode && !feedback.length && <p className="mm-hint">Sin nada nuevo que aprender.</p>}
         </>
@@ -270,44 +269,14 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
   );
 }
 
-function SkillDraft({ c, projectId, source, onApplied }: { c: SkillCandidate; projectId?: string; source: string; onApplied: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [done, setDone] = useState(false);
-  const patching = c.action === "patch";
-  const apply = async () => {
-    try {
-      const r = await skillApply(c, c.scope === "project" ? (projectId ?? null) : null, source);
-      setDone(true);
-      notify(r.action === "patched" ? `Skill «${r.name}» mejorado (respaldo en .trash)` : `Skill «${r.name}» creado: se usa desde la próxima conversación`);
-      onApplied();
-    } catch (e) {
-      toastError(e);
-    }
-  };
+/** La idea del repaso. Se escribe bien, se revisa y se decide en Skills (docs/UX-SKILLS.md §2). */
+function SkillIdea({ c }: { c: SkillCandidate }) {
   return (
-    <div className="mm-tl-skill">
-      <div className="mm-tl-row">
-        <span className="mm-tl-tag">{patching ? "Mejorar skill" : "Skill nuevo"}</span>
-        <span>
-          <strong>{c.name}</strong>: {c.why}
-        </span>
-      </div>
-      {c.body && (
-        <div className="mm-row-actions">
-          <button type="button" className="linkbtn" onClick={() => setOpen((v) => !v)}>
-            {open ? "ocultar borrador" : "ver borrador"}
-          </button>
-          <Button size="sm" disabled={done || (c.scope === "project" && !projectId)} onClick={() => void apply()} title={c.scope === "project" && !projectId ? "La conversación ya no tiene proyecto" : undefined}>
-            {done ? "Aplicado" : patching ? "Aplicar mejora" : "Crear skill"}
-          </Button>
-        </div>
-      )}
-      {open && c.body && (
-        <div className="mm-tl-draft">
-          {c.description && <p className="mm-hint">{c.description}</p>}
-          <Markdown text={c.body} />
-        </div>
-      )}
+    <div className="mm-tl-row">
+      <span className="mm-tl-tag">{c.action === "patch" ? "Mejorar skill" : "Skill nuevo"}</span>
+      <button type="button" className="mm-tl-link" onClick={() => navigate({ kind: "skills" })} title="Verlo en Skills">
+        {c.name}: {c.why}
+      </button>
     </div>
   );
 }

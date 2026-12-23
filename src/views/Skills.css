@@ -1,0 +1,184 @@
+/* Skills (views/Skills.tsx). Sin color de acento salvo la acción de la tarjeta donde estás (.is-calm). */
+.sk-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.sk-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.sk-in-project {
+  padding-top: 4px;
+}
+.sk-hint {
+  margin: 0;
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sk-error,
+.sk-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
+.sk-error .ic,
+.sk-stale .ic {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+/* Un borrador */
+.sk-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-l);
+  background: var(--card);
+  box-shadow: var(--sh-card);
+}
+.sk-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.sk-card-head h3 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--w-name) var(--fs-title) / 1.3 var(--font);
+  color: var(--text);
+}
+.sk-kind {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.sk-place {
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.sk-why,
+.sk-desc {
+  margin: 0;
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.sk-why {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+.sk-desc {
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
+.sk-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.sk-gap {
+  flex: 1;
+}
+.sk-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  font-size: var(--fs-ui);
+  overflow-wrap: anywhere;
+  animation: rise-in var(--t-move) var(--ease-out);
+}
+
+/* Qué cambia */
+.sk-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.sk-diff h4 {
+  margin: 0;
+  font: var(--w-read) var(--fs-meta) var(--font);
+  color: var(--muted);
+}
+.sk-lines {
+  border-radius: var(--r-s);
+  overflow: hidden;
+  font: var(--w-read) var(--fs-meta) / 1.55 var(--mono);
+}
+.sk-line {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  padding: 1px 8px;
+  white-space: pre-wrap;
+  color: var(--text-2);
+}
+.sk-line.is-add {
+  background: var(--add-bg);
+  color: var(--add-ink);
+}
+.sk-line.is-del {
+  background: var(--del-bg);
+  color: var(--del-ink);
+}
+
+/* Un skill */
+.sk-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 8px;
+  border-radius: var(--r-m);
+}
+.sk-row + .sk-row {
+  border-top: 1px solid var(--hairline);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.sk-row-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.sk-row-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: var(--fs-body);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.sk-meta {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.sk-row-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+@container vp (max-width: 560px) {
+  .sk-row {
+    flex-wrap: wrap;
+  }
+  .sk-row-end {
+    margin-left: auto;
+  }
+}

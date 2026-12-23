@@ -188,12 +188,15 @@ pub async fn project_update(db: DbState<'_>, pool: PoolState<'_>, id: String, pa
     if patch.max_parallel.is_some() {
         pool.reconsider(); // «a la vez» cambió: lo que esperaba por este proyecto puede entrar ya
     }
-    // Otra carpeta: las notas del proyecto (la memoria las guarda por carpeta o repositorio) se van con él.
+    // Otra carpeta: las notas del proyecto (la memoria las guarda por carpeta o repositorio) y sus skills se van con él.
     if let Some(before) = before.filter(|b| folder_key(&b.folder) != folder_key(&project.folder)) {
         let others: Vec<String> = db.projects_list(true)?.into_iter().filter(|p| p.id != id).map(|p| p.folder).collect();
         let moved = crate::memory::move_project_notes(Path::new(&before.folder), Path::new(&project.folder), &others).await;
         if let Err(e) = moved {
             eprintln!("[pilas] notas de «{}» al cambiar de carpeta: {e}", project.name);
+        }
+        if let Err(e) = crate::skills::move_project(Path::new(&before.folder), Path::new(&project.folder), &others).await {
+            eprintln!("[pilas] skills de «{}» al cambiar de carpeta: {e}", project.name);
         }
     }
     Ok(project)
