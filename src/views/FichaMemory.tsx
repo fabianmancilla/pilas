@@ -129,7 +129,9 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
           <div key={n.id} className="fmem-note">
             {n.kind === "claude" ? (
               <>
-                <p className="fmem-text">{n.text}</p>
+                <button type="button" className="fmem-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: `project:${projectId}`, note: n.id })} title="Abrir en Memoria para leerla completa">
+                  {n.text}
+                </button>
                 <span className="fmem-rate">
                   <span title={n.path}>
                     De Claude Code · {n.from}

@@ -27,6 +27,10 @@ export type ClaudeSources = { own?: ClaudeFolder; others: ClaudeFolder[] };
 export type ClaudeNote = { id: string; path: string; from: string; title: string; text: string; updatedAt: number };
 export type ClaudeHit = ClaudeNote & { score: number; via: "embeddings" | "palabras" };
 
+/** Un proyecto de Pilas y su carpeta. */
+export type ClaudeProject = { id: string; folder: string };
+export type ClaudeView = { projects: Array<{ id: string; dirs: string[] }>; folders: Array<ClaudeFolder & { notes: ClaudeNote[]; hidden: number }> };
+
 const INDEX = "MEMORY.md";
 /** Lo mismo que carga Claude Code de su índice. */
 const INDEX_LINES = 200;
@@ -284,6 +288,39 @@ export class ClaudeMemory {
   get(path: string, from: string): ClaudeNote | undefined {
     const r = this.db.prepare("SELECT title, text, updated_at FROM notes WHERE path = ? AND secret = 0 AND text <> ''").get(path) as any;
     return r && existsSync(path) ? { id: `cc:${path}`, path, from, title: r.title, text: r.text, updatedAt: r.updated_at } : undefined;
+  }
+
+  /** La nota completa, para leerla en la ventana. Se revisa otra vez: pudo cambiar desde que se copió. */
+  read(path: string): (Omit<ClaudeNote, "from"> & { body: string }) | undefined {
+    const note = this.get(path, "");
+    if (!note) return undefined;
+    const raw = readFileSync(path, "utf8");
+    if (scanOutgoing(raw).some((x) => x.kind === "secret")) return undefined;
+    const { from: _, ...rest } = note;
+    return { ...rest, body: parseClaudeNote(path, raw).body.slice(0, 60_000) };
+  }
+
+  /** Lo de varios proyectos (la sección Memoria): de qué carpetas sale lo de cada uno y sus notas. `hidden`: cuántas
+   *  no se muestran por traer una contraseña o una llave. */
+  view(projects: ClaudeProject[]): ClaudeView {
+    const all = new Map<string, ClaudeFolder>();
+    const of = projects.map((p) => {
+      const folders = this.all(p.folder);
+      for (const f of folders) if (!all.has(f.dir)) all.set(f.dir, f);
+      return { id: p.id, dirs: folders.map((f) => f.dir) };
+    });
+    const folders = [...all.values()].map((f) => ({
+      ...f,
+      notes: this.list([f]).map(({ at: _, ...n }) => n),
+      hidden: (this.db.prepare("SELECT COUNT(*) AS n FROM notes WHERE dir = ? AND secret = 1").get(f.dir) as any).n as number,
+    }));
+    return { projects: of, folders };
+  }
+
+  /** Buscar en lo de varios proyectos: las que más se parecen, de mejor a peor. */
+  async find(query: string, projects: ClaudeProject[], limit = 30): Promise<string[]> {
+    const folders = new Map(projects.flatMap((p) => this.all(p.folder)).map((f) => [f.dir, f]));
+    return (await this.rank(query, query, [...folders.values()], 8000)).slice(0, limit).map((h) => h.id);
   }
 
   /** Cuántas notas aporta Claude Code aquí (la ventana). */

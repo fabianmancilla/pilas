@@ -42,13 +42,15 @@ import {
   type MemTend,
 } from "../work/memory";
 import { BringPanel, CarryPanel } from "./MemoryCarry";
+import { claudeCount, claudeFolders, ClaudeList, claudeMatches, useClaudeNotes, type ClaudeState } from "./MemoryClaude";
 import { LearnedTab } from "./MemoryLearned";
 import { MapTab } from "./MemoryMap";
+import { normKey, plain } from "./memoryText";
 import "./Memory.css";
 
+export { normKey };
 export type MemTab = "know" | "map" | "learned";
 export const GLOBAL_NAME = "Para todo";
-export const normKey = (k: string) => k.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 const DAY = 86_400_000;
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
@@ -132,6 +134,7 @@ function helpText(n: MemNote): string {
 
 export function MemoryView({ tab = "know", scope: asked = "all", note, bring, teach }: { tab?: MemTab; scope?: string; note?: string; bring?: boolean; teach?: boolean }) {
   const { data, error, reload } = useOverview();
+  const claude = useClaudeNotes();
   // «project:<id>»: quien solo sabe el proyecto (la tarea, el historial) abre su clave de memoria.
   const scope = useMemo(() => {
     if (!asked.startsWith("project:")) return asked;
@@ -174,7 +177,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
       }
     >
         <div className="mm-body">
-          <Scopes data={data} scope={scope} onPick={(s) => go({ scope: s })} />
+          <Scopes data={data} claude={claude} scope={scope} onPick={(s) => go({ scope: s })} />
           <div className="mm-main">
             {error && <div className="mm-error"><Icon name="alert" small /> {error}</div>}
             {bringOpen && (
@@ -189,7 +192,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
               />
             )}
             {!data && !error && <p className="mm-loading">Cargando la memoria…</p>}
-            {data && tab === "know" && <KnowTab data={data} scope={scope} openId={note} teach={!!teach} onChanged={done} />}
+            {data && tab === "know" && <KnowTab data={data} claude={claude} scope={scope} openId={note} teach={!!teach} onChanged={done} />}
             {data && tab === "map" && <MapTab data={data} scope={scope} onChanged={done} />}
             {data && tab === "learned" && <LearnedTab data={data} scope={scope} onChanged={done} />}
           </div>
@@ -200,19 +203,29 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
 
 // ─────────────────────────────── Alcances ───────────────────────────────
 
-function Scopes({ data, scope, onPick }: { data: MemOverview | null; scope: string; onPick: (s: string) => void }) {
+function Scopes({ data, claude, scope, onPick }: { data: MemOverview | null; claude: ClaudeState; scope: string; onPick: (s: string) => void }) {
   const notes = (data?.notes ?? []).filter((n) => n.kind !== "episode");
   const count = (s: string) => notes.filter((n) => inScope(n, s)).length;
-  const places = [...(data?.places ?? [])].map((p) => ({ ...p, n: count(p.key) })).filter((p) => p.n > 0).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-  const items: Array<{ key: string; name: string; n: number; icon: "mem" | "tray" | "folder" | "trash"; muted?: boolean }> = [
-    { key: "all", name: "Todas", n: count("all"), icon: "mem" },
+  // Lo de Pilas y lo de Claude Code, juntos: también los proyectos que solo tienen lo segundo.
+  const ofClaude = (s: string) => claudeCount(claudeFolders(claude.data, data, s));
+  const known = new Set((data?.places ?? []).map((p) => normKey(p.key)));
+  const rest = (data?.projects ?? []).filter((p, i, all) => !known.has(normKey(p.key)) && all.findIndex((x) => normKey(x.key) === normKey(p.key)) === i);
+  const places = [...(data?.places ?? []), ...rest]
+    .map((p) => ({ ...p, own: count(p.key), cc: ofClaude(p.key) }))
+    .map((p) => ({ ...p, n: p.own + p.cc }))
+    .filter((p) => p.n > 0)
+    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  const split = (own: number, cc: number) => (cc ? `${own} de Pilas y ${cc} de Claude Code` : undefined);
+  const allCc = ofClaude("all");
+  const items: Array<{ key: string; name: string; n: number; icon: "mem" | "tray" | "folder" | "trash"; muted?: boolean; tip?: string }> = [
+    { key: "all", name: "Todas", n: count("all") + allCc, icon: "mem", tip: split(count("all"), allCc) },
     { key: "global", name: GLOBAL_NAME, n: count("global"), icon: "tray" },
-    ...places.map((p) => ({ key: p.key, name: p.name, n: p.n, icon: "folder" as const, muted: p.archived || !p.id })),
+    ...places.map((p) => ({ key: p.key, name: p.name, n: p.n, icon: "folder" as const, muted: p.archived || !p.id, tip: split(p.own, p.cc) })),
   ];
   const trash = count("trash");
   const on = (k: string) => (k === "all" || k === "global" || k === "trash" ? scope === k : normKey(scope) === normKey(k));
-  const row = (it: (typeof items)[number] | { key: string; name: string; n: number; icon: "trash"; muted?: boolean }) => (
-    <button key={it.key} type="button" className={`mm-scope${it.muted ? " is-muted" : ""}`} aria-current={on(it.key) ? "true" : undefined} onClick={() => onPick(it.key)} title={it.muted ? `${it.name} (ya no es un proyecto abierto en Pilas)` : it.name}>
+  const row = (it: (typeof items)[number] | { key: string; name: string; n: number; icon: "trash"; muted?: boolean; tip?: string }) => (
+    <button key={it.key} type="button" className={`mm-scope${it.muted ? " is-muted" : ""}`} aria-current={on(it.key) ? "true" : undefined} onClick={() => onPick(it.key)} title={`${it.name}${it.muted ? " (ya no es un proyecto abierto en Pilas)" : ""}${it.tip ? `: ${it.tip}` : ""}`}>
       <Icon name={it.icon} small />
       <span className="mm-scope-name">{it.name}</span>
       <span className="mm-scope-n">{it.n}</span>
@@ -244,6 +257,7 @@ function Scopes({ data, scope, onPick }: { data: MemOverview | null; scope: stri
 // ─────────────────────────────── Lo que sabe ───────────────────────────────
 
 type Sort = "recent" | "useful" | "used" | "unused";
+type Source = "pilas" | "claude";
 const SORTS: Array<{ value: Sort; label: string }> = [
   { value: "recent", label: "Recientes" },
   { value: "useful", label: "Más útiles" },
@@ -251,13 +265,7 @@ const SORTS: Array<{ value: Sort; label: string }> = [
   { value: "unused", label: "Sin usar" },
 ];
 
-const plain = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-
-function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview; scope: string; openId?: string; teach: boolean; onChanged: () => void }) {
+function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemOverview; claude: ClaudeState; scope: string; openId?: string; teach: boolean; onChanged: () => void }) {
   const trash = scope === "trash";
   const [kind, setKind] = useState<"all" | MemKind>("all");
   const [tag, setTag] = useState<string>("");
@@ -271,8 +279,11 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
   const [carry, setCarry] = useState<string[] | null>(null);
   const [merging, setMerging] = useState<string[] | null>(null);
   const [limit, setLimit] = useState(60);
+  // De quién se ve: lo de Pilas, salvo que abras una de Claude Code o que ahí solo haya de esas.
+  const [picked, setPicked] = useState<Source | null>(null);
   useEffect(() => {
     setOpen(openId ?? null);
+    if (openId) setPicked(openId.startsWith("cc:") ? "claude" : "pilas");
   }, [openId]);
   useEffect(() => {
     if (teach) setTeaching(true);
@@ -328,6 +339,12 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
       else next.add(id);
       return next;
     });
+  const folders = useMemo(() => claudeFolders(claude.data, data, scope), [claude.data, data, scope]);
+  const fromClaude = useMemo(() => claudeMatches(folders, query), [folders, query]);
+  const hasClaude = folders.length > 0;
+  const source: Source = !hasClaude ? "pilas" : (picked ?? (base.length ? "pilas" : "claude"));
+  const [found, setFound] = useState(0);
+  const secRef = useRef<HTMLElement>(null);
   const showCore = scope === "all" || scope === "global";
   const kinds = useMemo(() => {
     const c = { lesson: 0, fact: 0 };
@@ -338,7 +355,17 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
   return (
     <div className="mm-scroll scroll">
       <div className="mm-inner">
-        {!trash && <EngineLine data={data} onChanged={onChanged} />}
+        {!trash && (
+          <EngineLine
+            data={data}
+            claude={claudeCount(folders)}
+            onClaude={() => {
+              setPicked("claude");
+              secRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+            }}
+            onChanged={onChanged}
+          />
+        )}
         {!trash && <ReviewSection data={data} scope={scope} onOpen={setOpen} onMerge={setMerging} onChanged={onChanged} />}
         {showCore && <CoreSection core={data.core} onChanged={onChanged} />}
         {!showCore && !trash && <NotebookSection data={data} scope={scope} onOpen={setOpen} onChanged={onChanged} />}
@@ -346,51 +373,68 @@ function KnowTab({ data, scope, openId, teach, onChanged }: { data: MemOverview;
         {carry && <CarryPanel data={data} ids={carry} onClose={() => setCarry(null)} />}
         {teaching && !trash && <TeachCard data={data} scope={scope} onClose={() => setTeaching(false)} onChanged={onChanged} onOpen={setOpen} />}
 
-        <section className="mm-sec" aria-labelledby="mm-know-h">
+        <section className="mm-sec mm-know" aria-labelledby="mm-know-h" ref={secRef}>
           <div className="mm-sec-head">
             <h2 id="mm-know-h">{trash ? "En la Papelera" : "Lo que sabe"}</h2>
-            <span className="mm-count">{base.length}</span>
+            {hasClaude ? (
+              <Segmented
+                size="sm"
+                role="tablist"
+                label="De quién"
+                value={source}
+                onChange={setPicked}
+                options={[
+                  { value: "pilas", label: `De Pilas ${query.trim().length >= 2 ? list.length : base.length}` },
+                  { value: "claude", label: `De Claude Code ${source === "claude" ? found : fromClaude.length}` },
+                ]}
+              />
+            ) : (
+              <span className="mm-count">{base.length}</span>
+            )}
             <span className="rule" />
             {!trash && !teaching && (
               <Button size="sm" icon="plus" onClick={() => setTeaching(true)}>
                 Enseñar
               </Button>
             )}
-            {list.length > 0 && !carry && !trash && (
+            {source === "pilas" && list.length > 0 && !carry && !trash && (
               <IconButton icon="upload" label={`Llevar estas ${list.length} notas (exportar)`} onClick={() => setCarry(list.map((n) => n.id))} />
             )}
           </div>
           {trash && <p className="mm-hint">Lo archivado espera aquí 30 días: no se usa en ninguna tarea y se puede regresar. Después se borra solo.</p>}
-          <div className="mm-tools">
-            <div className="mm-search">
-              <Icon name="search" small />
-              <input className="well" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por palabras o por lo que significa…" aria-label="Buscar en la memoria" />
-              {searching && <span className="spin" aria-hidden="true" />}
-            </div>
-            <Segmented
-              label="Tipo"
-              value={kind}
-              onChange={setKind}
-              options={[
-                { value: "all", label: "Todas" },
-                { value: "lesson", label: `Lecciones ${kinds.lesson}` },
-                { value: "fact", label: `Datos ${kinds.fact}` },
-              ]}
-            />
-            {tags.length > 0 && (
-              <Select
-                size="sm"
-                variant="quiet"
-                ariaLabel="Etiqueta"
-                value={tag || "*"}
-                onChange={(v) => setTag(v === "*" ? "" : v)}
-                below
-                options={[{ value: "*", label: "Todas las etiquetas" }, ...tags.map((t) => ({ value: t, label: `#${t}`, icon: "tag" as const }))]}
+          {source === "claude" && <ClaudeList folders={folders} error={claude.error} query={query} onQuery={setQuery} onFound={setFound} openId={openId?.startsWith("cc:") ? openId : undefined} />}
+          {source === "pilas" && (
+            <div className="mm-tools">
+              <div className="mm-search">
+                <Icon name="search" small />
+                <input className="well" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por palabras o por lo que significa…" aria-label="Buscar en la memoria" />
+                {searching && <span className="spin" aria-hidden="true" />}
+              </div>
+              <Segmented
+                label="Tipo"
+                value={kind}
+                onChange={setKind}
+                options={[
+                  { value: "all", label: "Todas" },
+                  { value: "lesson", label: `Lecciones ${kinds.lesson}` },
+                  { value: "fact", label: `Datos ${kinds.fact}` },
+                ]}
               />
-            )}
-            {query.trim().length < 2 && <Select size="sm" variant="quiet" ariaLabel="Orden" value={sort} onChange={setSort} below options={SORTS} />}
-          </div>
-          {list.length === 0 ? (
+              {tags.length > 0 && (
+                <Select
+                  size="sm"
+                  variant="quiet"
+                  ariaLabel="Etiqueta"
+                  value={tag || "*"}
+                  onChange={(v) => setTag(v === "*" ? "" : v)}
+                  below
+                  options={[{ value: "*", label: "Todas las etiquetas" }, ...tags.map((t) => ({ value: t, label: `#${t}`, icon: "tag" as const }))]}
+                />
+              )}
+              {query.trim().length < 2 && <Select size="sm" variant="quiet" ariaLabel="Orden" value={sort} onChange={setSort} below options={SORTS} />}
+            </div>
+          )}
+          {source === "claude" ? null : list.length === 0 ? (
             <p className="mm-empty">
               {query.trim()
                 ? searching
@@ -473,7 +517,7 @@ function tendSummary(t: MemTend): string {
   return parts.length ? parts.join(" · ") : "todo en orden";
 }
 
-function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => void }) {
+function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; /** Cuántas notas de Claude Code hay aquí. */ claude: number; onClaude: () => void; onChanged: () => void }) {
   const [probe, setProbe] = useState<{ ok: boolean; error?: string; mode?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [tending, setTending] = useState(false);
@@ -517,6 +561,11 @@ function EngineLine({ data, onChanged }: { data: MemOverview; onChanged: () => v
             ? "Recuerda por significado"
             : `Solo recuerda por palabras: ${probe.error ?? "el modelo no carga"}`}
       </span>
+      {claude > 0 && (
+        <button type="button" className="linkbtn" onClick={onClaude} title="Lo que Claude Code apuntó por su cuenta: también se consulta al contestar">
+          {claude} {claude === 1 ? "nota" : "notas"} de Claude Code
+        </button>
+      )}
       {missing > 0 && probe?.ok && (
         <button
           type="button"

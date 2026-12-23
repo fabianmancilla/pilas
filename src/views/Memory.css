@@ -40,6 +40,7 @@
 }
 .mm-scopes-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
 }
 .mm-scopes-select {
@@ -117,6 +118,26 @@
 }
 .mm-inner--wide {
   max-width: none;
+}
+/* Texto que escribió un modelo o tú: una ruta larga se parte en vez de ensanchar su columna. */
+.mm-row-text,
+.mm-rcard-text,
+.mm-pair p,
+.mm-pair-note,
+.mm-prop-result,
+.mm-core,
+.mm-before,
+.mm-merge-list,
+.mm-map-text,
+.mm-tl-text,
+.mm-tl-link,
+.mm-tl-gone,
+.mm-tl-episode,
+.mm-cc-title,
+.mm-cc-lead,
+.mm-cc-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .mm-loading,
 .mm-empty {
@@ -313,7 +334,7 @@
 }
 .mm-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 .mm-pair p,
@@ -338,6 +359,7 @@
 }
 .mm-prop-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 .mm-prop-example {
@@ -422,6 +444,10 @@
   color: var(--text);
 }
 .mm-fresh-meta {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-meta);
   color: var(--muted);
   white-space: nowrap;
@@ -576,6 +602,25 @@
   height: 10px;
 }
 
+/* De Claude Code: solo se lee */
+.mm-know {
+  scroll-margin-top: 14px;
+}
+.mm-know .mm-sec-head {
+  flex-wrap: wrap;
+}
+.mm-cc-lead {
+  margin: 0;
+  font: var(--w-read) var(--fs-body)/1.5 var(--font);
+  color: var(--text);
+}
+.mm-cc-body {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--well-bg);
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
 /* Nota abierta */
 .mm-card[data-note] {
   box-shadow: var(--sh-card), 0 0 0 1px var(--pick);
@@ -941,7 +986,8 @@
   color: var(--text-2);
   cursor: pointer;
 }
-.mm-tl-episode.is-clamped {
+/* El recorte va adentro, no en el botón: en su relleno asomaba el renglón siguiente, cortado. */
+.mm-tl-episode.is-clamped > span {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1254,7 +1300,18 @@ button.mm-topic:hover {
 .mm .c10 { fill: var(--mm-c10); background: var(--mm-c10); }
 .mm .c11 { fill: var(--mm-c11); background: var(--mm-c11); }
 
-/* Ventana angosta: alcances arriba en un selector; el mapa y su lado, uno sobre otro */
+/* El mapa y su lado, uno sobre otro: con los dos menús abiertos, al mapa no le queda ancho. */
+@media (max-width: 1100px) {
+  .mm-map {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mm-map-none {
+    top: 160px;
+    width: 100%;
+  }
+}
+
+/* Ventana angosta: alcances arriba en un selector */
 @media (max-width: 860px) {
   .mm-body {
     grid-template-columns: minmax(0, 1fr);
@@ -1271,14 +1328,7 @@ button.mm-topic:hover {
   .mm-scopes-select {
     display: block;
   }
-  .mm-map {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .mm-map-none {
-    top: 160px;
-    width: 100%;
-  }
   .mm-pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

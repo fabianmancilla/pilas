@@ -84,6 +84,14 @@ try {
   check(!/mismo día/.test(forClaude) && /web \(1\)/.test(forClaude), "a Claude no se le repite el índice que ya carga", forClaude);
   check(cc.prompt(join(box, "nuevo"), { index: true }) === "", "sin nada de Claude Code, el prompt no crece");
 
+  // ── La sección Memoria ──
+  const seen = cc.view([{ id: "p1", folder: box }, { id: "p2", folder: join(box, "web") }]);
+  const web = seen.folders.find((f) => f.name === "web");
+  check(seen.projects[0].dirs.length === 3 && seen.projects[1].dirs.join() === web?.dir && seen.folders.length === 3, "la ventana: las carpetas de cada proyecto, sin repetir las compartidas", seen);
+  check(web?.notes.map((n) => n.path).join() === deploy && web.hidden === 1 && !/supersecreta|Llave del banco/.test(JSON.stringify(seen)), "la que trae una contraseña solo se cuenta", web);
+  check(cc.read(deploy)?.body === "Antes, correr las pruebas." && cc.read(key) === undefined && cc.read(join(dir, "claude", ".claude.json")) === undefined, "una nota se lee completa; la de la contraseña y lo que no es una nota, no");
+  check((await cc.find("publicar tienda producción", [{ id: "p1", folder: box }]))[0] === `cc:${deploy}`, "buscar en la sección encuentra la que se parece");
+
   // ── Al día ──
   writeFileSync(deploy, readFileSync(deploy, "utf8").replace("vercel deploy prod desde rama main", "ahora con fly deploy"));
   utimesSync(deploy, new Date(), new Date(Date.now() + 5000));

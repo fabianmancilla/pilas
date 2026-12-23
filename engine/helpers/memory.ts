@@ -8,7 +8,8 @@
  *
  * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
  * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph ·
- * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts) · trust.
+ * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts) · trust ·
+ * claude · claude-note · claude-search (lo de Claude Code, solo lectura).
  * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -50,6 +51,8 @@ function open(): { store: MemoryStore; embedder: Embedder } {
   store ??= new MemoryStore(join(memDir(), "memory.db"), embedder);
   return { store, embedder };
 }
+
+const claudeNotes = (embedder: Embedder) => new ClaudeMemory(join(memDir(), "claude-notes.db"), embedder);
 
 const KINDS: Kind[] = ["lesson", "fact", "episode"];
 const kindOf = (k: unknown): Kind => (KINDS.includes(k as Kind) ? (k as Kind) : "fact");
@@ -145,9 +148,19 @@ async function run(input: Input): Promise<unknown> {
     }
     case "used": {
       const { store, embedder } = open();
-      const last = recallOf(lastRecallMark(String(input.session ?? "")), store, new ClaudeMemory(join(memDir(), "claude-notes.db"), embedder));
+      const last = recallOf(lastRecallMark(String(input.session ?? "")), store, claudeNotes(embedder));
       return { notes: last ? recallNotes(last) : [] };
     }
+    // Lo que aprendió Claude Code (§23), solo lectura. `projects` lo pone Rust: la ventana no elige carpetas.
+    case "claude":
+      return claudeNotes(open().embedder).view(input.projects ?? []);
+    case "claude-note": {
+      const note = claudeNotes(open().embedder).read(String(input.path ?? ""));
+      if (!note) throw new Error("la nota ya no está, o ahora trae una contraseña o una llave");
+      return { note };
+    }
+    case "claude-search":
+      return { hits: await claudeNotes(open().embedder).find(String(input.query ?? ""), input.projects ?? []) };
     case "create": {
       const { store } = open();
       const scope = scopeOf(input.scope);

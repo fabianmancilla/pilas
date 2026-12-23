@@ -122,12 +122,20 @@ export type ImportApplied = { importId: string; title: string; imported: number;
 export type MemTopic = { id: number; label: string; words: string[]; size: number };
 export type MemGraph = { topics: MemTopic[]; assign: Record<string, number>; similar: Array<{ a: string; b: string; score: number }>; merged: Array<{ from: string; into: string }>; noVector: string[]; threshold: number };
 
+/** Lo que aprendió Claude Code, solo lectura (§23): las carpetas de cada proyecto y sus notas. `id` = `cc:<ruta>`. */
+export type ClaudeNote = { id: string; path: string; from: string; title: string; text: string; updatedAt: number };
+export type ClaudeFolder = { name: string; dir: string; notes: ClaudeNote[]; /** Las que no se muestran: traen una contraseña o una llave. */ hidden: number };
+export type MemClaude = { projects: Array<{ id: string; dirs: string[] }>; folders: ClaudeFolder[] };
+
 const call = <T>(op: string, args: object = {}) => invoke<T>("memory", { op, args });
 
 export const memoryOverview = () => call<MemOverview>("overview");
 export const memoryNote = (id: string) => call<{ note: MemNote; events: MemEvent[] }>("note", { id });
 /** Las notas que entraron en el último turno de una conversación que usó alguna (cuando su proceso ya se cerró). */
 export const memoryUsed = (session: string) => call<{ notes: MemoryNoteView[] }>("used", { session });
+export const memoryClaude = () => call<MemClaude>("claude");
+export const memoryClaudeNote = (path: string) => call<{ note: { id: string; body: string } }>("claude-note", { path });
+export const memoryClaudeSearch = (query: string) => call<{ hits: string[] }>("claude-search", { query });
 export const memoryCreate = (input: { text: string; kind: MemKind; scope: "global" | "project"; project?: string | null; tags?: string[]; pinned?: boolean; expiresAt?: number | null; force?: boolean }) =>
   call<{ status: "saved" | "updated" | "similar"; note: MemNote; score?: number }>("create", input);
 export const memoryUpdate = (id: string, patch: Partial<{ text: string; kind: MemKind; scope: "global" | "project"; project: string | null; tags: string[]; pinned: boolean; expiresAt: number | null; notebookOff: boolean }>) =>

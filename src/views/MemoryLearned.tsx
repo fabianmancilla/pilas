@@ -175,7 +175,7 @@ function RetroEntry({ r, data, projectId, onChanged }: { r: MemRetro; data: MemO
         <>
           {res.episode?.text && (
             <button type="button" className={`mm-tl-episode${full ? "" : " is-clamped"}`} onClick={() => setFull((v) => !v)} title={full ? undefined : "Ver completo"}>
-              {res.episode.text}
+              <span>{res.episode.text}</span>
             </button>
           )}
           {lessons.map((l, i) => {

@@ -24,13 +24,38 @@
     project("general", "General", `${HOME}/Pilas/General`, "", 0),
     project("cobranza", "Plataforma de cobranza y conciliación bancaria para aseguradoras (migración a Cloud Run y Postgres 17)", LONG_DIR,
       "Que la conciliación de pagos de pólizas corra sola cada noche, con reportes por aseguradora, y que el equipo de cobranza deje de usar las hojas de cálculo compartidas por correo.", 1),
-    project("kei", "Kei", `${HOME}/Dev/kei`, "Asistente de voz para promotoría", 2),
+    project("voz", "Voz", `${HOME}/Dev/voz`, "Asistente de voz para el equipo de ventas", 2),
     project("pilas", "Pilas", `${HOME}/Dev/pilas`, "", 3),
     project("mercado", "Investigación de mercado: seguros de gastos médicos mayores en el Bajío 2027", `${HOME}/Documents/Investigacion/gmm-bajio-2027`, "", 4),
     project("campana", "Campaña_de_lanzamiento_Q1_2027_redes_sociales_y_newsletter_para_agentes", `${HOME}/Dropbox/Marketing/Campaña_de_lanzamiento_Q1_2027_redes_sociales_y_newsletter_para_agentes`, "", 5),
     project("libro", "Libro", `${HOME}/Documents/libro`, "", 6),
     project("infra", "Infraestructura y costos de nube", `${HOME}/Dev/infra`, "", 7),
   ];
+
+  // Memoria: muchas notas y textos difíciles (rutas sin espacios, resúmenes largos). Vacía no enseña si algo se rompe.
+  const LONG_PATH = `${LONG_DIR}/servicios/conciliacion/reportes/conciliacion-noviembre-2026-version-final-revisada.sql`;
+  const note = (i, o = {}) => ({
+    id: `n${i}`, kind: i % 3 ? "fact" : "lesson", scope: i % 5 ? "project" : "global", project: i % 5 ? (i % 2 ? LONG_DIR : `${HOME}/Dev/pilas`) : null,
+    text: i % 4 ? `Las conciliaciones de noviembre se corren con \`npm run conciliar\`; el reporte número ${i} queda en la carpeta del mes.` : `El reporte ${i} sale de ${LONG_PATH} y se manda cada lunes al equipo de cobranza.`,
+    source: null, createdAt: now - i * DAY, updatedAt: now - i * 5 * H, uses: i % 7, lastUsed: i % 7 ? now - i * H : null, helpful: 0, state: i < 5 ? "new" : "active", origin: "retro",
+    useful: i % 4, notUseful: i % 2, pinned: i === 6, tags: i % 6 ? [] : ["conciliacion"], expiresAt: null, archivedAt: null, vector: true, inNotebook: i === 6 || i === 11, notebookOff: false,
+    reinforcedAt: now - i * DAY, stale: false, evidenceShown: [], missing: [], doubtWhy: null, pendingWhy: null, ...o,
+  });
+  const NOTES = Array.from({ length: 140 }, (_, i) => note(i));
+  const EPISODE = "Se concilió noviembre contra los tres bancos y quedaron 312 movimientos por aclarar; se corrigió el redondeo de los pagos en parcialidades, se agregó la prueba que faltaba y se dejó el informe listo para la junta del lunes, con la lista de pólizas que cambian de aseguradora en enero.";
+  const MEMORIA = {
+    notes: NOTES, episodes: 12, core: { path: `${HOME}/.pilas/agent/memory/core.md`, text: "- Escribe en español de México; directo.\n- En los proyectos se usa npm.", tokens: 24, cap: 150 },
+    retros: Array.from({ length: 6 }, (_, i) => ({ sessionFile: `s${i}`, at: now - i * DAY, model: "glm", task: { id: "t1", title: "Conciliar los pagos de pólizas de gastos médicos mayores contra los estados de cuenta" }, result: { userTurns: 14 + i, episode: { text: EPISODE }, lessons: [{ status: "saved", id: `n${i * 3}`, text: NOTES[i * 3].text }], feedback: [], skills: [] } })),
+    skippedRetros: 3, imports: [], events: [], notebooks: {}, trusted: [], tend: null,
+    places: [{ key: LONG_DIR, id: "cobranza", name: PROJECTS[1].name, archived: false }, { key: `${HOME}/Dev/pilas`, id: "pilas", name: "Pilas", archived: false }],
+    projects: PROJECTS.map((p) => ({ id: p.id, name: p.name, key: p.folder, archived: false })),
+    suggestions: [{ id: "g1", at: now, kind: "merge", notes: ["n4", "n8"], text: NOTES[4].text, detail: { score: 0.86 }, status: "open" }],
+  };
+  // Lo de Claude Code (solo lectura): un proyecto con varios repositorios y otro que solo tiene de estas.
+  const ccNote = (dir, from, i) => ({ id: `cc:${dir}/nota-${i}.md`, path: `${dir}/nota-${i}.md`, from, title: `nota ${i} sobre la conciliacion y sus pruebas`, text: i % 3 ? `Las pruebas de extremo a extremo número ${i} tardan más los lunes; conviene correrlas por partes.` : `El reporte ${i} se arma desde ${LONG_PATH}`, updatedAt: now - i * 9 * H });
+  const ccFolder = (name, n, hidden = 0) => ((dir) => ({ name, dir, hidden, notes: Array.from({ length: n }, (_, i) => ccNote(dir, name, i)) }))(`${HOME}/.claude/projects/-Users-usuario-Dev-${name}/memory`);
+  const CC = [ccFolder("plataforma-cobranza-conciliacion-bancaria-monorepo", 90, 2), ccFolder("servicio-de-reportes", 14), ccFolder("libro", 9)];
+  const CLAUDE = { folders: CC, projects: [{ id: "cobranza", dirs: [CC[0].dir, CC[1].dir] }, { id: "libro", dirs: [CC[2].dir] }] };
 
   const TITLES = [
     "Conciliar los pagos de pólizas de gastos médicos mayores contra los estados de cuenta de BBVA, Banorte y Santander del trimestre",
@@ -65,7 +90,7 @@
   TASKS[3].status = "doing";
   TASKS[4].status = "next";
   for (let i = 0; i < 8; i++) TASKS.push(mkTask(`g${i + 1}`, "general", TITLES[(i + 3) % TITLES.length], i));
-  for (let i = 0; i < 6; i++) TASKS.push(mkTask(`k${i + 1}`, "kei", `Kei: ${TITLES[(i + 5) % TITLES.length]}`, i));
+  for (let i = 0; i < 6; i++) TASKS.push(mkTask(`k${i + 1}`, "voz", `Voz: ${TITLES[(i + 5) % TITLES.length]}`, i));
   const taskById = (id) => TASKS.find((t) => t.id === id) ?? null;
 
   const RUN_ID = "r1";
@@ -377,16 +402,26 @@
     knowledge_global: () => knowledge(null),
     retro_of_run: () => null,
     // La Ficha con el proceso cerrado: las notas que entraron en el último turno.
+    memory_stamp: () => "1",
+    memory_review_count: () => 1,
     memory: (a) =>
-      a.op === "used"
-        ? {
-            notes: [
-              { id: "k3v9qz", kind: "lesson", scope: "project", text: "Las conciliaciones se corren con `npm run conciliar -- --mes=2026-11`; sin el mes toma el actual y reescribe el reporte." },
-              { id: "p7x2ma", kind: "fact", scope: "project", text: "El banco manda los archivos con el corte de las 18:00 hora de Ciudad de México." },
-              { id: "cc:/x/pruebas-lentas.md", kind: "claude", scope: "project", text: "Las pruebas de extremo a extremo tardan más los lunes; conviene correrlas por partes.", from: "plataforma-cobranza-conciliacion-bancaria-monorepo", path: "/x/pruebas-lentas.md", at: Date.UTC(2026, 11, 8, 18) },
-            ],
-          }
-        : null,
+      ({
+        overview: MEMORIA,
+        note: { events: [] },
+        search: { hits: [] },
+        probe: { ok: true, mode: "cpu" },
+        graph: { topics: [{ id: 0, label: "conciliación", words: [], size: 70 }, { id: 1, label: "reportes", words: [], size: 70 }], assign: Object.fromEntries(NOTES.map((n, i) => [n.id, i % 2])), similar: [], merged: [], noVector: [], threshold: 0.6 },
+        claude: CLAUDE,
+        "claude-note": { note: { id: `cc:${a.args?.path}`, body: `## Qué pasa\n\nTardan más los lunes porque se juntan con el cierre.\n\n- El reporte vive en \`${LONG_PATH}\`\n- Correrlas por partes\n\n${EPISODE}\n\n${EPISODE}` } },
+        "claude-search": { hits: CC[1].notes.slice(0, 3).map((n) => n.id) },
+        used: {
+          notes: [
+            { id: "k3v9qz", kind: "lesson", scope: "project", text: "Las conciliaciones se corren con `npm run conciliar -- --mes=2026-11`; sin el mes toma el actual y reescribe el reporte." },
+            { id: "p7x2ma", kind: "fact", scope: "project", text: "El banco manda los archivos con el corte de las 18:00 hora de Ciudad de México." },
+            { id: CC[0].notes[1].id, kind: "claude", scope: "project", text: "Las pruebas de extremo a extremo tardan más los lunes; conviene correrlas por partes.", from: "plataforma-cobranza-conciliacion-bancaria-monorepo", path: CC[0].notes[1].path, at: Date.UTC(2026, 11, 8, 18) },
+          ],
+        },
+      })[a.op] ?? null,
     routines_list: () => ({ routines: ROUTINES, paused: false }),
     routine_get: (a) => ROUTINES.find((r) => r.id === a.id) ?? ROUTINES[0],
     routine_runs: (a) => Array.from({ length: 8 }, (_, i) => mkRun(`rx${i}`, `t${i + 6}`, 1, i === 2 ? "failed" : "closed", { routineId: a.id, origin: "routine", unattended: true, startedAt: now - i * DAY, endedAt: now - i * DAY + 5 * MIN })),

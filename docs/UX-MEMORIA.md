@@ -655,7 +655,8 @@ Lo que cambió, en una frase: GLM lee la memoria propia de Claude Code de cada c
 - **Lo que entra es la descripción** de la nota, con su repositorio, su fecha y su ruta; quien contesta abre el archivo si le sirve.
 - **Contraseñas y llaves:** el archivo que trae una (mismos patrones que al llevar notas, §15) no se busca ni se muestra, y el prompt pide no abrirlo. Los renglones del índice con una llave se quitan. Es una detección por patrones, no una garantía: con permiso de leer, un modelo puede abrir cualquier archivo.
 - **Copia de trabajo:** `memory/claude-notes.db` guarda descripciones y vectores. Se puede borrar: se rehace sola. Se relee solo lo que cambió.
-- **La Ficha** las muestra con «De Claude Code · repositorio, fecha». No se califican: no son de Pilas.
+- **La Ficha** las muestra con «De Claude Code · repositorio, fecha». No se califican: no son de Pilas. Un clic la abre en Memoria.
+- **La sección Memoria**, en «Lo que sabe»: un selector «De Pilas · De Claude Code» (`MemoryClaude.tsx`). El número de cada proyecto suma las dos, y salen también los que solo tienen de Claude Code. Se buscan por palabras y por significado, se filtran por repositorio y se leen completas; no se editan, no se eligen ni se llevan. El archivo que trae una contraseña o una llave solo se cuenta. Las carpetas las pone Rust a partir de tus proyectos: la ventana no puede pedir otra. El mapa sigue siendo solo de lo de Pilas.
 
 ### Lo medido
 
@@ -684,7 +685,7 @@ En vivo (solo mirar, copia de la memoria), con preguntas que solo contesta la me
 - **Las de la propia carpeta no entran solas con cada mensaje.** Ya va su índice; repetirlas daría a GLM y a Claude cosas distintas.
 - **Sin modelo de embeddings no entra ninguna sola:** solo buscándola, por palabras.
 
-Falta: verlas en la sección Memoria; dárselas a los subagentes; un índice más corto para modelos locales con poco contexto.
+Falta: dárselas a los subagentes; un índice más corto para modelos locales con poco contexto.
 
 ## Fuentes
 

@@ -27,6 +27,10 @@ const OPS: &[(&str, bool, u64)] = &[
     ("note", false, 15),
     // Las notas del último turno de una conversación (la Ficha, con su proceso cerrado).
     ("used", false, 15),
+    // Lo que aprendió Claude Code en las carpetas de tus proyectos (solo lectura).
+    ("claude", false, 60),
+    ("claude-note", false, 15),
+    ("claude-search", true, 60),
     ("create", true, 60),
     ("update", true, 60),
     ("state", false, 15),
@@ -171,6 +175,10 @@ pub async fn run(db: &Db, pool: &Pool, op: &str, args: Option<Value>) -> Result<
         input["scopes"] = scope_names(db)?;
         input["version"] = json!(env!("CARGO_PKG_VERSION"));
     }
+    if matches!(op, "claude" | "claude-search") {
+        // Las carpetas salen de tus proyectos, nunca de lo que pida la ventana.
+        input["projects"] = db.projects_list(true)?.iter().map(|p| json!({ "id": p.id, "folder": p.folder })).collect();
+    }
     let env = if embeds { pool.embed_env().unwrap_or_default() } else { vec![] };
     let agent = pi::agent_dir()?;
     let mut reply = helpers::run_env(&pi::engine_dir(), &agent, "memory", &input, Duration::from_secs(secs), &env).await?;
@@ -278,6 +286,7 @@ mod tests {
         assert!(OPS.iter().any(|(o, e, _)| *o == "create" && *e), "crear recalcula el vector");
         assert!(OPS.iter().any(|(o, e, _)| *o == "overview" && !*e), "ver no arranca el servicio de embeddings");
         assert!(!OPS.iter().any(|(o, _, _)| *o == "move-project"), "mover notas no se pide desde la ventana");
+        assert!(OPS.iter().any(|(o, e, _)| *o == "claude" && !*e), "ver lo de Claude Code no arranca el servicio de embeddings");
     }
 
     #[test]
