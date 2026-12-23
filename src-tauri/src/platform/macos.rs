@@ -481,7 +481,8 @@ pub mod mem {
             assert!(hijos.contains(&grande.id()) && hijos.contains(&chico.id()), "{hijos:?}");
             assert!((256..1024).contains(&g), "perl: {g} MB");
             assert!(c < 32, "sleep: {c} MB");
-            assert_eq!(ambos, g + c);
+            // Cada cifra viene redondeada a MB: la suma puede diferir en 1.
+            assert!(ambos.abs_diff(g + c) <= 1, "{ambos} MB juntos, {g} + {c} por separado");
             assert_eq!(usage_mb(&[]), Some((0, 0)));
             assert_eq!(usage_mb(&[grande.id()]), None, "un proceso que ya no existe");
 
