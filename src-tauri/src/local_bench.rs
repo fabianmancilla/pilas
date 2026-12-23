@@ -34,7 +34,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::gguf::{read_gguf, shards, GgufInfo};
-use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, ENGINE};
+use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, ENGINE, NIVELES};
 
 // ───────────────────────────── Estado que ve la UI ─────────────────────────────
 
@@ -286,9 +286,11 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     }
     facts.push(format!("aprendió con {}K de contexto", train / 1024));
     facts.push(if tools { "su plantilla sabe usar herramientas".into() } else { "su plantilla no menciona herramientas".into() });
+    let thinks = facts.len();
     facts.push(match thinking {
         Thinking::None => "no razona aparte".into(),
-        _ => "razona aparte (se puede apagar)".into(),
+        Thinking::ReasoningEffort => "razona aparte, por niveles".into(),
+        _ => "razona aparte (se puede apagar)".to_string(),
     });
     facts.push(if projector.is_some() { "lee imágenes".into() } else { "sin imágenes".into() });
     if info.mtp_layers.is_some_and(|n| n > 0) {
@@ -333,12 +335,13 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     // Lo que se le deja a un modelo: 3/4 de la memoria de la GPU (el resto, para el sistema y lo que
     // corra a la par; con memoria unificada, pasarse congela el equipo).
     let budget = total_mb * 3 / 4;
-    let base = Base {
+    let mut base = Base {
         exe,
         model: path.to_path_buf(),
         projector: projector.clone(),
         adapter: existing.as_ref().and_then(|m| m.adaptador.clone()),
         thinking,
+        niveles: None,
     };
     let log_dir = std::env::temp_dir();
 
@@ -348,6 +351,13 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     job.set(3, "corriendo", Some(format!("cargando el modelo para medir cuánto ocupa ({}K de contexto)…", c_small / 1024)));
     let m_small = {
         let s = Server::start(&base, c_small, &BTreeMap::new(), None, &log_dir, job)?;
+        if thinking == Thinking::ReasoningEffort {
+            base.niveles = s.effort_levels();
+            if let Some(n) = &base.niveles {
+                facts[thinks] = if n[0] == "none" { "razona aparte (se puede apagar)".into() } else { format!("siempre razona: de «{}» a «{}»", n[0], n[n.len() - 1]) };
+                job.set(1, "ok", Some(facts.join(" · ")));
+            }
+        }
         s.memory_mb()
     };
     job.check()?;
@@ -484,6 +494,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         contexto: context,
         ajustes,
         pensamiento: existing.as_ref().map(|m| m.pensamiento.clone()).unwrap_or_else(|| "auto".into()),
+        niveles: base.niveles.clone(),
         medido: None,
         alta: existing.as_ref().and_then(|m| m.alta.clone()).or_else(|| Some(chrono::Local::now().format("%Y-%m-%d").to_string())),
         medicion: Some(Medicion {
@@ -678,12 +689,16 @@ struct Base {
     projector: Option<String>,
     adapter: Option<String>,
     thinking: Thinking,
+    /// Los niveles que acepta su plantilla (`Server::effort_levels`).
+    niveles: Option<Vec<String>>,
 }
 
 struct Server {
     child: Child,
     port: u16,
     thinking: Thinking,
+    /// El razonamiento más bajo que acepta: `none`, o el primero de sus niveles.
+    effort: String,
 }
 
 impl Drop for Server {
@@ -697,7 +712,8 @@ impl Drop for Server {
 struct RunResult {
     speed: f64,
     read: f64,
-    texts: Vec<String>,
+    /// Por respuesta: lo que razonó y lo que contestó.
+    texts: Vec<[String; 2]>,
     /// Por respuesta: (texto de cada token, diferencia de logprob entre el 1.º y el 2.º).
     tokens: Vec<Vec<(String, f64)>>,
 }
@@ -737,7 +753,8 @@ impl Server {
         crate::platform::prepare_std(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("no pude lanzar el motor: {e}"))?;
         crate::platform::tie_std(&child);
-        let mut s = Server { child, port, thinking: base.thinking };
+        let effort = base.niveles.as_ref().and_then(|n| n.first().cloned()).unwrap_or_else(|| "none".into());
+        let mut s = Server { child, port, thinking: base.thinking, effort };
         let t0 = Instant::now();
         loop {
             if job.stopped() {
@@ -745,7 +762,7 @@ impl Server {
             }
             if let Ok(Some(status)) = s.child.try_wait() {
                 let tail = std::fs::read_to_string(log_dir.join(format!("pilas-medir-{port}.log"))).unwrap_or_default();
-                let why = tail.lines().rev().find(|l| l.contains("error") || l.contains("failed") || l.contains("unknown")).unwrap_or("").trim().to_string();
+                let why = why_failed(&tail);
                 return Err(format!("el motor no pudo cargarlo (código {:?}){}", status.code(), if why.is_empty() { String::new() } else { format!(": {why}") }));
             }
             if let Ok((200, _)) = http(port, "", "GET", "/health", None, Duration::from_secs(2)) {
@@ -766,9 +783,23 @@ impl Server {
     fn kwargs(&self) -> Value {
         match self.thinking {
             Thinking::Qwen | Thinking::EnableThinking => json!({ "enable_thinking": false }),
-            Thinking::ReasoningEffort => json!({ "reasoning_effort": "none" }),
+            Thinking::ReasoningEffort => json!({ "reasoning_effort": self.effort }),
             Thinking::None => json!({}),
         }
+    }
+
+    /// Qué niveles de `reasoning_effort` acepta su plantilla: se le pide armar un mensaje con cada uno (no
+    /// genera nada). `None` si no revisa el nivel, porque entonces los acepta todos.
+    fn effort_levels(&self) -> Option<Vec<String>> {
+        let accepts = |n: &str| {
+            let body = json!({ "messages": [{ "role": "user", "content": "hola" }], "chat_template_kwargs": { "reasoning_effort": n } }).to_string();
+            http(self.port, "", "POST", "/apply-template", Some(&body), Duration::from_secs(20)).is_ok_and(|(code, _)| code == 200)
+        };
+        if accepts("pilas-no-existe") {
+            return None;
+        }
+        let ok: Vec<String> = NIVELES.iter().filter(|n| accepts(n)).map(|n| n.to_string()).collect();
+        (!ok.is_empty()).then_some(ok)
     }
 
     fn chat(&self, body: Value, timeout: Duration) -> Result<Value, String> {
@@ -796,7 +827,8 @@ impl Server {
                 body["top_logprobs"] = json!(2);
             }
             let v = self.chat(body, Duration::from_secs(600))?;
-            let text = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("").to_string();
+            let part = |k: &str| v.pointer(&format!("/choices/0/message/{k}")).and_then(Value::as_str).unwrap_or("").to_string();
+            let text = [part("reasoning_content"), part("content")];
             gen_n += v.pointer("/timings/predicted_n").and_then(Value::as_f64).unwrap_or(0.0);
             gen_ms += v.pointer("/timings/predicted_ms").and_then(Value::as_f64).unwrap_or(0.0);
             if i == 0 {
@@ -825,7 +857,7 @@ impl Server {
     fn tool_test(&self) -> Result<(), String> {
         let tools = json!([{ "type": "function", "function": { "name": "leer_archivo", "description": "Lee un archivo de texto y devuelve su contenido.", "parameters": { "type": "object", "properties": { "ruta": { "type": "string", "description": "Ruta del archivo" } }, "required": ["ruta"] } } }]);
         let ask = json!({ "role": "user", "content": "Lee el archivo notas.txt con la herramienta y dime qué número contiene. Responde solo el número." });
-        let v = self.chat(json!({ "messages": [ask], "tools": tools, "max_tokens": 512, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
+        let v = self.chat(json!({ "messages": [ask], "tools": tools, "max_tokens": 1024, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
         let call = v.pointer("/choices/0/message/tool_calls/0").cloned().ok_or("no usó la herramienta")?;
         let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
         let args: Value = call.pointer("/function/arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
@@ -834,7 +866,7 @@ impl Server {
         }
         let id = call.get("id").and_then(Value::as_str).unwrap_or("llamada-1").to_string();
         let msgs = json!([ask, { "role": "assistant", "content": "", "tool_calls": [call] }, { "role": "tool", "tool_call_id": id, "content": "El número guardado es 4721." }]);
-        let v = self.chat(json!({ "messages": msgs, "tools": tools, "max_tokens": 256, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
+        let v = self.chat(json!({ "messages": msgs, "tools": tools, "max_tokens": 1024, "temperature": 0, "chat_template_kwargs": self.kwargs() }), Duration::from_secs(300))?;
         let text = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
         if text.contains("4721") {
             Ok(())
@@ -842,6 +874,14 @@ impl Server {
             Err("usó la herramienta pero no respondió con lo que devolvió".into())
         }
     }
+}
+
+/// La causa en el registro de llama.cpp: el primer error con detalle («unknown projector type: …»); los de
+/// después («exiting due to model loading error») solo dicen que no arrancó.
+fn why_failed(log: &str) -> String {
+    let is = |l: &&str, words: &[&str]| words.iter().any(|w| l.contains(w));
+    let line = log.lines().find(|l| is(l, &["error: ", "unknown ", "unsupported "])).or_else(|| log.lines().rev().find(|l| is(l, &["error", "failed"]))).unwrap_or("");
+    line.rsplit("error: ").next().unwrap_or(line).trim().to_string()
 }
 
 /// Compara textos: `identico` o `cambia` (sin probabilidades).
@@ -860,11 +900,14 @@ const NEAR_TIE: f64 = 0.15;
 fn compare_with_probs(reference: &RunResult, other: &RunResult) -> String {
     let mut tie = false;
     for (i, (a, b)) in reference.texts.iter().zip(&other.texts).enumerate() {
-        if a == b {
-            continue;
-        }
-        let at = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+        // Lo primero que cambia: lo que sigue es consecuencia.
+        let Some((a, b)) = a.iter().zip(b).find(|(a, b)| a != b) else { continue };
         let Some(tokens) = reference.tokens.get(i) else { return "cambia".into() };
+        // Los tokens traen también las marcas del modelo («<|channel|>…») y, antes de la respuesta, el razonamiento.
+        let raw: String = tokens.iter().map(|(t, _)| t.as_str()).collect();
+        let head: String = a.chars().take(24).collect();
+        let start = raw.find(&head).map(|n| raw[..n].chars().count()).unwrap_or(0);
+        let at = start + a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
         // El token de la referencia donde empieza la diferencia.
         let mut pos = 0usize;
         let mut margin = f64::INFINITY;
@@ -894,7 +937,7 @@ mod tests {
     use super::*;
 
     fn run(texts: &[&str], tokens: Vec<Vec<(&str, f64)>>) -> RunResult {
-        RunResult { speed: 1.0, read: 1.0, texts: texts.iter().map(|s| s.to_string()).collect(), tokens: tokens.into_iter().map(|v| v.into_iter().map(|(t, m)| (t.to_string(), m)).collect()).collect() }
+        RunResult { speed: 1.0, read: 1.0, texts: texts.iter().map(|s| s.split_once('|').map(|(r, c)| [r.to_string(), c.to_string()]).unwrap_or_else(|| [String::new(), s.to_string()])).collect(), tokens: tokens.into_iter().map(|v| v.into_iter().map(|(t, m)| (t.to_string(), m)).collect()).collect() }
     }
 
     #[test]
@@ -903,6 +946,20 @@ mod tests {
         assert_eq!(compare_with_probs(&reference, &run(&["hola mundo", "dos"], vec![])), "identico");
         assert_eq!(compare_with_probs(&reference, &run(&["hola gente", "dos"], vec![])), "empate", "difiere donde la referencia dudaba");
         assert_eq!(compare_with_probs(&reference, &run(&["adios", "dos"], vec![])), "cambia", "difiere donde estaba segura");
+        // Con razonamiento y marcas del modelo: la posición se busca en lo que de verdad escribió.
+        let thinks = run(&["pienso algo|digo esto"], vec![vec![("<|channel|>", 9.0), ("pienso", 5.0), (" algo", 0.05), ("<|message|>", 9.0), ("digo", 4.0), (" esto", 0.02)]]);
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|digo esto"], vec![])), "identico");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso mucho|digo otra cosa"], vec![])), "empate", "dudaba al razonar");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|digo aquello"], vec![])), "empate", "dudaba al contestar");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|callo"], vec![])), "cambia");
+    }
+
+    #[test]
+    fn la_causa_y_no_la_consecuencia() {
+        let log = "0.04 E mtmd_get_memory_usage: error: load_hparams: unknown projector type: muse-glimmer-1.5\n0.04 E srv load_model: failed to load multimodal model\n0.18 E srv server_run_i: exiting due to model loading error";
+        assert_eq!(why_failed(log), "load_hparams: unknown projector type: muse-glimmer-1.5");
+        assert_eq!(why_failed("todo bien\nE failed to allocate buffer"), "E failed to allocate buffer");
+        assert_eq!(why_failed("nada"), "");
     }
 
     #[test]

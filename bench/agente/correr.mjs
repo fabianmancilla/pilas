@@ -11,7 +11,7 @@
 // o «remoto:» con un nivel de razonamiento por modelo (sin servidor; cuentas de ~/.pilas/agent), p. ej.
 //   node bench/agente/correr.mjs remoto:zai/glm-5.4@low,zai/glm-5.4@max --nivel experto
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { TAREAS as FACILES } from "./tareas.mjs";
 import { SOLUCIONES as SOL_FACILES } from "./soluciones.mjs";
@@ -39,12 +39,14 @@ function prepararRepo(dir, tarea) {
   git(dir, "init", "-q"); git(dir, "add", "-A");
   git(dir, "-c", "user.name=banco", "-c", "user.email=banco@local", "commit", "-qm", "inicio");
 }
+/** Los archivos de prueba, uno por uno: `node --test carpeta/` depende de la versión de Node. */
+const pruebas = (dir, sub) => readdirSync(join(dir, sub)).filter((f) => /\.test\.m?js$/.test(f)).map((f) => `${sub}/${f}`);
 function correrTests(dir, ocultos) {
   const d = join(dir, "test-oculto");
   rmSync(d, { recursive: true, force: true });
   materializar(d, ocultos);
   // --test-timeout: una solución que deja promesas colgadas falla en segundos, no a los 90.
-  const r = spawnSync(process.execPath, ["--test", "--test-timeout=10000", "--test-reporter=tap", "test-oculto/"], { cwd: dir, encoding: "utf8", timeout: 90000 });
+  const r = spawnSync(process.execPath, ["--test", "--test-timeout=10000", "--test-reporter=tap", ...pruebas(dir, "test-oculto")], { cwd: dir, encoding: "utf8", timeout: 90000 });
   const out = (r.stdout ?? "") + (r.stderr ?? "");
   const n = (k) => Number(out.match(new RegExp(`^# ${k} (\\d+)`, "m"))?.[1] ?? 0);
   return { ok: r.status === 0, pass: n("pass"), fail: n("fail"), salida: r.status === 0 ? "" : out.slice(-1500) };
@@ -59,7 +61,7 @@ if (process.argv.includes("--verificar")) {
     const antes = correrTests(dir, t.ocultos);
     materializar(dir, SOLUCIONES[t.id] ?? {});
     const despues = correrTests(dir, t.ocultos);
-    const vis = existsSync(join(dir, "test")) ? spawnSync(process.execPath, ["--test", "test/"], { cwd: dir, encoding: "utf8" }).status === 0 : true;
+    const vis = existsSync(join(dir, "test")) ? spawnSync(process.execPath, ["--test", ...pruebas(dir, "test")], { cwd: dir, encoding: "utf8" }).status === 0 : true;
     const bien = !antes.ok && despues.ok && vis;
     if (!bien) mal++;
     console.log(`${bien ? "ok " : "MAL"} ${t.id}: inicial ${antes.pass}/${antes.pass + antes.fail} · referencia ${despues.pass}/${despues.pass + despues.fail} · visibles ${vis ? "ok" : "fallan"}${despues.ok ? "" : "\n" + despues.salida}`);

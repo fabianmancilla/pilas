@@ -572,7 +572,7 @@ export function LocalModelPage({ id }: { id: string }) {
                 ))}
                 <div>
                   <span>Razonamiento</span>
-                  <b>{v.razona ? "lo pide la tarea" : "no razona aparte"}</b>
+                  <b>{v.siempreRazona ? "siempre; la tarea elige cuánto" : v.razona ? "lo pide la tarea" : "no razona aparte"}</b>
                 </div>
                 <div>
                   <span>Imágenes</span>

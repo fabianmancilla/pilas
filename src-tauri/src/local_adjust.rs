@@ -382,6 +382,7 @@ mod tests {
             contexto: 65536,
             ajustes: BTreeMap::from([("temp".to_string(), json!(1.0)), ("top-p".into(), json!(0.95)), ("cache-reuse".into(), json!(256))]),
             pensamiento: "auto".into(),
+            niveles: None,
             medido: None,
             alta: Some("2026-12-11".into()),
             medicion: Some(Medicion {

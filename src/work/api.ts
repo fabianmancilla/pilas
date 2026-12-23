@@ -805,6 +805,8 @@ export type LocalModelView = {
   aceleracion: string | null;
   adaptador: boolean;
   razona: boolean;
+  /** Su plantilla no deja apagar el razonamiento: solo elegir cuánto. */
+  siempreRazona?: boolean;
   muestreo: [string, string][];
   medido: string | null;
   medicion: LocalMeasure | null;

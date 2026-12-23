@@ -63,11 +63,11 @@ pub const ENGINE: EngineBuild = EngineBuild {
 /// Digest del tar.gz confirmado con la API de GitHub y descargándolo; el de `llama-server`, extraído.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const ENGINE: EngineBuild = EngineBuild {
-    name: "llama.cpp Metal (ggml-org b13146)",
-    dir: "llamacpp-metal/b13146",
-    exe_sha256: "4f93ed7028b726f0df2db407d81621d939c7afff92625abd48ae1bba8f74bed6",
-    zip_url: "https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-arm64.tar.gz",
-    zip_sha256: "e00958feecabd205a904fe6a3bab7083ec39bd47ee2915cb926d810cda1f8c32",
+    name: "llama.cpp Metal (ggml-org b13656)",
+    dir: "llamacpp-metal/b13656",
+    exe_sha256: "b98ac18a32c1f421253cdf26b304884469a9f40f585d1bab8579544ca3a3108f",
+    zip_url: "https://github.com/ggml-org/llama.cpp/releases/download/b13656/llama-b13656-bin-macos-arm64.tar.gz",
+    zip_sha256: "4b1d5e8023ec516558b4bb900bee3c2746a64fb86d8c606c54034f05ca635013",
 };
 
 /// Mac con Intel y Linux: sin motor. El build x64 de ggml-org para Mac corre solo en CPU (sin Metal).
@@ -129,6 +129,10 @@ pub struct LocalModel {
     /// `auto` (de la plantilla), `qwen`, `enable_thinking`, `reasoning_effort` o `ninguno`.
     #[serde(default = "auto")]
     pub pensamiento: String,
+    /// Con `reasoning_effort`: los niveles que acepta su plantilla (`none` = se puede apagar), preguntados al
+    /// motor al darlo de alta. Vacío: sin medir, o los acepta todos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niveles: Option<Vec<String>>,
     /// Lo medido al darlo de alta, para mostrarlo (texto libre).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub medido: Option<String>,
@@ -241,6 +245,17 @@ pub fn thinking_from_template(template: &str) -> Thinking {
     }
 }
 
+/// Los niveles con nombre que puede tener una plantilla, de menos a más. Son los de Pi; `none` es «apagado».
+pub const NIVELES: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// El `thinkingLevelMap` de Pi. Con los niveles medidos, los que la plantilla rechaza van en `null` (Pi no los
+/// ofrece y usa el más cercano): mandarlos rompe la conversación con un error de la plantilla.
+fn level_map(niveles: Option<&[String]>) -> Value {
+    let Some(ok) = niveles.filter(|n| !n.is_empty()) else { return json!({ "off": "none" }) };
+    let map = NIVELES.iter().map(|n| (if *n == "none" { "off" } else { n }.to_string(), if ok.iter().any(|x| x == n) { json!(n) } else { Value::Null }));
+    Value::Object(map.collect())
+}
+
 pub(crate) fn thinking_for(m: &LocalModel, template: Option<&str>) -> Thinking {
     thinking_of(m, template)
 }
@@ -319,7 +334,7 @@ pub fn provider_json(models: &[Ready], port: u16, key: &str) -> Value {
                 Thinking::Qwen => Some(json!({ "thinkingFormat": "qwen-chat-template" })),
                 Thinking::EnableThinking => Some(json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "enable_thinking": { "$var": "thinking.enabled" } } })),
                 Thinking::ReasoningEffort => {
-                    o["thinkingLevelMap"] = json!({ "off": "none" });
+                    o["thinkingLevelMap"] = level_map(m.niveles.as_deref());
                     Some(json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "reasoning_effort": { "$var": "thinking.effort" } } }))
                 }
                 Thinking::None => None,
@@ -1097,6 +1112,8 @@ pub struct ModelView {
     pub aceleracion: Option<String>,
     pub adaptador: bool,
     pub razona: bool,
+    /// Su plantilla no deja apagar el razonamiento: solo elegir cuánto.
+    pub siempre_razona: bool,
     /// Ajustes de muestreo para mostrar (temperatura, top-p…).
     pub muestreo: Vec<(String, String)>,
     pub medido: Option<String>,
@@ -1160,6 +1177,7 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
     let file_name = main.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let labels = [("temp", "Temperatura"), ("top-p", "Top-p"), ("top-k", "Top-k"), ("min-p", "Min-p"), ("repeat-penalty", "Penalización por repetir")];
     let muestreo = labels.iter().filter_map(|(k, label)| m.ajustes.get(*k).map(|v| (label.to_string(), ini_value(v)))).collect();
+    let thinking = thinking_of(m, info.and_then(|i| i.chat_template.as_deref()));
     ModelView {
         id: m.id.clone(),
         nombre: m.nombre.clone(),
@@ -1173,7 +1191,8 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
         imagenes: m.proyector.is_some(),
         aceleracion: acceleration_of(m),
         adaptador: m.adaptador.is_some(),
-        razona: thinking_of(m, info.and_then(|i| i.chat_template.as_deref())) != Thinking::None,
+        razona: thinking != Thinking::None,
+        siempre_razona: thinking == Thinking::ReasoningEffort && m.niveles.as_ref().is_some_and(|n| !n.is_empty() && !n.iter().any(|x| x == "none")),
         muestreo,
         medido: m.medido.clone(),
         memoria_mb: m.medicion.as_ref().and_then(|x| x.memoria_mb).or(seen_mb),
@@ -1571,7 +1590,13 @@ pub(crate) mod tests {
         assert_eq!(m[1]["compat"]["chatTemplateKwargs"]["enable_thinking"]["$var"], "thinking.enabled");
         assert_eq!(m[1]["input"], json!(["text"]));
         assert_eq!(m[2]["compat"]["chatTemplateKwargs"]["reasoning_effort"]["$var"], "thinking.effort");
-        assert_eq!(m[2]["thinkingLevelMap"]["off"], "none");
+        assert_eq!(m[2]["thinkingLevelMap"], json!({ "off": "none" }), "sin medir, como siempre");
+        // Una plantilla que no se deja apagar: Pi no ofrece lo que rechaza y sí los que tiene de más.
+        let mut glimmer = qwen();
+        glimmer.thinking = Thinking::ReasoningEffort;
+        glimmer.model.niveles = Some(["low", "medium", "high", "xhigh"].map(String::from).to_vec());
+        let g = &provider_json(&[glimmer], 9123, "llave")["models"][0]["thinkingLevelMap"];
+        assert_eq!(*g, json!({ "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }));
         assert_eq!(m[3]["reasoning"], false);
         assert!(m[3].get("compat").is_none());
         assert_eq!(m[3]["maxTokens"], 1024);

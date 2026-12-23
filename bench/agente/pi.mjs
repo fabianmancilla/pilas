@@ -12,6 +12,15 @@ export const ENGINE = join(REPO, "engine");
 const CLI = join(ENGINE, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 export const SCRATCH = process.env.BANCO_DIR || join(tmpdir(), "pilas-banco-agente");
 export const PORT = Number(process.env.BANCO_PUERTO ?? 8095);
+const WIN = process.platform === "win32";
+/** El motor de Pilas en esta plataforma (`ENGINE` en src-tauri/src/local.rs); BANCO_MOTOR usa otro. */
+const MOTORES = process.env.PILAS_MOTORES_DIR || join(homedir(), ".pilas", "motores");
+const MOTOR = process.env.BANCO_MOTOR || (WIN ? join(MOTORES, "llamacpp-rocm-lemonade", "b1412", "llama-server.exe") : join(MOTORES, "llamacpp-metal", "b13656", "llama-server"));
+/** Cierra un proceso y sus hijos (en Windows no basta con cerrar al padre). */
+function cerrar(p) {
+  if (WIN) return void spawnSync("taskkill", ["/T", "/F", "/PID", String(p.pid)]);
+  try { process.kill(-p.pid, "SIGKILL"); } catch { p.kill("SIGKILL"); }
+}
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 
@@ -20,6 +29,7 @@ export const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? pr
 // desde la que se corre el banco (Hermes deja un rg en WindowsApps que bash no puede ejecutar).
 export function entornoPilas() {
   const env = { ...process.env };
+  if (!WIN) return env;
   delete env.MSYS_NO_PATHCONV; delete env.MSYS2_ARG_CONV_EXCL;
   const temp = join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Temp");
   for (const k of ["TEMP", "TMP"]) if (!/^[A-Za-z]:[\\/]/.test(env[k] ?? "")) env[k] = temp;
@@ -31,10 +41,9 @@ export function entornoPilas() {
 /** Los modelos locales de Pilas tal como corren: el servidor sale de ~/.pilas/motores/modelos.json y lo
  * que ve Pi del proveedor `local` del models.json que generó Pilas (--agente <carpeta> para otra instancia). */
 export function delRegistro() {
-  const reg = JSON.parse(readFileSync(join(homedir(), ".pilas", "motores", "modelos.json"), "utf8"));
+  const reg = JSON.parse(readFileSync(join(MOTORES, "modelos.json"), "utf8"));
   const agente = arg("--agente") ?? join(homedir(), ".pilas", "agent");
   const pi = JSON.parse(readFileSync(join(agente, "models.json"), "utf8")).providers?.local?.models ?? [];
-  const exe = join(homedir(), ".pilas", "motores", "llamacpp-rocm-lemonade", "b1412", "llama-server.exe");
   return reg.modelos.map((m) => {
     const vista = pi.find((x) => x.id === m.id);
     if (!vista) throw new Error(`${m.id} no está en ${join(agente, "models.json")}: abre Pilas una vez (lo genera) o usa --agente`);
@@ -43,7 +52,7 @@ export function delRegistro() {
     if (m.adaptador) args.push("--lora", m.adaptador);
     if (m.borrador) args.push("-md", m.borrador, "-ngld", "99");
     for (const [k, v] of Object.entries(m.ajustes ?? {})) v === true ? args.push("--" + k) : v !== false && args.push("--" + k, String(v));
-    return { nombre: m.id, exe, args, thinking: vista.reasoning ? "high" : "off", compat: vista.compat, contexto: m.contexto };
+    return { nombre: m.id, exe: MOTOR, args, thinking: vista.reasoning ? "high" : "off", compat: vista.compat, niveles: vista.thinkingLevelMap, contexto: m.contexto };
   });
 }
 
@@ -83,7 +92,7 @@ export function agentDir(c) {
   if (existsSync(join(real, "subagents.json"))) cpSync(join(real, "subagents.json"), join(d, "subagents.json"));
   writeFileSync(join(d, "models.json"), JSON.stringify({ providers: { banco: {
     baseUrl: `http://127.0.0.1:${PORT}/v1`, api: "openai-completions", apiKey: "local",
-    models: [{ id: "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: 16384, compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
+    models: [{ id: "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: 16384, ...(c.niveles ? { thinkingLevelMap: c.niveles } : {}), compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
   } } }, null, 2));
   return d;
 }
@@ -92,7 +101,7 @@ export async function servidor(c) {
   if (c.remoto) return { srv: null, st: { parseErr: 0, tail: "", acc: 0, gen: 0 }, arranque: 0 };
   const log = join(SCRATCH, `servidor-${c.nombre}.log`);
   writeFileSync(log, "");
-  const srv = spawn(c.exe, [...c.args, "--host", "127.0.0.1", "--port", String(PORT), "--no-webui", "--jinja"], { stdio: ["ignore", "pipe", "pipe"] });
+  const srv = spawn(c.exe, [...c.args, "--host", "127.0.0.1", "--port", String(PORT), "--no-webui", "--jinja"], { stdio: ["ignore", "pipe", "pipe"], detached: !WIN });
   const st = { parseErr: 0, tail: "", acc: 0, gen: 0 };
   const on = (d) => {
     const s = d.toString(); appendFileSync(log, s); st.tail = (st.tail + s).slice(-3000);
@@ -112,7 +121,7 @@ export async function servidor(c) {
 
 export async function apagar(srv) {
   if (!srv) return;
-  srv.kill(); spawnSync("taskkill", ["/T", "/F", "/PID", String(srv.pid)]); await sleep(5000);
+  srv.kill(); await sleep(WIN ? 0 : 1500); cerrar(srv); await sleep(5000);
 }
 
 /** Un pedido a Pi en `dir`. Devuelve herramientas, errores, turnos, tokens, tiempo y el texto de las respuestas. */
@@ -120,7 +129,7 @@ export async function correrPi(c, agent, prompt, dir, st, { limiteMs = 15 * 6000
   const exts = readdirSync(join(ENGINE, "extensions")).filter((f) => /\.(ts|js)$/.test(f))
     .flatMap((f) => ["-e", join(ENGINE, "extensions", f)]);
   const pi = spawn(process.execPath, [CLI, "--mode", "rpc", "--no-session", "--agent-dir", agent, ...exts], {
-    cwd: dir, stdio: ["pipe", "pipe", "pipe"],
+    cwd: dir, stdio: ["pipe", "pipe", "pipe"], detached: !WIN,
     env: { ...entornoPilas(), PI_SKIP_VERSION_CHECK: "1", PI_CODING_AGENT_DIR: agent, PILAS_PERMISSIONS: "auto", PILAS_DESKTOP: "0", PILAS_RETRO: "0", PILAS_RETRO_CATCHUP: "0", PILAS_RETRO_MIN_TURNS: "99", ...env },
   });
   const r = { herramientas: {}, errores: {}, erroresTexto: [], llamadasModelo: 0, dialogos: 0, abortada: false, respuestas: [] };
@@ -169,7 +178,7 @@ export async function correrPi(c, agent, prompt, dir, st, { limiteMs = 15 * 6000
   r.erroresParseo = st.parseErr - parse0;
   r.aceptacion = st.gen > gen0 ? +((st.acc - acc0) / (st.gen - gen0)).toFixed(3) : null;
   pi.stdin.end(); await sleep(1500);
-  spawnSync("taskkill", ["/T", "/F", "/PID", String(pi.pid)]);
+  cerrar(pi);
   if (stderr.includes("Error") && !r.llamadasModelo) r.stderr = stderr.slice(-600);
   return r;
 }
