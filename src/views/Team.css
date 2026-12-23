@@ -278,6 +278,11 @@
 .lm-engine b { font-size: var(--fs-body); }
 .lm-engine small { grid-column: 2 / -1; display: block; font-size: var(--fs-meta); color: var(--muted); line-height: 1.45; }
 .lm-engine code { font: var(--fs-meta) var(--mono); }
+.lm-engine small.lm-err { color: var(--err); }
+/* El modelo recomendado: misma fila que el motor */
+.lm-get > .ic { color: var(--text-2); }
+.lm-get b { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: var(--w-name); }
+.lm-get small { font-variant-numeric: tabular-nums; }
 
 /* Página de un modelo */
 .lm-page { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; height: 100%; }

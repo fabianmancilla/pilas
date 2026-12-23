@@ -22,6 +22,9 @@ import {
   localFound,
   localLive,
   localModels,
+  localRecommended,
+  localRecommendedDownload,
+  localRecommendedStop,
   localRemove,
   localReveal,
   localUnload,
@@ -33,6 +36,7 @@ import {
   type LocalModelView,
   type LocalModels,
   type LocalPublisher,
+  type LocalRecommended,
   type LocalTrial,
   type ModelInfo,
 } from "../work/api";
@@ -126,11 +130,11 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
       const freed = live!.usedMb;
       await localUnload(stopRuns);
       setConfirm(false);
-      notify(`${name(cur!.id)} descargado${freed ? `: ${gb(freed)} libres` : ""}${stopRuns && who ? ` · «${who.title}» quedó para continuar después` : ""}`);
+      notify(`${name(cur!.id)} ya no ocupa memoria${freed ? `: ${gb(freed)} libres` : ""}${stopRuns && who ? ` · «${who.title}» quedó para continuar después` : ""}`);
       onChanged();
     } catch (e) {
       if (!stopRuns && users.length) setConfirm(true);
-      else notify(needsRestart(e) ? "Reinicia Pilas para poder descargar modelos desde aquí" : errText(e), { tone: "error" });
+      else notify(needsRestart(e) ? "Reinicia Pilas para poder liberar la memoria desde aquí" : errText(e), { tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -154,14 +158,14 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
             ""
           ) : (
             <>
-              cargado, sin tareas <span className="sep">·</span> se descarga solo tras 10 min sin uso
+              cargado, sin tareas <span className="sep">·</span> sale de la memoria tras 10 min sin uso
             </>
           )}
         </span>
         {mem}
         {!cur.loading && (
-          <Button size="sm" icon="arrowDown" disabled={busy} aria-expanded={confirm} onClick={() => (users.length ? setConfirm((v) => !v) : void unload(false))}>
-            Descargar ahora
+          <Button size="sm" disabled={busy} aria-expanded={confirm} onClick={() => (users.length ? setConfirm((v) => !v) : void unload(false))}>
+            Liberar memoria
           </Button>
         )}
       </div>
@@ -174,7 +178,7 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
             Cancelar
           </Button>
           <Button size="sm" variant="danger" sending={busy} onClick={() => void unload(true)}>
-            Detener {users.length > 1 ? "las tareas" : "la tarea"} y descargar
+            Detener {users.length > 1 ? "las tareas" : "la tarea"} y liberar memoria
           </Button>
         </div>
       )}
@@ -259,6 +263,90 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
   );
 }
 
+/** «faltan 12 min»: redondeado, porque la red cambia. */
+export function timeLeft(bytes: number, perSecond: number | null | undefined) {
+  if (!perSecond || bytes <= 0) return null;
+  const min = Math.ceil(bytes / perSecond / 60);
+  if (min <= 1) return "falta un minuto";
+  if (min < 60) return `faltan ${min} min`;
+  const h = Math.floor(min / 60);
+  const m = Math.round((min % 60) / 10) * 10;
+  return `faltan ${h} h${m ? ` ${m} min` : ""}`;
+}
+
+/** El modelo recomendado para este equipo: descargarlo (se puede detener y continuar) y darlo de alta. */
+export function RecommendedRow({ engineReady, onPath }: { engineReady: boolean; onPath?: (ruta: string | null) => void }) {
+  const [rec, setRec] = useState<LocalRecommended | null>(null);
+  const [asking, setAsking] = useState(false);
+  const state = rec?.descarga?.estado;
+  const busy = asking || state === "bajando" || state === "verificando";
+  const load = useCallback(async () => {
+    try {
+      const r = await localRecommended();
+      setRec(r);
+      onPath?.(r?.ruta ?? null);
+    } catch {
+      /* Rust de antes: sin recomendado */
+    }
+  }, [onPath]);
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(() => void load(), busy ? 1000 : 5000);
+    return () => window.clearInterval(t);
+  }, [load, busy]);
+  if (!rec) return null;
+  const left = rec.bytes - rec.hecho;
+  const pct = Math.min(100, (rec.hecho / rec.bytes) * 100);
+  const started = rec.hecho > 0;
+  async function run(what: () => Promise<unknown>) {
+    setAsking(true);
+    try {
+      await what();
+      await load();
+    } catch (e) {
+      notify(needsRestart(e) ? "Reinicia Pilas para poder descargar modelos" : errText(e), { tone: "error" });
+    } finally {
+      setAsking(false);
+    }
+  }
+  const progress = [`${size(rec.hecho)} de ${size(rec.bytes)}`, rec.descarga?.porSegundo ? `${size(rec.descarga.porSegundo)} por segundo` : null, timeLeft(left, rec.descarga?.porSegundo)];
+  return (
+    <div className="lm-engine lm-get">
+      {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="chip" />}
+      <b>
+        {rec.nombre}
+        <span className="m-fact">recomendado para este equipo</span>
+      </b>
+      {rec.descargado ? (
+        <Button size="sm" variant="primary" disabled={!engineReady} title={engineReady ? undefined : "Primero el motor"} onClick={() => void run(async () => { await localEnroll(rec.ruta); navigate({ kind: "team", tab: "models", model: "@alta" }); })}>
+          Dar de alta
+        </Button>
+      ) : busy ? (
+        <Button size="sm" variant="ghost" onClick={() => void run(localRecommendedStop)}>
+          Detener
+        </Button>
+      ) : (
+        <Button size="sm" variant={engineReady ? "primary" : "secondary"} icon="arrowDown" onClick={() => void run(localRecommendedDownload)}>
+          {started ? "Continuar" : `Descargar ${size(rec.bytes)}`}
+        </Button>
+      )}
+      <small>
+        {rec.descargado
+          ? "Ya está en tu disco. Al darlo de alta, Pilas lo mide aquí unos minutos y queda en los selectores."
+          : started || busy
+            ? progress.filter(Boolean).join(" · ")
+            : `De los que hemos probado, el que mejor trabaja con la memoria de este equipo: usa unos ${rec.memoriaGb} GB cuando está cargado. Lo publica ${rec.publicador} (${rec.cuantizacion}); Pilas comprueba su huella y puedes detener la descarga y continuarla después.`}
+      </small>
+      {rec.descarga?.detalle && !rec.descargado && <small className={state === "error" ? "lm-err" : ""}>{rec.descarga.detalle}</small>}
+      {!rec.descargado && (started || busy) && (
+        <div className="lm-bar" role="progressbar" aria-label={`Descarga de ${rec.nombre}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+          <i style={{ width: `${pct}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function facts(v: LocalModelView, pubs?: Record<string, LocalPublisher>) {
   return (
     <>
@@ -293,6 +381,7 @@ export function LocalGroup({
   useText: (key: string) => { text: string; idle: boolean };
 }) {
   const { data, live, poll, reload } = local;
+  const [recommended, setRecommended] = useState<string | null>(null);
   if (!data) return null;
   const status = data.overview.status;
   const cur = current(live);
@@ -310,6 +399,7 @@ export function LocalGroup({
       <div className="team-card">
         {status.estado === "listo" && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
         {status.estado !== "listo" && <EngineRow overview={data.overview} onReady={reload} />}
+        <RecommendedRow engineReady={status.estado === "listo"} onPath={setRecommended} />
         {data.models.map((v) => {
           const key = `local/${v.id}`;
           const info = catalog.find((m) => m.provider === "local" && m.id === v.id);
@@ -363,11 +453,11 @@ export function LocalGroup({
         })}
         {data.models.length === 0 && <div className="team-note">Todavía no hay modelos dados de alta.</div>}
         <div className="team-note">
-          Pilas los arranca cuando una tarea los usa y los descarga tras 10 min sin uso; si eliges otro, el anterior se descarga primero. No hace falta LM Studio.
+          Pilas los arranca cuando una tarea los usa y los saca de la memoria tras 10 min sin uso; si eliges otro, el anterior sale primero. No hace falta LM Studio.
         </div>
       </div>
     </div>
-    <FoundGroup engineReady={status.estado === "listo"} onEnrolled={reload} />
+    <FoundGroup engineReady={status.estado === "listo"} onEnrolled={reload} hide={recommended} />
     </>
   );
 }
@@ -666,7 +756,7 @@ function TrialsTable({ pruebas }: { pruebas: LocalTrial[] }) {
 }
 
 /** «En tu disco, sin dar de alta». */
-export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; onEnrolled?: () => void }) {
+export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boolean; onEnrolled?: () => void; /** El recomendado: ya tiene su lugar arriba. */ hide?: string | null }) {
   const [list, setList] = useState<LocalFoundList | null>(null);
   const [job, setJob] = useState<EnrollJob | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -692,6 +782,7 @@ export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; 
     if (prevState === "listo") onEnrolled?.();
   }, [prevState, onEnrolled]);
   if (!list) return null;
+  const models = list.models.filter((f) => f.ruta !== hide);
   async function enroll(ruta: string) {
     try {
       await localEnroll(ruta);
@@ -706,7 +797,7 @@ export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; 
       <div className="team-ghead">
         <Icon name="search" />
         <h2 className="team-gtitle">En tu disco, sin dar de alta</h2>
-        {list.models.length > 0 && <span className="m-fact">{list.models.length}</span>}
+        {models.length > 0 && <span className="m-fact">{models.length}</span>}
         <span className="rule" />
         <span className="team-side">
           <button type="button" className="linkbtn" disabled={scanning} onClick={() => void scan()}>
@@ -715,7 +806,7 @@ export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; 
         </span>
       </div>
       <div className="team-card">
-        {list.models.map((f) => {
+        {models.map((f) => {
           const mine = job && job.ruta.replace(/\//g, "\\").toLowerCase() === f.ruta.replace(/\//g, "\\").toLowerCase() && !job.remide ? job : null;
           const pub = f.publicador ? list.publishers[f.publicador] : undefined;
           return (
@@ -762,7 +853,7 @@ export function FoundGroup({ engineReady, onEnrolled }: { engineReady: boolean; 
             </div>
           );
         })}
-        {list.models.length === 0 && <div className="team-note">No hay otros modelos en tus carpetas: todo lo que encontré ya está dado de alta.</div>}
+        {models.length === 0 && <div className="team-note">No hay otros modelos en tus carpetas: todo lo que encontré ya está dado de alta.</div>}
         <div className="team-note">
           Al darlo de alta Pilas revisa quién lo publicó y su huella, lee el archivo y mide en tu equipo cuánto contexto cabe y qué aceleración rinde <b>sin cambiar ni una palabra</b> de lo que escribe. Unos minutos; mientras, ningún otro modelo local corre. Busca en{" "}
           {where.map((w, i) => (

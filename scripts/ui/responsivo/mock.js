@@ -500,6 +500,7 @@
     local_live: () => ({ running: true, models: [{ id: "qwen", status: "loaded", failed: false }], usedMb: 24576, totalMb: 65536, users: [], agentTest: false, measuring: null }),
     local_found: () => ({ folders: [{ ruta: `${HOME}/.lmstudio/models`, existe: true }], models: [], publishers: {} }),
     local_engine_status: () => null,
+    local_recommended: () => window.__REC ?? ({ nombre: "Qwen4 35B-A3B", publicador: "unsloth", cuantizacion: "UD-IQ4_XS", bytes: 32_935_823_904, hecho: 12_419_541_440, memoriaGb: 24, ruta: `${HOME}/.pilas/modelos/unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, descargado: false, descarga: { estado: "bajando", detalle: "Se cortó la conexión: reintentando…", porSegundo: 26_400_000 } }),
     local_enroll_status: () => null,
     dictado_estado: () => ({ disponible: true, listo: true, motorListo: true, modeloListo: true, faltaMb: 0, motor: "whisper.cpp", modelo: "large-v3-turbo-q5_0", descarga: null }),
     folders_suggested: () => [

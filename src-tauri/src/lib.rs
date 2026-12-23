@@ -28,6 +28,7 @@ mod local;
 mod local_adjust;
 mod local_bench;
 mod local_found;
+mod local_get;
 mod memory;
 mod model;
 mod pi;
@@ -254,6 +255,9 @@ pub fn run() {
             local_bench::local_enroll_stop,
             local_bench::local_enroll_accept,
             local::local_reload,
+            local_get::local_recommended,
+            local_get::local_recommended_download,
+            local_get::local_recommended_stop,
             dictado::dictado_estado,
             dictado::dictado_descargar,
             dictado::dictado_cancelar,

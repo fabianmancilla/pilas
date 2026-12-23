@@ -159,6 +159,15 @@ pub fn reopened(_event: &tauri::RunEvent) -> bool {
     false
 }
 
+/// Bytes libres para este usuario en el disco donde está `path`.
+pub fn disk_free(path: &Path) -> Option<u64> {
+    let wide = ::windows::core::HSTRING::from(path.as_os_str());
+    let mut free = 0u64;
+    // SAFETY: ruta terminada en cero (HSTRING) y un entero propio donde escribir.
+    unsafe { ::windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&wide, Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 // ── Motor local (local.rs: «Falta el motor» → Descargar) ───────────────────────────────────────────────
 //
 // Movido tal cual de local.rs: curl y tar de Windows 10+, y Microsoft Defender sobre el zip.

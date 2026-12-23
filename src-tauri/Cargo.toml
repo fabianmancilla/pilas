@@ -77,7 +77,7 @@ libc = "0.2"
 win32job = "2.1.0"
 # F2.5: avisos de Windows nativos (WinRT) con nombre «Pilas» y clic → Inicio. Las mismas versiones que
 # ya trae Tauri (Cargo.lock): no se descarga nada nuevo.
-windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_System_Performance", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Dxgi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_Storage_FileSystem", "Win32_System_Performance", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Dxgi", "Win32_UI_WindowsAndMessaging"] }
 # F5: rutas de las carpetas que sueltas sobre la ventana (folders.rs). La misma versión que ya usa Tauri
 # para su WebView2 (Cargo.lock): no se descarga nada nuevo.
 webview2-com = "0.39"

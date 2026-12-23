@@ -232,6 +232,17 @@ pub(crate) fn merge_path(login: &str, current: &str) -> String {
     login.split(':').chain(current.split(':')).filter(|p| !p.is_empty() && seen.insert(*p)).collect::<Vec<_>>().join(":")
 }
 
+/// Bytes libres para este usuario en el disco donde está `path`.
+pub fn disk_free(path: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: estructura de enteros: en ceros es válida; `c` termina en cero.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0;
+    #[allow(clippy::unnecessary_cast)]
+    ok.then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+
 // ── Motor local (local.rs: «Falta el motor» → Descargar) ───────────────────────────────────────────────
 
 /// `curl` del sistema, por ruta absoluta (abierta desde Finder, la app no ve el PATH del usuario).

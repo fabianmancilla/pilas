@@ -845,7 +845,7 @@ export type LocalLive = {
 };
 export const localModels = () => invoke<LocalModels>("local_models");
 export const localLive = () => invoke<LocalLive>("local_live");
-/** «Descargar ahora»; con `stopRuns` detiene antes las tareas que lo usan. */
+/** «Liberar memoria»; con `stopRuns` detiene antes las tareas que lo usan. */
 export const localUnload = (stopRuns: boolean) => invoke<string[]>("local_unload", { stopRuns });
 /** Lo quita del registro (los archivos se quedan); devuelve lo quitado para «Deshacer». */
 export const localRemove = (id: string) => invoke<unknown>("local_remove", { id });
@@ -872,6 +872,23 @@ export type EngineDownload = { estado: "bajando" | "verificando" | "listo" | "er
 /** Descarga el motor fijo de esta plataforma (lemonade-sdk en Windows, ggml-org en Mac) y comprueba sus huellas. */
 export const localEngineDownload = () => invoke<void>("local_engine_download");
 export const localEngineStatus = () => invoke<EngineDownload | null>("local_engine_status");
+/** El modelo recomendado para la memoria de este equipo (local_get.rs); nada si ya está dado de alta. */
+export type LocalRecommended = {
+  nombre: string;
+  publicador: string;
+  cuantizacion: string;
+  bytes: number;
+  /** Lo que ya está en el disco, aunque sea a medias. */
+  hecho: number;
+  memoriaGb: number;
+  ruta: string;
+  descargado: boolean;
+  descarga: { estado: "bajando" | "verificando" | "listo" | "detenida" | "error"; detalle: string | null; porSegundo: number | null } | null;
+};
+export const localRecommended = () => invoke<LocalRecommended | null>("local_recommended");
+/** «Descargar» o «Continuar»: sigue desde lo que ya haya. */
+export const localRecommendedDownload = () => invoke<void>("local_recommended_download");
+export const localRecommendedStop = () => invoke<void>("local_recommended_stop");
 export type EnrollStep = { titulo: string; estado: "espera" | "corriendo" | "ok" | "aviso" | "error" | "pregunta"; detalle: string | null };
 export type EnrollJob = {
   ruta: string;

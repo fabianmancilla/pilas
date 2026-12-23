@@ -799,7 +799,7 @@ impl LocalEngine {
             let body = json!({ "model": m.id }).to_string();
             let (code, text) = http(self.port, &self.key, "POST", "/models/unload", Some(&body), Duration::from_secs(20))?;
             if code != 200 {
-                return Err(format!("no se pudo descargar {}: {}", m.id, text.chars().take(200).collect::<String>()));
+                return Err(format!("no se pudo sacar de la memoria {}: {}", m.id, text.chars().take(200).collect::<String>()));
             }
             done.push(m.id);
         }
@@ -1287,7 +1287,7 @@ pub async fn local_live(pool: tauri::State<'_, Arc<crate::pool::Pool>>) -> Resul
     Ok(live)
 }
 
-/// «Descargar ahora». Si una tarea lo usa, solo con `stop_runs` (las detiene primero: quedan para
+/// «Liberar memoria». Si una tarea lo usa, solo con `stop_runs` (las detiene primero: quedan para
 /// continuar después).
 #[tauri::command]
 pub async fn local_unload(pool: tauri::State<'_, Arc<crate::pool::Pool>>, stop_runs: bool) -> Result<Vec<String>, String> {
@@ -1784,7 +1784,7 @@ pub(crate) mod tests {
             );
             assert_eq!(llama_servers(), 2, "router + el proceso del modelo");
 
-            // «Ahora»: el modelo cargado y su memoria de GPU; luego «Descargar ahora».
+            // «Ahora»: el modelo cargado y su memoria de GPU; luego «Liberar memoria».
             let live = eng.live();
             assert!(live.models.iter().any(|m| m.id == id && m.status == "loaded"), "{live:?}");
             // La memoria por proceso todavía solo se lee en Windows (gpumem.rs; en Mac, B3).
