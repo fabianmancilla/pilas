@@ -177,7 +177,7 @@ try {
   check(/Dime Fabián/.test(core) && (process.platform === "win32" || !/Windows/.test(core + said)), "la línea de fábrica dice el sistema de verdad; la tuya no se toca", core);
   check(c.snapshot().notebook.ids.join() === fixedNote.id && piWidget.notebook.ids.join() === fixedNote.id && c.snapshot().counts.lesson === piWidget.counts.lesson, "la ventana ve la misma foto");
   for (let i = 0; i < 100 && !c.mcpTools().length; i++) await new Promise((r) => setTimeout(r, 50)); // el servidor MCP arranca aparte
-  const specs = c.mcpTools();
+  const specs = c.mcpTools().filter((t: any) => t.name.startsWith("memory_")); // skill_manage: skills-paridad-test
   check(specs.length === 3 && specs.every((t: any) => t.description === tools.get(t.name)?.description && JSON.stringify(t.inputSchema) === JSON.stringify(tools.get(t.name).parameters)), "las mismas tres herramientas, con la misma descripción y parámetros", specs);
   check(specs.length === 3 && specs.every((t: any) => t._meta?.["anthropic/alwaysLoad"] === true), "y Claude las tiene a la mano, sin ToolSearch");
 
@@ -233,7 +233,8 @@ try {
   await t.turn(ASK);
   const off = t.launched().at(-1);
   check(t.launched().length === 2 && t.got().at(-1) === ASK && t.snapshot().off === true, "apagarla en vivo: el siguiente mensaje va sin notas", t.got().at(-1));
-  check(/Dime Fabián/.test(prompt(off)) && !/Supabase|memory_search/.test(prompt(off)) && !off.args.includes("--mcp-config"), "sin memoria: ni cuaderno ni herramientas; «Siempre presente» sí", prompt(off).slice(-400));
+  for (let i = 0; i < 100 && t.mcpTools().length !== 1; i++) await new Promise((r) => setTimeout(r, 50)); // su servidor MCP arranca aparte
+  check(/Dime Fabián/.test(prompt(off)) && !/Supabase|memory_(search|save)/.test(prompt(off)) && t.mcpTools().map((x: any) => x.name).join() === "skill_manage", "sin memoria: ni cuaderno ni sus herramientas (los skills siguen); «Siempre presente» sí", prompt(off).slice(-400));
   check(off.autoMemoryOff === "1" && t.launched()[0].autoMemoryOff === null, "sin memoria, Claude Code tampoco usa la suya; con memoria, la conserva");
   await t.stop();
   check(lines(tFile).some((e) => e.customType === "pilas-no-memory" && e.data.off === true), "y nada de esa conversación se aprende");

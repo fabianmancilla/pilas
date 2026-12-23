@@ -97,6 +97,13 @@ caso("herramientas de Pi y de Pilas", () => {
   assert.equal(describeTool(tool("edit", { path: "a/b.ts", edits: [{}, {}] }, "", "running")).act, "Cambia `a/b.ts`");
   assert.deepEqual(describeTool(tool("grep", { pattern: "foo" }, "")).tags, ["sin resultados"]);
   assert.equal(describeTool(tool("task_plan", { steps: ["a", "b"], done: 1 })).quiet, true);
+  // Cargar un skill se lee igual con cualquier motor: Pi abre su SKILL.md y el trabajador de Claude Code lo traduce a eso.
+  for (const path of ["/u/.pilas/agent/skills/publicar-pagina/SKILL.md", "C:\\u\\agent\\claude-skills\\tienda-1a2b3c4d\\skills\\publicar-pagina\\SKILL.md"])
+    assert.equal(describeTool(tool("read", { path })).title, "Usó el skill `publicar-pagina`");
+  assert.equal(describeTool(tool("read", { path: "/u/skills/publicar-pagina/references/a.md" })).title, "Leyó `references/a.md`");
+  assert.deepEqual(describeTool(tool("skill", { name: "verify" })), { icon: "doc", act: "Abre el skill `verify`", title: "Usó el skill `verify`", tags: ["de Claude Code"] });
+  assert.equal(describeTool(tool("skill_manage", { action: "create", name: "x" })).title, "Creó el skill `x`");
+  assert.equal(describeTool(tool("skill_manage", { action: "patch", name: "x" })).title, "Mejoró el skill `x`");
   assert.equal(describeTool(tool("mcp__escritorio__click", { x: 1 })).title, "Hizo clic");
   assert.equal(describeTool(tool("Agent", { description: "Revisa la UI" })).title, "Subagente: Revisa la UI");
   assert.equal(describeTool(tool("rara", { query: "x" })).title, "rara · x");

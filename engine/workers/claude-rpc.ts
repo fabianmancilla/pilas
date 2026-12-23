@@ -29,6 +29,8 @@
  *   `mcp__pilas__subagente` para lanzar uno que corre con otro modelo de Pilas (GLM, uno local…). Lo corre
  *   un Pi aparte (engine/lib/pi-subagent.ts) con los permisos y turnos de Pilas y su tarjeta en el mismo
  *   widget; para la ventana y la política es un `Agent`.
+ * - Skills: los mismos que Pi, como un plugin de la sesión (engine/lib/skills-turn.ts), y `skill_manage` por el
+ *   servidor MCP. Que cargue uno se anota y se cuenta igual que con Pi. Nada de `~/.claude`.
  * - Memoria: la misma que Pi (engine/lib/memory-turn.ts decide qué entra). «Siempre presente» y el cuaderno
  *   del proyecto van al final de su prompt; las notas que vienen al caso, junto a tu mensaje (cada una una
  *   vez: Claude conserva lo que recibe), y `memory_search`/`memory_save`/`memory_forget` por el servidor MCP
@@ -43,6 +45,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { enabledNames } from "../lib/conectores.ts";
@@ -61,6 +64,9 @@ import { pilasRules } from "../extensions/rules.ts";
 import { promptText } from "../lib/blocks-spec.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
+import { readScripts } from "../guard/scripts.ts";
+import { SkillStore } from "../lib/skills-store.ts";
+import { claudePlugin, claudePluginDir, pilasSkill, runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
 
 // ─────────────────────────── Argumentos ───────────────────────────
 
@@ -180,6 +186,40 @@ const publish = () => {
 };
 rt.onChange(publish);
 
+// ─────────────────────────── Skills (engine/lib/skills-turn.ts) ───────────────────────────
+
+const skillsHome = getAgentDir();
+const skills = new SkillStore(join(skillsHome, "skills"));
+let leftTold = "";
+
+/** Los skills de Pilas para el proceso que arranca: un plugin de esta sesión. Si algo falla, sigue sin ellos. */
+function skillArgs(): string[] {
+  try {
+    const plugin = claudePlugin(skillsHome, skills, projectRoot(cwd));
+    if (!plugin) return [];
+    const left = plugin.left.join(", ");
+    if (left && left !== leftTold) notify(`Claude Code trabaja sin estos skills, porque su encabezado trae opciones que Pilas no acepta: ${left}.`, "warning");
+    leftTold = left;
+    expectedSkills = plugin.names;
+    return ["--plugin-dir", plugin.dir];
+  } catch (e) {
+    notify(`Skills: no pude dárselos a Claude Code (${e instanceof Error ? e.message : e}). Sigo sin ellos.`, "warning");
+    return [];
+  }
+}
+/** Cuándo crear o mejorar uno, con los nombres que ve Claude (sin memoria no se le manda a guardar notas). */
+const skillGuideline = () =>
+  (mem && !memoryOff() ? SKILL_GUIDELINE : SKILL_GUIDELINE.replace(" (use memory_save)", "")).replace("skill_manage", `${PILAS_MCP}skill_manage`).replace("memory_save", `${PILAS_MCP}memory_save`);
+/** Los que debe decir que cargó al arrancar: si una versión nueva del CLI deja de aceptarlos, se nota. */
+let expectedSkills: string[] = [];
+function checkSkills(loaded: unknown) {
+  if (!Array.isArray(loaded) || !expectedSkills.length) return;
+  const have = new Set(loaded.map(pilasSkill));
+  const missing = expectedSkills.filter((n) => !have.has(n));
+  expectedSkills = [];
+  if (missing.length) notify(`Claude Code no cargó ${missing.length === 1 ? "un skill" : `${missing.length} skills`} de Pilas: ${missing.join(", ")}.`, "warning");
+}
+
 /** Así ve Claude Code las herramientas del servidor MCP de Pilas. */
 const PILAS_MCP = "mcp__pilas__";
 
@@ -218,6 +258,13 @@ export function asPiTool(name: string, input: Record<string, any>): { name: stri
     case `${PILAS_MCP}memory_save`:
     case `${PILAS_MCP}memory_forget`:
       return { name: name.slice(PILAS_MCP.length), args: input ?? {} };
+    case `${PILAS_MCP}${SKILL_TOOL}`:
+      return { name: SKILL_TOOL, args: { ...input, name: pilasSkill(input?.name) ?? input?.name } };
+    case "Skill": {
+      // Un skill de Pilas es abrir su SKILL.md, como lo hace Pi; los de fábrica de Claude Code no tienen archivo.
+      const own = pilasSkill(input?.skill);
+      return own ? { name: "read", args: { path: join(claudePluginDir(skillsHome, projectRoot(cwd)), "skills", own, "SKILL.md") } } : { name: "skill", args: { name: input?.skill } };
+    }
     case PILAS_SUBAGENT_TOOL:
       // «Subagente de Pilas»: para la ventana (tarjeta de subagente) y la política, un `Agent` más.
       return { name: "Agent", args: { description: input?.description, prompt: input?.task, subagent_type: SUBAGENT_LABEL, model: input?.model } };
@@ -272,7 +319,9 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
     const why = await discardsOthers(String(args.command ?? ""), turn?.abort.signal);
     if (why) return { allow: false, reason: why };
   }
-  const risk = classify(rt.mode, name, args, where, projectRoot(where), hints);
+  // Los scripts de un skill no esconden lo que hacen: su contenido pasa por las mismas reglas que un comando.
+  const scripts = name === "bash" || name === "powershell" ? readScripts(String(args.command ?? ""), name, where).filter((s) => /[\\/]skills[\\/]/.test(s.path)) : [];
+  const risk = classify(rt.mode, name, args, where, projectRoot(where), { ...hints, scripts });
   if (risk) {
     const d = await rt.ask({ who: "Claude Code", reason: risk.reason, detail: risk.detail, key: risk.key, tool: name }, undefined, gone);
     if (d === "deny" || halted()) {
@@ -505,6 +554,9 @@ async function besides(text: string, previous: string): Promise<{ block?: string
   }
 }
 
+/** `skill_manage`, con o sin memoria. */
+const skillTool = { name: SKILL_TOOL, description: SKILL_SPEC.description, inputSchema: SKILL_SPEC.parameters };
+
 const memoryTools = {
   specs: MEMORY_TOOLS.map((name) => ({ name, description: MEMORY_SPECS[name].description, inputSchema: MEMORY_SPECS[name].parameters })),
   run: async (name: string, args: unknown) => {
@@ -514,6 +566,17 @@ const memoryTools = {
     return { text: r.text };
   },
 };
+
+/** Las herramientas de Pilas para el proceso que arranca: la memoria (si está encendida) y los skills. */
+const pilasTools = () => ({
+  specs: [...(mem && !memoryOff() ? memoryTools.specs : []), skillTool],
+  run: async (name: string, args: unknown) => {
+    if (name !== SKILL_TOOL) return memoryTools.run(name, args);
+    const r = await runSkillTool(args, { store: skills, embedder: mem?.embedder, project: projectRoot(cwd), session: sessionFile });
+    if (r.details.status === "created") notify(`Nuevo skill: ${r.details.name}`);
+    return { text: r.text, isError: r.isError === true };
+  },
+});
 
 /** Cuentas de la conversación entera (como `get_session_stats` de Pi: suma de los mensajes). */
 function totals() {
@@ -796,6 +859,7 @@ function onSystem(p: Proc, ev: any) {
   const id = typeof ev.task_id === "string" && ev.task_id ? ev.task_id : undefined;
   switch (ev.subtype) {
     case "init":
+      checkSkills(ev.skills);
       autoTurn(p, true);
       return;
     // Se llenó y resume lo anterior por su cuenta: con los mismos eventos que Pi.
@@ -955,13 +1019,13 @@ function connectorProblem(name: string, kind: "auth" | "error", detail: string) 
 function startProc(): Proc {
   const stop = new AbortController();
   const connectors = agentDir ? { agentDir, names: enabledNames(agentDir), onProblem: connectorProblem } : undefined;
-  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, ...(mem && !memoryOff() ? { tools: memoryTools } : {}), ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
+  const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, tools: pilasTools(), ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
   const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve(), noMemory: memoryOff() };
-  const system = [CONTEXT, ...memoryPrompt()].join("\n\n");
+  const system = [CONTEXT, skillGuideline(), ...memoryPrompt()].join("\n\n");
   p.ready = (async () => {
     const extra = await changes.start();
     const iso = claudeIsolation(cwd);
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", system, ...extra];
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", system, ...skillArgs(), ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
     else if (forkOf) args.push("--resume", forkOf.sessionId, "--fork-session", "--resume-session-at", forkOf.at);
     const { bin, argv, shell } = command(args);
@@ -1238,6 +1302,10 @@ function onClaude(p: Proc, ev: any) {
         const result = { content: [{ type: "text", text }], details };
         send({ type: "tool_execution_end", toolCallId: b.tool_use_id, toolName: name, result, isError: b.is_error === true });
         writeEntry({ type: "message", message: { role: "toolResult", toolCallId: b.tool_use_id, toolName: name, content: result.content, ...(task || sub ? { details } : {}), isError: b.is_error === true, timestamp: Date.now() } });
+        if (name === "read" && b.is_error !== true) {
+          const skill = skillUsed(skills, projectRoot(cwd), (toolArgs.get(b.tool_use_id) as { path?: unknown } | undefined)?.path);
+          if (skill) custom("pilas-skill-use", { name: skill }); // para la retrospectiva, como con Pi
+        }
         if (b.is_error === true && !cutByYou(text)) friction(toolError(name, toolArgs.get(b.tool_use_id), text));
         toolArgs.delete(b.tool_use_id);
         if (b.is_error !== true && !gated.has(String(b.tool_use_id))) bypassed(p, name);

@@ -376,6 +376,7 @@ export function groupSummary(tools: ToolLike[]): string {
 
 // ── El registro: una entrada por herramienta ──
 
+const SKILL_DOES: Record<string, [string, string]> = { create: ["Crea", "Creó"], patch: ["Mejora", "Mejoró"], write_file: ["Completa", "Completó"], delete: ["Borra", "Borró"] };
 const DESK: Record<string, [string, string]> = {
   screenshot: ["Toma una captura", "Tomó una captura"],
   get_window_state: ["Revisa la ventana", "Revisó la ventana"],
@@ -428,6 +429,9 @@ function describeRun(t: ToolLike): StepInfo {
     case "bash":
       return describeCommand(str(a.command), t.output ?? "", running);
     case "read": {
+      // Abrir un SKILL.md es cargar ese skill, con cualquier motor (Claude Code lo pide con su herramienta Skill).
+      const skill = /[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i.exec(path)?.[1];
+      if (skill) return { icon: "doc", act: `Abre el skill ${code(skill)}`, title: `Usó el skill ${code(skill)}`, tags: [] };
       const from = Number(a.offset) || 0;
       const lim = Number(a.limit) || 0;
       return { icon: "file", act: `Lee ${code(leaf(path))}`, title: `Leyó ${code(leaf(path))}`, tags: from || lim ? [lim ? `líneas ${from || 1}–${(from || 1) + lim - 1}` : `desde la línea ${from}`] : [] };
@@ -466,7 +470,9 @@ function describeRun(t: ToolLike): StepInfo {
     case "memory_forget":
       return { icon: "mem", act: "Olvida una nota", title: "Olvidó una nota de la memoria", tags: [] };
     case "skill_manage":
-      return { icon: "doc", act: "Actualiza una skill", title: `Actualizó la skill ${code(str(a.name || "?"))}`, tags: [] };
+      return { icon: "doc", act: `${SKILL_DOES[str(a.action)]?.[0] ?? "Cambia"} un skill`, title: `${SKILL_DOES[str(a.action)]?.[1] ?? "Cambió"} el skill ${code(str(a.name || "?"))}`, tags: [] };
+    case "skill":
+      return { icon: "doc", act: `Abre el skill ${code(str(a.name || "?"))}`, title: `Usó el skill ${code(str(a.name || "?"))}`, tags: ["de Claude Code"] };
     case "plan_propose":
       return { icon: "list", act: "Propone cambios a la ruta", title: "Propuso cambios a la ruta", tags: [] };
   }

@@ -14,8 +14,10 @@
 // MCP: arranca los servidores de `--mcp-config` (stdio) como el CLI y un paso `{tool: "mcp__<servidor>__
 // <herramienta>", input}` pasa por el hook y llama `tools/call` (con `_meta["claudecode/toolUseId"]`);
 // interrumpir cancela la llamada (`notifications/cancelled`). FAKE_CLAUDE_MCP_LOG: lo que listó cada servidor.
+// Skills: los de `--plugin-dir` salen en `skills` del `init` como `<plugin>:<nombre>` (FAKE_CLAUDE_NO_PLUGINS=1: un CLI
+// que no los acepta) y `{tool: "Skill", skill}` carga uno (contesta «Launching skill: …», o que no lo conoce).
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -42,6 +44,9 @@ if (process.env.FAKE_CLAUDE_NO_FORK && args.includes("--fork-session")) {
   process.exit(1);
 }
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+const plugin = args.includes("--plugin-dir") && process.env.FAKE_CLAUDE_NO_PLUGINS !== "1" ? args[args.indexOf("--plugin-dir") + 1] : null;
+const pluginName = plugin ? JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")).name : "";
+const skills = ["verify", ...(plugin ? readdirSync(join(plugin, "skills")).filter((d) => existsSync(join(plugin, "skills", d, "SKILL.md"))).map((d) => `${pluginName}:${d}`) : [])];
 let cost = 0;
 let n = 0;
 let interrupted = false;
@@ -113,6 +118,8 @@ function hook(event, input) {
 function tool(step, id, mid, parent = null) {
   const tool_input = step.tool.startsWith("mcp__")
     ? step.input
+    : step.tool === "Skill"
+      ? { skill: step.skill }
     : step.tool === "Bash"
       ? { command: step.command, ...(step.background ? { description: step.description ?? step.command, run_in_background: true } : {}) }
       : step.tool === "Agent"
@@ -139,6 +146,9 @@ function tool(step, id, mid, parent = null) {
     result = `Async agent launched successfully. agentId: ${task}`;
   } else if (step.tool === "Bash") {
     result = `(simulado) ${step.command}`;
+  } else if (step.tool === "Skill") {
+    isError = !skills.includes(step.skill);
+    result = isError ? `Unknown skill: ${step.skill}` : `Launching skill: ${step.skill}`;
   } else if (step.tool === "Agent") {
     result = "(subagente simulado)";
   } else {
@@ -206,7 +216,7 @@ function reply(text, mid) {
 async function turn(text) {
   n++;
   interrupted = false;
-  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso", claude_code_version: VERSION });
+  out({ type: "system", subtype: "init", session_id: session, model: "claude-falso", claude_code_version: VERSION, skills });
   const plan = JSON.parse(process.env.FAKE_CLAUDE_PLAN || "[]");
   for (const [i, step] of plan.entries()) {
     if (interrupted) break;

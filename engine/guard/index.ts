@@ -28,37 +28,17 @@
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
-import { builtinScript, classify, discardTargets, scriptPaths } from "../lib/policy.ts";
+import { classify, discardTargets } from "../lib/policy.ts";
 import { externalSources, noteExternal } from "../lib/memory-taint.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
 import { tooManyAtOnce } from "../lib/provider-error.ts";
 import { acquireTurn, modelResource, queryPilas, releaseTurn, setTurnUI, turnsEnabled } from "../lib/turns.ts";
 import { fileKey, registerFileTools, resolveLikePi } from "./files.ts";
-
-/** Los scripts que ejecuta un comando (policy.ts › scriptPaths), leídos para revisar su contenido: hasta
- *  64 KB de cada uno. Lo que no existe o no se puede leer se ignora (el comando se juzga como antes). */
-const BUILTIN_SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
-
-function readScripts(command: string, tool: string, cwd: string): { path: string; text: string }[] {
-  const out: { path: string; text: string }[] = [];
-  for (const p of scriptPaths(command, tool === "powershell" ? "powershell" : "bash")) {
-    try {
-      const abs = resolveLikePi(p, cwd);
-      if (builtinScript(realpathSync.native(abs), BUILTIN_SKILLS)) continue; // parte de Pilas (policy.ts)
-      const st = statSync(abs);
-      if (st.isFile() && st.size <= 1_000_000) out.push({ path: abs, text: readFileSync(abs, "utf8").slice(0, 64_000) });
-    } catch {
-      /* no existe o no se puede leer */
-    }
-  }
-  return out;
-}
+import { readScripts } from "./scripts.ts";
 
 export default function (pi: ExtensionAPI) {
   const rt = guardRuntime();

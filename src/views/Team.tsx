@@ -47,7 +47,7 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
   "claude-code": {
     title: "Claude Code · tu suscripción",
     icon: "cloud",
-    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. No usa la memoria ni los skills de Pilas.",
+    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. Usa la memoria y los skills de Pilas.",
   },
   "codex-cli": {
     title: "Codex · tu cuenta de ChatGPT",

@@ -80,6 +80,8 @@ export class ClaudeChanges {
       ? [{ matcher: "*", hooks: [{ type: "command", command: cmd("gate"), timeout: ASK_WAIT_S }] }]
       : [{ matcher: WRITE_TOOLS, hooks: [{ type: "command", command: cmd("pre"), timeout: 150 }] }];
     const settings = {
+      // Un skill no corre comandos al cargarse (`!`…``): eso no pasaría por los permisos de Pilas.
+      disableSkillShellExecution: true,
       hooks: {
         PreToolUse: pre,
         ...(this.opts.changes !== false ? { PostToolUse: [{ matcher: WRITE_TOOLS, hooks: [{ type: "command", command: cmd("post"), timeout: 60 }] }] } : {}),

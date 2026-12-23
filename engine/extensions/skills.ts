@@ -1,7 +1,8 @@
 /**
  * Pilas · skills propios. Pilas escribe y mejora sus propios procedimientos (Agent Skills).
  *
- * - Herramienta `skill_manage` (create | patch | write_file | delete) sobre engine/lib/skills-store.ts:
+ * - Herramienta `skill_manage` (create | patch | write_file | delete), la misma que recibe Claude Code
+ *   (engine/lib/skills-turn.ts), sobre engine/lib/skills-store.ts:
  *   frontmatter generado, límites de tamaño, sin secretos, respaldo en .trash antes de cambiar.
  * - Antes de crear compara la descripción con los skills existentes (embeddings): si se parece
  *   mucho, pide mejorar el existente en vez de duplicar.
@@ -12,19 +13,16 @@
  *   en la sesión actual el modelo ya conoce su contenido.
  * Widget "pilas:skills"; comandos /pilas-skills, /pilas-skill-delete <nombre>.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
-import { cosine } from "../lib/embedder.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { projectRoot } from "../lib/project.ts";
-import { MAX_DESC, SkillStore, parseSkill, type Scope } from "../lib/skills-store.ts";
+import { SkillStore, parseSkill } from "../lib/skills-store.ts";
+import { runSkillTool, SKILL_GUIDELINE, SKILL_SPEC, SKILL_TOOL, skillUsed } from "../lib/skills-turn.ts";
 
 const WIDGET_KEY = "pilas:skills";
-const SIMILAR = 0.86; // descripción casi igual a la de otro skill → mejorar ese
 const PROMPT_WARN_TOKENS = 1500; // aviso cuando las descripciones ya pesan mucho en cada prompt
 
 type UI = { setWidget: (k: string, l: string[] | undefined) => void; notify: (m: string, t?: "info" | "warning" | "error") => void };
@@ -62,95 +60,37 @@ export default function (pi: ExtensionAPI) {
     publish();
   });
 
+  // Los del proyecto: Pi no los carga solo, porque Pilas no marca la carpeta como de confianza (con eso Pi
+  // también correría extensiones y ajustes del repositorio). Se le dan solo los skills.
+  pi.on("resources_discover", async (event: any) => {
+    cwd = event.cwd ?? cwd;
+    const dir = store.projectDirFor(project());
+    return existsSync(dir) ? { skillPaths: [dir] } : undefined;
+  });
+
   // Uso: el modelo "carga" un skill leyendo su SKILL.md.
   // (tool_execution_end no trae los argumentos; tool_result sí trae `input`.)
   pi.on("tool_result", async (event: any, ctx: any) => {
-    if (event.toolName !== "read" || event.isError) return;
-    const path = event.input?.path;
-    if (typeof path !== "string" || !/SKILL\.md$/i.test(path)) return;
-    const name = store.skillOfFile(resolve(ctx.cwd, path), project());
+    if (event.toolName !== "read" || event.isError || typeof event.input?.path !== "string") return;
+    const name = skillUsed(store, project(), resolve(ctx.cwd, event.input.path));
     if (!name) return;
-    store.markUsed(name);
     pi.appendEntry("pilas-skill-use", { name });
     publish();
   });
 
-  async function similarTo(description: string): Promise<{ name: string; score: number } | undefined> {
-    const others = store.list(project());
-    if (!others.length || !(await embedder.ready(5000))) return undefined;
-    const q = await embedder.embedDocument(description);
-    let best: { name: string; score: number } | undefined;
-    for (const s of others) {
-      const score = cosine(q, await embedder.embedDocument(s.description));
-      if (!best || score > best.score) best = { name: s.name, score };
-    }
-    return best && best.score >= SIMILAR ? best : undefined;
-  }
-
   pi.registerTool({
-    name: "skill_manage",
+    name: SKILL_TOOL,
     label: "Skills",
-    description:
-      "Create or improve your own skills (reusable procedures, loaded on demand). create: name + description (one line: what it does and when to use it) + body (markdown steps, pitfalls, verification). patch: exact old→new replacement in SKILL.md and/or new description. write_file: supporting file under references/, scripts/, templates/ or assets/. delete. scope 'project' = only this repo.",
+    description: SKILL_SPEC.description,
     promptSnippet: "Create or improve reusable skills (procedures) for future sessions",
-    promptGuidelines: [
-      "After finishing a non-trivial task you would do the same way again, or when the user corrects how something must be done, save or patch the procedure with skill_manage. Patch a skill you used if it was wrong or missing steps. Not for one-off facts (use memory_save).",
-    ],
-    parameters: Type.Object({
-      action: StringEnum(["create", "patch", "write_file", "delete"] as const),
-      name: Type.String({ description: "lowercase-with-hyphens" }),
-      description: Type.Optional(Type.String({ description: `≤${MAX_DESC} chars, one line` })),
-      body: Type.Optional(Type.String()),
-      scope: Type.Optional(StringEnum(["global", "project"] as const)),
-      old: Type.Optional(Type.String()),
-      new: Type.Optional(Type.String()),
-      path: Type.Optional(Type.String()),
-      content: Type.Optional(Type.String()),
-      force: Type.Optional(Type.Boolean({ description: "create even if a similar skill exists" })),
-    }),
+    promptGuidelines: [SKILL_GUIDELINE],
+    parameters: SKILL_SPEC.parameters,
     async execute(_id, p, _signal, _onUpdate, ctx) {
       cwd = ctx.cwd;
-      const proj = project();
-      const done = (text: string, details: Record<string, unknown>) => {
-        publish();
-        return { content: [{ type: "text" as const, text }], details };
-      };
-      try {
-        switch (p.action) {
-          case "create": {
-            if (!p.description || !p.body) throw new Error("create necesita description y body");
-            if (!p.force) {
-              const sim = await similarTo(p.description);
-              if (sim) {
-                return done(
-                  `No lo creé: se parece mucho al skill «${sim.name}» (${sim.score.toFixed(2)}). Léelo y mejóralo con action "patch", o repite con force=true si de verdad es distinto.`,
-                  { status: "similar", similar: sim.name },
-                );
-              }
-            }
-            const s = store.create({ name: p.name, description: p.description, body: p.body, scope: (p.scope ?? "global") as Scope, project: proj, source: sessionFile });
-            ui?.notify(`Nuevo skill: ${s.name}`, "info");
-            return done(`Skill «${s.name}» creado en ${s.file}. Queda en la lista de skills desde la próxima sesión; en esta ya conoces su contenido.`, { status: "created", file: s.file });
-          }
-          case "patch": {
-            if (p.old === undefined && !p.description) throw new Error("patch necesita old/new o description");
-            const r = store.patch({ name: p.name, project: proj, old: p.old, new: p.new, description: p.description });
-            return done(`Skill «${r.skill.name}» actualizado (respaldo: ${r.backup}).`, { status: "patched", file: r.skill.file });
-          }
-          case "write_file": {
-            if (!p.path || p.content === undefined) throw new Error("write_file necesita path y content");
-            const r = store.writeFile({ name: p.name, project: proj, path: p.path, content: p.content });
-            return done(`Escrito ${r.file}.`, { status: "file", file: r.file });
-          }
-          case "delete": {
-            const backup = store.delete(p.name, proj);
-            return done(`Skill «${p.name}» borrado (respaldo en ${backup}).`, { status: "deleted" });
-          }
-        }
-      } catch (err) {
-        return { content: [{ type: "text" as const, text: `skill_manage: ${err instanceof Error ? err.message : err}` }], details: { status: "error" }, isError: true } as any;
-      }
-      return done("acción desconocida", { status: "error" });
+      const r = await runSkillTool(p, { store, embedder, project: project(), session: sessionFile });
+      if (r.details.status === "created") ui?.notify(`Nuevo skill: ${r.details.name}`, "info");
+      publish();
+      return { content: [{ type: "text" as const, text: r.text }], details: r.details, ...(r.isError ? { isError: true } : {}) } as any;
     },
   });
 
