@@ -311,7 +311,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
 
     // 4. Medir: primero el turno de modelo local (nadie más usa la GPU mientras).
     job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
-    let file_mb = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum::<u64>() * 11 / 10 >> 20;
+    let file_mb = files.iter().map(|f| crate::gguf::in_memory_bytes(f)).sum::<u64>() * 11 / 10 >> 20;
     let _turn = loop {
         job.check()?;
         let users = pool.local_users();
@@ -351,10 +351,12 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     job.set(3, "corriendo", Some(format!("cargando el modelo para medir cuánto ocupa ({}K de contexto)…", c_small / 1024)));
     let m_small = {
         let s = Server::start(&base, c_small, &BTreeMap::new(), None, &log_dir, job)?;
-        if thinking == Thinking::ReasoningEffort {
+        if thinking != Thinking::None && template.contains("reasoning_effort") {
             base.niveles = s.effort_levels();
             if let Some(n) = &base.niveles {
-                facts[thinks] = if n[0] == "none" { "razona aparte (se puede apagar)".into() } else { format!("siempre razona: de «{}» a «{}»", n[0], n[n.len() - 1]) };
+                let named: Vec<&str> = n.iter().map(String::as_str).filter(|x| *x != "none").collect();
+                let range = format!("de «{}» a «{}»", named.first().unwrap_or(&"none"), named.last().unwrap_or(&"none"));
+                facts[thinks] = if thinking != Thinking::ReasoningEffort || n[0] == "none" { format!("razona aparte: {range} (se puede apagar)") } else { format!("siempre razona: {range}") };
                 job.set(1, "ok", Some(facts.join(" · ")));
             }
         }
@@ -562,7 +564,7 @@ fn sibling_projector(path: &Path) -> Option<String> {
 
 fn origin_step(job: &Job, files: &[PathBuf]) -> Result<(), String> {
     let Some((org, repo)) = origin_of(&files[0]) else {
-        let go = job.ask(0, "No está en una carpeta de Hugging Face ni de LM Studio: no se sabe quién lo publicó. Pilas solo carga sus pesos (no corre código suyo).".into())?;
+        let go = job.ask(0, "Su carpeta no dice quién lo publicó (en la de Pilas, los modelos van en «publicador/repositorio»). Pilas solo carga sus pesos (no corre código suyo).".into())?;
         if !go {
             return Err("no se dio de alta".into());
         }

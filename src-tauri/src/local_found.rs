@@ -49,7 +49,7 @@ pub struct Folder {
 /// Dónde se buscan modelos.
 pub fn folders() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else { return vec![] };
-    vec![home.join(".lmstudio").join("models"), home.join(".cache").join("huggingface").join("hub"), home.join(".pilas").join("modelos")]
+    vec![home.join(".pilas").join("modelos"), home.join(".lmstudio").join("models"), home.join(".cache").join("huggingface").join("hub")]
 }
 
 fn norm(p: &Path) -> String {

@@ -4,9 +4,11 @@
 //! tipo. Los arreglos grandes (vocabulario, fusiones) se saltan sin guardarlos en memoria.
 
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 /// Lo que se lee de la cabecera.
@@ -78,6 +80,59 @@ pub fn header<R: Read + Seek>(r: &mut R) -> Result<GgufInfo, String> {
         }
     }
     Ok(info)
+}
+
+/// La tabla de consulta por token (la de Qwen4 pesa 11 GB): si pasa de 4 GiB, llama.cpp la deja en el disco y
+/// lee solo los renglones que usa (`--lazy-mode auto`, lo normal). El archivo está mapeado entero, pero esa parte
+/// no ocupa memoria.
+const LAZY_TENSOR: &str = "per_layer_token_embd.weight";
+const LAZY_MIN: u64 = 4 << 30;
+
+/// Cuántos bytes de este GGUF se quedan en el disco al correrlo. Se lee una vez por archivo.
+pub fn on_disk_bytes(path: &Path) -> u64 {
+    static SEEN: Mutex<BTreeMap<(PathBuf, u64), u64>> = Mutex::new(BTreeMap::new());
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if len <= LAZY_MIN {
+        return 0;
+    }
+    let key = (path.to_path_buf(), len);
+    if let Some(n) = SEEN.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        return *n;
+    }
+    let n = File::open(path).ok().and_then(|f| lazy_bytes(&mut BufReader::with_capacity(1 << 16, f), len).ok()).unwrap_or(0);
+    SEEN.lock().unwrap_or_else(|p| p.into_inner()).insert(key, n);
+    n
+}
+
+/// Lo que ocupa en memoria un archivo de modelo. En Windows cuenta entero: ahí no se ha medido.
+pub fn in_memory_bytes(path: &Path) -> u64 {
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if cfg!(target_os = "macos") { len.saturating_sub(on_disk_bytes(path)) } else { len }
+}
+
+/// Tras las claves viene la lista de tensores: nombre, dimensiones, tipo y dónde empieza. Lo que mide uno es la
+/// distancia hasta el siguiente (o hasta el final del archivo).
+fn lazy_bytes<R: Read + Seek>(r: &mut R, len: u64) -> Result<u64, String> {
+    r.seek(SeekFrom::Start(8)).map_err(|e| e.to_string())?;
+    let tensors = rd_u64(r)?;
+    r.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    header(r)?;
+    let (mut starts, mut lazy) = (vec![], None);
+    for _ in 0..tensors.min(100_000) {
+        let name = rd_str(r)?;
+        let dims = rd_u32(r)? as u64;
+        skip(r, dims * 8 + 4)?;
+        let at = rd_u64(r)?;
+        if name == LAZY_TENSOR {
+            lazy = Some(at);
+        }
+        starts.push(at);
+    }
+    let Some(at) = lazy else { return Ok(0) };
+    let data = r.stream_position().map_err(|e| e.to_string())?.next_multiple_of(32);
+    let end = starts.into_iter().filter(|s| *s > at).min().unwrap_or(len.saturating_sub(data));
+    let size = end.saturating_sub(at);
+    Ok(if size > LAZY_MIN { size } else { 0 })
 }
 
 /// Nombre de la cuantización según `general.file_type` (llama.cpp `llama_ftype`).
@@ -291,6 +346,32 @@ pub(crate) mod tests {
         kv_u32(&mut b, "general.file_type", 30);
         kv_str(&mut b, "tokenizer.chat_template", template);
         b
+    }
+
+    #[test]
+    fn la_tabla_que_se_queda_en_el_disco() {
+        let with = |tensors: &[(&str, u64)]| {
+            let mut b = fake_gguf("{{ messages }}");
+            b[8..16].copy_from_slice(&(tensors.len() as u64).to_le_bytes());
+            for (name, at) in tensors {
+                b.extend((name.len() as u64).to_le_bytes());
+                b.extend(name.as_bytes());
+                b.extend(2u32.to_le_bytes());
+                b.extend([1u8; 16]);
+                b.extend(20u32.to_le_bytes());
+                b.extend(at.to_le_bytes());
+            }
+            b
+        };
+        let gib = 1u64 << 30;
+        let read = |b: Vec<u8>, data: u64| {
+            let len = (b.len() as u64).next_multiple_of(32) + data;
+            lazy_bytes(&mut Cursor::new(b), len).unwrap()
+        };
+        assert_eq!(read(with(&[("a.weight", 0), (LAZY_TENSOR, 2 * gib), ("b.weight", 13 * gib)]), 14 * gib), 11 * gib, "hasta el siguiente");
+        assert_eq!(read(with(&[(LAZY_TENSOR, 0)]), 11 * gib), 11 * gib, "sola en su parte: hasta el final");
+        assert_eq!(read(with(&[(LAZY_TENSOR, 0), ("b.weight", 3 * gib)]), 9 * gib), 0, "chica: se carga en memoria");
+        assert_eq!(read(with(&[("a.weight", 0)]), 11 * gib), 0);
     }
 
     #[test]

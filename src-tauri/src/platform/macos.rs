@@ -334,7 +334,8 @@ pub mod mem {
     /// Lo que usan esos procesos, en MB: su huella física (`phys_footprint`, la columna «Memoria» del Monitor
     /// de Actividad; incluye lo que reservan en Metal, como la caché de contexto) más los archivos de modelo
     /// (`.gguf`) que tienen mapeados. Esos no entran en la huella: con `mmap` (lo normal en llama.cpp) los
-    /// pesos son páginas del archivo, y una vez en la GPU tampoco cuentan como residentes del proceso.
+    /// pesos son páginas del archivo, y una vez en la GPU tampoco cuentan como residentes del proceso. La tabla
+    /// que llama.cpp lee del disco por renglones está mapeada pero no ocupa: no se suma (`on_disk_bytes`).
     pub fn usage_mb(pids: &[u32]) -> Option<(u64, u64)> {
         if pids.is_empty() {
             return Some((0, 0));
@@ -378,7 +379,8 @@ pub mod mem {
     /// Bytes de archivos de modelo (`.gguf`) que el proceso tiene mapeados, recorriendo sus regiones.
     pub(super) fn mapped_models(pid: u32) -> u64 {
         let size = std::mem::size_of::<RegionWithPath>() as c_int;
-        let (mut addr, mut total) = (0u64, 0u64);
+        let mut addr = 0u64;
+        let mut files: std::collections::BTreeMap<Vec<u8>, u64> = Default::default();
         for _ in 0..200_000 {
             // SAFETY: estructura de enteros y bytes: en ceros es válida.
             let mut r: RegionWithPath = unsafe { std::mem::zeroed() };
@@ -388,7 +390,7 @@ pub mod mem {
             }
             let path = &r.path[..r.path.iter().position(|b| *b == 0).unwrap_or(r.path.len())];
             if is_model_file(path) {
-                total += r.size;
+                *files.entry(path.to_vec()).or_default() += r.size;
             }
             let next = r.address.saturating_add(r.size);
             if next <= addr {
@@ -396,7 +398,8 @@ pub mod mem {
             }
             addr = next;
         }
-        total
+        use std::os::unix::ffi::OsStrExt;
+        files.iter().map(|(path, size)| size.saturating_sub(crate::gguf::on_disk_bytes(std::path::Path::new(std::ffi::OsStr::from_bytes(path))))).sum()
     }
 
     pub(super) fn is_model_file(path: &[u8]) -> bool {

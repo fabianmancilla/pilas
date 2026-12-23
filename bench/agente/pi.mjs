@@ -22,6 +22,8 @@ function cerrar(p) {
   try { process.kill(-p.pid, "SIGKILL"); } catch { p.kill("SIGKILL"); }
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Un tope de tiempo que no deja vivo al banco cuando ya terminó. */
+const tope = (ms) => new Promise((r) => setTimeout(r, ms, null).unref());
 export const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 
 // El entorno que ve Pi dentro de Pilas (src-tauri/src/shellenv.rs): sin las variables que apagan la
@@ -170,10 +172,10 @@ export async function correrPi(c, agent, prompt, dir, st, { limiteMs = 15 * 6000
   await req({ type: "set_thinking_level", level: c.thinking });
   r.razonamiento = (await req({ type: "get_state" })).data?.thinkingLevel;
   await req({ type: "prompt", message: prompt });
-  const fin = await Promise.race([listo, sleep(limiteMs).then(() => null)]);
-  if (!fin) { r.abortada = true; await Promise.race([req({ type: "abort" }), sleep(15000)]); await Promise.race([listo, sleep(30000)]); }
+  const fin = await Promise.race([listo, tope(limiteMs)]);
+  if (!fin) { r.abortada = true; await Promise.race([req({ type: "abort" }), tope(15000)]); await Promise.race([listo, tope(30000)]); }
   r.segundos = Math.round((Date.now() - t0) / 1000);
-  const stats = await Promise.race([req({ type: "get_session_stats" }), sleep(10000).then(() => null)]);
+  const stats = await Promise.race([req({ type: "get_session_stats" }), tope(10000)]);
   r.tokens = stats?.data?.tokens ?? null;
   r.erroresParseo = st.parseErr - parse0;
   r.aceptacion = st.gen > gen0 ? +((st.acc - acc0) / (st.gen - gen0)).toFixed(3) : null;

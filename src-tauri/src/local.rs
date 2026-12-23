@@ -129,7 +129,7 @@ pub struct LocalModel {
     /// `auto` (de la plantilla), `qwen`, `enable_thinking`, `reasoning_effort` o `ninguno`.
     #[serde(default = "auto")]
     pub pensamiento: String,
-    /// Con `reasoning_effort`: los niveles que acepta su plantilla (`none` = se puede apagar), preguntados al
+    /// Si su plantilla usa `reasoning_effort`: los niveles que acepta (`none` = se puede apagar), preguntados al
     /// motor al darlo de alta. Vacío: sin medir, o los acepta todos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub niveles: Option<Vec<String>>,
@@ -250,10 +250,20 @@ pub const NIVELES: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhi
 
 /// El `thinkingLevelMap` de Pi. Con los niveles medidos, los que la plantilla rechaza van en `null` (Pi no los
 /// ofrece y usa el más cercano): mandarlos rompe la conversación con un error de la plantilla.
-fn level_map(niveles: Option<&[String]>) -> Value {
-    let Some(ok) = niveles.filter(|n| !n.is_empty()) else { return json!({ "off": "none" }) };
-    let map = NIVELES.iter().map(|n| (if *n == "none" { "off" } else { n }.to_string(), if ok.iter().any(|x| x == n) { json!(n) } else { Value::Null }));
-    Value::Object(map.collect())
+fn level_map(ok: &[String]) -> serde_json::Map<String, Value> {
+    NIVELES.iter().map(|n| (if *n == "none" { "off" } else { n }.to_string(), if ok.iter().any(|x| x == n) { json!(n) } else { Value::Null })).collect()
+}
+
+/// Plantillas que se apagan con `enable_thinking` y además aceptan niveles (Qwen4): sin mandar el nivel,
+/// razonarían siempre con el suyo por defecto, elija lo que elija quien usa Pilas.
+fn switch_and_levels(ok: &[String], preserve: bool) -> (Value, Value) {
+    let mut map = level_map(ok);
+    map.remove("off"); // apagado lo dice `enable_thinking`; mandar las dos cosas es un error de la plantilla
+    let mut kwargs = json!({ "enable_thinking": { "$var": "thinking.enabled" }, "reasoning_effort": { "$var": "thinking.effort", "omitWhenOff": true } });
+    if preserve {
+        kwargs["preserve_thinking"] = json!(true);
+    }
+    (Value::Object(map), json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": kwargs }))
 }
 
 pub(crate) fn thinking_for(m: &LocalModel, template: Option<&str>) -> Thinking {
@@ -330,11 +340,17 @@ pub fn provider_json(models: &[Ready], port: u16, key: &str) -> Value {
                 "contextWindow": m.contexto,
                 "maxTokens": (m.contexto / 4).clamp(1024, 16_384),
             });
+            let niveles = m.niveles.as_deref().filter(|n| !n.is_empty());
             let compat = match r.thinking {
+                Thinking::Qwen | Thinking::EnableThinking if niveles.is_some() => {
+                    let (map, compat) = switch_and_levels(niveles.unwrap_or_default(), r.thinking == Thinking::Qwen);
+                    o["thinkingLevelMap"] = map;
+                    Some(compat)
+                }
                 Thinking::Qwen => Some(json!({ "thinkingFormat": "qwen-chat-template" })),
                 Thinking::EnableThinking => Some(json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "enable_thinking": { "$var": "thinking.enabled" } } })),
                 Thinking::ReasoningEffort => {
-                    o["thinkingLevelMap"] = level_map(m.niveles.as_deref());
+                    o["thinkingLevelMap"] = niveles.map(|n| Value::Object(level_map(n))).unwrap_or_else(|| json!({ "off": "none" }));
                     Some(json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "reasoning_effort": { "$var": "thinking.effort" } } }))
                 }
                 Thinking::None => None,
@@ -765,7 +781,7 @@ impl LocalEngine {
         }
         let mut files = crate::gguf::shards(Path::new(&m.archivo));
         files.extend([&m.proyector, &m.adaptador, &m.borrador].into_iter().flatten().map(PathBuf::from));
-        let bytes: u64 = files.iter().map(|f| std::fs::metadata(f).map(|x| x.len()).unwrap_or(0)).sum();
+        let bytes: u64 = files.iter().map(|f| crate::gguf::in_memory_bytes(f.as_ref())).sum();
         (bytes > 0).then_some((bytes + bytes / 10) >> 20)
     }
 
@@ -1125,11 +1141,12 @@ pub struct ModelView {
     pub editor: crate::local_adjust::Editor,
 }
 
-/// `…/.lmstudio/models/<org>/<repo>/…` o la caché de Hugging Face (`models--org--repo`).
+/// `…/.pilas/modelos/<org>/<repo>/…`, lo mismo en LM Studio o la caché de Hugging Face (`models--org--repo`).
 pub fn origin_of(path: &Path) -> Option<(String, String)> {
     let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    if let Some(i) = parts.iter().position(|p| p.eq_ignore_ascii_case(".lmstudio")) {
-        if parts.get(i + 1).is_some_and(|p| p.eq_ignore_ascii_case("models")) && parts.len() > i + 4 {
+    for (app, models) in [(".pilas", "modelos"), (".lmstudio", "models")] {
+        let at = parts.windows(2).position(|w| w[0].eq_ignore_ascii_case(app) && w[1].eq_ignore_ascii_case(models));
+        if let Some(i) = at.filter(|i| parts.len() > i + 4) {
             return Some((parts[i + 2].clone(), parts[i + 3].clone()));
         }
     }
@@ -1568,6 +1585,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn de_quien_es_por_su_carpeta() {
+        let of = |p: &str| origin_of(Path::new(p)).map(|(o, r)| format!("{o}/{r}"));
+        for base in ["/Users/x/.pilas/modelos", "/Users/x/.lmstudio/models"] {
+            assert_eq!(of(&format!("{base}/unsloth/Qwen4-GGUF/q.gguf")).as_deref(), Some("unsloth/Qwen4-GGUF"));
+            assert_eq!(of(&format!("{base}/adaptadores/a.gguf")), None, "sin repositorio no se sabe");
+        }
+        assert_eq!(of("/Users/x/.cache/huggingface/hub/models--unsloth--Qwen4-GGUF/snapshots/a/q.gguf").as_deref(), Some("unsloth/Qwen4-GGUF"));
+        assert_eq!(of("/Users/x/Descargas/a/b/q.gguf"), None);
+    }
+
+    #[test]
     fn proveedor_para_pi() {
         let mut glm = qwen();
         glm.model.id = "glm".into();
@@ -1597,6 +1625,15 @@ pub(crate) mod tests {
         glimmer.model.niveles = Some(["low", "medium", "high", "xhigh"].map(String::from).to_vec());
         let g = &provider_json(&[glimmer], 9123, "llave")["models"][0]["thinkingLevelMap"];
         assert_eq!(*g, json!({ "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }));
+        // Qwen4: se apaga con `enable_thinking` y el nivel va aparte; apagado, sin nivel.
+        let mut q4 = qwen();
+        q4.model.niveles = Some(["low", "high", "xhigh"].map(String::from).to_vec());
+        let q = &provider_json(&[q4], 9123, "llave")["models"][0];
+        assert_eq!(q["thinkingLevelMap"], json!({ "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": "xhigh", "max": null }));
+        assert_eq!(
+            q["compat"],
+            json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "enable_thinking": { "$var": "thinking.enabled" }, "reasoning_effort": { "$var": "thinking.effort", "omitWhenOff": true }, "preserve_thinking": true } })
+        );
         assert_eq!(m[3]["reasoning"], false);
         assert!(m[3].get("compat").is_none());
         assert_eq!(m[3]["maxTokens"], 1024);
