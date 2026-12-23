@@ -12,6 +12,7 @@
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { providerError, rejectsKey } from "../lib/provider-error.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -82,9 +83,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     reply({ error: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
+    leave(1);
   },
 );

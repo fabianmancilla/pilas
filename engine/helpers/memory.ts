@@ -24,6 +24,7 @@ import { FIND_MIN } from "../lib/memory-recall.ts";
 import { lastRecallMark, recallNotes, recallOf } from "../lib/memory-turn.ts";
 import { isState, normalizeTags, stale, type Verdict } from "../lib/memory-rules.ts";
 import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 const CORE_CAP = Number(process.env.PILAS_MEMORY_CORE_CAP) || 150;
 
@@ -342,9 +343,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     reply({ error: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
+    leave(1);
   },
 );

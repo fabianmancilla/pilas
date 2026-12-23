@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { choicesOf } from "../lib/thinking.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 async function main() {
   const started = Date.now();
@@ -31,9 +32,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n`);
-    process.exit(1);
+    leave(1);
   },
 );

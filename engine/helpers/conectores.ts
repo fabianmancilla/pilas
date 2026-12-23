@@ -17,6 +17,7 @@ import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { configPath, connect, convert, type Entry, literal, others, piMcp, protect, save, type ServerConfig, shown, splitCommand, toName, validName } from "../lib/conectores.ts";
 import { mcpReadOnly } from "../lib/policy.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 const CHECK_MS = 25_000;
 const LOGIN_MS = 10 * 60_000;
@@ -175,9 +176,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     reply({ error: text(err) });
-    process.exit(1);
+    leave(1);
   },
 );

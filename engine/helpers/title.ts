@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { pickModel } from "../lib/fallback-model.ts";
 import { completeQuick } from "../lib/thinking.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 const SYSTEM = [
   "Pones títulos a tareas de una lista de pendientes.",
@@ -76,9 +77,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n`);
-    process.exit(1);
+    leave(1);
   },
 );

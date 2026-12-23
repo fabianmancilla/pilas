@@ -17,6 +17,7 @@ import { helperModel } from "../lib/helper-model.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { needsRetro, retroSessionFile } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 type Input = { sessionFile?: string; model?: string; fallbackModel?: string | null; force?: boolean; cwd?: string | null };
 
@@ -67,9 +68,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     reply({ error: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
+    leave(1);
   },
 );

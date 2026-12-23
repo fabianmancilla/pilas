@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { getAgentDir, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { pickModel } from "../lib/fallback-model.ts";
 import { completeQuick } from "../lib/thinking.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 const SYSTEM = `Diseñas agentes (subagentes) para Pilas, un asistente que trabaja en las carpetas del usuario.
 Un agente es un modelo con instrucciones propias y herramientas limitadas; el modelo principal le pasa una tarea y recibe su informe.
@@ -84,9 +85,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n`);
-    process.exit(1);
+    leave(1);
   },
 );

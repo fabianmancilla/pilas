@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { helperModel } from "../lib/helper-model.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
 import { tend, type CoreIO } from "../lib/memory-tend.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 type Input = { model?: string | null; fallbackModel?: string | null; noModel?: boolean; maxCalls?: number };
 
@@ -49,9 +50,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n`);
-    process.exit(1);
+    leave(1);
   },
 );

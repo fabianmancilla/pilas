@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSkill, SkillStore } from "../lib/skills-store.ts";
 import { pilasDir } from "../lib/pilas-home.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 type Candidate = { action?: "create" | "patch"; name?: string; description?: string; body?: string; scope?: "global" | "project" };
 
@@ -50,10 +51,10 @@ async function main() {
 main().then(
   (out) => {
     process.stdout.write(`${JSON.stringify(out)}\n`);
-    process.exit(0);
+    leave(0);
   },
   (err) => {
     process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n`);
-    process.exit(1);
+    leave(1);
   },
 );

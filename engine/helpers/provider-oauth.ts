@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Answers, loginWithOAuth, type OAuthEvent, signedIn } from "../lib/provider-oauth.ts";
+import { leave } from "../lib/helper-exit.ts";
 
 /** Más que lo que dura un código de dispositivo (GitHub: 15 min); Rust corta un poco después. */
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
@@ -91,9 +92,9 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => leave(0),
   (err) => {
     reply({ error: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
+    leave(1);
   },
 );
