@@ -123,6 +123,19 @@ export function normalizeTags(input: unknown): string[] {
 export const SIMILAR_AT = 0.8;
 export const SAME_AT = 0.9;
 
+/**
+ * Notas de un solo motor (§25): lo que habla de las herramientas propias de Claude Code confunde a GLM, y al
+ * revés. Se dice con una etiqueta que ves y puedes quitar; sin ella, la nota es de todos.
+ */
+export type Engine = "pi" | "claude" | "codex";
+export const ENGINE_TAG: Record<Engine, string> = { pi: "solo-pi", claude: "solo-claude-code", codex: "solo-codex" };
+const ENGINE_TAGS: readonly string[] = Object.values(ENGINE_TAG);
+/** ¿Le sirve a este motor? (sin motor: la ventana y los ayudantes, que ven todas) */
+export function forEngine(n: { tags: readonly string[] }, engine: Engine | undefined): boolean {
+  const only = n.tags.filter((t) => ENGINE_TAGS.includes(t));
+  return !engine || !only.length || only.includes(ENGINE_TAG[engine]);
+}
+
 /** Límites de lo que entra a la memoria desde la ventana o un paquete. */
 export const MAX_NOTE_CHARS = 2000;
 export const MAX_IMPORT_NOTES = 2000;

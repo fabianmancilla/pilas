@@ -18,6 +18,7 @@ import type { Embedder } from "./embedder.ts";
 import { approxTokens, type Hit, type Kind, type MemoryStore } from "./memory-store.ts";
 import { type ClaudeHit, claudeLine, type ClaudeMemory } from "./claude-memory.ts";
 import { askWith, pickRecall } from "./memory-recall.ts";
+import { ENGINE_TAG } from "./memory-rules.ts";
 import { externalSeen, memoryOff } from "./memory-taint.ts";
 
 export const MEMORY_WIDGET = "pilas:memory";
@@ -197,13 +198,14 @@ export const MEMORY_SPECS = {
   },
   memory_save: {
     description:
-      "Save a durable memory: lesson (rule learned from experience), fact (stable info about user/machine/project) or episode (session summary). Not for task progress. scope 'project' = only this repo. If a similar note exists you get its id: retry with replaces=<id> to update it, or force=true.",
+      "Save a durable memory: lesson (rule learned from experience), fact (stable info about user/machine/project) or episode (session summary). Not for task progress. scope 'project' = only useful in this repo, its app or its servers; 'global' = useful in ANY project of this user (a preference, this machine, a common tool). If a similar note exists you get its id: retry with replaces=<id> to update it, or force=true.",
     parameters: Type.Object({
       text: Type.String(),
       kind: StringEnum(["lesson", "fact", "episode"] as const),
       scope: StringEnum(["global", "project"] as const),
       replaces: Type.Optional(Type.String({ description: "id of the note to update" })),
       force: Type.Optional(Type.Boolean()),
+      only_me: Type.Optional(Type.Boolean({ description: "true if it is about YOUR OWN tools (how one of them behaves), useless to other agents that share this memory" })),
     }),
   },
   memory_forget: {
@@ -247,6 +249,7 @@ export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: M
         force: args?.force,
         origin: "tool",
         external: externalSeen(),
+        tags: args?.only_me === true && store.engine ? [ENGINE_TAG[store.engine]] : undefined,
       });
       const waiting = r.status !== "similar" && r.note.state === "pending";
       const said =

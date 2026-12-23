@@ -25,6 +25,8 @@ import {
   memorySetState,
   memorySuggestionApply,
   memorySuggestionDismiss,
+  memorySuggestionsApply,
+  memorySuggestionsUndo,
   memoryTendNow,
   memoryTrust,
   memoryTouched,
@@ -506,8 +508,7 @@ function TrustedMenu({ trusted, onChanged }: { trusted: string[]; onChanged: () 
 
 /** Lo que hizo una pasada de cuidado, en una frase. */
 function tendSummary(t: MemTend): string {
-  const p = t.proposed ?? { merge: 0, global: 0, core: 0, lesson: 0 };
-  const proposed = p.merge + p.global + p.core + p.lesson;
+  const proposed = Object.values(t.proposed ?? {}).reduce((a, n) => a + n, 0);
   const parts = [
     t.missing && `${t.missing} ${t.missing === 1 ? "cita un archivo" : "citan archivos"} que ya no existe${t.missing === 1 ? "" : "n"}`,
     t.stale && `${t.stale} sin refuerzo en ${STALE_DAYS} días`,
@@ -538,7 +539,7 @@ function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; 
   const t = data.tend;
   const tendTip = t
     ? `La última vez (${new Date(t.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}): ${tendSummary(t)}. Pilas la revisa sola una vez al día, cuando no hay tareas trabajando.`
-    : "Pilas la revisa sola una vez al día, cuando no hay tareas trabajando: archivos que ya no existen, lo que dejó de ayudar y lo que conviene unir.";
+    : "Pilas la revisa sola una vez al día, cuando no hay tareas trabajando: archivos que ya no existen, lo que dejó de ayudar, lo repetido y lo que no va donde está.";
   useEffect(() => {
     let alive = true;
     memoryProbe().then(
@@ -628,7 +629,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   useEffect(() => {
     let alive = true;
     memoryGraph().then(
-      (g) => alive && setPairs(g.similar.filter((p) => p.score >= SIMILAR_AT)),
+      (g) => alive && setPairs(g.similar.filter((p) => p.score >= SIMILAR_AT && !p.distinct)),
       () => undefined,
     );
     return () => {
@@ -638,7 +639,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   const live = new Map(notes.map((n) => [n.id, n]));
   // Lo que Pilas propone a unir no se repite abajo en «Se parecen».
   const proposed = (data.suggestions ?? []).filter((s) => suggestionInScope(s, data, scope));
-  const inProposal = new Set(proposed.flatMap((s) => (s.kind === "merge" || s.kind === "global" ? [s.notes.join("|"), [...s.notes].reverse().join("|")] : [])));
+  const inProposal = new Set(proposed.flatMap((s) => (s.kind === "merge" || s.kind === "global" ? s.notes.flatMap((a) => s.notes.map((b) => `${a}|${b}`)) : [])));
   const close = pairs.filter((p) => live.has(p.a) && live.has(p.b) && !inProposal.has(`${p.a}|${p.b}`)).slice(0, 6);
   const total = pending.length + doubt.length + late.length + fresh.length + close.length + proposed.length;
   if (!total) return null;
@@ -704,9 +705,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
           />
         );
       })}
-      {proposed.map((s) => (
-        <SuggestionCard key={s.id} s={s} data={data} onOpen={onOpen} onChanged={onChanged} />
-      ))}
+      {proposed.length > 0 && <Proposals list={proposed} data={data} onOpen={onOpen} onChanged={onChanged} />}
       {doubt.map((n) => {
         const reason = n.doubtWhy?.reason;
         return (
@@ -842,7 +841,111 @@ function suggestionInScope(s: MemSuggestion, data: MemOverview, scope: string): 
   });
 }
 
-const PROPOSAL: Record<MemSuggestion["kind"], { label: string; icon: "merge" | "tray" | "pin" | "think"; verb: string }> = {
+/** Mover de lugar una nota «para todo» (§25): van en una lista corta, no en tarjetas. */
+const isMove = (s: MemSuggestion) => s.kind === "scope" || s.kind === "engine" || s.kind === "old";
+const ENGINE_NAME: Record<string, string> = { claude: "Claude Code", pi: "GLM y los demás modelos", codex: "Codex" };
+
+/**
+ * Lo que Pilas propone, junto: primero mover de lugar (una línea cada una), luego lo que cambia de texto
+ * (una tarjeta cada una). «Aplicar» hace de una vez lo que ordena; lo que agregaría algo nuevo (una
+ * lección, Siempre presente) se decide de una en una.
+ */
+function Proposals({ list, data, onOpen, onChanged }: { list: MemSuggestion[]; data: MemOverview; onOpen: (id: string) => void; onChanged: () => void }) {
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const moves = list.filter(isMove);
+  const cards = list.filter((s) => !isMove(s));
+  const tidy = list.filter((s) => s.kind !== "core" && s.kind !== "lesson");
+  const shownMoves = all ? moves : moves.slice(0, 4);
+  const shownCards = all ? cards : cards.slice(0, 3);
+  const hidden = list.length - shownMoves.length - shownCards.length;
+  const undo = (ids: string[]) => () => void memorySuggestionsUndo(ids).then(onChanged, toastError);
+  const applyAll = async () => {
+    setBusy(true);
+    try {
+      const r = await memorySuggestionsApply(tidy.map((s) => s.id));
+      onChanged();
+      const said = r.done.length === 1 ? "Un cambio hecho" : `${r.done.length} cambios hechos`;
+      notify(r.failed.length ? `${said}; ${r.failed.length} no se ${r.failed.length === 1 ? "pudo" : "pudieron"}: ${r.failed[0]}` : said, r.done.length ? { undo: undo(r.done) } : undefined);
+    } catch (e) {
+      toastError(e);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const one = async (s: MemSuggestion) => {
+    try {
+      await memorySuggestionApply(s.id);
+      onChanged();
+      notify(s.kind === "old" ? "A la Papelera" : `Movida: ${moveTo(s, data).toLowerCase()}`, { undo: undo([s.id]) });
+    } catch (e) {
+      toastError(e);
+      onChanged();
+    }
+  };
+  const dismiss = async (s: MemSuggestion) => {
+    try {
+      await memorySuggestionDismiss(s.id);
+      onChanged();
+      notify("Se queda para todo: Pilas no lo vuelve a proponer");
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return (
+    <>
+      <div className="mm-fresh mm-props">
+        <div className="mm-fresh-head">
+          <StateBadge tone="review">Pilas propone</StateBadge>
+          <span className="mm-why">nada cambia hasta que lo aplicas</span>
+          <span className="rule" />
+          {tidy.length > 1 && (
+            <Button size="sm" variant="primary" sending={busy} onClick={() => void applyAll()} title="Mover, unir y archivar lo de esta lista. Se puede deshacer.">
+              Aplicar los {tidy.length}
+            </Button>
+          )}
+        </div>
+        {shownMoves.map((s) => {
+          const n = data.notes.find((x) => x.id === s.notes[0]);
+          if (!n) return null;
+          return (
+            <div key={s.id} className="mm-move">
+              <div className="mm-move-what">
+                <span className="mm-move-to">
+                  {moveTo(s, data)}
+                  {typeof s.detail?.why === "string" && s.detail.why && <span className="mm-why">{s.detail.why}</span>}
+                </span>
+                <button type="button" className="mm-move-text" onClick={() => onOpen(n.id)} title="Abrir la nota">
+                  {n.text}
+                </button>
+              </div>
+              <IconButton icon="x" label="Dejarla para todo" onClick={() => void dismiss(s)} />
+              <IconButton icon="check" label={s.kind === "old" ? "Archivarla" : "Moverla"} onClick={() => void one(s)} />
+            </div>
+          );
+        })}
+      </div>
+      {shownCards.map((s) => (
+        <SuggestionCard key={s.id} s={s} data={data} onOpen={onOpen} onChanged={onChanged} />
+      ))}
+      {hidden > 0 && (
+        <button type="button" className="linkbtn mm-more" onClick={() => setAll(true)}>
+          ver las {list.length} propuestas
+        </button>
+      )}
+    </>
+  );
+}
+
+/** A dónde iría la nota, en palabras. */
+function moveTo(s: MemSuggestion, data: MemOverview): string {
+  if (s.kind === "scope") return `Solo en «${scopeName({ scope: "project", project: String(s.detail?.project ?? "") }, data)}»`;
+  if (s.kind === "engine") return `Solo con ${ENGINE_NAME[String(s.detail?.engine)] ?? s.detail?.engine}`;
+  return "Archivar: ya caducó";
+}
+
+const PROPOSAL: Record<"merge" | "global" | "core" | "lesson", { label: string; icon: "merge" | "tray" | "pin" | "think"; verb: string }> = {
   merge: { label: "Unir", icon: "merge", verb: "Unir" },
   global: { label: "Para todo", icon: "tray", verb: "Una sola, para todo" },
   core: { label: "Siempre presente", icon: "pin", verb: "Pasar a Siempre presente" },
@@ -857,11 +960,13 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
   const [text, setText] = useState(s.text ?? "");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const meta = PROPOSAL[s.kind];
+  const meta = PROPOSAL[s.kind as keyof typeof PROPOSAL];
   const notes = s.notes.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
   const why =
     s.kind === "merge"
-      ? `dicen casi lo mismo (${Math.round(Number(s.detail?.score ?? 0.8) * 100)} %)`
+      ? s.detail?.relation === "corrects"
+        ? "una corrige o deja atrás a la otra"
+        : "dicen lo mismo"
       : s.kind === "global"
         ? `lo mismo en ${[...new Set(notes.map((n) => `«${scopeName(n, data)}»`))].join(" y ")}`
         : s.kind === "core"
@@ -879,7 +984,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
       onChanged();
       if (s.kind === "lesson" && r.note) notify("Guardada: ya se usa en las tareas de ese proyecto", { undo: () => void memorySetState([r.note!.id], "archived").then(onChanged, toastError) });
       else if (s.kind === "core") notify("En Siempre presente: va en todas las conversaciones nuevas", { undo: () => void Promise.all([memoryCore(before), memorySetState(s.notes, "active")]).then(onChanged, toastError) });
-      else notify(s.kind === "global" ? "Una sola nota, para todo: la otra quedó en la Papelera" : "Unidas: la otra quedó en la Papelera");
+      else notify(s.kind === "global" ? "Una sola nota, para todo; lo demás quedó en la Papelera" : "Unidas; lo demás quedó en la Papelera", { undo: () => void memorySuggestionsUndo([s.id]).then(onChanged, toastError) });
     } catch (e) {
       toastError(e);
       onChanged();
@@ -935,6 +1040,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
         ) : (
           <p className="mm-prop-result">{text}</p>
         )}
+        {Array.isArray(s.detail?.lost) && s.detail.lost.length > 0 && <span className="mm-hint">Ya no menciona: {(s.detail.lost as string[]).join(", ")}</span>}
       </div>
       <div className="mm-rcard-actions">
         <Button size="sm" variant="ghost" onClick={() => void dismiss()}>
@@ -1515,7 +1621,7 @@ function eventText(e: MemEvent): string {
       return d.verdict === "useful" ? `Ayudó${d.reason === "reforzada" ? " (la volvió a aprender)" : ""}` : d.verdict === "wrong" ? "Dijeron que era incorrecta" : "No venía al caso";
     case "state": {
       const to = STATE_WORD[d.to as string] ?? d.to;
-      if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : d.reason === "trusted" ? "Lista: confiaste en lo que leyó" : `La pasaste a ${to}`;
+      if (d.by === "user") return d.reason === "core" ? "La pasaste a Siempre presente" : d.reason === "trusted" ? "Lista: confiaste en lo que leyó" : d.reason === "old" ? "A la Papelera: ya había caducado" : d.reason === "undo" ? "Deshiciste el cambio" : `La pasaste a ${to}`;
       if (d.reason === "external") return `Pasó a ${to}: la corrigió una conversación que leyó ${listShort((d.sources as string[] | undefined) ?? ["algo de fuera"])}`;
       if (d.reason === "risky") return `Pasó a ${to}: ${(d.flags as string[] | undefined)?.join(", ") ?? "parecía riesgosa"}`;
       if (d.reason === "evidence") return `Pasó a ${to}: ya no existe ${Array.isArray(d.missing) ? (d.missing as string[]).map(evidShort).join(", ") : "un archivo que cita"}`;

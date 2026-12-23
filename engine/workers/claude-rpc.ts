@@ -401,6 +401,7 @@ let lastRecalled: Parameters<typeof recallOf>[0];
 const mem = (() => {
   try {
     const rt = memoryRuntime();
+    rt.store.engine = "claude"; // lo que es solo de Pi (sus herramientas) aquí no entra
     return { ...rt, corePath: join(rt.dir, "core.md"), project: projectRoot(cwd) };
   } catch (e) {
     notify(`Memoria: no pude abrirla (${e instanceof Error ? e.message : e}). Sigo sin ella.`, "warning");

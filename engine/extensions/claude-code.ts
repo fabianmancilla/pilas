@@ -93,7 +93,7 @@ export default function (pi: ExtensionAPI) {
       // Con Pilas, sus cambios en archivos van a la cola de cambios (turno por archivo y diario).
       const changes = changesEnabled() && params.mode !== "plan" ? new ClaudeChanges(cwd, signal) : undefined;
       if (changes) args.push(...(await changes.start()));
-      const lessons = params.resumeSessionId ? { block: "", ids: [] as string[] } : await lessonsFor(params.task, cwd);
+      const lessons = params.resumeSessionId ? { block: "", ids: [] as string[] } : await lessonsFor(params.task, cwd, "claude");
 
       const progress: string[] = [];
       let sessionId: string | undefined;

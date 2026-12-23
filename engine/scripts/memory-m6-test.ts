@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { citedPaths, citedScripts, clearEvidenceCache, missingEvidence, showPath } from "../lib/memory-evidence.ts";
-import { DAY_MS, NOTEBOOK_CAP, recallable, stale, STALE_DAYS } from "../lib/memory-rules.ts";
+import { DAY_MS, type Engine, ENGINE_TAG, NOTEBOOK_CAP, recallable, stale, STALE_DAYS } from "../lib/memory-rules.ts";
 import { MemoryStore, SCHEMA_VERSION } from "../lib/memory-store.ts";
-import { applySuggestion, tend, type CoreIO } from "../lib/memory-tend.ts";
+import { applySuggestion, tend, undoSuggestion, type CoreIO } from "../lib/memory-tend.ts";
+import { areDistinct, lostIn } from "../lib/memory-tidy.ts";
 import { runRetro, type Complete } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
 import { fakeEmbedder } from "./fixtures/fake-embedder.ts";
@@ -134,10 +135,31 @@ store.setState([doubtful.note.id], "doubt", { by: "retro" });
 store.db.prepare("UPDATE note_events SET at = ? WHERE note_id = ? AND kind = 'state'").run(Date.now() - 31 * DAY_MS, doubtful.note.id);
 for (let i = 0; i < 3; i++) await store.save({ text: `Conversación ${i}: se arregló el deploy; otra vez faltaba VITE_API_URL en .env.production.`, kind: "episode", scope: "project", project: repo, source: `e${i}.jsonl`, origin: "retro", force: true });
 
+// Parecidas pero distintas; y tres «para todo» que no lo son, una que sí y una que enseñaste tú.
+const photoA = await store.save({ text: "Las fotos nuevas de producto se suben cuadradas a la carpeta catálogo antes de cada campaña grande con fondo blanco", kind: "lesson", scope: "project", project: repo, source: null, origin: "tool", force: true });
+const photoB = await store.save({ text: "Las fotos nuevas de producto se suben cuadradas a la carpeta catálogo antes de cada campaña grande con marca discreta", kind: "lesson", scope: "project", project: repo, source: null, origin: "tool", force: true });
+const wide = (text: string, extra: Record<string, unknown> = {}) => store.save({ text, kind: "lesson", scope: "global", project: null, source: null, origin: "retro", force: true, ...extra } as any);
+mkdirSync(join(dir, "blog", ".git"), { recursive: true });
+const ofShop = await wide("El catálogo de la tienda se regenera de noche.");
+const ofBlog = await wide(`El blog compila desde ${join(dir, "blog", "no-existe-todavia", "x.ts")}.`);
+const ofClaude = await wide("Para esperar un despliegue usa la herramienta Monitor.");
+const gone2 = await wide("El teclado estaba agotado el martes.");
+const stays = await wide("Docker necesita estar abierto antes de compilar imágenes.");
+const mine = await wide("Yo digo que el catálogo vale para todo.", { origin: "user" });
+const placeFor = (l: string) =>
+  l.includes("catálogo") ? { place: "project", project: "tienda", engine: null, why: "habla de la tienda" }
+  : l.includes("blog") ? { place: "project", project: "blog", why: "habla del blog" }
+  : l.includes("Monitor") ? { place: "engine", engine: "claude", why: "herramienta de Claude Code" }
+  : l.includes("teclado") ? { place: "old", why: "existencias de un día" }
+  : { place: "all", why: "" };
+
 const prompts: string[] = [];
 const complete: Complete = async (system, prompt) => {
   prompts.push(prompt);
-  if (system.startsWith("Unes")) return { text: "Texto unido por el modelo.", model: "falso/m" };
+  const ids = [...prompt.matchAll(/^- \[(\w+)\]/gm)].map((m) => m[1]);
+  // Las que sobran juntas: todas las que le enseñan, menos las que hablan de fotos (parecidas, pero distintas).
+  if (system.startsWith("Ordenas")) return { text: JSON.stringify({ groups: prompt.includes("fotos") ? [] : [{ ids, relation: "same", text: "Texto unido por el modelo con vercel.json." }] }), model: "falso/m" };
+  if (system.startsWith("Revisas")) return { text: JSON.stringify({ notes: ids.map((id) => ({ id, ...placeFor(prompt.split("\n").find((l) => l.includes(`[${id}]`))!) })) }), model: "falso/m" };
   return { text: '["Antes de publicar, revisa que VITE_API_URL esté en .env.production."]', model: "falso/m" };
 };
 // Una nota de antes de que contaran los scripts: la pasada los suma una vez, sin tocar sus archivos.
@@ -151,7 +173,7 @@ check(r1.proposed.merge >= 1 && r1.proposed.global === 1, "propone unir lo parec
 check(r1.proposed.lesson === 1 && prompts.some((p) => p.includes("RESÚMENES")), "propone una lección de lo que se repite en los resúmenes");
 check(store.get(dupA.note.id)!.text.includes("viernes"), "nada cambia sin ti: las notas siguen igual");
 const r2 = await tend(store, { complete, model: "falso/m", core });
-check(r2.calls === 0 && r2.proposed.merge + r2.proposed.global + r2.proposed.core + r2.proposed.lesson === 0, "la siguiente pasada no repite propuestas ni gasta llamadas");
+check(r2.calls === 0 && Object.values(r2.proposed).every((n) => n === 0), "la siguiente pasada no repite propuestas ni gasta llamadas");
 
 // ── Aplicar propuestas ──
 const sug = store.suggestions();
@@ -161,6 +183,30 @@ check(applied.note!.text.startsWith("Publica") && store.get(dupB.note.id)!.state
 const glob = sug.find((s) => s.kind === "global")!;
 const g = await applySuggestion(store, glob.id);
 check(g.note!.scope === "global" && [crossA.note.id, crossB.note.id].filter((id) => store.get(id)!.state === "archived").length === 1, "para todo: una sola nota, ya sin proyecto");
+
+// ── Ordenar (§25): dónde va cada «para todo», y parecidas que no son repetidas ──
+check(!sug.some((s) => s.notes.includes(photoA.note.id)) && areDistinct(store, store.get(photoA.note.id)!, store.get(photoB.note.id)!), "parecidas pero distintas: no se propone unirlas y se recuerda");
+await store.update(photoB.note.id, { text: `${store.get(photoB.note.id)!.text} siempre` });
+check(!areDistinct(store, store.get(photoA.note.id)!, store.get(photoB.note.id)!), "…mientras ninguna cambie de texto");
+const moveOf = (id: string) => sug.find((s) => s.notes[0] === id && ["scope", "engine", "old"].includes(s.kind));
+check(moveOf(ofShop.note.id)?.detail?.project === repo && moveOf(ofBlog.note.id)?.detail?.project === join(dir, "blog"), "una «para todo» que es de un proyecto: propone ese (también si solo lo cita)");
+check(moveOf(ofClaude.note.id)?.kind === "engine" && moveOf(gone2.note.id)?.kind === "old" && !moveOf(stays.note.id), "de un solo motor, caducada, y la que está bien se queda");
+check(!moveOf(mine.note.id) && !prompts.some((p) => p.startsWith("PROYECTOS:") && p.includes("Yo digo que")), "lo que enseñaste tú para todo no se revisa");
+await applySuggestion(store, moveOf(ofShop.note.id)!.id);
+await applySuggestion(store, moveOf(ofClaude.note.id)!.id);
+await applySuggestion(store, moveOf(gone2.note.id)!.id);
+check(store.get(ofShop.note.id)!.project === repo && store.get(gone2.note.id)!.state === "archived" && store.get(ofClaude.note.id)!.tags.includes(ENGINE_TAG.claude), "aplicadas: a su proyecto, a la Papelera y con la etiqueta de su motor");
+const sees = async (engine: Engine | undefined) => (await store.search("esperar un despliegue con la herramienta Monitor", { project: repo, kinds: ["lesson"], limit: 40, engine })).some((h) => h.id === ofClaude.note.id);
+check((await sees("claude")) && !(await sees("pi")) && (await sees(undefined)), "la de Claude Code le llega a Claude Code, no a los demás; la ventana la ve");
+await undoSuggestion(store, moveOf(ofShop.note.id)!.id);
+await undoSuggestion(store, moveOf(gone2.note.id)!.id);
+check(store.get(ofShop.note.id)!.scope === "global" && store.get(gone2.note.id)!.state === "new" && store.suggestion(moveOf(ofShop.note.id)!.id)!.status === "open", "deshacer: vuelven a donde estaban y la propuesta espera otra vez");
+const wasA = store.get(crossA.note.id)!, wasB = store.get(crossB.note.id)!;
+await undoSuggestion(store, glob.id);
+const backA = store.get(crossA.note.id)!, backB = store.get(crossB.note.id)!;
+check([backA, backB].every((n) => n.state !== "archived" && n.scope === "project" && n.text.startsWith("Los reportes semanales")) && (wasA.scope === "global" || wasB.scope === "global") && backA.project === repo && backB.project === other, "deshacer una unión: las dos notas como estaban, cada una en su proyecto");
+check(lostIn([{ text: "Los logs están en /opt/app/logs/cycle.log y se leen con --tail en 10.0.0.4 (24/7, 90 %)." }], "Los logs están en cycle.log.").join() === "--tail,10.0.0.4", "lo que se pierde al unir: nombres, no cifras sueltas");
+
 const toCore = sug.find((s) => s.kind === "core")!;
 await applySuggestion(store, toCore.id, { core });
 check(coreText.includes("tablas comparativas") && store.get(prefs.note.id)!.state === "archived", "Siempre presente: la línea se agrega y la nota se archiva (no se repite)");

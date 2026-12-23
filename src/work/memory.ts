@@ -59,7 +59,8 @@ export type MemNote = {
 };
 
 export type MemNotebook = { ids: string[]; left: string[]; tokens: number; cap: number };
-export type MemSuggestionKind = "merge" | "global" | "core" | "lesson";
+/** `scope` · `engine` · `old`: una nota «para todo» que es de un proyecto, de un solo motor o ya caducó. */
+export type MemSuggestionKind = "merge" | "global" | "core" | "lesson" | "scope" | "engine" | "old";
 export type MemSuggestion = { id: string; at: number; kind: MemSuggestionKind; notes: string[]; text: string | null; detail: Record<string, any> | null; status: "open" | "applied" | "dismissed" };
 export type MemTend = { at: number; ms: number; evidenced: number; missing: number; stale: number; archived: number; proposed: Record<MemSuggestionKind, number>; calls: number; model: string | null; error?: string };
 
@@ -123,7 +124,7 @@ export type ImportPreview = {
 export type ImportApplied = { importId: string; title: string; imported: number; pending: number; skipped: number };
 
 export type MemTopic = { id: number; label: string; words: string[]; size: number };
-export type MemGraph = { topics: MemTopic[]; assign: Record<string, number>; similar: Array<{ a: string; b: string; score: number }>; merged: Array<{ from: string; into: string }>; noVector: string[]; threshold: number };
+export type MemGraph = { topics: MemTopic[]; assign: Record<string, number>; similar: Array<{ a: string; b: string; score: number; /** Se vio que enseñan cosas distintas. */ distinct?: boolean }>; merged: Array<{ from: string; into: string }>; noVector: string[]; threshold: number };
 
 /** Lo que aprendió Claude Code, solo lectura (§23): las carpetas de cada proyecto y sus notas. `id` = `cc:<ruta>`. */
 export type ClaudeNote = { id: string; path: string; from: string; title: string; text: string; updatedAt: number };
@@ -166,6 +167,9 @@ export const memoryGraph = () => call<MemGraph>("graph");
 /** Aplicar lo que Pilas propone (con tu texto, si lo cambiaste) o descartarlo. */
 export const memorySuggestionApply = (id: string, text?: string) => call<{ note?: MemNote; core?: MemOverview["core"] }>("suggestion-apply", { id, ...(text !== undefined ? { text } : {}) });
 export const memorySuggestionDismiss = (id: string) => call<{ ok: boolean }>("suggestion-dismiss", { id });
+/** Aplicar varias tal como se proponen, y deshacerlas. */
+export const memorySuggestionsApply = (ids: string[]) => call<{ done: string[]; failed: string[] }>("suggestions-apply", { ids });
+export const memorySuggestionsUndo = (ids: string[]) => call<{ ok: boolean }>("suggestions-undo", { ids });
 /** Confiar (o dejar de confiar) en fuentes de fuera; al confiar, lo que esperaba solo por ellas se usa ya. */
 export const memoryTrust = (sources: string[], trusted: boolean) => call<{ trusted: string[]; approved: string[] }>("trust", { sources, trusted });
 /** Que Pilas la cuide ahora (evidencia, vigencia, propuestas), sin esperar a su rato libre. */

@@ -9,8 +9,9 @@
  *  - lo que lleva 30 días en duda → Papelera (otros 30 días para regresarlo);
  *  - una nota «para todo» que ayudó muchas veces → propone pasarla a Siempre presente.
  * Con modelo (si hay uno con cuenta; pocas llamadas y nunca la misma propuesta dos veces):
- *  - unir: dos notas que dicen casi lo mismo (≥ 0.80) → propone el texto unido;
- *  - para todo: lo mismo en dos proyectos → propone una sola nota para todo;
+ *  - ordenar (memory-tidy.ts, §25), con el modelo principal: las que sobran juntas → propone la que
+ *    debe quedar (si son de dos proyectos, una sola para todo); y cada nota «para todo», una vez: si es de
+ *    un proyecto, de un solo motor o ya caducó, propone moverla;
  *  - lección: lo que se repite en los resúmenes de varias conversaciones de un proyecto;
  *  - lección de la fricción (M7, técnica 13): el mismo error de herramienta en 3 o más conversaciones,
  *    o tus correcciones a media tarea que se repiten en un proyecto.
@@ -21,10 +22,11 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cosine } from "./embedder.ts";
+import { families, groupsOf, hash as textHash, markDistinct, PLACE_BATCH, placesOf, projectsOf, withProof } from "./memory-tidy.ts";
 import { citedEvidence, citedScripts, missingEvidence } from "./memory-evidence.ts";
 import { approxTokens } from "./memory-recall.ts";
-import { DAY_MS, DOUBT_DAYS, SIMILAR_AT, stale } from "./memory-rules.ts";
-import type { MemoryStore, Note, Suggestion } from "./memory-store.ts";
+import { DAY_MS, DOUBT_DAYS, type Engine, ENGINE_TAG, SIMILAR_AT, stale } from "./memory-rules.ts";
+import type { MemoryStore, Note, NoteBefore, Suggestion, SuggestionKind } from "./memory-store.ts";
 import { frictionsOf } from "./friction.ts";
 import { recordFrictions, type Complete } from "./retro-core.ts";
 import { memoryWasOff } from "./memory-taint.ts";
@@ -39,7 +41,7 @@ export type TendReport = {
   missing: number;
   stale: number;
   archived: number;
-  proposed: { merge: number; global: number; core: number; lesson: number };
+  proposed: Record<SuggestionKind, number>;
   /** Fricción nueva leída de las conversaciones (técnica 13). */
   frictions?: number;
   calls: number;
@@ -56,8 +58,6 @@ const FRICTION_DAYS = 30;
 const FRICTION_MIN_SESSIONS = 3;
 const CORRECTIONS_MIN = 3;
 
-const MERGE_SYSTEM =
-  "Unes notas de la memoria de un asistente. Escribe UNA sola nota en español que conserve todo lo que dicen (nombres, rutas, comandos, versiones), sin repetir, en 1 a 3 frases autocontenidas. Si se contradicen, quédate con la más reciente (la última de la lista). Responde solo con el texto de la nota.";
 const DISTILL_SYSTEM =
   "Lees resúmenes de conversaciones de un asistente con su usuario en un mismo proyecto. Busca reglas o datos durables que se desprendan de VARIAS conversaciones (una trampa que se repite, una preferencia, cómo se hace algo ahí). Máximo 2, cada uno autocontenido en 1 a 2 frases, en español, con nombres concretos. No repitas lo que ya está en LO QUE YA SABE. Responde solo con JSON: un arreglo de cadenas; [] si no hay nada que valga la pena.";
 
@@ -157,15 +157,21 @@ function frictionsOfFile(store: MemoryStore, path: string): number {
   return frictions.length ? recordFrictions(store, path, cwd, frictions) : 0;
 }
 
-/** Una pasada de cuidado. `complete` = el modelo (sin él, solo lo que no lo necesita). */
+/** Preguntas al modelo y tiempo de una pasada: al llegar al tope sigue en la siguiente. */
+const MAX_CALLS = 60;
+const MAX_MS = 200_000;
+
+/** Una pasada de cuidado. `complete` = el modelo (sin él, solo lo que no lo necesita); `judge` = el que
+ *  decide qué sobra y dónde va (el principal: con el barato unía notas distintas, §25). */
 export async function tend(
   store: MemoryStore,
-  deps: { complete?: Complete; model?: string | null; core?: CoreIO; maxCalls?: number; now?: number; sessionsDir?: string } = {},
+  deps: { complete?: Complete; judge?: Complete; model?: string | null; core?: CoreIO; maxCalls?: number; now?: number; sessionsDir?: string } = {},
 ): Promise<TendReport> {
   const t0 = Date.now();
   const now = deps.now ?? Date.now();
-  const r: TendReport = { at: now, ms: 0, evidenced: 0, missing: 0, stale: 0, archived: 0, proposed: { merge: 0, global: 0, core: 0, lesson: 0 }, calls: 0, model: deps.model ?? null };
-  const maxCalls = deps.maxCalls ?? 6;
+  const r: TendReport = { at: now, ms: 0, evidenced: 0, missing: 0, stale: 0, archived: 0, proposed: { merge: 0, global: 0, core: 0, lesson: 0, scope: 0, engine: 0, old: 0 }, calls: 0, model: deps.model ?? null };
+  const maxCalls = deps.maxCalls ?? MAX_CALLS;
+  const spent = () => r.calls >= maxCalls || Date.now() - t0 > MAX_MS;
 
   // 1. Evidencia de las notas de antes.
   for (const n of store.withoutEvidence()) {
@@ -222,35 +228,51 @@ export async function tend(
       return (await deps.complete!(system, prompt)).text.trim();
     };
     try {
+      const judge: Complete = (system, prompt) => {
+        r.calls++;
+        return (deps.judge ?? deps.complete!)(system, prompt);
+      };
+      // Lo que se propuso antes de distinguir «repetida» de «parecida», o sobre notas que ya no están.
+      for (const g of store.suggestions("open")) {
+        if ((g.kind === "merge" || g.kind === "global") && (!g.detail?.relation || g.notes.some((id) => (store.get(id)?.state ?? "archived") === "archived"))) store.dropSuggestion(g.id);
+      }
       const live = store.all().filter((n) => (n.state === "new" || n.state === "active") && n.kind !== "episode");
       const vecs = store.vectorsFor(live.map((n) => n.id));
-      const pairs: Array<{ a: Note; b: Note; score: number }> = [];
-      for (let i = 0; i < live.length; i++)
-        for (let j = i + 1; j < live.length; j++) {
-          const a = live[i], b = live[j];
-          const va = vecs.get(a.id), vb = vecs.get(b.id);
-          if (!va || !vb || a.kind !== b.kind) continue;
-          const score = cosine(va, vb);
-          if (score >= SIMILAR_AT) pairs.push({ a, b, score });
+      // Las «para todo» que Pilas guardó, una vez cada una (otra si cambia su texto).
+      const unplaced = live.filter((n) => n.scope === "global" && !n.pinned && n.origin !== "user" && store.meta(`place.seen:${n.id}`) !== textHash(n.text));
+      const projects = unplaced.length ? projectsOf(store, unplaced) : [];
+      for (let i = 0; i < unplaced.length && !spent(); i += PLACE_BATCH) {
+        const batch = unplaced.slice(i, i + PLACE_BATCH);
+        for (const p of await placesOf(judge, batch, projects)) {
+          const detail = { why: p.why, ...(p.place === "project" ? { project: p.project } : p.place === "engine" ? { engine: p.engine } : {}) };
+          const kind = p.place === "project" ? "scope" : p.place;
+          if (store.suggest({ kind, notes: [p.id], text: null, detail, key: `place:${p.id}:${textHash(store.get(p.id)!.text)}` })) r.proposed[kind]++;
         }
-      pairs.sort((x, y) => y.score - x.score);
-      for (const { a, b, score } of pairs) {
-        if (r.calls >= maxCalls) break;
-        const crossProject = a.scope === "project" && b.scope === "project" && a.project !== b.project;
-        const kind = crossProject ? "global" : "merge";
-        const k = key(kind, [a.id, b.id]);
-        if (store.hasSuggestion(k)) continue;
-        const [first, second] = a.createdAt <= b.createdAt ? [a, b] : [b, a];
-        const text = await ask(MERGE_SYSTEM, `NOTAS (de la más vieja a la más reciente):\n- (${day(first.updatedAt)}) ${first.text}\n- (${day(second.updatedAt)}) ${second.text}`);
-        if (text.length < 10) continue;
-        if (store.suggest({ kind, notes: [first.id, second.id], text: text.slice(0, 2000), detail: { score: +score.toFixed(3), projects: crossProject ? [a.project, b.project] : undefined }, key: k })) r.proposed[kind]++;
+        for (const n of batch) store.setMeta(`place.seen:${n.id}`, textHash(n.text));
+      }
+      // Las que sobran juntas. Las que esperan que digas dónde van, después de eso.
+      const moving = new Set(store.suggestions("open").flatMap((g) => (g.kind === "scope" || g.kind === "engine" || g.kind === "old" ? g.notes : [])));
+      for (const f of families(store, live.filter((n) => !moving.has(n.id)))) {
+        if (spent()) break;
+        const groups = await groupsOf(judge, f.notes.map((n) => withProof(store, n)));
+        for (const g of groups) {
+          const notes = f.notes.filter((n) => g.ids.includes(n.id)).sort((a, b) => a.createdAt - b.createdAt);
+          const where = [...new Set(notes.map((n) => (n.scope === "project" ? n.project! : "")))];
+          const kind = where.length > 1 ? "global" : "merge";
+          // Una propuesta anterior sin contestar con alguna de estas queda dentro de la nueva.
+          for (const old of store.suggestions("open")) if ((old.kind === "merge" || old.kind === "global") && old.notes.some((id) => g.ids.includes(id))) store.dropSuggestion(old.id);
+          const detail = { score: +f.score.toFixed(3), relation: g.relation, ...(g.lost.length ? { lost: g.lost } : {}), ...(kind === "global" ? { projects: where.filter(Boolean) } : {}) };
+          if (store.suggest({ kind, notes: notes.map((n) => n.id), text: g.text, detail, key: key(kind, g.ids) })) r.proposed[kind]++;
+        }
+        for (let i = 0; i < f.notes.length; i++)
+          for (let j = i + 1; j < f.notes.length; j++) if (!groups.some((g) => g.ids.includes(f.notes[i].id) && g.ids.includes(f.notes[j].id))) markDistinct(store, f.notes[i], f.notes[j]);
       }
       // Lecciones de los resúmenes de cada proyecto (cuando hay varios nuevos).
       const episodes = store.all().filter((n) => n.kind === "episode" && n.scope === "project" && n.project);
       const byProject = new Map<string, Note[]>();
       for (const e of episodes) (byProject.get(e.project!) ?? byProject.set(e.project!, []).get(e.project!)!).push(e);
       for (const [project, list] of byProject) {
-        if (r.calls >= maxCalls) break;
+        if (spent()) break;
         const since = Number(store.meta(`distill:${project}`) ?? 0);
         const fresh = list.filter((e) => e.createdAt > since).sort((x, y) => x.createdAt - y.createdAt);
         if (fresh.length < DISTILL_MIN_EPISODES) continue;
@@ -296,7 +318,7 @@ export async function tend(
       }
       const repeated = [...groups.entries()].filter(([, g]) => g.sessions.size >= FRICTION_MIN_SESSIONS).sort((a, b) => b[1].sessions.size - a[1].sessions.size);
       for (const [sig, g] of repeated) {
-        if (r.calls >= maxCalls) break;
+        if (spent()) break;
         const seenKey = `friction.seen:${hash(sig)}`;
         const seen = Number(store.meta(seenKey) ?? 0);
         if (seen && g.sessions.size < seen + FRICTION_MIN_SESSIONS) continue; // ya se miró con casi las mismas
@@ -313,7 +335,7 @@ export async function tend(
       const corrections = new Map<string, typeof recent>();
       for (const f of recent) if (f.kind === "correccion_usuario" && f.project) (corrections.get(f.project) ?? corrections.set(f.project, []).get(f.project)!).push(f);
       for (const [project, list] of corrections) {
-        if (r.calls >= maxCalls) break;
+        if (spent()) break;
         const since = Number(store.meta(`friction.corr:${project}`) ?? 0);
         const fresh = list.filter((f) => f.at > since);
         if (fresh.length < CORRECTIONS_MIN || new Set(fresh.map((f) => f.session)).size < 2) continue;
@@ -342,9 +364,14 @@ export function lastTend(store: MemoryStore): TendReport | null {
   }
 }
 
+const before = (n: Note): NoteBefore => ({ id: n.id, text: n.text, scope: n.scope, project: n.project, tags: n.tags, state: n.state, useful: n.useful, notUseful: n.notUseful, uses: n.uses });
+/** Con qué se deshace una propuesta aplicada: cómo estaban sus notas, la nota que nació y Siempre presente. */
+type Undo = { notes: NoteBefore[]; made?: string; core?: string };
+
 /**
  * Aplicar una propuesta (lo decides tú: cuenta como tuyo). `text` = el texto que dejaste (puedes
- * editarlo antes). Si alguna de sus notas ya no está, la propuesta se descarta y se avisa.
+ * editarlo antes). Si alguna de sus notas ya no está, la propuesta se descarta y se avisa. Guarda cómo
+ * estaba todo, para deshacerla (`undoSuggestion`).
  */
 export async function applySuggestion(store: MemoryStore, id: string, opts: { text?: string; core?: CoreIO } = {}): Promise<{ note?: Note; core?: string }> {
   const s = store.suggestion(id);
@@ -356,27 +383,51 @@ export async function applySuggestion(store: MemoryStore, id: string, opts: { te
     store.resolveSuggestion(id, "dismissed");
     throw new Error("sus notas cambiaron desde que Pilas lo propuso; la quité");
   }
+  const undo: Undo = { notes: s.kind === "lesson" ? [] : (notes as Note[]).map(before) };
   let out: { note?: Note; core?: string } = {};
   if (s.kind === "merge" || s.kind === "global") {
     if (!text) throw new Error("falta el texto");
     let note = await store.merge(s.notes, text, "user");
     if (s.kind === "global") note = await store.update(note.id, { scope: "global" }, "user");
     out = { note };
+  } else if (s.kind === "scope") {
+    const project = String(s.detail?.project ?? "");
+    if (!project) throw new Error("falta el proyecto");
+    out = { note: await store.update(s.notes[0], { scope: "project", project }, "user") };
+  } else if (s.kind === "engine") {
+    const tag = ENGINE_TAG[s.detail?.engine as Engine];
+    if (!tag) throw new Error("falta el motor");
+    out = { note: await store.update(s.notes[0], { tags: [...notes[0]!.tags, tag] }, "user") };
+  } else if (s.kind === "old") {
+    store.archive(s.notes, { by: "user", reason: "old" });
   } else if (s.kind === "core") {
     if (!opts.core) throw new Error("no puedo escribir en Siempre presente desde aquí");
     const current = opts.core.read().trim();
     const next = `${current ? `${current}\n` : ""}- ${text}`;
     if (approxTokens(next) > opts.core.cap) throw new Error(`no cabe en Siempre presente (${approxTokens(next)} de ${opts.core.cap} tokens): edítalo y quita algo`);
+    undo.core = current;
     opts.core.write(next);
     store.archive(s.notes, { by: "user", reason: "core" });
     out = { core: next };
   } else {
     const project = typeof s.detail?.project === "string" ? s.detail.project : null;
     const r = await store.save({ text, kind: "lesson", scope: project ? "project" : "global", project, source: null, origin: "retro", state: "active", force: true, approved: true, detail: { suggestion: id, from: s.notes } });
+    undo.made = r.note.id;
     out = { note: r.note };
   }
-  store.resolveSuggestion(id, "applied");
+  store.resolveSuggestion(id, "applied", { ...s.detail, undo });
   return out;
+}
+
+/** Deshacer una propuesta aplicada: todo como estaba, y la propuesta otra vez en espera. */
+export async function undoSuggestion(store: MemoryStore, id: string, opts: { core?: CoreIO } = {}): Promise<void> {
+  const s = store.suggestion(id);
+  const { undo, ...detail } = (s?.detail ?? {}) as { undo?: Undo } & Record<string, unknown>;
+  if (!s || s.status !== "applied" || !undo) throw new Error("eso ya no se puede deshacer");
+  for (const n of undo.notes) await store.putBack(n);
+  if (undo.made) store.archive([undo.made], { by: "user", reason: "undo" });
+  if (undo.core !== undefined) opts.core?.write(undo.core);
+  store.reopenSuggestion(id, detail);
 }
 
 export type { Suggestion };

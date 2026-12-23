@@ -1,6 +1,6 @@
 /**
  * Cuidado de la memoria en ratos libres (M6, docs/UX-MEMORIA.md §20): evidencia, vigencia, lo que
- * lleva mucho en duda y propuestas (unir, para todo, Siempre presente, lecciones de los resúmenes).
+ * lleva mucho en duda y propuestas (unir, dónde va cada «para todo», Siempre presente, lecciones).
  * La lanza Pilas (src-tauri/src/tend.rs) cuando no hay tareas trabajando, o tú desde Memoria.
  *
  *   echo '{"model":"zai/glm-5-turbo","fallbackModel":null,"noModel":false}' | node engine/helpers/memory-tend.ts
@@ -44,8 +44,10 @@ async function main() {
   const { store, dir } = memoryRuntime();
   // Solo un modelo remoto: esto corre sin nadie mirando y no debe cargar uno local pesado.
   const model = input.noModel ? undefined : await helperModel({ model: input.model, fallbackModel: input.fallbackModel, envVar: "PILAS_RETRO_MODEL", remoteOnly: true });
+  // Decidir qué sobra y dónde va cada nota lo hace el modelo principal: el barato unía notas distintas (§25).
+  const main = model ? await helperModel({ remoteOnly: true }) : undefined;
   // Las conversaciones viven junto a la memoria (pool.rs › sessions_root = <agente>/sessions).
-  const report = await tend(store, { complete: model?.complete, model: model?.name ?? null, core: coreIO(dir), maxCalls: input.maxCalls, sessionsDir: join(dirname(dir), "sessions") });
+  const report = await tend(store, { complete: model?.complete, judge: main?.complete, model: model?.name ?? null, core: coreIO(dir), maxCalls: input.maxCalls, sessionsDir: join(dirname(dir), "sessions") });
   process.stdout.write(`${JSON.stringify(report)}\n`);
 }
 

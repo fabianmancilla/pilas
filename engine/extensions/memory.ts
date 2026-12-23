@@ -34,6 +34,8 @@ type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
 
 export default function (pi: ExtensionAPI) {
   const { dir, embedder, store, claude } = memoryRuntime();
+  // Lo que es solo de Claude Code (sus herramientas) aquí no entra, y al revés (memory-rules.ts › forEngine).
+  store.engine = "pi";
   const corePath = join(dir, "core.md");
 
   let ui: UI | undefined;

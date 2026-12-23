@@ -48,10 +48,13 @@ async function main() {
   const picked = await helperModel({ model: input.model, fallbackModel: input.fallbackModel, envVar: "PILAS_RETRO_MODEL" });
   if (!picked) throw new Error("no hay ningún modelo con cuenta para la retrospectiva");
   const { complete, name } = picked;
+  // Si una lección se parece a otra, lo decide el modelo principal (UX-MEMORIA §25); casi nunca hace falta.
+  let main: ReturnType<typeof helperModel> | undefined;
+  const judge: typeof complete = async (system, prompt) => ((await (main ??= helperModel({ remoteOnly: true }))) ?? picked).complete(system, prompt);
   // Sin esperar aquí a los embeddings: buscar y guardar los esperan cuando de verdad hacen falta
   // (servicio compartido o modelo local); una conversación omitida (corta o de subagente) no los usa.
   const skills = new SkillStore(join(dir, "skills"));
-  const r = await retroSessionFile({ store, skills, complete, model: name }, sessionFile, `pilas-${process.pid}`, {
+  const r = await retroSessionFile({ store, skills, complete, judge, model: name }, sessionFile, `pilas-${process.pid}`, {
     force: !!input.force,
     fallbackCwd: input.cwd ?? undefined,
     budgetMs: BUDGET_MS,

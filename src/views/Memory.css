@@ -348,6 +348,9 @@
 }
 /* Pilas propone: las notas de origen se abren; el texto propuesto se corrige antes de aplicarlo. */
 .mm-pair-note {
+  /* Un botón centra su texto: el de una nota corta empieza arriba, como el de su pareja. */
+  display: flex;
+  align-items: flex-start;
   border: 0;
   text-align: left;
   font-family: var(--font);
@@ -369,11 +372,9 @@
 .mm-prop-text .mm-textarea {
   min-height: 44px;
 }
-/* Lo que quedaría: la voz de la propuesta, con la marca del acento a la izquierda. */
+/* Lo que quedaría: la voz de la propuesta. */
 .mm-prop-result {
   margin: 0;
-  padding: 2px 0 2px 10px;
-  border-left: 2px solid var(--text);
   font: var(--w-read) var(--fs-body)/1.5 var(--font);
   color: var(--text);
 }
@@ -425,6 +426,45 @@
   gap: 8px;
   min-height: 34px;
   border-top: 1px solid var(--hairline);
+}
+/* Mover de lugar una nota: a dónde iría y por qué; debajo, de cuál se trata. */
+.mm-move {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+.mm-move-what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.mm-move-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: var(--fs-ui);
+  color: var(--text);
+}
+.mm-move-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: var(--w-read) var(--fs-ui)/1.45 var(--font);
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  cursor: pointer;
+}
+.mm-move-text:hover {
+  color: var(--text);
 }
 .mm-fresh-text {
   flex: 1;

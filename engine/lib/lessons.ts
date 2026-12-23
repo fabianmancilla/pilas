@@ -6,18 +6,20 @@
  */
 import { HANDOFF, pickRecall } from "./memory-recall.ts";
 import { memoryOff } from "./memory-taint.ts";
+import type { Engine } from "./memory-rules.ts";
 import { memoryRuntime } from "./memory-runtime.ts";
 import { projectRoot } from "./project.ts";
 
-export async function lessonsFor(task: string, cwd: string): Promise<{ block: string; ids: string[] }> {
+/** `engine`: el motor que hará la tarea, si no es el de este proceso (Claude Code pedido desde Pi). */
+export async function lessonsFor(task: string, cwd: string, engine?: Engine): Promise<{ block: string; ids: string[] }> {
   if (memoryOff()) return { block: "", ids: [] }; // tarea sin memoria
   try {
     const { store } = memoryRuntime();
     const project = projectRoot(cwd);
     // El cuaderno del proyecto (lo comprobado) va completo: quien recibe la tarea no ve el prompt principal.
-    const book = store.notebook(project).notes;
+    const book = store.notebook(project, { engine }).notes;
     const inBook = new Set(book.map((n) => n.id));
-    const hits = await store.search(task, { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 3000 });
+    const hits = await store.search(task, { project, kinds: ["lesson", "fact"], limit: 8, waitMs: 3000, engine });
     const chosen = pickRecall(store.usable(hits.filter((h) => !inBook.has(h.id))), HANDOFF);
     if (!chosen.length && !book.length) return { block: "", ids: [] };
     if (chosen.length) store.markUsed(chosen.map((h) => h.id));

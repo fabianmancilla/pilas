@@ -142,7 +142,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   const placed = useMemo(() => notes.filter((n) => graph && graph.assign[n.id] !== undefined), [notes, graph]);
   const edges = useMemo(() => {
     if (!graph) return [];
-    const out = graph.similar.filter((p) => byId.has(p.a) && byId.has(p.b)).map((p) => ({ a: p.a, b: p.b, w: Math.max(0.2, (p.score - graph.threshold) / (1 - graph.threshold)) * 1.5 + 0.3, score: p.score }));
+    const out = graph.similar.filter((p) => byId.has(p.a) && byId.has(p.b)).map((p) => ({ a: p.a, b: p.b, w: Math.max(0.2, (p.score - graph.threshold) / (1 - graph.threshold)) * 1.5 + 0.3, score: p.score, distinct: p.distinct }));
     return out;
   }, [graph, byId]);
   // Colores: tema (del mapa) o proyecto (alcance).
@@ -192,7 +192,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
     if (!selected) return [];
     return edges
       .filter((e) => e.a === selected || e.b === selected)
-      .map((e) => ({ id: e.a === selected ? e.b : e.a, score: e.score }))
+      .map((e) => ({ id: e.a === selected ? e.b : e.a, score: e.score, distinct: e.distinct }))
       .sort((a, b) => b.score - a.score);
   }, [selected, edges]);
   const topicIds = (t: number) => placed.filter((n) => graph!.assign[n.id] === t).map((n) => n.id);
@@ -352,7 +352,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
                             </button>
                             <span className="mm-why">{Math.round(x.score * 100)} %</span>
                             {/* Casi lo mismo: unirlas desde aquí (con el texto que quede a la vista antes de guardar). */}
-                            {x.score >= SIMILAR_AT && (
+                            {x.score >= SIMILAR_AT && !x.distinct && (
                               <Button size="sm" variant="ghost" icon="merge" title="Dicen casi lo mismo: unirlas en una" onClick={() => setMerging([sel.id, x.id])}>
                                 Unir…
                               </Button>

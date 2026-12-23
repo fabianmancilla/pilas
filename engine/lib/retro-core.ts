@@ -14,9 +14,10 @@
 import { readFileSync, statSync } from "node:fs";
 import { projectRoot } from "./project.ts";
 import { clip, frictionsOf, textOf, type Entry, type Friction } from "./friction.ts";
-import { SAME_AT } from "./memory-rules.ts";
-import { externalOf, frictionSig, memoryWasOff, sessionKey } from "./memory-taint.ts";
-import type { MemoryStore, Note } from "./memory-store.ts";
+import { type Engine, ENGINE_TAG, SAME_AT, SIMILAR_AT } from "./memory-rules.ts";
+import { externalOf, frictionSig, memoryWasOff, saveTrust, sessionKey } from "./memory-taint.ts";
+import type { MemoryStore, Note, SaveResult } from "./memory-store.ts";
+import { engineOfProvider, groupsOf, lostIn, markDistinct, withProof } from "./memory-tidy.ts";
 import type { SkillStore } from "./skills-store.ts";
 
 export { clip, textOf, type Entry } from "./friction.ts";
@@ -34,7 +35,7 @@ const TAIL_CHARS = 1500;
 
 type RetroJson = {
   episode?: string | null;
-  lessons?: Array<{ text: string; scope?: "global" | "project"; replaces?: string | null; evidence?: string }>;
+  lessons?: Array<{ text: string; scope?: "global" | "project"; replaces?: string | null; evidence?: string; own_tools?: boolean }>;
   feedback?: Array<{ id: string; verdict: "useful" | "irrelevant" | "wrong"; fix?: string | null }>;
   skill_candidates?: Array<SkillCandidate>;
 };
@@ -69,15 +70,17 @@ export type RetroOutcome = {
 /** Llama al modelo de la retrospectiva; devuelve el texto y qué modelo respondió. */
 export type Complete = (systemPrompt: string, prompt: string) => Promise<{ text: string; model: string }>;
 
-export type RetroDeps = { store: MemoryStore; skills: SkillStore; complete: Complete; model: string };
+/** `judge`: quien decide si una lección que se parece a otra es la misma (el modelo principal; si no, el mismo). */
+export type RetroDeps = { store: MemoryStore; skills: SkillStore; complete: Complete; judge?: Complete; model: string };
 
 export const SYSTEM = `Eres el módulo de retrospectiva de Pilas, un asistente de código. Analizas UNA conversación terminada y extraes aprendizaje durable. Si es larga te llega por partes, en orden. Responde SOLO con JSON válido, sin texto extra, con esta forma:
-{"episode": string|null, "lessons": [{"text": string, "scope": "global"|"project", "replaces": string|null, "evidence": string}], "feedback": [{"id": string, "verdict": "useful"|"irrelevant"|"wrong", "fix": string|null}], "skill_candidates": [{"action": "create"|"patch", "name": string, "why": string, "description": string, "body": string, "scope": "global"|"project"}]}
+{"episode": string|null, "lessons": [{"text": string, "scope": "global"|"project", "replaces": string|null, "evidence": string, "own_tools": boolean}], "feedback": [{"id": string, "verdict": "useful"|"irrelevant"|"wrong", "fix": string|null}], "skill_candidates": [{"action": "create"|"patch", "name": string, "why": string, "description": string, "body": string, "scope": "global"|"project"}]}
 
 Reglas:
 - episode: 2-4 frases en español: qué se pidió, qué se logró y qué quedó pendiente. Si hay RESUMEN HASTA AQUÍ, escribe uno nuevo que cuente toda la conversación, lo de antes y esta parte (hasta 6 frases). null si la sesión no tuvo trabajo real.
 - lessons: máximo 3; lo normal es de 0 a 2. Solo conocimiento durable y no obvio que ahorre tiempo en el futuro. Primero las correcciones y decisiones del usuario (cuando dice que algo no era así, que no lo pidió o cómo lo quiere; una FRICCIÓN correccion_usuario que diga cómo se hacen las cosas ahí es una lección); después la causa y el arreglo de un error, una trampa del entorno, un dato estable descubierto. Cada una autocontenida, 1-2 frases, en español, con los nombres concretos (rutas, comandos, versiones). Debe estar respaldada por algo en la sesión (pon la prueba en evidence). NO guardes progreso de la tarea, resúmenes, ni cosas que cualquier modelo ya sabe. NO guardes lo que caduca: qué está desplegado, caído, abierto o pendiente hoy, cuánto midió algo ese día, qué hizo un PR. Prueba: ¿le sirve a quien abra este proyecto dentro de tres meses? Si no, fuera; eso va en episode. Si no hay nada que valga la pena, devuelve [].
-- scope "project" si solo aplica al repo de la sesión; "global" si aplica en general.
+- scope: "project" si solo le sirve a quien trabaje en ese proyecto (su app, su repositorio, sus servidores, su nube); "global" solo si le sirve igual en CUALQUIER otro proyecto de este usuario: una preferencia suya, su computadora, una trampa de una herramienta común. En duda, "project".
+- own_tools: true solo si la lección explica cómo se comporta una herramienta propia del asistente de la sesión (no la máquina, ni el código, ni un programa): a otro asistente no le sirve.
 - Si una lección corrige o mejora una de las LECCIONES EXISTENTES, usa replaces con su id y escribe la versión completa nueva. No dupliques lecciones existentes. Las marcadas «de esta conversación» las sacaste tú de una parte anterior: si esta parte las desmiente, las resuelve o las precisa, corrígelas con replaces.
 - feedback: para cada nota de NOTAS USADAS, juzga si ayudó ("useful"), no aportó ("irrelevant") o era incorrecta o engañosa ("wrong"; en fix pon la versión corregida o null si no tiene arreglo). Examina, no defiendas: si una nota contribuyó a un error, márcala wrong.
 - skill_candidates (normalmente []): máximo 1.
@@ -283,12 +286,70 @@ export async function runRetro(deps: RetroDeps, src: { sessionFile: string; entr
 }
 
 /** Una parte de la conversación: el modelo la lee y lo que encuentra va a la memoria y a `outcome`. */
+/** Con qué motor contestó lo último de esta parte. */
+function engineOf(entries: Entry[]): Engine | undefined {
+  const provider = entries.findLast((e) => e.type === "message" && e.message?.role === "assistant" && e.message.provider)?.message?.provider;
+  return provider ? engineOfProvider(String(provider)) : undefined;
+}
+
+type Lesson = { text: string; scope: "global" | "project"; project: string; source: string; replaces?: string; detail?: Record<string, unknown>; external: string[]; tags?: string[] };
+
+/** Desde cuántos nombres perdidos (rutas, comandos, variables) una corrección se revisa antes de guardarla. */
+const TOO_MUCH_LOST = 3;
+
+/**
+ * Guarda una lección sin repetir lo que ya sabe ni dañarlo (§25). Quien repasa ya vio las parecidas, pero
+ * casi nunca pide reemplazar: si aun así se parece a una, se decide aquí, con las dos y su prueba a la vista.
+ *
+ * - La misma, de otra conversación: la que ya está se queda como está (y cuenta como confirmada).
+ * - La misma, de esta conversación, o una que corrige a la otra: queda una sola, con lo de las dos.
+ * - Distintas: se guardan las dos.
+ *
+ * Una nota que ya sirve no se pierde por corregirla: si la versión nueva deja fuera varios de sus nombres
+ * («ya quedó implementado» en lugar de la causa), se decide igual, con las dos a la vista; si la conversación
+ * leyó algo de fuera, la corrección espera aparte y la de antes se sigue usando. Lo que enseñaste tú o fijaste
+ * no se toca. Lo que entra aparte, el cuidado diario te lo propone.
+ */
+async function saveLesson(deps: RetroDeps, l: Lesson): Promise<SaveResult> {
+  const { store } = deps;
+  const { replaces, ...rest } = l;
+  const base = { ...rest, kind: "lesson" as const, origin: "retro" as const };
+  const apart = () => store.save({ ...base, force: true });
+  let old = replaces ? store.get(replaces) : undefined;
+  if (!old) {
+    const r = await store.save({ ...base, similarAt: SIMILAR_AT });
+    if (r.status !== "similar" || r.score >= SAME_AT) return r;
+    old = r.note;
+  }
+  if (old.origin === "user" || old.pinned) return apart();
+  let text = l.text;
+  if (!replaces || lostIn([old], text).length >= TOO_MUCH_LOST) {
+    let group;
+    try {
+      const now = { id: "nueva", text, updatedAt: Date.now(), ...(l.detail?.evidence ? { proof: String(l.detail.evidence) } : {}) };
+      [group] = await groupsOf(deps.judge ?? deps.complete, [withProof(store, old), now]);
+    } catch {
+      return apart(); // sin respuesta no se pierde nada: el cuidado diario las vuelve a ver
+    }
+    if (!group) {
+      const saved = await apart();
+      markDistinct(store, old, saved.note);
+      return saved;
+    }
+    if (group.relation === "same" && old.source !== l.source) return { status: "similar", note: old, score: 1 };
+    text = group.text;
+  }
+  if ((old.state === "new" || old.state === "active") && saveTrust(text, store.untrusted(l.external)).pending) return apart();
+  return store.save({ ...base, text, scope: replaces ? l.scope : old.scope, project: (replaces ? undefined : old.project) ?? l.project, replaces: old.id });
+}
+
 async function reviewPart(deps: RetroDeps, src: { sessionFile: string; entries: Entry[]; cwd: string }, outcome: RetroOutcome, part: { start: number; end: number; label: string }) {
   const { store, skills } = deps;
   const source = src.sessionFile;
   const { transcript, usedIds, notebookIds, usedSkills } = digest(src.entries.slice(part.start, part.end));
   // Lo leído de fuera en una parte anterior sigue en su contexto: cuenta desde ahí en adelante.
   const external = externalOf(src.entries.slice(0, part.end));
+  const engine = engineOf(src.entries.slice(0, part.end));
   const project = projectRoot(src.cwd);
   const used: Note[] = usedIds.map((id) => store.get(id)).filter(Boolean) as Note[];
   const book: Note[] = notebookIds.map((id) => store.get(id)).filter(Boolean) as Note[];
@@ -333,10 +394,9 @@ async function reviewPart(deps: RetroDeps, src: { sessionFile: string; entries: 
     const text = l.text.trim();
     try {
       const replaces = l.replaces && store.get(l.replaces) ? l.replaces : undefined;
-      // Ya vio las parecidas (LECCIONES EXISTENTES) y no pidió reemplazar: solo la misma con otras
-      // palabras cuenta como «reforzada»; una parecida entra y queda en Memoria › Por revisar › Se parecen.
       const evidence = typeof l.evidence === "string" && l.evidence.trim() ? { evidence: clip(l.evidence, 300) } : undefined;
-      const r = await store.save({ text, kind: "lesson", scope: l.scope === "project" ? "project" : "global", project, source, replaces, origin: "retro", similarAt: SAME_AT, detail: evidence, external });
+      const tags = l.own_tools === true && engine ? [ENGINE_TAG[engine]] : undefined;
+      const r = await saveLesson(deps, { text, scope: l.scope === "global" ? "global" : "project", project, source, replaces, detail: evidence, external, tags });
       // Repetirse en la misma conversación no confirma nada; que salga de otra, sí.
       if (r.status === "similar" && r.note.source !== source) store.judge(r.note.id, "useful", { session: source, by: "retro", reason: "reforzada" });
       const at = outcome.lessons.findIndex((x) => x.id === r.note.id);

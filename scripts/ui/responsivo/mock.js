@@ -54,7 +54,18 @@
     imports: [], events: [], notebooks: {}, trusted: [], tend: null,
     places: [{ key: LONG_DIR, id: "cobranza", name: PROJECTS[1].name, archived: false }, { key: `${HOME}/Dev/pilas`, id: "pilas", name: "Pilas", archived: false }],
     projects: PROJECTS.map((p) => ({ id: p.id, name: p.name, key: p.folder, archived: false })),
-    suggestions: [{ id: "g1", at: now, kind: "merge", notes: ["n4", "n8"], text: NOTES[4].text, detail: { score: 0.86 }, status: "open" }],
+    // Propuestas de todos los tipos, con motivos y nombres largos (§25).
+    suggestions: [
+      ["scope", ["n0"], null, { project: LONG_DIR, why: "habla de la conciliación nocturna y de sus reportes por aseguradora" }],
+      ["scope", ["n5"], null, { project: `${HOME}/Dev/pilas`, why: "rutas y compilación de Pilas" }],
+      ["engine", ["n10"], null, { engine: "claude", why: "herramienta propia de Claude Code" }],
+      ["engine", ["n15"], null, { engine: "pi", why: `explica una herramienta que solo tiene ese motor y que se guarda en ${LONG_PATH}` }],
+      ["old", ["n20"], null, { why: "existencias de un día" }],
+      ["merge", ["n4", "n8", "n12"], NOTES[4].text, { score: 0.86, relation: "same", lost: ["conciliacion-noviembre-2026-version-final-revisada.sql", "--solo-pendientes"] }],
+      ["global", ["n1", "n2"], NOTES[1].text, { score: 0.83, relation: "corrects" }],
+      ["core", ["n25"], NOTES[25].text, { useful: 6, notUseful: 0 }],
+      ["lesson", [], "Antes de publicar, revisa que la variable del entorno esté puesta.", { project: LONG_DIR, from: "friction", sessions: 4, example: `ENOENT: no such file or directory, open '${LONG_PATH}'` }],
+    ].map(([kind, notes, text, detail], i) => ({ id: `g${i}`, at: now, kind, notes, text, detail, status: "open" })),
   };
   // Lo de Claude Code (solo lectura): un proyecto con varios repositorios y otro que solo tiene de estas.
   const ccNote = (dir, from, i) => ({ id: `cc:${dir}/nota-${i}.md`, path: `${dir}/nota-${i}.md`, from, title: `nota ${i} sobre la conciliacion y sus pruebas`, text: i % 3 ? `Las pruebas de extremo a extremo número ${i} tardan más los lunes; conviene correrlas por partes.` : `El reporte ${i} se arma desde ${LONG_PATH}`, updatedAt: now - i * 9 * H });

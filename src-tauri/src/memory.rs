@@ -49,6 +49,9 @@ const OPS: &[(&str, bool, u64)] = &[
     // M6: aplicar una propuesta puede reescribir una nota (su vector); descartarla, no.
     ("suggestion-apply", true, 60),
     ("suggestion-dismiss", false, 15),
+    // Varias a la vez (cada una puede calcular un vector) y deshacerlas.
+    ("suggestions-apply", true, 180),
+    ("suggestions-undo", true, 180),
     // M7: confiar en fuentes de fuera (y aprobar lo que esperaba solo por ellas).
     ("trust", false, 30),
 ];

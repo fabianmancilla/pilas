@@ -635,7 +635,7 @@ Medido y no adoptado: buscar con el título de la tarea o con el mensaje anterio
 - **Después de la primera respuesta, las notas pueden diferir.** Si cada motor contesta distinto, se busca con contextos distintos. La regla es la misma.
 - **La línea de fábrica de «Siempre presente» decía Windows en cualquier sistema.** Se corrige al leerla solo si sigue tal cual la escribió Pilas.
 
-Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); ~~que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas~~ (§24); unir las notas repetidas. Codex sigue sin memoria.
+Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); ~~que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas~~ (§24); ~~unir las notas repetidas~~ (§25). Codex sigue sin memoria.
 
 ## 23. Lo que Claude Code ya sabe, para todos los motores (22 dic)
 
@@ -718,8 +718,50 @@ Lo que fallaba, medido con 26 conversaciones reales:
 ### Límites
 
 - Las lecciones las escribe un modelo barato: en esas cuatro, una dio por vigente un error que la misma conversación ya había arreglado. Se corrige sola si otra conversación la desmiente, o a mano.
-- Los pares de notas parecidas (≥ 0.80) suben de 10 a 15: falta unirlas.
+- ~~Los pares de notas parecidas (≥ 0.80) suben de 10 a 15: falta unirlas.~~ Hecho en §25.
 - Si solo hay cuenta de Claude Code, no hay modelo para repasar: queda en «Sin repasar» y lo dice.
+
+## 25. Sin repetidas y cada nota en su lugar (22 dic)
+
+Lo que fallaba, medido en 158 notas:
+
+- **Parecerse no es repetirse.** De 14 pares con parecido de 0.80 o más, unos decían lo mismo, en otros una nota corregía a la otra y en otros enseñaban cosas distintas. La propuesta de unir los trataba igual, y con el modelo barato juntaba notas distintas.
+- **Nacían repetidas.** 11 de los 14 pares salieron de la misma conversación.
+- **«Para todo» era un cajón.** De 33 notas generales, 12 eran de un proyecto, de un solo motor o datos de un día. «Usa Monitor en vez de sleep» es de Claude Code, y también le llegaba a GLM.
+
+### Cómo quedó
+
+- **Al nacer** (`retro-core.ts › saveLesson`): si una lección se parece a otra desde 0.80, se decide ahí mismo si es la misma, si la corrige o si es distinta.
+- **Corregir no daña.** Si la versión nueva pierde tres nombres o más (rutas, comandos, variables), se decide con las dos a la vista. Si la conversación leyó algo de fuera, la corrección espera aparte y la de antes se sigue usando. Lo que enseñaste tú o fijaste no se toca.
+- **Cuidado diario** (`memory-tidy.ts`): mira juntas las que se parecen desde 0.75, por familias, con la prueba que sostuvo a cada una. Si se contradicen gana la que su prueba respalda, no la más nueva. Lo que ya se vio distinto no se vuelve a preguntar mientras no cambie su texto.
+- **Las «para todo» se revisan una vez** y se propone moverlas: a su proyecto, a un solo motor o a la Papelera. El motor es una etiqueta que ves y puedes quitar (`solo-claude-code`, `solo-pi`); la nota ya no le llega al otro.
+- **Nombres que se pierden al unir** (`lostIn`): se le pide al modelo una vuelta más con lo que faltó; lo que siga fuera se dice en la tarjeta («Ya no menciona: …»).
+- **Decide el modelo principal**, no el barato. Son pocas preguntas.
+- **En la ventana:** Por revisar › Pilas propone junta todo; mover va en una lista corta y «Aplicar los N» lo hace de una vez, con deshacer. Una lección nueva o algo para Siempre presente se decide de uno en uno.
+
+Sigue en pie «proponer, no aplicar» (§20): lo que ya sabías solo cambia de texto o de lugar contigo. La excepción es la de antes: el repaso puede corregir una lección que él mismo escribió, y queda en su historia.
+
+### Lo medido
+
+Sobre una copia, con el repaso completo de §24 ya hecho y GLM-5.4 decidiendo:
+
+| | Sin esto | Ahora |
+|---|---|---|
+| Pares repetidos sin revisar (≥ 0.80, en uso) | 23 | 0 |
+| …y hasta 0.75 | — | 0 (5 se parecen y enseñan cosas distintas) |
+| Notas en uso | 183 | 154 |
+| Notas «para todo» que le llegan a cada motor | 38 | 26 a GLM, 24 a Claude Code |
+
+- Ponerse al día: 25 preguntas y 1 min 41 s, una sola vez. Las siguientes pasadas, de 0 a 6.
+- Con lo de nacer sin repetir, el mismo repaso deja 8 pares por proponer en vez de 23.
+- Deshacer las 25 de una vez dejó las 41 notas que habían cambiado exactamente como estaban.
+- Entre 0.75 y 0.80 había contradicciones: «lo sirve A» y, más nueva, «ya no depende de A». Desde 0.80 no se veían.
+
+### Límites
+
+- Decide un modelo: en 27 propuestas leídas una por una, una estaba mal (un proyecto que no veía en su lista; corregido). Por eso se propone y se puede deshacer.
+- Una nota que espera tu visto bueno no entra a las familias hasta que la apruebas.
+- `solo-pi` vale para todos los modelos que corren en Pi (GLM y los demás), no solo para uno.
 
 ## Fuentes
 

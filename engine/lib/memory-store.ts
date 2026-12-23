@@ -22,6 +22,7 @@ import {
   afterRating,
   cleanText,
   DAY_MS,
+  forEngine,
   initialState,
   isState,
   MAX_NOTE_CHARS,
@@ -33,6 +34,7 @@ import {
   recallable,
   SIMILAR_AT,
   TRASH_DAYS,
+  type Engine,
   type Origin,
   type State,
   type Verdict,
@@ -84,8 +86,12 @@ export type NoteEvent = { id: number; noteId: string; at: number; kind: EventKin
 
 export type RetroRecord = { sessionFile: string; at: number; model: string; result: unknown };
 /** Lo que Pilas propone al cuidar la memoria (memory-tend.ts): nada cambia hasta que lo aplicas. */
-export type SuggestionKind = "merge" | "global" | "core" | "lesson";
+/** `merge` · `global` (lo mismo en dos proyectos) · `core` · `lesson`; y de las «para todo» (§25): `scope` (es
+ *  de un proyecto), `engine` (de un solo motor), `old` (ya caducó). */
+export type SuggestionKind = "merge" | "global" | "core" | "lesson" | "scope" | "engine" | "old";
 export type Suggestion = { id: string; at: number; kind: SuggestionKind; notes: string[]; text: string | null; detail: Record<string, unknown> | null; status: "open" | "applied" | "dismissed" };
+/** Lo que hace falta para regresar una nota a como estaba. */
+export type NoteBefore = Pick<Note, "id" | "text" | "scope" | "project" | "tags" | "state" | "useful" | "notUseful" | "uses">;
 export type ImportRecord = { id: string; at: number; title: string; format: string; count: number; source: string | null };
 
 /** `score` = puntaje final (memory-recall.ts › fuse); `cos` y `lex` = sus partes (para medir y explicar). */
@@ -176,6 +182,9 @@ export class MemoryStore {
   /** `updated_at` de la nota cuando se tomó su vector: si otro proceso la cambia, se vuelve a leer. */
   private vecAt = new Map<string, number>();
   private readonly embedder: Embedder;
+  /** El motor que recuerda en este proceso: no le llegan las notas de otro (memory-rules.ts › forEngine).
+   *  Sin él (la ventana, los ayudantes), todas. */
+  engine: Engine | undefined;
 
   constructor(path: string, embedder: Embedder) {
     this.embedder = embedder;
@@ -760,12 +769,12 @@ export class MemoryStore {
    * tope de tokens; `left` = lo que califica pero no cabe. Lo que se apoya en archivos que ya no
    * existen queda fuera y en duda (`usable`), justo antes de usarlo.
    */
-  notebook(project: string | null, opts: { cap?: number } = {}): { notes: Note[]; left: Note[]; tokens: number; cap: number } {
+  notebook(project: string | null, opts: { cap?: number; engine?: Engine } = {}): { notes: Note[]; left: Note[]; tokens: number; cap: number } {
     const cap = opts.cap ?? NOTEBOOK_CAP;
     if (!project) return { notes: [], left: [], tokens: 0, cap };
     const now = Date.now();
     const rows = this.db.prepare("SELECT * FROM notes WHERE scope = 'project' AND project = ? AND kind != 'episode' AND state IN ('new', 'active')").all(project) as any[];
-    const candidates = this.usable(rows.map((r) => this.row(r)).filter((n) => notebookEligible(n, now))).sort(notebookOrder);
+    const candidates = this.usable(rows.map((r) => this.row(r)).filter((n) => notebookEligible(n, now) && forEngine(n, opts.engine ?? this.engine))).sort(notebookOrder);
     const notes: Note[] = [];
     const left: Note[] = [];
     let tokens = 0;
@@ -830,8 +839,27 @@ export class MemoryStore {
     return (this.db.prepare("SELECT * FROM suggestions WHERE status = ? ORDER BY at DESC").all(status) as any[]).map(suggestionRow);
   }
 
-  resolveSuggestion(id: string, status: "applied" | "dismissed") {
-    this.db.prepare("UPDATE suggestions SET status = ?, resolved_at = ? WHERE id = ?").run(status, Date.now(), id);
+  resolveSuggestion(id: string, status: "applied" | "dismissed", detail?: Record<string, unknown>) {
+    this.db.prepare("UPDATE suggestions SET status = ?, resolved_at = ?, detail = COALESCE(?, detail) WHERE id = ?").run(status, Date.now(), detail ? JSON.stringify(detail) : null, id);
+  }
+
+  /** Deshacer: vuelve a esperar tu decisión. */
+  reopenSuggestion(id: string, detail: Record<string, unknown> | null) {
+    this.db.prepare("UPDATE suggestions SET status = 'open', resolved_at = NULL, detail = ? WHERE id = ?").run(detail ? JSON.stringify(detail) : null, id);
+  }
+
+  /** Quita una propuesta que nadie contestó y ya no corresponde (se puede volver a proponer). */
+  dropSuggestion(id: string) {
+    this.db.prepare("DELETE FROM suggestions WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** Regresa una nota a como estaba (deshacer una propuesta): texto, dónde vale, etiquetas, estado y cuentas. */
+  async putBack(was: NoteBefore): Promise<void> {
+    const n = this.get(was.id);
+    if (!n) return;
+    await this.update(n.id, { text: was.text, scope: was.scope, project: was.project, tags: was.tags }, "user");
+    this.setState([n.id], was.state, { by: "user", reason: "undo" });
+    this.db.prepare("UPDATE notes SET useful = ?, not_useful = ?, helpful = ?, uses = ? WHERE id = ?").run(was.useful, was.notUseful, was.useful - was.notUseful, was.uses, n.id);
   }
 
   meta(key: string): string | undefined {
@@ -928,10 +956,11 @@ export class MemoryStore {
   /**
    * Búsqueda híbrida si el modelo de embeddings está listo (espera hasta `waitMs`); si no, solo
    * palabras. Por omisión solo lo que puede entrar solo a una tarea; `states` amplía (la
-   * retrospectiva, la ventana). Qué entra de verdad a un turno lo decide `pickRecall`.
+   * retrospectiva, la ventana). Qué entra de verdad a un turno lo decide `pickRecall`. Las notas de otro
+   * motor no salen (`engine`: para quién se busca, si no es para el de este proceso).
    */
-  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[]; words?: string }): Promise<Hit[]> {
-    const pool = this.visible(opts.project, opts.kinds, opts.states ?? RECALLABLE);
+  async search(query: string, opts: { project: string | null; kinds: Kind[]; limit: number; waitMs?: number; states?: readonly State[]; words?: string; engine?: Engine }): Promise<Hit[]> {
+    const pool = this.visible(opts.project, opts.kinds, opts.states ?? RECALLABLE).filter((n) => forEngine(n, opts.engine ?? this.engine));
     return this.rank(query, pool, opts.limit, opts.waitMs, opts.words);
   }
 

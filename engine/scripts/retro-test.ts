@@ -3,15 +3,18 @@
 // Verifica: digest/omitidas (subagente, pocos turnos), episodio + lección + calificación en la
 // memoria, «al día» si la sesión no cambió, el reclamo entre procesos (uno solo a la vez, caduca),
 // que otro proceso ve las notas nuevas de inmediato (vectores leídos de la base), y §24: una larga se lee
-// completa y por partes, sigue donde se quedó, solo repasa lo nuevo, y lo que falla queda anotado.
+// completa y por partes, sigue donde se quedó, solo repasa lo nuevo, y lo que falla queda anotado; y §25: una
+// lección que se parece a otra no nace repetida.
 import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Embedder } from "../lib/embedder.ts";
 import { MemoryStore } from "../lib/memory-store.ts";
 import { frictionsOf } from "../lib/friction.ts";
+import { areDistinct } from "../lib/memory-tidy.ts";
 import { cuts, digest, needsRetro, PART_CHARS, readSessionFile, retroSessionFile, type Complete } from "../lib/retro-core.ts";
 import { SkillStore } from "../lib/skills-store.ts";
+import { fakeEmbedder } from "./fixtures/fake-embedder.ts";
 
 const dir = join(tmpdir(), `pilas-retro-test-${process.pid}`);
 rmSync(dir, { recursive: true, force: true });
@@ -189,6 +192,80 @@ check(f10.length === 1 && f10[0].at === Date.parse("2026-12-01T10:00:00.000Z") &
 check(frictionsOf([...toolRows, { type: "custom", customType: "pilas-friction", data: { kind: "error_herramienta", detail: "y", at: 9 } }]).length === 1, "si ya los anota, no se cuentan dos veces");
 check(readSessionFile(long).entries.length === rows.length, "la sesión no se toca");
 
+// 11. Nace una lección que se parece a otra (§25): se decide aquí si es la misma, si la corrige o si es distinta.
+// Con el modelo falso de palabras: con el de verdad estas frases son casi iguales (≥ 0.90) y no hay qué decidir.
+const nest = new MemoryStore(join(dir, "nace.db"), fakeEmbedder());
+const say = (tail: string) => `Para publicar la tienda usa vercel deploy prod desde main revisa variables entorno antes subir cambios ${tail}`;
+const seed = async (tail: string, extra: Record<string, unknown> = {}) => (await nest.save({ text: say(tail), kind: "lesson", scope: "project", project, source: "otra.jsonl", origin: "retro", force: true, ...extra } as any)).note.id;
+let verdict: "same" | "corrects" | "distinct" | "error" = "same";
+let judged = 0;
+const judge: Complete = async (_s, prompt) => {
+  judged++;
+  if (verdict === "error") throw new Error("sin conexión");
+  const ids = [...prompt.matchAll(/^- \[(\w+)\]/gm)].map((m) => m[1]);
+  return { model: "falso/grande", text: JSON.stringify({ groups: verdict === "distinct" ? [] : [{ ids, relation: verdict, text: "La que debe quedar, con lo de las dos." }] }) };
+};
+const born = async (name: string, lesson: Record<string, unknown>) => {
+  const f = session(name, { turns: 2 });
+  const r = await retroSessionFile({ ...deps, store: nest, judge, complete: async () => ({ model: "falso/m1", text: JSON.stringify({ episode: "Quedó.", lessons: [{ scope: "project", evidence: "se vio", ...lesson }] }) }) }, f, "a");
+  return r.outcome!.lessons[0];
+};
+const alive = () => nest.all().filter((n) => n.kind === "lesson" && n.text.startsWith("Para publicar la tienda")).length;
+const first = await seed("grandes viernes");
+let n0 = alive();
+const same = await born("nace-1", { text: say("urgentes lunes") });
+check(judged === 1 && same.id === first && alive() === n0 && nest.get(first)!.text === say("grandes viernes") && nest.get(first)!.useful === 1, "la misma, de otra conversación: no nace otra, la que está no cambia y cuenta como confirmada");
+verdict = "corrects";
+const fixed = await born("nace-2", { text: say("urgentes martes") });
+check(fixed.id === first && fixed.status === "updated" && nest.get(first)!.text.startsWith("La que debe quedar"), "una que corrige a la otra: queda una sola, corregida");
+const second = await seed("grandes jueves");
+verdict = "distinct";
+n0 = alive();
+const apart = await born("nace-3", { text: say("chicos sábado") });
+check(apart.id !== second && alive() === n0 + 1 && areDistinct(nest, nest.get(second)!, nest.get(apart.id!)!), "distintas: se guardan las dos y no se vuelve a preguntar");
+nest.archive([second, apart.id!]);
+const yours = await seed("grandes domingo", { origin: "user" });
+judged = 0;
+verdict = "corrects";
+const beside = await born("nace-4", { text: say("urgentes domingos") });
+check(judged === 0 && beside.id !== yours && nest.get(yours)!.text === say("grandes domingo"), "lo que enseñaste tú no se toca: entra aparte y se te propone después");
+nest.archive([yours, beside.id!]);
+const third = await seed("grandes enero");
+verdict = "error";
+const kept = await born("nace-5", { text: say("urgentes febrero") });
+check(kept.status === "saved" && kept.id !== third, "si el modelo no contesta, no se pierde la lección");
+
+nest.archive([third, kept.id!]);
+
+// Corregir no puede vaciar una nota que ya sirve, ni apagarla.
+const rich = await seed("grandes marzo", { text: "La causa es el almacén de ~/Library/pnpm/store/v10: borrar node_modules/.pnpm no libera nada; se arregla con --prune-store en scripts/limpiar.mjs." });
+verdict = "corrects";
+judged = 0;
+const emptied = await born("nace-7", { text: "Lo del almacén ya quedó implementado.", replaces: rich });
+check(judged >= 1 && emptied.id === rich && nest.get(rich)!.text.startsWith("La que debe quedar"), "una corrección que pierde varios nombres se decide con las dos a la vista");
+verdict = "distinct";
+const rich2 = await seed("grandes abril", { text: "La causa es el almacén de ~/Library/yarn/store/v7: borrar node_modules/.yarn no libera nada; se arregla con --prune-cache en scripts/vaciar.mjs." });
+const other2 = await born("nace-8", { text: "Lo de yarn ya quedó implementado.", replaces: rich2 });
+check(other2.id !== rich2 && nest.get(rich2)!.text.includes("~/Library/yarn"), "…y si enseña otra cosa, la de antes se queda completa");
+judged = 0;
+const small = await born("nace-9", { text: "La causa es el almacén de ~/Library/yarn/store/v7 (v8 desde enero): borrar node_modules/.yarn no libera nada; se arregla con --prune-cache en scripts/vaciar.mjs.", replaces: rich2 });
+check(judged === 0 && small.id === rich2 && nest.get(rich2)!.text.includes("v8 desde enero"), "una corrección que conserva lo demás entra directa");
+const outside = session("de-fuera", { turns: 2 });
+appendFileSync(outside, `${line({ type: "custom", customType: "pilas-external", data: { sources: ["blog.ejemplo.com"] } })}\n`);
+const before2 = nest.get(rich2)!.text;
+const r13 = await retroSessionFile({ ...deps, store: nest, judge, complete: async () => ({ model: "falso/m1", text: JSON.stringify({ episode: "Quedó.", lessons: [{ text: before2.replace("enero", "febrero"), scope: "project", replaces: rich2, evidence: "lo dice un blog" }] }) }) }, outside, "a");
+const waits = nest.get(r13.outcome!.lessons[0].id!)!;
+check(waits.id !== rich2 && waits.state === "pending" && nest.get(rich2)!.state === "new" && nest.get(rich2)!.text === before2, "si leyó algo de fuera, la corrección espera aparte y la de antes se sigue usando");
+
+// 12. Una lección sobre las herramientas del propio asistente es solo de su motor.
+const own = await born("nace-6", { text: "La herramienta Monitor avisa sola cuando termina lo que espera.", scope: "global", own_tools: true });
+check(nest.get(own.id!)!.tags.length === 0, "sin saber con qué motor fue, no se etiqueta");
+const withClaude = session("con-claude", { turns: 2 });
+appendFileSync(withClaude, `${line({ type: "message", message: { role: "assistant", provider: "claude-code", content: [{ type: "text", text: "Listo." }] } })}\n`);
+const r12 = await retroSessionFile({ ...deps, store: nest, judge, complete: async () => ({ model: "falso/m1", text: JSON.stringify({ episode: "Quedó.", lessons: [{ text: "Con CronCreate se agendan mediciones para la noche siguiente.", scope: "global", evidence: "se vio", own_tools: true }] }) }) }, withClaude, "a");
+check(nest.get(r12.outcome!.lessons[0].id!)!.tags.join() === "solo-claude-code", "con Claude Code: queda «solo-claude-code»");
+
+nest.db.close();
 other.db.close();
 store.db.close();
 rmSync(dir, { recursive: true, force: true });

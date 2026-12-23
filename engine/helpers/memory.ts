@@ -8,7 +8,7 @@
  *
  * Operaciones: overview · note · create · update · state · rate · forget · core · search · probe ·
  * backfill · move-project · merge · export · import-preview · import-apply · import-undo · graph ·
- * suggestion-apply · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts) · trust ·
+ * suggestion-apply · suggestions-apply · suggestions-undo · suggestion-dismiss · tend (sin modelo; con modelo: helpers/memory-tend.ts) · trust ·
  * claude · claude-note · claude-search (lo de Claude Code, solo lectura).
  * Con PI_CODING_AGENT_DIR = la carpeta del agente (Rust la pone; sin ella, ~/.pilas/agent).
  */
@@ -19,11 +19,12 @@ import { Embedder } from "../lib/embedder.ts";
 import { exportNotes, previewImport, applyImport, type ExportFormat, type ImportChoice } from "../lib/memory-io.ts";
 import { missingEvidence, showPath } from "../lib/memory-evidence.ts";
 import { memoryMap } from "../lib/memory-map.ts";
-import { applySuggestion, lastTend, tend, type CoreIO } from "../lib/memory-tend.ts";
+import { applySuggestion, lastTend, tend, undoSuggestion, type CoreIO } from "../lib/memory-tend.ts";
+import { areDistinct } from "../lib/memory-tidy.ts";
 import { ClaudeMemory } from "../lib/claude-memory.ts";
 import { FIND_MIN } from "../lib/memory-recall.ts";
 import { lastRecallMark, recallNotes, recallOf } from "../lib/memory-turn.ts";
-import { isState, normalizeTags, stale, type Verdict } from "../lib/memory-rules.ts";
+import { isState, normalizeTags, SIMILAR_AT, stale, type Verdict } from "../lib/memory-rules.ts";
 import { approxTokens, MemoryStore, type Kind, type Note, type Scope } from "../lib/memory-store.ts";
 import { leave } from "../lib/helper-exit.ts";
 
@@ -323,6 +324,27 @@ async function run(input: Input): Promise<unknown> {
       const r = await applySuggestion(store, String(input.id ?? ""), { text: typeof input.text === "string" ? input.text : undefined, core: coreIO() });
       return { note: r.note ? out(r.note, store) : undefined, core: r.core !== undefined ? readCore() : undefined };
     }
+    case "suggestions-apply": {
+      // Varias de una vez, tal como se propusieron. Una que ya no se pueda no detiene a las demás.
+      const { store } = open();
+      const done: string[] = [];
+      const failed: string[] = [];
+      for (const id of ids(input.ids)) {
+        try {
+          await applySuggestion(store, id, { core: coreIO() });
+          done.push(id);
+        } catch (e) {
+          failed.push(e instanceof Error ? e.message : String(e));
+        }
+      }
+      return { done, failed };
+    }
+    case "suggestions-undo": {
+      // De la última a la primera: si dos tocaron la misma nota, queda como estaba al principio.
+      const { store } = open();
+      for (const id of ids(input.ids).reverse()) await undoSuggestion(store, id, { core: coreIO() });
+      return { ok: true };
+    }
     case "suggestion-dismiss": {
       const { store } = open();
       store.resolveSuggestion(String(input.id ?? ""), "dismissed");
@@ -344,7 +366,13 @@ async function run(input: Input): Promise<unknown> {
     }
     case "graph": {
       const { store } = open();
-      return memoryMap(store, { similar: Number(input.similar) || undefined });
+      const map = memoryMap(store, { similar: Number(input.similar) || undefined });
+      // Se parecen pero ya se vio que enseñan cosas distintas: no se ofrece unirlas.
+      const distinct = (p: { a: string; b: string }) => {
+        const a = store.get(p.a), b = store.get(p.b);
+        return !!a && !!b && areDistinct(store, a, b);
+      };
+      return { ...map, similar: map.similar.map((p) => (p.score >= SIMILAR_AT && distinct(p) ? { ...p, distinct: true } : p)) };
     }
     default:
       throw new Error(`operación desconocida: ${op || "(ninguna)"}`);
