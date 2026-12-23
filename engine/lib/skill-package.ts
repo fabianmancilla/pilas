@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { anonymizePaths, scanIncoming, scanOutgoing } from "./memory-scan.ts";
 import { type Draft, type DraftFile, draftId, type DraftStore } from "./skill-drafts.ts";
-import { hiddenBy, NAME_RE, parseSkill, SkillStore, SUBDIRS, supportPath } from "./skills-store.ts";
+import { hiddenBy, NAME_RE, parseSkill, secretNames, SkillStore, SUBDIRS, supportPath } from "./skills-store.ts";
 
 type Packed = { name: string; description: string; body: string; files: Array<{ path: string; text?: string; base64?: string }> };
 type Package = { format: "pilas-skills"; v: 1; title: string; exportedAt: string; skills: Packed[] };
@@ -76,7 +76,7 @@ export function packSkills(store: SkillStore, opts: { project: string | null; ti
     }
     const packed: Packed = { name: s.name, description: anonymizePaths(meta.description ?? "", home), body: anonymizePaths(body.trim(), home), files };
     const all = [packed.description, packed.body, ...files.map((f) => f.text ?? "")].join("\n");
-    const secret = scanOutgoing(all).find((f) => f.kind === "secret");
+    const secret = scanOutgoing(secretNames(all)).find((f) => f.kind === "secret");
     if (secret) why = `parece tener una ${secret.label}`;
     if (why) {
       skipped.push({ name: s.name, why });

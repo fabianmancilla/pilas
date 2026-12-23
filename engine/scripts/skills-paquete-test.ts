@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DraftStore } from "../lib/skill-drafts.ts";
 import { packSkills, unpackSkills } from "../lib/skill-package.ts";
-import { parseSkill, SkillStore, supportPath } from "../lib/skills-store.ts";
+import { findSecret, parseSkill, SkillStore, supportPath } from "../lib/skills-store.ts";
 
 let failed = 0;
 const check = (what: string, ok: unknown, extra?: unknown) => {
@@ -63,6 +63,14 @@ drafts.discard(drafts.list(["open"]).find((x) => x.name === "subir-al-servidor")
 check("si lo habías descartado, vuelve a esperar", unpackSkills(B, drafts, { content: text, project: other }).added.join() === "subir-al-servidor");
 check("para todo es para todo", unpackSkills(B, drafts, { content: text, project: null }).added.length === 2 && drafts.list(["open"]).some((x) => x.name === "cerrar-caja" && x.scope === "global" && x.project === null));
 
+// ── Decir dónde está la llave no es llevarla ──
+const C = new SkillStore(join(root, "c", "skills"));
+const reads = "3. `gcloud secrets versions access latest --secret=base-de-datos-de-produccion --project=mi-proyecto`.";
+C.create({ name: "leer-la-base", description: "Úsalo cuando haya que leer la base. La abre en solo lectura. No para cambiarla.", body: steps(reads), scope: "global", project: null });
+const named = packSkills(C, { project: null, title: "x", dry: true, home });
+check("un comando que lee la llave de su lugar sí se puede guardar y llevar", named.names.join() === "leer-la-base" && !named.skipped.length, named);
+check("una llave de verdad, no, aunque vaya junto a uno", !!findSecret(`${reads}\nPASSWORD=Zx81kfP0aa92LmQ7rT`) && !!findSecret("miapp --secret=Zx81kfP0aa92LmQ7rT") && !!findSecret("gcloud run deploy --set-env-vars=API_KEY=Zx81kfP0aa92LmQ7rT"));
+
 // ── Un paquete de alguien más ──
 const pack = (skills: unknown[]) => JSON.stringify({ format: "pilas-skills", v: 1, title: "Ajeno", exportedAt: "x", skills });
 const one = (over: object) => ({ name: "ajeno", description: "Úsalo cuando haya que probar. Prueba. No para más.", body: steps(), files: [], ...over });
@@ -80,7 +88,7 @@ unpackSkills(B, drafts, { content: pack([one({ name: "escondido", files: [{ path
 check("un script en base64 no se salta la revisión", drafts.list(["open"]).find((x) => x.name === "escondido")!.flags?.length === 1, drafts.list(["open"]).find((x) => x.name === "escondido"));
 check("un archivo cualquiera se rechaza en palabras", ["hola", "{}", "[1]", '{"format":"pilas-memoria"}'].every((c) => /no es un paquete de skills/.test(err(() => unpackSkills(B, drafts, { content: c, project: null })))) && /más nueva/.test(err(() => unpackSkills(B, drafts, { content: '{"format":"pilas-skills","v":2,"skills":[]}', project: null }))));
 check("las rutas válidas pasan, también con \\ de Windows", supportPath("scripts\\a.sh").replace(/\\/g, "/") === "scripts/a.sh" && supportPath("references/x/y.md") === "references/x/y.md");
-check("nada quedó fuera de las carpetas de Pilas", !existsSync(join(root, "fuera.sh")) && readdirSync(root).sort().join() === ["Descargas", "a", "b", "casa", "otra compu"].sort().join(), readdirSync(root));
+check("nada quedó fuera de las carpetas de Pilas", !existsSync(join(root, "fuera.sh")) && readdirSync(root).sort().join() === ["Descargas", "a", "b", "c", "casa", "otra compu"].sort().join(), readdirSync(root));
 
 rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 console.log(failed ? `\n${failed} FALLA(S)` : "\ntodo bien");

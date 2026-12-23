@@ -61,7 +61,11 @@ const SECRET_RES: RegExp[] = [
   /\b(api[_-]?key|secret|token|password|contraseña)\s*[:=]\s*["']?[A-Za-z0-9_\-+/]{16,}/i,
 ];
 
+/** `gcloud … --secret=<nombre>` dice dónde está la llave, no cuál es: es lo que se pide escribir en un skill. */
+export const secretNames = (text: string) => text.replace(/(\bgcloud\b[^\n]*?--secret)[= ][\w-]+/g, "$1");
+
 export function findSecret(text: string): string | undefined {
+  text = secretNames(text);
   for (const re of SECRET_RES) {
     const m = re.exec(text);
     if (m) return m[0].slice(0, 12) + "…";
