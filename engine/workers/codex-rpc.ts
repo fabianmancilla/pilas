@@ -47,6 +47,7 @@ import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, p
 import { goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
 import { projectRoot } from "../lib/project.ts";
+import { relay } from "../lib/relay.ts";
 import { acquireTurn, changesEnabled, queryPilas, releaseTurn, setTurnUI } from "../lib/turns.ts";
 import { fileKey, lineDelta, resolveLikePi, saveCopy, sha } from "../guard/files.ts";
 
@@ -364,6 +365,8 @@ let codexThread: string | undefined;
 /** Último `turn.completed.usage` del hilo (es acumulado): el siguiente turno suma la diferencia. */
 let threadUsage: CodexUsage | undefined;
 const messages: any[] = [];
+/** Cuántos de ellos ya tiene Codex en su hilo: los demás los hizo otro modelo (engine/lib/relay.ts). */
+let seen = 0;
 /** Tokens que no se pudieron poner en un mensaje (turno sin texto final). */
 const loose = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -401,6 +404,7 @@ function openSession() {
       if (e.type === "message") messages.push(e.message);
       if (e.type === "custom" && e.customType === "pilas-codex") {
         codexThread = e.data?.threadId ?? codexThread;
+        if (e.data?.threadId) seen = messages.length;
         if (e.data?.usage) threadUsage = e.data.usage;
         for (const k of Object.keys(loose) as (keyof typeof loose)[]) loose[k] += Number(e.data?.loose?.[k]) || 0;
       }
@@ -614,6 +618,7 @@ function onCodex(p: Proc, ev: any) {
         for (const k of Object.keys(loose) as (keyof typeof loose)[]) loose[k] += d[k];
         writeEntry({ type: "custom", customType: "pilas-codex", data: { threadId: codexThread, usage: threadUsage, loose: d } });
       }
+      seen = messages.length;
       p.completed = true;
       break;
     }
@@ -839,23 +844,6 @@ function endTurn(error?: string) {
   send({ type: "agent_settled", aborted: t.aborted });
 }
 
-/** La conversación hasta aquí, para cuando Codex la retoma de otro modelo (sin hilo suyo). */
-function transcript(): string {
-  const lines: string[] = [];
-  for (const m of messages) {
-    const blocks: any[] = Array.isArray(m.content) ? m.content : [{ type: "text", text: String(m.content ?? "") }];
-    const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
-    if (m.role === "user" && text && !text.startsWith("/pilas-")) lines.push(`Usuario: ${text}`);
-    else if (m.role === "assistant") {
-      for (const b of blocks.filter((b) => b.type === "toolCall")) lines.push(`(usó ${b.name} ${JSON.stringify(b.arguments ?? {}).slice(0, 160)})`);
-      if (text) lines.push(`Asistente: ${text}`);
-    }
-  }
-  let out = lines.join("\n");
-  if (out.length > 15_000) out = `…${out.slice(-15_000)}`;
-  return out;
-}
-
 function recordUser(text: string, images: PiImage[] = []) {
   flushHeld();
   const user = { role: "user", content: [{ type: "text", text }, ...images], timestamp: Date.now() };
@@ -865,10 +853,10 @@ function recordUser(text: string, images: PiImage[] = []) {
 }
 
 function startTurn(text: string, images: PiImage[] = []) {
-  const history = !codexThread && messages.some((m) => m.role === "assistant") ? transcript() : "";
+  // Lo que hizo otro modelo, Codex no lo vio: toda la conversación si no tiene hilo, o lo de en medio.
+  const body = relay(messages, seen, codexThread ? PROVIDER : undefined, text);
   // El contexto de Pilas va al principio del primer mensaje del hilo (Codex exec no tiene «system prompt» de más).
   const first = !codexThread ? `<pilas>\n${CONTEXT}\n</pilas>\n\n` : "";
-  const body = history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text;
   const t: Turn = { abort: new AbortController(), queue: [{ text: first + body, images }], aborted: false };
   turn = t;
   send({ type: "agent_start" });

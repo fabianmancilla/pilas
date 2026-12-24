@@ -44,6 +44,11 @@ if (process.env.FAKE_CLAUDE_NO_FORK && args.includes("--fork-session")) {
   process.exit(1);
 }
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+// FAKE_CLAUDE_GONE=<sesión>: ya la borró (así contesta el CLI real, y sale).
+if (resume && resume === process.env.FAKE_CLAUDE_GONE) {
+  out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: resume, total_cost_usd: 0, usage: {}, modelUsage: {}, errors: [`No conversation found with session ID: ${resume}`], startup_failure_reason: "resume_target_not_found" });
+  process.exit(1);
+}
 const plugin = args.includes("--plugin-dir") && process.env.FAKE_CLAUDE_NO_PLUGINS !== "1" ? args[args.indexOf("--plugin-dir") + 1] : null;
 const pluginName = plugin ? JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")).name : "";
 const skills = ["verify", ...(plugin ? readdirSync(join(plugin, "skills")).filter((d) => existsSync(join(plugin, "skills", d, "SKILL.md"))).map((d) => `${pluginName}:${d}`) : [])];
@@ -231,7 +236,7 @@ async function turn(text) {
     if (step.tool?.startsWith("mcp__")) await mcp.get(step.tool.split("__")[1])?.ready;
     await tool(step, `toolu_${n}_${i + 1}`, `msg_${n}_${i + 1}`);
   }
-  reply(`listo: ${text.slice(0, 60)}`, `msg_${n}_fin`);
+  reply(`listo: ${text.slice(0, 20_000)}`, `msg_${n}_fin`);
 }
 /** Los mensajes se atienden de uno en uno (un turno con MCP espera su respuesta). */
 let turns = Promise.resolve();

@@ -62,6 +62,7 @@ import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
 import { promptText } from "../lib/blocks-spec.ts";
+import { relay } from "../lib/relay.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 import { readScripts } from "../guard/scripts.ts";
@@ -365,6 +366,8 @@ let claudeAt: string | undefined;
 let forkOf: { sessionId: string; at: string } | undefined;
 /** Mensajes de la rama activa (para retomar, la conversación y las cuentas). */
 const messages: any[] = [];
+/** Cuántos de ellos ya tiene Claude en su conversación: los demás los hizo otro modelo (engine/lib/relay.ts). */
+let seen = 0;
 /** Costo que no se pudo poner en un mensaje (turno sin texto final): entradas `custom`. */
 let looseCost = 0;
 
@@ -406,6 +409,7 @@ function openSession() {
         claudeSession = e.data?.sessionId ?? claudeSession;
         if (e.data?.fork?.sessionId && e.data.fork.at) forkOf = e.data.fork;
         else if (e.data?.sessionId) forkOf = undefined; // ya tiene la suya
+        if (!e.data?.missed) seen = messages.length;
         looseCost += Number(e.data?.looseCost) || 0;
       }
       // Qué notas tiene ya Claude de esta conversación (se pierden al resumirse).
@@ -601,7 +605,7 @@ function totals() {
 // ─────────────────────────── Claude Code ───────────────────────────
 
 /** Un proceso de Claude Code (uno por conversación; otro al cambiar de modelo o tras detenerlo). */
-type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean; /** Arrancó sin memoria. */ noMemory: boolean };
+type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean; /** Arrancó sin memoria. */ noMemory: boolean; /** Claude Code ya borró la conversación que se le pidió seguir. */ gone?: boolean };
 type Turn = {
   abort: AbortController;
   /** Permisos que esperan respuesta; se abandonan al interrumpir (Claude Code ya rechazó esas herramientas). */
@@ -613,6 +617,10 @@ type Turn = {
   aborted: boolean;
   error?: string;
   proc?: Proc;
+  /** Manda tu mensaje, con lo que Claude no haya visto. */
+  start: () => void;
+  /** Veces que se volvió a mandar: el envío anterior ya no cuenta. */
+  restarts: number;
 };
 let proc: Proc | undefined;
 let turn: Turn | undefined;
@@ -990,6 +998,7 @@ function procEnded(p: Proc, why?: string) {
   // mandarlo otra vez va con la transcripción.
   if (forkOf && !claudeSession) {
     forkOf = undefined;
+    seen = 0;
     delivered.clear(); // la transcripción no trae las notas
     why = "Claude Code no pudo abrir el punto de donde sale este camino. Mándalo otra vez: seguirá con la transcripción de lo anterior.";
   }
@@ -1009,6 +1018,16 @@ function procEnded(p: Proc, why?: string) {
     }
     flushBg();
     notify(`Se ${live.length === 1 ? "detuvo" : "detuvieron"} ${plural(live.length, "proceso", "procesos")} en segundo plano: Claude Code se cerró.`, "warning");
+  }
+  if (p.gone) {
+    // Con una conversación nueva y todo lo dicho hasta aquí, sin que tengas que repetir el mensaje.
+    claudeSession = undefined;
+    seen = 0;
+    delivered.clear();
+    if (turn && turn.proc === p && !turn.aborted) {
+      notify("Claude Code ya no guardaba su parte de esta conversación: sigue con lo que Pilas tiene de ella.", "info");
+      return turn.start();
+    }
   }
   if (turn && turn.proc === p) endTurn(turn.aborted ? undefined : why);
 }
@@ -1318,21 +1337,33 @@ function onClaude(p: Proc, ev: any) {
       break;
     }
     case "result": {
+      if (ev.startup_failure_reason === "resume_target_not_found" && claudeSession) {
+        // Claude Code borra lo que lleva semanas sin usarse. Sale enseguida: sigue en procEnded.
+        p.gone = true;
+        if (turn?.proc === p) {
+          turn.restarts++;
+          turn.outstanding = 0;
+        }
+        break;
+      }
       endMessage();
       // `total_cost_usd` es lo acumulado por ESTE proceso: el turno costó la diferencia.
       const total = Number(ev.total_cost_usd);
       const delta = Number.isFinite(total) ? Math.max(0, total - p.lastCost) : 0;
       if (Number.isFinite(total)) p.lastCost = total;
       learnWindow(ev.modelUsage);
+      // Si falló sin que lo interrumpieras, no es seguro que haya leído lo del otro modelo: se le vuelve a contar.
+      const missed = ev.is_error && !turn?.interrupts ? { missed: true } : {};
       if (held) {
         if (contextWindow) held.usage.contextWindow = contextWindow;
         held.usage.cost.total = (held.usage.cost.total ?? 0) + delta;
         flushHeld();
-        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}) } });
+        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}), ...missed } });
       } else {
         looseCost += delta;
-        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}), looseCost: delta } });
+        writeEntry({ type: "custom", customType: "pilas-claude", data: { sessionId: claudeSession, ...(claudeAt && !ev.is_error ? { at: claudeAt } : {}), ...missed, looseCost: delta } });
       }
+      if (!ev.is_error || turn?.interrupts) seen = messages.length;
       void p.changes.settleAll();
       const t = turn;
       if (!t || t.proc !== p) break;
@@ -1379,24 +1410,6 @@ function endTurn(error?: string) {
   send({ type: "agent_settled", aborted: t.aborted });
 }
 
-/** La conversación hasta aquí, para cuando Claude Code la retoma de otro modelo (sin sesión suya):
- *  lo que dijeron el usuario y el asistente y qué herramientas usó, lo más reciente (~15 000 caracteres). */
-function transcript(): string {
-  const lines: string[] = [];
-  for (const m of messages) {
-    const blocks: any[] = Array.isArray(m.content) ? m.content : [{ type: "text", text: String(m.content ?? "") }];
-    const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
-    if (m.role === "user" && text && !text.startsWith("/pilas-")) lines.push(`Usuario: ${text}`);
-    else if (m.role === "assistant") {
-      for (const b of blocks.filter((b) => b.type === "toolCall")) lines.push(`(usó ${b.name} ${JSON.stringify(b.arguments ?? {}).slice(0, 160)})`);
-      if (text) lines.push(`Asistente: ${text}`);
-    }
-  }
-  let out = lines.join("\n");
-  if (out.length > 15_000) out = `…${out.slice(-15_000)}`;
-  return out;
-}
-
 function recordUser(text: string, images: PiImage[] = []) {
   flushHeld();
   const user = { role: "user", content: [{ type: "text", text }, ...images], timestamp: Date.now() };
@@ -1409,28 +1422,30 @@ function recordUser(text: string, images: PiImage[] = []) {
  *  escribiste y a qué responde, para buscar en la memoria (los que corrigen o esperan en la fila, no). */
 async function push(t: Turn, text: string, images: PiImage[] = [], ask?: { text: string; previous: string }) {
   t.outstanding++;
+  const { restarts } = t;
   let extra: Awaited<ReturnType<typeof besides>> = {};
   const ok = await deliver(async () => {
     if (ask) extra = await besides(ask.text, ask.previous);
     return userLine(text, images, extra.block);
   }, t);
   if (ok) extra.sent?.();
-  if (ok || turn !== t) return;
+  if (ok || turn !== t || t.restarts !== restarts) return;
   t.outstanding = Math.max(0, t.outstanding - 1);
   if (t.outstanding === 0) endTurn(t.aborted ? undefined : (t.proc?.why ?? "No pude hablar con Claude Code."));
 }
 
 function startTurn(text: string, images: PiImage[] = []) {
-  // Retoma una conversación de otro modelo: Claude Code no la vio (no hay sesión suya que reanudar).
-  const history = !claudeSession && !forkOf && messages.some((m) => m.role === "assistant") ? transcript() : "";
-  const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false };
+  // Lo que hizo otro modelo, Claude Code no lo vio: toda la conversación si no tiene una suya, o lo de en medio.
+  const before = messages.slice();
+  const start = () => void push(t, relay(before, seen, claudeSession || forkOf ? PROVIDER : undefined, text), images, ask);
+  const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false, start, restarts: 0 };
   turn = t;
   // Cambiaste con o sin memoria: otro proceso, salvo que este tenga algo trabajando en segundo plano.
   if (proc && proc.noMemory !== memoryOff() && !liveBg().length && !subs.live().length) releaseProc();
   const ask = { text, previous: lastAnswer(messages) };
   send({ type: "agent_start" });
   recordUser(text, images);
-  void push(t, history ? `Esta conversación la venía haciendo otro modelo; así va:\n<conversacion>\n${history}\n</conversacion>\n\nAhora sigue tú:\n${text}` : text, images, ask);
+  t.start();
 }
 
 /** Interrumpe lo que hace Claude Code (si hay algo corriendo). */

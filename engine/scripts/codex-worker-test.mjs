@@ -7,7 +7,7 @@
 // vigilancia (sin hooks = se detiene), retomar el hilo con `exec resume`, detener (mata el árbol), y
 // errores: Codex no instalado, sin sesión, error de la API.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -189,6 +189,20 @@ try {
   const t3 = await w3.req({ type: "get_last_assistant_text" });
   check("retoma de otro modelo: le pasa la conversación", t3.data.text.startsWith("listo: Esta conversación la venía haciendo otro") && t3.data.text.includes("Hola GLM"), t3.data);
   await w3.stop();
+
+  // 2d. Ida y vuelta: otro modelo siguió la conversación y vuelve a Codex. Le llega solo lo de en medio, una vez.
+  {
+    const lastId = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1).id;
+    const entry = (id, parentId, message) => `${JSON.stringify({ type: "message", id, parentId, message })}\n`;
+    appendFileSync(file, entry("g1", lastId, { role: "user", content: [{ type: "text", text: "busca el error" }] }) + entry("g2", "g1", { role: "assistant", content: [{ type: "text", text: "Era la zona horaria" }], provider: "zai", model: "glm-5.4" }));
+    const w6 = start(["--session", file], [], () => ({ value: "Rechazar" }));
+    await w6.turn("sigue tú");
+    const b1 = (await w6.req({ type: "get_last_assistant_text" })).data.text;
+    check("al volver a Codex: sigue su hilo y le cuenta lo del otro modelo", b1.startsWith("listo: Desde tu última respuesta") && b1.includes("Era la zona horaria") && !b1.includes("¿Sigues?") && lastArgs()[1] === "resume", b1);
+    await w6.turn("y ahora");
+    check("el siguiente mensaje ya no lo repite", (await w6.req({ type: "get_last_assistant_text" })).data.text === "listo: y ahora");
+    await w6.stop();
+  }
 
   // 2b. Razonamiento (docs/UX-RAZONAMIENTO.md): `-c model_reasoning_effort=<nivel>`; «auto» = el del modelo.
   const we = start(["--session-id", "r-effort"], [], () => ({ value: "Rechazar" }));

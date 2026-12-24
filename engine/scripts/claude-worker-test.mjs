@@ -9,7 +9,7 @@
 // tarjeta, costo, detenerlo y modelo no disponible).
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -169,6 +169,38 @@ try {
   const t4 = await w4.req({ type: "get_last_assistant_text" });
   check("retoma de otro modelo: le pasa la conversación", t4.data.text.startsWith("listo: Esta conversación la venía haciendo otro"), t4.data);
   await w4.stop();
+
+  // 2c. Ida y vuelta: otro modelo siguió la conversación y vuelve a Claude. Le llega solo lo de en medio, una vez.
+  {
+    const byOther = (asked, said) => {
+      const last = readLines(file).at(-1).id;
+      const e = (id, parentId, message) => `${JSON.stringify({ type: "message", id, parentId, message })}\n`;
+      appendFileSync(file, e(`${asked}-1`, last, { role: "user", content: [{ type: "text", text: asked }] }) + e(`${asked}-2`, `${asked}-1`, { role: "assistant", content: [{ type: "text", text: said }], provider: "zai", model: "glm-5.4" }));
+    };
+    const answerOf = async (w, message) => (await w.turn(message), (await w.req({ type: "get_last_assistant_text" })).data.text);
+    const backLog = join(dir, "vuelta.jsonl");
+    byOther("busca el error", "Era la zona horaria");
+    const w6 = start(["--session", file], [], () => null, { FAKE_CLAUDE_ARGS_LOG: backLog });
+    const b1 = await answerOf(w6, "sigue tú");
+    const mine = readLines(file).filter((e) => e.customType === "pilas-claude").at(-1).data.sessionId;
+    check("al volver a Claude: sigue su sesión y le cuenta lo del otro modelo", b1.startsWith("listo: Desde tu última respuesta") && b1.includes("Era la zona horaria") && !b1.includes("Arregla a.txt") && readLines(backLog)[0].args.join(" ").includes(`--resume ${mine}`), b1);
+    check("lo que ves en la conversación es tu mensaje, sin el relevo", readLines(file).filter((e) => e.message?.role === "user").at(-1).message.content[0].text === "sigue tú");
+    check("el siguiente mensaje ya no lo repite", (await answerOf(w6, "y ahora")) === "listo: y ahora");
+    await w6.stop();
+    const w7 = start(["--session", file], [], () => null);
+    check("ni al reabrirla", (await answerOf(w7, "otra vez")) === "listo: otra vez");
+    await w7.stop();
+
+    // 2d. Claude Code ya borró su conversación: abre otra con todo lo dicho, en el mismo mensaje.
+    byOther("prueba", "Pasa");
+    const w8 = start(["--session", file], [], () => null, { FAKE_CLAUDE_GONE: mine });
+    const g1 = await answerOf(w8, "sigue");
+    check("si ya borró la suya, recibe la conversación completa sin repetir el mensaje", g1.startsWith("listo: Esta conversación la venía haciendo otro") && ["Arregla a.txt", "zona horaria", "Pasa"].every((s) => g1.includes(s)), g1);
+    const fresh = readLines(file).filter((e) => e.customType === "pilas-claude").at(-1).data;
+    check("sin error a la vista, y ya con una suya", fresh.sessionId !== mine && !fresh.missed && !readLines(file).some((e) => e.message?.role === "assistant" && e.message.stopReason === "error"), fresh);
+    check("y sigue normal", (await answerOf(w8, "gracias")) === "listo: gracias");
+    await w8.stop();
+  }
 
   // 4. Sin Claude Code instalado: el turno termina con el error (no se queda «trabajando»).
   const w5 = start(["--session-id", "r-5"], [], () => ({ value: "Rechazar" }), { PILAS_CLAUDE_BIN: join(dir, "no-existe", "claude.exe") });

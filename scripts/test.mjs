@@ -32,6 +32,7 @@ const JS = [
   "engine/scripts/skills-paridad-test.ts",
   "engine/scripts/images-test.ts",
   "engine/scripts/contexto-test.ts",
+  "engine/scripts/relay-test.ts",
   "engine/scripts/provider-key-test.ts",
   "engine/scripts/provider-oauth-test.ts",
   "engine/scripts/subagent-prompt-test.ts",
