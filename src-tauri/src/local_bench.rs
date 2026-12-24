@@ -537,7 +537,7 @@ fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
         nombre: existing.as_ref().map(|m| m.nombre.clone()).unwrap_or_else(|| r.nombre.into()),
         archivo: path.to_string_lossy().into_owned(),
         motor: Some("splash".into()),
-        proyector: existing.as_ref().and_then(|m| m.proyector.clone()),
+        proyector: Some(path.with_file_name(conf.imagenes).to_string_lossy().into_owned()),
         borrador: Some(modelos.join(conf.borrador).to_string_lossy().into_owned()),
         contexto: conf.contexto.min(info.context_length.unwrap_or(u64::MAX).min(u32::MAX as u64) as u32),
         ajustes: conf.muestreo.iter().map(|(k, v)| (k.to_string(), if v.fract() == 0.0 && *k == "top-k" { json!(*v as i64) } else { json!(v) })).collect(),

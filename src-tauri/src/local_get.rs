@@ -68,6 +68,8 @@ impl Archivo {
 pub struct ConSplash {
     /// La carpeta del acelerador (DFlash2), como `Origen::repo`.
     pub borrador: &'static str,
+    /// El lector de imágenes (`mmproj`), junto al modelo.
+    pub imagenes: &'static str,
     pub contexto: u32,
     pub muestreo: &'static [(&'static str, f64)],
     /// Los niveles de razonamiento que acepta su plantilla.
@@ -115,7 +117,7 @@ const DFLASH2_QWEN4: Origen = Origen { repo: "incoai/Qwen4-35B-A3B-DFlash2", com
 const ASISTENTE_MUSE: Origen = Origen { repo: "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant", commit: "1966a87abdb368b106ae19d1382667ecf6d0b928" };
 
 /// Los que corren en Splash (Mac con M3 o posterior), medidos en docs/MOTORES-LOCALES.md §9. Se ofrecen todos los
-/// que quepan: sirven para cosas distintas. Por ahora sin lector de imágenes.
+/// que quepan: sirven para cosas distintas.
 pub const DE_SPLASH: [Recomendado; 2] = [
     Recomendado {
         nombre: "Qwen4 35B-A3B",
@@ -132,12 +134,13 @@ pub const DE_SPLASH: [Recomendado; 2] = [
             },
             ajeno(DFLASH2_QWEN4, "config.json", 2072, "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"),
             ajeno(DFLASH2_QWEN4, "model.safetensors", 790_326_328, "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"),
+            propio("mmproj-Qwen4-35B-A3B-BF16.gguf", 902_822_048, "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a"),
             propio("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15_537_914_144, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
         ],
-        desde_mb: 26_000,
-        memoria_gb: 19,
+        desde_mb: 27_000,
+        memoria_gb: 20,
         para_que: "El más rápido: para programar y para tareas con muchas herramientas",
-        splash: Some(ConSplash { borrador: DFLASH2_QWEN4.repo, contexto: 131_072, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 20.0)], niveles: &["low", "high", "xhigh"] }),
+        splash: Some(ConSplash { borrador: DFLASH2_QWEN4.repo, imagenes: "mmproj-Qwen4-35B-A3B-BF16.gguf", contexto: 131_072, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 20.0)], niveles: &["low", "high", "xhigh"] }),
     },
     Recomendado {
         nombre: "Muse Glimmer 1.5 30B",
@@ -150,12 +153,13 @@ pub const DE_SPLASH: [Recomendado; 2] = [
             ajeno(ASISTENTE_MUSE, "packed_quant_config.json", 1503, "825d068c2cc2506fb5ad0335a963bf6013ee655392c0dea5016e8aa65359714d"),
             ajeno(ASISTENTE_MUSE, "model.safetensors.index.json", 10_047, "7878963f57d684a9d35d4f8685e4af302aa9bdbf9f814bc0b403348ee5af37a4"),
             ajeno(ASISTENTE_MUSE, "model.safetensors", 1_750_416_504, "65247c973f2469b9766c89d3792a57f58977aef0231b0509dab86810ba5d962e"),
+            propio("mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", 2_055_298_080, "8934867026bc5c3a34ae42a2fc56b122c30c4e3e8c6724c3ec5ab598371dc107"),
             propio("Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf", 12_627_774_976, "744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762"),
         ],
-        desde_mb: 24_000,
-        memoria_gb: 17,
+        desde_mb: 26_000,
+        memoria_gb: 19,
         para_que: "Más lento: una segunda opinión, de otra familia de modelos",
-        splash: Some(ConSplash { borrador: ASISTENTE_MUSE.repo, contexto: 65_536, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 64.0)], niveles: &["low", "medium", "high", "xhigh"] }),
+        splash: Some(ConSplash { borrador: ASISTENTE_MUSE.repo, imagenes: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", contexto: 65_536, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 64.0)], niveles: &["low", "medium", "high", "xhigh"] }),
     },
 ];
 
@@ -586,8 +590,9 @@ mod tests {
             for p in crate::gguf::shards(&ultimo.destino(modelos, r)) {
                 assert!(r.archivos.iter().any(|a| a.destino(modelos, r) == p), "falta {}", p.display());
             }
-            // El acelerador queda donde lo busca el alta.
+            // El acelerador y el lector de imágenes quedan donde los busca el alta.
             if let Some(s) = &r.splash {
+                assert!(r.archivos.iter().any(|a| a.destino(modelos, r) == ultimo.destino(modelos, r).with_file_name(s.imagenes)), "{}", s.imagenes);
                 assert!(r.archivos.iter().any(|a| a.destino(modelos, r) == modelos.join(s.borrador).join("model.safetensors")), "{}", s.borrador);
             }
         }

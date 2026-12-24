@@ -237,16 +237,27 @@ Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % c
 - **Recomendados** (`DE_SPLASH` en local_get.rs), con commit y huella fijos por archivo. La segunda parte de Qwen4 es la tabla de n-gramas de unsloth: ISTA no la publica en ese tamaño.
 - **Alta** (`run_splash`): comprueba las huellas, lo enciende como va a correr y mide memoria, rapidez y una tarea con herramienta. No compara aceleraciones.
 
-| Alta en la M4 Pro | Contexto | Escribe (respuestas cortas) | Memoria | Contesta con el modelo apagado |
+| Alta en la M4 Pro, con lector de imágenes | Contexto | Escribe (respuestas cortas) | Memoria | Contesta con el modelo apagado |
 |---|---|---|---|---|
-| Qwen4 35B-A3B (ISTA) | 128K | 121 t/s | 18.1 GB | 11 s |
-| Muse Glimmer 1.5 30B (ISTA) | 64K | 24 t/s | 16.2 GB | 40 s |
+| Qwen4 35B-A3B (ISTA) | 128K | 115 t/s | 19.0 GB | 9 s |
+| Muse Glimmer 1.5 30B (ISTA) | 64K | 25 t/s | 18.1 GB | 39 s |
 
 **Calidad de la Qwen4 de ISTA** (15 tareas difíciles y expertas, una vuelta, con Splash): 11 de 15 en 867 s; IQ4_XS, 13 de 15 en 913 s; IQ2_M, 13 de 15 en 1,217 s. De Muse solo hay la prueba corta de abajo.
 
 **Con Pi, por el repartidor** (corregir un error y correr su prueba): Qwen4 6 de 6 con razonamiento bajo y 5 de 6 sin razonar (la que falló dijo haber corregido el archivo sin editarlo); Muse 2 de 2.
 
-**Falta:** el lector de imágenes de los dos, y medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo).
+**Imágenes** (`imagenes` en `ConSplash`): cada uno trae el lector que publica ISTA, y suma 0.9 GB de memoria en Qwen4 y 1.9 GB en Muse. Splash solo acepta para Muse 1.5 un lector de tipo `muse-glimmer-1.5` con dos tensores `v.patch_embd`; los convertidos antes del 18 de diciembre no sirven.
+
+| Prueba (razonamiento bajo) | Qwen4 | Muse |
+|---|---|---|
+| Captura de pantalla completa (2560×1720, unos 4,100 tokens): leer dos datos | bien, 14 s | bien, 28 s |
+| Gráfica de barras: el mayor y el menor | bien, 1.3 s | bien, 6 s |
+| Con Pi: abrir una imagen de la carpeta | bien | bien |
+| Con Pi: corregir en el HTML el botón ilegible de una captura | bien, 7 s | bien, 28 s |
+| Copiar un código en letra de 11 px, captura Retina | 5 de 5 | 5 de 5 |
+| Lo mismo sin Retina | 1 de 5 | 0 de 5 |
+
+**Falta:** medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo).
 
 ### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
 
