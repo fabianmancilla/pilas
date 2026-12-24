@@ -8,8 +8,9 @@ import type { Item } from "../pi/store";
 
 export type Load = { tokens: number; /** Cuánto cabe; `null` = el motor no lo dijo (se usa el del catálogo). */ window: number | null };
 
-/** Desde aquí conviene seguir en otra: cerca del tope el motor resume lo anterior por su cuenta. */
-export const FULL_AT = 0.8;
+/** Desde aquí conviene seguir en otra: cerca del tope el motor resume lo anterior por su cuenta. Un modelo local
+ *  resume antes, al 75 % (`reserva` en local.rs): necesita ese lugar para contestar. */
+export const fullAt = (model: string | null | undefined) => (model?.startsWith("local/") ? 0.65 : 0.8);
 
 export function loadOf(m: any): Load | null {
   if (m?.role !== "assistant" || m.provider === "codex-cli") return null;

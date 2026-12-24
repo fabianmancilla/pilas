@@ -54,7 +54,7 @@ import { MAC } from "../ui/keys";
 import { PopMenu } from "../ui/Button";
 import { launchFrom } from "../ui/motion";
 import { LoadMeter } from "../ui/work/LoadMeter";
-import { HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../work/load";
+import { fullAt, HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../work/load";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
 import { Inline, MoreMenu, parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
@@ -1230,7 +1230,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                         { value: "off", label: "sin memoria", icon: "minus" },
                       ]}
                     />
-                    {load && canMove && <LoadMeter load={load} options={[moveOption]} />}
+                    {load && canMove && <LoadMeter load={load} full={fullAt(effectiveModel)} options={[moveOption]} />}
                   </div>
                 </>
               )}

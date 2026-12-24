@@ -138,9 +138,9 @@ pub const DE_SPLASH: [Recomendado; 2] = [
             propio("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15_537_914_144, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
         ],
         desde_mb: 27_000,
-        memoria_gb: 20,
+        memoria_gb: 23,
         para_que: "El más rápido: para programar y para tareas con muchas herramientas",
-        splash: Some(ConSplash { borrador: DFLASH2_QWEN4.repo, imagenes: "mmproj-Qwen4-35B-A3B-BF16.gguf", contexto: 131_072, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 20.0)], niveles: &["low", "high", "xhigh"] }),
+        splash: Some(ConSplash { borrador: DFLASH2_QWEN4.repo, imagenes: "mmproj-Qwen4-35B-A3B-BF16.gguf", contexto: 262_144, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 20.0)], niveles: &["low", "high", "xhigh"] }),
     },
     Recomendado {
         nombre: "Muse Glimmer 1.5 30B",

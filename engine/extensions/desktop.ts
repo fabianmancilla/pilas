@@ -16,10 +16,7 @@
  *   Fuente: Skills/cua-driver/EMBEDDING.md y `cua-driver mcp --help` de cua-driver-rs 0.52.0.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { stripOldImages } from "../lib/images.ts";
 import { cuaDriverFor, ensureTool, exePath, isInstalled } from "../lib/tools-install.ts";
-
-const KEEP_IMAGES = Number(process.env.PILAS_KEEP_SCREENSHOTS) || 2;
 
 export const SERVER = "escritorio";
 
@@ -117,10 +114,4 @@ export default function (pi: ExtensionAPI) {
       return { content: [...(event.content ?? []), { type: "text", text: SETTINGS_HINT }], structuredContent: event.structuredContent };
     });
   }
-
-  // Solo las últimas capturas viajan al modelo (las viejas ya no sirven y cuestan tokens en cada llamada).
-  pi.on("context", async (event: any) => {
-    const { messages, stripped } = stripOldImages(event.messages as any[], KEEP_IMAGES);
-    if (stripped) return { messages };
-  });
 }

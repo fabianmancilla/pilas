@@ -3,13 +3,13 @@
  * alarma: gris, y su arco pasa a naranja cerca del tope. Un clic dice qué significa y ofrece seguir en otra.
  */
 import { useRef, useState } from "react";
-import { FULL_AT, tokensText, type Load } from "../../work/load";
+import { tokensText, type Load } from "../../work/load";
 import { PopMenu, type MenuOption } from "../Button";
 
 const R = 5.5;
 const AROUND = 2 * Math.PI * R;
 
-export function LoadMeter({ load, options }: { load: Load; options: MenuOption[] }) {
+export function LoadMeter({ load, full, options }: { load: Load; /** Desde qué parte pasa a naranja (`fullAt`). */ full: number; options: MenuOption[] }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const k = load.window ? Math.min(1, load.tokens / load.window) : null;
@@ -20,7 +20,7 @@ export function LoadMeter({ load, options }: { load: Load; options: MenuOption[]
       <button
         ref={button}
         type="button"
-        className={`load-btn${k !== null && k >= FULL_AT ? " is-full" : ""}`}
+        className={`load-btn${k !== null && k >= full ? " is-full" : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Carga de la conversación: ${said}`}

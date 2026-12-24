@@ -305,6 +305,34 @@ pub(crate) fn models_show(agent_dir: &Path, models: &[String]) -> Result<(), Str
     write_atomic(&agent_dir.join("settings.json"), &text)
 }
 
+/// Cuánto dejar libre al resumir lo anterior, por modelo local (`compaction.modelOverrides` de Pi). Reemplaza lo
+/// de los modelos locales, que sale de su contexto; lo que haya para otros modelos no se toca.
+pub(crate) fn set_local_compaction(agent_dir: &Path, reserve: &[(String, u32)]) -> Result<(), String> {
+    let _one = SETTINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut json = read_settings(agent_dir)?;
+    let before = json.clone();
+    let obj = json.as_object_mut().ok_or("settings.json no es un objeto")?;
+    let all = obj.entry("compaction").or_insert_with(|| Value::Object(Default::default()));
+    let all = all.as_object_mut().ok_or("compaction no es un objeto")?;
+    let by_model = all.entry("modelOverrides").or_insert_with(|| Value::Object(Default::default()));
+    let by_model = by_model.as_object_mut().ok_or("compaction.modelOverrides no es un objeto")?;
+    by_model.retain(|k, _| !k.starts_with("local/"));
+    for (model, tokens) in reserve {
+        by_model.insert(model.clone(), serde_json::json!({ "reserveTokens": tokens }));
+    }
+    if by_model.is_empty() {
+        all.remove("modelOverrides");
+    }
+    if all.is_empty() {
+        obj.remove("compaction");
+    }
+    if json == before {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    write_atomic(&agent_dir.join("settings.json"), &text)
+}
+
 fn valid_provider(provider: &str) -> Result<(), String> {
     let ok = !provider.is_empty() && provider.len() <= 40 && provider.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if ok {

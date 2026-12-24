@@ -239,8 +239,8 @@ Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % c
 
 | Alta en la M4 Pro, con lector de imágenes | Contexto | Escribe (respuestas cortas) | Memoria | Contesta con el modelo apagado |
 |---|---|---|---|---|
-| Qwen4 35B-A3B (ISTA) | 128K | 115 t/s | 19.0 GB | 9 s |
-| Muse Glimmer 1.5 30B (ISTA) | 64K | 25 t/s | 18.1 GB | 39 s |
+| Qwen4 35B-A3B (ISTA) | 256K | 115 t/s | 19.1 GB (23 con 210K de conversación) | 9 s |
+| Muse Glimmer 1.5 30B (ISTA) | 64K | 26 t/s | 18.3 GB | 41 s |
 
 **Calidad de la Qwen4 de ISTA** (15 tareas difíciles y expertas, una vuelta, con Splash): 11 de 15 en 867 s; IQ4_XS, 13 de 15 en 913 s; IQ2_M, 13 de 15 en 1,217 s. De Muse solo hay la prueba corta de abajo.
 
@@ -257,7 +257,31 @@ Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % c
 | Copiar un código en letra de 11 px, captura Retina | 5 de 5 | 5 de 5 |
 | Lo mismo sin Retina | 1 de 5 | 0 de 5 |
 
-**Falta:** medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo).
+**Contexto de Qwen4 (24 dic): 256K, con tope de memoria y pausa.** Una conversación real de 16 mensajes llegó a 99,733 tokens de 131,072: 35 % era razonamiento de mensajes anteriores, 23 % código y comandos, 16 % el arranque. De 906 s de trabajo, 355 se fueron en volver a leer porque se quitaba una captura vieja con cada nueva. Lo que cambió:
+
+- **Razonamiento viejo** (`engine/lib/old-thinking.ts`, modelos de `PILAS_RECORTA`): completo en el mensaje en curso y en los 2 a 5 anteriores; de los demás queda la primera frase. Medido sobre esa conversación, con el mismo pedido y varias vueltas:
+
+  | Razonamiento anterior | Contexto en el mensaje 16 | Cuánto razona la respuesta (letras) |
+  |---|---|---|
+  | Completo | 104,892 | 2,573 a 10,365 |
+  | Ninguno (`preserve_thinking: false`) | 71,086 | 0 en 6 de 6 en los mensajes 14 y 16 |
+  | Solo la primera frase | 72,248 | menos de 170 en 4 de 9 |
+  | Completo en los 2 últimos (lo que se usa) | 77,808 | 3,718 a 9,474, 12 de 12 |
+
+  Con Muse (mensaje 5, 2 vueltas): razona 6,873 y 7,871 letras, contra 5,358 y 8,955 con todo.
+- **Capturas viejas**, de a 4 (`engine/lib/images.ts`), con cualquier modelo.
+- **Tope** (`--max-memory 26G`): sin él, lo que Splash guarda para no releer crece hasta donde lo deja la Mac (25 GB con 100K).
+- **Pausa** (`pausa` en la configuración del repartidor): a los 10 minutos sin uso Splash suelta la memoria y guarda en el disco lo que ya leyó. Retoma en unos 6 s. Se apaga a las 2 horas sin procesos de Pi (`PAUSA_SPLASH`) o con «Liberar memoria».
+- **Resumen automático** (`reserva` en local.rs → `compaction.modelOverrides` de Pi): los modelos locales resumen lo anterior al 75 % de su contexto (Qwen4, 196K). Los de proveedores siguen con lo de Pi: a 16K del tope, o sea a 984K en GLM. Probado con Qwen4 bajando el umbral: de 83K a 33K en 80 s, y después siguió trabajando bien.
+
+| Conversación | Lee desde cero | Memoria | Datos encontrados | En pausa | Retoma |
+|---|---|---|---|---|---|
+| 53K | 57 s | 19 GB | 8 de 8 | 1.0 GB | 6.1 s |
+| 107K | 115 s | 20 GB | 8 de 8 | 1.6 GB | 6.4 s |
+| 168K | 184 s | 22 GB | 8 de 8 | 2.3 GB | 5.9 s |
+| 210K | 232 s | 23 GB | 8 de 8 | 2.7 GB | 6.4 s |
+
+**Falta:** medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo), y la calidad de Qwen4 en tareas reales con más de 130K de conversación (solo se probó que encuentre datos).
 
 ### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
 

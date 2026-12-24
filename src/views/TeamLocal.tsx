@@ -116,11 +116,13 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
         </Button>
       </div>
     );
+  // Solo Splash guarda lo que ya leyó; llama.cpp, dormido, vuelve a empezar.
+  const paused = live.models.find((x) => x.status === "sleeping" && views.find((v) => v.id === x.id)?.motor === "splash");
   if (!cur)
     return (
       <div className="lm-now quiet">
         <Icon name="circle" small />
-        <span className="txt">{live.running ? "Ningún modelo cargado: la memoria de la GPU está libre." : "El motor está apagado: arranca solo cuando una tarea usa un modelo de aquí."}</span>
+        <span className="txt">{paused ? `${name(paused.id)} en pausa: soltó la memoria y retoma en segundos.` : live.running ? "Ningún modelo cargado: la memoria de la GPU está libre." : "El motor está apagado: arranca solo cuando una tarea usa un modelo de aquí."}</span>
       </div>
     );
   const who = users[0];

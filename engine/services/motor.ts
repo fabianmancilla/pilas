@@ -18,7 +18,8 @@ import { readFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as tcp, type AddressInfo } from "node:net";
 
-type Motor = { cmd: string[]; env?: Record<string, string>; varios?: boolean };
+/** `pausa`: adónde pedirle que suelte la memoria sin olvidar lo que ya leyó (guarda eso en el disco). */
+type Motor = { cmd: string[]; env?: Record<string, string>; varios?: boolean; pausa?: string };
 type Config = { inactivoSeg: number; motores: Record<string, Motor>; modelos: Record<string, string> };
 
 const key = process.env.PILAS_MOTOR_KEY ?? "";
@@ -45,6 +46,8 @@ class Running {
   /** Peticiones en curso: mientras haya, no se apaga para encender otro. */
   busy = 0;
   used = Date.now();
+  /** Encendido, pero soltó la memoria: el siguiente pedido lo retoma en segundos. */
+  paused = false;
   private free: (() => void)[] = [];
 
   constructor(name: string, motor: Motor) {
@@ -87,6 +90,7 @@ class Running {
 
   begin() {
     this.busy++;
+    this.paused = false;
   }
   end() {
     this.busy--;
@@ -96,6 +100,18 @@ class Running {
   /** Cuando ya nadie lo use. */
   idle(): Promise<void> {
     return this.busy === 0 ? Promise.resolve() : new Promise((r) => this.free.push(r));
+  }
+
+  async pause(path: string) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${this.port}${path}`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new Error(`contestó ${r.status}`);
+      this.paused = this.busy === 0;
+      log(`${this.name} sin uso: en pausa, suelta la memoria`);
+    } catch (e) {
+      log(`${this.name} no pudo ponerse en pausa (${(e as Error).message}): lo apago`);
+      if (this.busy === 0) await this.stop();
+    }
   }
 
   async stop() {
@@ -253,7 +269,7 @@ async function models() {
   return Object.entries(config.modelos).map(([id, name]) => ({
     id,
     object: "model",
-    status: inside.get(id) ?? { value: r?.name === name && !config.motores[name]?.varios && r.state !== "dead" ? r.state : "unloaded", failed: failed === id },
+    status: inside.get(id) ?? { value: r?.name === name && !config.motores[name]?.varios && r.state !== "dead" ? (r.paused ? "sleeping" : r.state) : "unloaded", failed: failed === id },
   }));
 }
 
@@ -308,10 +324,13 @@ server.listen(Number(process.env.PILAS_MOTOR_PORT ?? 0) || 0, "127.0.0.1", () =>
   process.stdout.write(`${JSON.stringify({ port: (server.address() as AddressInfo).port })}\n`);
 });
 
-// Sin uso un rato: sale de la memoria (el repartidor sigue y lo vuelve a encender al pedirlo).
+// Sin uso un rato: sale de la memoria. Si sabe ponerse en pausa, retoma en segundos; si no, se apaga y el
+// siguiente pedido lo enciende y vuelve a leer la conversación completa.
 setInterval(() => {
   const r = current;
-  if (r?.state === "loaded" && r.busy === 0 && Date.now() - r.used > config.inactivoSeg * 1000) {
+  if (r?.state === "loaded" && !r.paused && r.busy === 0 && Date.now() - r.used > config.inactivoSeg * 1000) {
+    const { pausa } = config.motores[r.name] ?? {};
+    if (pausa) return void r.pause(pausa);
     log(`${r.name} sin uso: sale de la memoria`);
     void r.stop();
   }

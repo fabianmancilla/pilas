@@ -111,6 +111,12 @@ const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(120);
 /// Un modelo sin pedidos en este rato se descarga (el router sigue y lo vuelve a cargar al pedirlo).
 const MODEL_IDLE_SECS: u32 = 600;
+/// Splash no se descarga: suelta la memoria y guarda en el disco lo que ya leyó, y así retoma una conversación
+/// de 210K tokens en 6 s en vez de leerla otra vez (medido: 232 s). Pasado este rato sin procesos, se apaga.
+pub const PAUSA_SPLASH: Duration = Duration::from_secs(2 * 60 * 60);
+/// Lo más que ocupa Splash en la GPU. Sin tope, lo que guarda para no releer crece hasta donde lo deja la Mac
+/// (medido con Qwen4: 25 GB con 100K tokens de conversación; con el tope, 23 GB con 210K).
+const TOPE_SPLASH: &str = "26G";
 /// Lo que se deja libre al decidir si un modelo cabe: la memoria compartida sale de la RAM, y Windows
 /// y el escritorio crecen.
 #[cfg(not(target_os = "macos"))]
@@ -360,6 +366,12 @@ fn max_razonar(contexto: u32) -> u32 {
     max_salida(contexto) / 2
 }
 
+/// Lo que queda libre cuando Pi resume lo anterior: un cuarto del contexto. Con lo que Pi aparta (16K), a uno
+/// de 128K o más ya no le cabría una respuesta completa. Los modelos de proveedores siguen con lo de Pi.
+fn reserva(contexto: u32) -> u32 {
+    contexto / 4
+}
+
 /// Con esto cierra el razonamiento al llegar a su límite (la frase que Qwen sugiere para sus modelos).
 const FIN_RAZONAR: &str = "... Considering the limited time, I have to give the solution based on the thinking directly now.";
 
@@ -411,6 +423,7 @@ pub fn splash_command(m: &LocalModel, thinks: bool, engines: &Path, port: &str, 
     }
     add("--port", port.into());
     add("--max-context", m.contexto.to_string());
+    add("--max-memory", TOPE_SPLASH.into());
     add("--max-cache-disk", "8G".into());
     // De apagarlo cuando nadie lo usa se encarga el repartidor.
     add("--idle-release", "off".into());
@@ -443,7 +456,7 @@ fn dispatcher_json(models: &[Ready], engines: &Path, preset: &Path) -> Value {
         let id = &r.model.id;
         if r.model.in_splash() {
             let (cmd, env) = splash_command(&r.model, r.thinking != Thinking::None, engines, "{puerto}", "{llave}");
-            motores.insert(id.clone(), json!({ "cmd": cmd, "env": env }));
+            motores.insert(id.clone(), json!({ "cmd": cmd, "env": env, "pausa": "/v1/memory/release" }));
             modelos.insert(id.clone(), json!(id));
         } else {
             modelos.insert(id.clone(), json!(LLAMA));
@@ -777,6 +790,10 @@ impl LocalEngine {
         if let Err(e) = sync_models_json(&self.agent_dir, provider) {
             eprintln!("[motor local] {e}");
         }
+        let resumen: Vec<(String, u32)> = ready.iter().map(|r| (format!("local/{}", r.model.id), reserva(r.model.contexto))).collect();
+        if let Err(e) = crate::pi::set_local_compaction(&self.agent_dir, &resumen) {
+            eprintln!("[motor local] {e}");
+        }
         let _ = crate::pi::write_atomic(&self.preset, &preset_ini(&ready));
         if splash_ok() {
             let _ = crate::pi::write_atomic(&self.dispatcher, &dispatcher_json(&ready, &self.engines, &self.preset).to_string());
@@ -1015,6 +1032,11 @@ impl LocalEngine {
             self.refresh();
         }
         Ok(())
+    }
+
+    /// Los que corren en Splash (`local/<id>`): `engine/extensions/contexto.ts` les recorta el razonamiento viejo.
+    pub fn in_splash(&self) -> Vec<String> {
+        self.prepared().registry.modelos.iter().filter(|m| m.in_splash()).map(|m| format!("local/{}", m.id)).collect()
     }
 
     /// Si `id` está cargado en el router ahora.
@@ -1797,9 +1819,10 @@ pub(crate) mod tests {
         assert_eq!(d["motores"][LLAMA]["varios"], true);
         let (cmd, env) = (&d["motores"]["muse"]["cmd"], &d["motores"]["muse"]["env"]);
         let cmd: Vec<&str> = cmd.as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        for pair in [["--served-model-name", "muse"], ["--model-dir", "/m/muse.gguf"], ["--draft-model", "/m/acelerador"], ["--max-context", "65536"], ["--sampling-default", "temperature=1.0"], ["--sampling-default", "top_k=64"], ["--thinking-token-budget", "16384"], ["--port", "{puerto}"]] {
+        for pair in [["--served-model-name", "muse"], ["--model-dir", "/m/muse.gguf"], ["--draft-model", "/m/acelerador"], ["--max-context", "65536"], ["--max-memory", TOPE_SPLASH], ["--sampling-default", "temperature=1.0"], ["--sampling-default", "top_k=64"], ["--thinking-token-budget", "16384"], ["--port", "{puerto}"]] {
             assert!(cmd.windows(2).any(|w| w == pair), "falta {pair:?} en {cmd:?}");
         }
+        assert_eq!((d["motores"]["muse"]["pausa"].as_str(), d["motores"][LLAMA].get("pausa")), (Some("/v1/memory/release"), None));
         assert!(cmd.contains(&"--language-only") && cmd.iter().any(|a| a.ends_with("\n</think>")));
         assert_eq!((env["SPLASH_API_KEY"].as_str(), env["HF_HUB_OFFLINE"].as_str()), (Some("{llave}"), Some("1")), "pide la llave y no usa internet");
         // Con lector de imágenes y sin razonar.
@@ -1811,6 +1834,27 @@ pub(crate) mod tests {
         assert_eq!(s.model.draft_file(), Some(Path::new("/m/acelerador").join("model.safetensors")));
         let v = model_view(&s.model, None, None, None);
         assert_eq!((v.motor.as_str(), v.aceleracion.as_deref()), ("splash", Some("DFlash2")));
+    }
+
+    /// Pi resume antes de que a una respuesta completa ya no le quepa; los ajustes de otros modelos no se tocan.
+    #[test]
+    fn cuando_resume_lo_anterior() {
+        for c in [131_072, 262_144, 1_048_576] {
+            assert!(reserva(c) >= max_salida(c), "contexto {c}");
+        }
+        assert_eq!((reserva(262_144), reserva(65_536)), (65_536, 16_384));
+        let dir = std::env::temp_dir().join(format!("pilas-resumen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"defaultModel":"x","compaction":{"keepRecentTokens":9,"modelOverrides":{"zai/glm":{"reserveTokens":5},"local/viejo":{"reserveTokens":1}}}}"#).unwrap();
+        let read = || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        crate::pi::set_local_compaction(&dir, &[("local/qwen".into(), 65_536)]).unwrap();
+        assert_eq!(read(), json!({ "defaultModel": "x", "compaction": { "keepRecentTokens": 9, "modelOverrides": { "zai/glm": { "reserveTokens": 5 }, "local/qwen": { "reserveTokens": 65_536 } } } }));
+        std::fs::write(&file, r#"{"defaultModel":"x"}"#).unwrap();
+        crate::pi::set_local_compaction(&dir, &[("local/qwen".into(), 65_536)]).unwrap();
+        crate::pi::set_local_compaction(&dir, &[]).unwrap();
+        assert_eq!(read(), json!({ "defaultModel": "x" }), "sin modelos locales no deja nada");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Lo que razona sale del mismo tope que la respuesta: siempre tiene que quedar con qué escribir.

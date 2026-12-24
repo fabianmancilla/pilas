@@ -42,6 +42,7 @@ process.on("SIGTERM", () => { say("apaga"); process.exit(0); });
 setTimeout(() => createServer(async (q, r) => {
   if (q.url === "/health") return r.end("{}");
   if (q.headers.authorization !== "Bearer " + process.env.LLAVE) { r.statusCode = 401; return r.end(); }
+  if (q.url === "/suelta") { say("pausa"); return r.end("{}"); }
   if (q.url === "/models?reload=1") { say("relee"); return r.end("{}"); }
   if (q.url === "/models") return r.end(JSON.stringify({ data: [{ id: "x", status: { value: "loaded" } }, { id: "y", status: { value: "unloaded" } }] }));
   let b = ""; for await (const c of q) b += c;
@@ -164,6 +165,21 @@ await caso("sin uso, sale de la memoria", async () => {
   // El reloj se fija al arrancar; con 600 s revisa cada 15 s.
   await until("apagado por inactivo", async () => (await list()).a.value === "unloaded", 20_000);
   assert.equal(seen().at(-1), "a apaga");
+});
+
+await caso("si sabe ponerse en pausa, suelta la memoria sin apagarse y retoma al pedirle", async () => {
+  writeFileSync(cfg, JSON.stringify({ ...base, inactivoSeg: 1, motores: { ...base.motores, a: motor("a", 10, { pausa: "/suelta" }), b: motor("b", 10, { pausa: "/no-existe" }) } }));
+  await list("?reload=1");
+  await (await ask("a")).text();
+  const on = seen().filter((s) => s === "a enciende").length;
+  await until("en pausa", async () => (await list()).a.value === "sleeping", 20_000);
+  assert.equal(seen().at(-1), "a pausa");
+  assert.match(await (await ask("a")).text(), /a1/);
+  assert.equal((await list()).a.value, "loaded");
+  assert.equal(seen().filter((s) => s === "a enciende").length, on, "no se volvió a encender");
+  await until("otra pausa", async () => (await list()).a.value === "sleeping", 20_000);
+  assert.equal((await fetch(`${url}/models/unload`, { method: "POST", headers: auth, body: JSON.stringify({ model: "a" }) })).status, 200);
+  assert.deepEqual([seen().at(-1), (await list()).a.value], ["a apaga", "unloaded"], "liberar memoria sí lo apaga");
 });
 
 await caso("si Pilas muere, no deja nada encendido", async () => {

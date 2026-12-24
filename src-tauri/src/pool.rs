@@ -1507,6 +1507,9 @@ impl Pool {
         if task.memory_off {
             env.push(("PILAS_MEMORY".to_string(), "0".to_string()));
         }
+        if let Some(l) = crate::local::global() {
+            env.push(("PILAS_RECORTA".to_string(), l.in_splash().join(",")));
+        }
         if run.unattended {
             // Rutina sin supervisión (F3.3): nadie responde; lo que necesita permiso se niega y queda
             // pendiente, salvo lo que ya permitiste con «Permitir y repetir». Sin escritorio.
@@ -2340,7 +2343,7 @@ impl Pool {
                 if crate::agents::local_test_running() {
                     l.touch();
                 } else {
-                    l.reap(self.cfg.idle_timeout);
+                    l.reap(if crate::local::splash_ok() { crate::local::PAUSA_SPLASH } else { self.cfg.idle_timeout });
                 }
             }
         } else {
