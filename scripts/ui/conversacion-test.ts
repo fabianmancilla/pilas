@@ -437,4 +437,18 @@ caso("si el mensaje termina sin correrla (límite de salida), la herramienta en 
   assert.ok(t.kind === "tool" && t.status === "error" && !t.pending && /límite de salida/.test(t.output));
 });
 
+caso("una respuesta que llega a su límite de salida lo dice, en vivo y al volver a abrirla", () => {
+  const ev = (data: unknown) => ({ type: "bridge" as const, ev: { kind: "event" as const, data: data as never } });
+  const cut = { role: "assistant", stopReason: "length", content: [{ type: "thinking", thinking: "Reviso los casos…" }] };
+  let st = reducer(initialState, ev({ type: "message_start", message: { role: "assistant" } }));
+  st = reducer(st, ev({ type: "message_end", message: cut }));
+  for (const items of [st.items, itemsFromMessages([cut])]) {
+    const e = groupItems(items).find((p) => p.kind === "error");
+    assert.ok(e?.kind === "error" && /límite de salida/.test(e.text) && /continúa/.test(e.text));
+  }
+  // Cortada a media herramienta, o terminada bien: sin aviso.
+  const tool = { ...cut, content: [{ type: "toolCall", id: "c1", name: "write", arguments: {} }] };
+  for (const m of [tool, { ...cut, stopReason: "stop" }]) assert.ok(!groupItems(itemsFromMessages([m])).some((p) => p.kind === "error"));
+});
+
 console.log(`ok: ${n} casos`);

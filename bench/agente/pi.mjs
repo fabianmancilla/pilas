@@ -94,7 +94,7 @@ export function agentDir(c) {
   if (existsSync(join(real, "subagents.json"))) cpSync(join(real, "subagents.json"), join(d, "subagents.json"));
   writeFileSync(join(d, "models.json"), JSON.stringify({ providers: { banco: {
     baseUrl: `http://127.0.0.1:${PORT}/v1`, api: "openai-completions", apiKey: "local",
-    models: [{ id: "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: 16384, ...(c.niveles ? { thinkingLevelMap: c.niveles } : {}), compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
+    models: [{ id: "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: Number(process.env.BANCO_MAX_SALIDA ?? 16384), ...(c.niveles ? { thinkingLevelMap: c.niveles } : {}), compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
   } } }, null, 2));
   return d;
 }

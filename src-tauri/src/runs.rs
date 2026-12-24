@@ -300,7 +300,11 @@ impl Tracker {
                 if stop == "error" {
                     let msg = v.pointer("/message/errorMessage").and_then(Value::as_str).unwrap_or("error del modelo");
                     self.last_error = Some(clip(msg, 300));
-                } else if matches!(stop, "stop" | "toolUse" | "length") {
+                } else if stop == "length" {
+                    // Se quedó a medias. Si era una herramienta, Pi se lo dice al modelo y sigue (el próximo
+                    // mensaje lo limpia); si no, el turno acaba aquí y no se puede dar por bueno.
+                    self.last_error = Some(CUT_SHORT.into());
+                } else if matches!(stop, "stop" | "toolUse") {
                     self.last_error = None;
                 }
             }
@@ -403,6 +407,8 @@ pub const BACKGROUND_ONE: &str = "1 proceso en segundo plano";
 pub const READING: &str = "leyendo la conversación";
 /// Antes del primer token de un modelo remoto.
 pub const WAITING: &str = "esperando al modelo";
+/// El turno acabó porque la respuesta llegó a su tope, no porque el modelo terminara (igual en `store.ts`).
+pub const CUT_SHORT: &str = "La respuesta se cortó: el modelo llegó a su límite de salida. Escribe «continúa» para que siga.";
 /// El modelo escribe su respuesta (texto).
 pub const ANSWERING: &str = "escribiendo la respuesta";
 
@@ -712,6 +718,18 @@ mod tests {
         assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: Some("429: Rate limit reached".into()) }));
         // El siguiente turno empieza limpio.
         let fx = feed(&mut t, &[json!({"type": "agent_start"}), json!({"type": "agent_settled", "aborted": false})]);
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: None }));
+    }
+
+    #[test]
+    fn respuesta_cortada_no_es_un_final_bueno() {
+        let end = |stop: &str| json!({"type": "message_end", "message": {"role": "assistant", "stopReason": stop}});
+        let settled = json!({"type": "agent_settled", "aborted": false});
+        let mut t = Tracker::default();
+        let fx = feed(&mut t, &[json!({"type": "agent_start"}), end("toolUse"), end("length"), settled.clone()]);
+        assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: Some(CUT_SHORT.into()) }));
+        // Cortada a media herramienta: Pi sigue y el siguiente mensaje sí termina.
+        let fx = feed(&mut t, &[json!({"type": "agent_start"}), end("length"), end("stop"), settled]);
         assert_eq!(fx.last(), Some(&Effect::TurnSettled { aborted: false, error: None }));
     }
 

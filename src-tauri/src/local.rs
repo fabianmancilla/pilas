@@ -297,6 +297,20 @@ pub(crate) fn ini_value(v: &Value) -> String {
     }
 }
 
+/// Tope de una respuesta. Lo que el modelo razona también cuenta aquí: con 16K, Qwen4 lo agotaba pensando y
+/// la tarea terminaba sin escribir nada. Pi lo recorta solo cuando al contexto ya no le cabe.
+fn max_salida(contexto: u32) -> u32 {
+    (contexto / 2).clamp(1024, 32_768)
+}
+
+/// Lo que puede razonar en cada respuesta: la mitad del tope, para que siempre quede con qué contestar.
+fn max_razonar(contexto: u32) -> u32 {
+    max_salida(contexto) / 2
+}
+
+/// Con esto cierra el razonamiento al llegar a su límite (la frase que Qwen sugiere para sus modelos).
+const FIN_RAZONAR: &str = "... Considering the limited time, I have to give the solution based on the thinking directly now.";
+
 /// Presets del router (`--models-preset`): globales + una sección por modelo.
 pub fn preset_ini(models: &[Ready]) -> String {
     let mut s = String::from("version = 1\n\n; Generado por Pilas desde ~/.pilas/motores/modelos.json: no lo edites a mano.\n[*]\n");
@@ -322,6 +336,9 @@ pub fn preset_ini(models: &[Ready]) -> String {
                 s.push_str(&format!("{k} = {}\n", ini_value(v).replace(['\r', '\n'], " ")));
             }
         }
+        if r.thinking != Thinking::None && !m.ajustes.contains_key("reasoning-budget") {
+            s.push_str(&format!("reasoning-budget = {}\nreasoning-budget-message = {FIN_RAZONAR}\n", max_razonar(m.contexto)));
+        }
     }
     s
 }
@@ -338,7 +355,7 @@ pub fn provider_json(models: &[Ready], port: u16, key: &str) -> Value {
                 "reasoning": r.thinking != Thinking::None,
                 "input": if m.proyector.is_some() { json!(["text", "image"]) } else { json!(["text"]) },
                 "contextWindow": m.contexto,
-                "maxTokens": (m.contexto / 4).clamp(1024, 16_384),
+                "maxTokens": max_salida(m.contexto),
             });
             let niveles = m.niveles.as_deref().filter(|n| !n.is_empty());
             let compat = match r.thinking {
@@ -1584,6 +1601,23 @@ pub(crate) mod tests {
         assert!(ini.contains("[inkling]\nmodel = C:/m/q.gguf\nc = 65536\nmodel-draft = C:/m/d.gguf\nngld = 99\n"));
     }
 
+    /// Lo que razona sale del mismo tope que la respuesta: siempre tiene que quedar con qué escribir.
+    #[test]
+    fn razonar_no_se_come_la_respuesta() {
+        for c in [2048, 8192, 32_768, 65_536, 131_072, 1_048_576] {
+            assert!(max_razonar(c) * 2 <= max_salida(c) && max_salida(c) <= c / 2, "contexto {c}");
+        }
+        assert_eq!((max_salida(131_072), max_razonar(131_072)), (32_768, 16_384));
+        assert!(preset_ini(&[qwen()]).contains("reasoning-budget = 16384\nreasoning-budget-message = ... Considering"));
+        let mut propio = qwen();
+        propio.model.ajustes.insert("reasoning-budget".into(), json!(4096));
+        let ini = preset_ini(&[propio]);
+        assert!(ini.contains("reasoning-budget = 4096\n") && !ini.contains("16384"), "el ajuste del modelo manda");
+        let mut sin = qwen();
+        sin.thinking = Thinking::None;
+        assert!(!preset_ini(&[sin]).contains("reasoning-budget"), "si no razona, no hay qué limitar");
+    }
+
     #[test]
     fn de_quien_es_por_su_carpeta() {
         let of = |p: &str| origin_of(Path::new(p)).map(|(o, r)| format!("{o}/{r}"));
@@ -1614,7 +1648,7 @@ pub(crate) mod tests {
         let m = p["models"].as_array().unwrap();
         assert_eq!(m[0]["compat"]["thinkingFormat"], "qwen-chat-template");
         assert_eq!(m[0]["input"], json!(["text", "image"]));
-        assert_eq!(m[0]["maxTokens"], 16_384);
+        assert_eq!(m[0]["maxTokens"], 32_768);
         assert_eq!(m[1]["compat"]["chatTemplateKwargs"]["enable_thinking"]["$var"], "thinking.enabled");
         assert_eq!(m[1]["input"], json!(["text"]));
         assert_eq!(m[2]["compat"]["chatTemplateKwargs"]["reasoning_effort"]["$var"], "thinking.effort");

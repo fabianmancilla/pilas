@@ -165,6 +165,15 @@ const MAX_LOG = 400;
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}`;
 
+/**
+ * Una respuesta que llegó a su tope sin terminar (lo que razona también cuenta): sin decirlo, parecía que el
+ * modelo había acabado. Si se cortó escribiendo una herramienta no hace falta: se ve ahí y el modelo sigue.
+ */
+const cutShort = (m: any): string | undefined =>
+  m.stopReason === "length" && !(Array.isArray(m.content) && m.content.some((b: any) => b.type === "toolCall"))
+    ? "La respuesta se cortó: el modelo llegó a su límite de salida. Escribe «continúa» para que siga."
+    : undefined;
+
 function pushLog(log: string[], line: string): string[] {
   const next = log.length >= MAX_LOG ? log.slice(log.length - MAX_LOG + 1) : log.slice();
   next.push(line);
@@ -313,7 +322,7 @@ function onPiEvent(state: State, e: PiEvent): State {
                 error:
                   m.stopReason === "error" || m.stopReason === "aborted"
                     ? (m.errorMessage ?? m.stopReason)
-                    : undefined,
+                    : cutShort(m),
               },
         ),
       };
@@ -551,7 +560,7 @@ export function itemsFromMessages(messages: any[], { open = false }: { open?: bo
       const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
       const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking).join("\n");
       if (text || thinking || m.errorMessage) {
-        items.push({ kind: "assistant", id: uid("a"), at: toMs(m.timestamp), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : undefined });
+        items.push({ kind: "assistant", id: uid("a"), at: toMs(m.timestamp), text, thinking, streaming: false, model: m.model, error: m.stopReason === "error" ? m.errorMessage : cutShort(m) });
       }
       for (const b of blocks.filter((b) => b.type === "toolCall")) {
         tools.set(b.id, items.length); // si el id se repite, el resultado va a la más reciente

@@ -28,6 +28,8 @@ partes (`message_update` › `toolcall_start / toolcall_delta / toolcall_end`); 
   lo hace crecer con cada `toolcall_delta` y, con `tool_execution_start`, el mismo paso pasa a correr (no
   hay uno nuevo). Si el mensaje termina sin correrla (límite de salida, se detuvo), queda como fallida
   con el porqué.
+- Si lo que se corta es la respuesta, y no una herramienta, la conversación lo dice y propone escribir
+  «continúa»; la tarea no se da por terminada.
 - El paso dice qué prepara y cuánto lleva («Escribe `reloj.html` · 4.1 KB · 120 líneas»; si el modelo
   manda el contenido antes que la ruta, «Escribe un archivo») y deja ver sus últimas líneas con un
   cursor, sin abrirlo (`describe.ts › partialArgs / draftText`, `Work.tsx › DraftTail`). Al terminar es
