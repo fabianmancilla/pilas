@@ -1765,7 +1765,12 @@ fn el_cuidado_de_skills_corre_solo() {
         assert_eq!(waiting(), 0, "al abrir no estorba");
         assert_eq!(seen(1, 60).await, 1, "la primera pasada llegó sola");
         assert!(file.is_file(), "propone retirarlo; no lo quita");
-        std::fs::remove_dir_all(agent.join("skill-drafts")).unwrap();
+        // La pasada que lo escribió puede seguir ahí adentro: se reintenta.
+        let t0 = Instant::now();
+        while std::fs::remove_dir_all(agent.join("skill-drafts")).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "no se pudo borrar skill-drafts");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         assert_eq!(seen(1, 60).await, 1, "y se repite");
         pool.shutdown();
     });

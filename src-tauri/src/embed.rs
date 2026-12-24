@@ -161,7 +161,7 @@ impl EmbedService {
     }
 
     fn spawn(&self, i: &mut Inner) -> Result<(), String> {
-        let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+        let node = crate::pi::node();
         let mut cmd = Command::new(node);
         cmd.arg(&self.script)
             .current_dir(self.script.parent().and_then(Path::parent).unwrap_or(Path::new(".")))

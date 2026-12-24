@@ -78,7 +78,7 @@ impl PiProc {
         std::fs::create_dir_all(&spec.session_dir)
             .map_err(|e| format!("no pude crear {}: {e}", spec.session_dir.display()))?;
 
-        let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+        let node = crate::pi::node();
         let mut cmd = Command::new(node);
         cmd.arg(&cli).args(["--mode", "rpc"]).arg("--agent-dir").arg(&spec.agent_dir);
         for ext in crate::pi::extension_files(&spec.engine) {

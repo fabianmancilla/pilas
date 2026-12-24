@@ -85,7 +85,7 @@ fn spawn(engine: &Path, agent_dir: &Path, name: &str, env: &[(String, String)]) 
     if !script.is_file() {
         return Err(format!("falta el ayudante {}", script.display()));
     }
-    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    let node = crate::pi::node();
     // Un ayudante puede usar un modelo local (el barato de Ajustes): el router tiene que estar.
     if let Some(l) = crate::local::global() {
         l.ensure();

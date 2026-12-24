@@ -189,7 +189,7 @@ fn script() -> PathBuf {
 }
 
 fn node() -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
+    let mut cmd = tokio::process::Command::new(crate::pi::node());
     crate::platform::prepare(&mut cmd);
     cmd.kill_on_drop(true);
     cmd

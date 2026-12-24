@@ -127,7 +127,7 @@ Lo que ya hay:
 
 ### E. Empaquetado y firma (fases 3–5 de `docs/DESARROLLO.md`)
 
-- Llevar `engine/` y Node como recursos de Tauri. Hoy la app usa el `engine/` del repo y el `node` del PATH.
+- **Hecho (24 dic):** `engine/` y Node van adentro de `Pilas.app` (`docs/DESARROLLO.md` › Pilas instalada).
 - `.dmg` para Mac. **Firma de Apple Developer + notarización**: sin ella, Gatekeeper bloquea la app y los permisos
   de Accesibilidad y Grabación de pantalla (D1) se pierden con cada build.
 - GitHub Actions con instaladores de las dos plataformas (`docs/DESARROLLO.md` ya lo prevé).

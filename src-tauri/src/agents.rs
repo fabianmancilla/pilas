@@ -326,7 +326,7 @@ async fn run_one(tests: Arc<AgentTests>, id: String, i: usize, input: Value) {
         }
     };
     set(&|r| r.waiting = false);
-    let mut cmd = tokio::process::Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
+    let mut cmd = tokio::process::Command::new(crate::pi::node());
     cmd.arg(script()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     crate::platform::prepare(&mut cmd);
     let mut child = match cmd.spawn() {

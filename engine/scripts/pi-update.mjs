@@ -13,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG = "@earendil-works/pi-coding-agent";
@@ -82,6 +82,17 @@ function run(cmd, args, opts = {}) {
   });
 }
 
+/** El npm que viene con este Node (en macOS, el que Pilas lleva adentro); si no está ahí, el del PATH. */
+function npm(args, opts) {
+  const own = join(dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
+  if (existsSync(own)) {
+    // Los scripts de instalación de los paquetes llaman a `node`: que sea este, aunque el sistema no tenga.
+    const env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}` };
+    return run(process.execPath, [own, ...args], { ...opts, env });
+  }
+  return run("npm", args, { ...opts, shell: process.platform === "win32" });
+}
+
 async function install(root, version) {
   const dir = join(root, version);
   if (versionIn(dir) === version) return dir;
@@ -89,7 +100,7 @@ async function install(root, version) {
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
   writeFileSync(join(tmp, "package.json"), JSON.stringify({ private: true, type: "module", dependencies: { [PKG]: version } }, null, 2));
-  const r = await run("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: tmp, shell: process.platform === "win32", timeout: 600000 });
+  const r = await npm(["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: tmp, timeout: 600000 });
   if (r.code !== 0 || versionIn(tmp) !== version) {
     rmSync(tmp, { recursive: true, force: true });
     throw new Error(`npm install falló: ${r.out.trim().split("\n").slice(-3).join(" ")}`);

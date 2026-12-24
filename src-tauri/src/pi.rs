@@ -12,8 +12,9 @@ use serde_json::Value;
 use tauri::State;
 
 /// Carpeta `engine/` (Pi fijado + extensiones de Pilas).
-/// Override: PILAS_ENGINE_DIR. En desarrollo: `<repo>/engine`. Instalada (Windows): `resources/engine` junto al
-/// exe, que va adentro del instalador (`scripts/empaquetar-motor.mjs`), para no depender del repo.
+/// Override: PILAS_ENGINE_DIR. En desarrollo: `<repo>/engine`. Instalada: la que va adentro
+/// (`scripts/empaquetar-motor.mjs`), para no depender del repo: `resources/engine` junto al exe en Windows y
+/// `Pilas.app/Contents/Resources/engine` en macOS.
 pub(crate) fn engine_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("PILAS_ENGINE_DIR") {
         return PathBuf::from(dir);
@@ -23,9 +24,9 @@ pub(crate) fn engine_dir() -> PathBuf {
         .clone()
 }
 
-/// El motor empaquetado junto al exe, si este es una Pilas instalada. Un exe que corre dentro de
+/// El motor empaquetado con el exe, si este es una Pilas instalada. Un exe que corre dentro de
 /// `src-tauri/target` (debug, release, pruebas) usa SIEMPRE el motor del repo: cargo también copia ahí
-/// `resources/engine` (la foto de la última vez que se empaquetó el instalador) y, si se usara, los
+/// los recursos (la foto de la última vez que se empaquetó) y, si se usara, los
 /// cambios del motor no se verían hasta volver a empaquetar.
 fn staged_engine(exe: Option<&Path>, manifest: &Path) -> Option<PathBuf> {
     let exe = exe?;
@@ -34,7 +35,36 @@ fn staged_engine(exe: Option<&Path>, manifest: &Path) -> Option<PathBuf> {
     if low(exe).starts_with(&target) {
         return None;
     }
-    exe.parent().map(|d| d.join("resources").join("engine")).filter(|p| p.join("package.json").is_file())
+    let dir = exe.parent()?;
+    let mac = dir.parent().map(|contents| contents.join("Resources").join("engine"));
+    [Some(dir.join("resources").join("engine")), mac].into_iter().flatten().find(|p| p.join("package.json").is_file())
+}
+
+/// El Node con el que corre el motor: `PILAS_NODE`; si no, el que viaja con el motor empaquetado (macOS), para
+/// que quitar o cambiar el del sistema no deje a Pilas sin arrancar; si no, el del PATH.
+pub(crate) fn node() -> PathBuf {
+    node_for(&engine_dir(), std::env::var_os("PILAS_NODE"))
+}
+
+fn node_for(engine: &Path, chosen: Option<std::ffi::OsString>) -> PathBuf {
+    chosen.filter(|n| !n.is_empty()).map(PathBuf::from).or_else(|| packed_node(engine)).unwrap_or_else(|| "node".into())
+}
+
+fn packed_node(engine: &Path) -> Option<PathBuf> {
+    Some(engine.join("node").join("bin").join("node")).filter(|p| p.is_file())
+}
+
+/// Al arrancar, antes de crear hilos: el Node empaquetado queda al final del PATH. Lo que se corre en la terminal
+/// de una tarea usa el del usuario; si no tiene, los skills de Pilas (`node …/run.mjs`) siguen funcionando.
+pub(crate) fn offer_node() {
+    let engine = engine_dir();
+    eprintln!("[pilas] motor: {} · Node: {}", engine.display(), node().display());
+    let Some(bin) = packed_node(&engine).and_then(|n| n.parent().map(Path::to_path_buf)) else { return };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if let Ok(all) = std::env::join_paths(std::env::split_paths(&path).chain([bin])) {
+        // SAFETY: al arrancar, antes de que Tauri o tokio creen hilos (lib.rs › run).
+        unsafe { std::env::set_var("PATH", all) };
+    }
 }
 
 static RESOLVED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -723,7 +753,7 @@ pub fn list_models(engine: &Path, agent_dir: &Path) -> Result<Vec<ModelInfo>, St
     if !cli.is_file() {
         return Err(format!("no encontré Pi en {}. Ejecuta `npm install` dentro de engine/.", cli.display()));
     }
-    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    let node = node();
     let mut cmd = Command::new(node);
     cmd.arg(&cli).arg("--agent-dir").arg(agent_dir).arg("--list-models").env("PI_SKIP_VERSION_CHECK", "1");
     crate::platform::prepare_std(&mut cmd);
@@ -1061,14 +1091,28 @@ mod tests {
 
 #[cfg(test)]
 mod engine_dir_tests {
-    use super::{engine_dir, staged_engine};
-    use std::path::Path;
+    use super::{engine_dir, node_for, staged_engine};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn en_desarrollo_es_la_del_repo() {
         // El exe de las pruebas corre en target/debug: aunque cargo haya copiado ahí `resources/engine`,
         // se usa el del repo.
         assert!(engine_dir().join("scripts").join("smoke-rpc.mjs").is_file());
+    }
+
+    #[test]
+    fn el_node_del_motor_antes_que_el_del_sistema() {
+        let engine = std::env::temp_dir().join(format!("pilas-node-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&engine);
+        assert_eq!(node_for(&engine, None), PathBuf::from("node"), "en desarrollo y en Windows, el del PATH");
+        let packed = engine.join("node").join("bin").join("node");
+        std::fs::create_dir_all(packed.parent().unwrap()).unwrap();
+        std::fs::write(&packed, "").unwrap();
+        assert_eq!(node_for(&engine, None), packed);
+        assert_eq!(node_for(&engine, Some("".into())), packed, "vacía es como si no estuviera");
+        assert_eq!(node_for(&engine, Some("/otro/node".into())), PathBuf::from("/otro/node"));
+        let _ = std::fs::remove_dir_all(&engine);
     }
 
     #[test]
@@ -1088,6 +1132,17 @@ mod engine_dir_tests {
         let shouted = in_target.to_string_lossy().to_uppercase().replace('\\', "/");
         assert_eq!(staged_engine(Some(&Path::new(&shouted).join("pilas.exe")), &manifest), None);
         assert_eq!(staged_engine(None, &manifest), None);
+        // macOS: el motor va en Contents/Resources, no junto al exe.
+        let app = base.join("Pilas.app").join("Contents");
+        let exe = app.join("MacOS").join("pilas");
+        assert_eq!(staged_engine(Some(&exe), &manifest), None, "sin motor adentro");
+        std::fs::create_dir_all(app.join("Resources").join("engine")).unwrap();
+        std::fs::write(app.join("Resources").join("engine").join("package.json"), "{}").unwrap();
+        assert_eq!(staged_engine(Some(&exe), &manifest), Some(app.join("Resources").join("engine")));
+        let built = in_target.join("bundle").join("macos").join("Pilas.app").join("Contents");
+        std::fs::create_dir_all(built.join("Resources").join("engine")).unwrap();
+        std::fs::write(built.join("Resources").join("engine").join("package.json"), "{}").unwrap();
+        assert_eq!(staged_engine(Some(&built.join("MacOS").join("pilas")), &manifest), None, "recién compilada: el del repo");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

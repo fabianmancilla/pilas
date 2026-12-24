@@ -69,6 +69,7 @@ pub fn run() {
     // Antes de crear hilos: el entorno que heredan Pi y bash (rutas /tmp en Windows; en macOS, el PATH del
     // shell del usuario si se abrió desde Finder).
     platform::prepare_env();
+    pi::offer_node();
     let mut context = tauri::generate_context!();
     tray::mark_test_instance(&mut context);
     // Antes de crear la ventana: si el identificador cambió, lo de la ventana se trae del anterior.

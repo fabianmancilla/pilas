@@ -422,7 +422,7 @@ fn publish(tmp: &Path, dir: &Path, key: &str) -> Result<OfficePages, String> {
 /// Office exporta las páginas a `tmp` con el lanzador del modelo (run.mjs office_render).
 async fn office_render(root: &Path, path: &Path, tmp: &Path) -> Result<(), NoOffice> {
     let runner = crate::pi::engine_dir().join("skills").join("office").join("run.mjs");
-    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    let node = crate::pi::node();
     let mut cmd = tokio::process::Command::new(node);
     cmd.arg(&runner)
         .args(["office_render"])

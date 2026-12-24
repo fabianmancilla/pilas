@@ -1094,7 +1094,7 @@ impl LocalEngine {
         let dispatch = splash_ok();
         let mut cmd = if dispatch {
             let engine = crate::pi::engine_dir();
-            let mut c = Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
+            let mut c = Command::new(crate::pi::node());
             c.arg(engine.join("services").join("motor.ts")).env("PILAS_MOTOR_CONFIG", &self.dispatcher).env("PILAS_MOTOR_PORT", self.port.to_string()).env("PILAS_MOTOR_KEY", &self.key);
             c.current_dir(engine).stdin(Stdio::piped());
             c

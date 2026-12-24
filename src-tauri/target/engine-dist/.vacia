@@ -1,5 +1,5 @@
-// Marcador de la carpeta del motor para el instalador (`resources` de tauri.windows.conf.json): tauri-build
+// Marcador de la carpeta del motor para el instalador (`resources` de tauri.<so>.conf.json): tauri-build
 // revisa los recursos al compilar cualquier cosa y falla si la carpeta no existe. Esta se llena con
 // `node scripts/empaquetar-motor.mjs` (solo al hacer `tauri build`); el empaquetado limpia todo menos este
-// archivo, y en el instalador viaja también (427 bytes de texto, sin efecto).
+// archivo, y en el instalador viaja también (solo texto, sin efecto).
 // No borrarlo: sin él, `cargo check` y `npm test` fallan en una copia limpia del repo y en la CI.

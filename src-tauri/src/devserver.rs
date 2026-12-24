@@ -69,7 +69,7 @@ pub fn ensure(dev_url: Option<&tauri::Url>) -> Outcome {
     if !vite.is_file() {
         return Outcome::Failed(format!("no encontré {}: corre «npm install» en {}", vite.display(), root.display()));
     }
-    let node = std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into());
+    let node = crate::pi::node();
     let mut cmd = Command::new(node);
     cmd.arg(&vite).current_dir(&root);
     start_and_wait(cmd, host, port, &std::env::temp_dir().join("pilas-vite.log"), READY_TIMEOUT)
@@ -129,7 +129,7 @@ mod tests {
     }
 
     fn node(script: String) -> Command {
-        let mut cmd = Command::new(std::env::var("PILAS_NODE").unwrap_or_else(|_| "node".into()));
+        let mut cmd = Command::new(crate::pi::node());
         cmd.args(["-e", &script]);
         cmd
     }
