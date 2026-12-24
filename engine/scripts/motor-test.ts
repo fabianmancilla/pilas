@@ -8,6 +8,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Solo corre en Mac (`splash_ok` en local.rs), y Windows no entrega SIGTERM: ahí no hay apagado ordenado que probar.
+if (process.platform === "win32") {
+  console.log("ok: no aplica en Windows");
+  process.exit(0);
+}
+
 const dir = mkdtempSync(join(tmpdir(), "pilas-motor-"));
 const KEY = "llave-de-prueba-0123456789";
 const events = join(dir, "eventos.txt");
