@@ -1,5 +1,5 @@
-//! El modelo recomendado para este equipo (Equipo › Modelos › «En este equipo»): cuál es, si ya está en el
-//! disco y su descarga. Como el motor, va fijado: publicador, commit, tamaño y SHA-256 de cada archivo.
+//! Los modelos recomendados para este equipo (Equipo › Modelos › «En este equipo»): cuáles son, si ya están en
+//! el disco y su descarga. Como el motor, van fijados: publicador, commit, tamaño y SHA-256 de cada archivo.
 //!
 //! Son decenas de GB, así que lo bajado nunca se tira: si se detiene, se cierra Pilas o se va internet, la
 //! siguiente vez sigue desde ahí (`.part` + `curl -C -`). Cada archivo toma su nombre cuando su huella coincide,
@@ -21,7 +21,21 @@ use std::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+/// Otro repositorio del que sale un archivo (el acelerador, o una parte que el publicador del modelo no sube).
+#[derive(Clone, Copy)]
+pub struct Origen {
+    /// `organización/repositorio`.
+    pub repo: &'static str,
+    pub commit: &'static str,
+}
+
+#[derive(Clone, Copy)]
 pub struct Archivo {
+    /// De dónde sale, si no es del repositorio del modelo. Queda en la carpeta de su propio repositorio, salvo que
+    /// tenga `nombre`.
+    pub de: Option<Origen>,
+    /// Cómo se llama en la carpeta del modelo, si no es como en su repositorio.
+    pub nombre: Option<&'static str>,
     /// Ruta dentro del repositorio; en el disco queda solo el nombre.
     pub ruta: &'static str,
     pub bytes: u64,
@@ -30,8 +44,34 @@ pub struct Archivo {
 
 impl Archivo {
     fn nombre(&self) -> &'static str {
-        self.ruta.rsplit('/').next().unwrap_or(self.ruta)
+        self.nombre.unwrap_or_else(|| self.ruta.rsplit('/').next().unwrap_or(self.ruta))
     }
+
+    /// Dónde queda, dentro de la carpeta de modelos.
+    fn destino(&self, modelos: &Path, r: &Recomendado) -> PathBuf {
+        let dir = match self.de.filter(|_| self.nombre.is_none()) {
+            Some(o) => modelos.join(o.repo),
+            None => modelos.join(r.org).join(r.repo),
+        };
+        dir.join(self.nombre())
+    }
+
+    fn url(&self, base: &str, r: &Recomendado) -> String {
+        match self.de {
+            Some(o) => format!("{base}/{}/resolve/{}/{}", o.repo, o.commit, self.ruta),
+            None => format!("{base}/{}/{}/resolve/{}/{}", r.org, r.repo, r.commit, self.ruta),
+        }
+    }
+}
+
+/// Con qué se da de alta un modelo que corre en Splash: lo que se midió.
+pub struct ConSplash {
+    /// La carpeta del acelerador (DFlash2), como `Origen::repo`.
+    pub borrador: &'static str,
+    pub contexto: u32,
+    pub muestreo: &'static [(&'static str, f64)],
+    /// Los niveles de razonamiento que acepta su plantilla.
+    pub niveles: &'static [&'static str],
 }
 
 pub struct Recomendado {
@@ -47,16 +87,79 @@ pub struct Recomendado {
     pub desde_mb: u64,
     /// Lo que ocupa cargado, para decirlo antes de bajarlo.
     pub memoria_gb: u32,
+    /// Para qué conviene, en una frase.
+    pub para_que: &'static str,
+    /// Si corre en Splash; si no, en llama.cpp.
+    pub splash: Option<ConSplash>,
+}
+
+/// El de los archivos que salen del repositorio del modelo.
+const fn propio(ruta: &'static str, bytes: u64, sha256: &'static str) -> Archivo {
+    Archivo { de: None, nombre: None, ruta, bytes, sha256 }
+}
+
+const fn ajeno(de: Origen, ruta: &'static str, bytes: u64, sha256: &'static str) -> Archivo {
+    Archivo { de: Some(de), nombre: None, ruta, bytes, sha256 }
 }
 
 const TABLA: Archivo = Archivo {
+    de: None,
+    nombre: None,
     ruta: "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
     bytes: 11_520_258_240,
     sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
 };
-const IMAGENES: Archivo = Archivo { ruta: "mmproj-F16.gguf", bytes: 899_283_200, sha256: "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6" };
+const IMAGENES: Archivo = propio("mmproj-F16.gguf", 899_283_200, "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6");
 
-/// Los medidos en docs/MOTORES-LOCALES.md, del que mejor trabaja al que menos ocupa.
+const DFLASH2_QWEN4: Origen = Origen { repo: "incoai/Qwen4-35B-A3B-DFlash2", commit: "c5a9152602aa9af9165e518f1df3aa09688217fe" };
+const ASISTENTE_MUSE: Origen = Origen { repo: "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant", commit: "1966a87abdb368b106ae19d1382667ecf6d0b928" };
+
+/// Los que corren en Splash (Mac con M3 o posterior), medidos en docs/MOTORES-LOCALES.md §9. Se ofrecen todos los
+/// que quepan: sirven para cosas distintas. Por ahora sin lector de imágenes.
+pub const DE_SPLASH: [Recomendado; 2] = [
+    Recomendado {
+        nombre: "Qwen4 35B-A3B",
+        org: "ISTA-DASLab",
+        repo: "Qwen4-35B-A3B-GSQ-RCO-GGUF",
+        commit: "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121",
+        cuantizacion: "GSQ-RCO-IQ3_XXS",
+        archivos: &[
+            // ISTA solo publica la primera parte; la segunda es la tabla de n-gramas, igual para todas las versiones.
+            Archivo {
+                de: Some(Origen { repo: "unsloth/Qwen4-35B-A3B-GGUF", commit: "3260a77d6f04ad2a5b227b1915b6a1d148140fad" }),
+                nombre: Some("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"),
+                ..TABLA
+            },
+            ajeno(DFLASH2_QWEN4, "config.json", 2072, "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"),
+            ajeno(DFLASH2_QWEN4, "model.safetensors", 790_326_328, "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"),
+            propio("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15_537_914_144, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
+        ],
+        desde_mb: 26_000,
+        memoria_gb: 19,
+        para_que: "El más rápido: para programar y para tareas con muchas herramientas",
+        splash: Some(ConSplash { borrador: DFLASH2_QWEN4.repo, contexto: 131_072, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 20.0)], niveles: &["low", "high", "xhigh"] }),
+    },
+    Recomendado {
+        nombre: "Muse Glimmer 1.5 30B",
+        org: "ISTA-DASLab",
+        repo: "Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF",
+        commit: "910b6e20c9764098ef08b708df2e2be98a3c8394",
+        cuantizacion: "GSQ-RCO-IQ3_XXS",
+        archivos: &[
+            ajeno(ASISTENTE_MUSE, "config.json", 1356, "f513e471699003d152b5bebebe8c79eae13847deb014818500339fa0d6b6cf34"),
+            ajeno(ASISTENTE_MUSE, "packed_quant_config.json", 1503, "825d068c2cc2506fb5ad0335a963bf6013ee655392c0dea5016e8aa65359714d"),
+            ajeno(ASISTENTE_MUSE, "model.safetensors.index.json", 10_047, "7878963f57d684a9d35d4f8685e4af302aa9bdbf9f814bc0b403348ee5af37a4"),
+            ajeno(ASISTENTE_MUSE, "model.safetensors", 1_750_416_504, "65247c973f2469b9766c89d3792a57f58977aef0231b0509dab86810ba5d962e"),
+            propio("Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf", 12_627_774_976, "744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762"),
+        ],
+        desde_mb: 24_000,
+        memoria_gb: 17,
+        para_que: "Más lento: una segunda opinión, de otra familia de modelos",
+        splash: Some(ConSplash { borrador: ASISTENTE_MUSE.repo, contexto: 65_536, muestreo: &[("temp", 1.0), ("top-p", 0.95), ("top-k", 64.0)], niveles: &["low", "medium", "high", "xhigh"] }),
+    },
+];
+
+/// Los que corren en llama.cpp, del que mejor trabaja al que menos ocupa.
 pub const RECOMENDADOS: [Recomendado; 2] = [
     Recomendado {
         nombre: "Qwen4 35B-A3B",
@@ -67,10 +170,12 @@ pub const RECOMENDADOS: [Recomendado; 2] = [
         archivos: &[
             TABLA,
             IMAGENES,
-            Archivo { ruta: "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", bytes: 20_516_282_464, sha256: "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832" },
+            propio("UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", 20_516_282_464, "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"),
         ],
         desde_mb: 33_000,
         memoria_gb: 24,
+        para_que: MEJOR,
+        splash: None,
     },
     Recomendado {
         nombre: "Qwen4 35B-A3B",
@@ -81,29 +186,60 @@ pub const RECOMENDADOS: [Recomendado; 2] = [
         archivos: &[
             Archivo { ruta: "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf", ..TABLA },
             IMAGENES,
-            Archivo { ruta: "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf", bytes: 15_092_736_096, sha256: "8d1e8959bfc6d8311ddb67caf71b3334fccff0d74550abccf89b92babd1327cd" },
+            propio("UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf", 15_092_736_096, "8d1e8959bfc6d8311ddb67caf71b3334fccff0d74550abccf89b92babd1327cd"),
         ],
         desde_mb: 26_000,
         memoria_gb: 19,
+        para_que: MEJOR,
+        splash: None,
     },
 ];
 
-/// El primero que cabe en lo que la GPU de este equipo puede usar. Ninguno si no cabe ninguno: no se
-/// recomienda algo que va a dejar el equipo sin memoria.
-pub fn para(gpu_mb: Option<u64>) -> Option<&'static Recomendado> {
-    let mb = gpu_mb?;
-    RECOMENDADOS.iter().find(|r| mb >= r.desde_mb)
-}
+const MEJOR: &str = "De los que hemos probado, el que mejor trabaja con la memoria de este equipo";
 
-fn este_equipo() -> Option<&'static Recomendado> {
-    if crate::local::ENGINE.zip_url.is_empty() {
-        return None; // sin motor para este equipo no hay qué recomendar
+/// Los que caben en lo que la GPU de este equipo puede usar: con Splash, todos los suyos; si no, el primero de
+/// llama.cpp. Ninguno si no cabe ninguno: no se recomienda algo que va a dejar el equipo sin memoria.
+pub fn para(gpu_mb: Option<u64>, splash: bool) -> Vec<&'static Recomendado> {
+    let Some(mb) = gpu_mb else { return vec![] };
+    if splash {
+        DE_SPLASH.iter().filter(|r| mb >= r.desde_mb).collect()
+    } else {
+        RECOMENDADOS.iter().find(|r| mb >= r.desde_mb).into_iter().collect()
     }
-    para(crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb))
 }
 
-fn carpeta(home: &Path, r: &Recomendado) -> PathBuf {
-    home.join(".pilas").join("modelos").join(r.org).join(r.repo)
+fn este_equipo() -> Vec<&'static Recomendado> {
+    if crate::local::ENGINE.zip_url.is_empty() {
+        return vec![]; // sin motor para este equipo no hay qué recomendar
+    }
+    para(crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb), crate::local::splash_ok())
+}
+
+fn carpeta(home: &Path) -> PathBuf {
+    home.join(".pilas").join("modelos")
+}
+
+/// Cómo se da de alta `modelo` si es uno de los que corren en Splash: por su nombre, con sus archivos completos.
+pub fn de_splash(modelo: &Path) -> Option<&'static Recomendado> {
+    let r = DE_SPLASH.iter().find(|r| r.archivos.last().is_some_and(|a| modelo.file_name().is_some_and(|n| n == a.nombre())))?;
+    let modelos = modelo.parent()?.parent()?.parent()?;
+    completo(modelos, r).then_some(r)
+}
+
+/// La carpeta de modelos en la que está `modelo` (`<modelos>/<organización>/<repositorio>/<archivo>`).
+pub fn carpeta_de(modelo: &Path) -> Option<&Path> {
+    modelo.parent()?.parent()?.parent()
+}
+
+/// Que cada archivo de `r` sea el fijado. `avisa` recibe cuál y cuántos bytes van.
+pub fn comprobar(modelos: &Path, r: &Recomendado, stop: &AtomicBool, avisa: &dyn Fn(&str)) -> Result<(), String> {
+    for a in r.archivos {
+        avisa(a.nombre());
+        if huella(&a.destino(modelos, r), stop)? != a.sha256 {
+            return Err(format!("{} no es el archivo esperado: su huella SHA-256 no coincide", a.nombre()));
+        }
+    }
+    Ok(())
 }
 
 fn en_partes(dest: &Path) -> PathBuf {
@@ -117,13 +253,13 @@ fn len(p: &Path) -> u64 {
 }
 
 /// Lo que ya hay de un archivo: completo, o lo bajado a medias.
-fn hecho(dir: &Path, a: &Archivo) -> u64 {
-    let dest = dir.join(a.nombre());
+fn hecho(modelos: &Path, r: &Recomendado, a: &Archivo) -> u64 {
+    let dest = a.destino(modelos, r);
     if len(&dest) == a.bytes { a.bytes } else { len(&en_partes(&dest)).min(a.bytes) }
 }
 
-fn completo(dir: &Path, r: &Recomendado) -> bool {
-    r.archivos.iter().all(|a| len(&dir.join(a.nombre())) == a.bytes)
+fn completo(modelos: &Path, r: &Recomendado) -> bool {
+    r.archivos.iter().all(|a| len(&a.destino(modelos, r)) == a.bytes)
 }
 
 // ───────────────────────────── Descarga ─────────────────────────────
@@ -137,18 +273,20 @@ pub struct Descarga {
     pub por_segundo: Option<u64>,
 }
 
-static DESCARGA: Mutex<Option<Descarga>> = Mutex::new(None);
+/// La última descarga y de qué modelo es (una a la vez).
+static DESCARGA: Mutex<Option<(String, Descarga)>> = Mutex::new(None);
 static DETENER: AtomicBool = AtomicBool::new(false);
 const DETENIDA: &str = "detenida";
 /// Lo que se deja libre en el disco además de lo que se baja.
 const MARGEN: u64 = 5 << 30;
 
-fn avisa(estado: &str, detalle: Option<String>, por_segundo: Option<u64>) {
-    *DESCARGA.lock().unwrap_or_else(|p| p.into_inner()) = Some(Descarga { estado: estado.into(), detalle, por_segundo });
+fn avisa(ruta: &str, estado: &str, detalle: Option<String>, por_segundo: Option<u64>) {
+    *DESCARGA.lock().unwrap_or_else(|p| p.into_inner()) = Some((ruta.into(), Descarga { estado: estado.into(), detalle, por_segundo }));
 }
 
-fn trabajando() -> bool {
-    DESCARGA.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|d| matches!(d.estado.as_str(), "bajando" | "verificando"))
+/// De qué modelo es la descarga en curso.
+fn trabajando() -> Option<String> {
+    DESCARGA.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|(_, d)| matches!(d.estado.as_str(), "bajando" | "verificando")).map(|(ruta, _)| ruta.clone())
 }
 
 /// Bytes por segundo en los últimos ~10 s: el promedio de toda la descarga miente cuando la red cambia.
@@ -222,23 +360,24 @@ fn curl(url: &str, part: &Path, tick: &mut dyn FnMut(u64), stop: &AtomicBool) ->
     }
 }
 
-/// Baja lo que falte de `r` a `dir`. `avisa(estado, detalle, bytes por segundo)`.
-fn bajar(base: &str, dir: &Path, r: &Recomendado, libre: Option<u64>, espera: Duration, stop: &AtomicBool, avisa: &dyn Fn(&str, Option<String>, Option<u64>)) -> Result<(), String> {
-    let falta: u64 = r.archivos.iter().map(|a| a.bytes - hecho(dir, a)).sum();
+/// Baja lo que falte de `r` a la carpeta de modelos. `avisa(estado, detalle, bytes por segundo)`.
+fn bajar(base: &str, modelos: &Path, r: &Recomendado, libre: Option<u64>, espera: Duration, stop: &AtomicBool, avisa: &dyn Fn(&str, Option<String>, Option<u64>)) -> Result<(), String> {
+    let falta: u64 = r.archivos.iter().map(|a| a.bytes - hecho(modelos, r, a)).sum();
     if let Some(libre) = libre.filter(|l| *l < falta + MARGEN) {
         return Err(format!("No hay espacio: faltan por bajar {} y quedan {} libres en el disco (se dejan 5 GB de margen).", gb(falta), gb(libre)));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
     let mut ritmo = Ritmo::default();
     let mut base_bytes = 0u64;
     for a in r.archivos {
-        let dest = dir.join(a.nombre());
+        let dest = a.destino(modelos, r);
         if len(&dest) != a.bytes {
+            let dir = dest.parent().unwrap_or(modelos);
+            std::fs::create_dir_all(dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
             let part = en_partes(&dest);
             if len(&part) > a.bytes {
                 let _ = std::fs::remove_file(&part);
             }
-            let url = format!("{base}/{}/{}/resolve/{}/{}", r.org, r.repo, r.commit, a.ruta);
+            let url = a.url(base, r);
             let mut fallos = 0;
             while len(&part) < a.bytes {
                 let antes = len(&part);
@@ -285,58 +424,69 @@ pub struct Vista {
     pub bytes: u64,
     pub hecho: u64,
     pub memoria_gb: u32,
+    pub para_que: &'static str,
     /// La primera parte del modelo: lo que se da de alta.
     pub ruta: String,
     pub descargado: bool,
     pub descarga: Option<Descarga>,
 }
 
-fn vista(home: &Path, r: &'static Recomendado, dados: &[String], descarga: Option<Descarga>) -> Option<Vista> {
+/// La primera parte del modelo: con ella se le identifica.
+fn ruta_de(home: &Path, r: &Recomendado) -> Option<String> {
+    Some(r.archivos.last()?.destino(&carpeta(home), r).to_string_lossy().into_owned())
+}
+
+fn vista(home: &Path, r: &'static Recomendado, dados: &[String], descarga: Option<(String, Descarga)>) -> Option<Vista> {
     let modelo = r.archivos.last()?.nombre();
+    let ruta = ruta_de(home, r)?;
     // Ya corre en Pilas, esté en la carpeta que esté.
     if dados.iter().any(|p| p.replace('\\', "/").rsplit('/').next() == Some(modelo)) {
         return None;
     }
-    let dir = carpeta(home, r);
+    let modelos = carpeta(home);
     Some(Vista {
         nombre: r.nombre,
         publicador: r.org,
         cuantizacion: r.cuantizacion,
         bytes: r.archivos.iter().map(|a| a.bytes).sum(),
-        hecho: r.archivos.iter().map(|a| hecho(&dir, a)).sum(),
+        hecho: r.archivos.iter().map(|a| hecho(&modelos, r, a)).sum(),
         memoria_gb: r.memoria_gb,
-        ruta: dir.join(modelo).to_string_lossy().into_owned(),
-        descargado: completo(&dir, r),
-        descarga,
+        para_que: r.para_que,
+        descargado: completo(&modelos, r),
+        descarga: descarga.filter(|(de, _)| *de == ruta).map(|(_, d)| d),
+        ruta,
     })
 }
 
-/// El recomendado para este equipo, o nada si ya está dado de alta o ninguno cabe.
+/// Los recomendados para este equipo que no están dados de alta.
 #[tauri::command]
-pub async fn local_recommended() -> Result<Option<Vista>, String> {
+pub async fn local_recommended() -> Result<Vec<Vista>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let (home, r) = (dirs::home_dir()?, este_equipo()?);
+        let Some(home) = dirs::home_dir() else { return vec![] };
         let dados: Vec<String> = crate::local::global().map(|e| e.registry().modelos.iter().map(|m| m.archivo.clone()).collect()).unwrap_or_default();
-        vista(&home, r, &dados, DESCARGA.lock().unwrap_or_else(|p| p.into_inner()).clone())
+        let descarga = DESCARGA.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        este_equipo().into_iter().filter_map(|r| vista(&home, r, &dados, descarga.clone())).collect()
     })
     .await
     .map_err(|e| e.to_string())
 }
 
-/// «Descargar» o «Continuar»: el clic es el permiso.
+/// «Descargar» o «Continuar» (`ruta`, la de su vista): el clic es el permiso. Una a la vez.
 #[tauri::command]
-pub fn local_recommended_download() -> Result<(), String> {
+pub fn local_recommended_download(ruta: String) -> Result<(), String> {
     let home = dirs::home_dir().ok_or("no encuentro tu carpeta de usuario")?;
-    let r = este_equipo().ok_or("no hay un modelo recomendado para la memoria de este equipo")?;
-    if trabajando() {
-        return Ok(());
+    let r = este_equipo().into_iter().find(|r| ruta_de(&home, r).as_ref() == Some(&ruta)).ok_or("ese modelo no es de los recomendados para la memoria de este equipo")?;
+    match trabajando() {
+        Some(otra) if otra != ruta => return Err("ya se está descargando otro modelo: espera a que termine o detenlo".into()),
+        Some(_) => return Ok(()),
+        None => {}
     }
     DETENER.store(false, Ordering::SeqCst);
-    avisa("bajando", None, None);
+    avisa(&ruta, "bajando", None, None);
     std::thread::spawn(move || {
-        let dir = carpeta(&home, r);
+        let avisa = |estado: &str, detalle: Option<String>, v: Option<u64>| avisa(&ruta, estado, detalle, v);
         let libre = crate::platform::disk_free(&home);
-        match bajar("https://huggingface.co", &dir, r, libre, Duration::from_secs(5), &DETENER, &avisa) {
+        match bajar("https://huggingface.co", &carpeta(&home), r, libre, Duration::from_secs(5), &DETENER, &avisa) {
             Ok(()) => avisa("listo", None, None),
             Err(e) if e == DETENIDA => avisa(DETENIDA, None, None),
             Err(e) => avisa("error", Some(e), None),
@@ -410,9 +560,11 @@ mod tests {
             repo: "Prueba-GGUF",
             commit: "abc",
             cuantizacion: "Q",
-            archivos: fijo([Archivo { ruta: "Q/p-00002-of-00002.gguf", bytes: b.len() as u64, sha256: sha(b) }, Archivo { ruta: "Q/p-00001-of-00002.gguf", bytes: a.len() as u64, sha256: sha(a) }]),
+            archivos: fijo([propio("Q/p-00002-of-00002.gguf", b.len() as u64, sha(b)), propio("Q/p-00001-of-00002.gguf", a.len() as u64, sha(a))]),
             desde_mb: 1,
             memoria_gb: 1,
+            para_que: "",
+            splash: None,
         })
     }
 
@@ -420,23 +572,37 @@ mod tests {
 
     #[test]
     fn tabla_fijada_y_la_primera_parte_al_final() {
-        for r in &RECOMENDADOS {
-            assert!(r.commit.len() == 40 && r.commit != "main");
+        let modelos = Path::new("modelos");
+        for r in RECOMENDADOS.iter().chain(&DE_SPLASH) {
+            assert!(r.commit.len() == 40);
             for a in r.archivos {
-                assert!(a.sha256.len() == 64 && a.bytes > 1 << 20, "{}", a.ruta);
+                assert!(a.sha256.len() == 64 && a.bytes > 1000 && a.de.is_none_or(|o| o.commit.len() == 40 && o.repo.split('/').count() == 2), "{}", a.ruta);
             }
-            assert!(r.archivos.last().unwrap().ruta.contains(&format!("{}-00001-of-", r.cuantizacion)), "{}", r.cuantizacion);
-            assert!(r.archivos[..r.archivos.len() - 1].iter().all(|a| !a.ruta.contains("-00001-of-")));
+            let (ultimo, antes) = r.archivos.split_last().unwrap();
+            assert!(ultimo.de.is_none() && ultimo.nombre().contains(r.cuantizacion) && !ultimo.nombre().contains("-00002-of-"), "{}", r.cuantizacion);
+            // Lo que va antes no aparece como un modelo en «En tu disco»: ni primeras partes ni GGUF sueltos.
+            assert!(antes.iter().all(|a| !a.nombre().contains("-00001-of-") && (!a.nombre().ends_with(".gguf") || a.nombre().contains("-00002-of-") || a.nombre().starts_with("mmproj"))));
+            // Todas las partes juntas, o el motor no las encuentra.
+            for p in crate::gguf::shards(&ultimo.destino(modelos, r)) {
+                assert!(r.archivos.iter().any(|a| a.destino(modelos, r) == p), "falta {}", p.display());
+            }
+            // El acelerador queda donde lo busca el alta.
+            if let Some(s) = &r.splash {
+                assert!(r.archivos.iter().any(|a| a.destino(modelos, r) == modelos.join(s.borrador).join("model.safetensors")), "{}", s.borrador);
+            }
         }
+        assert!(DE_SPLASH.iter().all(|r| r.splash.is_some()) && RECOMENDADOS.iter().all(|r| r.splash.is_none()));
         assert!(RECOMENDADOS.windows(2).all(|w| w[0].desde_mb > w[1].desde_mb), "del que más pide al que menos");
     }
 
     #[test]
     fn solo_lo_que_cabe() {
-        assert_eq!(para(Some(38_338)).map(|r| r.cuantizacion), Some("UD-IQ4_XS"), "Mac de 48 GB");
-        assert_eq!(para(Some(27_648)).map(|r| r.cuantizacion), Some("UD-IQ2_M"), "Mac de 36 GB");
-        assert!(para(Some(10_922)).is_none(), "Mac de 16 GB");
-        assert!(para(None).is_none());
+        let cuales = |mb, splash| para(mb, splash).iter().map(|r| format!("{} {}", r.nombre.split(' ').next().unwrap(), r.cuantizacion)).collect::<Vec<_>>().join(", ");
+        assert_eq!(cuales(Some(38_338), true), "Qwen4 GSQ-RCO-IQ3_XXS, Muse GSQ-RCO-IQ3_XXS", "Mac de 48 GB con Splash");
+        assert_eq!(cuales(Some(38_338), false), "Qwen4 UD-IQ4_XS", "la misma memoria, sin Splash");
+        assert_eq!(cuales(Some(27_648), false), "Qwen4 UD-IQ2_M", "Mac de 36 GB");
+        assert_eq!(cuales(Some(10_922), true) + &cuales(Some(10_922), false), "", "Mac de 16 GB");
+        assert_eq!(cuales(None, true), "");
     }
 
     #[test]
@@ -447,8 +613,8 @@ mod tests {
         let dir = temp("cortes");
         let r = modelo(a, b);
         bajar(&url, &dir, r, Some(u64::MAX / 2), YA, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
-        assert_eq!(std::fs::read(dir.join("p-00001-of-00002.gguf")).unwrap(), a);
-        assert_eq!(std::fs::read(dir.join("p-00002-of-00002.gguf")).unwrap(), b);
+        assert_eq!(std::fs::read(dir.join("org/Prueba-GGUF/p-00001-of-00002.gguf")).unwrap(), a);
+        assert_eq!(std::fs::read(dir.join("org/Prueba-GGUF/p-00002-of-00002.gguf")).unwrap(), b);
         assert!(completo(&dir, r));
         let p = pedidos.lock().unwrap().clone();
         assert!(p[0].0.ends_with("/org/Prueba-GGUF/resolve/abc/Q/p-00002-of-00002.gguf"), "la primera parte, al final: {p:?}");
@@ -465,14 +631,17 @@ mod tests {
         let b: &'static [u8] = fijo(vec![2u8; 100_000]);
         let home = temp("detener");
         let r = modelo(a, b);
-        let dir = carpeta(&home, r);
+        let modelos = carpeta(&home);
+        let dir = modelos.join("org/Prueba-GGUF");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("p-00002-of-00002.gguf"), b).unwrap();
         std::fs::write(dir.join("p-00001-of-00002.gguf.part"), &a[..50_000]).unwrap();
         let (url, _) = servidor(vec![("p-00001-of-00002.gguf", a.to_vec())], 0, 99);
-        let e = bajar(&url, &dir, r, None, YA, &AtomicBool::new(true), &|_, _, _| {}).unwrap_err();
+        let e = bajar(&url, &modelos, r, None, YA, &AtomicBool::new(true), &|_, _, _| {}).unwrap_err();
         assert_eq!(e, DETENIDA);
-        let v = vista(&home, r, &[], None).unwrap();
+        let otra = ("otro.gguf".to_string(), Descarga { estado: "bajando".into(), ..Default::default() });
+        let v = vista(&home, r, &[], Some(otra)).unwrap();
+        assert_eq!(v.descarga, None, "la descarga de otro modelo no se muestra en este");
         assert_eq!((v.hecho, v.bytes, v.descargado), (150_000, 300_000, false));
         assert!(v.ruta.replace('\\', "/").ends_with(".pilas/modelos/org/Prueba-GGUF/p-00001-of-00002.gguf"));
         // Dado de alta desde otra carpeta: ya no se recomienda.
@@ -489,11 +658,37 @@ mod tests {
         let (url, _) = servidor(vec![("p-00002-of-00002.gguf", vec![9u8; 5000])], 0, 0);
         let e = bajar(&url, &dir, r, None, YA, &AtomicBool::new(false), &|_, _, _| {}).unwrap_err();
         assert!(e.contains("huella SHA-256 no coincide"), "{e}");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "no queda nada de lo que no coincide");
+        assert_eq!(std::fs::read_dir(dir.join("org/Prueba-GGUF")).unwrap().count(), 0, "no queda nada de lo que no coincide");
         let (url, pedidos) = servidor(vec![], 0, 0);
         let e = bajar(&url, &dir, r, None, YA, &AtomicBool::new(false), &|_, _, _| {}).unwrap_err();
         assert!(e.starts_with("Hugging Face no entregó el archivo"), "{e}");
         assert_eq!(pedidos.lock().unwrap().len(), 1, "un 404 no se reintenta");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Una parte de otro repositorio que va junto al modelo, y un acelerador que va en su propia carpeta.
+    #[test]
+    fn cada_archivo_de_su_repositorio() {
+        let (a, b, c): (&'static [u8], &'static [u8], &'static [u8]) = (fijo(vec![1u8; 3000]), fijo(vec![2u8; 2000]), fijo(vec![3u8; 1500]));
+        let otro = Origen { repo: "otra/Tabla", commit: "def" };
+        let r = fijo(Recomendado {
+            archivos: fijo([
+                Archivo { de: Some(otro), nombre: Some("p-00002-of-00002.gguf"), ruta: "Z/tabla.gguf", bytes: 2000, sha256: sha(b) },
+                ajeno(Origen { repo: "alguien/Acelerador", commit: "ghi" }, "model.safetensors", 1500, sha(c)),
+                propio("p-00001-of-00002.gguf", 3000, sha(a)),
+            ]),
+            ..modelo_base()
+        });
+        let (url, pedidos) = servidor(vec![("tabla.gguf", b.to_vec()), ("model.safetensors", c.to_vec()), ("p-00001-of-00002.gguf", a.to_vec())], 0, 0);
+        let dir = temp("origenes");
+        bajar(&url, &dir, r, None, YA, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
+        let p: Vec<String> = pedidos.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(p, ["/otra/Tabla/resolve/def/Z/tabla.gguf", "/alguien/Acelerador/resolve/ghi/model.safetensors", "/org/Prueba-GGUF/resolve/abc/p-00001-of-00002.gguf"]);
+        assert_eq!(std::fs::read(dir.join("org/Prueba-GGUF/p-00002-of-00002.gguf")).unwrap(), b);
+        assert_eq!(std::fs::read(dir.join("alguien/Acelerador/model.safetensors")).unwrap(), c);
+        comprobar(&dir, r, &AtomicBool::new(false), &|_| {}).unwrap();
+        std::fs::write(dir.join("alguien/Acelerador/model.safetensors"), vec![9u8; 1500]).unwrap();
+        assert!(comprobar(&dir, r, &AtomicBool::new(false), &|_| {}).unwrap_err().contains("model.safetensors"), "un archivo cambiado se nota");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -510,10 +705,11 @@ mod tests {
     #[ignore = "baja 0.9 GB de Hugging Face"]
     fn descarga_real() {
         let dir = temp("real");
-        let r = fijo(Recomendado { archivos: fijo([IMAGENES]), ..copia(&RECOMENDADOS[0]) });
+        let r = fijo(Recomendado { archivos: fijo([IMAGENES]), org: "unsloth", repo: "Qwen4-35B-A3B-GGUF", commit: RECOMENDADOS[0].commit, ..modelo_base() });
+        let part = dir.join("unsloth/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf.part");
         let stop = AtomicBool::new(false);
         let e = bajar("https://huggingface.co", &dir, r, crate::platform::disk_free(&dir), YA, &stop, &|estado, _, v| {
-            if len(&dir.join("mmproj-F16.gguf.part")) > 200 << 20 {
+            if len(&part) > 200 << 20 {
                 stop.store(true, Ordering::SeqCst);
             }
             if v.is_some() {
@@ -521,12 +717,12 @@ mod tests {
             }
         });
         assert_eq!(e.unwrap_err(), DETENIDA);
-        let antes = len(&dir.join("mmproj-F16.gguf.part"));
+        let antes = len(&part);
         assert!(antes > 200 << 20 && antes < IMAGENES.bytes, "{antes}");
         let menor = Mutex::new(u64::MAX);
         bajar("https://huggingface.co", &dir, r, None, YA, &AtomicBool::new(false), &|estado, _, _| {
             if estado == "bajando" {
-                let n = len(&dir.join("mmproj-F16.gguf.part"));
+                let n = len(&part);
                 let mut m = menor.lock().unwrap();
                 *m = (*m).min(n);
             }
@@ -537,8 +733,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn copia(r: &Recomendado) -> Recomendado {
-        Recomendado { nombre: r.nombre, org: r.org, repo: r.repo, commit: r.commit, cuantizacion: r.cuantizacion, archivos: r.archivos, desde_mb: r.desde_mb, memoria_gb: r.memoria_gb }
+    fn modelo_base() -> Recomendado {
+        Recomendado { nombre: "Prueba", org: "org", repo: "Prueba-GGUF", commit: "abc", cuantizacion: "Q", archivos: &[], desde_mb: 1, memoria_gb: 1, para_que: "", splash: None }
     }
 
     #[test]

@@ -1,0 +1,332 @@
+/**
+ * Repartidor de modelos locales en Mac: un puerto fijo para Pi y, detrás, el motor de cada modelo (Splash,
+ * o llama.cpp con todos los que corren en él). Uno encendido a la vez. Lo arranca y lo apaga Rust
+ * (src-tauri/src/local.rs) en lugar del router de llama.cpp, y contesta lo mismo que él:
+ *
+ *   GET  /health                    → {status: "ok"}
+ *   GET  /models[?reload=1]         → {data: [{id, status: {value, failed}}]}   (`reload`: relee la configuración)
+ *   POST /models/unload {model}     → apaga el motor que lo tiene
+ *   *    /v1/…  {model, …}          → enciende su motor si hace falta y le pasa la petición tal cual
+ *
+ *   PILAS_MOTOR_CONFIG=<json> PILAS_MOTOR_PORT=<puerto> PILAS_MOTOR_KEY=<llave> node engine/services/motor.ts
+ *
+ * No sabe qué motor es: la configuración trae el comando de cada uno («{puerto}» es el que le toca y «{llave}»,
+ * la de Pilas, que así no queda escrita en ese archivo) y qué modelo va en cuál. Solo escucha en 127.0.0.1 y pide la llave. Termina cuando se cierra su stdin (Pilas murió).
+ */
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as tcp, type AddressInfo } from "node:net";
+
+type Motor = { cmd: string[]; env?: Record<string, string>; varios?: boolean };
+type Config = { inactivoSeg: number; motores: Record<string, Motor>; modelos: Record<string, string> };
+
+const key = process.env.PILAS_MOTOR_KEY ?? "";
+const file = process.env.PILAS_MOTOR_CONFIG ?? "";
+if (key.length < 16 || !file) {
+  console.error("motor: faltan PILAS_MOTOR_KEY o PILAS_MOTOR_CONFIG");
+  process.exit(2);
+}
+/** Muse tarda ~3.5 min la primera vez que se enciende (prepara sus piezas); después, segundos. */
+const START_MS = Number(process.env.PILAS_MOTOR_START_MS ?? 10 * 60_000);
+const MAX_BODY = 256 * 1024 * 1024; // imágenes en base64
+const log = (s: string) => console.error(`[repartidor] ${s}`);
+
+const read = (): Config => JSON.parse(readFileSync(file, "utf8"));
+let config = read();
+
+class Running {
+  name: string;
+  spec: string;
+  port = 0;
+  child: ChildProcess | null = null;
+  state: "loading" | "loaded" | "dead" = "loading";
+  ready: Promise<void>;
+  /** Peticiones en curso: mientras haya, no se apaga para encender otro. */
+  busy = 0;
+  used = Date.now();
+  private free: (() => void)[] = [];
+
+  constructor(name: string, motor: Motor) {
+    this.name = name;
+    this.spec = JSON.stringify(motor);
+    this.ready = this.start(motor);
+    this.ready.catch(() => {});
+  }
+
+  private async start(motor: Motor) {
+    this.port = await freePort();
+    if (this.state === "dead") throw new Error("se apagó antes de encender");
+    const fill = (a: string) => a.replaceAll("{puerto}", String(this.port)).replaceAll("{llave}", key);
+    const [cmd, ...args] = motor.cmd.map(fill);
+    const env = Object.fromEntries(Object.entries(motor.env ?? {}).map(([k, v]) => [k, fill(v)]));
+    const t0 = Date.now();
+    // Mismo grupo de procesos que el repartidor: si Pilas lo mata, se va todo con él.
+    const child = spawn(cmd, args, { env: { ...process.env, PILAS_MOTOR_KEY: undefined, ...env }, stdio: ["ignore", "inherit", "inherit"] });
+    this.child = child;
+    let ended = "";
+    child.on("error", (e) => (ended = e.message));
+    child.on("exit", (code, signal) => {
+      ended ||= `terminó solo (${signal ?? `código ${code}`})`;
+      if (this.state === "loaded") log(`${this.name}: ${ended}`);
+      this.state = "dead";
+      if (current === this) current = null;
+    });
+    for (;;) {
+      if (ended) throw new Error(ended);
+      if (await healthy(this.port)) break;
+      if (Date.now() - t0 > START_MS) {
+        void this.stop();
+        throw new Error(`no terminó de encender en ${Math.round(START_MS / 1000)} s`);
+      }
+      await sleep(250);
+    }
+    this.state = "loaded";
+    log(`${this.name} listo en ${((Date.now() - t0) / 1000).toFixed(1)} s (puerto ${this.port})`);
+  }
+
+  begin() {
+    this.busy++;
+  }
+  end() {
+    this.busy--;
+    this.used = Date.now();
+    if (this.busy === 0) for (const f of this.free.splice(0)) f();
+  }
+  /** Cuando ya nadie lo use. */
+  idle(): Promise<void> {
+    return this.busy === 0 ? Promise.resolve() : new Promise((r) => this.free.push(r));
+  }
+
+  async stop() {
+    const child = this.child;
+    this.state = "dead";
+    if (current === this) current = null;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const gone = new Promise<void>((r) => child.once("exit", () => r()));
+    const tree = descendants(child.pid!); // un motor puede dejar procesos propios si se le corta de golpe
+    child.kill("SIGTERM");
+    await Promise.race([gone, sleep(20_000)]);
+    for (const pid of [child.pid!, ...tree]) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* ya no está */
+      }
+    }
+  }
+}
+
+let current: Running | null = null;
+/** El último modelo que no pudo encender, para que Equipo › Modelos lo diga. */
+let failed: string | null = null;
+/** Encender y apagar van en fila: dos peticiones a la vez no prenden dos motores. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(f: () => Promise<T>): Promise<T> {
+  const p = turn.then(f, f);
+  turn = p.catch(() => {});
+  return p;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+function freePort(): Promise<number> {
+  return new Promise((ok, no) => {
+    const s = tcp();
+    s.once("error", no);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as AddressInfo;
+      s.close(() => ok(port));
+    });
+  });
+}
+
+function healthy(port: number): Promise<boolean> {
+  return new Promise((ok) => {
+    const r = request({ host: "127.0.0.1", port, path: "/health", timeout: 2000 }, (res) => {
+      res.resume();
+      ok(res.statusCode === 200);
+    });
+    r.on("timeout", () => r.destroy());
+    r.on("error", () => ok(false));
+    r.end();
+  });
+}
+
+function descendants(pid: number): number[] {
+  const out = spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "";
+  const kids = new Map<number, number[]>();
+  for (const l of out.split("\n")) {
+    const [p, pp] = l.trim().split(/\s+/).map(Number);
+    if (p) kids.set(pp, [...(kids.get(pp) ?? []), p]);
+  }
+  const all: number[] = [];
+  const walk = (p: number) => {
+    for (const k of kids.get(p) ?? []) {
+      all.push(k);
+      walk(k);
+    }
+  };
+  walk(pid);
+  return all;
+}
+
+/** El motor de `model`, encendido y apartado para una petición (`end()` al terminar). */
+async function take(model: string): Promise<Running> {
+  const name = config.modelos[model];
+  if (!name) throw Object.assign(new Error(`${model} no está dado de alta en Pilas`), { status: 404 });
+  const r = await inTurn(async () => {
+    const motor = config.motores[name];
+    if (current && (current.name !== name || current.spec !== JSON.stringify(motor))) {
+      await current.idle();
+      if (current) {
+        log(`${current.name} sale de la memoria para usar ${name}`);
+        await current.stop();
+      }
+    }
+    current ??= new Running(name, motor);
+    current.begin();
+    return current;
+  });
+  try {
+    await r.ready;
+    failed = null;
+    return r;
+  } catch (e) {
+    r.end();
+    if (current === r) current = null;
+    failed = model;
+    throw Object.assign(new Error(`${name} no pudo encender: ${(e as Error).message}`), { status: 503 });
+  }
+}
+
+function reply(res: ServerResponse, status: number, body: unknown) {
+  if (res.headersSent) return void res.destroy();
+  const text = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) }).end(text);
+}
+const fail = (res: ServerResponse, status: number, message: string) => reply(res, status, { error: { message, type: "pilas_motor", code: status } });
+
+async function body(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_BODY) throw Object.assign(new Error("petición demasiado grande"), { status: 413 });
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Pasa la petición y va entregando la respuesta conforme llega. Si quien pidió se va, el motor deja de escribir. */
+function pass(r: Running, req: IncomingMessage, data: Buffer, res: ServerResponse): Promise<void> {
+  return new Promise((done) => {
+    const headers = { ...req.headers, host: `127.0.0.1:${r.port}`, "content-length": String(data.length) };
+    delete headers["transfer-encoding"];
+    const up = request({ host: "127.0.0.1", port: r.port, path: req.url, method: req.method, headers }, (from) => {
+      res.writeHead(from.statusCode ?? 502, from.headers);
+      res.flushHeaders();
+      from.pipe(res);
+      from.on("error", () => res.destroy());
+    });
+    up.on("error", (e) => (res.destroyed ? undefined : fail(res, 502, `el motor cortó la respuesta: ${e.message}`)));
+    res.on("close", () => {
+      up.destroy();
+      done();
+    });
+    up.end(data);
+  });
+}
+
+async function models() {
+  const r = current;
+  // llama.cpp atiende a varios: él sabe cuál tiene cargado.
+  const inside = new Map<string, unknown>();
+  if (r?.state === "loaded" && config.motores[r.name]?.varios) {
+    try {
+      const v = (await (await fetch(`http://127.0.0.1:${r.port}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) })).json()) as { data?: { id: string; status?: unknown }[] };
+      for (const m of v.data ?? []) if (m.status) inside.set(m.id, m.status);
+    } catch {
+      /* ocupado: se ve en la siguiente vuelta */
+    }
+  }
+  return Object.entries(config.modelos).map(([id, name]) => ({
+    id,
+    object: "model",
+    status: inside.get(id) ?? { value: r?.name === name && !config.motores[name]?.varios && r.state !== "dead" ? r.state : "unloaded", failed: failed === id },
+  }));
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  if (url.pathname === "/health") return reply(res, 200, { status: "ok" });
+  if (req.headers.authorization !== `Bearer ${key}`) return fail(res, 401, "sin autorización");
+  try {
+    if (req.method === "GET" && (url.pathname === "/models" || url.pathname === "/v1/models")) {
+      if (url.searchParams.has("reload")) {
+        config = read();
+        const r = current;
+        const stays = r && JSON.stringify(config.motores[r.name]) === r.spec;
+        if (r && !stays && r.busy === 0) await inTurn(() => r.stop());
+        // Los ajustes de los modelos de llama.cpp van en su propio archivo: que lo relea él.
+        else if (r?.state === "loaded" && config.motores[r.name]?.varios)
+          await fetch(`http://127.0.0.1:${r.port}/models?reload=1`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      }
+      return reply(res, 200, { object: "list", data: await models() });
+    }
+    if (req.method === "POST" && url.pathname === "/models/unload") {
+      const { model } = JSON.parse((await body(req)).toString("utf8") || "{}") as { model?: string };
+      const r = current;
+      if (r && (!model || config.modelos[model] === r.name)) await r.stop();
+      return reply(res, 200, { success: true });
+    }
+    if (url.pathname.startsWith("/v1/")) {
+      const data = await body(req);
+      const model = (JSON.parse(data.toString("utf8") || "{}") as { model?: string }).model ?? "";
+      const r = await take(model);
+      try {
+        // Se fue mientras encendía: no hay a quién contestarle.
+        if (!res.destroyed) await pass(r, req, data, res);
+      } finally {
+        r.end();
+      }
+      return;
+    }
+    return fail(res, 404, "no existe");
+  } catch (e) {
+    return fail(res, (e as { status?: number }).status ?? 500, (e as Error).message);
+  }
+});
+// Encender y leer una conversación larga puede tardar minutos: sin topes propios.
+server.requestTimeout = 0;
+server.timeout = 0;
+server.on("error", (e) => {
+  console.error(`motor: ${e.message}`);
+  process.exit(1);
+});
+server.listen(Number(process.env.PILAS_MOTOR_PORT ?? 0) || 0, "127.0.0.1", () => {
+  process.stdout.write(`${JSON.stringify({ port: (server.address() as AddressInfo).port })}\n`);
+});
+
+// Sin uso un rato: sale de la memoria (el repartidor sigue y lo vuelve a encender al pedirlo).
+setInterval(() => {
+  const r = current;
+  if (r?.state === "loaded" && r.busy === 0 && Date.now() - r.used > config.inactivoSeg * 1000) {
+    log(`${r.name} sin uso: sale de la memoria`);
+    void r.stop();
+  }
+}, Math.min(15_000, config.inactivoSeg * 250)).unref();
+
+let leaving = false;
+async function leave() {
+  if (leaving) return;
+  leaving = true;
+  server.close();
+  await Promise.race([current?.stop(), sleep(22_000)]);
+  process.exit(0);
+}
+process.on("SIGTERM", () => void leave());
+process.on("SIGINT", () => void leave());
+process.stdin.on("end", () => void leave());
+process.stdin.on("error", () => void leave());
+process.stdin.resume();

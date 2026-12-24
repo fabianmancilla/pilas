@@ -213,9 +213,40 @@ Al escribir, la velocidad depende de los bytes leídos por token. Una versión m
 - **Motor fijo:** ROCm gfx1151 de Lemonade b1412 desde el 20 dic (antes b1404; `ENGINE` en local.rs: SHA-256 del `llama-server.exe` y del zip, este confirmado con el digest de la API de GitHub). Se cambió porque b1404 no lee el proyector de Muse Glimmer 1.5 (`unknown projector type`); con sus ajustes del registro los 5 modelos dieron lo mismo en los dos builds (±3 %, mismos tokens de borrador aceptados; Inkling cambia el texto a temp 0) y Defender (firmas del 19 dic) salió limpio sobre la carpeta de b1412. Si falta o no coincide, no arranca y lo dice. Inkling corre también ahí (Vulkan solo ganaba con contexto largo): un router = un build.
 - **Registro** `~/.pilas/motores/modelos.json` (única fuente; por ahora a mano, después desde Equipo): archivo, proyector, adaptador, borrador, contexto y ajustes. De ahí salen `motor-local.ini` (presets) y el proveedor `local` de `models.json` (`local/<id>`), al abrir Pilas. El formato de pensamiento sale de la plantilla de chat del GGUF (`preserve_thinking` → `qwen-chat-template`; `enable_thinking` → `chat-template` con `{"$var":"thinking.enabled"}`; `reasoning_effort` → `{"$var":"thinking.effort"}` con `off → none`). Un modelo con un archivo faltante se salta y se dice por qué.
 - **Vida:** lo arranca el primer proceso de Pi (y las pruebas de agentes y los ayudantes), se apaga con el pool vacío, se relanza si se cae (3 en 2 min = se rinde) y muere con Pilas (Job Object; los procesos de modelo son hijos del router y heredan el Job). Puerto y llave por instancia en `<agente>/motor-local.json`; registro en `<agente>/motor-local.log`.
-- **En Mac (Apple Silicon):** el build oficial `ggml-org` b13146 `bin-macos-arm64` con Metal (`ENGINE` por plataforma en local.rs; SHA-256 del tar.gz confirmado con la API de GitHub y descargándolo, y el de `llama-server`). Se baja con `/usr/bin/curl`, se comprueba la huella antes de extraer con `/usr/bin/tar` y la del binario después; solo entonces se le quita `com.apple.quarantine` a esa carpeta (`codesign -v` se anota, no bloquea: la firma es ad hoc). Las `.dylib` quedan junto al binario (`@loader_path`). Mac con Intel: sin motor (el x64 oficial no trae Metal). Con Qwen3 0.6B Q8_0 en la M4 Pro: 29/29 capas en `MTL0`, `flash_attn = enabled`, ~200 t/s al escribir; «Dar de alta» eligió n-gramas (+35 %, mismo texto).
+- **En Mac (Apple Silicon):** el build oficial `ggml-org` b13656 (antes b13146, que no carga Muse Glimmer 1.5) `bin-macos-arm64` con Metal (`ENGINE` por plataforma en local.rs; SHA-256 del tar.gz confirmado con la API de GitHub y descargándolo, y el de `llama-server`). Se baja con `/usr/bin/curl`, se comprueba la huella antes de extraer con `/usr/bin/tar` y la del binario después; solo entonces se le quita `com.apple.quarantine` a esa carpeta (`codesign -v` se anota, no bloquea: la firma es ad hoc). Las `.dylib` quedan junto al binario (`@loader_path`). Mac con Intel: sin motor (el x64 oficial no trae Metal). Con Qwen3 0.6B Q8_0 en la M4 Pro: 29/29 capas en `MTL0`, `flash_attn = enabled`, ~200 t/s al escribir; «Dar de alta» eligió n-gramas (+35 %, mismo texto).
 - **Tope de una respuesta** (`max_salida`): la mitad del contexto, entre 1,024 y 32,768 tokens. Lo que el modelo razona también cuenta, así que el preset pone `reasoning-budget` en la mitad del tope (`max_razonar`) y una frase que cierra el razonamiento; un ajuste propio del modelo manda. Antes eran 16,384 sin límite para razonar: en una tarea larga, Qwen4 los agotaba pensando y la tarea acababa sin escribir nada y sin decirlo. Medido con b13656, IQ2_M y 1,200 tokens por respuesta: sin límite contestó 0 letras; con 200 para razonar, contestó completo. Si aun así se corta (`stopReason: length`), la ejecución queda como fallida y la conversación lo dice (`CUT_SHORT` en runs.rs, `cutShort` en store.ts).
 - **Probado:** `cargo test --lib -- --ignored motor_local_real` (LFM3: carga, llave obligatoria, 2 procesos, 0 al parar) y en la instancia de prueba una tarea con `local/qwen4-35b-a3b`: 46 s con la carga, usó bash, MTP activo, sin ventanas de consola; `taskkill /F` a Pilas dejó 0 llama-server.
+
+### 9.0 Splash en Mac con M3 o posterior (23 dic)
+
+[Splash](https://github.com/incoai/splash) 1.9.1 (Inco AI, Apache-2.0) corre los modelos recomendados en Mac con M3 o posterior y macOS 26.4 o posterior (`splash_ok`); en las demás Mac y en Windows todo sigue en llama.cpp.
+
+**Por qué.** M4 Pro de 48 GB, Qwen4 35B-A3B, inicio de 14,116 tokens, cada motor con su mejor aceleración:
+
+| Qwen4 | llama.cpp b13656 con MTP | Splash con DFlash2 |
+|---|---|---|
+| ISTA GSQ-RCO IQ3_XXS | 57 t/s | 87 t/s |
+| unsloth UD-IQ2_M | 58 t/s | 96 t/s |
+| unsloth UD-IQ4_XS | 57 t/s | 83 t/s |
+
+Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % contra 55 % con la de ISTA).
+
+- **Repartidor** (`engine/services/motor.ts`): Splash atiende un modelo por proceso, así que en esas Mac lo que escucha en el puerto de Pilas es el repartidor. Contesta lo mismo que el router de llama.cpp (`/models`, `/models/unload`, `/v1/…`), enciende el motor del modelo que se pide y apaga antes el otro (cuando termina lo que está haciendo). llama.cpp es uno más de sus motores, con su router y sus ajustes. Su configuración (`motor-local-motores.json`) la escribe Rust y no lleva la llave. Si Pilas se cierra o se cae, se cierra su stdin y apaga todo.
+- **En el registro:** `motor: "splash"`, y `borrador` es la carpeta del acelerador. Los presets de llama.cpp no lo incluyen.
+- **Cómo se enciende** (`splash_command`): sin internet (`HF_HUB_OFFLINE=1`), con sus datos en `~/.pilas/motores/splash/datos`, hasta 8 GB de disco para no releer conversaciones (se borran al apagarse) y el mismo límite para razonar que en llama.cpp.
+- **Recomendados** (`DE_SPLASH` en local_get.rs), con commit y huella fijos por archivo. La segunda parte de Qwen4 es la tabla de n-gramas de unsloth: ISTA no la publica en ese tamaño.
+- **Alta** (`run_splash`): comprueba las huellas, lo enciende como va a correr y mide memoria, rapidez y una tarea con herramienta. No compara aceleraciones.
+
+| Alta en la M4 Pro | Contexto | Escribe (respuestas cortas) | Memoria | Contesta con el modelo apagado |
+|---|---|---|---|---|
+| Qwen4 35B-A3B (ISTA) | 128K | 121 t/s | 18.1 GB | 11 s |
+| Muse Glimmer 1.5 30B (ISTA) | 64K | 24 t/s | 16.2 GB | 40 s |
+
+**Calidad de la Qwen4 de ISTA** (15 tareas difíciles y expertas, una vuelta, con Splash): 11 de 15 en 867 s; IQ4_XS, 13 de 15 en 913 s; IQ2_M, 13 de 15 en 1,217 s. De Muse solo hay la prueba corta de abajo.
+
+**Con Pi, por el repartidor** (corregir un error y correr su prueba): Qwen4 6 de 6 con razonamiento bajo y 5 de 6 sin razonar (la que falló dijo haber corregido el archivo sin editarlo); Muse 2 de 2.
+
+**Falta:** el lector de imágenes de los dos, y medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo).
 
 ### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
 

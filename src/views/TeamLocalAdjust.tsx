@@ -39,7 +39,7 @@ export function adjustWarnings(ed: LocalEditor, ctx: number, acc: string): strin
   return warns;
 }
 
-export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; id: string; contexto: number; ed: LocalEditor; onClose: (changed: boolean) => void }) {
+export function AdjustCard({ name, id, contexto, ed, splash, onClose }: { name: string; id: string; contexto: number; ed: LocalEditor; /** Corre en Splash: su aceleración no se elige y no hay argumentos de llama-server. */ splash?: boolean; onClose: (changed: boolean) => void }) {
   const [ctx, setCtx] = useState(contexto);
   const [acc, setAcc] = useState(ed.aceleracion);
   const [samp, setSamp] = useState<Record<string, string>>(() => Object.fromEntries(ed.muestreo.map((s) => [s.clave, num(s.valor)])));
@@ -49,7 +49,7 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
   const [busy, setBusy] = useState(false);
   const changed =
     ctx !== contexto || acc !== ed.aceleracion || think !== ed.pensamiento || others.trim() !== ed.otros.trim() || ed.muestreo.some((s) => (samp[s.clave] ?? "").trim() !== num(s.valor));
-  const warns = adjustWarnings(ed, ctx, acc);
+  const warns = adjustWarnings(splash ? { ...ed, aceleraciones: [] } : ed, ctx, acc);
 
   async function save() {
     setErr(null);
@@ -99,7 +99,7 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
           </div>
         </div>
 
-        <div className="form-field">
+        {!splash && <div className="form-field">
           <div className="ag-lbl">
             <label>Aceleración</label>
             <span>comparada con escribir sin acelerar</span>
@@ -116,12 +116,12 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
               </button>
             ))}
           </div>
-        </div>
+        </div>}
 
         <div className="form-field">
           <div className="ag-lbl">
             <label>Muestreo</label>
-            <span>vacío = lo que pida la tarea (o el de llama.cpp)</span>
+            <span>vacío = lo que pida la tarea (o el de {splash ? "Splash" : "llama.cpp"})</span>
           </div>
           <div className="lm-samp">
             {ed.muestreo.map((s) => (
@@ -155,11 +155,11 @@ export function AdjustCard({ name, id, contexto, ed, onClose }: { name: string; 
             />
             <span className="ag-hint">Cómo le pide Pilas que razone cuando la tarea lo pide.</span>
           </div>
-          <div className="form-field">
+          {!splash && <div className="form-field">
             <label htmlFor="f-others">Otros argumentos de llama-server</label>
             <textarea className="well ag-area lm-mono" id="f-others" rows={2} spellCheck={false} placeholder="cache-reuse = 256" value={others} onChange={(e) => setOthers(e.target.value)} />
             {err?.where === "otros" ? <span className="ag-hint lm-err">{err.text}</span> : <span className="ag-hint">Uno por línea, «clave = valor». Contexto, archivos y puerto los pone Pilas.</span>}
-          </div>
+          </div>}
         </div>
 
         {(warns.length > 0 || err?.where === "todo") && (

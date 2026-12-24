@@ -30,7 +30,32 @@ pub fn reopened(event: &tauri::RunEvent) -> bool {
 // ── Motor local ────────────────────────────────────────────────────────────────────────────────────────
 
 /// Lo que dice al terminar bien.
-pub const ENGINE_READY: &str = "Motor listo: llama.cpp oficial con Metal y huella SHA-256 correcta.";
+pub const ENGINE_READY: &str = "Motor listo, con su huella SHA-256 correcta.";
+
+/// Splash pide un M3 o posterior y macOS 26.4 o posterior.
+pub fn splash_ok() -> bool {
+    let read = |name: &str| std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    cfg!(target_arch = "aarch64") && runs_splash(&read("machdep.cpu.brand_string"), &read("kern.osproductversion"))
+}
+
+/// «Apple M4 Pro» y «27.2.1».
+fn runs_splash(chip: &str, os: &str) -> bool {
+    let m = chip.strip_prefix("Apple M").and_then(|r| r.split(' ').next()?.parse::<u32>().ok()).unwrap_or(0);
+    let mut v = os.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    m >= 3 && (v.next().unwrap_or(0), v.next().unwrap_or(0)) >= (26, 4)
+}
+
+#[cfg(test)]
+mod splash_tests {
+    #[test]
+    fn que_mac_corre_splash() {
+        use super::runs_splash;
+        assert!(runs_splash("Apple M4 Pro", "27.2.1") && runs_splash("Apple M3", "26.4"));
+        assert!(!runs_splash("Apple M2 Max", "27.2.1"), "M2 no");
+        assert!(!runs_splash("Apple M4", "26.3.1") && !runs_splash("Apple M4", "15.7"), "macOS anterior no");
+        assert!(!runs_splash("Intel(R) Core(TM) i9-9880H", "26.4") && !runs_splash("", ""));
+    }
+}
 
 /// Ya con las dos huellas comprobadas: le quita la cuarentena (si la tiene) a esa carpeta y nada más, para
 /// que Gatekeeper no lo bloquee. La firma (`codesign -v`, ad hoc en los builds de ggml-org) solo se anota.

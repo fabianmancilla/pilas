@@ -1,0 +1,173 @@
+/**
+ * Prueba sin modelos del repartidor (engine/services/motor.ts) con motores falsos.
+ *   node engine/scripts/motor-test.ts
+ */
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "pilas-motor-"));
+const KEY = "llave-de-prueba-0123456789";
+const events = join(dir, "eventos.txt");
+writeFileSync(events, "");
+const seen = () => readFileSync(events, "utf8").trim().split("\n").filter(Boolean);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(what: string, f: () => boolean | Promise<boolean>, ms = 8000) {
+  const t = Date.now();
+  while (!(await f())) {
+    if (Date.now() - t > ms) throw new Error(`no pasó: ${what}\n${seen().join("\n")}`);
+    await sleep(25);
+  }
+}
+
+// Un motor falso: tarda en encender, contesta por partes y anota lo que le pasa.
+const fake = join(dir, "falso.mjs");
+writeFileSync(
+  fake,
+  `import { createServer } from "node:http";
+import { appendFileSync } from "node:fs";
+const [name, port, wait] = process.argv.slice(2);
+const say = (s) => appendFileSync(${JSON.stringify(events)}, name + " " + s + "\\n");
+say("enciende");
+if (name === "roto") process.exit(3);
+process.on("SIGTERM", () => { say("apaga"); process.exit(0); });
+setTimeout(() => createServer(async (q, r) => {
+  if (q.url === "/health") return r.end("{}");
+  if (q.headers.authorization !== "Bearer " + process.env.LLAVE) { r.statusCode = 401; return r.end(); }
+  if (q.url === "/models?reload=1") { say("relee"); return r.end("{}"); }
+  if (q.url === "/models") return r.end(JSON.stringify({ data: [{ id: "x", status: { value: "loaded" } }, { id: "y", status: { value: "unloaded" } }] }));
+  let b = ""; for await (const c of q) b += c;
+  const { parts = 2, pause = 5 } = JSON.parse(b);
+  r.writeHead(200, { "content-type": "text/event-stream" });
+  let gone = false; r.on("close", () => { if (!r.writableEnded) { gone = true; say("cancelada"); } });
+  for (let i = 0; i < parts && !gone; i++) { r.write("data: " + name + i + "\\n\\n"); await new Promise((f) => setTimeout(f, pause)); }
+  if (!gone) { r.end("data: [DONE]\\n\\n"); say("contesta"); }
+}).listen(Number(port), "127.0.0.1"), Number(wait));
+`,
+);
+const motor = (name: string, wait = 150, extra = {}) => ({ cmd: [process.execPath, fake, name, "{puerto}", String(wait)], env: { LLAVE: "{llave}" }, ...extra });
+const cfg = join(dir, "config.json");
+const base = { inactivoSeg: 600, motores: { a: motor("a"), b: motor("b"), roto: motor("roto"), llama: motor("llama", 50, { varios: true }) }, modelos: { a: "a", b: "b", roto: "roto", x: "llama", y: "llama" } };
+writeFileSync(cfg, JSON.stringify(base));
+
+function launch(): Promise<{ child: ChildProcess; url: string }> {
+  const child = spawn(process.execPath, [join(import.meta.dirname, "..", "services", "motor.ts")], { env: { ...process.env, PILAS_MOTOR_CONFIG: cfg, PILAS_MOTOR_KEY: KEY, PILAS_MOTOR_PORT: "0" }, stdio: ["pipe", "pipe", "ignore"] });
+  return new Promise((ok, no) => {
+    child.once("exit", (c) => no(new Error(`terminó con ${c}`)));
+    child.stdout!.once("data", (d) => ok({ child, url: `http://127.0.0.1:${JSON.parse(String(d)).port}` }));
+  });
+}
+
+const { child, url } = await launch();
+const auth = { authorization: `Bearer ${KEY}` };
+const ask = (model: string, more = {}, init: RequestInit = {}) => fetch(`${url}/v1/chat/completions`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ model, ...more }), ...init });
+type Row = { id: string; status: { value: string; failed: boolean } };
+const list = async (q = "") => Object.fromEntries(((await (await fetch(`${url}/models${q}`, { headers: auth })).json()) as { data: Row[] }).data.map((m) => [m.id, m.status]));
+let n = 0;
+async function caso(nombre: string, f: () => Promise<void>) {
+  try {
+    await f();
+    n++;
+  } catch (e) {
+    console.error(`✗ ${nombre}`);
+    child.kill("SIGKILL");
+    throw e;
+  }
+}
+
+await caso("pide la llave y conoce solo los modelos dados de alta", async () => {
+  assert.equal((await fetch(`${url}/models`)).status, 401);
+  assert.equal((await fetch(`${url}/health`)).status, 200);
+  assert.equal((await ask("otro")).status, 404);
+  assert.deepEqual(seen(), [], "preguntar no enciende nada");
+});
+
+await caso("enciende al primer pedido, una sola vez, y entrega por partes", async () => {
+  const two = [ask("a"), ask("a")];
+  await until("cargando", async () => (await list()).a.value === "loading");
+  for (const r of await Promise.all(two)) assert.match(await r.text(), /data: a0\n\ndata: a1\n\ndata: \[DONE\]/);
+  assert.equal(seen().filter((s) => s === "a enciende").length, 1);
+  assert.equal((await list()).a.value, "loaded");
+  // La primera parte llega antes de que termine.
+  const r = await ask("a", { parts: 3, pause: 300 });
+  const t = Date.now();
+  await r.body!.getReader().read();
+  assert.ok(Date.now() - t < 250, "no espera a tener toda la respuesta");
+});
+
+await caso("otro modelo: el anterior termina lo suyo y sale primero", async () => {
+  await until("libre", () => seen().at(-1) !== undefined);
+  const long = ask("a", { parts: 6, pause: 60 });
+  await (await long).body!.getReader().read();
+  const other = await (await ask("b")).text();
+  assert.match(other, /b0/);
+  const s = seen();
+  assert.ok(s.lastIndexOf("a apaga") < s.indexOf("b enciende"), s.join(" · "));
+  assert.deepEqual([(await list()).a.value, (await list()).b.value], ["unloaded", "loaded"]);
+});
+
+await caso("si quien pidió se va, el motor deja de escribir", async () => {
+  const stop = new AbortController();
+  const r = await ask("b", { parts: 100, pause: 30 }, { signal: stop.signal });
+  await r.body!.getReader().read();
+  stop.abort();
+  await until("cancelada", () => seen().includes("b cancelada"));
+});
+
+await caso("liberar memoria lo apaga y el siguiente pedido lo vuelve a encender", async () => {
+  assert.equal((await fetch(`${url}/models/unload`, { method: "POST", headers: auth, body: JSON.stringify({ model: "b" }) })).status, 200);
+  assert.equal(seen().at(-1), "b apaga");
+  assert.equal((await list()).b.value, "unloaded");
+  await (await ask("b")).text();
+  assert.equal(seen().filter((s) => s === "b enciende").length, 2);
+});
+
+await caso("uno que no enciende se dice, y no estorba a los demás", async () => {
+  const r = await ask("roto");
+  assert.equal(r.status, 503);
+  assert.match(await r.text(), /no pudo encender: terminó solo \(código 3\)/);
+  assert.equal((await list()).roto.failed, true);
+  assert.match(await (await ask("a")).text(), /a1/);
+});
+
+await caso("llama.cpp atiende a varios y dice cuál tiene cargado", async () => {
+  assert.match(await (await ask("y")).text(), /llama0/);
+  await (await ask("x")).text();
+  assert.equal(seen().filter((s) => s === "llama enciende").length, 1, "cambiar entre los suyos no lo reinicia");
+  const l = await list();
+  assert.deepEqual([l.x.value, l.y.value, l.a.value], ["loaded", "unloaded", "unloaded"]);
+  await list("?reload=1");
+  assert.equal(seen().at(-1), "llama relee", "los ajustes de sus modelos los relee él, sin reiniciarse");
+  assert.ok(!readFileSync(cfg, "utf8").includes(KEY), "la llave no va en la configuración");
+});
+
+await caso("al cambiar su configuración se reinicia con la nueva", async () => {
+  await (await ask("a")).text();
+  const before = seen().filter((s) => s === "a enciende").length;
+  await list("?reload=1");
+  assert.equal((await list()).a.value, "loaded", "sin cambios, se queda");
+  writeFileSync(cfg, JSON.stringify({ ...base, inactivoSeg: 1, motores: { ...base.motores, a: motor("a", 10) } }));
+  assert.equal((await list("?reload=1")).a.value, "unloaded");
+  await (await ask("a")).text();
+  assert.equal(seen().filter((s) => s === "a enciende").length, before + 1);
+});
+
+await caso("sin uso, sale de la memoria", async () => {
+  // El reloj se fija al arrancar; con 600 s revisa cada 15 s.
+  await until("apagado por inactivo", async () => (await list()).a.value === "unloaded", 20_000);
+  assert.equal(seen().at(-1), "a apaga");
+});
+
+await caso("si Pilas muere, no deja nada encendido", async () => {
+  await (await ask("b")).text();
+  const gone = new Promise((r) => child.once("exit", r));
+  child.stdin!.end();
+  await gone;
+  assert.equal(seen().at(-1), "b apaga");
+});
+
+rmSync(dir, { recursive: true, force: true });
+assert.ok(!existsSync(dir));
+console.log(`ok: ${n} casos`);

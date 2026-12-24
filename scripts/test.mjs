@@ -36,6 +36,7 @@ const JS = [
   "engine/scripts/subagent-prompt-test.ts",
   "engine/scripts/usage-concurrency-test.ts",
   "engine/scripts/process-tree-test.ts",
+  "engine/scripts/motor-test.ts",
   "engine/scripts/escritorio-test.ts",
   "engine/scripts/check-test.ts",
   "engine/scripts/claude-config-test.ts",

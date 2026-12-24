@@ -14,6 +14,10 @@
 //!    donde dos tokens eran casi igual de probables).
 //! 5. **Una tarea corta**: pide usar una herramienta y responder con lo que devolvió.
 //!
+//! Los recomendados que corren en Splash (`local_get::DE_SPLASH`) ya vienen elegidos: se comprueban sus huellas,
+//! se enciende como va a correr y se mide cuánto ocupa y qué tan rápido escribe, sin comparar aceleraciones
+//! (`run_splash`).
+//!
 //! Mientras mide, ningún otro modelo local corre (toma el mismo turno que las pruebas de agentes y
 //! descarga lo que tenga el router): un solo modelo pesado a la vez.
 
@@ -175,7 +179,7 @@ pub fn local_enroll(pool: tauri::State<'_, Arc<crate::pool::Pool>>, ruta: Option
     let pool = pool.inner().clone();
     let view = job.view.lock().unwrap_or_else(|p| p.into_inner()).clone();
     std::thread::spawn(move || {
-        let result = run(&job, &pool, &path, existing);
+        let result = run_in_its_engine(&job, &pool, &path, existing);
         MEASURING.store(false, Ordering::SeqCst);
         match result {
             Ok(()) => job.state("listo"),
@@ -257,6 +261,16 @@ fn gb(mb: u64) -> String {
     format!("{:.1} GB", mb as f64 / 1024.0)
 }
 
+/// En Splash si es uno de sus recomendados (uno que ya corre en llama.cpp se mide otra vez en llama.cpp).
+fn run_in_its_engine(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>) -> Result<(), String> {
+    let splash = if crate::local::splash_ok() && existing.as_ref().is_none_or(|m| m.in_splash()) { crate::local_get::de_splash(path) } else { None };
+    match (splash, existing) {
+        (Some(r), existing) => run_splash(job, pool, path, existing, r),
+        (None, Some(m)) if m.in_splash() => Err("faltan archivos de este modelo (el modelo o su acelerador): descárgalo otra vez".into()),
+        (None, existing) => run(job, pool, path, existing),
+    }
+}
+
 fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>) -> Result<(), String> {
     let engine = global().ok_or("el motor local no está listo")?;
     let exe = engine.exe().ok_or("falta el motor")?;
@@ -312,22 +326,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     // 4. Medir: primero el turno de modelo local (nadie más usa la GPU mientras).
     job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
     let file_mb = files.iter().map(|f| crate::gguf::in_memory_bytes(f)).sum::<u64>() * 11 / 10 >> 20;
-    let _turn = loop {
-        job.check()?;
-        let users = pool.local_users();
-        if let Some(free) = engine.gpu_free_mb().filter(|free| *free < file_mb) {
-            job.set(3, "corriendo", Some(format!("esperando lugar en la GPU: otro programa la ocupa ({} libres; para medir hacen falta unos {})…", gb(free), gb(file_mb))));
-            std::thread::sleep(Duration::from_secs(3));
-            continue;
-        }
-        if users.is_empty() && crate::agents::take_local_test() {
-            break Turn(pool.clone());
-        }
-        let who = users.first().map(|u| format!("«{}»", u.title)).unwrap_or_else(|| "una prueba de agente".into());
-        job.set(3, "corriendo", Some(format!("esperando a que termine {who} (un modelo local a la vez)…")));
-        std::thread::sleep(Duration::from_secs(2));
-    };
-    MEASURING.store(true, Ordering::SeqCst);
+    let _turn = take_turn(job, pool, &engine, file_mb)?;
     let _ = engine.unload_all();
     // Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada); en Mac,
     // el tope de Metal (platform/macos.rs). Los 16 GB solo si el sistema no lo dice.
@@ -492,6 +491,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         archivo: path.to_string_lossy().replace('\\', "/"),
         proyector: projector.map(|p| p.replace('\\', "/")),
         adaptador: existing.as_ref().and_then(|m| m.adaptador.clone()),
+        motor: None,
         borrador: best.2.clone(),
         contexto: context,
         ajustes,
@@ -514,6 +514,115 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     };
     job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
     Ok(())
+}
+
+/// Dar de alta (o medir otra vez) uno de los recomendados que corren en Splash.
+fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>, r: &crate::local_get::Recomendado) -> Result<(), String> {
+    let engine = global().ok_or("el motor local no está listo")?;
+    engine.exe().ok_or("falta el motor")?;
+    let conf = r.splash.as_ref().ok_or("no corre en Splash")?;
+    let modelos = crate::local_get::carpeta_de(path).ok_or("no encuentro la carpeta de modelos")?;
+
+    job.set(0, "corriendo", Some("comprobando la huella de cada archivo…".into()));
+    crate::local_get::comprobar(modelos, r, &job.stop, &|n| job.set(0, "corriendo", Some(format!("comprobando la huella de {n}…"))))?;
+    job.set(0, "ok", Some(format!("{}: los archivos que Pilas recomienda, con su huella SHA-256 correcta", r.org)));
+    job.check()?;
+
+    job.set(1, "corriendo", Some("leyendo la cabecera del GGUF…".into()));
+    let info = read_gguf(path)?;
+    let template = info.chat_template.clone().ok_or("el archivo no trae plantilla de chat: no sirve para conversar")?;
+    let taken: Vec<String> = engine.registry().modelos.iter().map(|m| m.id.clone()).collect();
+    let mut model = LocalModel {
+        id: existing.as_ref().map(|m| m.id.clone()).unwrap_or_else(|| slug(r.nombre, &taken)),
+        nombre: existing.as_ref().map(|m| m.nombre.clone()).unwrap_or_else(|| r.nombre.into()),
+        archivo: path.to_string_lossy().into_owned(),
+        motor: Some("splash".into()),
+        proyector: existing.as_ref().and_then(|m| m.proyector.clone()),
+        borrador: Some(modelos.join(conf.borrador).to_string_lossy().into_owned()),
+        contexto: conf.contexto.min(info.context_length.unwrap_or(u64::MAX).min(u32::MAX as u64) as u32),
+        ajustes: conf.muestreo.iter().map(|(k, v)| (k.to_string(), if v.fract() == 0.0 && *k == "top-k" { json!(*v as i64) } else { json!(v) })).collect(),
+        pensamiento: "auto".into(),
+        niveles: Some(conf.niveles.iter().map(|n| n.to_string()).collect()),
+        alta: existing.as_ref().and_then(|m| m.alta.clone()).or_else(|| Some(today())),
+        ..Default::default()
+    };
+    let thinking = crate::local::thinking_for(&model, Some(&template));
+    let range = format!("de «{}» a «{}»", conf.niveles[0], conf.niveles[conf.niveles.len() - 1]);
+    let facts = [
+        info.architecture.clone().unwrap_or_else(|| "arquitectura desconocida".into()),
+        format!("aprendió con {}K de contexto", info.context_length.unwrap_or(0) / 1024),
+        if thinking == Thinking::ReasoningEffort { format!("siempre razona: {range}") } else { format!("razona aparte: {range} (se puede apagar)") },
+        if model.proyector.is_some() { "lee imágenes".into() } else { "sin imágenes".into() },
+    ];
+    job.set(1, "ok", Some(facts.join(" · ")));
+
+    let shown: Vec<String> = model.ajustes.iter().map(|(k, v)| format!("{} {}", label(k), crate::local::ini_value(v))).collect();
+    job.set(2, "ok", Some(format!("{} (los de quien lo hizo)", shown.join(" · "))));
+
+    job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
+    let _turn = take_turn(job, pool, &engine, r.memoria_gb as u64 * 1024)?;
+    let _ = engine.unload_all();
+    job.set(3, "corriendo", Some("encendiendo Splash; la primera vez prepara el modelo y puede tardar unos 4 minutos…".into()));
+    let t0 = Instant::now();
+    let port = crate::embed::free_port().ok_or("no hay un puerto libre")?;
+    let (args, env) = crate::local::splash_command(&model, thinking != Thinking::None, engine.engines_dir(), &port.to_string(), "");
+    let mut cmd = Command::new(&args[0]);
+    cmd.args(&args[1..]).envs(env);
+    let effort = if thinking == Thinking::ReasoningEffort { conf.niveles[0].to_string() } else { "none".into() };
+    let server = Server::launch(cmd, port, thinking, effort, &std::env::temp_dir(), job)?;
+    let took = t0.elapsed().as_secs();
+    job.set(3, "corriendo", Some(format!("encendió en {took} s; escribiendo 3 respuestas de prueba…")));
+    let result = server.generate(job, false)?;
+    let mem = server.memory_mb();
+    let nombre = format!("Splash con DFlash2 · {}K", model.contexto / 1024);
+    job.push(Prueba { nombre, escribe: Some(result.speed), memoria_mb: Some(mem), texto: "sin_comparar".into(), contexto: Some(model.contexto), elegida: true, ..Default::default() });
+    job.set(3, "ok", Some(format!("{}K de contexto · escribe {:.0} t/s · {}", model.contexto / 1024, result.speed, gb(mem))));
+    job.check()?;
+
+    job.set(4, "corriendo", Some("pidiéndole que use una herramienta y responda con lo que devolvió…".into()));
+    let t0 = Instant::now();
+    match server.tool_test() {
+        Ok(()) => job.set(4, "ok", Some(format!("usó la herramienta y respondió bien · {:.0} s", t0.elapsed().as_secs_f64()))),
+        Err(e) => job.set(4, "aviso", Some(format!("{e}: para tareas con herramientas no conviene; para conversar sí"))),
+    }
+    drop(server);
+
+    let v = job.view.lock().unwrap_or_else(|p| p.into_inner()).pruebas.clone();
+    model.medicion = Some(Medicion {
+        fecha: today(),
+        motor: crate::local::SPLASH.name.into(),
+        escribe: Some((result.speed * 10.0).round() / 10.0),
+        lee: Some(result.read.round()),
+        memoria_mb: Some(mem),
+        pruebas: v,
+        resumen: Some(format!("Corre en Splash con su acelerador: escribe {:.0} t/s con {}K de contexto. No se comparó con correrlo sin acelerar.", result.speed, model.contexto / 1024)),
+    });
+    job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
+    Ok(())
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Espera el turno de modelo local: que quepa y que ninguna tarea ni prueba use otro.
+fn take_turn(job: &Job, pool: &Arc<crate::pool::Pool>, engine: &crate::local::LocalEngine, need_mb: u64) -> Result<Turn, String> {
+    loop {
+        job.check()?;
+        let users = pool.local_users();
+        if let Some(free) = engine.gpu_free_mb().filter(|free| *free < need_mb) {
+            job.set(3, "corriendo", Some(format!("esperando lugar en la GPU: otro programa la ocupa ({} libres; para medir hacen falta unos {})…", gb(free), gb(need_mb))));
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        }
+        if users.is_empty() && crate::agents::take_local_test() {
+            MEASURING.store(true, Ordering::SeqCst);
+            return Ok(Turn(pool.clone()));
+        }
+        let who = users.first().map(|u| format!("«{}»", u.title)).unwrap_or_else(|| "una prueba de agente".into());
+        job.set(3, "corriendo", Some(format!("esperando a que termine {who} (un modelo local a la vez)…")));
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 /// Suelta el turno de modelo local al terminar (también si falla o se detiene).
@@ -705,7 +814,8 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // Splash abre su motor en otro proceso: se van los dos.
+        crate::platform::kill_tree_std(&mut self.child);
         let _ = self.child.wait();
     }
 }
@@ -749,14 +859,20 @@ impl Server {
         for (k, v) in args {
             cmd.arg(format!("--{k}")).arg(crate::local::ini_value(v));
         }
+        cmd.current_dir(base.exe.parent().unwrap_or(Path::new(".")));
+        let effort = base.niveles.as_ref().and_then(|n| n.first().cloned()).unwrap_or_else(|| "none".into());
+        Self::launch(cmd, port, base.thinking, effort, log_dir, job)
+    }
+
+    /// Enciende `cmd` y espera a que conteste.
+    fn launch(mut cmd: Command, port: u16, thinking: Thinking, effort: String, log_dir: &Path, job: &Job) -> Result<Server, String> {
         let log = std::fs::File::create(log_dir.join(format!("pilas-medir-{port}.log"))).map_err(|e| e.to_string())?;
         let log2 = log.try_clone().map_err(|e| e.to_string())?;
-        cmd.current_dir(base.exe.parent().unwrap_or(Path::new("."))).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log2));
+        cmd.stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log2));
         crate::platform::prepare_std(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("no pude lanzar el motor: {e}"))?;
         crate::platform::tie_std(&child);
-        let effort = base.niveles.as_ref().and_then(|n| n.first().cloned()).unwrap_or_else(|| "none".into());
-        let mut s = Server { child, port, thinking: base.thinking, effort };
+        let mut s = Server { child, port, thinking, effort };
         let t0 = Instant::now();
         loop {
             if job.stopped() {
@@ -779,7 +895,10 @@ impl Server {
     }
 
     fn memory_mb(&self) -> u64 {
-        crate::gpumem::usage_mb(&[self.child.id()]).map(|(d, s)| d + s).unwrap_or(0)
+        let pid = self.child.id();
+        let mut all = crate::local::descendants(pid);
+        all.push(pid);
+        crate::gpumem::usage_mb(&all).map(|(d, s)| d + s).unwrap_or(0)
     }
 
     fn kwargs(&self) -> Value {
@@ -1014,7 +1133,7 @@ mod tests {
             });
             let t0 = Instant::now();
             let (j, p, g) = (job.clone(), pool.clone(), gguf.clone());
-            let result = tokio::task::spawn_blocking(move || super::run(&j, &p, &g, None)).await.unwrap();
+            let result = tokio::task::spawn_blocking(move || super::run_in_its_engine(&j, &p, &g, None)).await.unwrap();
             let v = job.view.lock().unwrap().clone();
             for s in &v.pasos {
                 eprintln!("[{}] {}: {}", s.estado, s.titulo, s.detalle.as_deref().unwrap_or(""));
@@ -1027,12 +1146,54 @@ mod tests {
             assert!(v.pasos[..4].iter().all(|s| s.estado == "ok"), "los cuatro primeros pasos, bien");
             assert!(matches!(v.pasos[4].estado.as_str(), "ok" | "aviso"), "la tarea corta: {:?}", v.pasos[4]);
             let model = v.propuesta.clone().expect("propuesta");
-            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(ENGINE.name));
+            let splash = model.in_splash();
+            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(if splash { crate::local::SPLASH.name } else { ENGINE.name }));
+            if let Some(out) = std::env::var_os("PILAS_PRUEBA_SALIDA") {
+                std::fs::write(PathBuf::from(out).join(format!("{}.json", model.id)), serde_json::to_string_pretty(&model).unwrap()).unwrap();
+            }
             eprintln!("propuesta: {} · {}K · {:?}", model.id, model.contexto / 1024, model.medicion.as_ref().and_then(|m| m.resumen.clone()));
             eng.add(model.clone()).unwrap();
             assert!(eng.registry().modelos.iter().any(|m| m.id == model.id), "quedó dado de alta");
-            assert_eq!(crate::local::tests::llama_servers(), 0, "no quedó ningún llama-server midiendo");
+            assert_eq!(crate::local::tests::llama_servers() + crate::local::tests::splashes(), 0, "no quedó ningún motor midiendo");
+            if splash {
+                // Como lo usa una tarea: por el puerto de Pilas, con su llave, y luego «Liberar memoria».
+                let provider: Value = serde_json::from_str(&std::fs::read_to_string(agent.join("models.json")).unwrap()).unwrap();
+                let local = &provider["providers"]["local"];
+                let key = local["apiKey"].as_str().unwrap().to_string();
+                let port: u16 = local["baseUrl"].as_str().unwrap().trim_end_matches("/v1").rsplit(':').next().unwrap().parse().unwrap();
+                assert!(eng.ensure());
+                let t0 = Instant::now();
+                while http(port, &key, "GET", "/health", None, Duration::from_secs(2)).is_err() {
+                    assert!(t0.elapsed() < Duration::from_secs(20), "el repartidor no contestó");
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                assert_eq!(crate::local::tests::splashes(), 0, "encender el repartidor no carga ningún modelo");
+                let body = json!({ "model": model.id, "messages": [{ "role": "user", "content": "¿Cuánto es 17 por 23? Responde solo el número." }], "max_tokens": 2000 }).to_string();
+                assert_eq!(http(port, "otra-llave", "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(5)).unwrap().0, 401);
+                let t0 = Instant::now();
+                let (code, text) = http(port, &key, "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(400)).unwrap();
+                let v: Value = serde_json::from_str(&text).unwrap_or_default();
+                let said = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
+                eprintln!("con el modelo apagado contestó {said:?} en {:.1} s", t0.elapsed().as_secs_f64());
+                assert!(code == 200 && said.contains("391"), "{code} {text}");
+                let t0 = Instant::now();
+                http(port, &key, "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(400)).unwrap();
+                eprintln!("ya encendido, en {:.1} s", t0.elapsed().as_secs_f64());
+                let live = eng.live();
+                eprintln!("ahora: {:?} · {:?} MB de {:?} MB · libres para otro {:?} MB", live.models, live.used_mb, live.total_mb, eng.gpu_free_mb());
+                assert!(live.models.iter().any(|m| m.id == model.id && m.status == "loaded") && live.used_mb.is_some_and(|mb| mb > 8000), "{live:?}");
+                assert_eq!(eng.unload_all().unwrap(), [model.id.clone()]);
+                assert_eq!(crate::local::tests::splashes(), 0, "«Liberar memoria» lo apaga del todo");
+                // Se cierra Pilas con el modelo encendido.
+                http(port, &key, "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(400)).unwrap();
+                assert!(crate::local::tests::splashes() > 0);
+            }
             eng.stop();
+            let t0 = Instant::now();
+            while eng.running() || crate::local::tests::splashes() > 0 {
+                assert!(t0.elapsed() < Duration::from_secs(25), "quedó un motor encendido");
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
         });
         let _ = std::fs::remove_dir_all(&tmp);
     }

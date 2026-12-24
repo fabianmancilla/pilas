@@ -1,7 +1,7 @@
 /**
  * Equipo › Modelos › «En este equipo» (docs/UX-EQUIPO.md › Propuesta para «En este equipo», maqueta
- * `pilas-diseno\Modelos locales v1.html`): los modelos que corre el llama.cpp propio de Pilas
- * (src-tauri/src/local.rs). «Ahora» dice qué está cargado y cuánta memoria usa; cada modelo abre su
+ * `pilas-diseno\Modelos locales v1.html`): los modelos que corre Pilas con sus propios motores,
+ * llama.cpp y Splash (src-tauri/src/local.rs). «Ahora» dice qué está cargado y cuánta memoria usa; cada modelo abre su
  * página con lo medido y de dónde vienen sus archivos.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -242,6 +242,10 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
           <>
             {overview.engine}, de <b>lemonade-sdk</b> (proyecto de AMD en GitHub). Pilas comprueba su huella SHA-256 fija y lo revisa con Defender antes de usarlo; no instala nada en Windows.
           </>
+        ) : org === "ggml-org" && overview.splash ? (
+          <>
+            Splash {overview.splash}, de incoai, para los modelos recomendados, y {overview.engine} para los demás. Los dos vienen de GitHub; Pilas comprueba sus huellas SHA-256 fijas y no instala nada en tu Mac.
+          </>
         ) : org === "ggml-org" ? (
           <>
             {overview.engine}, de <b>ggml-org</b> (la organización oficial de llama.cpp en GitHub), con Metal. Pilas comprueba su huella SHA-256 fija antes de usarlo y solo le quita la cuarentena de macOS a lo verificado; no instala nada en tu Mac.
@@ -274,27 +278,34 @@ export function timeLeft(bytes: number, perSecond: number | null | undefined) {
   return `faltan ${h} h${m ? ` ${m} min` : ""}`;
 }
 
-/** El modelo recomendado para este equipo: descargarlo (se puede detener y continuar) y darlo de alta. */
-export function RecommendedRow({ engineReady, onPath }: { engineReady: boolean; onPath?: (ruta: string | null) => void }) {
-  const [rec, setRec] = useState<LocalRecommended | null>(null);
-  const [asking, setAsking] = useState(false);
-  const state = rec?.descarga?.estado;
-  const busy = asking || state === "bajando" || state === "verificando";
+const downloading = (r: LocalRecommended) => r.descarga?.estado === "bajando" || r.descarga?.estado === "verificando";
+
+/** Los modelos recomendados para este equipo que faltan por dar de alta. */
+export function RecommendedRows({ engineReady, onPaths }: { engineReady: boolean; onPaths?: (rutas: string[]) => void }) {
+  const [recs, setRecs] = useState<LocalRecommended[]>([]);
+  const busy = recs.some(downloading);
   const load = useCallback(async () => {
     try {
       const r = await localRecommended();
-      setRec(r);
-      onPath?.(r?.ruta ?? null);
+      setRecs(r);
+      onPaths?.(r.map((x) => x.ruta));
     } catch {
-      /* Rust de antes: sin recomendado */
+      /* Rust de antes: sin recomendados */
     }
-  }, [onPath]);
+  }, [onPaths]);
   useEffect(() => {
     void load();
     const t = window.setInterval(() => void load(), busy ? 1000 : 5000);
     return () => window.clearInterval(t);
   }, [load, busy]);
-  if (!rec) return null;
+  return recs.map((r) => <RecommendedRow key={r.ruta} rec={r} engineReady={engineReady} wait={busy && !downloading(r)} load={load} />);
+}
+
+/** Uno: descargarlo (se puede detener y continuar) y darlo de alta. `wait`: se está descargando otro. */
+function RecommendedRow({ rec, engineReady, wait, load }: { rec: LocalRecommended; engineReady: boolean; wait: boolean; load: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const state = rec.descarga?.estado;
+  const busy = asking || downloading(rec);
   const left = rec.bytes - rec.hecho;
   const pct = Math.min(100, (rec.hecho / rec.bytes) * 100);
   const started = rec.hecho > 0;
@@ -326,7 +337,7 @@ export function RecommendedRow({ engineReady, onPath }: { engineReady: boolean; 
           Detener
         </Button>
       ) : (
-        <Button size="sm" variant={engineReady ? "primary" : "secondary"} icon="arrowDown" onClick={() => void run(localRecommendedDownload)}>
+        <Button size="sm" variant={engineReady ? "primary" : "secondary"} icon="arrowDown" disabled={wait} title={wait ? "Se está descargando otro modelo" : undefined} onClick={() => void run(() => localRecommendedDownload(rec.ruta))}>
           {started ? "Continuar" : `Descargar ${size(rec.bytes)}`}
         </Button>
       )}
@@ -335,7 +346,7 @@ export function RecommendedRow({ engineReady, onPath }: { engineReady: boolean; 
           ? "Ya está en tu disco. Al darlo de alta, Pilas lo mide aquí unos minutos y queda en los selectores."
           : started || busy
             ? progress.filter(Boolean).join(" · ")
-            : `De los que hemos probado, el que mejor trabaja con la memoria de este equipo: usa unos ${rec.memoriaGb} GB cuando está cargado. Lo publica ${rec.publicador} (${rec.cuantizacion}); Pilas comprueba su huella y puedes detener la descarga y continuarla después.`}
+            : `${rec.paraQue}. Usa unos ${rec.memoriaGb} GB cuando está cargado. Lo publica ${rec.publicador} (${rec.cuantizacion}); Pilas comprueba su huella y puedes detener la descarga y continuarla después.`}
       </small>
       {rec.descarga?.detalle && !rec.descargado && <small className={state === "error" ? "lm-err" : ""}>{rec.descarga.detalle}</small>}
       {!rec.descargado && (started || busy) && (
@@ -352,7 +363,7 @@ function facts(v: LocalModelView, pubs?: Record<string, LocalPublisher>) {
     <>
       {v.imagenes && <span className="m-fact">imágenes</span>}
       {v.aceleracion && (
-        <span className="m-fact acc" title="Aceleración que no cambia lo que escribe (medida)">
+        <span className="m-fact acc" title={v.motor === "splash" ? "La aceleración de Splash" : "Aceleración que no cambia lo que escribe (medida)"}>
           {v.aceleracion}
         </span>
       )}
@@ -381,12 +392,12 @@ export function LocalGroup({
   useText: (key: string) => { text: string; idle: boolean };
 }) {
   const { data, live, poll, reload } = local;
-  const [recommended, setRecommended] = useState<string | null>(null);
+  const [recommended, setRecommended] = useState<string[]>([]);
   if (!data) return null;
   const status = data.overview.status;
   const cur = current(live);
   const side =
-    status.estado === "listo" ? `llama.cpp ${engineBuild(data.overview.engine) ?? ""} · listo · uno cargado a la vez` : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
+    status.estado === "listo" ? `${data.overview.splash ? `Splash ${data.overview.splash} y ` : ""}llama.cpp ${engineBuild(data.overview.engine) ?? ""} · ${data.overview.splash ? "listos" : "listo"} · uno cargado a la vez` : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
   return (
     <>
     <div className="team-group">
@@ -399,7 +410,7 @@ export function LocalGroup({
       <div className="team-card">
         {status.estado === "listo" && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
         {status.estado !== "listo" && <EngineRow overview={data.overview} onReady={reload} />}
-        <RecommendedRow engineReady={status.estado === "listo"} onPath={setRecommended} />
+        <RecommendedRows engineReady={status.estado === "listo"} onPaths={setRecommended} />
         {data.models.map((v) => {
           const key = `local/${v.id}`;
           const info = catalog.find((m) => m.provider === "local" && m.id === v.id);
@@ -471,6 +482,7 @@ const ROLE: Record<string, string> = {
 };
 const TEXT: Record<string, string> = {
   referencia: "la referencia",
+  sin_comparar: "sin comparar",
   identico: "idéntico",
   empate: "idéntico salvo casi empates",
   cambia: "cambia",
@@ -547,7 +559,7 @@ export function LocalModelPage({ id }: { id: string }) {
                 Ajustar a mano
               </Button>
             )}
-            <Button onClick={() => void remeasure()} title="Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)">
+            <Button onClick={() => void remeasure()} title={v.motor === "splash" ? "Vuelve a medir memoria y rapidez con Splash (alrededor de un minuto; mientras, ningún otro modelo local corre)" : "Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)"}>
               Medir otra vez
             </Button>
             <MoreMenu below label="Más acciones del modelo" options={[{ key: "quitar", label: "Quitar de Pilas", hint: "sus archivos se quedan; se puede deshacer", onSelect: () => void remove() }]} />
@@ -563,6 +575,7 @@ export function LocalModelPage({ id }: { id: string }) {
               id={v.id}
               contexto={v.contexto}
               ed={ed}
+              splash={v.motor === "splash"}
               onClose={async (changed) => {
                 if (changed) await local.reload();
                 setEditing(false);
@@ -613,7 +626,7 @@ export function LocalModelPage({ id }: { id: string }) {
                 <Icon name="table" />
                 <h2 className="team-gtitle">Lo que se midió</h2>
                 <span className="rule" />
-                <span className="team-side">el texto se compara con el de «sin acelerar»</span>
+                <span className="team-side">{v.motor === "splash" ? "tal como corre en Splash" : "el texto se compara con el de «sin acelerar»"}</span>
               </div>
               <div className="team-card">
                 <TrialsTable pruebas={me.pruebas} />
@@ -756,7 +769,7 @@ function TrialsTable({ pruebas }: { pruebas: LocalTrial[] }) {
 }
 
 /** «En tu disco, sin dar de alta». */
-export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boolean; onEnrolled?: () => void; /** El recomendado: ya tiene su lugar arriba. */ hide?: string | null }) {
+export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boolean; onEnrolled?: () => void; /** Los recomendados: ya tienen su lugar arriba. */ hide?: string[] }) {
   const [list, setList] = useState<LocalFoundList | null>(null);
   const [job, setJob] = useState<EnrollJob | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -782,7 +795,7 @@ export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boo
     if (prevState === "listo") onEnrolled?.();
   }, [prevState, onEnrolled]);
   if (!list) return null;
-  const models = list.models.filter((f) => f.ruta !== hide);
+  const models = list.models.filter((f) => !hide?.includes(f.ruta));
   async function enroll(ruta: string) {
     try {
       await localEnroll(ruta);

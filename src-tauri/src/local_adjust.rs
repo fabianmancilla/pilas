@@ -204,7 +204,7 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
         })
         .collect();
 
-    // Aceleraciones.
+    // Aceleraciones. Splash trae la suya: no se elige.
     let base = pruebas.iter().find(|p| p.texto == "referencia");
     let mut acc = vec![AccelOption { clave: "sin".into(), nombre: "Sin acelerar".into(), escribe: base.and_then(|p| p.escribe), texto: base.map(|_| "referencia".into()), spec: BTreeMap::new(), borrador: None }];
     for p in pruebas.iter().filter(|p| matches!(p.texto.as_str(), "identico" | "empate" | "cambia")) {
@@ -220,6 +220,9 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
         }
         let escribe = if clave == "original" || medido.is_none() { m.medicion.as_ref().and_then(|x| x.escribe) } else { None };
         acc.push(AccelOption { clave: clave.into(), nombre: accel_name(&spec, s.borrador.is_some()), escribe, texto: escribe.map(|_| "identico".into()), spec, borrador: s.borrador });
+    }
+    if m.in_splash() {
+        acc = vec![AccelOption { clave: "actual".into(), nombre: "DFlash2, la de Splash".into(), escribe: m.medicion.as_ref().and_then(|x| x.escribe), texto: None, spec: BTreeMap::new(), borrador: m.borrador.clone() }];
     }
     let now_spec = spec_of(&m.ajustes);
     let aceleracion = acc.iter().find(|a| a.spec == now_spec && a.borrador == m.borrador).map(|a| a.clave.clone()).unwrap_or_else(|| "actual".into());
@@ -339,7 +342,11 @@ pub fn apply(m: &mut LocalModel, info: Option<&GgufInfo>, c: &Change, today: &st
             ajustes.insert(key.clone(), if key == "top-k" { json!(x.round() as i64) } else { json!(round2(*x)) });
         }
     }
-    ajustes.extend(parse_others(&c.otros)?);
+    let otros = parse_others(&c.otros)?;
+    if m.in_splash() && !otros.is_empty() {
+        return Err("línea 1: estos argumentos son de llama-server, y este modelo corre en Splash".into());
+    }
+    ajustes.extend(otros);
     let new = Setup { contexto: c.contexto, ajustes, pensamiento: c.pensamiento.clone(), borrador: accel.borrador.clone() };
     let old = Setup::of(m);
     if new == old {
@@ -379,6 +386,7 @@ mod tests {
             proyector: None,
             adaptador: None,
             borrador: None,
+            motor: None,
             contexto: 65536,
             ajustes: BTreeMap::from([("temp".to_string(), json!(1.0)), ("top-p".into(), json!(0.95)), ("cache-reuse".into(), json!(256))]),
             pensamiento: "auto".into(),
@@ -405,6 +413,20 @@ mod tests {
 
     fn info() -> GgufInfo {
         GgufInfo { context_length: Some(131072), sampling_temp: Some(0.6), ..Default::default() }
+    }
+
+    #[test]
+    fn en_splash_la_aceleracion_no_se_elige() {
+        let mut m = LocalModel { motor: Some("splash".into()), borrador: Some("/m/acelerador".into()), ..modelo() };
+        m.ajustes.remove("cache-reuse");
+        let e = editor(&m, Some(&info()));
+        assert_eq!((e.aceleraciones.len(), e.aceleracion.as_str()), (1, "actual"));
+        let c = |otros: &str| Change { contexto: 32768, aceleracion: "actual".into(), muestreo: BTreeMap::from([("temp".to_string(), Some(0.6))]), pensamiento: "auto".into(), otros: otros.into() };
+        assert!(apply(&mut m, Some(&info()), &c("cache-reuse = 256"), "2026-12-23").unwrap_err().contains("corre en Splash"));
+        apply(&mut m, Some(&info()), &c(""), "2026-12-23").unwrap();
+        assert_eq!((m.contexto, m.borrador.as_deref()), (32768, Some("/m/acelerador")), "ajustar no le quita su acelerador");
+        reset(&mut m).unwrap();
+        assert_eq!(m.contexto, 65536);
     }
 
     #[test]

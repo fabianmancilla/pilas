@@ -63,3 +63,8 @@ pub mod mem {
         None
     }
 }
+
+/// Splash solo corre en Mac.
+pub fn splash_ok() -> bool {
+    false
+}

@@ -178,6 +178,16 @@ pub const CURL: &str = "curl.exe";
 /// El ejecutable del motor.
 pub const ENGINE_EXE: &str = "llama-server.exe";
 
+/// Splash solo corre en Mac.
+pub fn splash_ok() -> bool {
+    false
+}
+
+/// Mata a un hijo de std. Los motores de aquí corren en un solo proceso.
+pub fn kill_tree_std(child: &mut std::process::Child) {
+    let _ = child.kill();
+}
+
 /// Lo que dice al terminar bien.
 pub const ENGINE_READY: &str = "Motor listo: huella correcta y Defender sin amenazas.";
 

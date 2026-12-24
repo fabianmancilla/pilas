@@ -79,6 +79,8 @@ su propia rama en Unix.
 
 ### B. Modelos locales sin LM Studio, en Mac (Metal)
 
+> 23 dic: el motor pasó de b13146 a b13656 y, en Mac con M3 o posterior, los modelos recomendados corren en Splash (`docs/MOTORES-LOCALES.md` §9.0).
+
 Lo que ya existe (Windows, `docs/MOTORES-LOCALES.md` §9 y `docs/UX-EQUIPO.md` fase 3): router propio de
 llama.cpp, registro `~/.pilas/motores/modelos.json`, «Dar de alta» con medición en 5 pasos, «Ajustar a
 mano» y «Falta el motor» con descarga verificada. Todo eso se conserva; lo que cambia es:

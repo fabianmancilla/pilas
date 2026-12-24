@@ -159,6 +159,12 @@ pub fn tie_std(child: &std::process::Child) {
     register(child.id());
 }
 
+/// Mata a un hijo de std (atado con `tie_std`) y a todo su grupo.
+pub fn kill_tree_std(child: &mut std::process::Child) {
+    kill_group(child.id() as i32);
+    unregister(child.id() as i32);
+}
+
 /// Al salir de Pilas: mata los grupos que queden y borra la lista (el vigía ya no tiene nada que hacer).
 pub fn shutdown_children() {
     let mut g = groups();

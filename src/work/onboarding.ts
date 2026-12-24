@@ -113,7 +113,7 @@ export function localRow(data: LocalModels | null, found: number): FoundRow | nu
       ...base,
       sub: `${modelos(enrolled)} dados de alta · ${status === "falta" ? "falta el motor" : "el motor no es el esperado"}`,
       state: "engine",
-      hint: "El motor (llama.cpp) se descarga en Equipo › Modelos, con su huella verificada.",
+      hint: "El motor se descarga en Equipo › Modelos, con su huella verificada.",
     };
   }
   return { ...base, sub: `${found} archivo${found === 1 ? "" : "s"} GGUF en tu disco, sin dar de alta`, state: "enroll", hint: "Pilas mide cada uno antes de usarlo." };

@@ -778,6 +778,8 @@ export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage
 export type LocalEngineStatus = { estado: "listo"; exe: string } | { estado: "falta"; carpeta: string } | { estado: "distinto"; exe: string; sha256: string };
 export type LocalOverview = {
   engine: string;
+  /** La versión de Splash, si este equipo lo usa además de llama.cpp. */
+  splash?: string | null;
   engineUrl: string;
   engineSha256: string;
   status: LocalEngineStatus;
@@ -789,11 +791,12 @@ export type LocalOverview = {
 };
 export type LocalFile = { rol: "modelo" | "parte" | "imagenes" | "adaptador" | "borrador"; ruta: string; bytes: number; publicador: string | null; repo: string | null };
 /** `texto`: lo que escribe comparado con correrlo sin acelerar. */
-export type LocalTrial = { nombre: string; escribe: number | null; memoriaMb: number | null; texto: "referencia" | "identico" | "empate" | "cambia" | "no_cabe" | "no_hay"; nota: string | null; elegida: boolean };
+export type LocalTrial = { nombre: string; escribe: number | null; memoriaMb: number | null; texto: "referencia" | "sin_comparar" | "identico" | "empate" | "cambia" | "no_cabe" | "no_hay"; nota: string | null; elegida: boolean };
 export type LocalMeasure = { fecha: string; motor: string; escribe: number | null; lee: number | null; memoriaMb: number | null; pruebas: LocalTrial[]; resumen: string | null };
 export type LocalModelView = {
   id: string;
   nombre: string;
+  motor?: "splash" | "llama.cpp";
   problema: string | null;
   archivos: LocalFile[];
   publicador: string | null;
@@ -881,13 +884,16 @@ export type LocalRecommended = {
   /** Lo que ya está en el disco, aunque sea a medias. */
   hecho: number;
   memoriaGb: number;
+  /** Para qué conviene, en una frase. */
+  paraQue: string;
   ruta: string;
   descargado: boolean;
   descarga: { estado: "bajando" | "verificando" | "listo" | "detenida" | "error"; detalle: string | null; porSegundo: number | null } | null;
 };
-export const localRecommended = () => invoke<LocalRecommended | null>("local_recommended");
-/** «Descargar» o «Continuar»: sigue desde lo que ya haya. */
-export const localRecommendedDownload = () => invoke<void>("local_recommended_download");
+/** Los recomendados para este equipo que no están dados de alta. */
+export const localRecommended = () => invoke<LocalRecommended[]>("local_recommended");
+/** «Descargar» o «Continuar» (`ruta`, la de su vista): sigue desde lo que ya haya. */
+export const localRecommendedDownload = (ruta: string) => invoke<void>("local_recommended_download", { ruta });
 export const localRecommendedStop = () => invoke<void>("local_recommended_stop");
 export type EnrollStep = { titulo: string; estado: "espera" | "corriendo" | "ok" | "aviso" | "error" | "pregunta"; detalle: string | null };
 export type EnrollJob = {
