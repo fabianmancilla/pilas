@@ -635,6 +635,7 @@ pub async fn agent_test(
         return Err(format!("{m} no es un modelo de Pi: los agentes corren en Pi"));
     }
     let agent = crate::pi::agent_dir()?;
+    crate::pi::ensure_guard_extension(&agent, &crate::pi::engine_dir())?;
     let has_local = models.iter().any(|m| crate::pi::is_local_model(&agent, m));
     // Primero el turno (desde aquí el pool ya no admite otra tarea local), luego ver si ya hay una.
     if has_local && !take_local_test() {

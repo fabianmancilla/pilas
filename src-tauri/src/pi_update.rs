@@ -288,6 +288,10 @@ pub fn pi_try(db: DbState<'_>, st: State<'_, PiUpdate>, app: tauri::AppHandle, v
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') || version.is_empty() {
         return Err("versión inválida".into());
     }
+    // Antes de marcarla ocupada: si algo falta, se puede volver a intentar.
+    let engine = crate::pi::engine_dir();
+    let agent = crate::pi::agent_dir()?;
+    crate::pi::ensure_guard_extension(&agent, &engine)?;
     {
         let mut busy = st.busy.lock().map_err(|_| "estado bloqueado")?;
         if let Some(v) = busy.as_ref() {
@@ -298,10 +302,8 @@ pub fn pi_try(db: DbState<'_>, st: State<'_, PiUpdate>, app: tauri::AppHandle, v
     if let Ok(mut p) = st.progress.lock() {
         p.clear();
     }
-    let engine = crate::pi::engine_dir();
     let current = active_dir(&engine);
     let model = crate::titles::cheap_model(&db);
-    let agent = crate::pi::agent_dir()?;
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let st = app.state::<PiUpdate>();

@@ -144,7 +144,8 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 
 /// El guardián (`engine/guard/`) se registra en `settings.json → extensions` y no con `-e`:
 /// así Pi también lo carga dentro de cada subagente (las `-e` solo llegan a la sesión principal).
-/// Se reescribe en cada arranque para que la ruta siga al motor (desarrollo o instalado).
+/// Se reescribe antes de cada arranque para que la ruta siga al motor (desarrollo o instalado). TODO lo que lance a Pi
+/// con herramientas pasa antes por aquí: si el archivo anotado ya no existe, Pi arranca sin él, o sea sin permisos.
 pub(crate) fn ensure_guard_extension(agent_dir: &Path, engine: &Path) -> Result<(), String> {
     let guard = engine.join("guard").join("index.ts");
     if !guard.is_file() {
@@ -1085,6 +1086,15 @@ mod tests {
         assert_eq!(s["retry"], serde_json::json!({"maxRetries": 1}));
         assert_eq!(s["extensions"].as_array().unwrap().len(), 2);
         assert!(s["extensions"][1].as_str().unwrap().ends_with("ext.ts"));
+        // El motor cambió de lugar: queda solo el guardián del nuevo.
+        let moved = tmp.join("Pilas.app").join("Contents").join("Resources").join("engine");
+        std::fs::create_dir_all(moved.join("guard")).unwrap();
+        std::fs::write(moved.join("guard").join("index.ts"), "").unwrap();
+        ensure_guard_extension(&agent, &moved).unwrap();
+        let s = read();
+        assert_eq!(s["extensions"][0].as_str().unwrap(), moved.join("guard").join("index.ts").to_string_lossy());
+        assert_eq!(s["extensions"].as_array().unwrap().len(), 2);
+        assert!(ensure_guard_extension(&agent, &tmp.join("sin-motor")).is_err(), "sin guardián no se arranca");
         std::fs::remove_dir_all(&tmp).ok();
     }
 }
