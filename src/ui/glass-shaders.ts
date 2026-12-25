@@ -6,23 +6,15 @@
 export const VS=`#version 300 es
 uniform vec2 R;uniform vec4 Q;out vec2 P;
 void main(){vec2 v=vec2(gl_VertexID&1,gl_VertexID>>1);P=Q.xy+v*Q.zw;vec2 n=P/R*2.-1.;gl_Position=vec4(n.x,-n.y,0,1);}`;
-/* Lo común: azar entero (sin diagonales en el grano), ruido y el único haz de luz. */
+/* Lo común: azar entero (sin diagonales en el grano) y el único haz de luz. */
 const CO=`#version 300 es
 precision highp float;in vec2 P;out vec4 o;uniform vec2 R,L,Z;uniform float t,D,N;
 /* azar entero (PCG): sin las diagonales que dejan los de punto flotante cuando el grano mide un píxel */
 vec2 h2(vec2 p){uvec2 v=uvec2(ivec2(floor(p*16.)));v=v*1664525u+1013904223u;v.x+=v.y*1664525u;v.y+=v.x*1664525u;v^=v>>16u;v.x+=v.y*1664525u;v.y+=v.x*1664525u;v^=v>>16u;return vec2(v>>8u)/16777216.;}
-float h1(vec2 p){return h2(p).x;}
-float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
 float gs(float x){return exp(-x*x);}
 /* el único haz de luz: pasa por Z en diagonal y se apaga en degradado hacia los dos lados */
 float hu(vec2 p){return dot(p-Z,vec2(.79,-.61))/900.;}
 float haz(vec2 p){float u=hu(p)/.36;return exp(-u*u);}
-/* tamaño de las partículas: 1 = el de la v6. El mínimo de .75/D evita que parpadeen al moverse */
-const float TAM=.70;
-/* polvo del vidrio: una mota por celda, quieta; solo cambia con la luz que la cruza */
-float motes(vec2 p,float c,float dn,float s0,float s1,float sd){float ro_=sd*1.7+.5;p=mat2(cos(ro_),sin(ro_),-sin(ro_),cos(ro_))*p;p+=c*.9*(vec2(vn(p/(c*2.3)),vn(p/(c*2.3)+40.))-.5);vec2 i=floor(p/c),f=p-i*c;float r=h1(i+sd);if(r>dn)return 0.;vec2 j=h2(i+sd+7.3);
- vec2 q=c*(.16+.68*j)+min(c*.07,1.2)*vec2(sin(r*50.),cos(r*80.));float a=mix(s0,s1,j.x*j.x),w=.5/D+.3*a;
- return smoothstep(max((a+w)*TAM,.75/D),max(a-w,0.)*TAM,length(f-q))*(.6+.4*sin(r*90.));}
 `;
 export const SCENE=CO+`uniform vec3 k[8];uniform float ck,sy;
 void main(){vec2 q=(P+vec2(0,sy*.12))/900.;
@@ -62,21 +54,14 @@ void main(){vec2 p=P-B.xy;float d=sd(p);ld=normalize(normalize(B.xy-L)+vec2(.3,.
   col=mix(tr*mix(vec3(1),tc*1.1,ab),tc,a);
   /* reflejo del mismo haz: en la cara, tenue; en el canto, fuerte */
   float e=haz(P+g*sl*260.);
-  /* el polvo del vidrio corta el haz y lo dispersa; cada mota brilla solo con la luz que la cruza */
-  float dg=h1(floor(P*D)+id*vec2(57,113)),nu=vn(p/85.+id),pol=mix(1.,(.35+1.3*dg)*(.4+1.2*nu),N*.9);
-  col+=e*pol*(.08*(1.-.92*ab)+.40*sl)*rk*(1.-.35*col);
-  float md=motes(p+id*31.,6.5,N*mix(.15,.9,nu),.26,.58,5.)+.8*motes(p+id*17.,15.,N*.6,.35,.8,11.);
-  col=mix(col,vec3(1),min(.9,md*(.10+.95*e+.35*sl)*rk*(1.-.55*ab)));
+  col+=e*(.08*(1.-.92*ab)+.40*sl)*rk*(1.-.35*col);
   float li=dot(g,-ld),ln=smoothstep(1.5,.2,abs(d+1.)),in2=exp(-(d+be*.6)*(d+be*.6)/11.);
   float an=atan(g.y,g.x)/6.283;vec3 ir=.5+.5*cos(6.283*(vec3(0,.33,.67)+an*2.+t*.05+dot(P,vec2(.002,.003))));
   /* lo plano se dibuja con un filo fino, no con volumen (en claro; de noche ya lo da el canto) */
   col=mix(col,sc,smoothstep(1.3,.3,abs(d+.6))*.62*(1.-.75*rl)*(1.-ab)*smoothstep(.15,.4,dot(sc,vec3(.33))));
   col=mix(col,mix(vec3(1),ir,.3),ln*min(1.,rk*(mix(.12,.26,rl)+.14*(1.-smoothstep(.15,.4,dot(sc,vec3(.33))))*(1.-rl)+.14*ab*(1.-rl)+rl*(.75*pow(max(li,0.),2.5)+.85*pow(max(-li,0.),4.)))));
   col+=in2*rl*rk*(.10*max(li,0.)+.26*pow(max(-li,0.),3.))*mix(vec3(1),ir,.4);
-  /* esmerilado: granos que prenden y se apagan cuando la luz se mueve */
-  vec2 gi=floor(P*D);float gh=h1(gi+id);col+=pow(max(.5+.5*cos(gh*97.+dot(P-L,vec2(.021,.017))),1e-4),30.)*step(.66,h1(gi*1.7+3.))*N*.2*(.35+1.3*e)*rk*(1.-.5*ab);
-  col+=(dg-.5)*.13*N;
-   /* gota: luz líquida dentro de una cuenta de vidrio. lv = cuánto lleva (0 a 1), ag = qué tanto se mueve */
+  /* gota: luz líquida dentro de una cuenta de vidrio. lv = cuánto lleva (0 a 1), ag = qué tanto se mueve */
   if(lv>=0.){vec2 n=p/B.z;float rn=length(n),aa=1.3/(B.z*D),y=-n.y,h=(lv*2.-1.)*.80,tt=t+id*1.7,am=(.015+.055*ag)*smoothstep(0.,.12,lv)*smoothstep(1.,.88,lv);
    float s1=h+am*(sin(n.x*2.6+tt*1.7)+.35*sin(n.x*4.6-tt*1.3))-y,s2=h+.05+am*1.5*sin(n.x*2.3-tt*1.4+2.1)-y;
    float dn=smoothstep(.83,.83-2.*aa,rn),m1=smoothstep(-aa,aa,s1)*dn,m2=smoothstep(-aa,aa,s2)*dn,sf=s1/(1.05*aa);
@@ -88,5 +73,9 @@ void main(){vec2 p=P-B.xy;float d=sd(p);ld=normalize(normalize(B.xy-L)+vec2(.3,.
  }
  float kk=clamp((P.y-K.y)/14.,0.,1.)*clamp((K.w-P.y)/26.,0.,1.)*step(K.x,P.x)*step(P.x,K.z);
  o=vec4(col*cov+(sc*s+ex)*(1.-cov),cov+(1.-cov)*s)*kk;}`;
-export const FINAL=CO+`uniform sampler2D T;void main(){vec3 c=texture(T,vec2(P.x/R.x,1.-P.y/R.y)).rgb;
- vec2 g=floor(P*min(D,2.));c+=(h2(g.yx+vec2(911,383)).y-.5)*.14*N;o=vec4(c,1);}`;
+/* El grano: uno solo, de un píxel y con la misma fuerza en toda la ventana. Ninguna pieza agrega el suyo: al encimarse se sumaban. */
+export const FINAL=CO+`uniform sampler2D T;float az(vec2 g){return h2(g.yx+vec2(911,383)).y;}
+void main(){vec3 c=texture(T,vec2(P.x/R.x,1.-P.y/R.y)).rgb;
+ /* a cada píxel se le resta el promedio de sus vecinos: sin eso, el azar junta puntos parecidos y se ven grumos */
+ vec2 g=floor(P*D);float a=az(g)-.2*(az(g+vec2(1,0))+az(g-vec2(1,0))+az(g+vec2(0,1))+az(g-vec2(0,1)))-.05*(az(g+1.)+az(g-1.)+az(g+vec2(1,-1))+az(g+vec2(-1,1)));
+ o=vec4(c+a*.13*N,1);}`;

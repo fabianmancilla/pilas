@@ -61,6 +61,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 - **Relieve** (`RELIEF`): campo 10 %, botón 30 %, tarjeta 50 %, panel 75 %.
 - **Lo que flota es sólido** (`--pop`): menús, listas, diálogos, avisos, el visor y los paneles que salen encima en una ventana angosta. El lienzo va detrás de todo; ahí el vidrio quedaría tapado.
 - **Respaldo**: sin WebGL2, con «Vidrio: Sólido» o con «Reducir transparencia» del sistema, nadie lleva `data-gl` y valen los fondos de `tokens.css`. Toda pieza nueva necesita los dos.
+- **Grano**: uno solo, de un píxel y con la misma fuerza en toda la ventana; lo pone el último paso (`FINAL`). Ninguna pieza agrega el suyo: encimadas se sumaban y las tarjetas salían más granuladas que el panel. Sin motas ni destellos sueltos (corrección del 25 dic: «más uniforme y más chico»).
 - **Lo que se desplaza se desvanece en las orillas** (`--fade-top`, `--fade-bottom`): la máscara del texto y el recorte del lienzo leen las mismas variables.
 - **Batería**: a cuadro completo solo mientras algo se mueve; en reposo, 12 a 25 cuadros por segundo; sin foco, 10 si algo corre y nada si no; oculta, nada. Con movimiento reducido solo se dibuja al cambiar algo. Si la máquina no alcanza, baja la resolución del vidrio, no la del texto.
 
