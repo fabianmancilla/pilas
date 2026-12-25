@@ -64,6 +64,7 @@ Lo que había: al terminar una conversación, el repaso proponía skills y sus b
 - **Cuándo**: en el mismo ciclo de fondo que cuida la memoria, solo si no hay nada trabajando, o con «Revisar ahora». Sin ideas pendientes no llama a ningún modelo. De la memoria solo lee qué propuso cada repaso.
 - **Lo decidido se recuerda**: la misma idea de la misma conversación no se vuelve a proponer.
 - **Los skills de un proyecto viven en Pilas**, en `<agente>/project-skills/<proyecto>`, y no en su repositorio: suelen llevar servidores y rutas que podrían publicarse con él. Los que ya estén en `.pi/skills` se leen igual. *Los que hay* dice cuáles son del equipo (están en su git) y deja sacar los que no. Si el proyecto cambia de carpeta, lo siguen.
+- **Para qué vale cada uno se cambia ahí mismo** (25 dic): *Para todo* o un proyecto, con deshacer. Un procedimiento que salió de un proyecto puede servir en los demás. Al crear uno desde la conversación, el modelo tiene que decir cuál de los dos; antes, si no lo decía, quedaba para todos.
 - **El modelo no edita un `SKILL.md` a mano**: se le dice que use `skill_manage`. Sus otros archivos sí, con respaldo antes.
 - **Respaldos**: antes de cada cambio. Los de más de 90 días se borran, salvo los 5 últimos de cada skill.
 

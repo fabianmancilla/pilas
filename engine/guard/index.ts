@@ -24,6 +24,10 @@
  * 8. Lo que entra de fuera (M7, ../lib/memory-taint.ts): cada resultado que trae contenido de internet,
  *    de un archivo bajado, de la pantalla u otro MCP se anota para la conversación, también desde los
  *    subagentes; lo que se guarde en la memoria desde ahí espera tu visto bueno.
+ * 9. Lo suyo (../lib/propio.ts): el código de Pilas solo se cambia desde su proyecto; la app instalada y sus datos,
+ *    desde ninguna conversación. En cualquier modo, también en los subagentes.
+ * 10. Solo las instrucciones del proyecto (../lib/claude-config.ts): Pi carga el `CLAUDE.md`/`AGENTS.md` de TODAS las
+ *    carpetas de arriba, también el de tu carpeta personal; aquí se quedan los del proyecto, como con Claude Code.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
@@ -33,6 +37,8 @@ import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets } from "../lib/policy.ts";
+import { projectContextFiles } from "../lib/claude-config.ts";
+import { ownBlock } from "../lib/propio.ts";
 import { externalSources, noteExternal } from "../lib/memory-taint.ts";
 import { mainPromptTools, rememberMainPrompt, withoutForeignTools } from "../lib/subagent-prompt.ts";
 import { projectRoot } from "../lib/project.ts";
@@ -77,6 +83,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     const o = event.systemPromptOptions;
     if (!o) return;
+    if (Array.isArray(o.contextFiles)) o.contextFiles = projectContextFiles(o.contextFiles, ctx.cwd, getAgentDir());
     if (ctx.hasUI) {
       rememberMainPrompt(o);
       return;
@@ -136,6 +143,10 @@ export default function (pi: ExtensionAPI) {
         };
       }
     }
+
+    // --- lo de Pilas no se cambia desde otra parte (en cualquier modo) ---
+    const own = ownBlock(event.toolName, event.input, ctx.cwd, { scripts: () => readScripts(String(event.input?.command ?? ""), event.toolName, ctx.cwd) });
+    if (own) return { block: true, reason: own };
 
     // --- cambios de otras tareas: git no los descarta (en cualquier modo; antes de preguntar) ---
     if (event.toolName === "bash" || event.toolName === "powershell") {

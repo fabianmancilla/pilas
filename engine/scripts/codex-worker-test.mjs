@@ -163,6 +163,18 @@ try {
   check("parentId siempre apunta a una entrada anterior", entries.slice(1).every((e) => e.parentId === null || ids.has(e.parentId)));
   check("el hilo de Codex queda en la sesión", entries.some((e) => e.type === "custom" && e.customType === "pilas-codex" && /^fake-thread-/.test(e.data.threadId)));
 
+  // 2a'. Lo de Pilas no se cambia desde otro proyecto, ni con «Sin preguntar» (lib/propio.ts); y sabe dónde está.
+  const pilas = join(dir, "copia-de-pilas");
+  mkdirSync(join(pilas, ".git"), { recursive: true });
+  mkdirSync(join(pilas, "src-tauri"));
+  writeFileSync(join(pilas, "src-tauri", "tauri.conf.json"), JSON.stringify({ identifier: "com.efeemece.pilas" }));
+  const readme = join(pilas, "README.md").replace(/\\/g, "/");
+  const own = start(["--session-id", "r-propio"], [{ tool: "Bash", command: `touch "${readme}"` }, { tool: "apply_patch", patch: `*** Begin Patch\n*** Add File: ${readme}\n+hola\n*** End Patch` }], () => ({ value: "Rechazar" }), { PILAS_PERMISSIONS: "auto", PILAS_RUN_ID: "r-propio" });
+  await own.turn("cambia Pilas");
+  const noes = own.events.filter((e) => e.type === "tool_execution_end");
+  check("no cambia el código de Pilas desde otro proyecto", noes.length === 2 && noes.every((e) => e.isError && /proyecto de Pilas/.test(e.result.content[0].text)) && !existsSync(readme), noes.map((e) => e.result?.content?.[0]?.text));
+  await own.stop();
+
   // 2b. Reabrir la conversación: retoma el mismo hilo y el uso sigue sumando bien.
   const w2 = start(["--session", file], [], () => ({ value: "Rechazar" }), { PILAS_PERMISSIONS: "seguro" });
   await w2.turn("¿Sigues?");

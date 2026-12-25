@@ -470,6 +470,25 @@ export class SkillStore {
     return moved;
   }
 
+  /** Cambia para qué vale uno que guarda Pilas: de un proyecto a todos (`to: null`), al revés o a otro proyecto. Se va
+   *  con todos sus archivos y conserva su historial de usos (va por nombre). */
+  place(name: string, from: string | null, to: string | null): SkillInfo {
+    const s = this.list(from).find((x) => x.name === name && x.scope === (from ? "project" : "global"));
+    if (!s) throw new Error(`no existe el skill «${name}» ahí`);
+    if (s.place === "repo") throw new Error(`«${name}» está en la carpeta del proyecto: primero sácalo de ahí`);
+    const scope: Scope = to ? "project" : "global";
+    const hidden = hiddenBy(name, scope);
+    if (hidden) throw new Error(hidden);
+    // En el destino, uno con el mismo nombre taparía a este o al revés.
+    if (this.list(to).some((x) => x.name === name && resolve(x.dir) !== resolve(s.dir))) throw new Error(`ahí ya hay otro skill «${name}»`);
+    const dir = join(this.ensureHome(scope, to), basename(s.dir));
+    if (resolve(dir) === resolve(s.dir)) return s;
+    if (existsSync(dir)) throw new Error(`ahí ya hay una carpeta «${basename(dir)}»`);
+    copyDir(s.dir, dir);
+    rmSync(s.dir, { recursive: true, force: true });
+    return this.need(name, to);
+  }
+
   /** Saca del repositorio uno que Pilas dejó ahí (sin versionar) y lo guarda en Pilas. */
   adopt(name: string, project: string): SkillInfo {
     const s = this.list(project).find((x) => x.name === name && x.place === "repo");

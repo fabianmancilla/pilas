@@ -61,6 +61,7 @@ import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WI
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
+import { ownBlock } from "../lib/propio.ts";
 import { promptText } from "../lib/blocks-spec.ts";
 import { relay } from "../lib/relay.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
@@ -316,6 +317,9 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   const { name, args } = asPiTool(ev.tool_name, ev.tool_input ?? {});
   const where = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : cwd;
+  // Lo de Pilas no se cambia desde otra parte, en ningún modo. `from`: la carpeta de la conversación, no a la que haya entrado con `cd`.
+  const own = ownBlock(name, args, where, { from: cwd, scripts: () => readScripts(String(args.command ?? ""), name, where) });
+  if (own) return { allow: false, reason: own };
   if (name === "bash" || name === "powershell") {
     const why = await discardsOthers(String(args.command ?? ""), turn?.abort.signal);
     if (why) return { allow: false, reason: why };

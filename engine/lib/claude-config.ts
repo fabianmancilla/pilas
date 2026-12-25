@@ -39,6 +39,17 @@ export function claudeMdDirs(cwd: string, home = homedir()): string[] {
   return dirs.filter((d) => norm(d) !== norm(h));
 }
 
+/**
+ * Las instrucciones que se quedan de las que cargó Pi (`contextFiles`): las del proyecto, con las mismas carpetas que
+ * Claude Code, y las de Pilas (`agentDir`). Pi sube hasta la raíz del disco: sin esto, el `CLAUDE.md` de tu carpeta
+ * personal entraba en todos los proyectos con GLM y los modelos locales.
+ */
+export function projectContextFiles<F extends { path: string }>(files: F[], cwd: string, agentDir: string, home = homedir()): F[] {
+  const norm = (p: string) => (sep === "\\" ? resolve(p).toLowerCase() : resolve(p));
+  const mine = new Set([agentDir, ...claudeMdDirs(cwd, home)].map(norm));
+  return files.filter((f) => mine.has(norm(dirname(f.path))));
+}
+
 /** Argumentos y variables para lanzar Claude Code sin la configuración personal del usuario. */
 export function claudeIsolation(cwd: string, home = homedir()): { args: string[]; env: Record<string, string> } {
   const args = ["--setting-sources", ""];

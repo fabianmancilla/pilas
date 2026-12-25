@@ -312,6 +312,37 @@ function onto(h: Record<string, Function>) {
   rm(dir, { recursive: true, force: true });
 }
 
+// Lo de Pilas no se cambia desde otro proyecto, ni en «Sin preguntar» ni en un subagente (lib/propio.ts), y las
+// instrucciones de las carpetas de arriba no entran (lib/claude-config.ts).
+{
+  const { mkdirSync: mk, mkdtempSync: tmp, realpathSync: rp, rmSync: rm, writeFileSync: wf } = await import("node:fs");
+  const { join: j } = await import("node:path");
+  const base = rp(tmp(j((await import("node:os")).tmpdir(), "pilas-propio-g-")));
+  const [pilas, tienda] = [j(base, "pilas"), j(base, "tienda")];
+  for (const d of [j(pilas, ".git"), j(pilas, "src-tauri"), j(tienda, ".git")]) mk(d, { recursive: true });
+  wf(j(pilas, "src-tauri", "tauri.conf.json"), JSON.stringify({ identifier: "com.efeemece.pilas" }));
+  const before = { cwd: process.cwd(), mode: guardRuntime().mode };
+  guardRuntime().setMode("auto", false);
+  const h: Record<string, Function> = {};
+  guard({ on: onto(h), registerTool: () => undefined, getAllTools: () => [] } as any);
+  const ctx = (cwd: string, hasUI = true) => ({ hasUI, ui: { setWidget: () => undefined }, cwd, sessionManager: { getSessionName: () => "general-purpose#1" } });
+  const sh = (command: string, c: any) => h.tool_call({ toolName: "bash", input: { command } }, c);
+  const touch = `echo x >> "${pilas.replace(/\\/g, "/")}/README.md"`;
+  process.chdir(tienda);
+  const a = await sh(touch, ctx(tienda));
+  check("«Sin preguntar» desde otro proyecto: no cambia el código de Pilas, y dice qué hacer", a?.block === true && /proyecto de Pilas/.test(a.reason) && /qué opciones tiene/.test(a.reason));
+  check("un subagente tampoco", (await sh(touch, ctx(tienda, false)))?.block === true);
+  check("leerlo sí", (await sh(`git -C "${pilas.replace(/\\/g, "/")}" log --oneline`, ctx(tienda))) === undefined);
+  process.chdir(pilas);
+  check("desde su proyecto sí", (await sh(touch, ctx(pilas))) === undefined);
+  const o = { contextFiles: [{ path: j(base, "CLAUDE.md"), content: "de arriba" }, { path: j(tienda, "CLAUDE.md"), content: "suyo" }], toolSnippets: {}, toolGuidelines: {} };
+  await h.before_agent_start({ systemPromptOptions: o, systemPrompt: "" }, ctx(tienda));
+  check("solo entran las instrucciones del proyecto", o.contextFiles.length === 1 && o.contextFiles[0].content === "suyo");
+  process.chdir(before.cwd);
+  guardRuntime().setMode(before.mode, false);
+  rm(base, { recursive: true, force: true });
+}
+
 // Permisos sin vencimiento: una pregunta compartida se retira solo cuando ya nadie la espera, y la tarjeta se cierra.
 {
   const rt = guardRuntime();

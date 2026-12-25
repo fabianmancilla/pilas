@@ -116,7 +116,7 @@ Para "create":
 - name: minúsculas-con-guiones, corto y claro.
 - description: UNA línea de ${ASK_DESC} letras como máximo, con esta forma: «Úsalo cuando <situación concreta en que hace falta>. <Qué hace>. No para <lo parecido en que NO va>.» La situación con lo que el usuario diría, no con la solución, y sin citar una frase literal. El «No para» lleva solo lo que de verdad se confunde. El modelo decide si lo abre leyendo solo esto.
 - body: markdown en español, hasta 6000 letras: pasos numerados con los comandos y rutas que funcionaron, las trampas con su porqué y cómo comprobar que quedó. Lo que cambia cada vez (fechas, ramas, números de PR, IDs, archivos de esa tarea) va como <marcador>. Nada de lo que caduca, nada de «en esta conversación», ni llaves o contraseñas (di dónde están, no cuáles son). Solo lo que la conversación respalda.
-- scope: "project" si solo sirve en ese proyecto (su código, sus servidores, su nube); "global" si sirve igual en cualquier otro. Con PROYECTO: ninguno, siempre "global".
+- scope: "project" si solo sirve en ese proyecto (su código, sus servidores, su nube); "global" si sirve igual en cualquier otro. Decide de qué trata, no dónde se aprendió: una forma de trabajar del usuario es "global" aunque haya salido de un proyecto (escríbela sin sus nombres ni rutas). Con PROYECTO: ninguno, siempre "global".
 
 Para "improve":
 - edits: los menos posibles, y que al leerlo completo sigan estando todos los pasos y comandos que sirven. Si agregas un paso, renumera los que siguen. old es un trozo EXACTO del texto actual, copiado letra por letra, que aparece una sola vez; new lo sustituye (incluye old si solo agregas algo después). No reescribas lo que está bien ni quites pasos, trampas o comandos que siguen sirviendo.

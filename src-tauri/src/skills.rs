@@ -30,6 +30,7 @@ const OPS: &[(&str, u64)] = &[
     ("delete", 30),
     ("restore", 30),
     ("adopt", 30),
+    ("place", 30),
     ("export", 60),
     ("import", 60),
     ("file", 15),

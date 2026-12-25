@@ -385,7 +385,7 @@ function psCommands(toks: Tok[]): string[][] | string {
   return cmds;
 }
 
-function programOf(word: string): string {
+export function programOf(word: string): string {
   return word.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat|com)$/i, "").toLowerCase();
 }
 
@@ -447,6 +447,62 @@ function firstWriter(command: string, shell: "bash" | "powershell"): string[] | 
 /** ¿El comando solo lee? Conservador: lo que no conoce, no lo es. */
 export function readOnlyCommand(command: string, shell: "bash" | "powershell" = "bash"): boolean {
   return firstWriter(command, shell) === null;
+}
+
+/** Un comando de un texto de shell: sus palabras (sin comillas) y los archivos a los que redirige su salida. */
+export type CommandPart = { words: string[]; writes: string[] };
+
+/** Palabras del shell que van antes de un comando sin serlo (`do git …`, `then rm …`). */
+const SHELL_WORDS = /^(do|then|else|elif|if|while|until|time|[{}!])$/;
+
+/** Los comandos de un texto, uno por uno, como los lee el shell. Lo usa lib/propio.ts para saber qué toca cada uno. */
+export function commandParts(command: string, shell: "bash" | "powershell" = "bash"): CommandPart[] {
+  const text = command.replace(HARMLESS_REDIRECT, " ");
+  if (shell === "powershell") {
+    const cmds = psCommands(tokenize(text, true));
+    // Lo que no se entiende (`& 'x.exe' …`) se mira como una sola lista de palabras.
+    const list = typeof cmds === "string" ? [text.split(/[\s;|&()]+/).map((w) => w.replace(/^["']|["']$/g, "")).filter(Boolean)] : cmds;
+    return list.map((w) => ({ words: w.filter((x) => !/^\d?>/.test(x)), writes: w.flatMap((x, i) => (/^\d?>>?$/.test(x) ? w.slice(i + 1, i + 2) : /^\d?>>?./.test(x) ? [x.replace(/^\d?>>?/, "")] : [])) }));
+  }
+  const out: CommandPart[] = [];
+  let cur: CommandPart = { words: [], writes: [] };
+  let next: "write" | "read" | undefined;
+  const end = () => {
+    while (cur.words.length && SHELL_WORDS.test(cur.words[0])) cur.words.shift();
+    if (cur.words.length || cur.writes.length) out.push(cur);
+    cur = { words: [], writes: [] };
+    next = undefined;
+  };
+  for (const k of tokenize(text, false)) {
+    if (k.t === "op") {
+      end();
+      continue;
+    }
+    if (next) {
+      if (next === "write") cur.writes.push(k.v);
+      next = undefined;
+      continue;
+    }
+    // `>` solo cuenta fuera de comillas (`bare`): `echo "a > b"` no escribe ningún archivo.
+    const m = /^([^<>]*?)\d?(>>?\|?|<)(.*)$/.exec(k.bare);
+    if (!m) {
+      cur.words.push(k.v);
+      continue;
+    }
+    if (m[1]) cur.words.push(k.v.slice(0, k.v.search(/\d?[<>]/)));
+    const target = m[3] ? k.v.slice(k.v.indexOf(m[2][0]) + m[2].length) : "";
+    if (!target) next = m[2] === "<" ? "read" : "write";
+    else if (m[2] !== "<") cur.writes.push(target);
+  }
+  end();
+  return out;
+}
+
+/** ¿Este comando (ya en palabras) solo lee? Lo que no conoce, no. */
+export function partReads(words: string[], shell: "bash" | "powershell" = "bash"): boolean {
+  if (!words.length) return true;
+  if (shell === "powershell") return psCommandReads(words);
+  return !!READ_PROGRAMS[programOf(words[0])]?.(words.slice(1));
 }
 
 /** Herramientas con subcomandos: la clave del permiso lleva el subcomando («npm audit», «npm run build»). */

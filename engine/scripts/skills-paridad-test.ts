@@ -140,15 +140,17 @@ try {
   const made = await claude([
     { tool: T, input: { action: "create", name: "contar-inventario", description: "Úsalo cuando haya que contar el inventario de la tienda. Compara contra el sistema. No para pedir mercancía.", body, scope: "project" } },
     { tool: T, input: { action: "patch", name: "pilas:contar-inventario", old: "3. Sube la carpeta", new: "3. Revisa y sube la carpeta" } },
-    { tool: T, input: { action: "create", name: "Mal Nombre", description: "Úsalo cuando haya que probar un nombre que no vale. No para otra cosa.", body } },
+    { tool: T, input: { action: "create", name: "Mal Nombre", description: "Úsalo cuando haya que probar un nombre que no vale. No para otra cosa.", body, scope: "global" } },
     { tool: T, input: { action: "write_file", name: "contar-inventario", path: "scripts/contar.sh", content: "echo contar\n" } },
     { tool: T, input: { action: "delete", name: "revisar-facturas" } },
-    { tool: T, input: { action: "create", name: "siempre-abierto", description: "Todo de la tienda.", body } },
+    { tool: T, input: { action: "create", name: "siempre-abierto", description: "Todo de la tienda.", body, scope: "project" } },
+    { tool: T, input: { action: "create", name: "sin-lugar", description: "Úsalo cuando haya que probar uno que no dice para qué vale. No para otra cosa.", body } },
   ], { answer: "Rechazar" });
   const file = join(store.projectHome(project), "contar-inventario", "SKILL.md");
   check(existsSync(file) && /3\. Revisa y sube la carpeta/.test(readFileSync(file, "utf8")) && /author: "pilas"/.test(readFileSync(file, "utf8")), "Claude crea y mejora con las mismas reglas (también si lo nombra «pilas:…»)", made.ends.map((e) => e.result.content[0].text));
   check(made.ends[2].isError && /nombre inválido/.test(made.ends[2].result.content[0].text), "lo que no cumple vuelve como error, para que lo corrija");
   check(made.ends[5].isError && /cuándo usarlo/.test(made.ends[5].result.content[0].text) && !store.find("siempre-abierto", project), "no se crea uno con una descripción que no dice nada", made.ends[5]?.result);
+  check(made.ends[6].isError && /necesita scope/.test(made.ends[6].result.content[0].text) && !store.find("sin-lugar", project), "sin decir si es de este proyecto o para todos no se crea: antes quedaba para todos", made.ends[6]?.result);
   check(made.asked.length === 2 && /script ejecutable/.test(made.asked[0]) && /borrar el skill/.test(made.asked[1]) && !existsSync(join(store.projectHome(project), "contar-inventario", "scripts")) && readdirSync(join(project, ".pi", "skills")).length === 1 && store.find("revisar-facturas", null), "guardar un script o borrar pregunta, y «Rechazar» lo impide", made.asked);
   check(made.notices.includes("Nuevo skill: contar-inventario"), "avisa que nació uno", made.notices);
   check((await claude([])).sees.includes("contar-inventario") && piSees(project).includes("contar-inventario"), "en la siguiente conversación ya lo ven los dos");
@@ -194,6 +196,18 @@ try {
   const kept = readFileSync(own.file, "utf8");
   const direct = await claude([{ tool: "Write", file_path: own.file, content: "vacío" }, { tool: "Write", file_path: join(links, "publicar-la-pagina", "SKILL.md"), content: "vacío" }]);
   check(direct.ends.length === 2 && direct.ends.every((e) => e.isError && /mcp__pilas__skill_manage/.test(e.result.content[0].text)) && readFileSync(own.file, "utf8") === kept, "escribir encima de su SKILL.md no se deja (ni por el enlace) y le dice cómo", direct.ends.map((e) => e.result.content[0].text));
+
+  // ── Lo de Pilas no se cambia desde otro proyecto (lib/propio.ts), ni con «Sin preguntar» ──
+  const pilas = join(dir, "copia-de-pilas");
+  mkdirSync(join(pilas, ".git"), { recursive: true });
+  mkdirSync(join(pilas, "src-tauri"));
+  writeFileSync(join(pilas, "src-tauri", "tauri.conf.json"), JSON.stringify({ identifier: "com.efeemece.pilas" }));
+  const readme = join(pilas, "README.md");
+  const change = [{ tool: "Write", file_path: readme, content: "x" }, { tool: "Bash", command: `echo x >> "${readme.replace(/\\/g, "/")}"` }];
+  const away = await claude(change, { mode: "auto" });
+  check(away.ends.length === 2 && away.ends.every((e) => e.isError && /proyecto de Pilas/.test(e.result.content[0].text)) && !away.asked.length, "Claude no cambia el código de Pilas desde otro proyecto", away.ends.map((e) => e.result.content[0].text));
+  const home = await claude(change, { mode: "auto", cwd: pilas });
+  check(home.ends.length === 2 && home.ends.every((e) => !e.isError), "desde el proyecto de Pilas sí", home.ends.map((e) => e.result.content[0].text));
 
   // ── Sin ningún skill ──
   rmSync(join(agent, "skills"), { recursive: true });

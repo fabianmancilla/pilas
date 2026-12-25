@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeIsolation, claudeMdDirs } from "../lib/claude-config.ts";
+import { claudeIsolation, claudeMdDirs, projectContextFiles } from "../lib/claude-config.ts";
 
 let fails = 0;
 function check(name: string, ok: boolean, got: unknown) {
@@ -31,6 +31,14 @@ try {
   const fromHome = claudeMdDirs(join(home, "Dev"), home);
   check("bajo un repo en la carpeta personal: sin la carpeta personal", !fromHome.includes(home) && fromHome.includes(join(home, "Dev")), fromHome);
   rmSync(join(home, ".git"), { recursive: true });
+
+  // Pi (GLM y los locales): de lo que cargó subiendo por las carpetas, se quedan las mismas.
+  const agente = join(home, ".pilas", "agent");
+  const f = (...p: string[]) => ({ path: join(...p), content: "x" });
+  const loaded = [f(agente, "AGENTS.md"), f(base, "CLAUDE.md"), f(home, "CLAUDE.md"), f(home, "Dev", "AGENTS.md"), f(repo, "CLAUDE.md"), f(sub, "AGENTS.md")];
+  const kept = projectContextFiles(loaded, sub, agente, home).map((x) => x.path);
+  check("Pi: las del proyecto y las de Pilas; ni la carpeta personal ni las de arriba", JSON.stringify(kept) === JSON.stringify([loaded[0], loaded[4], loaded[5]].map((x) => x.path)), kept);
+  check("Pi: una carpeta suelta no hereda la personal", projectContextFiles([f(home, "CLAUDE.md")], join(home, "Pilas", "General"), agente, home).length === 0, null);
 
   const iso = claudeIsolation(sub, home);
   const at = iso.args.indexOf("--setting-sources");

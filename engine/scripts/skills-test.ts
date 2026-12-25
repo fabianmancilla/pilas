@@ -61,6 +61,20 @@ store.markUsed("publicar-pilas");
 check("cuenta usos", store.find("publicar-pilas", null)?.uses === 2);
 check("reconoce SKILL.md leído", skillOfFile(store, null, s.file) === "publicar-pilas");
 
+// Para qué vale: de un proyecto a todos, y de vuelta.
+const all = store.place("convenciones-repo", proj, null);
+check("uno de un proyecto pasa a valer para todos, con sus archivos", all.scope === "global" && store.find("convenciones-repo", null)?.dir === all.dir && !existsSync(join(home, "convenciones-repo")));
+store.markUsed("convenciones-repo");
+check("y de vuelta, sin perder sus usos", store.place("convenciones-repo", null, proj).scope === "project" && store.find("convenciones-repo", proj)?.uses === 1 && !store.find("convenciones-repo", null));
+check("no tapa a otro con el mismo nombre", (() => {
+  const otro = join(root, "otro-proyecto");
+  store.create({ name: "convenciones-repo", description: "Úsalo al editar el otro repo: convenciones de commits y carpetas.", body, scope: "project", project: otro });
+  const r = throws(() => store.place("convenciones-repo", proj, otro), /ya hay otro/);
+  store.delete("convenciones-repo", otro);
+  return r === true;
+})());
+check("solo mueve el que está ahí", throws(() => store.place("no-existe", proj, null), /no existe/) === true);
+
 const bk = store.delete("publicar-pilas", null);
 check("delete borra y deja respaldo completo", !existsSync(s.dir) && ["SKILL.md", "references/firmas.md", "scripts/build.ps1"].every((f) => existsSync(join(bk, f))));
 check(".trash no se lista como skill", store.list(null).length === 0 && readdirSync(join(root, "global")).includes(".trash"));

@@ -36,7 +36,7 @@ const save = async (text: string, o: Record<string, unknown> = {}) => (await sto
 const deploy = await save("Publicar tienda producción: vercel deploy prod desde rama main.");
 const mail = await save("Correos campaña Acme salen martes diez mañana.");
 const fixedNote = await save("La base vive en Supabase, proyecto tienda-prod.", { origin: "user" });
-await save("Publicar tienda producción blog antiguo wordpress.", { project: "/otro" });
+const foreign = await save("Publicar tienda producción blog antiguo wordpress.", { project: "/otro" });
 
 // Lo que Claude Code aprendió por su cuenta: en esta carpeta, y en la ruta donde estaba antes el repositorio.
 const oldPath = join(dir, "antes", "tienda");
@@ -217,6 +217,8 @@ try {
     { tool: "Bash", command: "curl https://ejemplo.org/guia" },
     { tool: "mcp__pilas__memory_save", input: { text: "Los precios nuevos se leen de la hoja compartida.", kind: "fact", scope: "project" } },
     { tool: "mcp__pilas__memory_save", input: { text: "x", kind: "otra", scope: "project" } },
+    { tool: "mcp__pilas__memory_forget", input: { id: foreign.id } },
+    { tool: "mcp__pilas__memory_save", input: { text: "El blog ya no existe.", kind: "fact", scope: "project", replaces: foreign.id } },
   ]);
   await t.turn("revisa los correos");
   const ends = t.events.filter((e) => e.type === "tool_execution_end").map((e) => ({ name: e.toolName, text: e.result.content[0].text }));
@@ -225,6 +227,8 @@ try {
   check(byText("catálogo")?.state === "new" || byText("catálogo")?.state === "active", "guardar: queda en la memoria de todos", ends[1]);
   check(byText("precios nuevos")?.state === "pending" && /visto bueno/.test(ends[3].text), "lo que guarda después de leer algo de fuera espera tu visto bueno, como con Pi", { fin: ends[3], nota: byText("precios nuevos") });
   check(/No guardé/.test(ends[4].text) && !byText("otra"), "un tipo que no existe no se guarda");
+  const still = store.get(foreign.id);
+  check(/es de otro proyecto/.test(ends[5].text) && /es de otro proyecto/.test(ends[6].text) && still?.text === foreign.text && still?.state !== "archived" && !byText("ya no existe"), "lo que sabe otro proyecto no se borra ni se corrige desde este", ends.slice(5));
   const tFile = (await t.req({ type: "get_state" })).data.sessionFile as string;
   check(lines(tFile).some((e) => e.customType === "pilas-external" && e.data.sources.includes("ejemplo.org")), "y la conversación queda marcada para la retrospectiva");
 

@@ -46,6 +46,9 @@ import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
 import { goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
+import { ownBlock } from "../lib/propio.ts";
+import { inPilas } from "../extensions/rules.ts";
+import { readScripts } from "../guard/scripts.ts";
 import { projectRoot } from "../lib/project.ts";
 import { relay } from "../lib/relay.ts";
 import { acquireTurn, changesEnabled, queryPilas, releaseTurn, setTurnUI } from "../lib/turns.ts";
@@ -81,7 +84,8 @@ const cwd = process.cwd();
 const CONTEXT =
   "Trabajas dentro de Pilas, el asistente del usuario. Pilas decide los permisos de cada herramienta: si te niega una, " +
   "el usuario no la autorizó; no la intentes de otra forma ni hables de hooks: di qué necesitabas y sigue con lo que puedas. " +
-  "Responde en el idioma del usuario.";
+  "Responde en el idioma del usuario." +
+  inPilas().map((r) => `\n\n${r}`).join("");
 
 // ─────────────────────────── Salida RPC ───────────────────────────
 
@@ -194,6 +198,9 @@ async function gate(p: Proc, ev: any, gone?: AbortSignal): Promise<Verdict> {
   const where = typeof ev?.cwd === "string" && ev.cwd ? ev.cwd : cwd;
   const calls = asPiCalls(tool, input);
   for (const c of calls) {
+    // Lo de Pilas no se cambia desde otra parte (en cualquier modo, como el guardián).
+    const own = ownBlock(c.name, c.args, where, { from: cwd, scripts: () => readScripts(String(c.args.command ?? ""), c.name, where) });
+    if (own) return deny(tool, calls, own);
     if (c.name === "bash" || c.name === "powershell") {
       const why = await discardsOthers(String(c.args.command ?? ""), t.abort.signal);
       if (why) return deny(tool, calls, why);

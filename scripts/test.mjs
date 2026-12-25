@@ -13,6 +13,7 @@ const WIN = process.platform === "win32";
 /** Sin red ni modelo (memory-test y embed-test bajan el modelo de embeddings: fuera). */
 const JS = [
   "engine/scripts/policy-test.ts",
+  "engine/scripts/propio-test.ts",
   "engine/scripts/rules-test.ts",
   "engine/scripts/guard-test.ts",
   "engine/scripts/retro-test.ts",

@@ -78,6 +78,8 @@ export const draftUndo = (id: string) => call<SkillDraft>("undo", { id });
 export const skillDelete = (name: string, project?: string) => call<{ backup: string }>("delete", { name, project: project ?? null });
 export const skillRestore = (backup: string, project?: string) => call<Skill>("restore", { backup, project: project ?? null });
 export const skillAdopt = (name: string, project: string) => call<Skill>("adopt", { name, project });
+/** Para qué vale: un proyecto (su id) o todos (`undefined`). */
+export const skillPlace = (name: string, from?: string, to?: string) => call<Skill>("place", { name, project: from ?? null, to: to ?? null });
 export type PackResult = { path: string; filename: string; names: string[]; skipped: Array<{ name: string; why: string }>; review: Array<{ name: string; has: string[] }> };
 /** Llevar los de un proyecto (o los generales) en un archivo; `dry`: solo ver qué iría. */
 export const skillsExport = (title: string, project?: string, dry = false) => call<PackResult>("export", { title, project: project ?? null, dry });
