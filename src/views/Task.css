@@ -27,6 +27,8 @@
 .cab h1:has(input) { flex: 1 1 auto; }
 .cab h1 > input { width: 100%; }
 .cab-acts { flex: none; display: flex; align-items: center; gap: 2px; }
+/* Conversación nueva (NewTask.tsx): lo único en la hoja, hasta que escribes. */
+.new-ask { margin: auto; padding: 0 24px 150px; color: var(--text); font: var(--w-lead) var(--fs-lead)/1.25 var(--font); letter-spacing: var(--ls-display); text-align: center; text-wrap: balance; }
 .cab-btn { height: 28px; padding: 0 9px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: var(--w-name) var(--fs-ui)/1 var(--font); white-space: nowrap; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), transform var(--t-move) var(--ease-spring); }
 .cab-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .cab-btn:active:not(:disabled) { transform: scale(0.95); transition-duration: var(--t-press); }

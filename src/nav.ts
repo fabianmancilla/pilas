@@ -25,6 +25,8 @@ export type Route =
   | { kind: "memory"; tab?: "know" | "map" | "learned"; scope?: string; note?: string; bring?: boolean; teach?: boolean }
   /** Skills (docs/UX-SKILLS.md): por revisar · los que hay · lo decidido. */
   | { kind: "skills"; tab?: "review" | "have" | "decided" }
+  /** Conversación nueva en un proyecto (`id`), sin crear nada hasta que mandas el primer mensaje (views/NewTask.tsx). */
+  | { kind: "new-task"; id: string }
   /** Primera vez: con qué va a trabajar Pilas (views/Welcome.tsx). */
   | { kind: "welcome" }
   /** «Abrir carpeta…» (`open`) o «Proyecto nuevo» (`new`); `chosen`: una carpeta ya elegida (la soltaste). */
@@ -87,7 +89,8 @@ export function routeOf(href: string | undefined): Route | null {
   return m[1] === "rutina" ? { kind: "routines", id: m[2] } : m[1] === "tarea" ? { kind: "task", id: m[2] } : { kind: "project", id: m[2] };
 }
 
-export function navigate(to: Route) {
+/** `replace`: la vista de la que sales no queda en el historial (la conversación nueva se volvió esta tarea). */
+export function navigate(to: Route, replace = false) {
   // La que ya está al lado se usa ahí; si no se veía, pasa a verse sola.
   if (to.kind === "task" && to.id === beside.id) {
     if (beside.shown && current.kind === "task") return setBeside({ on: "beside", focus: to.focus });
@@ -98,7 +101,7 @@ export function navigate(to: Route) {
   }
   if (same(to, current)) return;
   // «Nuevo proyecto» es un solo lugar: cambiar su foco o la carpeta elegida no suma pasos al historial.
-  if (!(to.kind === "new-project" && current.kind === "new-project")) {
+  if (!replace && !(to.kind === "new-project" && current.kind === "new-project")) {
     back.push(current);
     if (back.length > 50) back.shift();
   }

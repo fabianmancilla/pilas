@@ -791,6 +791,11 @@
   color: var(--text-2);
   font-weight: var(--w-read);
 }
+/* La que estás por empezar: aún no existe, así que su marca es el «+». */
+.conv-row.is-new > .ic {
+  justify-self: center;
+  align-self: center;
+}
 .conv-row:hover {
   background: var(--hover-pane);
 }

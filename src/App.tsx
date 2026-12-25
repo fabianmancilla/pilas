@@ -18,6 +18,7 @@ import { MemoryView } from "./views/Memory";
 import { RoutinesView } from "./views/Routines";
 import { SkillsView } from "./views/Skills";
 import { closeNewProject, NewProjectView } from "./views/NewProject";
+import { NewTaskView } from "./views/NewTask";
 import { WelcomeView } from "./views/Welcome";
 import { folderLeaf } from "./components/FolderChooser";
 import { activeTask, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, useBeside, useRoute, type Pane, type Route } from "./nav";
@@ -39,7 +40,7 @@ import { ShortcutHost } from "./ui/ShortcutSheet";
 import { setPair } from "./ui/panels";
 import "./App.css";
 
-type Palette = { mode: "now" | "backlog"; projectId?: string } | null;
+type Palette = { mode: "now" | "backlog" } | null;
 
 /** «¿Salir de Pilas?» cuando algo trabaja (lo pide Rust: bandeja › Salir o `pilas --salir`). */
 function QuitDialog({ active }: { active: number }) {
@@ -199,7 +200,14 @@ export default function App() {
     else notify(convs.all.some((c) => c.st === "turn" || c.st === "fail") ? "Es la única que te espera." : "Nada te espera.");
   };
   const onNext = useCallback(() => goNext.current(), []);
-  const newTask = useCallback((projectId?: string) => setPalette({ mode: "now", projectId }), []);
+  // Sin proyecto, «Nueva tarea o buscar» (⌘K). El «+» de un proyecto abre ahí una conversación nueva.
+  const newTask = useCallback((projectId?: string) => {
+    if (!projectId) return setPalette({ mode: "now" });
+    closeOverlay();
+    navigate({ kind: "new-task", id: projectId });
+    // Si ya estabas en ella, el cursor vuelve a su caja.
+    document.querySelector<HTMLElement>(".compose textarea")?.focus({ preventScroll: true });
+  }, []);
 
   const paletteOpen = !!palette;
   useEffect(() => {
@@ -293,6 +301,7 @@ export default function App() {
             {route.kind === "memory" && <MemoryView tab={route.tab} scope={route.scope} note={route.note} bring={route.bring} teach={route.teach} />}
             {route.kind === "skills" && <SkillsView tab={route.tab} />}
             {route.kind === "routines" && <RoutinesView id={route.id} prompt={route.prompt} projectId={route.projectId} />}
+            {route.kind === "new-task" && <NewTaskView projectId={route.id} />}
             {route.kind === "new-project" && <NewProjectView focus={route.focus} chosen={route.chosen} name={route.name} />}
             {route.kind === "welcome" && <WelcomeView />}
           </ErrorBoundary>
@@ -305,7 +314,7 @@ export default function App() {
         </aside>
       )}
 
-      {palette && <CommandPalette initialMode={palette.mode} projectId={palette.projectId} onClose={() => setPalette(null)} />}
+      {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
       {marcha && (
         <ErrorBoundary name="En marcha">
           <RunningPanel onClose={() => setMarcha(false)} />

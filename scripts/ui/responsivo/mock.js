@@ -343,6 +343,15 @@
     },
     task_get: (a) => taskById(a.id),
     runs_list: (a) => RUNS[a.taskId] ?? [],
+    // Empezar una conversación nueva: tarea y ejecución en un paso.
+    task_quick_start: ({ input }) => {
+      const id = `nueva${TASKS.length}`;
+      const task = mkTask(id, input.projectId ?? "general", input.message, 1, { status: "doing", dueDate: null, notes: "", createdAt: Date.now(), updatedAt: Date.now(), source: "quick" });
+      const run = mkRun(`r-${id}`, id, 1, "working", { model: input.model ?? "anthropic/claude-opus-5-5", activity: "leyendo la carpeta", planJson: null, createdAt: Date.now(), startedAt: Date.now() });
+      TASKS.push(task);
+      RUNS[id] = [run];
+      return { run, task };
+    },
     run_get: (a) => Object.values(RUNS).flat().find((r) => r.id === a.runId) ?? null,
     session_read: (a) => {
       if (a.path === SESSION.path) {

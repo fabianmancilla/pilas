@@ -75,7 +75,7 @@ import { atTime, whenAt } from "../ui/work/time";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
-function useDraft(taskId: string): [string, (v: string) => void] {
+export function useDraft(taskId: string): [string, (v: string) => void] {
   const [text, setText] = useState(() => drafts.get(taskId) ?? "");
   useEffect(() => setText(drafts.get(taskId) ?? ""), [taskId]);
   return [

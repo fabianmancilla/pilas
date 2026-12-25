@@ -390,7 +390,7 @@ export async function archiveProjectNoted(p: { id: string; name: string }): Prom
   }
   await refreshProjects();
   const r = currentRoute();
-  if ((r.kind === "project" && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
+  if (((r.kind === "project" || r.kind === "new-task") && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
   notify(`Archivaste «${p.name}». Sus tareas y conversaciones se conservan.`, {
     ms: 8000,
     undo: () => void unarchiveProjectNoted(p.id).catch((e) => notify(String(e), { tone: "error" })),
