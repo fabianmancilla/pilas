@@ -9,7 +9,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { navigate, openBeside, useActiveTask, useBeside, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
+import { unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
 import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
 import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, ThemeButton, useFlip, useMarker, type FiloState, type IconName } from "../ui";
@@ -108,7 +108,6 @@ function ConvRow({ c, current, beside }: { c: Conv; current: boolean; /** A la v
 function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGroup; openId: string | null; besideId: string | null; current: boolean; hold: boolean; onNew: (projectId: string) => void }) {
   const [all, setAll] = useState(false);
   const p = g.project;
-  const general = p.id === GENERAL;
   const order = useRef<string[]>([]);
   const next = visibleConvs(g.convs, all, openId);
   const rows = steady(order.current, next.shown, hold, (c) => c.task.id);
@@ -132,7 +131,6 @@ function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGr
             </span>
           )}
         </button>
-        {!general && <IconButton icon="check" className="pj-gx" label={`Cerrar el proyecto ${p.name} (vuelve desde Cerrados)`} onClick={() => void archiveProjectNoted(p)} />}
         <IconButton icon="plus" className="pj-gx" label={`Nueva tarea en ${p.name}`} onClick={() => onNew(p.id)} />
       </div>
       <div className="conv-rows">

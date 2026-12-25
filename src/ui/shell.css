@@ -746,7 +746,7 @@
   color: var(--text);
   font-weight: var(--w-name);
 }
-/* Cerrar el proyecto y nueva tarea: con el cursor o el foco encima; el nombre les hace lugar. */
+/* Nueva tarea: con el cursor o el foco encima; el nombre le hace lugar. Cerrar el proyecto va en su pantalla. */
 .pj-gh > .iconbtn.pj-gx {
   position: absolute;
   right: 4px;
@@ -756,18 +756,12 @@
   pointer-events: none;
   transition: opacity var(--t-quick), color var(--t-quick), background var(--t-quick);
 }
-.pj-gh > .iconbtn.pj-gx + .iconbtn.pj-gx {
-  right: 4px;
-}
-.pj-gh > .iconbtn.pj-gx:has(+ .pj-gx) {
-  right: 32px;
-}
 .pj-gh:is(:hover, :focus-within) > .iconbtn.pj-gx {
   opacity: 1;
   pointer-events: auto;
 }
 .pj-gh:is(:hover, :focus-within) > .nav-link > .label {
-  margin-right: 52px;
+  margin-right: 24px;
 }
 /* Ancho fijo: al recoger el menú los títulos no se vuelven a acomodar, se desvanecen. */
 .conv-rows {

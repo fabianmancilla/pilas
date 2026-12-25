@@ -378,7 +378,7 @@ export async function deleteTasksNoted(list: { id: string; title: string }[]): P
 }
 
 /**
- * Archivar un proyecto (menú y su encabezado): sin confirmar, con «Deshacer». Sale del menú y queda en
+ * Archivar un proyecto (desde su Ficha): sin confirmar, con «Deshacer». Sale del menú y queda en
  * «Archivados»; si lo estabas viendo, vas a Inicio. No se puede con tareas trabajando (Rust lo dice).
  */
 export async function archiveProjectNoted(p: { id: string; name: string }): Promise<boolean> {
