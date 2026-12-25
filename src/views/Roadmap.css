@@ -61,7 +61,7 @@
   color: var(--text);
 }
 
-/* Planifica conmigo: una tarjeta de papel con su campo tallado. */
+/* Planifica conmigo: una tarjeta con su campo tallado. */
 .rm-plan {
   display: grid;
   gap: 10px;

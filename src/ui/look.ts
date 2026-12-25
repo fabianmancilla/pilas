@@ -1,7 +1,8 @@
 /**
  * Aspecto (Ajustes › General): tema, vidrio y movimiento. Se guarda en esta computadora y se aplica a la raíz
- * antes de pintar nada: `data-theme` (tokens.css › noche), `data-glass` y `data-motion`. «Sistema» sigue a
- * macOS o a Windows y cambia con Pilas abierta; las ventanas aparte se enteran por `storage`.
+ * antes de pintar nada: `data-theme` (tokens.css › noche), `data-glass` y `data-motion`. Pilas abre en noche
+ * (Penumbra); el botón de la cabecera del menú pasa a la versión clara. «Sistema» sigue a macOS o a Windows y cambia
+ * con Pilas abierta; las ventanas aparte se enteran por `storage`.
  */
 import { useSyncExternalStore } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -11,8 +12,10 @@ export type Look = {
   glass: "frost" | "solid";
   motion: "full" | "reduced";
 };
-const KEY = "pilas-aspecto";
-const DEFAULT: Look = { theme: "system", glass: "frost", motion: "full" };
+// La «-2» estrena Penumbra: el tema guardado con el diseño anterior no cuenta; el vidrio y el movimiento, sí.
+const KEY = "pilas-aspecto-2";
+const OLD = "pilas-aspecto";
+const DEFAULT: Look = { theme: "night", glass: "frost", motion: "full" };
 const query = (q: string) => (typeof matchMedia === "function" ? matchMedia(q) : null);
 const dark = query("(prefers-color-scheme: dark)");
 const opaque = query("(prefers-reduced-transparency: reduce)");
@@ -20,9 +23,10 @@ const still = query("(prefers-reduced-motion: reduce)");
 
 function load(): Look {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Look>;
+    const saved = localStorage.getItem(KEY);
+    const v = JSON.parse(saved ?? localStorage.getItem(OLD) ?? "{}") as Partial<Look>;
     return {
-      theme: v.theme === "day" || v.theme === "night" ? v.theme : "system",
+      theme: saved && (v.theme === "day" || v.theme === "system") ? v.theme : DEFAULT.theme,
       glass: v.glass === "solid" ? "solid" : "frost",
       motion: v.motion === "reduced" ? "reduced" : "full",
     };
@@ -88,6 +92,18 @@ export function setLook(patch: Partial<Look>, from?: Element | null) {
     .then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", pseudoElement: "::view-transition-new(root)" }))
     .catch(() => undefined);
 }
+
+/** Del oscuro al claro y de regreso, desde el botón que tocaste. */
+export const toggleTheme = (from?: Element | null) => setLook({ theme: isNight() ? "day" : "night" }, from);
+
+/** Avisa cuando cambia el aspecto, ya aplicado a la raíz (glass.ts). */
+export function onLook(fn: () => void) {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+
+/** ¿Hay vidrio? No, si pediste «Sólido» o el sistema pide menos transparencia. */
+export const useFrost = () => useSyncExternalStore(onLook, () => document.documentElement.dataset.glass !== "solid");
 
 export function useLook(): Look {
   return useSyncExternalStore(

@@ -187,12 +187,12 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--r-m);
+  border-radius: var(--r-pill);
   background: var(--well-bg);
   box-shadow: var(--sh-well);
 }
 .segmented > .ind {
-  border-radius: var(--r-s);
+  border-radius: var(--r-pill);
   background: var(--card);
   box-shadow: var(--sh-xs);
 }
@@ -205,7 +205,7 @@
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: var(--r-s);
+  border-radius: var(--r-pill);
   background: none;
   font: var(--w-name) var(--fs-ui) var(--font);
   color: var(--muted);
@@ -254,25 +254,25 @@
   font-size: var(--fs-meta);
 }
 
-/* ----- Carriles (tableros): columnas hundidas con tarjetas de papel; las comparten Proyecto › Tablero y
+/* ----- Carriles (tableros): columnas hundidas con tarjetas de vidrio; las comparten Proyecto › Tablero y
    la Ruta. Estados: `.can-drop` (se puede soltar), `.is-over` (encima), y en la tarjeta `.is-dragging` y
    `.drop-before` (aquí cae). ----- */
 .lanes {
   display: grid;
   grid-template-columns: repeat(var(--lanes, 3), minmax(var(--lane-min, 200px), 1fr));
-  gap: 12px;
+  gap: 14px;
   align-items: start;
   overflow-x: auto;
-  padding: 2px 2px 8px;
+  padding: 2px 2px 24px;
 }
 .lane {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
   min-height: 120px;
-  padding: 8px;
-  border-radius: var(--r-l);
+  padding: 10px;
+  border-radius: var(--r-m);
   background: var(--sunken);
   box-shadow: var(--sh-inset);
   transition: background var(--t-quick);

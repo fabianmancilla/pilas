@@ -1,14 +1,15 @@
 @import "./fonts.css";
 /*
- * Sistema de diseño · tokens (docs/DESIGN.md). Estilo: Celda. Zinc, y dos colores con un solo significado cada
- * uno: azul, trabaja Pilas; naranja, te toca a ti. Lo entregado va en tinta; el verde y el rojo quedan para las
- * diferencias de un archivo y las fallas.
- * Una sola luz, arriba a la izquierda: las sombras caen abajo y un poco a la derecha, los brillos van en los
- * cantos de arriba y de la izquierda. Solo lo que se presiona tiene relieve; las etiquetas son planas.
+ * Sistema de diseño · tokens (docs/DESIGN.md). Estilo: Penumbra. Vidrio en una habitación a media luz: un solo haz
+ * cruza la ventana, las piezas lo refractan y cada nivel deja ver el de atrás. La versión clara es el mismo vidrio de día.
+ * Dos colores con un solo significado cada uno: lila, trabaja Pilas; durazno, te toca a ti.
+ *
+ * El vidrio lo dibuja src/ui/glass.ts en un lienzo detrás de la interfaz; aquí van sus colores de respaldo (sin WebGL o
+ * con «Vidrio: Sólido») y todo lo que no es de vidrio.
  *
  * De aquí sale todo: fuera de este archivo no se escribe un color, un tamaño de letra ni un radio
- * (scripts/ui/tokens-test.ts). El día va en `:root`; la noche redefine lo mismo en `[data-theme="night"]`.
- * Quién los pone: src/ui/look.ts (Ajustes › General › Aspecto).
+ * (scripts/ui/tokens-test.ts). El día va en `:root`; la noche, que es con la que abre Pilas, redefine lo mismo en
+ * `[data-theme="night"]`. Quién los pone: src/ui/look.ts (el botón de la cabecera del menú, o Ajustes › General › Aspecto).
  */
 
 /* Paneles de orilla: una variable por panel (1 = afuera, 0 = recogido). De ella sale todo lo demás. */
@@ -23,123 +24,133 @@
   initial-value: 1;
 }
 
+/* Hasta dónde se desvanece lo que se desplaza: el lienzo las lee ya calculadas, en px (glass.ts). */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :root {
   color-scheme: light;
-  /* ----- Superficies: escritorio < papel (`--lienzo-bg`) < tarjeta. `--sunken` y `--code-bg`, hundidas ----- */
-  --desk: radial-gradient(1000px 620px at 2% -8%, #f4f7f6, transparent 62%), linear-gradient(160deg, #d6dddb, #c6cfcd);
-  --lienzo-bg: #fbfcfb;
-  --card: #ffffff;
-  --sunken: #eef1ef;
-  --code-bg: #f3f5f4;
-  --well-bg: #f0f3f1;
+  /* ----- Superficies: escritorio < hoja (`--lienzo-bg`) < tarjeta. `--sunken` y `--code-bg`, hundidas -----
+     `--card` deja ver lo de atrás; `--pop` es lo que flota (menús, diálogos): sólido, siempre encima de texto. */
+  --desk: radial-gradient(900px 700px at 58% -4%, #fdfaff, transparent 62%), radial-gradient(760px 620px at 104% 46%, rgba(143, 211, 218, 0.42), transparent 66%), linear-gradient(150deg, #ece7f4, #d8dbee 50%, #c3c9e2);
+  --lienzo-bg: #f3f3fa;
+  --card: rgba(255, 255, 255, 0.62);
+  --pop: #fbfafe;
+  --sunken: rgba(74, 72, 124, 0.075);
+  --code-bg: rgba(74, 72, 124, 0.075);
+  --well-bg: rgba(255, 255, 255, 0.86);
   /* Contenido ajeno (una página, un PDF, una imagen): blanco también de noche. */
   --page: #ffffff;
-  /* Con el cursor encima: sobre papel y sobre el menú. Elegido, en el menú. */
-  --hover: rgba(21, 25, 27, 0.05);
-  --hover-pane: rgba(255, 255, 255, 0.42);
-  --sel-bg: rgba(251, 252, 251, 0.9);
+  /* Con el cursor encima: sobre la hoja y sobre el menú. Elegido, en el menú. */
+  --hover: rgba(62, 58, 112, 0.07);
+  --hover-pane: rgba(62, 58, 112, 0.07);
+  --sel-bg: rgba(255, 255, 255, 0.72);
   /* Lo de atrás de un diálogo; el contorno que separa un globo de su ícono. */
-  --scrim: rgba(20, 26, 28, 0.3);
-  --halo: #e9eeec;
+  --scrim: rgba(38, 35, 66, 0.3);
+  --halo: #f1f0f9;
 
-  /* ----- Vidrio esmerilado: solo lo que flota sobre algo. Tres niveles y su canto de luz -----
-     `pane`, el menú (detrás no pasa nada: no gasta desenfoque) · `bar`, encabezado y zona de escribir ·
-     `float`, bandeja, paneles, avisos y visor. */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 -.12'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.2'/%3E%3C/svg%3E");
-  --pane-bg: var(--grain), rgba(246, 249, 248, 0.56);
-  --pane-over: var(--grain), #e9eeec;
-  --glass-bar: var(--grain), rgba(251, 252, 251, 0.64);
-  --glass: var(--grain), rgba(251, 252, 251, 0.74);
-  --blur-bar: blur(15px) saturate(1.8);
-  --blur: blur(24px) saturate(1.7) contrast(0.55) brightness(1.2);
-  --blur-scrim: blur(16px) saturate(1.3);
-  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 1px 0 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(21, 25, 27, 0.1),
-    0 18px 38px -20px rgba(21, 25, 27, 0.42);
+  /* ----- Vidrio de respaldo y lo que flota ----- */
+  --pane-bg: #eeedf7;
+  --pane-over: #f1f0f9;
+  --glass-bar: rgba(243, 243, 250, 0.9);
+  --glass: rgba(251, 250, 254, 0.9);
+  --blur-bar: blur(15px) saturate(1.4);
+  --blur: blur(24px) saturate(1.4);
+  --blur-scrim: blur(14px) saturate(1.1);
+  --sh-glass: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(62, 58, 112, 0.12), 0 18px 38px -20px rgba(62, 58, 112, 0.45);
   /* Lo que corre se enciende detrás del menú. */
-  --glow: rgba(63, 102, 255, 0.2);
-  --glow-you: rgba(221, 74, 23, 0.1);
+  --glow: rgba(125, 105, 214, 0.2);
+  --glow-you: rgba(240, 140, 90, 0.14);
 
   /* ----- Líneas y tinta ----- */
-  --hairline: rgba(21, 25, 27, 0.09);
-  --border: #dde2df;
-  --border-strong: #b9c2be;
-  --text: #15191b;
-  --text-2: #394144;
-  --muted: #566063;
-  --faint: #626c6f;
+  --hairline: rgba(62, 58, 112, 0.13);
+  --border: rgba(62, 58, 112, 0.18);
+  --border-strong: rgba(62, 58, 112, 0.36);
+  --text: #1d1b2d;
+  --text-2: #37344f;
+  --muted: #413e5a;
+  --faint: #4f4c68;
 
-  /* Lo elegido, lo encendido, el renglón bajo el cursor en una lista: gris, nunca azul. */
-  --pick: #e8ecea;
-  --pick-ink: #394144;
+  /* Lo elegido, lo encendido, el renglón bajo el cursor en una lista: gris, nunca lila. */
+  --pick: rgba(62, 58, 112, 0.1);
+  --pick-ink: #37344f;
 
   /* ----- Significado: `accent` es de Pilas y solo dice tres cosas (corre, la acción principal de la pantalla y el
      foco del teclado); `warn`, tuyo (te toca). Van en la marca, no en rellenos ni en letras (tokens-test.ts) -----
      Cada uno: el color, su fondo (`soft`), su línea (`line`) y su tinta para texto (`ink`). */
-  --accent: #2145c7;
-  --accent-soft: #e6ebfb;
-  --accent-line: #b7c4f0;
+  --accent: #5a4fbf;
+  --accent-soft: rgba(110, 96, 210, 0.14);
+  --accent-line: rgba(110, 96, 210, 0.34);
   --on-accent: #ffffff;
-  --ring: rgba(33, 69, 199, 0.42);
-  --focus-halo: 0 0 0 3px rgba(33, 69, 199, 0.22);
-  --warn: #dd4a17;
-  --warn-soft: #fef3ed;
-  --warn-tint: #fde2d5;
-  --warn-line: #f3c3ad;
-  --warn-ink: #a8380d;
-  --ok: #15191b;
-  --ok-soft: #e9edeb;
-  --ok-line: #b9c2be;
+  --ring: rgba(90, 79, 191, 0.46);
+  --focus-halo: 0 0 0 3px rgba(90, 79, 191, 0.22);
+  --warn: #cf5524;
+  --warn-soft: rgba(240, 130, 80, 0.12);
+  --warn-tint: rgba(240, 130, 80, 0.2);
+  --warn-line: rgba(207, 85, 36, 0.36);
+  --warn-ink: #8f3107;
+  --ok: #17643b;
+  --ok-soft: rgba(40, 150, 90, 0.13);
+  --ok-line: rgba(40, 150, 90, 0.34);
   --err: #ab1740;
-  --err-soft: #fbe9ee;
-  --err-line: #ecbccb;
+  --err-soft: rgba(210, 40, 90, 0.1);
+  --err-line: rgba(171, 23, 64, 0.32);
   --err-ink: #8c1034;
-  /* Tu mensaje: un bloque gris, a la derecha. */
-  --me-bg: #e6ebe9;
-  --me-ink: #15191b;
+  /* Tu mensaje: una pieza mate, a la derecha. */
+  --me-bg: rgba(255, 255, 255, 0.82);
+  --me-ink: #1d1b2d;
   /* Diferencias de un archivo. */
-  --add-bg: #e5f3ea;
-  --add-ink: #14572f;
-  --del-bg: #fbe9e8;
-  --del-ink: #8f2623;
+  --add-bg: rgba(40, 160, 95, 0.14);
+  --add-ink: #11502c;
+  --del-bg: rgba(214, 50, 80, 0.12);
+  --del-ink: #841c2f;
   /* Código: sobrio, sin arcoíris. */
-  --syn-key: #2145c7;
-  --syn-str: #1f6b45;
-  --syn-num: #a8380d;
-  --syn-name: #5a3d9e;
-  --syn-note: #687275;
+  --syn-key: #4b3fb3;
+  --syn-str: #17603a;
+  --syn-num: #963509;
+  --syn-name: #7c2f80;
+  --syn-note: #55526e;
   /* Para distinguir grupos (memoria, agentes): no dicen nada más. */
   --cat-0: #2f55b8;
-  --cat-1: #207a6b;
-  --cat-2: #a9661d;
-  --cat-3: #864a9f;
-  --cat-4: #ad3f55;
-  --cat-5: #4f7d2d;
-  --cat-6: #25719f;
-  --cat-7: #86702c;
-  --cat-8: #6065b0;
-  --cat-9: #2d7f86;
-  --cat-10: #90523a;
-  --cat-11: #5f696c;
+  --cat-1: #1d6d60;
+  --cat-2: #8f5414;
+  --cat-3: #7e4396;
+  --cat-4: #a5384d;
+  --cat-5: #456e27;
+  --cat-6: #1f668f;
+  --cat-7: #715e23;
+  --cat-8: #565aa6;
+  --cat-9: #266f75;
+  --cat-10: #854a33;
+  --cat-11: #565f68;
 
   /* ----- Avisos y ayudas: oscuros, siempre sobre todo lo demás ----- */
-  --note-bg: rgba(24, 29, 31, 0.82);
-  --note-err: rgba(130, 14, 46, 0.9);
-  --note-ink: #f3f6f4;
-  --note-btn: rgba(255, 255, 255, 0.14);
-  --note-btn-hover: rgba(255, 255, 255, 0.26);
-  --log-bg: #1a1f21;
-  --tip-bg: #15191b;
-  --label-bg: rgba(21, 25, 27, 0.76);
+  --note-bg: rgba(43, 40, 68, 0.92);
+  --note-err: rgba(130, 14, 46, 0.94);
+  --note-ink: #f7f4fc;
+  --note-btn: rgba(255, 255, 255, 0.16);
+  --note-btn-hover: rgba(255, 255, 255, 0.28);
+  --log-bg: #1d1f30;
+  --tip-bg: #2b2844;
+  --label-bg: rgba(29, 27, 45, 0.78);
 
   /* ----- Tipografía: una familia para todo; la mono, solo para comandos, rutas y tiempos ----- */
-  --font: "Atkinson Hyperlegible Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font: "Nunito Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --display: var(--font);
   /* Peso: se lee en normal; medio, para nombrar algo; semibold, solo títulos (uno por zona). `strong`, dentro de
      la prosa. La jerarquía sale primero del tamaño y del gris, no de la negrita. */
   --w-read: 400;
-  --w-name: 460;
-  --w-strong: 540;
-  --w-title: 560;
+  --w-name: 540;
+  --w-strong: 650;
+  --w-title: 600;
   --mono: "Atkinson Hyperlegible Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
   --w-display: var(--w-title);
   --ls-display: -0.018em;
@@ -155,60 +166,67 @@
      espera, la frase de una rutina). */
   --fs-hero: clamp(26px, 2.7vw, 38px);
   --fs-lead: clamp(21px, 1.8vw, 26px);
-  --w-hero: 330;
-  --w-lead: 380;
-  --ls-hero: -0.032em;
+  --w-hero: 390;
+  --w-lead: 460;
+  --ls-hero: -0.024em;
   --fs-brief: var(--fs-prose);
   --fs-status: var(--fs-ui);
 
-  /* ----- Radios: tecla de teclado · fila o etiqueta · control o tarjeta · superficie. El espacio va de 4 en 4 ----- */
-  --r-xs: 4px;
-  --r-s: 5px;
-  --r-m: 9px;
-  --r-l: 16px;
+  /* ----- Radios: tecla de teclado · etiqueta · fila, campo o tarjeta · panel · píldora de varios renglones · botón. El
+     espacio va de 4 en 4 ----- */
+  --r-xs: 5px;
+  --r-s: 8px;
+  --r-m: 14px;
+  --r-l: 20px;
+  --r-cap: 26px;
   --r-pill: 999px;
 
   /* ----- Ventana: el menú y la hoja flotan sobre el escritorio con `--gap` alrededor. En macOS los semáforos
      viven dentro del menú (.is-mac); `--cab-h`, el encabezado de una conversación ----- */
-  --gap: 10px;
-  --cab-h: 48px;
+  --gap: 12px;
+  --cab-h: 50px;
   --lights-inset: 0px;
 
-  /* ----- Volumen: una luz, arriba a la izquierda ----- */
-  --shade: rgb(21, 25, 27);
-  --sh-xs: 0 0 0 1px rgba(21, 25, 27, 0.08), 0 1px 2px rgba(21, 25, 27, 0.08);
-  --sh-sel: 0 0 0 1px rgba(21, 25, 27, 0.07), 0 2px 5px -2px rgba(21, 25, 27, 0.22);
-  --sh-card: 0 0 0 1px rgba(21, 25, 27, 0.09), 0 1px 2px rgba(21, 25, 27, 0.07), 0 10px 18px -12px rgba(21, 25, 27, 0.28);
-  --sh-md: 0 0 0 1px rgba(21, 25, 27, 0.1), 0 2px 5px rgba(21, 25, 27, 0.08), 0 18px 34px -14px rgba(21, 25, 27, 0.36);
-  --sh-float: var(--sh-glass), 0 30px 70px -24px rgba(0, 0, 0, 0.55);
-  --sh-lienzo: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(21, 25, 27, 0.09), 0 2px 3px rgba(21, 25, 27, 0.06), 0 22px 40px -22px rgba(21, 25, 27, 0.4);
-  --sh-page: 0 0 0 1px rgba(21, 25, 27, 0.08), 0 8px 22px -6px rgba(21, 25, 27, 0.16);
-  --sh-note: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 34px -10px rgba(0, 0, 0, 0.55);
-  --sh-inset: inset 0 1px 2px rgba(21, 25, 27, 0.08);
-  --sh-well: inset 1px 1px 3px rgba(21, 25, 27, 0.13), inset -1px -1px 1px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(21, 25, 27, 0.05);
+  /* ----- Volumen de respaldo y de lo sólido: una luz, arriba a la izquierda ----- */
+  --shade: rgb(44, 41, 84);
+  --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(62, 58, 112, 0.11), 0 1px 2px rgba(62, 58, 112, 0.1);
+  --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(62, 58, 112, 0.12);
+  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(62, 58, 112, 0.11), 0 12px 22px -14px rgba(62, 58, 112, 0.36);
+  --sh-md: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(62, 58, 112, 0.14), 0 20px 40px -16px rgba(62, 58, 112, 0.46);
+  --sh-float: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(62, 58, 112, 0.14), 0 30px 70px -24px rgba(44, 41, 84, 0.6);
+  --sh-lienzo: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(62, 58, 112, 0.12), 0 22px 40px -22px rgba(62, 58, 112, 0.46);
+  --sh-page: 0 0 0 1px rgba(62, 58, 112, 0.1), 0 8px 22px -6px rgba(62, 58, 112, 0.2);
+  --sh-note: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 14px 34px -10px rgba(29, 27, 45, 0.55);
+  --sh-inset: inset 0 0 0 1px rgba(62, 58, 112, 0.07);
+  --sh-well: inset 0 0 0 1px rgba(62, 58, 112, 0.17);
 
-  /* ----- Teclas: cada botón se mete en su carril (`--groove`). `key`, la clara; `kp`, la principal ----- */
-  --groove: 0 0 0 1px rgba(16, 20, 22, 0.2), 1px 2px 4px rgba(16, 20, 22, 0.12), 3px 6px 14px -3px rgba(16, 20, 22, 0.16);
-  --key-bg: linear-gradient(150deg, #ffffff, #edf0ee);
-  --key-bg-hover: linear-gradient(150deg, #ffffff, #f6f8f7);
-  --key-bg-on: linear-gradient(150deg, #e4e8e6, #f4f6f5);
-  --sh-key: inset 1px 1px 0 #ffffff, inset -1px -1px 1px rgba(21, 25, 27, 0.12), var(--groove);
-  --sh-key-on: inset 2px 2px 4px rgba(21, 25, 27, 0.2), inset -1px -1px 2px rgba(255, 255, 255, 0.9), var(--groove);
-  --kp-bg: linear-gradient(150deg, #3a5fe4, #1b39ab);
-  --kp-bg-hover: linear-gradient(150deg, #4a6ef0, #2145c0);
-  --kp-bg-on: linear-gradient(150deg, #19359f, #2f53d6);
+  /* ----- Botones de respaldo. `key`, el neutro; `kp`, el principal ----- */
+  --groove: 0 0 0 1px rgba(62, 58, 112, 0.16), 0 6px 12px -7px rgba(62, 58, 112, 0.4);
+  --key-bg: linear-gradient(150deg, #ffffff, #eeedf8);
+  --key-bg-hover: linear-gradient(150deg, #ffffff, #f7f6fd);
+  --key-bg-on: linear-gradient(150deg, #e5e3f3, #f3f2fa);
+  --sh-key: inset 0 1px 0 #ffffff, var(--groove);
+  --sh-key-on: inset 0 1px 3px rgba(62, 58, 112, 0.24), var(--groove);
+  --kp-bg: linear-gradient(150deg, #7163cd, #5449b0 55%, #7a5fbd);
+  --kp-bg-hover: linear-gradient(150deg, #7a6cd6, #5d52bb 55%, #8368c6);
+  --kp-bg-on: linear-gradient(150deg, #5a4fb8, #4b409f 55%, #6951aa);
   --kp-ink: #ffffff;
-  --kp-seam: rgba(255, 255, 255, 0.26);
-  --kp-edge: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 1px rgba(5, 14, 54, 0.45);
-  --kp-edge-on: inset 2px 2px 5px rgba(5, 14, 54, 0.5);
+  --kp-seam: rgba(255, 255, 255, 0.3);
+  /* Una tecla de atajo sobre un botón de color. */
+  --kp-kbd: rgba(20, 14, 50, 0.3);
+  --kp-edge: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  --kp-edge-on: inset 0 1px 4px rgba(20, 14, 60, 0.4);
   --sh-kp: var(--kp-edge), var(--groove);
   --sh-kp-on: var(--kp-edge-on), var(--groove);
-  /* La cápsula: la tecla grande que sostiene la caja de escribir; dentro, controles planos. */
-  --cap-bg: var(--key-bg);
-  --sh-cap: var(--sh-key), 0 14px 30px -14px rgba(21, 25, 27, 0.4);
+  /* La cápsula que sostiene la caja de escribir; dentro, controles planos. */
+  --cap-bg: rgba(255, 255, 255, 0.86);
+  --sh-cap: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(62, 58, 112, 0.15), 0 14px 30px -16px rgba(62, 58, 112, 0.45);
   /* La perilla de un interruptor. */
-  --knob: linear-gradient(150deg, #ffffff, #e6eae8);
-  --sh-knob: 0 1px 2px rgba(21, 25, 27, 0.35), inset 1px 1px 0 #ffffff;
+  --knob: linear-gradient(150deg, #ffffff, #ebe9f6);
+  --sh-knob: 0 1px 3px rgba(44, 41, 84, 0.4);
+  /* La gota de lo que corre, sin lienzo: el líquido y el vidrio. */
+  --gota: #6f62d2;
+  --gota-glass: rgba(110, 96, 210, 0.18);
 
   /* ----- Movimiento: entrar 220–450 ms, salir la mitad. `spring` solo para lo que tocas o lo que viaja ----- */
   --t-press: 80ms;
@@ -228,130 +246,160 @@
   background: var(--desk) fixed;
 }
 
-/* ===== La noche: lo mismo, con otra luz. El brillo de los cantos baja y las sombras se vuelven más hondas. ===== */
+/* ===== La noche: Penumbra. Con esta abre Pilas. ===== */
 :root[data-theme="night"] {
   color-scheme: dark;
-  --desk: radial-gradient(1000px 620px at 2% -8%, #2a3235, transparent 62%), linear-gradient(160deg, #1a1f21, #121617);
-  --lienzo-bg: #212729;
-  --card: #293033;
-  --sunken: #1b2022;
-  --code-bg: #1c2123;
-  --well-bg: #1b2022;
-  --hover: rgba(255, 255, 255, 0.055);
-  --hover-pane: rgba(255, 255, 255, 0.06);
-  --sel-bg: rgba(48, 57, 60, 0.92);
-  --scrim: rgba(8, 11, 12, 0.5);
-  --halo: #262e30;
+  --desk: radial-gradient(900px 700px at 60% -4%, #5a4d6e, transparent 62%), radial-gradient(760px 620px at 104% 46%, rgba(32, 92, 108, 0.62), transparent 66%), linear-gradient(150deg, #4a3f5e, #292a43 48%, #161827);
+  --lienzo-bg: #2f2f48;
+  --card: rgba(200, 196, 240, 0.09);
+  --pop: #36354f;
+  --sunken: rgba(9, 9, 24, 0.3);
+  --code-bg: rgba(9, 9, 24, 0.34);
+  --well-bg: rgba(190, 184, 222, 0.24);
+  --hover: rgba(255, 255, 255, 0.08);
+  --hover-pane: rgba(255, 255, 255, 0.08);
+  --sel-bg: rgba(255, 255, 255, 0.11);
+  --scrim: rgba(7, 7, 16, 0.56);
+  --halo: #3b394f;
 
-  --pane-bg: var(--grain), rgba(38, 46, 49, 0.52);
-  --pane-over: var(--grain), #1f2628;
-  --glass-bar: var(--grain), rgba(33, 40, 42, 0.78);
-  --glass: var(--grain), rgba(38, 45, 48, 0.74);
-  --blur: blur(24px) saturate(1.6) contrast(0.6) brightness(0.6);
-  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 1px 0 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.5),
-    0 22px 44px -18px rgba(0, 0, 0, 0.75);
-  --glow: rgba(63, 102, 255, 0.18);
-  --glow-you: rgba(255, 141, 95, 0.09);
+  --pane-bg: #37354d;
+  --pane-over: #35344d;
+  --glass-bar: rgba(50, 48, 74, 0.9);
+  --glass: rgba(50, 48, 74, 0.92);
+  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 0 1px rgba(255, 255, 255, 0.1), 0 22px 44px -18px rgba(7, 7, 15, 0.8);
+  --glow: rgba(125, 105, 194, 0.26);
+  --glow-you: rgba(255, 171, 132, 0.1);
 
-  --hairline: rgba(255, 255, 255, 0.09);
-  --border: #394346;
-  --border-strong: #566266;
-  --text: #eaeeec;
-  --text-2: #c5cdcb;
-  --muted: #a3afae;
-  --faint: #929d9d;
-  --pick: #343e41;
-  --pick-ink: #c5cdcb;
+  --hairline: rgba(255, 255, 255, 0.12);
+  --border: rgba(255, 255, 255, 0.17);
+  --border-strong: rgba(255, 255, 255, 0.34);
+  --text: #faf7fc;
+  --text-2: #ece9f3;
+  --muted: #e6e2ef;
+  --faint: #e0dcea;
+  --pick: rgba(255, 255, 255, 0.1);
+  --pick-ink: #ece9f3;
 
-  --accent: #93acff;
-  --accent-soft: #2a3557;
-  --accent-line: #465a94;
-  --on-accent: #10162b;
-  --ring: rgba(139, 166, 255, 0.5);
-  --focus-halo: 0 0 0 3px rgba(139, 166, 255, 0.26);
-  --warn: #ff8d5f;
-  --warn-soft: #33261f;
-  --warn-tint: #4a3226;
-  --warn-line: #6b4331;
-  --warn-ink: #ffb595;
-  --ok: #eaeeec;
-  --ok-soft: #313a3d;
-  --ok-line: #566266;
-  --err: #ff8aa4;
-  --err-soft: #3a222a;
-  --err-line: #6d3645;
-  --err-ink: #ffb0c1;
-  --me-bg: #374145;
-  --me-ink: #eaeeec;
-  --add-bg: #1c3628;
-  --add-ink: #9fe3b8;
-  --del-bg: #3d2424;
-  --del-ink: #ffb3b0;
-  --syn-key: #93acff;
-  --syn-str: #8fd6a9;
-  --syn-num: #ffb595;
-  --syn-name: #cbb2ff;
-  --syn-note: #929d9d;
-  --cat-0: #8ea8f5;
-  --cat-1: #69c4b3;
-  --cat-2: #e0a462;
-  --cat-3: #cf9ae4;
-  --cat-4: #ef94a6;
-  --cat-5: #a3cf80;
-  --cat-6: #7fbde6;
-  --cat-7: #d3bd74;
-  --cat-8: #abb0f0;
-  --cat-9: #7ccbd2;
-  --cat-10: #dba084;
-  --cat-11: #aab4b6;
+  --accent: #c9c2f7;
+  --accent-soft: rgba(201, 194, 247, 0.17);
+  --accent-line: rgba(201, 194, 247, 0.34);
+  --on-accent: #241f48;
+  --ring: rgba(201, 194, 247, 0.56);
+  --focus-halo: 0 0 0 3px rgba(201, 194, 247, 0.24);
+  --warn: #ffb48f;
+  --warn-soft: rgba(255, 171, 132, 0.12);
+  --warn-tint: rgba(255, 171, 132, 0.22);
+  --warn-line: rgba(255, 171, 132, 0.36);
+  --warn-ink: #ffd8c4;
+  --ok: #9bf0bb;
+  --ok-soft: rgba(155, 240, 187, 0.13);
+  --ok-line: rgba(155, 240, 187, 0.32);
+  --err: #ffc8d0;
+  --err-soft: rgba(255, 159, 174, 0.14);
+  --err-line: rgba(255, 159, 174, 0.34);
+  --err-ink: #ffd3da;
+  --me-bg: rgba(122, 115, 158, 0.55);
+  --me-ink: #faf7fc;
+  --add-bg: rgba(134, 232, 171, 0.12);
+  --add-ink: #c8f5d9;
+  --del-bg: rgba(255, 159, 174, 0.13);
+  --del-ink: #ffd3da;
+  --syn-key: #cdc6fb;
+  --syn-str: #a9edc4;
+  --syn-num: #ffcdb2;
+  --syn-name: #f1bfe9;
+  --syn-note: #c9c5d8;
+  --cat-0: #a9bcfa;
+  --cat-1: #83d6c6;
+  --cat-2: #ecba80;
+  --cat-3: #dcb0ee;
+  --cat-4: #f6a9b8;
+  --cat-5: #b5da97;
+  --cat-6: #98ccee;
+  --cat-7: #dfcb8b;
+  --cat-8: #bcc0f6;
+  --cat-9: #96d8de;
+  --cat-10: #e7b39b;
+  --cat-11: #c2c6d4;
 
-  --note-bg: rgba(58, 67, 70, 0.84);
-  --note-err: rgba(126, 30, 56, 0.92);
-  --log-bg: #14181a;
-  --tip-bg: #3a4447;
-  --label-bg: rgba(12, 15, 16, 0.8);
+  --note-bg: rgba(66, 63, 94, 0.95);
+  --note-err: rgba(126, 30, 62, 0.95);
+  --log-bg: #171929;
+  --tip-bg: #474463;
+  --label-bg: rgba(12, 12, 24, 0.8);
 
-  --shade: rgb(0, 0, 0);
-  --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.35);
-  --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.4);
-  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.35), 0 10px 18px -12px rgba(0, 0, 0, 0.6);
-  --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.45), 0 18px 34px -14px rgba(0, 0, 0, 0.75);
-  --sh-lienzo: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.45), 0 24px 44px -20px rgba(0, 0, 0, 0.7);
-  --sh-page: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 8px 22px -6px rgba(0, 0, 0, 0.6);
-  --sh-inset: inset 0 1px 2px rgba(0, 0, 0, 0.35);
-  --sh-well: inset 1px 1px 3px rgba(0, 0, 0, 0.45), inset -1px -1px 1px rgba(255, 255, 255, 0.04), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --groove: 0 0 0 1px rgba(0, 0, 0, 0.5), 1px 2px 5px rgba(0, 0, 0, 0.35);
-  --key-bg: linear-gradient(150deg, #3a4448, #293134);
-  --key-bg-hover: linear-gradient(150deg, #434e52, #30393c);
-  --key-bg-on: linear-gradient(150deg, #232a2d, #323b3e);
-  --sh-key: inset 1px 1px 0 rgba(255, 255, 255, 0.13), inset -1px -1px 1px rgba(0, 0, 0, 0.4), var(--groove);
-  --sh-key-on: inset 2px 2px 4px rgba(0, 0, 0, 0.5), inset -1px -1px 1px rgba(255, 255, 255, 0.05), var(--groove);
-  --kp-bg: linear-gradient(150deg, #5072ec, #2c4cc4);
-  --kp-bg-hover: linear-gradient(150deg, #5b7df4, #3455d0);
-  --kp-bg-on: linear-gradient(150deg, #2541ad, #4163de);
-  --kp-edge: inset 1px 1px 0 rgba(255, 255, 255, 0.28), inset -1px -1px 1px rgba(5, 14, 54, 0.6);
-  --knob: linear-gradient(150deg, #eef2f0, #b9c3c0);
-  --sh-knob: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shade: rgb(7, 7, 15);
+  --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 24px -14px rgba(7, 7, 15, 0.72);
+  --sh-md: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.12), 0 22px 42px -16px rgba(7, 7, 15, 0.86);
+  --sh-float: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.13), 0 34px 76px -22px rgba(3, 3, 10, 0.9);
+  --sh-lienzo: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 44px -20px rgba(7, 7, 15, 0.8);
+  --sh-page: 0 0 0 1px rgba(7, 7, 15, 0.5), 0 8px 22px -6px rgba(7, 7, 15, 0.6);
+  --sh-inset: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --sh-well: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  --groove: 0 0 0 1px rgba(255, 255, 255, 0.13), 0 7px 14px -7px rgba(7, 7, 15, 0.8);
+  --key-bg: linear-gradient(150deg, #5a5574, #454160);
+  --key-bg-hover: linear-gradient(150deg, #655f80, #4f4a6c);
+  --key-bg-on: linear-gradient(150deg, #3f3b58, #4e496a);
+  --sh-key: inset 0 1px 0 rgba(255, 255, 255, 0.18), var(--groove);
+  --sh-key-on: inset 0 1px 4px rgba(7, 7, 15, 0.55), var(--groove);
+  --kp-bg: linear-gradient(150deg, #6d5db4, #4a429e 55%, #7a5fae);
+  --kp-bg-hover: linear-gradient(150deg, #7868bf, #544baa 55%, #856ab9);
+  --kp-bg-on: linear-gradient(150deg, #574aa0, #40388c 55%, #67509a);
+  --cap-bg: rgba(150, 143, 186, 0.34);
+  --sh-cap: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.13), 0 14px 30px -14px rgba(7, 7, 15, 0.8);
+  --knob: linear-gradient(150deg, #ffffff, #d9d4ea);
+  --gota: #b3a9f2;
+  --gota-glass: rgba(255, 255, 255, 0.16);
 }
 
 /* ===== «Vidrio: Sólido» (o «Reducir transparencia» del sistema): las mismas piezas, sin ver a través. ===== */
 :root[data-glass="solid"] {
-  --grain: linear-gradient(transparent, transparent);
-  --pane-bg: #e6ebe9;
   --glass-bar: var(--lienzo-bg);
-  --glass: var(--card);
+  --glass: var(--pop);
   --blur-bar: none;
   --blur: none;
   --blur-scrim: none;
   --glow: transparent;
   --glow-you: transparent;
-  --scrim: rgba(14, 18, 20, 0.52);
-  --note-bg: #1c2224;
-  --note-err: #7e1130;
+  --note-bg: var(--tip-bg);
 }
-:root[data-theme="night"][data-glass="solid"] {
-  --pane-bg: #1e2426;
-  --note-bg: #3a4447;
+
+/* ===== El vidrio lo dibuja el lienzo (src/ui/glass.ts) =====
+   Cada pieza de su lista lleva `data-gl` y suelta aquí su fondo. Lo que se desplaza se desvanece en las orillas; el lienzo
+   recorta con las mismas medidas, que por eso son variables: 14 px arriba y 26 abajo, desde `--fade-top` y `--fade-bottom`. */
+.glass {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+:root:not(.gpu) .glass {
+  display: none;
+}
+:root.gpu .app {
+  background: none;
+}
+:root.gpu [data-gl] {
+  border-color: transparent !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+:root.gpu [data-gl="slab"] .glow {
+  mix-blend-mode: screen;
+}
+/* Letra blanca sobre vidrio de color: una sombra corta la separa del brillo. */
+:root.gpu :is([data-gl="violet"], [data-gl="teal"], [data-gl="solid"]) {
+  color: var(--kp-ink) !important;
+  text-shadow: 0 1px 2px rgba(20, 14, 50, 0.35);
+}
+:is(.scroll, .stream.conv-scroll, .stream.results-stream) {
+  -webkit-mask-image: linear-gradient(transparent var(--fade-top), #000 calc(var(--fade-top) + 14px), #000 calc(100% - var(--fade-bottom) - 26px), transparent calc(100% - var(--fade-bottom)));
+  mask-image: linear-gradient(transparent var(--fade-top), #000 calc(var(--fade-top) + 14px), #000 calc(100% - var(--fade-bottom) - 26px), transparent calc(100% - var(--fade-bottom)));
 }
 
 /* Lo que el navegador pone en 700. */

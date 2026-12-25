@@ -3,47 +3,43 @@
  * va adelgazando pantalla por pantalla.
  */
 
-/* ----- Filo: de quién es el turno, en 3 px (src/ui/Badge.tsx). Lo lleno sube desde abajo ----- */
+/* ----- Estado: de quién es el turno (src/ui/Badge.tsx › Filo). Una gota con líquido, un punto o una palomita, siempre en
+   la misma casilla (`--s`). Con lienzo, la gota la dibuja glass.ts; esto es su respaldo. ----- */
 .filo {
+  --s: 18px;
   position: relative;
-  display: block;
+  display: grid;
+  place-items: center;
   flex: none;
   justify-self: center;
-  width: 3px;
-  height: 16px;
-  overflow: hidden;
-  border-radius: 2px;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
   color: var(--accent);
-  background: color-mix(in srgb, currentColor 26%, transparent);
-  transition: color 300ms, background-color 300ms;
 }
 .filo > i {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.filo:is(.is-turn, .is-fail) > i {
   background: currentColor;
-  transform-origin: 50% 100%;
-  transition: transform 600ms var(--ease-out);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
+}
+.filo:is(.is-work, .is-queue) {
+  background: var(--gota-glass);
+  box-shadow: var(--sh-xs);
 }
 .filo.is-work > i {
-  transform: scaleY(var(--k, 1));
-}
-.filo.is-work > i::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--card) 85%, transparent), transparent);
-  transform: translateY(100%);
-  animation: filo-up 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(to top, var(--gota) calc(var(--k, 0.5) * 100%), transparent 0);
 }
 .filo.is-open > i {
-  height: 45%;
-  transform: none;
-  animation: filo-sway 1.5s ease-in-out infinite alternate;
+  animation: filo-sway 1.6s ease-in-out infinite alternate;
 }
-.filo.is-open > i::after {
-  content: none;
+.filo[data-gl] > i {
+  display: none;
 }
 .filo.is-turn {
   color: var(--warn);
@@ -52,27 +48,17 @@
   color: var(--err);
 }
 .filo.is-done {
-  color: var(--faint);
+  color: var(--ok);
 }
-.filo.is-queue {
-  color: var(--muted);
-  background: repeating-linear-gradient(currentColor 0 3px, transparent 3px 5.5px);
-}
-.filo.is-seen {
-  background: none;
+.filo.is-done > .ic {
+  stroke-width: 2.6;
 }
 .filo:is(.is-queue, .is-seen) > i {
   display: none;
 }
-@keyframes filo-up {
-  70%,
-  100% {
-    transform: translateY(-100%);
-  }
-}
 @keyframes filo-sway {
   to {
-    transform: translateY(122%);
+    opacity: 0.5;
   }
 }
 
@@ -116,12 +102,12 @@
 /* ----- Botones: dos tamaños (32 y 28) y cuatro variantes. Perillas en su carril «Profundo». ----- */
 .btn {
   height: 32px;
-  padding: 0 12px;
+  padding: 0 14px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: var(--r-m);
+  border-radius: var(--r-pill);
   font: var(--w-name) var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
@@ -173,7 +159,7 @@
 }
 .btn--sm {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   font-size: var(--fs-meta);
 }
 .btn:focus-visible {
@@ -214,23 +200,31 @@
 .split-btn {
   position: relative;
   display: inline-flex;
-  border-radius: var(--r-m);
+  border-radius: var(--r-pill);
   box-shadow: var(--groove);
 }
 .split-btn > .btn--primary {
   box-shadow: var(--kp-edge);
 }
 .split-btn > .btn--primary:first-child {
-  border-radius: var(--r-m) 0 0 var(--r-m);
+  border-radius: var(--r-pill) 0 0 var(--r-pill);
 }
 .split-btn > .btn--primary.split-caret {
-  border-radius: 0 var(--r-m) var(--r-m) 0;
+  border-radius: 0 var(--r-pill) var(--r-pill) 0;
   padding: 0 9px;
   box-shadow: inset 1px 0 0 var(--kp-seam), var(--kp-edge);
 }
 .split-btn > .btn--primary:is(:active, .is-pressed) {
   background: var(--kp-bg-on);
   box-shadow: var(--kp-edge-on);
+}
+/* Con lienzo, las dos mitades comparten una sola pieza de vidrio: la del contenedor. */
+.split-btn[data-gl] > .btn {
+  background: none;
+  box-shadow: none;
+}
+.split-btn[data-gl] > .split-caret {
+  box-shadow: inset 1px 0 0 var(--kp-seam);
 }
 .split-btn > .btn--primary.split-caret:is(:active, .is-pressed) {
   box-shadow: inset 1px 0 0 var(--kp-seam), var(--kp-edge-on);
@@ -254,7 +248,7 @@
   overflow-wrap: anywhere;
   padding: 4px;
   border-radius: var(--r-m);
-  background: var(--card);
+  background: var(--pop);
   box-shadow: var(--sh-md);
   transform-origin: 100% 100%;
   animation: menu-in var(--t-quick) var(--ease-out);
@@ -548,8 +542,7 @@
 }
 /* Trabajando y En cola (la línea de estado de la conversación, F5.3). */
 .state-badge .filo {
-  height: 11px;
-  margin: 0 1px 0 2px;
+  --s: 14px;
 }
 .state-badge--queued {
   color: var(--muted);
@@ -606,7 +599,7 @@
   font-size: var(--fs-micro);
 }
 
-/* Contadores: el número, sin caja. Naranja = te necesita; lo demás, gris. */
+/* Contadores: el número, sin caja. Durazno = te necesita; lo demás, gris. */
 .counter {
   display: inline-block;
   flex: none;
@@ -743,9 +736,6 @@
   font-size: var(--fs-ui);
   color: var(--text);
 }
-.well::placeholder {
-  color: var(--faint);
-}
 .well:focus {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -766,7 +756,7 @@
   font-weight: var(--w-read);
   color: var(--muted);
 }
-/* Se sabe que se toca por su subrayado, no por el azul. */
+/* Se sabe que se toca por su subrayado, no por el color. */
 .linkbtn {
   padding: 0;
   border: 0;
@@ -799,7 +789,7 @@
   gap: 10px;
   padding: 0 18px;
   border-radius: inherit;
-  background: color-mix(in srgb, var(--card) 94%, transparent);
+  background: color-mix(in srgb, var(--pop) 95%, transparent);
   font: var(--w-read) var(--fs-body)/1.2 var(--font);
   color: var(--text);
   animation: fade-in var(--t-quick) var(--ease-out) both;
@@ -1025,7 +1015,7 @@
 .palette-overlay { background: var(--scrim); -webkit-backdrop-filter: var(--blur-scrim); backdrop-filter: var(--blur-scrim); animation: fade-in var(--t-quick) var(--ease-out); }
 .palette { border: 0; box-shadow: var(--sh-float); animation: rise-in var(--t-move) var(--ease-out); }
 .palette [cmdk-list] { scroll-padding-top: 6px; }
-.palette [cmdk-group-heading] { position: sticky; top: 0; z-index: 1; background: var(--card); }
+.palette [cmdk-group-heading] { position: sticky; top: 0; z-index: 1; background: var(--pop); }
 
 /* ===== v1 · Barrido (fase 5): iconos donde había glifos de texto ===== */
 .sys.is-fail { display: flex; align-items: flex-start; gap: 6px; }
@@ -1136,7 +1126,7 @@ button.fold-h:focus-visible {
   gap: 6px;
   padding: 10px;
   border-radius: var(--r-m);
-  background: var(--card);
+  background: var(--pop);
   box-shadow: var(--sh-md);
   color: var(--text);
   animation: menu-in var(--t-quick) var(--ease-out);

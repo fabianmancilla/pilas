@@ -634,7 +634,7 @@ export function ChatWindow({
             {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
             {p.kind === "say" && before && before !== "say" && (
               <div className="who pilas" aria-label="Pilas">
-                <BrandMark size={18} />
+                <BrandMark size={14} />
                 Pilas
               </div>
             )}

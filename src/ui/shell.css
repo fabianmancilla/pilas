@@ -1,14 +1,14 @@
 /*
- * Estructura de la ventana (docs/DESIGN.md › Ventana): sobre el escritorio flotan el menú, de vidrio, y la hoja,
- * de papel, con `--gap` alrededor; en una conversación se suma la orilla derecha (Ficha o Artifacts).
+ * Estructura de la ventana (docs/DESIGN.md › Ventana): sobre la luz del fondo flotan el menú y la hoja, dos placas de
+ * vidrio, con `--gap` alrededor; en una conversación se suma la orilla derecha (Ficha o Artifacts).
  * El menú se recoge hasta sus íconos; la orilla derecha sale de la pantalla. Cada panel se mueve con UNA variable
  * registrada (--side-k, --now-k: 1 = afuera, 0 = recogido) y todo sale de ella: el ancho de su columna, la
  * posición de lo que lleva y qué tanto se ve cada cosa.
  */
 .app {
-  --rail: 60px;
+  --rail: 62px;
   --side-w: 276px;
-  --now-w: 300px;
+  --now-w: 312px;
   --side-k: 1;
   --now-k: 1;
   /* Cuánto baja lo del menú recogido para dejar libres los semáforos (macOS). */
@@ -82,12 +82,12 @@
   background: var(--pane-bg);
   box-shadow: var(--sh-glass);
 }
-/* Artifacts se lee como la hoja: papel, no vidrio. */
+/* Artifacts se lee como la hoja. */
 .app.has-preview > .now-panel {
   background: var(--lienzo-bg);
   box-shadow: var(--sh-lienzo);
 }
-/* La hoja: donde se lee y se trabaja. Papel con canto y sombra. */
+/* La hoja: donde se lee y se trabaja. */
 .lienzo {
   border-radius: var(--r-l);
   background: var(--lienzo-bg);
@@ -129,7 +129,8 @@
   filter: grayscale(1) opacity(0.55);
 }
 
-/* ----- El encabezado de una conversación: vidrio sobre la hoja; lo que lees pasa por debajo ----- */
+/* ----- El encabezado de una conversación. Con lienzo no lleva fondo: lo que lees se desvanece antes de llegar a él
+   (work.css › `--fade-top`); sin lienzo, pasa por debajo y se empaña ----- */
 .cab-bar {
   position: absolute;
   inset: 0 0 auto;
@@ -143,6 +144,11 @@
   background: var(--glass-bar);
   -webkit-backdrop-filter: var(--blur-bar);
   backdrop-filter: var(--blur-bar);
+}
+:root.gpu .cab-bar {
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* ----- Menú ----- */
@@ -203,18 +209,19 @@
 .nav-panel > :not(.glow) {
   position: relative;
 }
+/* Recogido, la cabecera baja para el asa (macOS) y un renglón más para el botón de claro u oscuro. */
 .nav-head {
   flex: none;
-  height: calc(44px + var(--head-drop) * (1 - var(--side-k)));
+  height: calc(48px + (var(--head-drop) + 32px) * (1 - var(--side-k)));
 }
 .nav-brand {
   position: absolute;
-  left: max(14px, var(--lights-inset));
-  top: 8px;
+  left: max(18px, var(--lights-inset));
+  top: 9px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
+  gap: 9px;
+  height: 30px;
   color: var(--text);
   white-space: nowrap;
   opacity: var(--full);
@@ -226,10 +233,38 @@
   flex: none;
   display: block;
 }
-.nav-brand .brand-word {
+.brand-word {
   flex: none;
-  display: block;
-  margin-top: 1px;
+  font: var(--w-strong) var(--fs-title)/1 var(--font);
+  letter-spacing: var(--ls-display);
+}
+/* Mientras algo trabaja, las dos pilas del logo se encienden por turnos. */
+.brand-mark .b {
+  opacity: 0.62;
+}
+.brand-mark.is-live > .a {
+  animation: cell-a 2.6s ease-in-out infinite;
+}
+.brand-mark.is-live > .b {
+  animation: cell-b 2.6s ease-in-out infinite;
+}
+@keyframes cell-a {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes cell-b {
+  50% {
+    opacity: 1;
+  }
+}
+/* Claro u oscuro: junto al asa; con el menú recogido, debajo de ella. */
+.nav-panel .theme-btn {
+  position: absolute;
+  top: calc(8px + (var(--head-drop) + 32px) * (1 - var(--side-k)));
+  right: calc(42px + (var(--rail) / 2 - 57px) * (1 - var(--side-k)));
+  width: 30px;
+  height: 30px;
 }
 .nav-brand .test-tag {
   padding: 3px 6px;
@@ -243,7 +278,7 @@
 .edge-handle {
   --t: clamp(0, calc((0.35 - var(--side-k)) / 0.35), 1);
   position: absolute;
-  top: calc(5px + var(--head-drop) * (1 - var(--side-k)));
+  top: calc(6px + var(--head-drop) * (1 - var(--side-k)));
   right: calc(6px + (var(--rail) / 2 - 23px) * (1 - var(--side-k)));
   width: 34px;
   height: 34px;
@@ -294,7 +329,7 @@
   flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  padding: 2px 10px 6px;
+  padding: 2px 12px 6px;
 }
 .newtask {
   display: flex;
@@ -302,13 +337,13 @@
   gap: 8px;
   height: 36px;
   min-width: 0;
-  padding: 0 calc(10px + (var(--rail) / 2 - 28px) * (1 - var(--side-k)));
+  padding: 0 calc(14px + (var(--rail) / 2 - 34px) * (1 - var(--side-k)));
   overflow: hidden;
   border: 0;
-  border-radius: var(--r-m);
-  color: var(--text);
-  background: var(--key-bg);
-  box-shadow: var(--sh-key);
+  border-radius: var(--r-pill);
+  color: var(--kp-ink);
+  background: var(--kp-bg);
+  box-shadow: var(--sh-kp);
   font: var(--w-name) var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
@@ -318,7 +353,7 @@
   transition: transform var(--t-panel) var(--ease-spring);
 }
 .newtask:hover {
-  background: var(--key-bg-hover);
+  background: var(--kp-bg-hover);
 }
 .newtask:hover .ic {
   transform: rotate(90deg);
@@ -328,8 +363,8 @@
   transition-duration: var(--t-press);
 }
 .newtask:is(:active, .is-pressed) {
-  background: var(--key-bg-on);
-  box-shadow: var(--sh-key-on);
+  background: var(--kp-bg-on);
+  box-shadow: var(--sh-kp-on);
 }
 .newtask:focus-visible {
   outline: 2px solid var(--accent);
@@ -340,16 +375,13 @@
   padding: 1px 5px;
   border: 0;
   border-radius: var(--r-xs);
-  background: var(--sunken);
-  color: var(--muted);
+  background: var(--kp-kbd);
+  color: inherit;
   font: var(--fs-micro) var(--mono);
 }
-/* Las filas se disuelven en las orillas en vez de cortarse. */
 .nav-scroll {
   overflow-x: hidden;
-  padding-top: 4px;
-  -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 22px), transparent);
+  padding: 10px 0 20px;
 }
 /* El marcador que viaja a lo elegido (src/ui/motion.ts › useMarker). */
 .nav-scroll > .ind {
@@ -525,8 +557,8 @@
 /* ----- Adaptable: responde al ancho de la ventana ----- */
 @media (max-width: 1150px) {
   .app {
-    --side-w: 248px;
-    --now-w: 268px;
+    --side-w: 252px;
+    --now-w: 276px;
   }
 }
 @media (min-width: 1700px) {
@@ -742,16 +774,16 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
-  min-width: calc(var(--side-w) - 40px);
+  min-width: calc(var(--side-w) - 44px);
 }
 .conv-row {
   display: grid;
-  grid-template-columns: 3px minmax(0, 1fr);
-  column-gap: 10px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 8px;
   row-gap: 1px;
   align-items: start;
   width: 100%;
-  padding: 6px 8px 6px 12px;
+  padding: 7px 8px 7px 8px;
   border: 0;
   border-radius: var(--r-m);
   background: none;
@@ -792,22 +824,20 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.conv-row > .filo {
-  margin-top: 1px;
-}
+
 .conv-row > small {
   grid-column: 2;
   font-size: var(--fs-meta);
   font-weight: var(--w-read);
   color: var(--muted);
 }
-/* De quién es el turno lo dice el filo de color; la palabra va en gris, un poco más oscura si te toca. */
+/* De quién es el turno lo dice su marca de color; la palabra va en gris, un poco más oscura si te toca. */
 .conv-row:is(.is-turn, .is-quiet, .is-fail) > small {
   color: var(--text-2);
 }
 .conv-more {
   justify-self: start;
-  margin-left: 17px;
+  margin-left: 26px;
   padding: 4px 8px;
   border: 0;
   border-radius: var(--r-s);
@@ -835,44 +865,33 @@
 .bank-slots {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
-  gap: 8px 10px;
-  padding-right: 4px;
+  gap: 8px;
 }
-/* Cada lugar es una pila: lo único de la app, con el logo, que lo es. Dentro sube lo que lleva de su plan; sin
-   plan, la carga va y viene (no se inventa un nivel). */
+/* Cada lugar se enciende cuando hay una tarea en él; dentro sube lo que lleva de su plan. Sin plan, va y viene (no se
+   inventa un nivel). */
 .bank-slot {
   --k: 0;
-  --c: var(--border-strong);
+  --c: var(--text);
   position: relative;
   display: grid;
   place-items: center;
-  height: 28px;
+  height: 27px;
   min-width: 0;
   padding: 0 2px;
-  border: 1.5px solid var(--c);
+  border: 0;
   border-radius: var(--r-s);
-  background: none;
+  background: var(--card);
+  box-shadow: var(--sh-xs);
   color: var(--muted);
   font: var(--fs-micro)/1 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.bank-slot::after {
-  content: "";
-  position: absolute;
-  right: -5px;
-  top: 50%;
-  width: 3px;
-  height: 10px;
-  margin-top: -5px;
-  border-radius: 0 2px 2px 0;
-  background: var(--c);
-}
 .bank-slot > i {
   position: absolute;
-  inset: 2px;
+  inset: 0;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: inherit;
 }
 .bank-slot > i::before {
   content: "";
@@ -888,11 +907,13 @@
   position: relative;
 }
 .bank-slot.is-on {
-  --c: var(--accent);
-  color: var(--text);
+  --c: var(--kp-ink);
+  background: var(--kp-bg);
+  box-shadow: var(--sh-kp);
+  color: var(--kp-ink);
   font-weight: var(--w-name);
   cursor: pointer;
-  transition: transform var(--t-move) var(--ease-spring), border-color 300ms;
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .bank-slot.is-on.is-open > i::before {
   width: 42%;
@@ -911,8 +932,11 @@
   transform: scale(0.95);
   transition-duration: var(--t-press);
 }
-.bank-slot.is-ask {
+.bank-slot.is-on.is-ask {
   --c: var(--warn);
+  background: var(--card);
+  box-shadow: var(--sh-xs);
+  color: var(--warn-ink);
 }
 .bank-slot.is-ask > i::before {
   width: auto;
@@ -989,10 +1013,10 @@
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  height: 44px;
+  height: 46px;
   padding: 0;
   border: 0;
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
   background: none;
   color: var(--text-2);
   font: var(--fs-meta)/1 var(--font);

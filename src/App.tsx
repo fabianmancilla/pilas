@@ -33,6 +33,7 @@ import { useAutoClose } from "./work/useAutoClose";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { GlassCanvas } from "./ui/GlassCanvas";
 import { MAC } from "./ui/keys";
 import { ShortcutHost } from "./ui/ShortcutSheet";
 import { setPair } from "./ui/panels";
@@ -270,6 +271,7 @@ export default function App() {
       className={`app ${ctx ? "has-now" : ""} ${panelClasses(panels, ctx)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
       style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 4 * var(--gap) - 350px))` } as CSSProperties) : undefined}
     >
+      <GlassCanvas />
       {/* La orilla de arriba también arrastra la ventana. */}
       <div className="drag-edge" data-tauri-drag-region aria-hidden="true" />
       <Sidebar convs={convs} testInstance={testInstance} sideOpen={sideOpen} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />

@@ -119,9 +119,9 @@
   cursor: pointer;
   opacity: 0;
 }
-/* El filo ocupa lo mismo que la casilla que lo releva: el título no se corre. */
+/* El estado ocupa lo mismo que la casilla que lo releva: el título no se corre. */
 .pj-row > .filo {
-  margin: 0 7px 0 6px;
+  margin: 0 -1px;
   transition: opacity var(--t-quick);
 }
 .pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check {
@@ -253,7 +253,7 @@
   padding: 8px 10px 8px 14px;
   border: 1px solid var(--hairline);
   border-radius: var(--r-l);
-  background: var(--card);
+  background: var(--pop);
   box-shadow: var(--sh-md);
   font-size: var(--fs-ui);
   animation: rise-in var(--t-move) var(--ease-out);

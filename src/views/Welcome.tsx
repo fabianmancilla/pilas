@@ -133,7 +133,7 @@ export function WelcomeView() {
             <div className="welcome-top">
               <span className="welcome-brand">
                 <BrandMark size={28} />
-                <BrandWord height={16} />
+                <BrandWord />
               </span>
               <Button variant="ghost" size="sm" onClick={later}>
                 Ahora no

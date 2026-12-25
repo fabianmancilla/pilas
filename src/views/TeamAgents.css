@@ -72,8 +72,8 @@
   place-items: center;
   font: var(--w-name) var(--fs-meta) var(--font);
   /* Un tinte para reconocerlo, no un bloque de color. */
-  background: color-mix(in srgb, var(--c) 13%, var(--card));
-  color: color-mix(in srgb, var(--c) 78%, var(--text));
+  background: color-mix(in srgb, var(--c) 17%, transparent);
+  color: var(--text);
 }
 .ag-main {
   min-width: 0;

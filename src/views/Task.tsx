@@ -213,6 +213,17 @@ export function TaskView({ id, focus, pane, on, others }: {
   onRef.current = on;
   // Puede haber dos conversaciones al lado: cada una busca solo dentro de la suya.
   const root = useRef<HTMLDivElement>(null);
+  // La conversación se desvanece justo antes de la caja de escribir, mida lo que mida (work.css › --dock-h).
+  // Con estado y no con `useRef`: la caja aparece después de cargar la conversación.
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!dock) return;
+    const fit = () => root.current?.style.setProperty("--dock-h", `${dock.offsetHeight + 10}px`);
+    const ro = new ResizeObserver(fit);
+    ro.observe(dock);
+    fit();
+    return () => ro.disconnect();
+  }, [dock]);
   const cached = useWork((s) => s.tasks[id]);
   const awaySince = useAwaySince(id);
   // Al punto justo: desde Inicio («Revisar propuestas») a sus propuestas; desde Actividad o un aviso, a la
@@ -1138,7 +1149,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                 {permDialog ? "Te pide permiso" : "Te pregunta algo"}
               </button>
             )}
-            <div className="conv-dock-in" onKeyDown={(e) => fork && e.key === "Escape" && !e.defaultPrevented && dropFork()}>
+            <div className="conv-dock-in" ref={setDock} onKeyDown={(e) => fork && e.key === "Escape" && !e.defaultPrevented && dropFork()}>
               {last && isLast && (
                 <ErrorBoundary key={last.id} name="En marcha">
                   <RunningTray run={last} title={task.title} />

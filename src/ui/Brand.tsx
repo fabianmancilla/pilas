@@ -1,22 +1,34 @@
 /**
- * Marca de Pilas en la app: el símbolo («Pila marcada», el dibujo de 24 px en su placa) y la palabra
- * en Rubik con el espaciado de menú. Los trazos vienen de `brandPaths.ts`, generado por
- * pilas-diseno/logo/generar_final.py (no se editan a mano). La palabra toma el color del texto
- * (`currentColor`), así sigue al tema; el símbolo lleva sus colores.
+ * El logo dentro de la app: «¡Pilas!», el ¡ y el ! dibujados como dos pilas en su compartimento, una hacia arriba y otra
+ * hacia abajo. Va SIN placa y del color del texto, así sigue al tema. La placa azul es el ícono de la app (Dock, barra de
+ * tareas, instalador: src-tauri/icons y public/pilas.svg) y no se usa aquí.
+ *
+ * Dos dibujos, cada uno con sus piezas en píxeles enteros: 20 px de alto (menú) y 14 (la conversación). [x, y, ancho,
+ * alto, radio] de cada pieza; la segunda pila es la primera girada 180°.
  */
-import { BRAND_MARK_SVG, BRAND_WORD } from "./brandPaths";
+type Piece = number[];
+const DRAW: Record<20 | 14, { box: string; up: Piece[]; down: Piece[] }> = {
+  20: { box: "7 6 18 20", up: [[8, 6, 6, 4, 1.3], [7, 12, 8, 14, 2.3]], down: [[17, 6, 8, 14, 2.3], [18, 22, 6, 4, 1.3]] },
+  14: { box: "5 4 12 14", up: [[6, 4, 3, 2, 0.894], [5, 7, 5, 11, 1.581]], down: [[12, 4, 5, 11, 1.581], [13, 16, 3, 2, 0.894]] },
+};
 
-const MARK_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BRAND_MARK_SVG)}`;
-
-export function BrandMark({ size = 24 }: { size?: number }) {
-  return <img className="brand-mark" src={MARK_URL} width={size} height={size} alt="" draggable={false} />;
-}
-
-export function BrandWord({ height = 14 }: { height?: number }) {
-  const [, , w, h] = BRAND_WORD.viewBox.split(" ").map(Number);
+/** `size`: el alto. `live`: algo trabaja, y las dos pilas se encienden por turnos. */
+export function BrandMark({ size = 20, live = false }: { size?: number; live?: boolean }) {
+  const d = DRAW[size <= 16 ? 14 : 20];
+  const [, , w, h] = d.box.split(" ").map(Number);
+  const cell = (cls: string, ps: Piece[]) => (
+    <g className={cls}>
+      {ps.map(([x, y, pw, ph, r]) => (
+        <rect key={`${x}-${y}`} x={x} y={y} width={pw} height={ph} rx={r} />
+      ))}
+    </g>
+  );
   return (
-    <svg className="brand-word" viewBox={BRAND_WORD.viewBox} width={(w / h) * height} height={height} role="img" aria-label="Pilas">
-      <path d={BRAND_WORD.d} fill="currentColor" />
+    <svg className={`brand-mark${live ? " is-live" : ""}`} viewBox={d.box} width={(w / h) * size} height={size} fill="currentColor" aria-hidden="true">
+      {cell("a", d.up)}
+      {cell("b", d.down)}
     </svg>
   );
 }
+
+export const BrandWord = () => <b className="brand-word">Pilas</b>;

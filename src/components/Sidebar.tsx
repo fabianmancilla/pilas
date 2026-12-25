@@ -12,7 +12,7 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
 import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
-import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, useFlip, useMarker, type FiloState, type IconName } from "../ui";
+import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, ThemeButton, useFlip, useMarker, type FiloState, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd, modKey } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
@@ -230,7 +230,7 @@ export function Sidebar({
       {/* La ventana se arrastra desde aquí (lo que no es botón); en macOS, los semáforos van al principio. */}
       <header className="nav-head" data-tauri-drag-region="deep">
         <div className="nav-brand">
-          <BrandMark />
+          <BrandMark live={active > 0} />
           <BrandWord />
           {testInstance && (
             <em className="test-tag" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
@@ -238,6 +238,7 @@ export function Sidebar({
             </em>
           )}
         </div>
+        <ThemeButton />
         <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       </header>
       <div className="nav-top">

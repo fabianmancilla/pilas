@@ -1,8 +1,8 @@
-# Sistema de diseño (Celda)
+# Sistema de diseño (Penumbra)
 
 Vive en `src/ui/` (CSS con variables y componentes React pequeños, sin dependencias nuevas). Las pantallas lo importan de `../ui`. `main.tsx` carga `ui/index.css` antes que todo, así que lo de cada pantalla se apoya en él.
 
-El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. El estilo es **Celda** (21-dic-2026): zinc, una letra hecha para no confundir `1 l I` ni `0 O`, dos colores con un solo significado cada uno y vidrio solo en lo que flota. Donde aquellos documentos digan «cuadrícula», «azul marino» o «Inter», vale esto. La maqueta vive fuera del repo.
+El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas, paneles de orilla, movimiento) está en `docs/UX-INICIO-Y-NAVEGACION.md` §4 y §10. El estilo es **Penumbra** (25-dic-2026): vidrio líquido en una habitación a media luz, con un solo haz amplio que cruza la ventana; una versión clara del mismo vidrio, a un clic; y dos colores con un solo significado cada uno. Sustituye a «Celda»: donde aquellos documentos digan «azul», «naranja», «papel» o «filo», valen el lila, el durazno, el vidrio y la gota de aquí. La maqueta vive fuera del repo.
 
 **Regla:** una pantalla nueva o rediseñada usa solo esto. `App.css` viste lo que aún no pasa al sistema (Proyecto, Tarea, Ruta, Rutinas, Ajustes, Ctrl+K y los diálogos) y se adelgaza pantalla por pantalla (F5.4). Para no chocar con él, las clases del sistema tienen nombres propios (`.btn--primary`, `.state-badge`, `.tag`, `.nav-panel`, `.now-panel`…).
 
@@ -11,8 +11,10 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | Archivo | Qué tiene |
 |---|---|
 | `tokens.css` | Color, tipografía, radios, sombras, movimiento, `@keyframes` y las variables registradas de los paneles (`--side-k`, `--now-k`) |
-| `look.ts` | Aspecto: tema, vidrio y movimiento (`startLook`, `setLook`, `useLook`, `useNight`) |
-| `components.css` | Filo, marcador, íconos, botones, etiquetas, superficies, resultado en su lugar, ayudas y avisos |
+| `glass.ts` · `glass-shaders.ts` · `GlassCanvas.tsx` | El vidrio: qué piezas lo llevan (`PIECES`), sus materiales de noche y de día, y el lienzo WebGL2 que lo dibuja |
+| `look.ts` · `ThemeButton.tsx` | Aspecto: tema, vidrio y movimiento (`startLook`, `setLook`, `toggleTheme`, `useLook`, `useNight`) y el botón de claro u oscuro |
+| `Brand.tsx` | `BrandMark` (el logo, sin placa) y `BrandWord` |
+| `components.css` | Estado, marcador, íconos, botones, etiquetas, superficies, resultado en su lugar, ayudas y avisos |
 | `shell.css` | Estructura de la ventana: menú, vista y la orilla de la conversación (Ficha o Artifacts), el banco, asas y lo adaptable |
 | `icons.tsx` | `Icon`, `EdgeIcon` |
 | `Button.tsx` | `Button`, `IconButton`, `SplitButton`, `PopMenu` |
@@ -27,14 +29,14 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 
 ## Tokens
 
-**Todo color, tamaño de letra y radio sale de `tokens.css`** y `scripts/ui/tokens-test.ts` lo cuida: falla si otra hoja escribe uno a mano o usa una variable que nadie define. El día va en `:root`; la noche redefine lo mismo en `[data-theme="night"]`.
+**Todo color, tamaño de letra y radio sale de `tokens.css`** y `scripts/ui/tokens-test.ts` lo cuida: falla si otra hoja escribe uno a mano o usa una variable que nadie define. El día va en `:root`; la noche, con la que abre Pilas, redefine lo mismo en `[data-theme="night"]`. Los colores del vidrio van aparte, en `glass.ts` (`NIGHT` y `DAY`): los lee el lienzo, no el CSS.
 
 | Papel | Variables |
 |---|---|
-| Superficies | `--desk` (escritorio) · `--lienzo-bg` (la hoja) · `--card` (tarjeta) · `--sunken`, `--code-bg`, `--well-bg` (hundido) · `--page` (contenido ajeno: blanco también de noche) |
+| Superficies | `--desk` (escritorio) · `--lienzo-bg` (la hoja) · `--card` (tarjeta: deja ver) · `--pop` (lo que flota: sólido) · `--sunken`, `--code-bg`, `--well-bg` (hundido) · `--page` (contenido ajeno: blanco también de noche) |
 | Líneas y texto | `--hairline`, `--border`, `--border-strong` · `--text`, `--text-2`, `--muted`, `--faint` |
-| **Azul: es de Pilas** (corre, la acción principal, el foco) | `--accent`, `--accent-soft`, `--accent-line`, `--on-accent`, `--ring` |
-| **Naranja: es tuyo** (te toca, te espera, lleva rato callado) | `--warn`, `--warn-soft`, `--warn-tint`, `--warn-line`, `--warn-ink` |
+| **Lila: es de Pilas** (corre, la acción principal, el foco) | `--accent`, `--accent-soft`, `--accent-line`, `--on-accent`, `--ring` |
+| **Durazno: es tuyo** (te toca, te espera, lleva rato callado) | `--warn`, `--warn-soft`, `--warn-tint`, `--warn-line`, `--warn-ink` |
 | Entregado y hecho: tinta | `--ok`, `--ok-soft`, `--ok-line` |
 | Lo elegido y el cursor encima en una lista: gris | `--pick`, `--pick-ink`, `--hover` |
 | Falló | `--err`, `--err-soft`, `--err-line`, `--err-ink` |
@@ -44,20 +46,29 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 
 **Color y peso: poco, y siempre con motivo** (corrección de Fabian, 22 dic: «exagerado en el uso de colores de acento… lo mismo con las negritas»; en Inicio el 38 % del texto iba en semibold y había cinco botones azules a la vez).
 
-- **Azul, tres usos**: lo que corre (el filo), la acción principal de la pantalla —una— y el foco del teclado. Nunca para «elegido», pestañas, enlaces, etiquetas ni el cursor encima: eso es tinta y `--pick`.
-- **Naranja, en la marca**: el filo, el ícono o un número. Ni rellenos ni frases enteras; una vez por renglón.
+- **Lila, tres usos**: lo que corre (la gota), la acción principal de la pantalla —una— y el foco del teclado. Nunca para «elegido», pestañas, enlaces, etiquetas ni el cursor encima: eso es tinta y `--pick`.
+- **Durazno, en la marca**: el punto, el ícono o un número. Ni rellenos ni frases enteras; una vez por renglón.
 - **Una acción encendida.** Con varias tarjetas (`.is-calm`), sus botones van en gris y se enciende el de la tarjeta donde estás. «Empezar» se enciende cuando ya escribiste algo; lo que aún no se puede hacer no lleva color.
 - **Peso**: `--w-read` para todo; `--w-name` nombra algo (un botón, el título de una tarjeta); `--w-title`, un título por zona; `--w-strong`, solo dentro de la prosa. Los títulos de una lista van en normal: los separa el gris de lo de abajo.
 - **Contraste**: el carril de las teclas y tu mensaje son grises suaves, no negros.
-- Si algo no se distingue, primero tamaño, aire o gris. `scripts/ui/tokens-test.ts` falla con un azul donde no toca o un peso a mano.
+- **Dos tarjetas con color, nada más**: turquesa, la caja para empezar; durazno a violeta, lo que te espera para seguir (una pregunta o un permiso). El turquesa sólido es un solo botón: contestar desde Inicio.
+- Si algo no se distingue, primero tamaño, aire o gris. `scripts/ui/tokens-test.ts` falla con un lila donde no toca o un peso a mano.
 
-**Vidrio esmerilado.** Solo lo que flota sobre algo, en tres niveles: `--pane-bg` (menú y Ficha: detrás no pasa nada, no gasta desenfoque) · `--glass-bar` + `--blur-bar` (encabezado de la conversación y lo que pasa tras la caja de escribir) · `--glass` + `--blur` (bandeja y panel «En marcha», barra de selección). Todos llevan su canto de luz (`--sh-glass`) y un grano fino. Lo que se lee largo va siempre sobre papel. Los menús y listas son sólidos: nacen dentro de algo que ya tiene vidrio y el suyo no vería lo de atrás. Con «Vidrio: Sólido» o «Reducir transparencia» del sistema (`data-glass="solid"`) son las mismas piezas sin ver a través.
+**Vidrio.** Un lienzo WebGL2 detrás de la interfaz (`GlassCanvas`) pinta la luz del fondo y cada pieza: refracta lo que tiene atrás, refleja el haz y proyecta su sombra. El texto y los controles son HTML normal, encima. Se eligió sobre `backdrop-filter` porque ese no refracta, y su variante con SVG solo existe en Chromium (macOS usa WebKit).
 
-**Tipografía:** **Atkinson Hyperlegible Next** para todo y **Atkinson Hyperlegible Mono** solo en comandos, rutas y tiempos (Braille Institute, SIL OFL 1.1; `ui/fonts/`, variables 200–800). Embebidas, para que Pilas se vea igual en macOS y en Windows. No traen flechas ni ✓: esos los pone la letra del sistema. Los títulos son la misma letra a `--w-title` y `--ls-display`. Sin versalitas. Lo que manda en la pantalla va **grande y ligero**: `--fs-hero` (26–38, `--w-hero`), uno por vista —«Tu turno», el nombre de la sección o del proyecto—, y `--fs-lead` (21–26, `--w-lead`) para la segunda voz: la pregunta que te espera y la frase de una rutina. De ahí sale lo audaz: tamaño y aire, no color ni negrita. Lo demás, siete tamaños por lo que son: `--fs-micro` 11.5 (globo, tecla) · `--fs-meta` 12.5 (dato) · `--fs-ui` 13.5 · `--fs-body` 14.5 · `--fs-prose` 16 · `--fs-title` 17.5 · `--fs-big` 21.
+- **Qué es de vidrio lo dice una lista**: `PIECES` en `glass.ts` (material → selector; gana la primera). Una pieza nueva se agrega ahí. A cada elemento se le pone `data-gl` y `tokens.css` le quita su fondo; la forma (tamaño, radio) sale de su CSS.
+- **Materiales**: `slab` (paneles y hojas) · `clear` (tarjetas y lo demás) · `matte` (botones, tu mensaje, lo elegido) · `campo` (donde se escribe: más claro que lo de alrededor) · `violet` (la acción principal, lo encendido) · `teal` (contestar) · `solid` (enviar) · `aqua` (la caja para empezar) · `aura` (te espera) · `gota` (lo que corre).
+- **Relieve** (`RELIEF`): campo 10 %, botón 30 %, tarjeta 50 %, panel 75 %.
+- **Lo que flota es sólido** (`--pop`): menús, listas, diálogos, avisos, el visor y los paneles que salen encima en una ventana angosta. El lienzo va detrás de todo; ahí el vidrio quedaría tapado.
+- **Respaldo**: sin WebGL2, con «Vidrio: Sólido» o con «Reducir transparencia» del sistema, nadie lleva `data-gl` y valen los fondos de `tokens.css`. Toda pieza nueva necesita los dos.
+- **Lo que se desplaza se desvanece en las orillas** (`--fade-top`, `--fade-bottom`): la máscara del texto y el recorte del lienzo leen las mismas variables.
+- **Batería**: a cuadro completo solo mientras algo se mueve; en reposo, 12 a 25 cuadros por segundo; sin foco, 10 si algo corre y nada si no; oculta, nada. Con movimiento reducido solo se dibuja al cambiar algo. Si la máquina no alcanza, baja la resolución del vidrio, no la del texto.
 
-**Forma:** radios `--r-xs` 4, `--r-s` 5, `--r-m` 9, `--r-l` 16; el espacio va de 4 en 4 (4, 8, 12, 16, 24).
+**Tipografía:** **Nunito Sans** para todo y **Atkinson Hyperlegible Mono** (Braille Institute) solo en comandos, rutas y tiempos, donde confundir `1 l I` sí cuesta (las dos SIL OFL 1.1; `ui/fonts/`, variables). Embebidas, para que Pilas se vea igual en macOS y en Windows. No traen flechas ni ✓: esos los pone la letra del sistema. Los títulos son la misma letra a `--w-title` y `--ls-display`. Sin versalitas. Lo que manda en la pantalla va **grande y ligero**: `--fs-hero` (26–38, `--w-hero`), uno por vista —«Tu turno», el nombre de la sección o del proyecto—, y `--fs-lead` (21–26, `--w-lead`) para la segunda voz: la pregunta que te espera y la frase de una rutina. De ahí sale lo audaz: tamaño y aire, no color ni negrita. Lo demás, siete tamaños por lo que son: `--fs-micro` 11.5 (globo, tecla) · `--fs-meta` 12.5 (dato) · `--fs-ui` 13.5 · `--fs-body` 14.5 · `--fs-prose` 16 · `--fs-title` 17.5 · `--fs-big` 21.
 
-**Volumen** (una sola luz, arriba a la izquierda: sombras abajo y un poco a la derecha, brillos en los cantos de arriba y de la izquierda):
+**Forma:** radios `--r-xs` 5 (tecla), `--r-s` 8 (etiqueta), `--r-m` 14 (fila, campo, tarjeta), `--r-l` 20 (panel), `--r-cap` 26 (píldora de varios renglones), `--r-pill` (botón); el espacio va de 4 en 4 (4, 8, 12, 16, 24).
+
+**Volumen** (de lo sólido y del respaldo; el del vidrio sale de `glass.ts`. Una sola luz, arriba a la izquierda: sombras abajo y un poco a la derecha, brillos en los cantos de arriba y de la izquierda):
 
 | Variable | Para |
 |---|---|
@@ -71,7 +82,11 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 
 ## Aspecto
 
-Ajustes › General › **Aspecto** (`look.ts`; se guarda en esta computadora): **Tema** Sistema · Día · Noche; **Vidrio** Esmerilado · Sólido; **Movimiento** Completo · Reducido. `startLook()` pone `data-theme`, `data-glass` y `data-motion` en la raíz antes de pintar (`main.tsx`), también en las ventanas aparte. Lo que se dibuja con los colores del tema (Mermaid) se vuelve a pintar con `useNight()`. La barra de la ventana en Windows sigue el tema: exige `core:window:allow-set-theme`.
+**Claro u oscuro, a un clic**: `ThemeButton`, en la cabecera del menú (con el menú recogido, debajo del asa). Pilas abre en noche. Lo mismo y más en Ajustes › General › **Aspecto** (`look.ts`; se guarda en esta computadora, en `pilas-aspecto-2`: el tema elegido con el diseño anterior no cuenta, el vidrio y el movimiento sí): **Tema** Sistema · Día · Noche; **Vidrio** Esmerilado · Sólido; **Movimiento** Completo · Reducido. `startLook()` pone `data-theme`, `data-glass` y `data-motion` en la raíz antes de pintar (`main.tsx`), también en las ventanas aparte. Lo que se dibuja con los colores del tema (Mermaid) se vuelve a pintar con `useNight()`, y el lienzo con `onLook()`. La barra de la ventana en Windows sigue el tema: exige `core:window:allow-set-theme`.
+
+## Logo e ícono
+
+Son dos cosas. El **logo** es «¡Pilas!»: el ¡ y el ! dibujados como dos pilas en su compartimento, una hacia arriba y otra hacia abajo. Va **sin placa y del color del texto** dentro de la app (`BrandMark`: 20 px en el menú, 14 en la conversación); mientras algo trabaja, las dos se encienden por turnos. El **ícono** es la misma figura en blanco sobre una placa azul: solo Dock, barra de tareas, instalador, avisos y pestaña (`src-tauri/icons/`, `public/pilas.svg`). Ese azul no es un color de la interfaz.
 
 ## Acciones
 
@@ -96,11 +111,11 @@ Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta 
 
 Planas: sin brillo ni sombra.
 
-- **`Filo`: de quién es el turno, en 3 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work` azul (con `k`, avance **conocido** del plan, se llena desde abajo; sin él va y viene: un nivel inventado se leería como dato) · `turn` naranja · `fail` rojo · `done` tinta (entregó) · `queue` punteado · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
+- **`Filo`: de quién es el turno, en una casilla de 18 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work`, una gota de vidrio con líquido lila (con `k`, avance **conocido** del plan, el líquido llega hasta ahí; sin él va y viene: un nivel inventado se leería como dato) · `queue`, la gota vacía · `turn`, un punto durazno · `fail`, un punto rojo · `done`, una palomita (entregó) · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
 
-- `StateBadge`: el tipo de aviso, sin caja: el color va en el ícono y la palabra en tinta. Tonos: `need` (ícono naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok`, `review` y `routine` (gris), `run` (con su filo) y `queued` (gris).
+- `StateBadge`: el tipo de aviso, sin caja: el color va en el ícono y la palabra en tinta. Tonos: `need` (ícono naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok`, `review` y `routine` (gris), `run` (con su gota) y `queued` (gris).
 - `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo. `icon` pone un ícono chico antes, `tone="accent"` dice a qué pertenece («ya es «Pilas»») y `small` es para filas densas (listas de carpetas).
-- `Counter`: un número, sin caja. Naranja si algo te necesita, gris (`run`, `calm`) para lo demás; da un brinco breve cuando cambia.
+- `Counter`: un número, sin caja. Durazno si algo te necesita, gris (`run`, `calm`) para lo demás; da un brinco breve cuando cambia.
 
 El modelo y el costo no van en las tarjetas: se ven en la tarea.
 
@@ -115,14 +130,14 @@ SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 p
 
 ## Estructura de la ventana
 
-Sobre el escritorio (`--desk`) flotan, con `--gap` (10 px) alrededor, el **menú** de vidrio (`.nav-panel`), la **hoja** de papel (`.main`: `.lienzo` en Inicio y la conversación, `.panel` en las demás vistas) y, **solo en una conversación** (clase `has-now`), la orilla derecha (`.now-panel`): la **Ficha**, de vidrio, o **Artifacts**, de papel.
+Sobre el escritorio (`--desk`) flotan, con `--gap` (12 px) alrededor, el **menú** (`.nav-panel`), la **hoja** (`.main`: `.lienzo` en Inicio y la conversación, `.panel` en las demás vistas) y, **solo en una conversación** (clase `has-now`), la orilla derecha (`.now-panel`): la **Ficha** o **Artifacts**. Todo son placas del mismo vidrio.
 
 - **No hay barra de títulos.** La ventana se arrastra desde la cabecera del menú, el encabezado de la vista y la orilla de arriba (`.drag-edge`), con `data-tauri-drag-region` (`deep`: también sus hijos que no son controles); **exige `core:window:allow-start-dragging` y `core:window:allow-internal-toggle-maximize` en `capabilities/default.json`** — `core:default` no los trae y sin ellos el arrastre falla en silencio. `-webkit-app-region` no sirve: WKWebView lo ignora.
 - **macOS**: la ventana no tiene barra nativa (`src-tauri/tauri.macos.conf.json`: `titleBarStyle: Overlay`, `hiddenTitle`); los semáforos viven en la cabecera del menú (`22, 32`: la `y` es su centro) y `.app.is-mac` fija `--lights-inset`, un riel de 72 px donde caben y `--head-drop`, lo que baja el asa con el menú recogido. En **Windows** la barra nativa se queda.
-- **El encabezado de una conversación** (`.cab-bar` en `App.tsx` › `ConvPane`, `#tb-slot-main` y `#tb-slot-beside`; lo llena `Task.tsx` con un portal) flota esmerilado sobre la hoja: lo que lees pasa por debajo. Lo que se desplaza deja libre `--cab-pad`, y saltar a un punto lo descuenta (`padTop` en `chat.tsx`).
-- **Detrás del menú se enciende lo que corre** (`.glow`): una luz azul por tarea que trabaja y una tibia si algo te espera.
+- **El encabezado de una conversación** (`.cab-bar` en `App.tsx` › `ConvPane`, `#tb-slot-main` y `#tb-slot-beside`; lo llena `Task.tsx` con un portal) flota sobre la hoja: lo que lees se desvanece antes de llegar a él (sin lienzo, pasa por debajo y se empaña). Lo que se desplaza deja libre `--cab-pad`, y saltar a un punto lo descuenta (`padTop` en `chat.tsx`).
+- **Detrás del menú se enciende lo que corre** (`.glow`): una luz lila por tarea que trabaja y una tibia si algo te espera.
 - Cada panel se mueve con una variable registrada: `--side-k` y `--now-k` (1 = afuera, 0 = recogido). De ella salen el ancho de su columna, la posición de lo que lleva, el velo y qué tanto se ve cada cosa (`--full`: lo que solo vive en el menú completo; `--mini`: lo que solo vive en la barra de íconos).
-- El menú va de `--side-w` (276 px) a `--rail` (60 px; 72 en macOS) y nunca desaparece. La orilla mide `--now-w` (300 px), empieza guardada y se abre desde los botones del encabezado. Con Artifacts se ensancha a la mitad de lo que queda junto al menú (`panels.nowW`; se arrastra y se recuerda).
+- El menú va de `--side-w` (276 px) a `--rail` (62 px; 72 en macOS) y nunca desaparece. La orilla mide `--now-w` (312 px), empieza guardada y se abre desde los botones del encabezado. Con Artifacts se ensancha a la mitad de lo que queda junto al menú (`panels.nowW`; se arrastra y se recuerda).
 - `usePanels()` da el estado, `setPanel` y `togglePanel` lo cambian, `panelClasses()` da las clases de `.app` y `closeOverlay()` recoge el que salió encima. Se guarda en `localStorage` (`pilas-paneles`). `setArt()` muestra Artifacts sin tocar esa preferencia: al cerrarlo la orilla queda como estaba. Si la ventana mide menos de 1240 px, el menú se recoge a sus íconos mientras Artifacts está al lado y vuelve solo (`yielded`).
 - Con menos de 900 px de ancho, los paneles salen encima con velo (`overlay`); Esc, un clic afuera o elegir otra vista los recoge.
 - `EdgeHandle`: el asa del menú, en su cabecera. Responde a un clic o a un jalón (al soltar decide por dónde quedó o hacia dónde lo aventaste).
@@ -135,8 +150,11 @@ Trampas conocidas:
 - Lo que anima un cierre solo debe recortar mientras se cierra: si recorta siempre, corta la sombra de la tarjeta.
 - Un panel que sale encima (menos de 900 px) no puede conservar su casilla de la rejilla: con `position: absolute`, `top` se mide desde ella. Lleva `grid-area: auto`.
 - **Un nombre de clase, un solo dueño.** `.ag-row` vivía en la Ficha y en Equipo, y `.viewer` en el visor y en la salida de un paso: ganaba la hoja que cargara al final (el visor salía pegado a la esquina). Antes de nombrar, buscar el nombre en `src/**/*.css`.
-- No anidar `backdrop-filter`: dentro de algo que ya lo tiene, el de adentro solo ve a su contenedor. Por eso el desenfoque de la caja de escribir va en `.conv-dock::before` y la bandeja puede tener el suyo.
+- No anidar `backdrop-filter`: dentro de algo que ya lo tiene, el de adentro solo ve a su contenedor.
 - Lo que va encima de toda la ventana se pinta con `Over`: la hoja de la conversación recorta y apila lo suyo, y el encabezado de vidrio quedaría por delante.
+- Un elemento de vidrio no puede llevar fondo, borde ni sombra propios: `tokens.css` se los quita con `!important`. Si una pieza «no toma» su color, está en `PIECES`.
+- Un archivo y su componente no pueden diferir solo en mayúsculas (`glass.ts` y `Glass.tsx`): macOS y Windows los confunden. Por eso `GlassCanvas.tsx`.
+- WebKit congela las animaciones con la ventana oculta: una captura así muestra sin texto lo que entra desde `opacity: 0`. No es un fallo de la vista.
 - `useMarker` busca lo elegido dentro del contenedor: el propio marcador lleva `is-set`, no `is-on`, para no encontrarse a sí mismo.
 
 ## Movimiento
@@ -190,7 +208,7 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 - **Ajustes** va por secciones: el índice (`.set-index`) a la izquierda y una sección a la vez; con menos de 720 px, el índice pasa arriba. Cambiar de sección es navegar (`{ kind: "settings", section }`).
 - `Segmented`: elegir uno entre pocos (Lista · Tablero; Cada día · Ciertos días): carril tallado y una sola tecla que viaja a la elegida. `role="tablist"` si cambia qué se ve, `radiogroup` si es un dato. Una opción sin `label` es solo ícono (con `ariaLabel`); `block` reparte el ancho (un campo de formulario); `disabled` apaga todo. Es el único: Memoria, Mapa, Llevar, agentes, vista previa, Conocimiento y la región de z.ai lo usan (antes había cuatro copias: `.seg`, `.mm-seg`, `.ag-seg`, `.pv-seg`).
 - `Section` (`components/ui.tsx`) es `ViewSection` con el nombre de siempre: un solo rótulo de grupo en toda la app.
-- Carriles (`.lanes`, `.lane`, `.lane-head`, `.lane-card`, `.lane-add`, `.lane-empty`): el tablero del proyecto y la Ruta. Columna hundida, tarjetas de papel; estados `.can-drop`, `.is-over`, `.is-dragging`, `.drop-before`. El número de columnas y su mínimo van en `--lanes` y `--lane-min`.
+- Carriles (`.lanes`, `.lane`, `.lane-head`, `.lane-card`, `.lane-add`, `.lane-empty`): el tablero del proyecto y la Ruta. Columna hundida, tarjetas de vidrio; estados `.can-drop`, `.is-over`, `.is-dragging`, `.drop-before`. El número de columnas y su mínimo van en `--lanes` y `--lane-min`.
 - `Glyph` (`components/ui.tsx` → `taskState()`): el `Filo` de una tarea en las listas. Donde se planea (la Ruta, «Para hoy») va `StateIcon`: el filo para lo que corre o te espera y un ícono para lo demás (siguiente, hecha, detenida).
 - `Tag tone="warn"`: una advertencia que se puede aceptar (vencida).
 - El panel es contenedor `vp` (`@container vp (…)`); una vista que necesita su propio nombre lo agrega (`container: vp team / inline-size`).
@@ -205,8 +223,8 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 
 ## El lienzo (v1): la conversación
 
-- **Hoja** (`.lienzo`, `--lienzo-bg`): el papel con canto y sombra donde transcurre la conversación.
-- **Dos voces.** La tuya: un bloque de tinta (`--me-bg`) a la derecha, `max-width: min(76%, 640px)`, radios `r-m r-m r-s r-m`, con la etiqueta «Tú» (`.who`). La de Pilas: su símbolo y su nombre (`.who.pilas`, quietos) sobre prosa plana. Columna `--prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px))`; lo ancho (tablas, código) se queda en su caja y se desplaza.
+- **Hoja** (`.lienzo`, `--lienzo-bg`): la placa donde transcurre la conversación.
+- **Dos voces.** La tuya: una pieza mate (`--me-bg`) a la derecha, `max-width: min(76%, 640px)`, radio `r-m`, con la etiqueta «Tú» (`.who`). La de Pilas: su símbolo y su nombre (`.who.pilas`, quietos) sobre prosa plana. Columna `--prose: min(var(--col) - var(--rail), clamp(680px, 80cqi, 960px))`; lo ancho (tablas, código) se queda en su caja y se desplaza.
 - **Riel con traza** (`.tp::before/::after`): una línea continua a 44 px con una marca por parte; la tuya lleva la marca de tinta. La hora (`.tp-t`) solo cuando cambia el minuto.
 - **Turno** (`work/Turn.tsx`): los **dos últimos** se ven completos, con una línea quieta arriba (`Turno N · 18:37 → 18:55 · 18 min · 9 pasos · 4 archivos`). Los de antes son **un renglón** (`TurnLine`, `.acta`): número, lo que pediste y cuánto tardó. Un clic pasa de uno a otro y lo que tocas no cambia de lugar. Los turnos salen de los mensajes (`work/turns.ts`), así que se listan todos sin montar su contenido.
 - **Pila de turnos** (`work/TurnPile.tsx`, `.pile`): a la derecha, una barra por turno, tan alta como lo que duró; la que lees va en azul, las vecinas del cursor crecen como bajo una lupa y un clic lleva a ese turno. Es un atajo del ratón (`aria-hidden`): con teclado se llega por los renglones. Se esconde si la conversación mide menos de 860 px.
@@ -264,7 +282,7 @@ El horario explica solo cómo funciona (22 dic; antes eran cuatro listas y texto
 
 - **Dos lugares, el mismo contenido** (`views/Preview.tsx`). Lo que se usa mientras conversas (una página, una app en `localhost`) abre **al lado**, en la orilla; una imagen o un documento, **en grande**, en el visor. «En grande» y «Al lado» pasan de uno a otro, y al cerrar el visor se vuelve a donde estaba. Con menos de 900 px no hay lugar al lado: todo va en el visor.
 - **Al lado**: título y acciones · una pestaña por archivo (las que caben en un renglón; las demás en «N más») · Vista o Código, tamaños, versiones · el lienzo · «Señalar» en el pie. Cada conversación recuerda si lo dejaste abierto.
-- **El visor es un modal** (`components/Viewer.tsx`, `Viewer.css`): papel centrado (`min(1280px, 94vw) × min(880px, 92vh)`) sobre la app esmerilada (`--scrim` + `--blur-scrim`); nace en lo que tocaste (`useGrow`) y se va empañándose. Barra: nombre del archivo · hoja `‹ n / N ›` · zoom `− Ajustar +` · cerrar. Pie: `Esc` · `←`/`→` hoja · `+`/`−` zoom · `0` ajustar · «arrastra para moverte» · `⌘ + rueda`.
+- **El visor es un modal** (`components/Viewer.tsx`, `Viewer.css`): una hoja sólida centrada (`min(1280px, 94vw) × min(880px, 92vh)`) sobre la app esmerilada (`--scrim` + `--blur-scrim`); nace en lo que tocaste (`useGrow`) y se va empañándose. Barra: nombre del archivo · hoja `‹ n / N ›` · zoom `− Ajustar +` · cerrar. Pie: `Esc` · `←`/`→` hoja · `+`/`−` zoom · `0` ajustar · «arrastra para moverte» · `⌘ + rueda`.
 - **Documentos** (Office por `preview_office`): miniaturas al costado (`.viewer-thumb`, la actual con anillo del acento), clic = ir a la hoja; la hoja a la vista se sigue con `IntersectionObserver`.
 - **Imágenes y hojas con zoom**: `null` = ajustar · `0` = tamaño real · pasos 125/150/200/300/400 %. Con zoom el escenario se arrastra (`.is-pan`, `cursor: grab`) y ⌘/Ctrl + rueda acerca o aleja. PDF y páginas en vivo siguen siendo los del `Preview`.
 - **Qué se ve** sigue siendo `views/Preview.tsx` (en modo `modal`: sin renglón propio ni pie; el selector de archivo pasa a su barra). Se abre desde la miniatura de una creación en la conversación, un enlace o adjunto (visor de menciones), una edición (`Ver`), o el aviso **«Creó informe.html · Ver»** cuando la tarea crea algo por primera vez (nada se abre solo encima de lo que haces).
@@ -276,4 +294,4 @@ El horario explica solo cómo funciona (22 dic; antes eran cuatro listas y texto
 - **Plataforma**: «Mostrar en Finder» en macOS, «Abrir en el Explorador» en Windows (`ProjectFolder`).
 - **Responsividad de 900 a 1920** (`auditar.mjs`: Inicio · General · Tarea · conmutador abierto): las pestañas del proyecto se desplazan a lo ancho en vez de partirse; la fila de un agente ya no aplasta su nombre cuando el alcance es largo (`.ag-row` con `minmax(160px, 1fr)` y las etiquetas con «…»).
 - **Lo que queda fuera de esta fase y se dice claro**: el CSS heredado de `App.css` (Inicio, Rutinas, Ajustes, Equipo: sus tarjetas, entradas y botones 3D con relieve) no se vació; esas vistas usan los componentes del DS donde tocan (Select, PopMenu, íconos) pero su superficie sigue siendo la anterior. La paleta de Ctrl+K conserva su estructura (cmdk) y solo cambió sus íconos.
-- La paleta (Ctrl+K) comparte el papel y el velo esmerilado con el visor.
+- La paleta (Ctrl+K) comparte la hoja y el velo esmerilado con el visor.
