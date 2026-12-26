@@ -14,7 +14,7 @@ const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf
 const { routeOf } = await import("../../src/nav.ts");
 const { editDiff, groupItems } = await import("../../src/ui/work/group.ts");
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
-const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
+const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin } = await import("../../src/ui/work/creations.ts");
 const { claudeCall, claudeLine } = await import("../../src/ui/work/claudeCall.ts");
 import { BLOCK_TYPES, CATALOG, parseBlock, promptText, splitBlocks, trailingQuestion } from "../../src/ui/blocks/spec.ts";
 import { blocksEnabled } from "../../engine/extensions/blocks.ts";
@@ -333,7 +333,6 @@ caso("vista previa: las creaciones salen de lo que escribió la tarea, una por a
   assert.equal(creationsOf([t("t8", "write", "", { status: "running", pending: true, draft: '{"content":"import x from', draftAt: 8000 } as Partial<Item>)], cwd).length, 0, "código que no se ve: nada");
   const V = vistaOrigin(globalThis.navigator?.userAgent ?? "");
   assert.equal(previewUrl("r-1", "docs/mi archivo.html", 12.4), `${V}r-1/docs/mi%20archivo.html?v=12`);
-  assert.equal(withBase("<html><head><title>x</title>", "r-1", "docs/a.html"), `<html><head><base href="${V}r-1/docs/"><title>x</title>`);
   // La forma del protocolo propio depende del webview: con la de Windows en Mac, el panel quedaba en blanco.
   assert.equal(vistaOrigin("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0"), "http://pilas-vista.localhost/");
   assert.equal(vistaOrigin("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"), "pilas-vista://localhost/");

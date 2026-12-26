@@ -104,9 +104,12 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>body{font:16px system-ui;margin:24px;color:#18203a}table{border-collapse:collapse}td,th{border:1px solid #ccd;padding:6px 10px}</style></head><body><h1>Conciliación de noviembre 2026</h1><p>48,213 movimientos; 312 pendientes.</p><table><tr><th>Aseguradora</th><th>Conciliados</th><th>Pendientes</th><th>Monto</th></tr><tr><td>Seguros Atlántico del Norte</td><td>18,301</td><td>141</td><td>$1,284,551,203.17</td></tr><tr><td>Grupo Asegurador Bajío</td><td>14,902</td><td>81</td><td>$903,114,876.40</td></tr></table></body></html>`;
 const MD = `# Resumen para la junta del lunes\n\n- **48,213** movimientos conciliados al centavo.\n- 312 pendientes de aclaración: ver /Users/usuario/Dev/clientes/aseguradora-del-norte/plataforma-cobranza-conciliacion-bancaria-monorepo/docs/reportes/2026-11/pendientes-de-aclaracion-por-banco-y-por-aseguradora.csv\n- Tablero: https://lookerstudio.google.com/reporting/9f8e7d6c-5b4a-3210-fedc-ba9876543210/page/p_conciliacion_noviembre_2026\n\n| Banco | Movimientos | Pendientes | Monto pendiente (MXN) | Archivo |\n|---|---:|---:|---:|---|\n| BBVA | 18,442 | 141 | $4,882,019.55 | EDO_CTA_BBVA_H2H_NOV2026.csv |\n| Banorte | 14,983 | 81 | $2,004,113.08 | EDO_CTA_0001234567_NOV2026.csv |\n\n\`\`\`sql\nSELECT aseguradora, COUNT(*) AS pendientes, SUM(monto) AS monto_pendiente FROM movimientos_bancarios WHERE estado = 'pendiente' AND fecha_operacion BETWEEN '2026-11-01' AND '2026-11-30' GROUP BY aseguradora ORDER BY monto_pendiente DESC;\n\`\`\`\n`;
 const SLIDE = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#fff" stroke="#99a" /><text x="60" y="120" font-size="54" font-family="sans-serif">Diapositiva ${n}: cobranza de noviembre</text></svg>`;
+const PULSE = `<!doctype html><script>addEventListener("message",e=>{if(e.data&&e.data.pilasPulso)parent.postMessage({pilasVista:1,pulso:1},"*")})</script>`;
 function fixture(url) {
   const p = decodeURIComponent(new URL(url).pathname);
-  if (/\.html?$/.test(p)) return ["text/html", PAGE];
+  // Cada marco arranca en una página vacía de su propia dirección y contesta los latidos (SafeFrame.tsx).
+  if (p === "/__inicio") return ["text/html", PULSE];
+  if (/\.html?$/.test(p)) return ["text/html", PULSE + PAGE];
   if (/\.md$/.test(p)) return ["text/markdown; charset=utf-8", MD];
   if (/\.svg$/.test(p)) return ["image/svg+xml", SVG];
   if (/pagina-(\d)\.png$/.test(p)) return ["image/svg+xml", SLIDE(p.match(/pagina-(\d)/)[1])];
@@ -123,7 +126,7 @@ await send("Runtime.enable");
 await send("Network.enable");
 const ua = (await js("navigator.userAgent")).replace("HeadlessChrome", "Chrome");
 await send("Network.setUserAgentOverride", { userAgent: `${ua.includes("Macintosh") ? ua : `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${ua}`} PilasPrueba/Windows`, platform: "MacIntel" });
-await send("Fetch.enable", { patterns: [{ urlPattern: "http://pilas-vista.localhost/*" }] });
+await send("Fetch.enable", { patterns: [{ urlPattern: "http://pilas-vista.*" }] });
 const MOCK = readFileSync(join(HERE, "mock.js"), "utf8");
 const AUDIT = readFileSync(join(HERE, "auditoria.js"), "utf8");
 let mockOpts = {};

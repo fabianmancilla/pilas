@@ -32,6 +32,46 @@ mod otra;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use self::otra::*;
 
+/// ¿Contesta el marco de un prototipo de la vista previa? (`vista::pulse`)
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pulse {
+    Alive,
+    /// Hay un marco que no contesta.
+    Silent,
+    /// Aquí no se puede saber.
+    Unknown,
+}
+
+#[cfg(target_os = "macos")]
+#[path = "vista_macos.rs"]
+pub mod vista;
+
+/// Fuera de macOS no hace falta: el webview ya corre cada sitio en su proceso y termina solo los que se quitan.
+#[cfg(not(target_os = "macos"))]
+pub mod vista {
+    use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+
+    pub fn isolate<'a, R: Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+        b
+    }
+
+    /// En Windows, crear una ventana desde el hilo principal lo bloquea: aquí se crea donde se pida.
+    pub async fn on_main<R: Runtime, T: Send + 'static>(app: &AppHandle<R>, f: impl FnOnce(&AppHandle<R>) -> T + Send + 'static) -> Result<T, String> {
+        Ok(f(app))
+    }
+
+    pub fn pulse<R: Runtime>(_window: &WebviewWindow<R>, _key: &str, _prefix: &str) -> super::Pulse {
+        super::Pulse::Unknown
+    }
+
+    pub fn end<R: Runtime>(_app: &AppHandle<R>, _key: &str, _stuck: bool) -> bool {
+        false
+    }
+
+    pub fn end_window(_label: Option<&str>) {}
+}
+
 /// Lo de la ventana guardado con un identificador anterior de la app: solo Windows lo guarda por
 /// identificador en `%LOCALAPPDATA%` (windows.rs › adopt_webview_data).
 #[cfg(not(windows))]

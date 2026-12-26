@@ -1,8 +1,8 @@
 /**
  * Vista previa (docs/UX-VISTA-PREVIA.md, fase 1): lo que crea la tarea, funcionando, junto a la
  * conversación. La página corre en un iframe aislado (sin `allow-same-origin`: no llega a Pilas) y se
- * sirve desde la carpeta de la tarea por `pilas-vista` (preview.rs). Mientras el modelo la escribe se
- * pinta lo que va llegando. Sus errores de consola llegan por `postMessage` y se pueden mandar al modelo.
+ * sirve desde la carpeta de la tarea por `pilas-vista` (preview.rs), cada una en su propio proceso para que
+ * trabarse no congele Pilas (SafeFrame.tsx). Mientras el modelo la escribe se pinta lo que va llegando. Sus errores de consola llegan por `postMessage` y se pueden mandar al modelo.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -13,7 +13,8 @@ import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
 import { previewOffice, previewOpen, previewProbe, previewReveal, previewStat, previewVersions, previewWindow, type PreviewVersion } from "../work/api";
 import { MAC } from "../ui/keys";
-import { previewBase, previewUrl, withBase, type Creation } from "../ui/work/creations";
+import { SafeFrame, type FrameState } from "../components/SafeFrame";
+import { previewBase, previewUrl, type Creation } from "../ui/work/creations";
 import { useMarker } from "../ui/motion";
 import { setNowWidth } from "../ui/panels";
 import { hm } from "../ui/work/time";
@@ -171,9 +172,36 @@ function versionLabel(v: PreviewVersion, n: number): string {
   return `v${n} · ${hm(v.at)}${who ? ` · ${who}` : ""}`;
 }
 
+/** Un PDF, en el visor del propio webview. En Mac se le entrega desde la ventana (`blob:`): por su dirección
+ *  quedaría en otro proceso (vista_macos.rs), donde ese visor no está probado. */
+function Pdf({ url, title }: { url: string; title: string }) {
+  const [src, setSrc] = useState(MAC ? "" : url);
+  useEffect(() => {
+    if (!MAC) return setSrc(url);
+    let off = false;
+    let made = "";
+    fetch(url)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => {
+        if (off) return;
+        made = URL.createObjectURL(b);
+        setSrc(made);
+      })
+      .catch(() => !off && setSrc(url));
+    return () => {
+      off = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [url]);
+  // Sin `sandbox`, que lo bloquea. El protocolo lo entrega como application/pdf con nosniff (no se
+  // interpreta como página).
+  return src ? <iframe className="pv-pdf" title={title} src={src} /> : null;
+}
+
 /** Un lado de «Comparar»: la versión tal cual (página, imagen, documento o su código). */
 function ComparePane({ url, kind, code, label, side }: { url: string; kind: Creation["kind"]; code: boolean; label: string; side: "antes" | "ahora" }) {
   const [text, setText] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   const wantsText = code || kind === "doc";
   useEffect(() => {
     if (!wantsText) return;
@@ -201,7 +229,7 @@ function ComparePane({ url, kind, code, label, side }: { url: string; kind: Crea
             ))}
           </pre>
         ) : kind === "page" ? (
-          <iframe title={label} sandbox="allow-scripts allow-forms allow-modals" src={url} />
+          <SafeFrame key={`${url}#${again}`} title={label} sandbox="allow-scripts allow-forms allow-modals" url={url} onReload={() => setAgain((n) => n + 1)} />
         ) : kind === "image" ? (
           <img className="pv-img" alt={label} src={url} />
         ) : (
@@ -283,8 +311,11 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   const url = cur?.rel && cur.kind !== "app" ? (oldVer ? previewUrl(runId, cur.rel, undefined, oldVer.hash) : previewUrl(runId, cur.rel, stamp)) : "";
   const office = useOfficePages(runId, cur, outside.stamp);
   const app = cur?.kind === "office" ? officeOf(cur.rel) : undefined;
-  // Fase 3: una app en localhost (¿responde?; «Recargar» vuelve a pedirla).
+  // Fase 3: una app en localhost (¿responde?; «Recargar» vuelve a pedirla). También vuelve a cargar una página.
   const [again, setAgain] = useState(0);
+  // ¿Se trabó lo que se ve? (SafeFrame.tsx).
+  const [frame, setFrame] = useState<FrameState>("ok");
+  const reload = () => setAgain((n) => n + 1);
   const up = useProbe(cur, again);
   // Fase 4: «Señalar» un elemento de la página y escribir qué cambiar (va a tu mensaje con su selector).
   const [picking, setPicking] = useState(false);
@@ -323,7 +354,8 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
         return;
       }
       if (d.pickEnd) return setPicking(false);
-      const { msg, line } = e.data as ConsoleError;
+      const { msg, line } = e.data as Partial<ConsoleError>;
+      if (msg === undefined || line === undefined) return; // los latidos (SafeFrame.tsx)
       setErrors((xs) => (xs.some((x) => x.msg === msg && x.line === line) ? xs : [...xs, { msg, line }]));
     };
     window.addEventListener("message", on);
@@ -354,7 +386,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
     const wait = Math.max(0, 400 - (Date.now() - lastPaint.current));
     const t = setTimeout(() => {
       lastPaint.current = Date.now();
-      setLiveDoc(cur.rel ? withBase(live, runId, cur.rel) : live);
+      setLiveDoc(live);
     }, wait);
     return () => clearTimeout(t);
   }, [live, cur?.rel, cur?.kind, runId]);
@@ -400,6 +432,14 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
     if (!e || !cur) return;
     onAsk(`La página ${cur.rel} marca ${errors.length === 1 ? "un error" : `${errors.length} errores`} en la consola: ${e.msg}${e.line ? ` (línea ${e.line})` : ""}${errors.length > 1 ? ` y ${errors.length - 1} más` : ""}. Arréglalo.`);
   }, [errors, cur, onAsk]);
+  const askStuck = () => {
+    if (!cur) return;
+    onAsk(
+      cur.kind === "app"
+        ? `La app en ${cur.rel} se trabó: la página dejó de responder. Suele ser un bucle que no termina o un cálculo muy largo en el hilo principal. Encuéntralo y arréglalo.`
+        : `La página ${cur.rel} se trabó: dejó de responder. Suele ser un bucle que no termina o un cálculo muy largo en el hilo principal. Encuéntralo y arréglalo.`,
+    );
+  };
   const lines = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
 
   const pick = (c: Creation) => {
@@ -443,7 +483,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
 
   const codeable = cur.kind === "page" || cur.kind === "doc";
   const sized = (view === "vista" && cur.kind === "page") || cur.kind === "app";
-  const canPoint = cur.kind === "page" && view === "vista" && live === undefined && !compare;
+  const canPoint = cur.kind === "page" && view === "vista" && live === undefined && !compare && frame === "ok";
   const officeErr = cur.kind === "office" && !!office.error;
   const point = (e?: { preventDefault(): void }) => {
     e?.preventDefault();
@@ -554,7 +594,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
           </span>
         )}
         {modal && pointBtn}
-        {cur.kind === "app" && <IconButton icon="loop" label="Recargar" onClick={() => setAgain((n) => n + 1)} />}
+        {cur.kind === "app" && <IconButton icon="loop" label="Recargar" onClick={reload} />}
         {modal && !standalone && taskId && live === undefined && <IconButton icon="open" label="Abrir en ventana aparte" onClick={toWindow} />}
         <IconButton
           icon="browser"
@@ -587,7 +627,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
               <p>
                 <b>{cur.rel} no responde.</b> El servidor no está corriendo: se cerró o todavía está arrancando.
               </p>
-              <Button size="sm" variant="secondary" icon="loop" onClick={() => setAgain((n) => n + 1)}>
+              <Button size="sm" variant="secondary" icon="loop" onClick={reload}>
                 Probar otra vez
               </Button>
             </div>
@@ -595,31 +635,37 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             <div className={`pv-frame${dev !== "fit" ? " is-device" : ""}`} style={{ width: devW * k, height: box.h }} data-k={k < 1 ? `${Math.round(k * 100)} %` : ""}>
               {/* Una app de verdad (su propio origen en localhost, nunca el de Pilas): con allow-same-origin para
                   que sus llamadas a su servidor funcionen; no llega a Pilas porque es otro origen. */}
-              <iframe
+              <SafeFrame
                 key={`${cur.url}#${again}`}
+                app
                 title={`App en ${cur.rel}`}
                 sandbox="allow-scripts allow-forms allow-modals allow-same-origin"
-                src={cur.url}
+                url={cur.url ?? ""}
+                onState={setFrame}
+                onFix={askStuck}
+                onReload={reload}
                 style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
               />
             </div>
           )
         ) : cur.kind === "page" ? (
           <div className={`pv-frame${dev !== "fit" ? " is-device" : ""}${picking ? " is-pointing" : ""}`} style={{ width: devW * k, height: box.h }} data-k={k < 1 ? `${Math.round(k * 100)} %` : ""}>
-            <iframe
-              ref={frameRef}
-              key={live !== undefined ? "vivo" : url}
+            <SafeFrame
+              frameRef={frameRef}
+              key={`${live !== undefined ? "vivo" : url}#${again}`}
               title={`Vista previa de ${cur.rel}`}
               sandbox="allow-scripts allow-forms allow-modals"
               onLoad={() => setPicking(false)}
-              {...(live !== undefined ? { srcDoc: liveDoc } : { src: url })}
+              onState={setFrame}
+              onFix={askStuck}
+              onReload={reload}
+              url={live !== undefined ? previewUrl(runId, cur.rel || "nuevo.html") : url}
+              draft={live !== undefined ? liveDoc : undefined}
               style={{ width: devW, height: k ? box.h / k : box.h, transform: k < 1 ? `scale(${k})` : undefined }}
             />
           </div>
         ) : cur.kind === "pdf" ? (
-          // El visor de PDF del propio webview (WebView2 / WebKit): sin `sandbox`, que lo bloquea. El
-          // protocolo lo entrega como application/pdf con nosniff (no se interpreta como página).
-          <iframe className="pv-pdf" title={`PDF ${cur.rel}`} src={url} />
+          <Pdf title={`PDF ${cur.rel}`} url={url} />
         ) : cur.kind === "video" ? (
           // Por partes (preview.rs › ranged): se puede adelantar sin leer todo el archivo.
           <video className="pv-video" controls preload="metadata" src={url} aria-label={`Video ${cur.rel}`} />
@@ -678,6 +724,11 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             <Icon name="pin" small />
             Haz clic en lo que quieres cambiar · <kbd>Esc</kbd> cancela
           </span>
+        ) : frame !== "ok" && view === "vista" && !compare && sized ? (
+          <span className={`pv-state${frame === "stuck" ? " is-err" : ""}`}>
+            <Icon name={frame === "stuck" ? "alert" : "stop"} small />
+            {frame === "stuck" ? "Dejó de responder" : cur.kind === "app" ? "Detenida" : "Detenido"}
+          </span>
         ) : live !== undefined ? (
           <span className="pv-state is-live">
             <i className="pv-dot" />
@@ -735,7 +786,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
           </span>
         )}
         {/* Al lado, «Señalar» va aquí (la barra es angosta); en el visor, en la barra. */}
-        {!modal && !picked && !picking && !oldVer && !noted && !errors.length && pointBtn}
+        {!modal && !picked && !picking && !oldVer && !noted && !errors.length && frame === "ok" && pointBtn}
       </div>
       )}
     </div>

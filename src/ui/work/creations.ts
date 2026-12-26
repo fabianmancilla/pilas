@@ -165,13 +165,9 @@ export function previewBase(runId: string, rel: string): string {
   return `${VISTA}${encodeURIComponent(runId)}/${dir.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-/** Para el texto a medias de una página: sus rutas relativas (CSS, imágenes) se resuelven en su carpeta. */
-export function withBase(html: string, runId: string, rel: string): string {
-  const base = `<base href="${previewBase(runId, rel)}">`;
-  const i = html.search(/<head[^>]*>/i);
-  if (i >= 0) {
-    const j = html.indexOf(">", i) + 1;
-    return html.slice(0, j) + base + html.slice(j);
-  }
-  return base + html;
-}
+/** La misma dirección, en la del marco `key`: cada prototipo es un sitio aparte y corre en su propio proceso
+ *  (SafeFrame.tsx). Windows: `http://pilas-vista.<key>.localhost/`; macOS: `pilas-vista://<key>.localhost/`. */
+export const frameUrl = (url: string, key: string): string => url.replace(/^(http:\/\/pilas-vista\.|pilas-vista:\/\/)localhost\//, `$1${key}.localhost/`);
+
+/** La página vacía con la que arranca un marco (preview.rs › START). */
+export const startUrl = (key: string): string => frameUrl(`${VISTA}__inicio`, key);

@@ -9,6 +9,9 @@
 //! La página corre en un `<iframe sandbox="allow-scripts …">` SIN `allow-same-origin` (Preview.tsx):
 //! su origen es opaco, no llega a Pilas ni a sus comandos. A las páginas HTML se les antepone un script
 //! mínimo que avisa al panel de sus errores de consola por `postMessage` (sin darle acceso a nada).
+//!
+//! Cada marco tiene su propia dirección (`pilas-vista://<marco>.localhost/…`, SafeFrame.tsx) y así su propio
+//! proceso: si una página se traba, no arrastra a la ventana ni a las demás (platform/vista_macos.rs).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,8 +23,21 @@ pub const SCHEME: &str = "pilas-vista";
 /// Lo que se antepone a cada página: sus errores llegan al panel (Preview.tsx los cuenta) y, cuando el
 /// panel lo pide (`{pilasSenalar:true}`), «Señalar»: marca el elemento bajo el ratón y al hacer clic manda
 /// su selector y su texto (`picked`), sin que la página reciba ese clic; Esc lo cancela (`pickEnd`).
+/// Contesta los latidos del panel (`{pilasPulso:1}` → `pulso`): si deja de hacerlo, se trabó. Un `alert`
+/// también la detiene, pero espera a la persona (`espera`).
 /// Solo habla con `parent` por `postMessage`: no le da a la página acceso a nada.
-const SPY: &str = r##"<script>(function(){var P=function(o){try{o.pilasVista=1;parent.postMessage(o,"*")}catch(e){}};var s=function(m,l){P({msg:String(m),line:l||0})};addEventListener("error",function(e){s(e.message,e.lineno)});addEventListener("unhandledrejection",function(e){s("Promesa rechazada: "+(e.reason&&e.reason.message||e.reason))});var ce=console.error;console.error=function(){s([].slice.call(arguments).join(" "));return ce.apply(console,arguments)};var on=0,box=null,cur=null,R=document.documentElement;function sel(el){var p=[];while(el&&el.nodeType===1&&el!==R&&p.length<5){if(el.id&&/^[A-Za-z][\w-]*$/.test(el.id)){p.unshift("#"+el.id);break}var t=el.tagName.toLowerCase(),c=[].slice.call(el.classList||[]).filter(function(x){return/^[A-Za-z_][\w-]*$/.test(x)}).slice(0,2),q=t+(c.length?"."+c.join("."):""),par=el.parentElement;if(par&&t!=="body"){var same=[].filter.call(par.children,function(x){return x.tagName===el.tagName});if(same.length>1)q+=":nth-of-type("+(same.indexOf(el)+1)+")"}p.unshift(q);if(t==="body")break;el=par}return p.join(" > ")}function mv(e){var el=document.elementFromPoint(e.clientX,e.clientY);if(!el||el===box||el===R)return;cur=el;var r=el.getBoundingClientRect();box.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #2448c8;background:rgba(36,72,200,.10);border-radius:3px;left:"+r.left+"px;top:"+r.top+"px;width:"+r.width+"px;height:"+r.height+"px"}function blk(e){e.preventDefault();e.stopPropagation()}function ck(e){blk(e);if(!cur)return;var t=(cur.innerText||cur.getAttribute("alt")||cur.getAttribute("aria-label")||cur.getAttribute("placeholder")||"").replace(/\s+/g," ").trim().slice(0,80);P({picked:{sel:sel(cur),tag:cur.tagName.toLowerCase(),text:t}});stop()}function key(e){if(e.key==="Escape"){blk(e);stop();P({pickEnd:1})}}var EV=["pointerdown","mousedown","pointerup","mouseup","auxclick","dblclick","contextmenu"];function start(){if(on)return;on=1;box=document.createElement("div");R.appendChild(box);R.style.cursor="crosshair";addEventListener("mousemove",mv,true);addEventListener("click",ck,true);addEventListener("keydown",key,true);EV.forEach(function(n){addEventListener(n,blk,true)})}function stop(){if(!on)return;on=0;box&&box.remove();box=cur=null;R.style.cursor="";removeEventListener("mousemove",mv,true);removeEventListener("click",ck,true);removeEventListener("keydown",key,true);EV.forEach(function(n){removeEventListener(n,blk,true)})}addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.pilasSenalar===undefined)return;e.data.pilasSenalar?start():stop()})})()</script>"##;
+const SPY: &str = r##"<script>(function(){var P=function(o){try{o.pilasVista=1;parent.postMessage(o,"*")}catch(e){}};var s=function(m,l){P({msg:String(m),line:l||0})};addEventListener("error",function(e){s(e.message,e.lineno)});addEventListener("unhandledrejection",function(e){s("Promesa rechazada: "+(e.reason&&e.reason.message||e.reason))});var ce=console.error;console.error=function(){s([].slice.call(arguments).join(" "));return ce.apply(console,arguments)};var on=0,box=null,cur=null,R=document.documentElement;function sel(el){var p=[];while(el&&el.nodeType===1&&el!==R&&p.length<5){if(el.id&&/^[A-Za-z][\w-]*$/.test(el.id)){p.unshift("#"+el.id);break}var t=el.tagName.toLowerCase(),c=[].slice.call(el.classList||[]).filter(function(x){return/^[A-Za-z_][\w-]*$/.test(x)}).slice(0,2),q=t+(c.length?"."+c.join("."):""),par=el.parentElement;if(par&&t!=="body"){var same=[].filter.call(par.children,function(x){return x.tagName===el.tagName});if(same.length>1)q+=":nth-of-type("+(same.indexOf(el)+1)+")"}p.unshift(q);if(t==="body")break;el=par}return p.join(" > ")}function mv(e){var el=document.elementFromPoint(e.clientX,e.clientY);if(!el||el===box||el===R)return;cur=el;var r=el.getBoundingClientRect();box.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #2448c8;background:rgba(36,72,200,.10);border-radius:3px;left:"+r.left+"px;top:"+r.top+"px;width:"+r.width+"px;height:"+r.height+"px"}function blk(e){e.preventDefault();e.stopPropagation()}function ck(e){blk(e);if(!cur)return;var t=(cur.innerText||cur.getAttribute("alt")||cur.getAttribute("aria-label")||cur.getAttribute("placeholder")||"").replace(/\s+/g," ").trim().slice(0,80);P({picked:{sel:sel(cur),tag:cur.tagName.toLowerCase(),text:t}});stop()}function key(e){if(e.key==="Escape"){blk(e);stop();P({pickEnd:1})}}var EV=["pointerdown","mousedown","pointerup","mouseup","auxclick","dblclick","contextmenu"];function start(){if(on)return;on=1;box=document.createElement("div");R.appendChild(box);R.style.cursor="crosshair";addEventListener("mousemove",mv,true);addEventListener("click",ck,true);addEventListener("keydown",key,true);EV.forEach(function(n){addEventListener(n,blk,true)})}function stop(){if(!on)return;on=0;box&&box.remove();box=cur=null;R.style.cursor="";removeEventListener("mousemove",mv,true);removeEventListener("click",ck,true);removeEventListener("keydown",key,true);EV.forEach(function(n){removeEventListener(n,blk,true)})}["alert","confirm","prompt"].forEach(function(n){var f=window[n];window[n]=function(){P({espera:1});try{return f.apply(window,arguments)}finally{P({espera:0})}}});addEventListener("message",function(e){if(e.source!==parent||!e.data)return;if(e.data.pilasPulso)return P({pulso:1});if(e.data.pilasSenalar===undefined)return;e.data.pilasSenalar?start():stop()})})()</script>"##;
+
+/// Con lo que arranca cada marco: una página vacía en su misma dirección. Así su proceso ya existe y se
+/// anota (`preview_pulse`) ANTES de que cargue el prototipo, que puede trabarse desde su primera línea.
+const START: &str = "/__inicio";
+
+/// Lo que el modelo lleva escrito de una página, por marco (`?borrador=<marco>`). Solo en memoria.
+static DRAFTS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn drafts() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
+    DRAFTS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// `%20` y compañía → texto (las rutas llegan codificadas por segmento).
 fn decode(s: &str) -> String {
@@ -187,6 +203,16 @@ fn file_of(db: &crate::db::Db, run: &str, rel: &str) -> Result<(PathBuf, PathBuf
 }
 
 fn serve(db: &crate::db::Db, changes_dir: Option<&Path>, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    if req.uri().path() == START {
+        return reply(StatusCode::OK, "text/html; charset=utf-8", with_spy("<!DOCTYPE html>").into_bytes());
+    }
+    if let Some(key) = query_param(req, "borrador") {
+        let text = drafts().iter().find(|(k, _)| k == key).map(|(_, html)| with_spy(html));
+        return match text {
+            Some(html) => reply(StatusCode::OK, "text/html; charset=utf-8", html.into_bytes()),
+            None => reply(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"ese borrador ya no existe".to_vec()),
+        };
+    }
     let Some((run, rel)) = split(req.uri().path()) else {
         return reply(StatusCode::BAD_REQUEST, "text/plain", b"ruta incompleta".to_vec());
     };
@@ -768,13 +794,39 @@ pub async fn preview_window(app: tauri::AppHandle, run_id: String, rel: String, 
         return Ok(());
     }
     let url = format!("index.html#vista?run={}&rel={}&kind={}&task={}", enc(&run_id), enc(&rel), enc(&kind), enc(&task_id));
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
-        .title(format!("{title} · Pilas"))
-        .inner_size(1100.0, 820.0)
-        .min_inner_size(420.0, 320.0)
-        .build()
-        .map(|_| ())
-        .map_err(|e| format!("no pude abrir la ventana: {e}"))
+    crate::platform::vista::on_main(&app, move |app| {
+        crate::platform::vista::isolate(tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App(url.into())))
+            .title(format!("{title} · Pilas"))
+            .inner_size(1100.0, 820.0)
+            .min_inner_size(420.0, 320.0)
+            .build()
+            .map(|_| ())
+            .map_err(|e| format!("no pude abrir la ventana: {e}"))
+    })
+    .await?
+}
+
+// ── Prototipos que se traban (docs/UX-VISTA-PREVIA.md §15) ─────────────────────────────────────────────
+
+/// Lo que va escrito de la página que se ve en el marco `key`.
+#[tauri::command]
+pub fn preview_draft(key: String, html: String) {
+    let mut all = drafts();
+    all.retain(|(k, _)| *k != key);
+    all.push((key, html));
+}
+
+/// ¿Contesta el marco `key`, cuya dirección empieza con `prefix`? De paso se anota su proceso.
+#[tauri::command]
+pub async fn preview_pulse(window: tauri::WebviewWindow, key: String, prefix: String) -> crate::platform::Pulse {
+    tauri::async_runtime::spawn_blocking(move || crate::platform::vista::pulse(&window, &key, &prefix)).await.unwrap_or(crate::platform::Pulse::Unknown)
+}
+
+/// El marco `key` ya se quitó de la ventana: fuera su borrador y su proceso. `stuck`: se había trabado.
+#[tauri::command]
+pub async fn preview_end(app: tauri::AppHandle, key: String, stuck: bool) -> bool {
+    drafts().retain(|(k, _)| *k != key);
+    tauri::async_runtime::spawn_blocking(move || crate::platform::vista::end(&app, &key, stuck)).await.unwrap_or(false)
 }
 
 /// Desde una ventana aparte, «Pedir que lo arregle» o «Señalar»: el texto va a tu mensaje en esa tarea
@@ -965,6 +1017,46 @@ mod tests {
         assert_eq!(n, "Vista simplificada de macOS (solo la primera página). Para verlo tal cual, ábrelo con la app (Office no pudo abrirlo: sin permiso).");
         assert_eq!(mac_app_for(Path::new("a/B.PPTX")), Some("Microsoft PowerPoint"));
         assert_eq!(missing_app(Path::new("x.txt"), &[]), None, "lo que no es de Office lo decide el lanzador");
+    }
+
+    struct Tmp(PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn empty_db(name: &str) -> (crate::db::Db, Tmp) {
+        let dir = std::env::temp_dir().join(format!("pilas-vista-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = crate::db::Paths { projects_dir: dir.join("Pilas"), backups_dir: None };
+        (crate::db::Db::open(&dir.join("pilas.db"), paths).unwrap(), Tmp(dir))
+    }
+
+    /// El espía contesta los latidos y la página de arranque lo trae (sin él, un marco nuevo parecería trabado).
+    #[test]
+    fn el_espia_contesta_el_latido() {
+        assert!(SPY.contains("pilasPulso") && SPY.contains("pulso:1") && SPY.contains("espera:1"));
+        let (db, _tmp) = empty_db("latido");
+        let get = |uri: &str| serve(&db, None, &Request::builder().uri(uri).body(vec![]).unwrap());
+        let start = get("pilas-vista://p1a.localhost/__inicio");
+        assert_eq!(start.status(), StatusCode::OK);
+        assert!(String::from_utf8_lossy(start.body()).contains("pilasPulso"));
+    }
+
+    /// El borrador se sirve en la ruta de su archivo (sus CSS relativos resuelven) y solo mientras exista el marco.
+    #[test]
+    fn borrador_de_un_marco() {
+        let (db, _tmp) = empty_db("borrador");
+        let get = |uri: &str| serve(&db, None, &Request::builder().uri(uri).body(vec![]).unwrap());
+        preview_draft("pborrador".into(), "<head></head><p>uno".into());
+        preview_draft("pborrador".into(), "<head></head><p>dos".into());
+        let r = get("pilas-vista://pborrador.localhost/r-1/docs/a.html?borrador=pborrador&n=2");
+        let body = String::from_utf8_lossy(r.body()).into_owned();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(body.starts_with("<head><script>") && body.ends_with("<p>dos"), "el último, con el espía: {body}");
+        assert_eq!(get("pilas-vista://x.localhost/r-1/a.html?borrador=otro").status(), StatusCode::NOT_FOUND);
+        drafts().retain(|(k, _)| k != "pborrador");
+        assert_eq!(get("pilas-vista://pborrador.localhost/r-1/docs/a.html?borrador=pborrador").status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

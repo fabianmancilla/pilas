@@ -49,6 +49,7 @@ const JS = [
   "engine/scripts/claude-worker-test.mjs",
   "engine/scripts/codex-worker-test.mjs",
   "scripts/ui/conversacion-test.ts",
+  "scripts/ui/vista-test.ts",
   "scripts/ui/primera-vez-test.ts",
   "scripts/ui/atajos-test.ts",
   "scripts/ui/conectores-ui-test.ts",

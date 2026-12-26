@@ -27,6 +27,48 @@ pub fn reopened(event: &tauri::RunEvent) -> bool {
     matches!(event, tauri::RunEvent::Reopen { .. })
 }
 
+// ── Datos del sistema y de los procesos ────────────────────────────────────────────────────────────────
+
+/// Un valor de texto de `sysctl` (`kern.osproductversion` → «27.2.1»); vacío si no existe.
+pub(super) fn sysctl_text(name: &str) -> String {
+    let read = std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output();
+    read.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+/// El ejecutable de un proceso, si todavía existe.
+pub(super) fn exe_of(pid: libc::pid_t) -> Option<String> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath escribe como mucho `buf.len()` bytes.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+/// La app responsable de un proceso (a quien macOS le atribuye lo que hace), o `None` si no se sabe.
+/// `responsibility_get_pid_responsible_for_pid` es privada (la usan las herramientas del sistema): se busca
+/// en tiempo de ejecución.
+pub(super) fn responsible(pid: libc::pid_t) -> Option<libc::pid_t> {
+    type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+    // SAFETY: dlsym con un nombre fijo; si existe, la firma es pid_t → pid_t (libquarantine, usada así por
+    // los clientes de TCC).
+    unsafe {
+        let sym = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if sym.is_null() {
+            return None;
+        }
+        let f: Responsible = std::mem::transmute::<*mut libc::c_void, Responsible>(sym);
+        Some(f(pid)).filter(|p| *p > 0)
+    }
+}
+
+/// Los procesos que hay ahora.
+pub(super) fn all_pids() -> Vec<libc::pid_t> {
+    let mut buf = vec![0 as libc::pid_t; 16_384];
+    // SAFETY: escribe como mucho el tamaño que se le da y devuelve cuántos puso.
+    let n = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), std::mem::size_of_val(buf.as_slice()) as i32) };
+    buf.truncate(n.max(0) as usize);
+    buf
+}
+
 // ── Motor local ────────────────────────────────────────────────────────────────────────────────────────
 
 /// Lo que dice al terminar bien.
@@ -34,8 +76,7 @@ pub const ENGINE_READY: &str = "Motor listo, con su huella SHA-256 correcta.";
 
 /// Splash pide un M3 o posterior y macOS 26.4 o posterior.
 pub fn splash_ok() -> bool {
-    let read = |name: &str| std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    cfg!(target_arch = "aarch64") && runs_splash(&read("machdep.cpu.brand_string"), &read("kern.osproductversion"))
+    cfg!(target_arch = "aarch64") && runs_splash(&sysctl_text("machdep.cpu.brand_string"), &sysctl_text("kern.osproductversion"))
 }
 
 /// «Apple M4 Pro» y «27.2.1».
@@ -213,30 +254,10 @@ pub fn desktop_grants() -> Option<(bool, bool)> {
 }
 
 /// A quién le da macOS los permisos: el nombre de la app responsable de Pilas («Pilas», «Terminal»,
-/// «iTerm»…). `responsibility_get_pid_responsible_for_pid` es privada (la usan las herramientas del
-/// sistema); se busca en tiempo de ejecución y, si no está, `None`.
+/// «iTerm»…).
 pub fn desktop_grantee() -> Option<String> {
-    type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
-    // SAFETY: dlsym con un nombre fijo; si existe, la firma es pid_t → pid_t (libquarantine, usada así por
-    // los clientes de TCC). proc_pidpath escribe como mucho `buf.len()` bytes.
-    unsafe {
-        let sym = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
-        if sym.is_null() {
-            return None;
-        }
-        let f: Responsible = std::mem::transmute::<*mut libc::c_void, Responsible>(sym);
-        let pid = f(libc::getpid());
-        if pid <= 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-        let n = libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32);
-        if n <= 0 {
-            return None;
-        }
-        buf.truncate(n as usize);
-        app_name_of(&String::from_utf8_lossy(&buf))
-    }
+    // SAFETY: getpid no falla.
+    app_name_of(&exe_of(responsible(unsafe { libc::getpid() })?)?)
 }
 
 /// «/Applications/iTerm.app/Contents/MacOS/iTerm2» → «iTerm»; sin `.app`, el nombre del ejecutable.

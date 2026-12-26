@@ -117,9 +117,8 @@ Partes del panel:
   `allow-same-origin`: la página corre, pero no ve a Pilas, no llega a sus comandos (IPC) ni a sus
   datos. Lo que pidió atención en los issues de otros proyectos (`allow-same-origin` + scope abierto)
   se evita de origen.
-- **En vivo**: `store.ts` ya tiene el texto a medias (`draft`); el panel lo pinta con
-  `srcdoc` + `<base href="pilas-vista://…/carpeta/">` cada ~400 ms. Al terminar la herramienta, cambia
-  a la URL del archivo.
+- **En vivo**: `store.ts` ya tiene el texto a medias (`draft`); el panel lo pinta cada ~400 ms. Al terminar
+  la herramienta, cambia a la URL del archivo. (Era `srcdoc` + `<base>`; desde §15 va por el protocolo.)
 - **Recarga y versiones**: el diario de cambios ya guarda antes/después (`changes`); un comando nuevo
   devuelve las versiones de un archivo. Para cambios hechos por fuera, revisar la fecha del archivo
   mientras el panel lo muestra (cada ~1 s, sin dependencias nuevas; `notify` no está en el árbol y
@@ -167,15 +166,15 @@ Nada se descarga ni se instala en ninguna fase.
 - **Panel** `src/views/Preview.tsx` + `Preview.css`; pestañas `TaskSide.tsx` en la orilla derecha (App.tsx deja `#ctx-slot`
   como `.side-slot`). La orilla se ensancha con `panels.nowW` → `--now-w` en `.app` (automático 42 % de lo que queda junto al menú,
   400–760 px; arrastrar el borde lo cambia y se recuerda en `pilas.vista.ancho`; doble clic: automático).
-  Iframe `sandbox="allow-scripts allow-forms allow-modals"` (sin `allow-same-origin` ni `allow-popups`). En vivo: `srcdoc`
-  con `<base>` a su carpeta, a lo más cada 400 ms. Errores: cuenta los del iframe que se ve (`e.source`), ignora los de la página a
+  Iframe `sandbox="allow-scripts allow-forms allow-modals"` (sin `allow-same-origin` ni `allow-popups`). En vivo: a lo
+  más cada 400 ms (§15). Errores: cuenta los del iframe que se ve (`e.source`), ignora los de la página a
   medias y los repetidos; «Pedir que lo arregle» deja el texto en tu caja de mensaje.
 - **Se abre sola** la primera vez que una tarea crea algo que se puede ver mientras la miras (`pilas.vista.abierta.<tarea>`);
   lo nuevo que se escribe se sigue solo. Las tareas viejas abren en Contexto, con la pestaña disponible.
 - **Conversación**: la tarjeta de un archivo que se puede ver dice «Abrir en la vista previa»; las páginas y SVG escritos con
   `write` llevan miniatura (iframe `sandbox=""`, sin scripts).
 - Pruebas: `cargo test --lib preview::` (rutas, límites, espía) y `node scripts/ui/conversacion-test.ts` (creaciones, rutas,
-  `<base>`, archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: se abrió sola, la página se armó mientras se escribía,
+  archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: se abrió sola, la página se armó mientras se escribía,
   el error de una función inexistente llegó al pie y «Pedir que lo arregle» llenó la caja.
 
 ### Markdown en la vista previa (12 dic)
@@ -323,3 +322,35 @@ Entre §13 y esta sección la vista previa fue solo un modal: no dejaba conversa
 **al lado** de la conversación y una imagen o un documento **en grande**; un botón pasa de uno a otro. El proyecto tiene su pestaña
 **Artifacts**, que sale del diario de cambios: no incluye lo que dejó un comando (Office, imágenes generadas) ni lo que está fuera de
 la carpeta de la tarea. Reglas en `docs/DESIGN.md` › El visor y Artifacts.
+
+## 15. Un prototipo que se traba no congela Pilas (26 dic)
+
+**Medido.** En macOS, un `while(true)` en una página de la vista previa, en el borrador en vivo o en una app de `localhost` detenía toda
+la ventana: WKWebView corre todos los marcos en el mismo proceso. Las miniaturas de Artifacts también corren los prototipos, así que
+bastaba abrir esa pestaña. En Chrome (lo que usa WebView2) no pasa: cada sitio ya tiene su proceso.
+
+**Cómo quedó.** Cada marco (`src/components/SafeFrame.tsx`) corre en su propio proceso y Pilas le pregunta si contesta. A los 3 s sin
+respuesta, un aviso encima del marco: «Este prototipo se trabó», con **Detener** y **Pedir que lo arregle**. Si vuelve a contestar, el
+aviso se quita solo. Una miniatura trabada se quita sin preguntar y queda su ícono.
+
+- **Un proceso por marco** (`platform/vista_macos.rs`). WebKit sabe hacerlo («site isolation») pero lo trae apagado, marcado inestable y
+  sin API pública. Se enciende al crear la ventana, desde macOS 27; por eso `main` lleva `create: false` y la crea `lib.rs`. Si un macOS no
+  lo tiene, todo queda como antes. `PILAS_VISTA_JUNTA=1` lo apaga, para comparar o si un macOS nuevo lo rompe.
+- **Una dirección por marco**: `pilas-vista://<marco>.localhost/…` (Windows: `http://pilas-vista.<marco>.localhost/…`). El proceso va por
+  sitio: con la misma dirección, el siguiente prototipo caería en el proceso trabado.
+- **Primero una página vacía** en esa dirección (`__inicio`), para anotar su proceso; luego el prototipo. Trabado desde su primera línea,
+  WebKit ya no contesta cuál es.
+- **De uno en uno** (`frameWatch.ts › Turns`). Con un proceso por marco, los que piden archivos por `pilas-vista` a la vez se estorban:
+  de cinco cargaban dos o tres. El que no termina cede el turno a los 2.5 s.
+- **Al quitarlo se termina su proceso** (`preview_end`): WebKit lo deja al 100 % de CPU. Solo procesos web que Pilas anotó, con su hora de
+  arranque, y nunca el de la ventana. Una app que se trabó al cargar no alcanzó a anotarse: se busca, entre los de esta Pilas, el
+  desconocido que no suelta la CPU.
+- **El latido no cuenta** con la ventana tapada o sin foco (el sistema pausa los marcos), si el reloj de la propia ventana se retrasó, ni
+  durante un `alert`.
+- **El borrador en vivo** va por el protocolo (`?borrador=<marco>`, en memoria): `srcdoc` siempre comparte el proceso de la ventana.
+- **Los PDF en Mac** se entregan desde la ventana (`blob:`), donde su visor ya estaba probado.
+- **Las apps de `localhost`** no llevan el espía: se le pregunta a WebKit cada 2 s. En Windows no hay a quién preguntarle: la ventana
+  sigue viva, pero sin aviso.
+
+**Costo**: unos 20–30 MB por marco mientras se ve; se liberan al salir. Pruebas: `node scripts/ui/vista-test.ts` y
+`cargo test --lib -- vista preview`. **Sin probar a mano en Windows**: la forma de sus direcciones y el aviso se probaron en Chrome.

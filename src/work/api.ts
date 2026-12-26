@@ -194,6 +194,12 @@ export const previewStat = (runId: string, rel: string) => invoke<{ at: number; 
 export const previewWindow = (runId: string, rel: string, kind: string, taskId: string, title: string) => invoke<void>("preview_window", { runId, rel, kind, taskId, title });
 /** ¿Responde algo en localhost:<puerto>? */
 export const previewProbe = (port: number) => invoke<boolean>("preview_probe", { port });
+/** Lo que va escrito de la página que se ve en el marco `key` (SafeFrame.tsx). */
+export const previewDraft = (key: string, html: string) => invoke<void>("preview_draft", { key, html });
+/** ¿Contesta ese marco, cuya dirección empieza con `prefix`? De paso se anota su proceso. `unknown`: aquí no se sabe. */
+export const previewPulse = (key: string, prefix: string) => invoke<"alive" | "silent" | "unknown">("preview_pulse", { key, prefix });
+/** Ese marco ya se quitó: fuera su borrador y su proceso. */
+export const previewEnd = (key: string, stuck: boolean) => invoke<boolean>("preview_end", { key, stuck });
 /** Desde una ventana aparte: el texto va a tu mensaje en esa tarea, en la ventana principal. */
 export const previewToMain = (taskId: string, text: string) => invoke<void>("preview_to_main", { taskId, text });
 /** Un archivo que apareció en la conversación de una ejecución, listo para el visor (visor.rs). `rel` va

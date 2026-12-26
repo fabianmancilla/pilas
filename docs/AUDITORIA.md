@@ -45,6 +45,12 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - **Guardián.** Los scripts que trae Pilas en `engine/skills/` no se leen renglón por renglón (`policy.ts › builtinScript`): el lanzador menciona `uv pip install` y, leído suelto, en modo seguro pedía permiso de «instalar software» en cada llamada. El comando sigue pasando por las reglas y cambiar esos archivos es escribir fuera del proyecto. En «Solo mirar» cada helper pide permiso (pendiente: dejar pasar los que solo leen).
 - **Código de terceros.** Los helpers base son del skill «microsoft-office» de Nous Research (MIT; `LICENSE` y `NOTICE.md` en la carpeta), autorizado por el usuario el 12 dic.
 
+## Prototipos que se traban (26 dic): riesgos que abre
+
+- **Una opción interna de WebKit** (`SiteIsolationEnabled`), apagada de fábrica y marcada inestable, desde macOS 27. Un macOS nuevo puede cambiarla: los nombres privados se buscan antes de usarlos y, si faltan, la vista previa vuelve a compartir proceso. `PILAS_VISTA_JUNTA=1` la apaga. Pilas no podría publicarse así en la Mac App Store.
+- **Pilas termina procesos de WebKit** (`SIGKILL`): solo `com.apple.WebKit.WebContent` que anotó al cargar el marco, con la misma hora de arranque, y nunca el de una ventana. La búsqueda de respaldo exige además que el proceso sea de esta Pilas y use más del 80 % de un núcleo. La página solo manda la clave de su marco, nunca un número de proceso.
+- **Dependencias**: `objc2-web-kit` y `block2` pasan a ser directas, en las versiones que ya traía wry. No se descarga nada nuevo.
+
 ## Vista previa, fases 2–4 (21 dic): riesgos que abre
 
 - **Apps en `localhost`** corren con `allow-same-origin`: su origen es el de su servidor (`http://localhost:<puerto>`), distinto del de Pilas (`http://tauri.localhost`; en desarrollo `localhost:1420`, que se excluye explícitamente en `creations.ts › localApps`), así que no llegan al DOM ni a la IPC. Riesgo que queda: una dirección que el agente menciona puede ser cualquier servicio local (no se cargan las de API: `/api`, `/v1`…); solo se abre si la eliges en el visor.
@@ -52,12 +58,11 @@ Revisión de huecos, máquinas de estado implícitas y preparación para lo que 
 - **Ventana aparte**: la capacidad `default` ahora cubre `vista-*` (mismos permisos que la principal). La ventana solo monta la vista previa (`main.tsx` no carga la app ahí). Pendiente: una capacidad más angosta para esas ventanas (solo lo que usa el visor).
 - **Señalar**: el espía de cada página ahora también escucha `{pilasSenalar}` de `parent` (comprueba `e.source === parent`). Lo que manda (`picked`) solo llena tu mensaje; no se envía solo.
 - **Video**: un video de fuera de la carpeta (visor) puede pesar hasta 4 GB porque se entrega por trozos de 8 MB (`Range`); el resto sigue con 50 MB.
-- Sigue pendiente lo de la fase 1: una página que se cuelga comparte proceso con la ventana.
 
 ## Vista previa, fase 1 (11 dic): riesgos que abre
 
 - Las páginas de una tarea corren con scripts en la ventana de Pilas. Aisladas por `sandbox` sin `allow-same-origin` (origen opaco: no llegan a la IPC de Tauri ni al DOM de Pilas) y el protocolo solo sirve la carpeta de esa ejecución. Pueden usar internet (CDN, fuentes) — decisión del 11 dic; el interruptor «Sin internet» queda pendiente.
-- Una página que se cuelga (bucle infinito) comparte proceso de render con la ventana y podría trabarla; pendiente medirlo y, si hace falta, un tope (cerrar el iframe si no responde).
+- Una página que se cuelga (bucle infinito) compartía proceso con la ventana y la trababa. Resuelto el 26 dic: abajo, «Prototipos que se traban».
 - Dependencia nueva (12 dic): `mermaid@12.4.1` exacta (MIT, org mermaid-js desde 2014, publicada por GitHub Actions con atestación; integridad `sha512-8uCLCSeo…mNnTtg==`). 109 paquetes nuevos en `node_modules`: `npm audit` 0 vulnerabilidades, firmas del registro verificadas, Defender 0 detecciones. Renderiza con `securityLevel: "strict"` (sanea con DOMPurify).
 - El espía de errores reemplaza `console.error` en la página: una página que dependa de su identidad exacta podría notarlo.
 

@@ -1,0 +1,6 @@
+/* El aviso de un prototipo trabado (SafeFrame.tsx): encima de lo que quedó congelado, dentro de su marco. */
+.sf-stuck { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 16px; overflow: auto; background: color-mix(in srgb, var(--sunken) 72%, transparent); }
+.sf-card { display: grid; justify-items: center; gap: 8px; max-width: 320px; padding: 20px 24px; border-radius: var(--r-l); background: var(--pop); box-shadow: var(--sh-page); text-align: center; font-size: var(--fs-ui); line-height: 1.5; color: var(--text-2); }
+.sf-card b { font-weight: var(--w-name); color: var(--text); }
+.sf-card p { margin: 0; }
+.sf-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }

@@ -98,6 +98,10 @@ pub fn run() {
             if std::env::args().any(|a| a == tray::QUIT_ARG) {
                 std::process::exit(0);
             }
+            // La ventana principal (tauri.conf.json, `create: false`): se crea aquí para darle a cada prototipo
+            // de la vista previa su propio proceso (platform/vista_macos.rs).
+            let main = app.config().app.windows.first().cloned().ok_or("tauri.conf.json no trae la ventana principal")?;
+            platform::vista::isolate(tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?).build()?;
             // Build de desarrollo: la interfaz viene de Vite. Si no corría (p. ej. tras reiniciar la PC),
             // arrancarlo y volver a cargar la ventana antes de mostrarla (devserver.rs).
             devserver::ensure_for(app);
@@ -229,6 +233,8 @@ pub fn run() {
                     let _ = window.hide();
                     presence::went_away(window.app_handle());
                 }
+                // Una ventana aparte que se cierra con su prototipo trabado: su proceso no se queda corriendo.
+                tauri::WindowEvent::Destroyed => platform::vista::end_window(Some(window.label())),
                 _ => {}
             }
         })
@@ -241,6 +247,9 @@ pub fn run() {
             preview::preview_window,
             preview::preview_probe,
             preview::preview_to_main,
+            preview::preview_draft,
+            preview::preview_pulse,
+            preview::preview_end,
             visor::visor_file,
             pi::models_list,
             local::local_overview,
@@ -424,6 +433,7 @@ pub fn run() {
                     pool.shutdown();
                 }
                 platform::shutdown_children();
+                platform::vista::end_window(None);
             }
             // macOS: clic en el Dock con la ventana oculta.
             if platform::reopened(&event) {

@@ -4,6 +4,7 @@
  * prototipos e imágenes se ven; los documentos van en renglones. Un clic lo abre en el visor.
  */
 import { useEffect, useState } from "react";
+import { SafeFrame } from "../components/SafeFrame";
 import { Viewer } from "../components/Viewer";
 import { fmtAgo } from "../components/ui";
 import { navigate } from "../nav";
@@ -36,6 +37,13 @@ const GROUPS: Array<[string, Artifact["kind"][]]> = [
 /** Las páginas que se ven corriendo en su miniatura; las demás, con su ícono (cada una es una página viva). */
 const LIVE_THUMBS = 8;
 const FIRST = 12;
+
+/** Un prototipo corriendo en miniatura; si se traba, se quita y queda su ícono. */
+function LiveThumb({ a }: { a: Artifact }) {
+  const [off, setOff] = useState(false);
+  if (off) return <Icon name="browser" />;
+  return <SafeFrame hidden lazy title="" sandbox="allow-scripts" url={previewUrl(a.runId, a.rel, a.at)} onState={(s) => s === "stopped" && setOff(true)} />;
+}
 
 const nameOf = (a: Artifact) => a.rel.slice(a.rel.lastIndexOf("/") + 1);
 const dirOf = (a: Artifact) => (a.rel.includes("/") ? a.rel.slice(0, a.rel.lastIndexOf("/")) : "");
@@ -81,7 +89,7 @@ function Group({ title, items, onOpen }: { title: string; items: Artifact[]; onO
                 {a.kind === "image" ? (
                   <img alt="" src={previewUrl(a.runId, a.rel, a.at)} loading="lazy" />
                 ) : a.kind === "page" && i < LIVE_THUMBS ? (
-                  <iframe tabIndex={-1} aria-hidden="true" title="" sandbox="allow-scripts" src={previewUrl(a.runId, a.rel, a.at)} loading="lazy" />
+                  <LiveThumb key={a.at} a={a} />
                 ) : (
                   <Icon name={a.kind === "video" ? "play" : "browser"} />
                 )}
