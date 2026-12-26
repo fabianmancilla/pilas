@@ -163,15 +163,24 @@ function healthy(port: number): Promise<boolean> {
 
 async function quit(child: ChildProcess) {
   const gone = new Promise<void>((r) => child.once("exit", () => r()));
-  const tree = descendants(child.pid!); // un motor puede dejar procesos propios si se le corta de golpe
+  const tree = [child.pid!, ...descendants(child.pid!)]; // un motor puede dejar procesos propios si se le corta de golpe
   child.kill("SIGTERM");
   await Promise.race([gone, sleep(20_000)]);
-  for (const pid of [child.pid!, ...tree]) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      /* ya no está */
-    }
+  // El que se corta de golpe tarda un momento en irse y devolver su memoria: se le espera, como en Windows.
+  let left = tree.filter((pid) => signal(pid, "SIGKILL"));
+  const t0 = Date.now();
+  while (left.length && Date.now() - t0 < 10_000) {
+    await sleep(50);
+    left = left.filter((pid) => signal(pid, 0));
+  }
+}
+
+/** Le manda una señal (0: solo pregunta si sigue ahí). Falso si ya no está. */
+function signal(pid: number, what: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(pid, what);
+  } catch {
+    return false;
   }
 }
 
