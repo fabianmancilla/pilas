@@ -4,10 +4,11 @@
  *
  *   {"op":"list"}                                       → {servers:[View], errors:[…]}      no se conecta
  *   {"op":"check","name?":"linear"}                     → {checks:[{name,state,tools,error?}]}
- *   {"op":"add","name":"…","url":"…","token?":"…"}      ó "command":"npx -y x","env?":{K:V}
+ *   {"op":"add","name":"…","url":"…","token?":"…"}      ó "command":"npx -y x","env?":{K:V}   · "projects?":[id]
+ *   {"op":"scope","name":"…","projects?":[id]}          dónde vale; sin `projects`, en todos
  *   {"op":"enable","name":"…","on":true} · {"op":"remove","name":"…"} · {"op":"logout","name":"…"}
- *   {"op":"found"}                                      → {found:[{from,project?,name,where,why?}]}
- *   {"op":"bring","names":["linear"]}                   → {brought:[…]}
+ *   {"op":"found"}                                      → {found:[{from,project?,folder?,name,where,why?}]}
+ *   {"op":"bring","names":["linear"],"projects?":{"linear":[id]}} → {brought:[…]}
  *   {"op":"login","name":"…"}  ← {"event":"auth_url","url":"…"} … {"ok":true,"tools":12}    cerrar stdin cancela
  *
  * Lo lanza Rust (connectors.rs) con PI_CODING_AGENT_DIR.
@@ -15,7 +16,7 @@
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { configPath, connect, convert, type Entry, literal, others, piMcp, protect, save, type ServerConfig, shown, splitCommand, toName, validName } from "../lib/conectores.ts";
+import { connect, convert, type Entry, literal, loadAll, others, piMcp, remove, save, type ServerConfig, shown, splitCommand, toName, validName } from "../lib/conectores.ts";
 import { mcpReadOnly } from "../lib/policy.ts";
 import { leave } from "../lib/helper-exit.ts";
 
@@ -25,12 +26,14 @@ const reply = (v: unknown) => process.stdout.write(`${JSON.stringify(v)}\n`);
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600);
 
 const agentDir = getAgentDir();
-const load = async () => (await piMcp()).loadMcpConfig({ agentDir, cwd: homedir(), projectTrusted: false });
+const load = () => loadAll(agentDir);
+const ids = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.map(String).filter(Boolean) : undefined);
 const view = (e: Entry) => ({
   name: e.name,
   kind: e.config.url ? "web" : "local",
   where: shown(e.config),
   enabled: e.config.enabled !== false,
+  projects: e.config.projects,
   secrets: [...Object.keys(e.config.headers ?? {}), ...Object.keys(e.config.env ?? {})],
 });
 
@@ -61,7 +64,6 @@ async function main() {
   const first = await lines.next();
   const input = JSON.parse((first.done ? "" : first.value) || "{}") as Record<string, any>;
   const pi = await piMcp();
-  const path = configPath(agentDir);
 
   switch (input.op) {
     case "list": {
@@ -76,7 +78,7 @@ async function main() {
       const name = toName(String(input.name ?? ""));
       if (!name) throw new Error("ponle un nombre");
       if (!validName(name)) throw new Error(`«${name}» no se puede usar como nombre`);
-      if ((await load()).servers.some((s) => s.name === name)) throw new Error(`ya hay un conector «${name}»`);
+      if ((await load()).servers.some((s) => s.name === name)) throw new Error(`ya hay un conector «${name}». Si es otra cuenta, ponle otro nombre`);
       let config: ServerConfig;
       if (input.url) {
         const url = URL.canParse(String(input.url).trim()) ? new URL(String(input.url).trim()) : null;
@@ -90,8 +92,13 @@ async function main() {
         const env = Object.entries(input.env ?? {}).map(([k, v]) => [k, literal(String(v))]);
         config = { command, ...(args.length ? { args } : {}), ...(env.length ? { env: Object.fromEntries(env) } : {}) };
       }
-      await save(agentDir, name, config);
+      await save(agentDir, name, { ...config, projects: ids(input.projects) });
       return reply({ ok: true, name });
+    }
+    case "scope": {
+      const e = await one(input.name);
+      await save(agentDir, e.name, { ...e.config, projects: ids(input.projects) });
+      return reply({ ok: true });
     }
     case "enable": {
       const e = await one(input.name);
@@ -102,8 +109,7 @@ async function main() {
     case "remove": {
       const e = await one(input.name);
       if (e.config.url) new pi.McpOAuthCredentialStore().remove(e.name, e.config.url);
-      pi.removeMcpServerConfig(path, e.name);
-      protect(path);
+      await remove(agentDir, e.name);
       return reply({ ok: true });
     }
     case "logout": {
@@ -118,7 +124,7 @@ async function main() {
           .filter((o) => !have.has(o.name))
           .map((o) => {
             const c = convert(o.raw);
-            const base = { from: o.from, project: o.project, name: o.name };
+            const base = { from: o.from, project: o.project, folder: o.folder, name: o.name };
             return typeof c === "string" ? { ...base, where: "", why: c } : { ...base, where: shown(c) };
           }),
       });
@@ -129,7 +135,8 @@ async function main() {
       for (const o of others()) {
         const c = convert(o.raw);
         if (!input.names?.includes(o.name) || have.has(o.name) || typeof c === "string") continue;
-        await save(agentDir, o.name, c);
+        // Uno de un solo proyecto sin decir cuál es aquí: en ninguno, hasta que lo elijas.
+        await save(agentDir, o.name, { ...c, projects: ids(input.projects?.[o.name]) ?? (o.project ? [] : undefined) });
         brought.push(o.name);
       }
       return reply({ ok: true, brought });

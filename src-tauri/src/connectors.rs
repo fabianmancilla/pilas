@@ -1,5 +1,5 @@
-//! Conectores (servidores MCP), Ajustes › Conectores: una lista para Claude Code y para los modelos de Pi. El trabajo
-//! lo hace `engine/helpers/conectores.ts`; aquí se le pasa el pedido y, si la lista cambió, se apagan los procesos
+//! Conectores (servidores MCP), Ajustes › Conectores: una lista para Claude Code, Codex y los modelos de Pi, y en
+//! qué proyectos vale cada uno. El trabajo lo hace `engine/helpers/conectores.ts`; aquí se le pasa el pedido y, si la lista cambió, se apagan los procesos
 //! ociosos para que la siguiente vez que les escribas ya la tengan.
 
 use std::{
@@ -16,7 +16,7 @@ use crate::{helpers, pi, pool::Pool};
 /// Probar uno espera hasta 25 s (y se prueban juntos).
 const CALL: Duration = Duration::from_secs(45);
 const LOGIN: Duration = Duration::from_secs(11 * 60);
-const CHANGES: [&str; 5] = ["add", "enable", "remove", "logout", "bring"];
+const CHANGES: [&str; 6] = ["add", "enable", "scope", "remove", "logout", "bring"];
 
 /// El inicio de sesión abierto: soltarlo cierra el stdin del ayudante, que cancela.
 static LOGIN_LIVE: Mutex<Option<UnboundedSender<Value>>> = Mutex::new(None);

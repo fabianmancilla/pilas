@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { convert, enabledNames, fromClaude, literal, others, shown, splitCommand, toName, validName } from "../lib/conectores.ts";
+import { convert, enabledNames, findFor, fromClaude, limitedPath, limitedTo, variablesOf, literal, others, shown, splitCommand, toName, validName } from "../lib/conectores.ts";
 import { answer } from "./fixtures/fake-mcp.mjs";
 
 let bad = 0;
@@ -36,8 +36,8 @@ const notas = join(dir, "notas.txt");
 const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
 
 mkdirSync(join(dir, "home"));
-writeFileSync(join(dir, "home/.claude.json"), JSON.stringify({ mcpServers: { "mi-linear": { type: "http", url: "https://x/mcp" } }, projects: { "/a": { mcpServers: { "mi-linear": { url: "https://otro" }, local: { command: "x" } } } } }));
-same("los que ya tienes, sin repetir, y cuáles son de un solo proyecto", others(join(dir, "home"), "darwin").map((o) => [o.from, o.project, o.name]), [["Claude Code", undefined, "mi_linear"], ["Claude Code", "a", "local"]]);
+writeFileSync(join(dir, "home/.claude.json"), JSON.stringify({ mcpServers: { "mi-linear": { type: "http", url: "https://x/mcp" } }, projects: { "/a": { mcpServers: { "mi-linear": { url: "https://otro" }, local: { command: "x" } } }, "/b": { mcpServers: { local: { command: "x" } } } } }));
+same("los que ya tienes: el mismo en dos proyectos una vez, y otra cuenta con el nombre de su proyecto", others(join(dir, "home"), "darwin").map((o) => [o.from, o.folder, o.name]), [["Claude Code", undefined, "mi_linear"], ["Claude Code", "/a", "mi_linear_a"], ["Claude Code", "/a", "local"]]);
 
 const helper = (input: object) => {
   const r = spawnSync(process.execPath, [join(here, "../helpers/conectores.ts")], { input: JSON.stringify(input), env, encoding: "utf8" });
@@ -136,6 +136,67 @@ try {
   same("apagado, Claude Code ya no lo recibe", enabledNames(agentDir), ["notas"]);
   same("y conserva lo suyo", Object.keys(JSON.parse(readFileSync(join(agentDir, "mcp.json"), "utf8")).mcpServers.roto.env), ["FAKE_MCP_DIE"]);
 
+  // ── En qué proyectos vale
+  const file = (p: string) => JSON.parse(readFileSync(p, "utf8")).mcpServers;
+  helper({ op: "add", name: "Cobranza", command: `"${process.execPath}" "${FAKE}"`, env: { NOTAS_KEY: "llave" }, projects: ["tienda"] });
+  same("uno de un proyecto: solo ahí; ni en otro, ni en General, ni sin proyecto", ["tienda", "blog", "general", undefined].map((p) => enabledNames(agentDir, p).includes("cobranza")), [true, false, false, false]);
+  check("y no está en el archivo que Pi lee solo", !file(join(agentDir, "mcp.json")).cobranza && !!file(limitedPath(agentDir)).cobranza);
+  if (process.platform !== "win32") same("también ese archivo solo lo lees tú", (statSync(limitedPath(agentDir)).mode & 0o777).toString(8), "600");
+  same("la lista dice dónde", helper({ op: "list" }).servers.map((s: any) => [s.name, s.projects ?? "todos"]), [["notas", "todos"], ["roto", "todos"], ["cobranza", ["tienda"]]]);
+  check("el mismo nombre no se repite, aunque sea de otro proyecto", /otra cuenta/.test(helper({ op: "add", name: "cobranza", command: "x", projects: ["blog"] }).error));
+  helper({ op: "scope", name: "cobranza", projects: ["tienda", "general"] });
+  same("General se marca como cualquiera", ["tienda", "blog", "general"].map((p) => enabledNames(agentDir, p).includes("cobranza")), [true, false, true]);
+  helper({ op: "enable", name: "cobranza", on: false });
+  same("apagado, en ninguno, y no olvida dónde valía", [enabledNames(agentDir, "tienda").includes("cobranza"), helper({ op: "list" }).servers.at(-1).projects], [false, ["tienda", "general"]]);
+  helper({ op: "enable", name: "cobranza", on: true });
+  helper({ op: "scope", name: "cobranza", projects: [] });
+  same("sin ninguno marcado, en ninguno", ["tienda", "general", undefined].map((p) => enabledNames(agentDir, p).includes("cobranza")), [false, false, false]);
+  helper({ op: "scope", name: "cobranza" });
+  same("de vuelta en todos, con sus llaves", [enabledNames(agentDir, "blog").includes("cobranza"), file(join(agentDir, "mcp.json")).cobranza.env, file(limitedPath(agentDir)).cobranza ?? "fuera"], [true, { NOTAS_KEY: "llave" }, "fuera"]);
+  helper({ op: "scope", name: "cobranza", projects: ["tienda"] });
+  check("el guardián lo recibe sin la lista de proyectos", !("projects" in limitedTo(agentDir, "tienda")[0].config));
+  same("el puente tampoco lo abre desde otro proyecto", [!!(await findFor(agentDir, "cobranza", "tienda")), !!(await findFor(agentDir, "cobranza", "blog")), !!(await findFor(agentDir, "cobranza"))], [true, false, false]);
+  writeFileSync(limitedPath(agentDir), JSON.stringify({ mcpServers: { ...file(limitedPath(agentDir)), suelto: { command: "x", env: { A: "${TOKEN_A}", B: "$$no $TOKEN_B" } } } }));
+  same("escrito a mano sin decir dónde: en ninguno", [enabledNames(agentDir, "tienda").includes("suelto"), helper({ op: "list" }).servers.find((s: any) => s.name === "suelto").projects], [false, []]);
+  same("las variables que menciona", variablesOf(agentDir, "suelto"), ["TOKEN_A", "TOKEN_B"]);
+  helper({ op: "remove", name: "suelto" });
+
+  // ── Traer uno que allá es de un solo proyecto
+  const home = { ...env, HOME: join(dir, "home"), USERPROFILE: join(dir, "home") };
+  const bring = (input: object) => JSON.parse(spawnSync(process.execPath, [join(here, "../helpers/conectores.ts")], { input: JSON.stringify(input), env: home, encoding: "utf8" }).stdout.trim());
+  bring({ op: "bring", names: ["mi_linear", "mi_linear_a", "local"], projects: { mi_linear_a: ["tienda"] } });
+  same("sigue siendo de uno; si no se sabe cuál es aquí, de ninguno", helper({ op: "list" }).servers.filter((s: any) => /linear|local/.test(s.name)).map((s: any) => [s.name, s.projects ?? "todos"]), [["mi_linear", "todos"], ["mi_linear_a", ["tienda"]], ["local", []]]);
+  for (const name of ["mi_linear", "mi_linear_a", "local"]) helper({ op: "remove", name });
+
+  // ── Pi de verdad, con el guardián: qué conectores ve según el proyecto
+  {
+    let seen = "";
+    const llm = createServer(async (req, res) => {
+      seen = await body(req);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const chunk = (o: object) => res.write(`data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model: "m", ...o })}\n\n`);
+      chunk({ choices: [{ index: 0, delta: { role: "assistant", content: "ok" } }] });
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+      res.end("data: [DONE]\n\n");
+    });
+    await new Promise<void>((ok) => llm.listen(0, "127.0.0.1", ok));
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { falso: { baseUrl: `http://127.0.0.1:${(llm.address() as AddressInfo).port}/v1`, api: "openai-completions", apiKey: "x", models: [{ id: "m" }] } } }));
+    const cli = join(here, "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+    const ask = (project?: string) =>
+      new Promise<string[]>((done) => {
+        seen = "";
+        const { PILAS_PROJECT_ID: _, ...clean } = env as NodeJS.ProcessEnv;
+        const p = spawn(process.execPath, [cli, "-p", "hola", "--model", "falso/m", "--no-session", "-e", join(here, "../guard/index.ts")], { env: { ...clean, PI_SKIP_VERSION_CHECK: "1", ...(project ? { PILAS_PROJECT_ID: project } : {}) }, cwd: dir, stdio: ["ignore", "ignore", process.env.VERBOSE ? "inherit" : "ignore"] });
+        p.on("close", () => done(["notas", "cobranza"].filter((n) => seen.includes(`mcp__${n} `))));
+      });
+    same("Pi en su proyecto: los dos", await ask("tienda"), ["notas", "cobranza"]);
+    same("en otro: solo el de todos", await ask("blog"), ["notas"]);
+    same("sin proyecto: solo el de todos", await ask(), ["notas"]);
+    llm.close();
+  }
+  helper({ op: "remove", name: "cobranza" });
+  same("quitarlo lo borra de los dos archivos", [file(join(agentDir, "mcp.json")).cobranza ?? 0, file(limitedPath(agentDir)).cobranza ?? 0], [0, 0]);
+
   // ── El puente
   const b = bridge("notas", cc);
   const hi = await b.call("initialize", { protocolVersion: "2025-06-18" });
@@ -171,6 +232,13 @@ try {
     p.on("close", () => done(t));
   });
   check("y Pi también, sin volver a pedirla", logins === 1 && /"web"[\s\S]*?"state":\s*"connected"/.test(pi), { logins, pi: pi.slice(0, 600) });
+  // Otra cuenta del mismo servicio: misma dirección, otro nombre, otra sesión.
+  await ask({ op: "add", name: "Web tienda", url: webUrl, projects: ["tienda"] });
+  same("otra cuenta del mismo servicio pide su propia sesión", (await ask({ op: "check" })).checks.filter((c: any) => /^web/.test(c.name)).map((c: any) => [c.name, c.state]), [["web", "ok"], ["web_tienda", "auth"]]);
+  await ask({ op: "login", name: "web_tienda" }, (e) => e.event === "auth_url" && void fetch(e.url).then((r) => r.text()));
+  same("con su llave aparte", [logins, new Set(Object.values(JSON.parse(readFileSync(join(agentDir, "mcp-auth.json"), "utf8")) as object).map((v) => JSON.stringify(v))).size], [2, 2]);
+  await ask({ op: "remove", name: "web_tienda" });
+  check("quitar una no cierra la otra", readFileSync(join(agentDir, "mcp-auth.json"), "utf8").includes('"t1"'));
   await ask({ op: "logout", name: "web" });
   same("cerrar sesión vuelve a pedirla", (await ask({ op: "check", name: "web" })).checks[0].state, "auth");
   helper({ op: "remove", name: "web" });

@@ -48,7 +48,7 @@ import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
-import { enabledNames } from "../lib/conectores.ts";
+import { ConnectorNews, enabledNames } from "../lib/conectores.ts";
 import { correction, cutByYou, INTERRUPTED, stopped, toolError, type Friction } from "../lib/friction.ts";
 import { askOptions, askTitle, decisionOf, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { isOperate, OPERATE_SPECS, OPERATE_TOOLS, operateEnabled, runOperate } from "../lib/operar.ts";
@@ -1051,7 +1051,8 @@ function connectorProblem(name: string, kind: "auth" | "error", detail: string) 
 
 function startProc(): Proc {
   const stop = new AbortController();
-  const connectors = agentDir ? { agentDir, names: enabledNames(agentDir), onProblem: connectorProblem } : undefined;
+  const project = process.env.PILAS_PROJECT_ID;
+  const connectors = agentDir ? { agentDir, project, news: new ConnectorNews(enabledNames(agentDir, project), connectorProblem) } : undefined;
   const changes = new ClaudeChanges(cwd, stop.signal, { changes: true, gate, connectors, tools: pilasTools(), ...(subs.enabled ? { subagent: { handler: runSubagent, models: subs.models } } : {}) });
   const p: Proc = { changes, stop, ended: false, lastCost: 0, ready: Promise.resolve(), noMemory: memoryOff() };
   const system = [CONTEXT, skillGuideline(), ...memoryPrompt()].join("\n\n");

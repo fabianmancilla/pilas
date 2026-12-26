@@ -28,6 +28,8 @@
  *    desde ninguna conversación. En cualquier modo, también en los subagentes.
  * 10. Solo las instrucciones del proyecto (../lib/claude-config.ts): Pi carga el `CLAUDE.md`/`AGENTS.md` de TODAS las
  *    carpetas de arriba, también el de tu carpeta personal; aquí se quedan los del proyecto, como con Claude Code.
+ * 11. Conectores de este proyecto (../lib/conectores.ts): los que valen en todos los lee Pi de `mcp.json`; los que solo
+ *    valen en algunos se registran aquí, según el proyecto que dice Pilas. También en los subagentes.
  *
  * Reemplaza `edit` y `write` por las mismas herramientas de Pi (mismo texto): 0 tokens de más.
  */
@@ -36,6 +38,7 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { agentPerm, agentTypeOf } from "../lib/agent-file.ts";
 import { guardRuntime, isLocalModel, modelKey, type Decision } from "../lib/guard-runtime.ts";
+import { limitedTo } from "../lib/conectores.ts";
 import { classify, discardTargets } from "../lib/policy.ts";
 import { projectContextFiles } from "../lib/claude-config.ts";
 import { ownBlock } from "../lib/propio.ts";
@@ -56,6 +59,14 @@ export default function (pi: ExtensionAPI) {
   if (rt.unattended) {
     rt.onDenied = (req) =>
       void queryPilas({ kind: "permiso-pendiente", key: req.key, reason: req.reason, detail: req.detail, tool: req.tool, who: req.who }).catch(() => undefined);
+  }
+  // 11. Uno mal escrito no puede dejar la conversación sin guardián.
+  for (const { name, config } of limitedTo(getAgentDir(), process.env.PILAS_PROJECT_ID)) {
+    try {
+      pi.registerMcpServer(name, config as Parameters<typeof pi.registerMcpServer>[1]);
+    } catch (e) {
+      process.stderr.write(`[pilas] conector «${name}»: ${e instanceof Error ? e.message : e}\n`);
+    }
   }
   const instance = randomUUID(); // una instancia por sesión (principal o subagente)
   let release: (() => void) | undefined; // candado local dentro del proceso (sin repartidor)

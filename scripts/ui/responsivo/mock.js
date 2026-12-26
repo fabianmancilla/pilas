@@ -395,19 +395,20 @@
     // Conectores: uno listo, uno que pide sesión y uno que no arranca (`OPT.sinConectores`: ninguno).
     connectors: async (a) => {
       const i = a.input;
-      const c = (window.__con ??= OPT.sinConectores ? [] : [["linear", "web", "https://mcp.linear.app/mcp", "ok"], ["figma", "web", "https://mcp.figma.com/mcp", "auth"], ["base_de_datos_de_cobranza", "local", "npx -y @modelcontextprotocol/server-postgres postgresql://usuario@base-de-cobranza-produccion.aseguradora-del-norte.example.com:5432/cobranza", "error"]].map(([name, kind, where, st]) => ({ name, kind, where, st, enabled: true, secrets: [] })));
+      const c = (window.__con ??= OPT.sinConectores ? [] : [["linear", "web", "https://mcp.linear.app/mcp", "ok"], ["figma", "web", "https://mcp.figma.com/mcp", "auth"], ["base_de_datos_de_cobranza", "local", "npx -y @modelcontextprotocol/server-postgres postgresql://usuario@base-de-cobranza-produccion.aseguradora-del-norte.example.com:5432/cobranza", "error"]].map(([name, kind, where, st]) => ({ name, kind, where, st, enabled: true, secrets: [], projects: { figma: ["cobranza"], base_de_datos_de_cobranza: ["general", "infra"] }[name] })));
       const tools = [["list_issues", "Listar pendientes", "Los pendientes del equipo, con filtros por estado, persona y proyecto.", true], ["create_issue", "Crear pendiente", "Crea un pendiente nuevo en el equipo que elijas.", false], ["get_document", "Ver documento", "", true]].map(([name, title, about, readOnly]) => ({ name, title, about, readOnly }));
       const at = c.find((x) => x.name === i.name);
       if (i.op === "list") return { servers: c, errors: [] };
-      if (i.op === "found") return { found: [{ from: "Claude Code", name: "pencil", where: "/Applications/Pencil.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64 --app desktop" }, { from: "Claude Code", project: "plataforma-cobranza", name: "produccion_solo_lectura", where: "bash /Users/usuario/.claude/tools/mcp-prod-db.sh" }, { from: "Cursor", name: "viejo", where: "", why: "usa SSE, una forma vieja de conectarse: busca su dirección nueva (suele terminar en /mcp)" }].filter((f) => !c.some((x) => x.name === f.name)) };
+      if (i.op === "found") return { found: [{ from: "Claude Code", name: "pencil", where: "/Applications/Pencil.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64 --app desktop" }, { from: "Claude Code", project: "voz", folder: `${HOME}/Dev/voz`, name: "produccion_solo_lectura", where: "bash /Users/usuario/.claude/tools/mcp-prod-db.sh" }, { from: "Claude Code", project: "tienda-en-linea", folder: `${HOME}/Dev/tienda-en-linea`, name: "linear_tienda", where: "https://mcp.linear.app/mcp" }, { from: "Cursor", name: "viejo", where: "", why: "usa SSE, una forma vieja de conectarse: busca su dirección nueva (suele terminar en /mcp)" }].filter((f) => !c.some((x) => x.name === f.name)) };
       if (i.op === "check") return await new Promise((ok) => setTimeout(ok, 300)), { checks: c.filter((x) => !i.name || x.name === i.name).map((x) => ({ name: x.name, state: x.enabled ? x.st : "off", signedIn: x.kind === "web", tools: x.st === "ok" ? tools : [], error: x.st === "error" ? "Connection closed\nError: connect ECONNREFUSED 10.20.0.14:5432\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)" : undefined })) };
       if (i.op === "add") {
         if (i.name === "mal") throw "la dirección tiene que empezar con https://";
-        c.push({ name: i.name.toLowerCase(), kind: i.url ? "web" : "local", where: i.url ?? i.command, st: "ok", enabled: true, secrets: [] });
+        c.push({ name: i.name.toLowerCase(), kind: i.url ? "web" : "local", where: i.url ?? i.command, st: "ok", enabled: true, secrets: [], projects: i.projects });
         return { name: i.name.toLowerCase() };
       }
-      if (i.op === "bring") return i.names.forEach((name) => c.push({ name, kind: "local", where: name, st: "ok", enabled: true, secrets: [] })), { brought: i.names };
+      if (i.op === "bring") return i.names.forEach((name) => c.push({ name, kind: "local", where: name, st: "ok", enabled: true, secrets: [], projects: i.projects?.[name] })), { brought: i.names };
       if (i.op === "enable") at.enabled = i.on;
+      if (i.op === "scope") at.projects = i.projects;
       if (i.op === "remove") c.splice(c.indexOf(at), 1);
       return { ok: true };
     },

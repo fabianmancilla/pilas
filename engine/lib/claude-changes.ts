@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileKey, lineDelta, saveCopy, sha } from "../guard/files.ts";
+import type { ConnectorNews } from "./conectores.ts";
 import { goneWith } from "./guard-runtime.ts";
 import { ASK_WAIT_S } from "./policy.ts";
 import { acquireTurn, releaseTurn } from "./turns.ts";
@@ -41,11 +42,9 @@ export type SubagentRequest = { description?: unknown; task?: unknown; model?: u
 export type SubagentHandler = (req: SubagentRequest, signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
 /** Herramientas propias de Pilas (la memoria), con el esquema que ve Pi, y quién las corre. */
 export type PilasTools = { specs: Array<{ name: string; description: string; inputSchema: unknown }>; run: (name: string, args: unknown, gone?: AbortSignal) => Promise<{ text: string; isError?: boolean }> };
-/** Conectores de Pilas (conectores.ts) para este proceso, y qué hacer si uno no se conecta. */
-export type Connectors = { agentDir: string; names: string[]; onProblem: (name: string, kind: "auth" | "error", detail: string) => void };
+/** Conectores de Pilas (conectores.ts) para este proceso, según su proyecto. */
+export type Connectors = { agentDir: string; project?: string; news: ConnectorNews };
 type Opts = { changes?: boolean; gate?: Gate; subagent?: { handler: SubagentHandler; models: unknown[] }; tools?: PilasTools; connectors?: Connectors };
-/** Claude Code cambia lo raro de los nombres por `_` y deja `-`; aquí da igual cuál. */
-const sameTool = (n: string) => n.replace(/[^A-Za-z0-9_]/g, "_");
 
 /** Cambios (y, con `gate`, permisos) de un proceso de Claude Code. */
 export class ClaudeChanges {
@@ -55,8 +54,6 @@ export class ClaudeChanges {
   private settingsFile?: string;
   private mcpFile?: string;
   private url?: string;
-  /** Las herramientas de los conectores que solo leen, por servidor (lo cuenta su puente). */
-  private readonly readOnly = new Map<string, Set<string>>();
   /** Cambios que anotó (para el reporte). */
   count = 0;
   private readonly cwd: string;
@@ -90,7 +87,7 @@ export class ClaudeChanges {
     this.settingsFile = join(tmpdir(), `pilas-claude-${process.pid}-${this.token.slice(0, 8)}.json`);
     await writeFile(this.settingsFile, JSON.stringify(settings));
     const { subagent, tools, connectors } = this.opts;
-    if (!subagent && !tools && !connectors?.names.length) return ["--settings", this.settingsFile];
+    if (!subagent && !tools && !connectors?.news.names.length) return ["--settings", this.settingsFile];
     // Sin shell (rutas con espacios en Windows y macOS): lo de Pilas y un puente por conector.
     const node = (args: string[], env: Record<string, string>) => ({ type: "stdio", command: process.execPath, args, env: { PILAS_CC_URL: this.url!, ...env } });
     const mcp = {
@@ -98,7 +95,7 @@ export class ClaudeChanges {
         ...(subagent || tools
           ? { pilas: node([SUBAGENT_MCP], { ...(subagent ? { PILAS_SUBAGENT_MODELS: JSON.stringify(subagent.models) } : {}), ...(tools ? { PILAS_TOOLS: JSON.stringify(tools.specs) } : {}) }) }
           : {}),
-        ...Object.fromEntries((connectors?.names ?? []).map((n) => [n, node([CONNECTOR_MCP, n], { PI_CODING_AGENT_DIR: connectors!.agentDir })])),
+        ...Object.fromEntries((connectors?.news.names ?? []).map((n) => [n, node([CONNECTOR_MCP, n], { PI_CODING_AGENT_DIR: connectors!.agentDir, PILAS_PROJECT_ID: connectors!.project ?? "" })])),
       },
     };
     this.mcpFile = join(tmpdir(), `pilas-claude-mcp-${process.pid}-${this.token.slice(0, 8)}.json`);
@@ -126,7 +123,7 @@ export class ClaudeChanges {
     }
     try {
       const ev = JSON.parse(body);
-      if (phase === "conector") this.connector(ev);
+      if (phase === "conector") this.opts.connectors?.news.hear(ev);
       else if (phase === "herramienta") out = await this.tool(ev, goneWith(res));
       else out = phase === "gate" ? await this.gate(ev, goneWith(res)) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
     } catch (e) {
@@ -144,20 +141,6 @@ export class ClaudeChanges {
     } catch (e) {
       return { text: `Pilas no pudo hacerlo (${e instanceof Error ? e.message : e}).`, isError: true };
     }
-  }
-
-  /** Lo que cuenta el puente de un conector: qué herramientas solo leen, o por qué no se conectó. */
-  private connector(ev: any) {
-    const c = this.opts.connectors;
-    const server = String(ev?.server ?? "");
-    if (!c?.names.includes(server)) return;
-    if (Array.isArray(ev.tools)) this.readOnly.set(server, new Set(ev.tools.filter((t: any) => t?.readOnly === true).map((t: any) => sameTool(String(t.name)))));
-    else if (ev.problem) c.onProblem(server, ev.problem === "auth" ? "auth" : "error", String(ev.detail ?? ""));
-  }
-
-  private hints(tool: string): { readOnly?: boolean } | undefined {
-    const m = /^mcp__(.+?)__(.+)$/.exec(tool);
-    return m && this.readOnly.get(m[1])?.has(sameTool(m[2])) ? { readOnly: true } : undefined;
   }
 
   /** «Subagente de Pilas»: corre mientras la petición siga abierta (si se corta, se detiene). */
@@ -178,7 +161,7 @@ export class ClaudeChanges {
 
   /** Trabajador: permiso de CUALQUIER herramienta y, si escribe, el turno del archivo. */
   private async gate(ev: any, gone: AbortSignal): Promise<Record<string, unknown>> {
-    const verdict = await this.opts.gate!(ev, gone, this.hints(String(ev?.tool_name ?? "")));
+    const verdict = await this.opts.gate!(ev, gone, this.opts.connectors?.news.hints(String(ev?.tool_name ?? "")));
     if (!verdict.allow) return { decision: "deny", reason: verdict.reason };
     if (this.opts.changes !== false && isWrite(String(ev?.tool_name ?? ""))) {
       const r = await this.pre(ev);

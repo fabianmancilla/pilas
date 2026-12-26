@@ -1,7 +1,7 @@
 /** Sistema de diseño v0 (docs/DESIGN.md): lo que usan las pantallas. */
 export { Icon, EdgeIcon, type IconName } from "./icons";
 export { Button, IconButton, PopMenu, SplitButton, type ButtonVariant, type MenuOption } from "./Button";
-export { Select, type SelectOption } from "./Select";
+export { Select, SelectMany, type SelectOption } from "./Select";
 export { DateField } from "./DateField";
 export { Fold } from "./Fold";
 export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, type StateTone, type TaskState } from "./Badge";

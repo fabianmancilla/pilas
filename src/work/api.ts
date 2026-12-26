@@ -1198,10 +1198,12 @@ export const listConnectors = () => connectors<{ servers: Connector[]; errors: s
 export const checkConnectors = (name?: string) => connectors<{ checks: ConnectorCheck[] }>({ op: "check", name }).then((r) => r.checks);
 export const addConnector = (c: NewConnector) => connectors<{ name: string }>({ op: "add", ...c }).then((r) => r.name);
 export const enableConnector = (name: string, on: boolean) => connectors<unknown>({ op: "enable", name, on });
+/** Dónde vale: esos proyectos o, sin lista, todos. */
+export const scopeConnector = (name: string, projects?: string[]) => connectors<unknown>({ op: "scope", name, projects });
 export const removeConnector = (name: string) => connectors<unknown>({ op: "remove", name });
 export const logoutConnector = (name: string) => connectors<unknown>({ op: "logout", name });
 export const foundConnectors = () => connectors<{ found: FoundConnector[] }>({ op: "found" }).then((r) => r.found);
-export const bringConnectors = (names: string[]) => connectors<{ brought: string[] }>({ op: "bring", names }).then((r) => r.brought);
+export const bringConnectors = (names: string[], projects: Record<string, string[]> = {}) => connectors<{ brought: string[] }>({ op: "bring", names, projects }).then((r) => r.brought);
 export function loginConnector(name: string, onUrl: (url: string) => void) {
   const onEvent = new Channel<{ event: string; url?: string }>();
   onEvent.onmessage = (e) => e.event === "auth_url" && e.url && onUrl(e.url);

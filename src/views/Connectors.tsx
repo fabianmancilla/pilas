@@ -1,15 +1,36 @@
 /**
- * Ajustes › Conectores: herramientas de otros servicios (servidores MCP). Una lista para Claude Code y para GLM, con
- * una sola sesión (engine/lib/conectores.ts). Cada renglón dice si funciona; al tocarlo, qué herramientas trae.
+ * Ajustes › Conectores: herramientas de otros servicios (servidores MCP). Una lista para todos los que hacen tareas, con
+ * una sola sesión (engine/lib/conectores.ts). Cada renglón dice si funciona y en qué proyectos vale; al tocarlo, qué
+ * herramientas trae.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Section, toastError } from "../components/ui";
-import { Button, Icon, notify, Segmented, type MenuOption } from "../ui";
+import { Button, Icon, notify, Segmented, SelectMany, type MenuOption } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
-import { addConnector, bringConnectors, cancelConnectorLogin, checkConnectors, enableConnector, foundConnectors, listConnectors, loginConnector, logoutConnector, removeConnector } from "../work/api";
-import { connectorLabel, readEnv, type Connector, type ConnectorCheck, type FoundConnector } from "../work/connectors";
+import { addConnector, bringConnectors, cancelConnectorLogin, checkConnectors, enableConnector, foundConnectors, listConnectors, loginConnector, logoutConnector, removeConnector, scopeConnector, GENERAL } from "../work/api";
+import { connectorLabel, projectAt, readEnv, toggleWhere, whereLabel, whereNames, type Connector, type ConnectorCheck, type FoundConnector } from "../work/connectors";
+import { useWork } from "../work/store";
 import "./Connectors.css";
+
+const ALL = "*";
+/** Dónde vale un conector: en todos, o solo en los proyectos marcados. General es uno más. */
+function Where({ projects, onChange, of, align }: { projects?: string[]; onChange: (projects?: string[]) => void; of?: string; align?: "start" | "end" }) {
+  const all = useWork((w) => w.projects);
+  const places = [...all].filter((p) => !p.archivedAt || projects?.includes(p.id)).sort((a, b) => Number(b.id === GENERAL) - Number(a.id === GENERAL) || a.name.localeCompare(b.name));
+  return (
+    <SelectMany
+      below
+      align={align}
+      icon={projects ? "folder" : "tray"}
+      label={whereLabel(projects, places)}
+      ariaLabel={of ? `Dónde vale ${of}` : "Dónde vale"}
+      title={whereNames(projects, places).length ? `Se puede usar en: ${whereNames(projects, places).join(", ")}` : "En qué proyectos se puede usar"}
+      onToggle={(v) => onChange(toggleWhere(projects, v === ALL ? null : v))}
+      options={[{ value: ALL, label: "En todos", icon: "tray" as const, selected: !projects }, ...places.map((p) => ({ value: p.id, label: p.name, icon: "folder" as const, group: "Solo en", selected: !!projects?.includes(p.id) }))]}
+    />
+  );
+}
 
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
@@ -21,6 +42,9 @@ export function ConnectorsSection() {
   const [adding, setAdding] = useState(false);
   const [signing, setSigning] = useState<{ name: string; url?: string } | null>(null);
   const alive = useRef(true);
+  const places = useWork((w) => w.projects);
+  /** Cada cambio espera al anterior: escriben el mismo archivo. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
 
   const check = useCallback(async (name?: string) => {
     setChecks((c) => (name ? { ...c, [name]: undefined } : {}));
@@ -72,20 +96,26 @@ export function ConnectorsSection() {
       setSigning((s) => (s?.name === name ? null : s));
     }
   }
-  const bring = (names: string[]) =>
+  /** Se ve al momento; si no se pudo guardar, vuelve a lo que quedó. */
+  function scope(name: string, projects?: string[]) {
+    setList((l) => l && l.map((c) => (c.name === name ? { ...c, projects } : c)));
+    saving.current = saving.current.then(() => scopeConnector(name, projects)).catch((e) => (toastError(e), load().catch(() => undefined)));
+  }
+  const bring = (which: FoundConnector[]) =>
     void act(async () => {
-      const brought = await bringConnectors(names);
+      // El de un solo proyecto sigue siendo solo de ese: el que está en la misma carpeta, o ninguno hasta que lo elijas.
+      const own = which.filter((f) => f.project).map((f) => [f.name, [projectAt(f.folder, places)?.id].filter((id) => id !== undefined)] as const);
+      const brought = await bringConnectors(which.map((f) => f.name), Object.fromEntries(own));
       await load();
       brought.forEach((n) => void check(n));
     })();
 
   if (!list) return null;
-  // Los de un solo proyecto se traen de uno en uno: aquí valdrían en todos (una base de producción, por ejemplo).
-  const usable = found.filter((f) => !f.why && !f.project);
+  const usable = found.filter((f) => !f.why);
   return (
     <>
       <Section title="Conectores" extra={!adding && <Button size="sm" onClick={() => setAdding(true)}>Agregar</Button>}>
-        <p className="muted small">Herramientas de otros servicios para tus tareas. Los usan igual Claude Code y GLM, con los mismos permisos; Codex todavía no.</p>
+        <p className="muted small">Herramientas de otros servicios para tus tareas, iguales con cualquier modelo. Tú eliges en qué proyectos se puede usar cada uno.</p>
         {adding && (
           <AddForm
             onCancel={() => setAdding(false)}
@@ -113,6 +143,7 @@ export function ConnectorsSection() {
                 onSignIn={() => void signIn(c.name)}
                 onCancel={() => void cancelConnectorLogin()}
                 onToggle={(on) => void act(() => enableConnector(c.name, on), c.name)()}
+                onScope={(p) => scope(c.name, p)}
                 onCheck={() => void check(c.name)}
                 onLogout={act(() => logoutConnector(c.name), c.name)}
                 onRemove={act(() => removeConnector(c.name))}
@@ -123,8 +154,8 @@ export function ConnectorsSection() {
         {!list.length && !adding && !errors.length && <p className="con-none">Aún no hay ninguno.</p>}
       </Section>
       {found.length > 0 && (
-        <Section title="Los que ya tienes en otros programas" extra={usable.length > 1 && <Button size="sm" variant="ghost" onClick={() => bring(usable.map((f) => f.name))}>Traer todos</Button>}>
-          <p className="muted small">Se copian a Pilas con sus llaves y valen en todos tus proyectos; allá no cambia nada. La sesión se inicia otra vez aquí.</p>
+        <Section title="Los que ya tienes en otros programas" extra={usable.length > 1 && <Button size="sm" variant="ghost" onClick={() => bring(usable)}>Traer todos</Button>}>
+          <p className="muted small">Se copian a Pilas con sus llaves; allá no cambia nada. El que allá es de un solo proyecto, aquí también. La sesión se inicia otra vez aquí.</p>
           <div className="con-card">
             {found.map((f) => (
               <div key={f.name} className="con-row is-found">
@@ -132,11 +163,12 @@ export function ConnectorsSection() {
                   <b>{connectorLabel(f.name)}</b>
                   <small>
                     {f.from}
-                    {f.project && `, solo en ${f.project}`} · {f.why ?? <span className="mono">{f.where}</span>}
+                    {f.project && `, solo en ${f.project}`}
+                    {f.project && !f.why && !projectAt(f.folder, places) && " (no está en Pilas: al traerlo, elige dónde)"} · {f.why ?? <span className="mono">{f.where}</span>}
                   </small>
                 </span>
                 {!f.why && (
-                  <Button size="sm" onClick={() => bring([f.name])}>
+                  <Button size="sm" onClick={() => bring([f])}>
                     Traer
                   </Button>
                 )}
@@ -149,7 +181,7 @@ export function ConnectorsSection() {
   );
 }
 
-function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onCheck, onLogout, onRemove }: {
+function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onScope, onCheck, onLogout, onRemove }: {
   c: Connector;
   /** Sin él, se está probando. */
   check?: ConnectorCheck;
@@ -158,6 +190,7 @@ function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onCheck, o
   onSignIn: () => void;
   onCancel: () => void;
   onToggle: (on: boolean) => void;
+  onScope: (projects?: string[]) => void;
   onCheck: () => void;
   onLogout: () => void;
   onRemove: () => void;
@@ -226,6 +259,7 @@ function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onCheck, o
               Reintentar
             </Button>
           )}
+          <Where of={label} projects={c.projects} onChange={onScope} />
           <MoreMenu below label={`Más acciones de ${label}`} options={options} />
         </span>
       )}
@@ -252,6 +286,7 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
   const [token, setToken] = useState("");
   const [command, setCommand] = useState("");
   const [vars, setVars] = useState("");
+  const [projects, setProjects] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const first = useRef<HTMLInputElement>(null);
@@ -264,7 +299,7 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
     setBusy(true);
     setErr("");
     try {
-      await onDone(await addConnector(kind === "web" ? { name, url, token } : { name, command, env: env as Record<string, string> }));
+      await onDone(await addConnector(kind === "web" ? { name, url, token, projects } : { name, command, env: env as Record<string, string>, projects }));
     } catch (x) {
       setErr(errText(x));
       setBusy(false);
@@ -316,6 +351,10 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
           </label>
         </>
       )}
+      <div className="field">
+        <span>Dónde se puede usar</span>
+        <Where align="start" projects={projects} onChange={setProjects} />
+      </div>
       {err && (
         <p className="con-err" role="alert">
           {err}
