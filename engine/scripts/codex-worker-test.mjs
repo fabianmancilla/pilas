@@ -317,6 +317,34 @@ try {
   await w10.stop();
   const users10 = readFileSync(file10, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "message" && e.message.role === "user");
   check("adjuntos: la conversación guarda la imagen como la guarda Pi", users10.length === 2 && users10.every((e) => e.message.content[1]?.type === "image" && e.message.content[1].data === PNG), users10.map((e) => e.message.content.map((b) => b.type)));
+
+  // 11. Conectores (engine/lib/conectores.ts): los de todos y los de su proyecto, con el mismo permiso que con los demás
+  //     modelos: leer no pregunta, escribir sí. Una variable que mencionan le llega aunque Codex vacíe el entorno.
+  {
+    const notas = join(dir, "notas11.txt");
+    const conf = { command: process.execPath, args: [join(here, "fixtures", "fake-mcp.mjs")], env: { NOTAS_FILE: notas, NOTAS_KEY: "${LLAVE_DE_NOTAS}" }, exposure: "deferred" };
+    mkdirSync(join(agent, "conectores-proyecto"), { recursive: true });
+    writeFileSync(join(agent, "mcp.json"), JSON.stringify({ mcpServers: { notas: conf, apagado: { ...conf, enabled: false }, roto: { ...conf, env: { FAKE_MCP_DIE: "1" } } } }));
+    writeFileSync(join(agent, "conectores-proyecto", "mcp.json"), JSON.stringify({ mcpServers: { de_tienda: { ...conf, projects: ["tienda"] }, de_blog: { ...conf, projects: ["blog"] } } }));
+    const asked11 = [];
+    const steps = [{ tool: "mcp__notas__ver_nota", input: {} }, { tool: "mcp__de_tienda__crear-nota", input: { texto: "hola" } }, { tool: "mcp__roto__ver_nota", input: {} }];
+    const w11 = start(["--session-id", "r-11"], steps, (d) => (asked11.push(d.title), { value: "Permitir una vez" }), { PILAS_PROJECT_ID: "tienda", LLAVE_DE_NOTAS: "secreta" });
+    await w11.turn("usa mis notas");
+    const names = [...new Set(lastArgs().map((a) => /^mcp_servers\.(\w+)\./.exec(a)?.[1]).filter(Boolean))].sort();
+    check("conectores: los encendidos de todos y de su proyecto", JSON.stringify(names) === '["de_tienda","notas","roto"]', names);
+    const ends = w11.events.filter((e) => e.type === "tool_execution_end").map((e) => e.result?.content?.[0]?.text ?? "");
+    check("conectores: leen y escriben, con su llave", ends.some((t) => /sin notas/.test(t)) && ends.some((t) => t === "guardada con secreta") && readFileSync(notas, "utf8") === "hola\n", ends);
+    check("conectores: el que no se conecta se avisa y no detiene a los demás", ends.some((t) => /«roto» no se pudo conectar/.test(t)) && w11.events.some((e) => e.method === "notify" && /«roto» no se conectó/.test(e.message)), ends);
+    check("conectores: escribir pregunta", asked11.some((t) => /«de_tienda»/.test(t)), asked11);
+    check("conectores: leer no pregunta", !asked11.some((t) => /«notas»/.test(t)), asked11);
+    await w11.stop();
+    const wNo = start(["--session-id", "r-11b"], [steps[1]], (d) => (d.title, { value: "Rechazar" }), { PILAS_PROJECT_ID: "tienda" });
+    await wNo.turn("guarda otra");
+    check("conectores: si dices que no, no lo hace", readFileSync(notas, "utf8") === "hola\n");
+    await wNo.stop();
+    rmSync(join(agent, "mcp.json"));
+    rmSync(join(agent, "conectores-proyecto"), { recursive: true });
+  }
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;

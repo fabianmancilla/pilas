@@ -43,6 +43,7 @@ try {
   const iso = claudeIsolation(sub, home);
   const at = iso.args.indexOf("--setting-sources");
   check("ninguna fuente de ajustes", at >= 0 && iso.args[at + 1] === "", iso.args);
+  check("solo los conectores de Pilas: ni los de ~/.claude ni los de tu cuenta de claude.ai", iso.args.includes("--strict-mcp-config"), iso.args);
   check("un --add-dir por carpeta", iso.args.filter((a) => a === "--add-dir").length === 3, iso.args);
   check("variable que carga el CLAUDE.md de esas carpetas", iso.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD === "1", iso.env);
 } finally {

@@ -47,6 +47,7 @@ import { asPiCalls, codexError, ownTool, hookCommand, itemKind, parsePatch, patc
 import { askOptions, askTitle, decisionOf, goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { isOperate, OPERATE_SPECS, OPERATE_TOOLS, operateEnabled, runOperate } from "../lib/operar.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
+import { ConnectorNews, enabledNames, variablesOf } from "../lib/conectores.ts";
 import { ownBlock } from "../lib/propio.ts";
 import { inPilas } from "../extensions/rules.ts";
 import { readScripts } from "../guard/scripts.ts";
@@ -83,6 +84,8 @@ const HOOK = fileURLToPath(new URL("../guard/codex-hook.mjs", import.meta.url));
 /** Rutinas, tareas y proyectos (engine/lib/operar.ts), por el servidor MCP que también usa Claude Code. */
 const TOOLS_MCP = fileURLToPath(new URL("./pilas-subagent-mcp.mjs", import.meta.url));
 const TOOLS = operateEnabled() ? JSON.stringify(OPERATE_TOOLS.map((name) => ({ name, description: OPERATE_SPECS[name].description, inputSchema: OPERATE_SPECS[name].parameters }))) : undefined;
+/** Los conectores (engine/lib/conectores.ts), por el mismo puente que usa Claude Code. */
+const CONNECTOR_MCP = fileURLToPath(new URL("./conector-mcp.ts", import.meta.url));
 const cwd = process.cwd();
 /** Lo único que Codex necesita saber de Pilas (llega como contexto del hook de SessionStart). */
 const CONTEXT =
@@ -205,7 +208,7 @@ async function gate(p: Proc, ev: any, gone?: AbortSignal): Promise<Verdict> {
       const why = await discardsOthers(String(c.args.command ?? ""), t.abort.signal);
       if (why) return deny(tool, calls, why);
     }
-    let risk: Risk | null = classify(rt.mode, c.name, c.args, where, projectRoot(where));
+    let risk: Risk | null = classify(rt.mode, c.name, c.args, where, projectRoot(where), p.news.hints(tool));
     // Una herramienta de Codex que Pilas no conoce: en «estricto» y «mirar» se pregunta.
     if (!risk && unknownTool(tool) && (rt.mode === "estricto" || rt.mode === "mirar")) {
       risk = { key: `codex:${tool}`, reason: `usar la herramienta «${tool}» de Codex`, detail: clip(JSON.stringify(input ?? {}), 200) };
@@ -351,6 +354,8 @@ class HookServer {
         out = v.allow ? { decision: "allow" } : { decision: "deny", reason: v.reason };
       } else if (phase === "post") {
         await this.p.changes.post(String(ev?.tool_use_id ?? ""));
+      } else if (phase === "conector") {
+        this.p.news.hear(ev);
       } else if (phase === "herramienta" && isOperate(String(ev?.name))) {
         // Solo si el turno sigue: detenida, nada más se hace.
         const t = turn;
@@ -451,6 +456,8 @@ function totals() {
 /** Un proceso de `codex exec` (uno por mensaje). */
 type Proc = {
   c?: ChildProcess;
+  /** Los conectores que recibió, y cuáles de sus herramientas solo leen. */
+  news: ConnectorNews;
   server: HookServer;
   changes: PatchChanges;
   stop: AbortController;
@@ -740,19 +747,27 @@ function procError(p: Proc, code: number | null): string | undefined {
   return `Codex se cerró sin terminar (código ${code ?? "?"}). ${tail}`.trim();
 }
 
+const toldOf = new Set<string>();
+function connectorProblem(name: string, kind: "auth" | "error", detail: string) {
+  if (toldOf.has(name + kind)) return;
+  toldOf.add(name + kind);
+  notify(kind === "auth" ? `El conector «${name}» pide iniciar sesión: Ajustes › Conectores.` : `El conector «${name}» no se conectó: ${detail.split("\n")[0].slice(0, 200)}`, "warning");
+}
+
 /** Lanza `codex exec` con un mensaje. */
 async function runProc(t: Turn, item: Queued): Promise<void> {
   const text = item.text;
   const pics = writeImages(item.images);
   const stop = new AbortController();
-  const p: Proc = { server: undefined as unknown as HookServer, changes: new PatchChanges(stop.signal), stop, ended: false, canary: false, allowed: { command: 0, patch: 0, mcp: 0 }, patches: [], completed: false, stderr: "" };
+  const news = new ConnectorNews(agentDir ? enabledNames(agentDir, process.env.PILAS_PROJECT_ID) : [], connectorProblem);
+  const p: Proc = { news, server: undefined as unknown as HookServer, changes: new PatchChanges(stop.signal), stop, ended: false, canary: false, allowed: { command: 0, patch: 0, mcp: 0 }, patches: [], completed: false, stderr: "" };
   p.server = new HookServer(p);
   proc = p;
   t.proc = p;
   await p.server.start();
   const node = process.execPath;
   const hooks = { start: hookCommand(node, HOOK, "start"), gate: hookCommand(node, HOOK, "gate"), post: hookCommand(node, HOOK, "post") };
-  const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox(), ...(TOOLS ? { tools: { command: node, script: TOOLS_MCP } } : {}) })];
+  const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox(), ...(TOOLS ? { tools: { command: node, script: TOOLS_MCP } } : {}), connectors: { command: node, script: CONNECTOR_MCP, servers: news.names.map((name) => ({ name, env: variablesOf(agentDir!, name) })) } })];
   if (model && model !== "predeterminado") base.push("-m", model);
   // Sin comillas: Codex toma como texto lo que no es TOML (y así no hay nada que escapar en el shell).
   if (effort) base.push("-c", `model_reasoning_effort=${effort}`);
@@ -778,7 +793,7 @@ async function runProc(t: Turn, item: Queued): Promise<void> {
       resolve();
     };
     try {
-      c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url, ...(TOOLS ? { PILAS_CC_URL: p.server.url, PILAS_TOOLS: TOOLS } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url, PILAS_CC_URL: p.server.url, ...(TOOLS ? { PILAS_TOOLS: TOOLS } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       p.failed = `No pude lanzar Codex (${CODEX_BIN}): ${e instanceof Error ? e.message : e}. ¿Está instalado?`;
       done(null);

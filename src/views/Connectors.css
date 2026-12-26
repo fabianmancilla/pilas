@@ -59,6 +59,9 @@
   color: var(--muted);
   font-size: var(--fs-ui);
 }
+.con-end .select-btn {
+  font-size: var(--fs-ui);
+}
 .con-tools {
   display: inline-flex;
   align-items: center;

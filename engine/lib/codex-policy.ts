@@ -82,7 +82,7 @@ export function hookCommand(node: string, script: string, phase: string): string
  * Argumentos de `codex exec` (o `codex exec resume`) que fijan permisos y hooks. Van con `-c` porque
  * `exec resume` no acepta `--sandbox`. Sin `danger-full-access` ni `--dangerously-bypass-approvals-and-sandbox`.
  */
-export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: { windowsSandbox?: string; tools?: { command: string; script: string } } = {}): string[] {
+export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: { windowsSandbox?: string; tools?: { command: string; script: string }; connectors?: { command: string; script: string; servers: { name: string; env: string[] }[] } } = {}): string[] {
   const s = sandboxFor(mode);
   const hook = (command: string, timeout: number) => `{type="command",command=${toml(command)},timeout=${timeout}}`;
   const args = [
@@ -120,6 +120,17 @@ export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: {
     set("args", `[${toml(opts.tools.script)}]`);
     set("env_vars", `["PILAS_CC_URL","PILAS_TOOLS"]`);
     set("default_tools_approval_mode", toml("approve"));
+    set("tool_timeout_sec", "600");
+  }
+  // Los conectores (engine/lib/conectores.ts), cada uno por su puente. `approve` por lo mismo: el permiso lo decide el
+  // hook PreToolUse, que pasa por cada llamada. El puente contesta aunque el servicio no conecte; se le da ese rato.
+  for (const c of opts.connectors?.servers ?? []) {
+    const set = (key: string, value: string) => args.push("-c", `mcp_servers.${c.name}.${key}=${value}`);
+    set("command", toml(opts.connectors!.command));
+    set("args", `[${toml(opts.connectors!.script)},${toml(c.name)}]`);
+    set("env_vars", `[${[...new Set(["PILAS_CC_URL", "PI_CODING_AGENT_DIR", "PILAS_PROJECT_ID", ...c.env])].map(toml).join(",")}]`);
+    set("default_tools_approval_mode", toml("approve"));
+    set("startup_timeout_sec", "30");
     set("tool_timeout_sec", "600");
   }
   return args;

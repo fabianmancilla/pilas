@@ -97,3 +97,45 @@ export function Select<V extends string>({
     </span>
   );
 }
+
+/** Lo mismo cuando se pueden marcar varias: cada una con su palomita, y la lista sigue abierta hasta que sales de ella. */
+export function SelectMany({ label, options, onToggle, disabled, title, ariaLabel, below, align = "end", icon }: {
+  /** Lo que dice el botón cerrado: el resumen de lo marcado. */
+  label: string;
+  options: (Omit<SelectOption, "short"> & { selected: boolean })[];
+  onToggle: (value: string) => void;
+  disabled?: boolean;
+  title?: string;
+  ariaLabel?: string;
+  below?: boolean;
+  align?: "start" | "end";
+  icon?: IconName;
+}) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const text = useBump<HTMLSpanElement>(label);
+  return (
+    <span className="select select--quiet">
+      <button ref={btn} type="button" className="select-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel && `${ariaLabel}: ${label}`} title={title} disabled={disabled} onClick={() => setOpen((v) => !v)}>
+        {icon && <Icon name={icon} small />}
+        <span ref={text} className="select-label">
+          {label}
+        </span>
+        <Icon name="chev" small className="select-caret" />
+      </button>
+      {open && (
+        <PopMenu
+          listbox
+          many
+          below={below}
+          align={align}
+          options={options.map((o) => ({ key: o.value, label: o.label, hint: o.hint, icon: o.icon, group: o.group, selected: o.selected, onSelect: () => onToggle(o.value) }))}
+          onClose={(refocus) => {
+            setOpen(false);
+            if (refocus) btn.current?.focus();
+          }}
+        />
+      )}
+    </span>
+  );
+}

@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Pilas · un conector (engine/lib/conectores.ts) para Claude Code: servidor MCP por stdio, uno por conector, que
- * Claude Code lanza por `--mcp-config` (lo escribe engine/lib/claude-changes.ts). Del otro lado usa el cliente MCP
- * de Pi con su misma lista y su misma sesión: así Claude y GLM ven las mismas herramientas, con el mismo nombre.
+ * Pilas · un conector (engine/lib/conectores.ts) para Claude Code y Codex: servidor MCP por stdio, uno por conector,
+ * que lanza Claude Code (`--mcp-config`, lo escribe engine/lib/claude-changes.ts) o Codex (`-c mcp_servers.…`,
+ * engine/lib/codex-policy.ts). Del otro lado usa el cliente MCP de Pi con su misma lista y su misma sesión: así todos
+ * ven las mismas herramientas, con el mismo nombre.
  *
  * No decide permisos: eso lo hace el hook `gate`, como con cualquier herramienta. Le cuenta a Pilas (PILAS_CC_URL)
- * cuáles solo leen, para que Claude no pregunte por algo que GLM hace sin preguntar, y si no pudo conectarse.
+ * cuáles solo leen, para que no se pregunte por algo que GLM hace sin preguntar, y si no pudo conectarse.
  *
- *   node conector-mcp.ts <nombre>        con PI_CODING_AGENT_DIR y PILAS_CC_URL
+ *   node conector-mcp.ts <nombre>        con PI_CODING_AGENT_DIR, PILAS_CC_URL y PILAS_PROJECT_ID
  */
 import { request } from "node:http";
 import { createInterface } from "node:readline";
-import { connect, type Connection, piMcp } from "../lib/conectores.ts";
+import { connect, type Connection, findFor } from "../lib/conectores.ts";
 
 const name = process.argv[2] ?? "";
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
@@ -46,9 +47,8 @@ const why = () =>
 const tellTools = () => tell({ server: name, tools: conn!.tools.map((t) => ({ name: t.name, readOnly: t.annotations?.readOnlyHint === true })) });
 
 const ready = (async () => {
-  const pi = await piMcp();
-  const entry = pi.loadMcpConfig({ agentDir, cwd: process.cwd(), projectTrusted: false }).servers.find((s) => s.name === name);
-  if (!entry) throw new Error("ya no está en la lista");
+  const entry = await findFor(agentDir, name, process.env.PILAS_PROJECT_ID);
+  if (!entry) throw new Error("ya no está en la lista de este proyecto");
   conn = await connect(entry, process.cwd(), () => {
     // La primera vez las pide Claude con tools/list; después, cambiaron o llegaron tarde.
     if (listed) void tellTools().then(() => out({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));

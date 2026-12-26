@@ -52,7 +52,9 @@ export function projectContextFiles<F extends { path: string }>(files: F[], cwd:
 
 /** Argumentos y variables para lanzar Claude Code sin la configuración personal del usuario. */
 export function claudeIsolation(cwd: string, home = homedir()): { args: string[]; env: Record<string, string> } {
-  const args = ["--setting-sources", ""];
+  // `--strict-mcp-config`: solo los conectores de Pilas. Sin ella entran los de tu cuenta de claude.ai, en todos los
+  // proyectos y nada más con Claude (Ajustes › Conectores es la única lista: engine/lib/conectores.ts).
+  const args = ["--setting-sources", "", "--strict-mcp-config"];
   for (const d of claudeMdDirs(cwd, home)) args.push("--add-dir", d);
   return { args, env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } };
 }
