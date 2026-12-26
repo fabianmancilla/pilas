@@ -50,7 +50,10 @@ import { spawn } from "node:child_process";
 const [name, port, wait] = process.argv.slice(2);
 const say = (s) => appendFileSync(${JSON.stringify(events)}, name + " " + s + "\\n");
 const alive = (pid) => { try { return process.kill(pid, 0); } catch { return false; } };
-for (const l of readFileSync(${JSON.stringify(pids)}, "utf8").split("\\n").filter(Boolean)) if (alive(Number(l.split(" ")[1]))) say("junto a " + l);
+for (const l of readFileSync(${JSON.stringify(pids)}, "utf8").split("\\n").filter(Boolean)) {
+  const pid = Number(l.split(" ")[1]);
+  if (pid !== process.pid && alive(pid)) say("junto a " + l); // Windows repite los números: el suyo pudo ser de uno que ya salió
+}
 const note = (who, pid) => appendFileSync(${JSON.stringify(pids)}, who + " " + pid + "\\n");
 note(name, process.pid);
 say("enciende");
