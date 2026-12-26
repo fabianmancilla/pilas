@@ -10,8 +10,10 @@
  * Lo que flota (menús, diálogos, avisos, paneles encima en una ventana angosta) es sólido y nada de adentro es de
  * vidrio: el lienzo va detrás de todo, así que quedaría tapado.
  *
- * Batería: a cuadro completo solo mientras algo se mueve (cursor, desplazamiento, una transición). En reposo la luz
- * avanza a pocos cuadros, y con la ventana oculta o sin foco y sin nada corriendo, se detiene.
+ * Batería: a cuadro completo solo mientras se mueve una pieza o el vidrio mismo (la luz tras el cursor, una onda). Si
+ * cambia la página pero ninguna pieza se movió, como cuando llega texto, no se dibuja de más: la gráfica es la misma que
+ * usan los modelos de este equipo. En reposo la luz avanza a pocos cuadros, y con la ventana oculta o sin foco y sin nada
+ * corriendo, se detiene.
  */
 import { FINAL, GLASS, SCENE, VS } from "./glass-shaders";
 import { isNight, isStill, onLook } from "./look";
@@ -100,7 +102,9 @@ const DAY: Look = {
 // ───────────── Arranque ─────────────
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
 type Clip = { el: Element; top: number; bottom: number; x: boolean };
-type Item = { el: HTMLElement; kind: Material; relief: number; z: number; r: number; id: number; clips: Clip[]; w: number; born: number; hover: number; level: number };
+type Item = { el: HTMLElement; kind: Material; work: boolean; relief: number; z: number; r: number; id: number; clips: Clip[]; w: number; born: number; hover: number; level: number };
+/** Una pieza a la vista: dónde está (`b`) y qué parte deja ver su desplazable (`k`). */
+type Spot = { i: Item; b: DOMRect; k: number[] };
 
 /** Enciende el vidrio en `cv`. Devuelve cómo apagarlo, o `null` si aquí no hay WebGL2. */
 export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
@@ -166,11 +170,13 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
 
   // ───────────── Qué piezas hay ─────────────
   const known = new WeakMap<Element, Item>();
-  const ro = new ResizeObserver(() => wake(300));
+  const ro = new ResizeObserver(() => follow(300));
   let items: Item[] = [], tagged = new Set<HTMLElement>(), dirty = true, uid = 1;
   const narrow = matchMedia("(max-width: 899px)");
-  function collect() {
+  /** Las piezas de ahora. Contesta si alguna llegó, se fue o se ve distinta. */
+  function collect(): boolean {
     dirty = false;
+    let changed = false;
     // Ventana angosta con un panel encima: ese panel es sólido.
     const over = narrow.matches && app!.matches(".side-open, .now-open, .scrim-out, .dragging");
     const solid = over ? `${FLOAT}, .app > .nav-panel, .app > .now-panel` : FLOAT;
@@ -197,12 +203,12 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         if (c) clips.push(c);
       }
       let it = known.get(el);
-      if (!it) known.set(el, (it = { el, kind, relief: 0, z, r: 0, id: (uid++ % 97) + 1, clips, w: 0, born: 0, hover: 0, level: 0 }));
-      it.kind = kind;
-      it.z = z;
-      it.clips = clips;
-      it.relief = kind === "campo" ? RELIEF.campo : kind === "gota" ? RELIEF.gota : kind === "slab" ? RELIEF.placa : el.matches(BUTTON) || el.closest("button") ? RELIEF.boton : RELIEF.tarjeta;
-      it.r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      if (!it) known.set(el, (it = { el, kind, work: false, relief: 0, z, r: 0, id: (uid++ % 97) + 1, clips, w: 0, born: 0, hover: 0, level: 0 }));
+      const work = el.classList.contains("is-work");
+      const relief = kind === "campo" ? RELIEF.campo : kind === "gota" ? RELIEF.gota : kind === "slab" ? RELIEF.placa : el.matches(BUTTON) || el.closest("button") ? RELIEF.boton : RELIEF.tarjeta;
+      const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      if (!tagged.has(el) || it.kind !== kind || it.work !== work || it.relief !== relief || it.z !== z || it.r !== r) changed = true;
+      Object.assign(it, { kind, work, relief, z, r, clips });
       if (el.dataset.gl !== kind) el.dataset.gl = kind;
       next.add(el);
       found.push(it);
@@ -211,11 +217,50 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
       if (!next.has(el)) {
         delete el.dataset.gl;
         ro.unobserve(el);
+        changed = true;
       }
     for (const el of next) if (!tagged.has(el)) ro.observe(el);
     tagged = next;
     items = found.sort((a, b) => a.z - b.z);
+    return changed;
   }
+
+  // ───────────── Dónde está cada una ─────────────
+  let spots: Spot[] = []; // lo que se dibujó la última vez
+  function place(): Spot[] {
+    const w = innerWidth, h = innerHeight, rects = new Map<Element, DOMRect>(), out: Spot[] = [];
+    const rect = (e: Element) => {
+      let r = rects.get(e);
+      if (!r) rects.set(e, (r = e.getBoundingClientRect()));
+      return r;
+    };
+    for (const i of items) {
+      const b = rect(i.el);
+      if (b.width < 2 || b.height < 2) {
+        i.w = 0;
+        continue;
+      }
+      const k = [-1e4, -1e4, 1e4, 1e4];
+      for (const c of i.clips) {
+        const q = rect(c.el);
+        k[0] = Math.max(k[0], q.left);
+        k[2] = Math.min(k[2], q.right);
+        if (c.x) continue;
+        k[1] = Math.max(k[1], q.top + c.top);
+        k[3] = Math.min(k[3], q.bottom - c.bottom);
+      }
+      if (b.bottom < Math.max(-60, k[1] - 60) || b.top > Math.min(h + 60, k[3]) || b.right < Math.max(-60, k[0] - 60) || b.left > Math.min(w, k[2])) continue;
+      out.push({ i, b, k });
+    }
+    return out;
+  }
+  const far = (a: number, b: number) => Math.abs(a - b) > 0.1;
+  const moved = (now: Spot[]) =>
+    now.length !== spots.length ||
+    now.some(({ i, b, k }, n) => {
+      const o = spots[n];
+      return o.i !== i || far(b.left, o.b.left) || far(b.top, o.b.top) || far(b.width, o.b.width) || far(b.height, o.b.height) || k.some((v, j) => far(v, o.k[j]));
+    });
 
   // ───────────── La luz sigue al cursor, despacio ─────────────
   const ptr = { x: 0, y: 0, on: false }, lt = { x: 0.3, y: 0.25 }, rip = { x: 0, y: 0, t: -9 };
@@ -236,8 +281,9 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     gl.uniform4f(P.u.Q, x, y, w, h);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
-  let t = 0, last = 0, frames = 0, total = 0, slow = 0, live = false;
-  function draw(ms: number) {
+  let t = 0, last = 0, frames = 0, total = 0, slow = 0, live = false, fade = false, stale = false;
+  /** `row`: el cuadro anterior también se dibujó. */
+  function draw(ms: number, row = false, now?: Spot[]) {
     const still = isStill(), look = isNight() ? NIGHT : DAY;
     const gap = (ms - last) / 1000, dt = Math.min(0.1, Math.max(0, gap));
     last = ms;
@@ -245,7 +291,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     frames++;
     total++;
     // Si la máquina no alcanza, baja la resolución antes que los cuadros (solo cuenta cuadros seguidos).
-    if (frames > 40 && gap < 0.09 && ms < until) {
+    if (frames > 40 && gap < 0.09 && row) {
       slow = slow * 0.96 + dt * 0.04;
       if (slow > 0.038 && cap > 1.25) {
         cap -= 0.25;
@@ -254,7 +300,11 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
       }
     }
     size();
-    if (dirty) collect();
+    if (dirty) {
+      collect();
+      now = undefined;
+    }
+    const seen = (spots = now ?? place());
     const ix = 0.34 + 0.24 * Math.sin(t * 0.31), iy = 0.28 + 0.2 * Math.cos(t * 0.23);
     const tx = ptr.on && !still ? (ptr.x / W) * 0.8 + ix * 0.2 : ix, ty = ptr.on && !still ? (ptr.y / H) * 0.8 + iy * 0.2 : iy;
     const f = 1 - Math.exp(-dt * 4.5);
@@ -274,34 +324,10 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     gl!.useProgram(glass.p);
     set(glass, { ...U, X: 0.7, rp: [rip.x, rip.y, Math.min(9, t - rip.t)] });
 
-    // Dónde está cada pieza ahora, y qué parte deja ver su desplazable.
-    const rects = new Map<Element, DOMRect>();
-    const rect = (e: Element) => {
-      let r = rects.get(e);
-      if (!r) rects.set(e, (r = e.getBoundingClientRect()));
-      return r;
-    };
-    live = false;
-    const seen: Array<{ i: Item; b: DOMRect; k: number[] }> = [];
-    for (const i of items) {
-      const b = rect(i.el);
-      if (b.width < 2 || b.height < 2) {
-        i.w = 0;
-        continue;
-      }
-      const k = [-1e4, -1e4, 1e4, 1e4];
-      for (const c of i.clips) {
-        const q = rect(c.el);
-        k[0] = Math.max(k[0], q.left);
-        k[2] = Math.min(k[2], q.right);
-        if (c.x) continue;
-        k[1] = Math.max(k[1], q.top + c.top);
-        k[3] = Math.min(k[3], q.bottom - c.bottom);
-      }
-      if (b.bottom < Math.max(-60, k[1] - 60) || b.top > Math.min(H + 60, k[3]) || b.right < Math.max(-60, k[0] - 60) || b.left > Math.min(W, k[2])) continue;
+    live = fade = stale = false;
+    for (const { i, b } of seen) {
       if (!i.w) i.born = t + (frames < 5 ? 0 : Math.min(0.16, b.top / 4800));
       i.w = b.width;
-      seen.push({ i, b, k });
     }
     for (const z of [...new Set(seen.map((s) => s.i.z))].sort((x, y) => x - y)) {
       const s = 1 - a;
@@ -317,12 +343,12 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         const c = look.k[i.kind], hw = b.width / 2, hh = b.height / 2, mn = Math.min(hw, hh);
         const q = Math.min(1, mn / 19), th = c[23] * q * i.relief;
         const ap = still ? 1 : Math.min(1, Math.max(0, (t - i.born) / 0.3));
-        if (ap < 1) wake(120);
+        if (ap < 1) fade = true;
         i.hover += ((i.el === over ? 1 : 0) - i.hover) * (1 - Math.exp(-dt * 12));
         let lv = -1, ag = 0;
         if (i.kind === "gota") {
           // Nivel conocido (--k) o ninguno: sin él va y viene, no se inventa.
-          const known = i.el.style.getPropertyValue("--k"), work = i.el.classList.contains("is-work");
+          const known = i.el.style.getPropertyValue("--k"), work = i.work;
           ag = work ? 1 : 0;
           if (work) live = true;
           const to = !work ? 0 : known ? +known : 0.5 + 0.2 * Math.sin(t * 1.1 + i.id);
@@ -351,38 +377,53 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   }
 
   // ───────────── Cuándo se dibuja ─────────────
-  let raf = 0, timer = 0, until = 0, dead = false;
+  let raf = 0, timer = 0, until = 0, watch = 0, drew = false, dead = false;
+  /**
+   * Cada cuánto se dibuja aunque nada se mueva de lugar: una pieza que aparece, a 60 cuadros. En reposo, el líquido de lo
+   * que corre, a 25; la luz sola, a 12; sin foco, solo si algo corre.
+   */
+  const pace = () => (fade ? 16 : isStill() ? 0 : document.hasFocus() ? (live ? 40 : 80) : live ? 100 : 0);
   const plan = () => {
     if (dead || raf || document.hidden) return;
-    const now = performance.now();
-    if (now < until) return void (raf = requestAnimationFrame(frame));
-    // En reposo: el líquido de lo que corre, a 25 cuadros; la luz sola, a 12; sin foco, solo si algo corre.
-    const rest = isStill() ? 0 : document.hasFocus() ? (live ? 40 : 80) : live ? 100 : 0;
+    if (fade || performance.now() < Math.max(until, watch)) return void (raf = requestAnimationFrame(frame));
+    drew = false;
     clearTimeout(timer);
-    if (rest) timer = window.setTimeout(() => (raf ||= requestAnimationFrame(frame)), rest);
+    const ms = pace();
+    if (ms) timer = window.setTimeout(() => (raf ||= requestAnimationFrame(frame)), last + ms - performance.now());
   };
   function frame(ms: number) {
     raf = 0;
     if (dead) return;
-    draw(ms);
+    if (dirty && collect()) stale = true;
+    const row = drew, every = pace(), now = place();
+    drew = stale || ms < until || (!!every && ms - last > every - 2) || moved(now);
+    if (drew) draw(ms, row, now);
     plan();
   }
+  const go = () => {
+    if (raf || dead || document.hidden) return;
+    clearTimeout(timer);
+    raf = requestAnimationFrame(frame);
+  };
+  /** Se mueve el vidrio mismo (la luz tras el cursor, una onda, otro tema): a cuadro completo. */
   function wake(ms: number) {
     until = Math.max(until, performance.now() + ms);
-    if (!raf && !dead && !document.hidden) {
-      clearTimeout(timer);
-      raf = requestAnimationFrame(frame);
-    }
+    go();
+  }
+  /** Cambió la página: en cada cuadro se mira dónde está cada pieza, y solo se dibuja si alguna se movió. */
+  function follow(ms: number) {
+    watch = Math.max(watch, performance.now() + ms);
+    go();
   }
 
   const off = new AbortController();
   const on = (el: EventTarget, types: string, fn: (e: never) => void, capture = false) => types.split(" ").forEach((k) => el.addEventListener(k, fn as EventListener, { signal: off.signal, passive: true, capture }));
   const recollect = (ms: number) => ((dirty = true), wake(ms));
   on(window, "resize", () => recollect(500));
-  on(window, "scroll", () => wake(260), true);
+  on(window, "scroll", () => follow(260), true);
   on(window, "focus blur", () => wake(200));
   on(document, "visibilitychange", () => wake(200));
-  on(document, "transitionrun animationstart", () => wake(520), true);
+  on(document, "transitionrun animationstart", () => follow(520), true);
   on(window, "pointermove", (e: PointerEvent) => {
     [ptr.x, ptr.y, ptr.on] = [e.clientX, e.clientY, true];
     const el = e.target as Element | null;
@@ -405,14 +446,14 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     wake(1200);
   });
   // Lo que mueve piezas sin desplazar ni cambiar clases: una imagen o la letra que llega, un campo que crece.
-  on(document, "load input toggle", () => wake(300), true);
-  void document.fonts?.ready.then(() => wake(300));
+  on(document, "load input toggle", () => follow(300), true);
+  void document.fonts?.ready.then(() => follow(300));
   const mo = new MutationObserver((ms) => {
-    if (ms.some((m) => m.attributeName !== "style" || (m.target as Element).classList.contains("task"))) {
-      // Antes de pintar: una pieza nueva nunca se ve con el fondo que le quitamos.
-      collect();
-    }
-    wake(420);
+    // Antes de pintar: una pieza nueva nunca se ve con el fondo que le quitamos.
+    if (ms.some((m) => m.attributeName !== "style" || (m.target as Element).classList.contains("task")) && collect()) stale = true;
+    // El nivel de una gota va en su estilo: cambia sin que nada se mueva.
+    if (ms.some((m) => m.attributeName === "style" && (m.target as HTMLElement).dataset.gl === "gota")) stale = true;
+    follow(420);
   });
   mo.observe(app, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "disabled", "aria-current", "aria-checked", "aria-selected"] });
   // El tema cambia con el lienzo ya pintado: la transición toma los dos juntos.
