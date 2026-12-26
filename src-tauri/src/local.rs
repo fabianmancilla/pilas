@@ -13,9 +13,11 @@
 //! - **Motor**: un build fijo (versión + SHA-256 del ejecutable). Si falta o no coincide, no arranca
 //!   y lo dice; nunca usa otro llama.cpp que encuentre por ahí.
 //! - **Splash** (`SPLASH`): en Mac con M3 o posterior, el motor de los modelos recomendados; ahí escribe cerca
-//!   de la mitad más rápido que llama.cpp. Atiende un solo modelo por proceso, así que en esas Mac lo que
-//!   escucha en el puerto es el repartidor (`engine/services/motor.ts`), que enciende el motor de cada modelo,
-//!   uno a la vez, y contesta lo mismo que el router.
+//!   de la mitad más rápido que llama.cpp.
+//! - **Strata** (`local_strata.rs`): en Windows, el de los modelos en los que aquí le gana a llama.cpp.
+//! - Los dos atienden un solo modelo por proceso, así que donde se usan lo que escucha en el puerto es el
+//!   repartidor (`engine/services/motor.ts`), que enciende el motor de cada modelo, uno a la vez, y contesta lo
+//!   mismo que el router.
 //! - **Vida**: lo arranca el primer proceso de Pi (como los embeddings), se apaga cuando ya no hay
 //!   procesos, muere con Pilas (Job Object: sus hijos heredan el Job) y se relanza si se cae.
 //! - Puerto y llave por instancia de Pilas (`<agente>/motor-local.json`): el `baseUrl` de
@@ -37,8 +39,10 @@ use sha2::{Digest, Sha256};
 use tokio::{process::Command, sync::oneshot};
 
 use crate::gguf::{read_gguf, GgufInfo};
+use crate::local_strata;
 
-/// Un build fijo de llama.cpp (se descarga solo con permiso y se verifica por SHA-256).
+/// Un build fijo de un motor (se descarga solo con permiso y se verifica por SHA-256).
+#[derive(Debug)]
 pub struct EngineBuild {
     pub name: &'static str,
     /// Carpeta bajo `~/.pilas/motores`.
@@ -99,7 +103,7 @@ pub fn splash_ok() -> bool {
     *OK.get_or_init(crate::platform::splash_ok)
 }
 
-/// Los motores que usa este equipo.
+/// Los motores que usa este equipo, tenga los modelos que tenga. Los de Strata se piden según el registro.
 fn engines_here() -> Vec<&'static EngineBuild> {
     if splash_ok() { vec![&ENGINE, &SPLASH] } else { vec![&ENGINE] }
 }
@@ -148,7 +152,7 @@ pub struct LocalModel {
     pub nombre: String,
     /// El GGUF (la primera parte si viene en varias).
     pub archivo: String,
-    /// `splash`, o nada si corre en llama.cpp.
+    /// `splash` o `strata`; nada si corre en llama.cpp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<String>,
     /// Proyector de imágenes (`mmproj`).
@@ -191,6 +195,21 @@ pub struct LocalModel {
 impl LocalModel {
     pub fn in_splash(&self) -> bool {
         self.motor.as_deref() == Some("splash")
+    }
+
+    pub fn in_strata(&self) -> bool {
+        self.motor.as_deref() == Some("strata")
+    }
+
+    /// Corre en un motor para él solo, no en el router de llama.cpp. Su nombre, para mostrarlo.
+    pub fn own_engine(&self) -> Option<&'static str> {
+        if self.in_splash() {
+            Some("Splash")
+        } else if self.in_strata() {
+            Some("Strata")
+        } else {
+            None
+        }
     }
 
     /// El archivo de su borrador (el de Splash es una carpeta).
@@ -345,6 +364,8 @@ fn thinking_of(m: &LocalModel, template: Option<&str>) -> Thinking {
 pub struct Ready {
     pub model: LocalModel,
     pub thinking: Thinking,
+    /// `general.architecture` de su GGUF.
+    pub arch: Option<String>,
 }
 
 pub(crate) fn ini_value(v: &Value) -> String {
@@ -362,7 +383,7 @@ fn max_salida(contexto: u32) -> u32 {
 }
 
 /// Lo que puede razonar en cada respuesta: la mitad del tope, para que siempre quede con qué contestar.
-fn max_razonar(contexto: u32) -> u32 {
+pub(crate) fn max_razonar(contexto: u32) -> u32 {
     max_salida(contexto) / 2
 }
 
@@ -379,7 +400,7 @@ const FIN_RAZONAR: &str = "... Considering the limited time, I have to give the 
 pub fn preset_ini(models: &[Ready]) -> String {
     let mut s = String::from("version = 1\n\n; Generado por Pilas desde ~/.pilas/motores/modelos.json: no lo edites a mano.\n[*]\n");
     s.push_str(&format!("ngl = 99\nfa = on\nnp = 1\njinja = true\nsleep-idle-seconds = {MODEL_IDLE_SECS}\nstop-timeout = 15\n"));
-    for r in models.iter().filter(|r| !r.model.in_splash()) {
+    for r in models.iter().filter(|r| r.model.own_engine().is_none()) {
         let m = &r.model;
         s.push_str(&format!("\n[{}]\nmodel = {}\nc = {}\n", m.id, m.archivo, m.contexto));
         if let Some(p) = &m.proyector {
@@ -447,9 +468,17 @@ pub fn splash_command(m: &LocalModel, thinks: bool, engines: &Path, port: &str, 
     (a, env)
 }
 
+/// La configuración de Strata para `r`: dónde va y qué dice.
+fn strata_config(r: &Ready, engines: &Path, agent_dir: &Path) -> Option<(PathBuf, Value)> {
+    let f = local_strata::familia(r.arch.as_deref()).filter(|_| r.model.in_strata())?;
+    let path = local_strata::config_path(agent_dir, &r.model.id);
+    let c = local_strata::config(&r.model, f, r.thinking != Thinking::None, engines, &path.with_extension("log"));
+    Some((path, c))
+}
+
 /// La configuración del repartidor (`engine/services/motor.ts`): el comando de cada motor y qué modelo va en
 /// cuál. Los de llama.cpp comparten uno, su router. La llave no se escribe aquí: la pone él.
-fn dispatcher_json(models: &[Ready], engines: &Path, preset: &Path) -> Value {
+fn dispatcher_json(models: &[Ready], engines: &Path, agent_dir: &Path, preset: &Path) -> Value {
     let mut motores = serde_json::Map::new();
     let mut modelos = serde_json::Map::new();
     for r in models {
@@ -457,6 +486,10 @@ fn dispatcher_json(models: &[Ready], engines: &Path, preset: &Path) -> Value {
         if r.model.in_splash() {
             let (cmd, env) = splash_command(&r.model, r.thinking != Thinking::None, engines, "{puerto}", "{llave}");
             motores.insert(id.clone(), json!({ "cmd": cmd, "env": env, "pausa": "/v1/memory/release" }));
+            modelos.insert(id.clone(), json!(id));
+        } else if let Some((path, c)) = strata_config(r, engines, agent_dir) {
+            let (cmd, env) = local_strata::command(engines, &path, &c, "{puerto}", "{llave}");
+            motores.insert(id.clone(), json!({ "cmd": cmd, "env": env }));
             modelos.insert(id.clone(), json!(id));
         } else {
             modelos.insert(id.clone(), json!(LLAMA));
@@ -596,11 +629,9 @@ pub enum EngineStatus {
     Distinto { exe: String, sha256: String },
 }
 
-/// El de todos los que usa este equipo: listo solo si lo están todos.
-pub fn engines_status(motores: &Path) -> EngineStatus {
-    let mut all: Vec<EngineStatus> = engines_here().iter().map(|b| engine_status(motores, b)).collect();
-    let bad = all.iter().position(|s| !matches!(s, EngineStatus::Listo { .. })).unwrap_or(0);
-    all.swap_remove(bad)
+/// El primero de `builds` que falta o no coincide.
+pub(crate) fn first_bad(motores: &Path, builds: &[&'static EngineBuild]) -> Option<(&'static EngineBuild, EngineStatus)> {
+    builds.iter().map(|b| (*b, engine_status(motores, b))).find(|(_, s)| !matches!(s, EngineStatus::Listo { .. }))
 }
 
 pub fn engine_status(motores: &Path, build: &EngineBuild) -> EngineStatus {
@@ -624,10 +655,16 @@ pub struct Overview {
     pub engine: String,
     /// La versión de Splash, si este equipo lo usa además de llama.cpp.
     pub splash: Option<String>,
+    /// La de Strata, si alguno de los modelos corre en él.
+    pub strata: Option<String>,
     /// De dónde se descarga el motor (con permiso) y su SHA-256.
     pub engine_url: String,
     pub engine_sha256: String,
+    /// El de todos los motores que hacen falta: listo solo si lo están todos.
     pub status: EngineStatus,
+    /// Si lo que falta es un motor de unos pocos modelos, cuáles (los demás siguen corriendo). Vacío con `status`
+    /// distinto de listo: no corre ninguno.
+    pub waiting: Vec<String>,
     pub models: Vec<String>,
     /// Modelos del registro que no se pudieron usar y por qué.
     pub skipped: Vec<(String, String)>,
@@ -640,6 +677,8 @@ pub struct Overview {
 struct Prepared {
     /// llama-server, con todos los motores de este equipo listos.
     exe: Option<PathBuf>,
+    /// Los motores que hacen falta para los modelos del registro.
+    needed: Vec<&'static EngineBuild>,
     overview: Overview,
     registry: Registry,
     infos: BTreeMap<String, GgufInfo>,
@@ -650,7 +689,7 @@ pub struct LocalEngine {
     registry_dir: PathBuf,
     engines: PathBuf,
     preset: PathBuf,
-    /// La configuración del repartidor (solo donde corre Splash).
+    /// La configuración del repartidor (donde corre Splash o Strata).
     dispatcher: PathBuf,
     log: PathBuf,
     state_path: PathBuf,
@@ -721,12 +760,15 @@ pub fn prepare_with(agent_dir: &Path, registry_dir: &Path, engines: &Path) -> Ar
         key: state.llave,
         prepared: StdMutex::new(Prepared {
             exe: None,
+            needed: engines_here(),
             overview: Overview {
                 engine: ENGINE.name.into(),
                 splash: splash_ok().then(|| SPLASH.name.trim_start_matches("Splash ").into()),
+                strata: None,
                 engine_url: ENGINE.zip_url.into(),
                 engine_sha256: ENGINE.zip_sha256.into(),
                 status: EngineStatus::Falta { carpeta: String::new() },
+                waiting: vec![],
                 models: vec![],
                 skipped: vec![],
                 port: state.puerto,
@@ -758,8 +800,10 @@ impl LocalEngine {
             skipped.push(("modelos.json".into(), e));
             Registry::default()
         });
-        let mut ready = vec![];
+        let mut ready: Vec<Ready> = vec![];
         let mut infos = BTreeMap::new();
+        let mut needed = engines_here();
+        let mut waiting = vec![];
         for m in &registry.modelos {
             if !valid_id(&m.id) {
                 skipped.push((m.id.clone(), "nombre inválido (minúsculas, números, punto, guion)".into()));
@@ -767,6 +811,10 @@ impl LocalEngine {
             }
             if m.in_splash() && !splash_ok() {
                 skipped.push((m.id.clone(), "corre con Splash, que necesita una Mac con M3 o posterior y macOS 26.4 o posterior".into()));
+                continue;
+            }
+            if m.in_strata() && !local_strata::here() {
+                skipped.push((m.id.clone(), "corre con Strata, que Pilas usa solo en Windows".into()));
                 continue;
             }
             if let Some(p) = m.files().into_iter().find(|p| !p.is_file()) {
@@ -780,12 +828,35 @@ impl LocalEngine {
                     continue;
                 }
             };
-            let thinking = thinking_of(m, info.chat_template.as_deref());
+            if m.in_strata() {
+                let Some(f) = local_strata::familia(info.architecture.as_deref()) else {
+                    skipped.push((m.id.clone(), "Pilas no tiene motor de Strata para este tipo de modelo: mídelo otra vez para que corra en llama.cpp".into()));
+                    continue;
+                };
+                for b in local_strata::piezas(f) {
+                    if !needed.iter().any(|n| n.dir == b.dir) {
+                        needed.push(b);
+                    }
+                }
+                // Sin su motor no corre él; los demás, sí.
+                if first_bad(&self.engines, &local_strata::piezas(f)).is_some() {
+                    skipped.push((m.id.clone(), "falta su motor (Strata): descárgalo arriba".into()));
+                    waiting.push(m.id.clone());
+                    infos.insert(m.id.clone(), info);
+                    continue;
+                }
+            }
+            let (thinking, arch) = (thinking_of(m, info.chat_template.as_deref()), info.architecture.clone());
             infos.insert(m.id.clone(), info);
-            ready.push(Ready { model: m.clone(), thinking });
+            ready.push(Ready { model: m.clone(), thinking, arch });
         }
-        let status = engines_status(&self.engines);
-        let exe = matches!(status, EngineStatus::Listo { .. }).then(|| self.engines.join(ENGINE.dir).join(ENGINE.exe));
+        let bad = first_bad(&self.engines, &needed);
+        let llama = self.engines.join(ENGINE.dir).join(ENGINE.exe);
+        let blocked = bad.as_ref().is_some_and(|(b, _)| engines_here().iter().any(|h| h.dir == b.dir));
+        let exe = (!blocked).then(|| llama.clone());
+        if blocked {
+            waiting.clear();
+        }
         let provider = (!ready.is_empty() && self.port != 0).then(|| provider_json(&ready, self.port, &self.key));
         if let Err(e) = sync_models_json(&self.agent_dir, provider) {
             eprintln!("[motor local] {e}");
@@ -795,8 +866,13 @@ impl LocalEngine {
             eprintln!("[motor local] {e}");
         }
         let _ = crate::pi::write_atomic(&self.preset, &preset_ini(&ready));
-        if splash_ok() {
-            let _ = crate::pi::write_atomic(&self.dispatcher, &dispatcher_json(&ready, &self.engines, &self.preset).to_string());
+        for (path, c) in ready.iter().filter_map(|r| strata_config(r, &self.engines, &self.agent_dir)) {
+            if let Err(e) = local_strata::write_config(&path, &c) {
+                eprintln!("[motor local] {}: {e}", path.display());
+            }
+        }
+        if dispatched() {
+            let _ = crate::pi::write_atomic(&self.dispatcher, &dispatcher_json(&ready, &self.engines, &self.agent_dir, &self.preset).to_string());
         }
         // Los recién dados de alta aparecen en los selectores (una vez).
         let ids: Vec<String> = ready.iter().map(|r| format!("local/{}", r.model.id)).collect();
@@ -813,7 +889,14 @@ impl LocalEngine {
         }
         let mut p = self.prepared();
         p.exe = exe;
-        p.overview.status = status;
+        // La página habla de lo que falta: de ahí salen el nombre y el enlace de la descarga.
+        let show = bad.as_ref().map(|(b, _)| *b).unwrap_or(&ENGINE);
+        p.overview.engine_url = show.zip_url.into();
+        p.overview.engine_sha256 = show.zip_sha256.into();
+        p.overview.strata = needed.iter().any(|b| b.dir == local_strata::CONTROL.dir).then(|| local_strata::CONTROL.name.trim_start_matches("Strata ").into());
+        p.overview.status = bad.map(|(_, s)| s).unwrap_or(EngineStatus::Listo { exe: llama.to_string_lossy().into_owned() });
+        p.overview.waiting = waiting;
+        p.needed = needed;
         p.overview.models = ready.iter().map(|r| r.model.id.clone()).collect();
         p.overview.skipped = skipped;
         p.registry = registry;
@@ -1091,7 +1174,7 @@ impl LocalEngine {
         let exe = self.prepared().exe.clone().ok_or("falta el motor")?;
         let log = File::create(&self.log).map_err(|e| format!("no pude crear {}: {e}", self.log.display()))?;
         let log2 = log.try_clone().map_err(|e| e.to_string())?;
-        let dispatch = splash_ok();
+        let dispatch = dispatched();
         let mut cmd = if dispatch {
             let engine = crate::pi::engine_dir();
             let mut c = Command::new(crate::pi::node());
@@ -1134,7 +1217,7 @@ impl LocalEngine {
                 s.on_exit(generation, status.and_then(|s| s.code()), stopped);
             }
         });
-        eprintln!("[motor local] {} en el puerto {} (pid {pid})", if dispatch { "repartidor de Splash y llama.cpp" } else { "router de llama.cpp" }, self.port);
+        eprintln!("[motor local] {} en el puerto {} (pid {pid})", if dispatch { "repartidor de motores" } else { "router de llama.cpp" }, self.port);
         i.running = Some(Running {
             generation,
             pid,
@@ -1182,6 +1265,11 @@ pub fn save_registry(dir: &Path, reg: &Registry) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(reg).map_err(|e| e.to_string())?;
     crate::pi::write_atomic(&dir.join("modelos.json"), &(text + "\n"))
+}
+
+/// Si lo que escucha en el puerto es el repartidor: donde puede haber modelos con un motor para ellos solos.
+fn dispatched() -> bool {
+    splash_ok() || local_strata::here()
 }
 
 /// Los procesos que cuelgan de `pid`, a cualquier nivel: el repartidor enciende motores que abren los suyos.
@@ -1314,7 +1402,7 @@ pub struct FileView {
 pub struct ModelView {
     pub id: String,
     pub nombre: String,
-    /// `splash` o `llama.cpp`.
+    /// `splash`, `strata` o `llama.cpp`.
     pub motor: String,
     /// Por qué no se puede usar (falta un archivo, cabecera ilegible…).
     pub problema: Option<String>,
@@ -1369,9 +1457,12 @@ fn file_view(rol: &str, path: &Path) -> FileView {
     }
 }
 
-fn acceleration_of(m: &LocalModel) -> Option<String> {
+fn acceleration_of(m: &LocalModel, info: Option<&GgufInfo>) -> Option<String> {
     if m.in_splash() {
         return m.borrador.as_ref().map(|_| "DFlash2".into());
+    }
+    if m.in_strata() {
+        return local_strata::acelera(m, info.and_then(|i| i.architecture.as_deref())).map(Into::into);
     }
     let spec = m.ajustes.get("spec-type").and_then(Value::as_str).unwrap_or("");
     Some(
@@ -1402,7 +1493,7 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
     ModelView {
         id: m.id.clone(),
         nombre: m.nombre.clone(),
-        motor: if m.in_splash() { "splash" } else { "llama.cpp" }.into(),
+        motor: m.own_engine().map(str::to_lowercase).unwrap_or_else(|| "llama.cpp".into()),
         problema,
         bytes: archivos.iter().filter(|f| f.rol == "modelo" || f.rol == "parte").map(|f| f.bytes).sum(),
         archivos,
@@ -1411,7 +1502,7 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
         cuantizacion: crate::gguf::quant_label(file_name, info),
         contexto: m.contexto,
         imagenes: m.proyector.is_some(),
-        aceleracion: acceleration_of(m),
+        aceleracion: acceleration_of(m, info),
         adaptador: m.adaptador.is_some(),
         razona: thinking != Thinking::None,
         siempre_razona: thinking == Thinking::ReasoningEffort && m.niveles.as_ref().is_some_and(|n| !n.is_empty() && !n.iter().any(|x| x == "none")),
@@ -1610,14 +1701,14 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
     cmd
 }
 
-/// La organización de GitHub que publica el motor (`lemonade-sdk`, `ggml-org`, `incoai`).
+/// Quién publica el motor en GitHub (`lemonade-sdk`, `ggml-org`, `incoai`, `Niko1221`).
 fn engine_org(build: &EngineBuild) -> &'static str {
     build.zip_url.split('/').nth(3).unwrap_or("GitHub")
 }
 
-/// Los motores que le falten a este equipo.
-fn download_engines(e: &LocalEngine) -> Result<(), String> {
-    for build in engines_here() {
+/// Los de `builds` que falten.
+fn download_engines(e: &LocalEngine, builds: &[&'static EngineBuild]) -> Result<(), String> {
+    for build in builds {
         if !matches!(engine_status(&e.engines, build), EngineStatus::Listo { .. }) {
             download_engine(e, build)?;
         }
@@ -1626,7 +1717,19 @@ fn download_engines(e: &LocalEngine) -> Result<(), String> {
     Ok(())
 }
 
-/// Baja el archivo fijo de `build` (GitHub de la organización oficial), comprueba su SHA-256, lo
+/// Empieza a bajarlos, si no se está bajando ya otro. El avance: `local_engine_status`.
+pub(crate) fn start_download(e: Arc<LocalEngine>, builds: Vec<&'static EngineBuild>) {
+    if DOWNLOAD.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|d| matches!(d.estado.as_str(), "bajando" | "verificando")) {
+        return;
+    }
+    set_download("bajando", "Empezando…".into(), 0, None);
+    std::thread::spawn(move || match download_engines(&e, &builds) {
+        Ok(()) => set_download("listo", crate::platform::ENGINE_READY.into(), 0, None),
+        Err(err) => set_download("error", err, 0, None),
+    });
+}
+
+/// Baja el archivo fijo de `build` (de quien lo publica en GitHub), comprueba su SHA-256, lo
 /// revisa como lo pida el sistema (Defender en Windows), lo descomprime, comprueba el del ejecutable
 /// y deja que el sistema confíe solo en lo verificado (en macOS, sin cuarentena). Nada se instala.
 fn download_engine(e: &LocalEngine, build: &EngineBuild) -> Result<(), String> {
@@ -1720,17 +1823,10 @@ fn download_engine(e: &LocalEngine, build: &EngineBuild) -> Result<(), String> {
 #[tauri::command]
 pub fn local_engine_download() -> Result<(), String> {
     let e = global().ok_or("el motor local no está listo")?;
-    if matches!(e.overview().status, EngineStatus::Listo { .. }) {
-        return Ok(());
+    if !matches!(e.overview().status, EngineStatus::Listo { .. }) {
+        let needed = e.prepared().needed.clone();
+        start_download(e, needed);
     }
-    if DOWNLOAD.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|d| matches!(d.estado.as_str(), "bajando" | "verificando")) {
-        return Ok(());
-    }
-    set_download("bajando", "Empezando…".into(), 0, None);
-    std::thread::spawn(move || match download_engines(&e) {
-        Ok(()) => set_download("listo", crate::platform::ENGINE_READY.into(), 0, None),
-        Err(err) => set_download("error", err, 0, None),
-    });
     Ok(())
 }
 
@@ -1782,6 +1878,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             thinking: Thinking::Qwen,
+            arch: Some("qwen4exp".into()),
         }
     }
 
@@ -1812,7 +1909,7 @@ pub(crate) mod tests {
         s.thinking = Thinking::ReasoningEffort;
         let both = [qwen(), s.clone()];
         assert!(!preset_ini(&both).contains("muse"), "el de Splash no va en los ajustes de llama.cpp");
-        let d = dispatcher_json(&both, Path::new("/motores"), Path::new("/a/motor-local.ini"));
+        let d = dispatcher_json(&both, Path::new("/motores"), Path::new("/a"), Path::new("/a/motor-local.ini"));
         assert_eq!(d["modelos"], json!({ "qwen4-35b-a3b": LLAMA, "muse": "muse" }));
         let llama: Vec<&str> = d["motores"][LLAMA]["cmd"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(llama[0].replace('\\', "/").starts_with("/motores/") && llama.windows(2).any(|w| w == ["--port", "{puerto}"]) && llama.windows(2).any(|w| w == ["--api-key", "{llave}"]));
@@ -1834,6 +1931,45 @@ pub(crate) mod tests {
         assert_eq!(s.model.draft_file(), Some(Path::new("/m/acelerador").join("model.safetensors")));
         let v = model_view(&s.model, None, None, None);
         assert_eq!((v.motor.as_str(), v.aceleracion.as_deref()), ("splash", Some("DFlash2")));
+    }
+
+    /// En Windows, uno de Strata al lado de los de llama.cpp: su motor falta y los demás siguen; al tenerlo, cada quien
+    /// en el suyo. Solo se piden sus piezas si hay un modelo que las use.
+    #[cfg(windows)]
+    #[test]
+    fn strata_al_lado_de_llama() {
+        let dir = std::env::temp_dir().join(format!("pilas-strata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (agent, engines) = (dir.join("agent"), dir.join("motores"));
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(&engines).unwrap();
+        let gguf = |arch: &str| {
+            let p = dir.join(format!("{arch}.gguf"));
+            std::fs::write(&p, crate::gguf::tests::fake_arch(arch, "{% set e = reasoning_effort %}")).unwrap();
+            p.to_string_lossy().replace('\\', "/")
+        };
+        let model = |id: &str, arch: &str, motor: Option<&str>| LocalModel { id: id.into(), nombre: id.into(), archivo: gguf(arch), motor: motor.map(Into::into), contexto: 65_536, pensamiento: "auto".into(), ..Default::default() };
+        let save = |modelos: Vec<LocalModel>| save_registry(&engines, &Registry { version: 1, modelos }).unwrap();
+        save(vec![model("comun", "qwen3", None)]);
+        let eng = prepare_with(&agent, &engines, &engines);
+        assert_eq!((eng.overview().strata, eng.prepared().needed.len()), (None, 1), "sin un modelo suyo no se pide");
+        save(vec![model("comun", "qwen3", None), model("nemo", "nemochonk", Some("strata")), model("raro", "qwen3", Some("strata"))]);
+        eng.refresh();
+        let o = eng.overview();
+        assert_eq!((o.strata.as_deref(), eng.prepared().needed.len()), (Some("0.2.44"), 3));
+        assert_eq!(o.models, ["comun"]);
+        assert!(o.skipped.iter().any(|(id, why)| id == "nemo" && why.contains("falta su motor")) && o.skipped.iter().any(|(id, why)| id == "raro" && why.contains("llama.cpp")), "{:?}", o.skipped);
+        // Falta también llama.cpp (la carpeta está vacía): eso para a todos, así que no espera solo él.
+        assert!(eng.exe().is_none() && o.waiting.is_empty() && o.engine_url == ENGINE.zip_url);
+        // Con todo en su lugar, cada quien en su motor; el de Strata no va en los ajustes de llama.cpp.
+        let ready: Vec<Ready> = eng.registry().modelos.iter().take(2).map(|m| Ready { model: m.clone(), thinking: Thinking::ReasoningEffort, arch: read_gguf(Path::new(&m.archivo)).unwrap().architecture }).collect();
+        assert!(!preset_ini(&ready).contains("nemo"));
+        let d = dispatcher_json(&ready, &engines, &agent, Path::new("/a/x.ini"));
+        assert_eq!(d["modelos"], json!({ "comun": LLAMA, "nemo": "nemo" }));
+        assert!(d["motores"]["nemo"].get("pausa").is_none(), "no sabe ponerse en pausa: se apaga");
+        assert!(d["motores"]["nemo"]["cmd"].as_array().unwrap().iter().any(|a| a.as_str().unwrap().ends_with("nemo.json")));
+        assert_eq!(model_view(&ready[1].model, None, None, None).motor, "strata");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Pi resume antes de que a una respuesta completa ya no le quepa; los ajustes de otros modelos no se tocan.
@@ -1960,20 +2096,42 @@ pub(crate) mod tests {
         assert!(r.modelos[0].ajustes.is_empty());
     }
 
+    /// En Windows, los motores vivos cuyo ejecutable empieza así, sin los que ya estaban la primera vez que se preguntó:
+    /// un Pilas abierto tiene los suyos.
+    fn started_here(name: &str) -> usize {
+        static BEFORE: OnceLock<Vec<String>> = OnceLock::new();
+        let out = std::process::Command::new("tasklist").args(["/NH", "/FO", "CSV"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let engines: Vec<(&str, &str)> = text
+            .lines()
+            .filter_map(|l| l.trim_start_matches('"').split_once("\",\""))
+            .filter(|(n, _)| n.starts_with("llama-server") || n.starts_with("strata"))
+            .map(|(n, rest)| (n, rest.split('"').next().unwrap_or("")))
+            .collect();
+        let before = BEFORE.get_or_init(|| engines.iter().map(|(_, pid)| pid.to_string()).collect());
+        engines.iter().filter(|(n, pid)| n.starts_with(name) && !before.iter().any(|b| b == pid)).count()
+    }
+
+    fn pgrep(args: [&str; 2]) -> usize {
+        let out = std::process::Command::new("/usr/bin/pgrep").args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().count()
+    }
+
     pub(crate) fn llama_servers() -> usize {
         if cfg!(windows) {
-            let out = std::process::Command::new("tasklist").args(["/FI", "IMAGENAME eq llama-server.exe", "/NH"]).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).matches("llama-server.exe").count()
+            started_here("llama-server")
         } else {
-            let out = std::process::Command::new("/usr/bin/pgrep").args(["-x", "llama-server"]).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).lines().count()
+            pgrep(["-x", "llama-server"])
         }
     }
 
-    /// Los procesos de Splash que siguen vivos.
-    pub(crate) fn splashes() -> usize {
-        let out = std::process::Command::new("/usr/bin/pgrep").args(["-f", "splash/1.9.1/"]).output();
-        out.map(|o| String::from_utf8_lossy(&o.stdout).lines().count()).unwrap_or(0)
+    /// Los motores de un solo modelo que siguen vivos: Splash en Mac, Strata en Windows.
+    pub(crate) fn own_engines() -> usize {
+        if cfg!(windows) {
+            started_here("strata")
+        } else {
+            pgrep(["-f", "splash/1.9.1/"])
+        }
     }
 
     /// Descarga con el código de Pilas los motores que falten en `PILAS_MOTORES_DIR` (o `~/.pilas/motores`).
@@ -1984,9 +2142,14 @@ pub(crate) mod tests {
         let tmp = std::env::temp_dir().join(format!("pilas-motores-{}", std::process::id()));
         std::fs::create_dir_all(tmp.join("agent")).unwrap();
         let eng = prepare_with(&tmp.join("agent"), &tmp.join("registro"), &motores_dir().unwrap());
+        let mut builds = engines_here();
+        if local_strata::here() {
+            builds.extend(local_strata::todas());
+        }
         let t0 = Instant::now();
-        download_engines(&eng).unwrap();
-        eprintln!("{:?} en {:.1} s", engines_here().iter().map(|b| b.name).collect::<Vec<_>>(), t0.elapsed().as_secs_f64());
+        download_engines(&eng, &builds).unwrap();
+        eprintln!("en {:.1} s", t0.elapsed().as_secs_f64());
+        assert!(first_bad(&motores_dir().unwrap(), &builds).is_none());
         assert!(matches!(eng.overview().status, EngineStatus::Listo { .. }), "{:?}", eng.overview().status);
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -2052,7 +2215,7 @@ pub(crate) mod tests {
             let eng = prepare_with(&agent, &registry, &engines);
             if !matches!(eng.overview().status, EngineStatus::Listo { .. }) && std::env::var_os("PILAS_PRUEBA_DESCARGAR").is_some() {
                 let t0 = Instant::now();
-                download_engines(&eng).unwrap();
+                download_engines(&eng, &engines_here()).unwrap();
                 eprintln!("motor descargado y verificado por Pilas en {:.1} s: {}", t0.elapsed().as_secs_f64(), ENGINE.name);
             }
             let o = eng.overview();

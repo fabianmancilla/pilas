@@ -1,8 +1,8 @@
 /**
  * Equipo › Modelos › «En este equipo» (docs/UX-EQUIPO.md › Propuesta para «En este equipo», maqueta
  * `pilas-diseno\Modelos locales v1.html`): los modelos que corre Pilas con sus propios motores,
- * llama.cpp y Splash (src-tauri/src/local.rs). «Ahora» dice qué está cargado y cuánta memoria usa; cada modelo abre su
- * página con lo medido y de dónde vienen sus archivos.
+ * llama.cpp y Splash o Strata (src-tauri/src/local.rs). «Ahora» dice qué está cargado y cuánta memoria usa; cada
+ * modelo abre su página con lo medido y de dónde vienen sus archivos.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button, Icon, StateBadge } from "../ui";
@@ -42,7 +42,7 @@ import {
 } from "../work/api";
 import { reloadModels } from "../work/catalog";
 
-import { ctxLabel, engineBuild, engineOrg, errText, gb, size, tps } from "./localFormat";
+import { ctxLabel, engineBuild, engineOrg, errText, gb, ownEngine, size, tps } from "./localFormat";
 import { AdjustCard, saved } from "./TeamLocalAdjust";
 
 export { ctxLabel };
@@ -196,11 +196,12 @@ function personal(p: LocalPublisher | undefined) {
   ) : null;
 }
 
-/** «Falta el motor»: de dónde viene y «Descargar» (el clic es el permiso); avance hasta «listo». */
-function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; onReady: () => void }) {
+/** «Falta el motor»: de dónde viene y «Descargar» (el clic es el permiso); avance hasta «listo». `waiting`: los únicos modelos que lo esperan. */
+function EngineRow({ overview, waiting, onReady }: { overview: LocalModels["overview"]; waiting: string[]; onReady: () => void }) {
   const [dl, setDl] = useState<EngineDownload | null>(null);
   const status = overview.status;
   const org = engineOrg(overview.engineUrl);
+  const which = waiting.length > 0 ? "Strata" : "motor";
   useEffect(() => {
     if (!dl || dl.estado === "listo" || dl.estado === "error") return;
     const t = window.setInterval(() => {
@@ -226,7 +227,13 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
   return (
     <div className="lm-engine">
       {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="alert" />}
-      <b>{status.estado === "falta" ? "Falta el motor para correr estos modelos" : "El motor que hay no es el esperado: Pilas no lo usa"}</b>
+      <b>
+        {status.estado !== "falta"
+          ? `El ${which} que hay no es el esperado: Pilas no lo usa`
+          : waiting.length > 0
+            ? `Falta Strata, el motor de ${waiting.join(" y ")}`
+            : "Falta el motor para correr estos modelos"}
+      </b>
       {busy || !org ? (
         <span />
       ) : (
@@ -239,6 +246,14 @@ function EngineRow({ overview, onReady }: { overview: LocalModels["overview"]; o
           <>
             {dl.detalle}
             {dl.estado === "bajando" && dl.hechoMb > 0 ? ` ${dl.hechoMb}${dl.totalMb ? ` de ${dl.totalMb}` : ""} MB` : ""}
+          </>
+        ) : org === "Niko1221" ? (
+          <>
+            Strata {overview.strata}, de <b>Niko1221</b> en GitHub (código abierto de una cuenta personal), porque en este equipo rinde más con {waiting.length > 1 ? "esos modelos" : "ese modelo"}; los demás siguen funcionando. Pilas comprueba sus huellas SHA-256 fijas, lo revisa con Defender antes de usarlo y no lo deja actualizarse solo.
+          </>
+        ) : org === "lemonade-sdk" && overview.strata ? (
+          <>
+            {overview.engine}, de <b>lemonade-sdk</b> (proyecto de AMD), y Strata {overview.strata}, de <b>Niko1221</b> (una cuenta personal), para los modelos que rinden más con él. Los dos vienen de GitHub; Pilas comprueba sus huellas SHA-256 fijas y los revisa con Defender antes de usarlos; no instala nada en Windows.
           </>
         ) : org === "lemonade-sdk" ? (
           <>
@@ -361,11 +376,12 @@ function RecommendedRow({ rec, engineReady, wait, load }: { rec: LocalRecommende
 }
 
 function facts(v: LocalModelView, pubs?: Record<string, LocalPublisher>) {
+  const own = ownEngine(v.motor);
   return (
     <>
       {v.imagenes && <span className="m-fact">imágenes</span>}
       {v.aceleracion && (
-        <span className="m-fact acc" title={v.motor === "splash" ? "La aceleración de Splash" : "Aceleración que no cambia lo que escribe (medida)"}>
+        <span className="m-fact acc" title={own ? `La aceleración de ${own}` : "Aceleración que no cambia lo que escribe (medida)"}>
           {v.aceleracion}
         </span>
       )}
@@ -398,8 +414,12 @@ export function LocalGroup({
   if (!data) return null;
   const status = data.overview.status;
   const cur = current(live);
-  const side =
-    status.estado === "listo" ? `${data.overview.splash ? `Splash ${data.overview.splash} y ` : ""}llama.cpp ${engineBuild(data.overview.engine) ?? ""} · ${data.overview.splash ? "listos" : "listo"} · uno cargado a la vez` : status.estado === "falta" ? "falta el motor" : "el motor no coincide con el esperado";
+  const { splash, strata } = data.overview;
+  const other = splash ? `Splash ${splash} y ` : strata ? `Strata ${strata} y ` : "";
+  const waiting = (data.overview.waiting ?? []).map((id) => data.models.find((m) => m.id === id)?.nombre ?? id);
+  const ready = status.estado === "listo" || waiting.length > 0;
+  const which = waiting.length > 0 ? "Strata" : "el motor";
+  const side = status.estado === "listo" ? `${other}llama.cpp ${engineBuild(data.overview.engine) ?? ""} · ${other ? "listos" : "listo"} · uno cargado a la vez` : status.estado === "falta" ? `falta ${which}` : `${which} no coincide con el esperado`;
   return (
     <>
     <div className="team-group">
@@ -410,9 +430,9 @@ export function LocalGroup({
         <span className={`team-side${status.estado === "listo" ? "" : " lm-err"}`}>{side}</span>
       </div>
       <div className="team-card">
-        {status.estado === "listo" && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
-        {status.estado !== "listo" && <EngineRow overview={data.overview} onReady={reload} />}
-        <RecommendedRows engineReady={status.estado === "listo"} onPaths={setRecommended} />
+        {ready && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
+        {status.estado !== "listo" && <EngineRow overview={data.overview} waiting={waiting} onReady={reload} />}
+        <RecommendedRows engineReady={ready} onPaths={setRecommended} />
         {data.models.map((v) => {
           const key = `local/${v.id}`;
           const info = catalog.find((m) => m.provider === "local" && m.id === v.id);
@@ -470,7 +490,7 @@ export function LocalGroup({
         </div>
       </div>
     </div>
-    <FoundGroup engineReady={status.estado === "listo"} onEnrolled={reload} hide={recommended} />
+    <FoundGroup engineReady={ready} onEnrolled={reload} hide={recommended} />
     </>
   );
 }
@@ -537,6 +557,7 @@ export function LocalModelPage({ id }: { id: string }) {
     }
   }
   const ed = v.editor;
+  const own = ownEngine(v.motor);
   const sub = (
     <>
       {[v.publicador, v.cuantizacion, size(v.bytes)].filter(Boolean).join(" · ")}
@@ -561,7 +582,7 @@ export function LocalModelPage({ id }: { id: string }) {
                 Ajustar a mano
               </Button>
             )}
-            <Button onClick={() => void remeasure()} title={v.motor === "splash" ? "Vuelve a medir memoria y rapidez con Splash (alrededor de un minuto; mientras, ningún otro modelo local corre)" : "Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)"}>
+            <Button onClick={() => void remeasure()} title={own ? `Vuelve a medir memoria y rapidez con ${own} (uno o dos minutos; mientras, ningún otro modelo local corre)` : "Vuelve a medir contexto y aceleraciones con el motor actual (unos minutos; mientras, ningún otro modelo local corre)"}>
               Medir otra vez
             </Button>
             <MoreMenu below label="Más acciones del modelo" options={[{ key: "quitar", label: "Quitar de Pilas", hint: "sus archivos se quedan; se puede deshacer", onSelect: () => void remove() }]} />
@@ -577,7 +598,7 @@ export function LocalModelPage({ id }: { id: string }) {
               id={v.id}
               contexto={v.contexto}
               ed={ed}
-              splash={v.motor === "splash"}
+              own={own}
               onClose={async (changed) => {
                 if (changed) await local.reload();
                 setEditing(false);
@@ -628,7 +649,7 @@ export function LocalModelPage({ id }: { id: string }) {
                 <Icon name="table" />
                 <h2 className="team-gtitle">Lo que se midió</h2>
                 <span className="rule" />
-                <span className="team-side">{v.motor === "splash" ? "tal como corre en Splash" : "el texto se compara con el de «sin acelerar»"}</span>
+                <span className="team-side">{own ? `tal como corre en ${own}` : "el texto se compara con el de «sin acelerar»"}</span>
               </div>
               <div className="team-card">
                 <TrialsTable pruebas={me.pruebas} />

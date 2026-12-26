@@ -204,7 +204,7 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
         })
         .collect();
 
-    // Aceleraciones. Splash trae la suya: no se elige.
+    // Aceleraciones. Splash y Strata traen la suya: no se elige.
     let base = pruebas.iter().find(|p| p.texto == "referencia");
     let mut acc = vec![AccelOption { clave: "sin".into(), nombre: "Sin acelerar".into(), escribe: base.and_then(|p| p.escribe), texto: base.map(|_| "referencia".into()), spec: BTreeMap::new(), borrador: None }];
     for p in pruebas.iter().filter(|p| matches!(p.texto.as_str(), "identico" | "empate" | "cambia")) {
@@ -221,8 +221,10 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
         let escribe = if clave == "original" || medido.is_none() { m.medicion.as_ref().and_then(|x| x.escribe) } else { None };
         acc.push(AccelOption { clave: clave.into(), nombre: accel_name(&spec, s.borrador.is_some()), escribe, texto: escribe.map(|_| "identico".into()), spec, borrador: s.borrador });
     }
-    if m.in_splash() {
-        acc = vec![AccelOption { clave: "actual".into(), nombre: "DFlash2, la de Splash".into(), escribe: m.medicion.as_ref().and_then(|x| x.escribe), texto: None, spec: BTreeMap::new(), borrador: m.borrador.clone() }];
+    if let Some(motor) = m.own_engine() {
+        let suya = if m.in_splash() { Some("DFlash2") } else { crate::local_strata::acelera(m, info.and_then(|i| i.architecture.as_deref())) };
+        let nombre = suya.map(|s| format!("{s}, la de {motor}")).unwrap_or_else(|| "Sin acelerar".into());
+        acc = vec![AccelOption { clave: "actual".into(), nombre, escribe: m.medicion.as_ref().and_then(|x| x.escribe), texto: None, spec: BTreeMap::new(), borrador: m.borrador.clone() }];
     }
     let now_spec = spec_of(&m.ajustes);
     let aceleracion = acc.iter().find(|a| a.spec == now_spec && a.borrador == m.borrador).map(|a| a.clave.clone()).unwrap_or_else(|| "actual".into());
@@ -230,13 +232,18 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
     let rec = |key: &str| -> Option<f64> {
         let i = info?;
         match key {
-            "temp" => i.sampling_temp.map(|x| round2(x as f64)),
-            "top-p" => i.sampling_top_p.map(|x| round2(x as f64)),
+            "temp" => i.sampling_temp.map(|x| round4(x as f64)),
+            "top-p" => i.sampling_top_p.map(|x| round4(x as f64)),
             "top-k" => i.sampling_top_k.map(|x| x as f64),
+            "min-p" => i.sampling_min_p.map(|x| round4(x as f64)),
             _ => None,
         }
     };
-    let muestreo = SAMPLING.iter().map(|(key, label)| SampleField { clave: key.to_string(), etiqueta: label.to_string(), valor: m.ajustes.get(*key).and_then(Value::as_f64), recomendado: rec(key) }).collect();
+    let muestreo = SAMPLING
+        .iter()
+        .filter(|(key, _)| takes(m, key))
+        .map(|(key, label)| SampleField { clave: key.to_string(), etiqueta: label.to_string(), valor: m.ajustes.get(*key).and_then(Value::as_f64), recomendado: rec(key) })
+        .collect();
     let otros = m
         .ajustes
         .iter()
@@ -264,8 +271,14 @@ pub fn editor(m: &LocalModel, info: Option<&GgufInfo>) -> Editor {
     }
 }
 
-fn round2(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
+/// Lo que viene como `f32` trae decimales de más; min-p se usa hasta con tres (0.005).
+fn round4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+/// Si el motor de `m` acepta ese muestreo: con la penalización por repetir, Strata rechaza el pedido.
+fn takes(m: &LocalModel, key: &str) -> bool {
+    !(m.in_strata() && key == "repeat-penalty")
 }
 
 /// Lo que manda la interfaz al guardar.
@@ -332,19 +345,19 @@ pub fn apply(m: &mut LocalModel, info: Option<&GgufInfo>, c: &Change, today: &st
     let accel = ed.aceleraciones.iter().find(|a| a.clave == c.aceleracion).ok_or("esa aceleración ya no está en la lista: recarga la página")?;
     let mut ajustes = accel.spec.clone();
     for (key, v) in &c.muestreo {
-        if !SAMPLING.iter().any(|(s, _)| s == key) {
+        if !SAMPLING.iter().any(|(s, _)| s == key) || !takes(m, key) {
             return Err(format!("muestreo desconocido: {key}"));
         }
         if let Some(x) = v {
             if !x.is_finite() || *x < 0.0 || (key == "top-p" || key == "min-p") && *x > 1.0 || key == "temp" && *x > 5.0 {
                 return Err(format!("{key}: {x} está fuera de rango"));
             }
-            ajustes.insert(key.clone(), if key == "top-k" { json!(x.round() as i64) } else { json!(round2(*x)) });
+            ajustes.insert(key.clone(), if key == "top-k" { json!(x.round() as i64) } else { json!(round4(*x)) });
         }
     }
     let otros = parse_others(&c.otros)?;
-    if m.in_splash() && !otros.is_empty() {
-        return Err("línea 1: estos argumentos son de llama-server, y este modelo corre en Splash".into());
+    if let Some(motor) = m.own_engine().filter(|_| !otros.is_empty()) {
+        return Err(format!("línea 1: estos argumentos son de llama-server, y este modelo corre en {motor}"));
     }
     ajustes.extend(otros);
     let new = Setup { contexto: c.contexto, ajustes, pensamiento: c.pensamiento.clone(), borrador: accel.borrador.clone() };
@@ -427,6 +440,22 @@ mod tests {
         assert_eq!((m.contexto, m.borrador.as_deref()), (32768, Some("/m/acelerador")), "ajustar no le quita su acelerador");
         reset(&mut m).unwrap();
         assert_eq!(m.contexto, 65536);
+    }
+
+    #[test]
+    fn en_strata_igual_y_sin_lo_que_rechaza() {
+        let mut m = LocalModel { motor: Some("strata".into()), borrador: Some("/m/d.strata".into()), ..modelo() };
+        m.ajustes = BTreeMap::from([("temp".to_string(), json!(1.0)), ("min-p".into(), json!(0.005))]);
+        let nemo = GgufInfo { architecture: Some("nemochonk".into()), sampling_min_p: Some(0.005), ..info() };
+        let e = editor(&m, Some(&nemo));
+        assert_eq!(e.aceleraciones.iter().map(|a| a.nombre.as_str()).collect::<Vec<_>>(), ["MTP, la de Strata"]);
+        assert!(!e.muestreo.iter().any(|s| s.clave == "repeat-penalty"));
+        assert_eq!(e.muestreo.iter().find(|s| s.clave == "min-p").map(|s| (s.valor, s.recomendado)), Some((Some(0.005), Some(0.005))));
+        let c = |muestreo: &[(&str, f64)], otros: &str| Change { contexto: 65536, aceleracion: "actual".into(), muestreo: muestreo.iter().map(|(k, v)| (k.to_string(), Some(*v))).collect(), pensamiento: "auto".into(), otros: otros.into() };
+        assert!(apply(&mut m, Some(&nemo), &c(&[], "no-mmap"), "x").unwrap_err().contains("corre en Strata"));
+        assert!(apply(&mut m, Some(&nemo), &c(&[("repeat-penalty", 1.1)], ""), "x").is_err());
+        apply(&mut m, Some(&nemo), &c(&[("temp", 0.8), ("min-p", 0.005)], ""), "2026-12-25").unwrap();
+        assert_eq!((m.ajustes["min-p"].as_f64(), m.borrador.as_deref()), (Some(0.005), Some("/m/d.strata")), "guardar no redondea min-p ni le quita su acelerador");
     }
 
     #[test]

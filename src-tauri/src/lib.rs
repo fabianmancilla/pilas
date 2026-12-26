@@ -29,6 +29,7 @@ mod local_adjust;
 mod local_bench;
 mod local_found;
 mod local_get;
+mod local_strata;
 mod memory;
 mod model;
 mod pi;

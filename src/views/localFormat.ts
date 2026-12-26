@@ -11,5 +11,7 @@ export const size = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)
 export const tps = (n: number | null | undefined) => (n == null ? null : `${n >= 100 ? Math.round(n) : Math.round(n * 10) / 10} t/s`);
 /** Quién publica el motor (`https://github.com/<org>/…`): `lemonade-sdk` en Windows, `ggml-org` en Mac; `null` sin motor. */
 export const engineOrg = (url: string) => /^https:\/\/github\.com\/([^/]+)\//.exec(url)?.[1] ?? null;
+/** El motor que atiende a un solo modelo, si el suyo es uno de esos. */
+export const ownEngine = (motor: string | undefined) => (motor === "splash" ? "Splash" : motor === "strata" ? "Strata" : null);
 /** El build del motor por su nombre: «llama.cpp Metal (ggml-org b13146)» → «b13146». */
 export const engineBuild = (name: string) => /\bb\d+\b/.exec(name)?.[0] ?? null;

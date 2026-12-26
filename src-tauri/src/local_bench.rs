@@ -14,9 +14,10 @@
 //!    donde dos tokens eran casi igual de probables).
 //! 5. **Una tarea corta**: pide usar una herramienta y responder con lo que devolvió.
 //!
-//! Los recomendados que corren en Splash (`local_get::DE_SPLASH`) ya vienen elegidos: se comprueban sus huellas,
-//! se enciende como va a correr y se mide cuánto ocupa y qué tan rápido escribe, sin comparar aceleraciones
-//! (`run_splash`).
+//! Los que corren en un motor para ellos solos no comparan aceleraciones: se encienden como van a correr y se mide
+//! cuánto ocupan y qué tan rápido escriben (`measure_as_it_runs`). Son los recomendados de Splash
+//! (`local_get::DE_SPLASH`, `run_splash`) y, en Windows, las familias en las que Strata le gana a llama.cpp
+//! (`local_strata::familia`, `run_strata`).
 //!
 //! Mientras mide, ningún otro modelo local corre (toma el mismo turno que las pruebas de agentes y
 //! descarga lo que tenga el router): un solo modelo pesado a la vez.
@@ -39,6 +40,7 @@ use sha2::{Digest, Sha256};
 
 use crate::gguf::{read_gguf, shards, GgufInfo};
 use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, ENGINE, NIVELES};
+use crate::local_strata;
 
 // ───────────────────────────── Estado que ve la UI ─────────────────────────────
 
@@ -261,13 +263,16 @@ fn gb(mb: u64) -> String {
     format!("{:.1} GB", mb as f64 / 1024.0)
 }
 
-/// En Splash si es uno de sus recomendados (uno que ya corre en llama.cpp se mide otra vez en llama.cpp).
+/// En Splash si es uno de sus recomendados y en Strata si es de las familias que ahí rinden más. Uno que ya está dado
+/// de alta se mide otra vez en el motor que tiene.
 fn run_in_its_engine(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>) -> Result<(), String> {
     let splash = if crate::local::splash_ok() && existing.as_ref().is_none_or(|m| m.in_splash()) { crate::local_get::de_splash(path) } else { None };
-    match (splash, existing) {
-        (Some(r), existing) => run_splash(job, pool, path, existing, r),
-        (None, Some(m)) if m.in_splash() => Err("faltan archivos de este modelo (el modelo o su acelerador): descárgalo otra vez".into()),
-        (None, existing) => run(job, pool, path, existing),
+    let strata = if local_strata::here() && existing.as_ref().is_none_or(|m| m.in_strata()) { local_strata::familia(read_gguf(path)?.architecture.as_deref()) } else { None };
+    match (splash, strata, existing) {
+        (Some(r), _, existing) => run_splash(job, pool, path, existing, r),
+        (_, Some(f), existing) => run_strata(job, pool, path, existing, f),
+        (_, _, Some(m)) if m.in_splash() => Err("faltan archivos de este modelo (el modelo o su acelerador): descárgalo otra vez".into()),
+        (_, _, existing) => run(job, pool, path, existing),
     }
 }
 
@@ -559,23 +564,145 @@ fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
     let shown: Vec<String> = model.ajustes.iter().map(|(k, v)| format!("{} {}", label(k), crate::local::ini_value(v))).collect();
     job.set(2, "ok", Some(format!("{} (los de quien lo hizo)", shown.join(" · "))));
 
+    let own = OwnEngine { motor: crate::local::SPLASH.name, corto: "Splash", acelera: Some("DFlash2"), aviso: "encendiendo Splash; la primera vez prepara el modelo y puede tardar unos 4 minutos…" };
+    model.medicion = Some(measure_as_it_runs(job, pool, &model, thinking, r.memoria_gb as u64 * 1024, &own, |port| {
+        Ok(crate::local::splash_command(&model, thinking != Thinking::None, engine.engines_dir(), port, ""))
+    })?);
+    job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
+    Ok(())
+}
+
+/// Dar de alta (o medir otra vez) uno de los que corren en Strata. Sus imágenes y su acelerador son archivos `.strata`
+/// al lado del modelo; si no están, corre sin ellos.
+fn run_strata(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<LocalModel>, f: &'static local_strata::Familia) -> Result<(), String> {
+    let engine = global().ok_or("el motor local no está listo")?;
+    if existing.is_some() {
+        job.set(0, "ok", Some("ya está dado de alta".into()));
+    } else {
+        job.set(0, "corriendo", Some("preguntando a Hugging Face quién lo publicó…".into()));
+        origin_step(job, &shards(path))?;
+    }
+    job.check()?;
+
+    job.set(1, "corriendo", Some("leyendo la cabecera del GGUF…".into()));
+    let info = read_gguf(path)?;
+    let template = info.chat_template.clone().ok_or("el archivo no trae plantilla de chat: no sirve para conversar")?;
+    let (proyector, borrador) = local_strata::al_lado(path);
+    let train = info.context_length.unwrap_or(4096);
+    let nombre = job.view.lock().unwrap_or_else(|p| p.into_inner()).nombre.clone();
+    let taken: Vec<String> = engine.registry().modelos.iter().map(|m| m.id.clone()).collect();
+    let (sampling, source) = match &existing {
+        Some(m) => (m.ajustes.clone(), "los que ya tenía".to_string()),
+        None => recommended_sampling(&info),
+    };
+    let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let mut model = LocalModel {
+        id: existing.as_ref().map(|m| m.id.clone()).unwrap_or_else(|| slug(&nombre, &taken)),
+        nombre,
+        archivo: text(path),
+        motor: Some("strata".into()),
+        proyector: existing.as_ref().and_then(|m| m.proyector.clone()).or(proyector.as_deref().map(text)),
+        borrador: existing.as_ref().and_then(|m| m.borrador.clone()).or(borrador.as_deref().map(text)),
+        contexto: existing.as_ref().map(|m| m.contexto).unwrap_or(f.contexto).min(train.min(u32::MAX as u64) as u32),
+        ajustes: sampling,
+        pensamiento: existing.as_ref().map(|m| m.pensamiento.clone()).unwrap_or_else(|| "auto".into()),
+        niveles: Some(f.niveles.iter().map(|n| n.to_string()).collect()),
+        alta: existing.as_ref().and_then(|m| m.alta.clone()).or_else(|| Some(today())),
+        ..Default::default()
+    };
+    let thinking = crate::local::thinking_for(&model, Some(&template));
+    let named: Vec<&str> = f.niveles.iter().copied().filter(|n| *n != "none").collect();
+    let range = format!("de «{}» a «{}»", named[0], named[named.len() - 1]);
+    let facts = [
+        format!("{}, que en este equipo rinde más con Strata", f.arch),
+        format!("aprendió con {}K de contexto", train / 1024),
+        if f.niveles.contains(&"none") { format!("razona aparte: {range} (se puede apagar)") } else { format!("siempre razona: {range}") },
+        if model.proyector.is_some() { "lee imágenes".into() } else { "sin imágenes".into() },
+        if model.borrador.is_some() { format!("trae su acelerador ({})", f.acelera) } else { "sin acelerador".into() },
+    ];
+    job.set(1, "ok", Some(facts.join(" · ")));
+    let shown: Vec<String> = model.ajustes.iter().map(|(k, v)| format!("{} {}", label(k), crate::local::ini_value(v))).collect();
+    job.set(2, "ok", Some(format!("{} ({source})", if shown.is_empty() { "los de Strata".into() } else { shown.join(" · ") })));
+    job.check()?;
+
+    fetch_strata(job, &engine, f)?;
+
+    // Lo que ya se le midió, o lo que pesa.
+    let need = existing.as_ref().and_then(|m| m.medicion.as_ref()?.memoria_mb).unwrap_or_else(|| shards(path).iter().map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).sum::<u64>() >> 20);
+    let own = OwnEngine { motor: local_strata::CONTROL.name, corto: "Strata", acelera: local_strata::acelera(&model, Some(f.arch)), aviso: "encendiendo Strata y cargando el modelo…" };
+    model.medicion = Some(measure_as_it_runs(job, pool, &model, thinking, need, &own, |port| {
+        let file = std::env::temp_dir().join(format!("pilas-medir-{port}.json"));
+        let c = local_strata::config(&model, f, thinking != Thinking::None, engine.engines_dir(), &file.with_extension("log"));
+        local_strata::write_config(&file, &c)?;
+        Ok(local_strata::command(engine.engines_dir(), &file, &c, port, ""))
+    })?);
+    job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
+    Ok(())
+}
+
+/// Las piezas de Strata que falten: como las publica una cuenta personal, antes de bajarlas se pregunta.
+fn fetch_strata(job: &Job, engine: &Arc<crate::local::LocalEngine>, f: &'static local_strata::Familia) -> Result<(), String> {
+    let piezas = local_strata::piezas(f);
+    let falta = || crate::local::first_bad(engine.engines_dir(), &piezas).is_some();
+    if !falta() {
+        return Ok(());
+    }
+    let go = job.ask(3, format!("Falta su motor, {}. Es código abierto y lo publica Niko1221 en GitHub, una cuenta personal. Pesa menos de 1 GB; antes de usarlo, Pilas comprueba su huella SHA-256 y lo revisa con Defender.", local_strata::CONTROL.name))?;
+    if !go {
+        return Err("no se dio de alta: le falta su motor".into());
+    }
+    crate::local::start_download(engine.clone(), piezas.to_vec());
+    loop {
+        job.check()?;
+        let Some(d) = crate::local::local_engine_status() else { break };
+        match d.estado.as_str() {
+            "error" => return Err(d.detalle),
+            "listo" => break,
+            _ => {
+                let mb = if d.hecho_mb > 0 { format!(" {}{} MB", d.hecho_mb, d.total_mb.map(|t| format!(" de {t}")).unwrap_or_default()) } else { String::new() };
+                job.set(3, "corriendo", Some(format!("{}{mb}", d.detalle)));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if falta() {
+        return Err("su motor no quedó completo: inténtalo otra vez".into());
+    }
+    Ok(())
+}
+
+/// Un motor que atiende un solo modelo, y cómo se cuenta lo que se midió en él.
+struct OwnEngine {
+    motor: &'static str,
+    corto: &'static str,
+    acelera: Option<&'static str>,
+    aviso: &'static str,
+}
+
+/// Pasos 4 y 5 de un modelo con motor propio: lo enciende como va a correr, mide memoria y rapidez y le pide una tarea
+/// corta. `command` recibe el puerto y da el comando y sus variables.
+fn measure_as_it_runs(job: &Job, pool: &Arc<crate::pool::Pool>, model: &LocalModel, thinking: Thinking, need_mb: u64, own: &OwnEngine, command: impl FnOnce(&str) -> Result<(Vec<String>, BTreeMap<String, String>), String>) -> Result<Medicion, String> {
+    let engine = global().ok_or("el motor local no está listo")?;
     job.set(3, "corriendo", Some("esperando el turno: un modelo local a la vez…".into()));
-    let _turn = take_turn(job, pool, &engine, r.memoria_gb as u64 * 1024)?;
+    let _turn = take_turn(job, pool, &engine, need_mb)?;
     let _ = engine.unload_all();
-    job.set(3, "corriendo", Some("encendiendo Splash; la primera vez prepara el modelo y puede tardar unos 4 minutos…".into()));
+    job.set(3, "corriendo", Some(own.aviso.into()));
     let t0 = Instant::now();
     let port = crate::embed::free_port().ok_or("no hay un puerto libre")?;
-    let (args, env) = crate::local::splash_command(&model, thinking != Thinking::None, engine.engines_dir(), &port.to_string(), "");
+    let (args, env) = command(&port.to_string())?;
     let mut cmd = Command::new(&args[0]);
     cmd.args(&args[1..]).envs(env);
-    let effort = if thinking == Thinking::ReasoningEffort { conf.niveles[0].to_string() } else { "none".into() };
+    let effort = match (&model.niveles, thinking) {
+        (Some(n), Thinking::ReasoningEffort) if !n.is_empty() => n[0].clone(),
+        _ => "none".into(),
+    };
     let server = Server::launch(cmd, port, thinking, effort, &std::env::temp_dir(), job)?;
     let took = t0.elapsed().as_secs();
     job.set(3, "corriendo", Some(format!("encendió en {took} s; escribiendo 3 respuestas de prueba…")));
     let result = server.generate(job, false)?;
     let mem = server.memory_mb();
-    let nombre = format!("Splash con DFlash2 · {}K", model.contexto / 1024);
-    job.push(Prueba { nombre, escribe: Some(result.speed), memoria_mb: Some(mem), texto: "sin_comparar".into(), contexto: Some(model.contexto), elegida: true, ..Default::default() });
+    let con = own.acelera.map(|a| format!(" con {a}")).unwrap_or_default();
+    job.push(Prueba { nombre: format!("{}{con} · {}K", own.corto, model.contexto / 1024), escribe: Some(result.speed), memoria_mb: Some(mem), texto: "sin_comparar".into(), contexto: Some(model.contexto), elegida: true, ..Default::default() });
     job.set(3, "ok", Some(format!("{}K de contexto · escribe {:.0} t/s · {}", model.contexto / 1024, result.speed, gb(mem))));
     job.check()?;
 
@@ -587,18 +714,16 @@ fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
     }
     drop(server);
 
-    let v = job.view.lock().unwrap_or_else(|p| p.into_inner()).pruebas.clone();
-    model.medicion = Some(Medicion {
+    let acelerado = own.acelera.map(|_| (" con su acelerador", " No se comparó con correrlo sin acelerar.")).unwrap_or_default();
+    Ok(Medicion {
         fecha: today(),
-        motor: crate::local::SPLASH.name.into(),
+        motor: own.motor.into(),
         escribe: Some((result.speed * 10.0).round() / 10.0),
         lee: Some(result.read.round()),
         memoria_mb: Some(mem),
-        pruebas: v,
-        resumen: Some(format!("Corre en Splash con su acelerador: escribe {:.0} t/s con {}K de contexto. No se comparó con correrlo sin acelerar.", result.speed, model.contexto / 1024)),
-    });
-    job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
-    Ok(())
+        pruebas: job.view.lock().unwrap_or_else(|p| p.into_inner()).pruebas.clone(),
+        resumen: Some(format!("Corre en {}{}: escribe {:.0} t/s con {}K de contexto.{}", own.corto, acelerado.0, result.speed, model.contexto / 1024, acelerado.1)),
+    })
 }
 
 fn today() -> String {
@@ -770,12 +895,15 @@ fn recommended_sampling(info: &GgufInfo) -> (BTreeMap<String, Value>, String) {
     if let Some(k) = info.sampling_top_k {
         m.insert("top-k".to_string(), json!(k));
     }
+    if let Some(p) = info.sampling_min_p {
+        m.insert("min-p".to_string(), json!((p as f64 * 10_000.0).round() / 10_000.0));
+    }
     if !m.is_empty() {
         return (m, "vienen en el archivo".into());
     }
     if let Some(repo) = info.base_repo.as_deref().and_then(|u| u.strip_prefix("https://huggingface.co/")) {
         if let Some((200, v)) = crate::local_found::curl_json(&format!("https://huggingface.co/{repo}/resolve/main/generation_config.json")) {
-            for (k, key) in [("temperature", "temp"), ("top_p", "top-p"), ("top_k", "top-k")] {
+            for (k, key) in [("temperature", "temp"), ("top_p", "top-p"), ("top_k", "top-k"), ("min_p", "min-p")] {
                 if let Some(x) = v.get(k).filter(|x| x.is_number()) {
                     m.insert(key.to_string(), x.clone());
                 }
@@ -814,7 +942,7 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // Splash abre su motor en otro proceso: se van los dos.
+        // Splash y Strata abren su motor en otro proceso: se van los dos.
         crate::platform::kill_tree_std(&mut self.child);
         let _ = self.child.wait();
     }
@@ -1146,16 +1274,16 @@ mod tests {
             assert!(v.pasos[..4].iter().all(|s| s.estado == "ok"), "los cuatro primeros pasos, bien");
             assert!(matches!(v.pasos[4].estado.as_str(), "ok" | "aviso"), "la tarea corta: {:?}", v.pasos[4]);
             let model = v.propuesta.clone().expect("propuesta");
-            let splash = model.in_splash();
-            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(if splash { crate::local::SPLASH.name } else { ENGINE.name }));
+            let own = model.own_engine();
+            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(if model.in_splash() { crate::local::SPLASH.name } else if model.in_strata() { local_strata::CONTROL.name } else { ENGINE.name }));
             if let Some(out) = std::env::var_os("PILAS_PRUEBA_SALIDA") {
                 std::fs::write(PathBuf::from(out).join(format!("{}.json", model.id)), serde_json::to_string_pretty(&model).unwrap()).unwrap();
             }
             eprintln!("propuesta: {} · {}K · {:?}", model.id, model.contexto / 1024, model.medicion.as_ref().and_then(|m| m.resumen.clone()));
             eng.add(model.clone()).unwrap();
             assert!(eng.registry().modelos.iter().any(|m| m.id == model.id), "quedó dado de alta");
-            assert_eq!(crate::local::tests::llama_servers() + crate::local::tests::splashes(), 0, "no quedó ningún motor midiendo");
-            if splash {
+            assert_eq!(crate::local::tests::llama_servers() + crate::local::tests::own_engines(), 0, "no quedó ningún motor midiendo");
+            if own.is_some() {
                 // Como lo usa una tarea: por el puerto de Pilas, con su llave, y luego «Liberar memoria».
                 let provider: Value = serde_json::from_str(&std::fs::read_to_string(agent.join("models.json")).unwrap()).unwrap();
                 let local = &provider["providers"]["local"];
@@ -1167,7 +1295,7 @@ mod tests {
                     assert!(t0.elapsed() < Duration::from_secs(20), "el repartidor no contestó");
                     std::thread::sleep(Duration::from_millis(200));
                 }
-                assert_eq!(crate::local::tests::splashes(), 0, "encender el repartidor no carga ningún modelo");
+                assert_eq!(crate::local::tests::own_engines(), 0, "encender el repartidor no carga ningún modelo");
                 let body = json!({ "model": model.id, "messages": [{ "role": "user", "content": "¿Cuánto es 17 por 23? Responde solo el número." }], "max_tokens": 2000 }).to_string();
                 assert_eq!(http(port, "otra-llave", "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(5)).unwrap().0, 401);
                 let t0 = Instant::now();
@@ -1183,14 +1311,14 @@ mod tests {
                 eprintln!("ahora: {:?} · {:?} MB de {:?} MB · libres para otro {:?} MB", live.models, live.used_mb, live.total_mb, eng.gpu_free_mb());
                 assert!(live.models.iter().any(|m| m.id == model.id && m.status == "loaded") && live.used_mb.is_some_and(|mb| mb > 8000), "{live:?}");
                 assert_eq!(eng.unload_all().unwrap(), [model.id.clone()]);
-                assert_eq!(crate::local::tests::splashes(), 0, "«Liberar memoria» lo apaga del todo");
+                assert_eq!(crate::local::tests::own_engines(), 0, "«Liberar memoria» lo apaga del todo");
                 // Se cierra Pilas con el modelo encendido.
                 http(port, &key, "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(400)).unwrap();
-                assert!(crate::local::tests::splashes() > 0);
+                assert!(crate::local::tests::own_engines() > 0);
             }
             eng.stop();
             let t0 = Instant::now();
-            while eng.running() || crate::local::tests::splashes() > 0 {
+            while eng.running() || crate::local::tests::own_engines() > 0 {
                 assert!(t0.elapsed() < Duration::from_secs(25), "quedó un motor encendido");
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }

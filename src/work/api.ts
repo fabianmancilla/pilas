@@ -780,6 +780,10 @@ export type LocalOverview = {
   engine: string;
   /** La versión de Splash, si este equipo lo usa además de llama.cpp. */
   splash?: string | null;
+  /** La de Strata, si alguno de los modelos corre en él. */
+  strata?: string | null;
+  /** Los modelos que esperan a Strata, si es lo único que falta: los demás siguen corriendo. */
+  waiting?: string[];
   engineUrl: string;
   engineSha256: string;
   status: LocalEngineStatus;
@@ -796,7 +800,7 @@ export type LocalMeasure = { fecha: string; motor: string; escribe: number | nul
 export type LocalModelView = {
   id: string;
   nombre: string;
-  motor?: "splash" | "llama.cpp";
+  motor?: "splash" | "strata" | "llama.cpp";
   problema: string | null;
   archivos: LocalFile[];
   publicador: string | null;

@@ -32,6 +32,7 @@ pub struct GgufInfo {
     pub sampling_temp: Option<f32>,
     pub sampling_top_p: Option<f32>,
     pub sampling_top_k: Option<u32>,
+    pub sampling_min_p: Option<f32>,
     /// `general.base_model.0.repo_url`: el modelo del que sale (su `generation_config.json`).
     pub base_repo: Option<String>,
 }
@@ -73,6 +74,7 @@ pub fn header<R: Read + Seek>(r: &mut R) -> Result<GgufInfo, String> {
             ("general.sampling.temp", 6) => info.sampling_temp = Some(f32::from_bits(rd_u32(r)?)),
             ("general.sampling.top_p", 6) => info.sampling_top_p = Some(f32::from_bits(rd_u32(r)?)),
             ("general.sampling.top_k", 4 | 5) => info.sampling_top_k = Some(rd_u32(r)?),
+            ("general.sampling.min_p", 6) => info.sampling_min_p = Some(f32::from_bits(rd_u32(r)?)),
             (_, 4 | 5) if is_ctx => info.context_length = Some(rd_u32(r)? as u64),
             (_, 10 | 11) if is_ctx => info.context_length = Some(rd_u64(r)?),
             (_, 4 | 5) if is_mtp => info.mtp_layers = Some(rd_u32(r)?),
@@ -318,11 +320,16 @@ pub(crate) mod tests {
     /// Una cabecera como la de llama.cpp: arquitectura, tipo, un arreglo de cadenas (el vocabulario),
     /// un arreglo de números, el contexto, capas MTP, la cuantización y la plantilla al final.
     pub fn fake_gguf(template: &str) -> Vec<u8> {
+        fake_arch("qwen4exp", template)
+    }
+
+    /// La misma, de otra arquitectura.
+    pub fn fake_arch(arch: &str, template: &str) -> Vec<u8> {
         let mut b = b"GGUF".to_vec();
         b.extend(3u32.to_le_bytes());
         b.extend(0u64.to_le_bytes());
         b.extend(8u64.to_le_bytes());
-        kv_str(&mut b, "general.architecture", "qwen4exp");
+        kv_str(&mut b, "general.architecture", arch);
         kv_str(&mut b, "general.type", "model");
         let k = "tokenizer.ggml.tokens";
         b.extend((k.len() as u64).to_le_bytes());
@@ -341,8 +348,8 @@ pub(crate) mod tests {
         b.extend(6u32.to_le_bytes());
         b.extend(2u64.to_le_bytes());
         b.extend([0u8; 8]);
-        kv_u32(&mut b, "qwen4exp.context_length", 262_144);
-        kv_u32(&mut b, "qwen4exp.nextn_predict_layers", 1);
+        kv_u32(&mut b, &format!("{arch}.context_length"), 262_144);
+        kv_u32(&mut b, &format!("{arch}.nextn_predict_layers"), 1);
         kv_u32(&mut b, "general.file_type", 30);
         kv_str(&mut b, "tokenizer.chat_template", template);
         b

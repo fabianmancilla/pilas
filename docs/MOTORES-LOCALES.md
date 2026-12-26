@@ -5,6 +5,7 @@ Equipo: Ryzen AI Max+ 392 (Strix Halo), Radeon 8060S gfx1151, NPU XDNA2; 32 GB p
 Scripts en `bench/motores/`. Cada uno escribe sus resultados ahí mismo, en archivos `.jsonl` que git ignora; los datos crudos de las mediciones de abajo no están en el repo, solo sus conclusiones:
 - `banco.mjs` corre `llama-bench`. No arranca si el commit libre no alcanza (tamaño del modelo × 1.1 + 8 GB) y registra la memoria mínima, el pico de la GPU y los eventos del driver (TDR 4101, 141, 117, amdkmdag). Escribe en `resultados.jsonl`.
 - `estres.mjs` arranca el servidor del motor (o usa uno ya arrancado) y le manda peticiones reales durante N minutos: prompt de unos 6.7K tokens, distinto cada vez para que la caché no ayude, más 256 de respuesta, en streaming. Corta 1 de cada 5 a los 2 s y comprueba que la siguiente responda, reinicia el servidor N veces y mide la lectura del prompt (tokens ÷ tiempo al primer token) y la escritura desde el cliente, que sirve igual para cualquier motor. Escribe en `estabilidad.jsonl`.
+- `por-modelo.mjs` compara motores con el mismo modelo: textos cortos, una edición, lectura larga y una conversación de agente de 6 turnos que reutiliza lo ya leído. De ahí sale la tabla del 25 dic (§6). Escribe en `por-modelo.jsonl`.
 
 ## 1. Banco con llama-bench (pp2048 / tg128, en tok/s; 3 repeticiones, `-fa 1 -ngl 99`)
 
@@ -63,6 +64,8 @@ Después de probar, nada quedó corriendo ni registrado para arrancar con Window
 
 **Regla para Pilas:** solo descarga motores de organizaciones oficiales y conocidas (ggml-org, AMD/ROCm, lemonade-sdk), con versión y SHA-256 fijos. Antes de proponer un motor de una cuenta personal o una organización nueva, revisa la antigüedad, la firma y Defender, y pregúntale al usuario.
 
+**Excepción, decidida por el usuario el 25 dic:** Strata, solo para los modelos en los que gana con claridad en este equipo (hoy, NemoChonk Nano). Lo de la tabla sigue siendo cierto, así que va con candados: versión y SHA-256 fijos, Defender antes de usarlo, sin permiso para descargar ni actualizarse, y aparte de cualquier Strata instalado (§9.0.1).
+
 ## 5. Decodificación especulativa con MTP embebido (sin descargas)
 
 Qwen3.8-27B (super-adapter) y Qwen4-35B-A3B (unsloth) traen capas `nextn` (MTP) dentro del GGUF. Se activan con `--spec-type draft-mtp` en `llama-server`. El modelo propone varios tokens y el grande los verifica de una sola vez. Escritura en tok/s con 4 peticiones fijas (código, prosa, refactor, lista), 400 tokens, greedy (`spec.mjs`, que escribe en `spec.jsonl`):
@@ -114,18 +117,44 @@ Falta probarlo en paralelo (`-np` mayor que 1): el issue #33673 reporta fallos d
 
 ## 6. Conclusión para Pilas
 
-**Configuración por modelo (medida, sin pérdida de calidad; actualizada el 10 dic con §7.1 y §8.1):**
+**Configuración por modelo (medida, sin pérdida de calidad; actualizada el 10 dic con §7.1 y §8.1, y el 25 dic con Qwen4, Muse y NemoChonk):**
 
 | Modelo | Archivos | Motor | Aceleración | Escritura (prompt corto / bajo carga) |
 |---|---|---|---|---|
-| Qwen4-35B-A3B | unsloth `UD-IQ4_XS` (2 partes, KLD 0.053) + `mmproj-F32.gguf` | ROCm (Lemonade b1404) | `--spec-type draft-mtp --spec-draft-n-max 2` | 65 de media en 4 prompts / 60 tok/s |
+| Qwen4-35B-A3B | unsloth `UD-IQ4_XS` (2 partes, KLD 0.053) + `mmproj-F32.gguf` | ROCm | `-md Qwen4-35B-A3B-DFlash2-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 5` (24 dic; antes MTP con n=2, 65 tok/s) | 89 tok/s de media en 4 prompts |
 | Qwen3.8-27B | unsloth `Qwen3.8-27B-UD-Q4_K_XL.gguf` + `--lora ~/.pilas/modelos/adaptadores/Qwen3.8-27B-think-pi-adapted-lora-F16.gguf` (harness-hub) + `mmproj-F16.gguf`; razonando | ROCm | `-md Qwen3.8-27B-DFlash2-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 7 -ngld 99` | 30.5 tok/s en el banco del agente |
 | GLM-4.7-Flash Q6_K | lmstudio-community | ROCm | `--spec-type ngram-mod --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64` | 55 tok/s (antes 48), texto idéntico |
-| Inkling-2-Mini-3D-Coder | mradermacher i1-Q4_K_M | Vulkan si el contexto es largo, ROCm si es corto | ninguna (DSpark no compensa en el fine-tune) | 35–41 tok/s |
+| Inkling-2-Mini-3D-Coder | mradermacher i1-Q4_K_M | ROCm (Vulkan gana 4 % con contexto largo) | ninguna (DSpark no compensa en el fine-tune) | 35–41 tok/s |
+| Muse Glimmer 1.5 30B | meta-models `INT4-Q4_K` + `mmproj-…-INT4.gguf` | ROCm | `-md Muse-Glimmer-1.5-30B-DFlash2-INT4-Q4_K.gguf --spec-type draft-dflash2 --spec-draft-n-max 7 --spec-draft-sampling probabilistic` | 31–34 tok/s |
+| NemoChonk Nano 95B | ISTA-DASLab `GSQ-RCO-IQ3_XXS` + `…-Vision.strata` | Strata 0.2.44 | su MTP (`…-DMTP5.strata`) | 60–64 tok/s |
 
 Borrados el 10 dic: Qwen4 UD-IQ3_XXS y UD-IQ3_S, y la conversión de netprojects de Qwen3.8 (con su mmproj; reemplazado por el de unsloth, SHA `cbb841a9…`).
 
 Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado con varios slots).
+
+**Qué motor le toca a cada uno (25 dic).** Misma prueba para todos: una conversación de agente de 6 turnos, de 5 a 16 mil tokens, con 260 de respuesta por turno. Es el tiempo total; menos es mejor. Cada motor con su mejor aceleración:
+
+| Modelo | ROCm (Lemonade b1412) | Vulkan (ggml-org b13710) | Strata 0.2.42 | Se queda en |
+|---|---|---|---|---|
+| Qwen4-35B-A3B UD-IQ4_XS | 36.0 s (DFlash2, 5) | — | 31.1 s (MTP) | **ROCm**, ver abajo |
+| Qwen3.8-27B + Pi | **128.8 s** (DFlash2, 7) | 146.2 s | no lo corre | **ROCm** |
+| GLM-4.7-Flash Q6_K | **90.5 s** (n-gramas) | con contexto largo lee a 86 t/s y se cierra | no lo corre | **ROCm** |
+| Inkling-2-Mini-3D-Coder | 73.5 s | 70.7 s | 86.1 s | **ROCm** (el 4 % no paga un segundo motor) |
+| LFM3 1.7B | **16.3 s** | 18.7 s | no lo corre | **ROCm** |
+| Muse Glimmer 1.5 30B INT4 | **97.6 s** (DFlash2, 7) | 127.9 s | 122.1 s | **ROCm** |
+| NemoChonk Nano 95B IQ3_XXS | 100.0 s | — | **37.4 s** con la 0.2.44 (43–44 con la 0.2.42; MTP) | **Strata** |
+
+ROCm b1417, el más nuevo, da lo mismo que b1412 (±1 %), así que no se cambió.
+
+- **Qwen4 se queda en ROCm aunque Strata gane esa prueba.** En las 8 tareas difíciles del banco del agente van a la par (72 y 71 tokens por segundo de reloj): Strata lee más rápido (963 contra 666 t/s) y ROCm escribe más rápido (89 contra 81 t/s). ROCm resolvió 8 de 8 y Strata 7 de 8 (una vuelta), y en la prueba de aciertos, 46 de 48 contra 42. Strata deja además la mitad de RAM libre (2.1 GB contra 4.2) y duplica el modelo en disco (20 GB). Solo conviene con conversaciones de más de 20 mil tokens, donde escribe 18 % más rápido; las de Pilas con Qwen4 van de 7 a 20 mil.
+- **NemoChonk es el único donde Strata gana con claridad:** con el mismo archivo lee a ~1,000 t/s (240 en ROCm) y escribe a 60–64 (38 en ROCm, donde corre sin acelerador: el suyo solo existe para Strata). Deja menos RAM libre al trabajar: 7.1 GB contra 13.9.
+- **Strata 0.2.44 (salió el mismo 25 dic) solo cambia a NemoChonk**; las demás familias siguen igual, así que el resto de la tabla vale. Contra la 0.2.42, con el mismo archivo:
+  - Lee 39 % más rápido con 6.6 mil tokens (728 → 1,014 t/s), 47 % con 25 mil y 57 % con 57 mil (620 → 976). Escribe igual: el +40 a +76 % que anuncia al conversar es por adivinar también con temperatura, y Pilas ya lo encendía. En tareas de agente, donde casi todo lo leído está en caché, gana poco.
+  - No pierde calidad: en 80 textos reales (81,532 palabras) acierta la siguiente 61.72 % de las veces (61.73 % antes) y elige la misma en el 98 %. Banco del agente difícil, dos vueltas: 16 de 16 (15 de 16 antes).
+  - El [bucle de ceros](https://github.com/Niko1221/Strata/issues/11701) que reportan con la variante Ultra no sale aquí: 15 preguntas a temperatura 0 con cada motor, incluida la del reporte.
+  - Leer por lotes grandes (`NCX_SERVE_SUPER=1`, apagado en AMD) no aporta nada medible.
+- **Muse, también con las 8 tareas difíciles**, porque Strata le reescribe código a más del doble (72–95 t/s contra 28–39): no compensa. ROCm resolvió 8 de 8 en 897 s y Strata 7 de 8 en 1,248 s (una vuelta; 29 y 23 tokens por segundo de reloj); lee a 188 t/s, contra 332 en ROCm.
+- **Inkling** en Strata escribe a 26 t/s (43 en ROCm).
 
 - No hay un motor ganador. El mejor depende del modelo y del largo del contexto. Pilas debe fijar el motor **por modelo**, con medidas reales, y no uno global:
   - GLM-4.7-Flash: ROCm (Vulkan se desploma con contexto largo).
@@ -133,7 +162,7 @@ Todas con `-fa on -ngl 99 -np 1` (la especulación todavía no se ha validado co
   - Qwen4-35B-A3B: ROCm para leer contexto largo; empatan al escribir.
   - Inkling: Vulkan si importa escribir con contexto largo, ROCm si es contexto corto.
 - Base recomendada: **llama.cpp en dos builds fijos**, Vulkan b13146 oficial y ROCm gfx1151 de Lemonade b1404, los dos con su SHA-256. Mismo `llama-server`, misma API y la misma forma de administrarlos.
-- **Strata queda fuera:** rindió bien, pero viene de una cuenta personal nueva, con estrellas sospechosas y binarios sin firmar (sección 4).
+- **Strata, solo donde gana con claridad** (25 dic; antes quedaba fuera por su origen, sección 4): NemoChonk Nano. En los demás empata o pierde.
 - **FastFlowLM** para modelos chicos en la NPU, en paralelo a la GPU.
 - Ninguno produjo un evento del driver en ~2 h de carga. El riesgo real es la memoria: con Qwen4 el commit libre bajó a 11.7 GB. Dos modelos así a la vez no caben, y la regla de un modelo pesado a la vez se mantiene.
 
@@ -219,7 +248,7 @@ Al escribir, la velocidad depende de los bytes leídos por token. Una versión m
 
 ### 9.0 Splash en Mac con M3 o posterior (23 dic)
 
-[Splash](https://github.com/incoai/splash) 1.9.1 (Inco AI, Apache-2.0) corre los modelos recomendados en Mac con M3 o posterior y macOS 26.4 o posterior (`splash_ok`); en las demás Mac y en Windows todo sigue en llama.cpp.
+[Splash](https://github.com/incoai/splash) 1.9.1 (Inco AI, Apache-2.0) corre los modelos recomendados en Mac con M3 o posterior y macOS 26.4 o posterior (`splash_ok`); en las demás Mac todo sigue en llama.cpp, y en Windows también, salvo lo de §9.0.1.
 
 **Por qué.** M4 Pro de 48 GB, Qwen4 35B-A3B, inicio de 14,116 tokens, cada motor con su mejor aceleración:
 
@@ -282,6 +311,29 @@ Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % c
 | 210K | 232 s | 23 GB | 8 de 8 | 2.7 GB | 6.4 s |
 
 **Falta:** medirlos en Mac con menos memoria (los mínimos de `desde_mb` son cálculo), y la calidad de Qwen4 en tareas reales con más de 130K de conversación (solo se probó que encuentre datos).
+
+### 9.0.1 Strata en Windows (25 dic)
+
+[Strata](https://github.com/Niko1221/Strata) 0.2.44 (MIT) corre en Windows los modelos que en este equipo rinden más con él que con llama.cpp (§6): hoy, NemoChonk Nano (`FAMILIAS` en local_strata.rs). Los demás siguen en llama.cpp y, sin un modelo suyo en el registro, Pilas ni lo pide. Por qué se acepta y con qué candados: §4.
+
+- **Piezas** (`~/.pilas/motores/strata`): el control (`control/0.1.96`: servidor compatible con OpenAI, con su propio Python) y un motor por familia (`shapes/<familia>/engine/<versión>-<equipo>`). Son los nombres que él espera. Aparte de un Strata instalado en el equipo, que no se toca.
+- **Cómo se enciende** (`command`): `python serve/server.py --config <json> --offline`, sin su lanzador. `STRATA_COMPONENTS_DIR` le dice dónde están las piezas, `STRATA_NO_ACQUIRE` le prohíbe bajar y `STRATA_NO_HANDOVER` pasarle el turno a otra versión. La llave va en una variable. Fuera de esa carpeta solo escribe un archivo de su proceso en `%LOCALAPPDATA%\Strata\procs`, que limpia al volver a encender.
+- **Configuración de cada modelo** (`config`): `<agente>/strata/<id>.json`, y al lado el registro de su motor. La reescribe Pilas con cada cambio del registro; el repartidor nota el cambio por una huella en `PILAS_AJUSTES`.
+- **Repartidor** (`engine/services/motor.ts`): en Windows es siempre lo que escucha en el puerto de Pilas, con llama.cpp como uno más de sus motores. Al apagar uno mata su árbol de procesos y espera a que Windows devuelva la memoria: `process.kill(pid, 0)` ya lo da por muerto a los 0.1 s, y los 40 GB tardan 2 más.
+- **En el registro:** `motor: "strata"`; `proyector` y `borrador` son los archivos que él entiende (`*-Vision.strata`, `*-DMTP5.strata`, de [strata-engine](https://huggingface.co/strata-engine)), y su tokenizador es la carpeta `tokenizer-serve` junto al modelo. Los presets de llama.cpp no lo incluyen.
+- **Lo que no acepta:** penalización por repetir, `top-k` fuera de 1 a 64 ni `top-p` 0 (no enciende), así que Pilas los quita. No tiene cómo preguntarle sus niveles de razonamiento: van en `Familia.niveles`.
+- **Alta** (`run_strata`): lo enciende como va a correr y mide memoria, rapidez y una tarea con herramienta. Si falta su motor, pregunta antes de bajarlo. No compara aceleraciones.
+- **Si falta su motor**, solo esperan sus modelos; los demás siguen (`waiting` en `Overview`).
+
+| NemoChonk Nano 95B IQ3_XXS, por Pilas | |
+|---|---|
+| Alta (`dar_de_alta_real`) | 64K de contexto, 63 t/s, 37.1 GB, herramienta bien |
+| Contesta con el modelo apagado / encendido | 24–50 s (más si viene de otro modelo) / 0.7 s |
+| Lee una captura de pantalla | ~30 s (4.5 un recorte chico, 46 una de 1920×1080): lo hace el procesador, porque en esta GPU su lector se cae al pasar de una imagen chica a una grande |
+| Una tarea completa (corregir un error y correr su prueba, razonamiento bajo) | 23 s con el modelo ya encendido; bien |
+| Al apagarlo | 0 procesos y toda la memoria de vuelta en 2.6 s |
+
+**Para sumar otra familia:** mídela contra llama.cpp con la conversación de §6 y con el banco del agente, y agrégala a `FAMILIAS` con las huellas de su motor y su función de argumentos. Dos trampas: si `model_name` es el nombre que Strata le da a la familia, la toma por la suya y no usa el acelerador (por eso va `pilas-<id>`); y Qwen4 sin razonar recibe `presence_penalty` 1.5 si no se le dice otra cosa.
 
 ### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
 

@@ -183,9 +183,24 @@ pub fn splash_ok() -> bool {
     false
 }
 
-/// Mata a un hijo de std. Los motores de aquí corren en un solo proceso.
+/// Mata a un hijo de std y a los procesos que abrió, y espera a que devuelvan la memoria: en Strata, el modelo lo
+/// tiene uno de esos.
 pub fn kill_tree_std(child: &mut std::process::Child) {
+    use ::windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE},
+    };
+    // Se abren antes de matar al padre: después, su PID podría ser de otro.
+    // SAFETY: handles propios, abiertos aquí y cerrados una vez.
+    let opened: Vec<_> = crate::local::descendants(child.id()).into_iter().filter_map(|pid| unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) }.ok()).collect();
     let _ = child.kill();
+    for h in opened {
+        unsafe {
+            let _ = TerminateProcess(h, 1);
+            WaitForSingleObject(h, 20_000);
+            let _ = CloseHandle(h);
+        }
+    }
 }
 
 /// Lo que dice al terminar bien.
@@ -233,6 +248,24 @@ pub fn desktop_grantee() -> Option<String> {
 mod tests {
     use super::adopt_from;
     use std::fs;
+
+    /// El hijo abre otro (como el Python de Strata abre su motor): al terminar no queda ninguno de los dos.
+    #[test]
+    fn se_van_los_que_abrio() {
+        let mut child = std::process::Command::new("cmd").args(["/C", "ping -n 60 127.0.0.1 >NUL"]).spawn().unwrap();
+        let t0 = std::time::Instant::now();
+        let ping = loop {
+            if let Some(p) = crate::local::descendants(child.id()).into_iter().find(|p| crate::gpumem::children(child.id()).contains(p)) {
+                break p;
+            }
+            assert!(t0.elapsed().as_secs() < 10, "ping no arrancó");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        super::kill_tree_std(&mut child);
+        let _ = child.wait();
+        let out = std::process::Command::new("tasklist").args(["/NH", "/FI", &format!("PID eq {ping}")]).output().unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).to_lowercase().contains("ping"), "quedó ping corriendo");
+    }
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("pilas-webview-{name}-{}", std::process::id()));

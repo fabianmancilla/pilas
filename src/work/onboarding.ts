@@ -108,7 +108,8 @@ export function localRow(data: LocalModels | null, found: number): FoundRow | nu
     return { ...base, sub: `${modelos(enrolled + found)} en tu disco · Pilas no tiene motor para esta computadora`, state: "unavailable" };
   if (enrolled > 0) {
     const status = data!.overview.status.estado;
-    if (status === "listo") return { ...base, sub: `${modelos(enrolled)} dados de alta, con el motor de Pilas`, state: "ready" };
+    // Si solo falta el motor de unos cuantos, los demás ya sirven.
+    if (status === "listo" || data!.overview.waiting?.length) return { ...base, sub: `${modelos(enrolled)} dados de alta, con el motor de Pilas`, state: "ready" };
     return {
       ...base,
       sub: `${modelos(enrolled)} dados de alta · ${status === "falta" ? "falta el motor" : "el motor no es el esperado"}`,
