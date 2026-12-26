@@ -47,6 +47,11 @@ modelo tiene algo que elegir.
 | Otro intento (Resultados) | Junto al modelo; empieza con el del intento anterior y vuelve al del modelo si cambias el modelo | `runs.thinking` del nuevo |
 | Equipo › Modelos | Debajo del nombre de cada modelo que razona | `modelThinkingLevels` de Pi (`models_set_thinking`) |
 
+**Qwen4 local no ofrece «sin razonamiento»** (25 dic): su plantilla deja apagarlo, pero así dijo haber creado y borrado
+cosas sin usar ninguna herramienta en 2 de 5 vueltas (con «alto» y con «bajo», 0 de 4 cada uno). Vale para cualquier local que se apaga con
+`enable_thinking` y además tiene niveles (`local.rs › switch_and_levels`); lo más rápido es «bajo». Un «no» que ya estuviera
+guardado sube a «bajo». Los ayudantes sí lo apagan: solo escriben texto.
+
 Modelos de «no»/«sí» se leen «con razonamiento» / «sin razonamiento». En Claude Code y Codex la primera
 opción es «razonamiento automático» (lo decide el CLI) o el guardado en Equipo › Modelos.
 

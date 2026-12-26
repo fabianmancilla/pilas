@@ -355,7 +355,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
             if let Some(n) = &base.niveles {
                 let named: Vec<&str> = n.iter().map(String::as_str).filter(|x| *x != "none").collect();
                 let range = format!("de «{}» a «{}»", named.first().unwrap_or(&"none"), named.last().unwrap_or(&"none"));
-                facts[thinks] = if thinking != Thinking::ReasoningEffort || n[0] == "none" { format!("razona aparte: {range} (se puede apagar)") } else { format!("siempre razona: {range}") };
+                facts[thinks] = if crate::local::always_thinks(thinking, Some(n)) { format!("siempre razona: {range}") } else { format!("razona aparte: {range} (se puede apagar)") };
                 job.set(1, "ok", Some(facts.join(" · ")));
             }
         }
@@ -551,7 +551,7 @@ fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
     let facts = [
         info.architecture.clone().unwrap_or_else(|| "arquitectura desconocida".into()),
         format!("aprendió con {}K de contexto", info.context_length.unwrap_or(0) / 1024),
-        if thinking == Thinking::ReasoningEffort { format!("siempre razona: {range}") } else { format!("razona aparte: {range} (se puede apagar)") },
+        format!("siempre razona: {range}"), // trae niveles con nombre: apagarlo no se ofrece (local.rs › always_thinks)
         if model.proyector.is_some() { "lee imágenes".into() } else { "sin imágenes".into() },
     ];
     job.set(1, "ok", Some(facts.join(" · ")));
