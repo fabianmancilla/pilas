@@ -75,7 +75,7 @@ import { atTime, whenAt } from "../ui/work/time";
 
 /** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
 const drafts = new Map<string, string>();
-function useDraft(taskId: string): [string, (v: string) => void] {
+export function useDraft(taskId: string): [string, (v: string) => void] {
   const [text, setText] = useState(() => drafts.get(taskId) ?? "");
   useEffect(() => setText(drafts.get(taskId) ?? ""), [taskId]);
   return [
@@ -213,6 +213,17 @@ export function TaskView({ id, focus, pane, on, others }: {
   onRef.current = on;
   // Puede haber dos conversaciones al lado: cada una busca solo dentro de la suya.
   const root = useRef<HTMLDivElement>(null);
+  // La conversación se desvanece justo antes de la caja de escribir, mida lo que mida (work.css › --dock-h).
+  // Con estado y no con `useRef`: la caja aparece después de cargar la conversación.
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!dock) return;
+    const fit = () => root.current?.style.setProperty("--dock-h", `${dock.offsetHeight + 10}px`);
+    const ro = new ResizeObserver(fit);
+    ro.observe(dock);
+    fit();
+    return () => ro.disconnect();
+  }, [dock]);
   const cached = useWork((s) => s.tasks[id]);
   const awaySince = useAwaySince(id);
   // Al punto justo: desde Inicio («Revisar propuestas») a sus propuestas; desde Actividad o un aviso, a la
@@ -766,8 +777,12 @@ export function TaskView({ id, focus, pane, on, others }: {
     const d = dialogs.find((x) => x.id === dialogId);
     if (reply && d?.title?.startsWith("🔐")) {
       const { detail, what } = parsePermission(d.title);
-      const how = reply.value === PERM_ONCE ? "Permitido una vez" : reply.value === PERM_SESSION ? "Permitido en esta tarea" : "No lo permitiste";
-      const first = detail.split("\n")[0] || what;
+      // Sin «en esta sesión» era una confirmación (PermissionCard): se recuerda qué confirmaste, no un permiso.
+      const asked = d.options && !d.options.includes(PERM_SESSION) ? what.replace(/^.*? quiere /, "") : "";
+      const how = asked
+        ? reply.value === PERM_ONCE ? "Confirmaste" : "Dijiste que no"
+        : reply.value === PERM_ONCE ? "Permitido una vez" : reply.value === PERM_SESSION ? "Permitido en esta tarea" : "No lo permitiste";
+      const first = asked || detail.split("\n")[0] || what;
       const short = /^[A-Za-z]:[\\/]|^\//.test(first) && !/\s/.test(first) ? leaf(first) : first.slice(0, 90);
       dispatchTo(shown.id, { type: "notice", text: `${how} · ${short}`, tone: reply.value === PERM_DENY ? "warn" : "info", beforeWaiting: true });
     }
@@ -1134,7 +1149,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                 {permDialog ? "Te pide permiso" : "Te pregunta algo"}
               </button>
             )}
-            <div className="conv-dock-in" onKeyDown={(e) => fork && e.key === "Escape" && !e.defaultPrevented && dropFork()}>
+            <div className="conv-dock-in" ref={setDock} onKeyDown={(e) => fork && e.key === "Escape" && !e.defaultPrevented && dropFork()}>
               {last && isLast && (
                 <ErrorBoundary key={last.id} name="En marcha">
                   <RunningTray run={last} title={task.title} />

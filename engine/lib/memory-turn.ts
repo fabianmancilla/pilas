@@ -15,7 +15,7 @@ import { dirname } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { Embedder } from "./embedder.ts";
-import { approxTokens, type Hit, type Kind, type MemoryStore } from "./memory-store.ts";
+import { approxTokens, type Hit, type Kind, type MemoryStore, type Note } from "./memory-store.ts";
 import { type ClaudeHit, claudeLine, type ClaudeMemory } from "./claude-memory.ts";
 import { askWith, pickRecall } from "./memory-recall.ts";
 import { ENGINE_TAG } from "./memory-rules.ts";
@@ -198,7 +198,7 @@ export const MEMORY_SPECS = {
   },
   memory_save: {
     description:
-      "Save a durable memory: lesson (rule learned from experience), fact (stable info about user/machine/project) or episode (session summary). Not for task progress. scope 'project' = only useful in this repo, its app or its servers; 'global' = useful in ANY project of this user (a preference, this machine, a common tool). If a similar note exists you get its id: retry with replaces=<id> to update it, or force=true.",
+      "Save a durable memory: lesson (rule learned from experience), fact (stable info about user/machine/project) or episode (session summary). Not for task progress. scope: what the note is ABOUT decides, not where it was said. 'project' = this repo, its app, its data or its servers; 'global' = useful in ANY project of this user (how they like to work, a preference, this machine, a common tool), even if they said it inside this project. If a similar note exists you get its id: retry with replaces=<id> to update it, or force=true.",
     parameters: Type.Object({
       text: Type.String(),
       kind: StringEnum(["lesson", "fact", "episode"] as const),
@@ -216,6 +216,13 @@ export const MEMORY_SPECS = {
 export const SAVE_GUIDELINE = "Use memory_save when you learn something durable (a fix, a pitfall, a user preference); keep it one or two sentences, self-contained.";
 
 export type ToolResult = { text: string; details: Record<string, unknown> };
+
+/** Lo que un proyecto sabe no se corrige ni se borra desde otro: el modelo no ve esas notas, un id así es un error. */
+function ofAnother(note: Note | undefined, project: string): ToolResult | undefined {
+  const key = (p: string) => p.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
+  if (note?.scope !== "project" || !note.project || key(note.project) === key(project)) return undefined;
+  return { text: `La nota ${note.id} es de otro proyecto: desde aquí no se cambia.`, details: { status: "foreign", id: note.id } };
+}
 
 /** Corre una herramienta de memoria. Lo leído de fuera se toma del registro (memory-taint.ts). */
 export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: MemoryStore; claude?: ClaudeMemory; project: string; session: string | null }): Promise<ToolResult> {
@@ -236,6 +243,8 @@ export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: M
       return { text: lines.length ? lines.join("\n") : "Sin resultados.", details: { count: hits.length + claude.length, via: hits[0]?.via ?? claude[0]?.via } };
     }
     case "memory_save": {
+      const foreign = ofAnother(args?.replaces ? store.get(String(args.replaces)) : undefined, project);
+      if (foreign) return foreign;
       const kind = args?.kind as Kind;
       const text = String(args?.text ?? "").trim();
       if (!text || !["lesson", "fact", "episode"].includes(kind)) return { text: "No guardé: falta el texto o `kind` no es lesson, fact o episode.", details: { status: "invalid" } };
@@ -262,6 +271,8 @@ export async function runMemoryTool(name: MemoryTool, args: any, ctx: { store: M
       // Nada se borra de golpe (docs/UX-MEMORIA.md §7): va a la Papelera de Memoria, 30 días.
       const id = String(args?.id ?? "");
       const note = store.get(id);
+      const foreign = ofAnother(note, project);
+      if (foreign) return foreign;
       if (note && note.state !== "archived") store.archive([note.id], { by: "tool", session });
       return { text: note ? `Borrada [${note.id}] ${note.text}` : `No existe la nota ${id}.`, details: { deleted: !!note } };
     }

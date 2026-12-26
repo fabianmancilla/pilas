@@ -133,7 +133,8 @@ function describe(item: InboxItem, task: Task | undefined): Model {
     // «Pi quiere escribir un archivo fuera del proyecto:» + el comando o la ruta.
     full = item.title.replace(/:\s*$/, ".");
     const detail = (item.body ?? "").trim();
-    if (detail) tags.push({ text: detail.split("\n")[0], code: true, title: detail });
+    const confirm = !!dialog && !dialog.options.some((o) => /sesi[oó]n/i.test(o)); // texto para leer, no un comando
+    if (detail) tags.push({ text: detail.split("\n")[0], code: !confirm, title: detail });
   } else if (item.kind === "question") {
     kind = "question";
     if (dialog) {
@@ -223,25 +224,30 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
       const once = opts.find((o) => /una vez/i.test(o)) ?? opts[0];
       const always = opts.find((o) => o !== once && /sesi[oó]n|tarea|siempre/i.test(o));
       const deny = opts.find((o) => /rechaz|no permit|deneg|cancel/i.test(o));
+      // Sin «en esta sesión» es el sí a algo en particular, como una rutina nueva (PermissionCard): aquí solo cabe su
+      // primer renglón, así que se confirma allá, leyendo lo que hará.
+      if (!always)
+        return (
+          <>
+            {deny && <Button onClick={() => void resolve(item, "deny", reply({ value: deny }), { text: "Dijiste que no: no se hizo.", label: "Dijiste que no" })}>No</Button>}
+            <Button variant="primary" icon="open" onClick={() => ctx.open(item)}>
+              Revisar
+            </Button>
+          </>
+        );
       const allowOnce = () => void resolve(item, "allow", reply({ value: once }), { text: "Permitido una vez: la tarea sigue." });
       const allowTask = () => void resolve(item, "allow-task", reply({ value: always }), { text: "Permitido en esta tarea: la tarea sigue." });
       return (
         <>
           {deny && <Button onClick={() => void resolve(item, "deny", reply({ value: deny }), { text: "No permitido: la tarea sigue sin hacerlo." })}>No permitir</Button>}
-          {always ? (
-            <SplitButton
-              label="Permitir"
-              onClick={allowOnce}
-              options={[
-                { key: "once", label: "Una vez", hint: "Solo este comando", onSelect: allowOnce },
-                { key: "task", label: "En esta tarea", hint: "Ya no pregunta en esta conversación", onSelect: allowTask },
-              ]}
-            />
-          ) : (
-            <Button variant="primary" onClick={allowOnce}>
-              Permitir
-            </Button>
-          )}
+          <SplitButton
+            label="Permitir"
+            onClick={allowOnce}
+            options={[
+              { key: "once", label: "Una vez", hint: "Solo este comando", onSelect: allowOnce },
+              { key: "task", label: "En esta tarea", hint: "Ya no pregunta en esta conversación", onSelect: allowTask },
+            ]}
+          />
         </>
       );
     }
@@ -570,7 +576,7 @@ function AttCard({
   return (
     <div className={`att-card is-calm${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}`} data-id={item.id}>
       <div className="in">
-        <article ref={box} className="att-box" tabIndex={-1} data-card={item.id}>
+        <article ref={box} className={`att-box${model.kind === "permission" ? " is-need" : ""}`} tabIndex={-1} data-card={item.id}>
           <div className="card-hd">
             <StateBadge tone={k.tone} icon={k.icon}>
               {k.label}

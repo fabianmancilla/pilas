@@ -63,17 +63,17 @@ export function suggestProject(text: string, projects: Project[]): Project | nul
 /** Proyecto de la pantalla actual (proyecto abierto o el de la tarea abierta). */
 function contextProject(): string | null {
   const r = currentRoute();
-  if (r.kind === "project") return r.id;
+  if (r.kind === "project" || r.kind === "new-task") return r.id;
   if (r.kind === "task") return getWork().tasks[r.id]?.projectId ?? null;
   return null;
 }
 
-export function CommandPalette({ initialMode, projectId: given, onClose }: { initialMode: "now" | "backlog"; /** Proyecto donde se pidió (el «+» del menú, «Nueva tarea» de un proyecto). */ projectId?: string; onClose: () => void }) {
+export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | "backlog"; onClose: () => void }) {
   const projects = useWork((s) => s.projects);
   const veil = useRef<HTMLDivElement>(null);
   useFogOut(veil);
   const [text, setText] = useState("");
-  const [chosen, setChosen] = useState<string | null>(given ?? null); // proyecto elegido a mano
+  const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
   const [convs, setConvs] = useState<ConversationHit[]>([]);
   const [mem, setMem] = useState<MemHit[]>([]);

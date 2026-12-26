@@ -11,13 +11,12 @@
  * - Widget "pilas:permissions": { mode, allows, asking, local: { model, waiting } }.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { askOptions, askTitle, decisionOf, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
 import { MODES, type Mode } from "../lib/policy.ts";
 
 const WIDGET_KEY = "pilas:permissions";
 /** Cierra en Pilas la tarjeta de un diálogo que se abandonó (runs.rs › DIALOG_KEY). */
 const DIALOG_KEY = "pilas:dialogo";
-const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"] as const;
 
 type UI = {
   select: (title: string, options: string[], opts?: { signal?: AbortSignal }) => Promise<string | undefined>;
@@ -45,13 +44,11 @@ export default function (pi: ExtensionAPI) {
 
   rt.asker = async (req, gone): Promise<Decision> => {
     if (!ui) return "deny";
-    const title = `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`;
-    const choice = await ui.select(title, [...OPTIONS], { signal: gone });
-    if (choice === OPTIONS[0]) return "once";
-    if (choice === OPTIONS[1]) return "session";
+    const title = askTitle(req);
+    const choice = await ui.select(title, askOptions(req), { signal: gone });
     // Pi no dice el id del diálogo: se cierra por su título.
     if (choice === undefined && gone.aborted) ui.setWidget(DIALOG_KEY, [JSON.stringify({ closedTitle: title })]);
-    return "deny";
+    return decisionOf(choice);
   };
 
   pi.on("session_start", async (event: any, ctx: any) => {

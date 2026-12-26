@@ -8,6 +8,8 @@
 // - Pasos de FAKE_CODEX_PLAN (JSON): {tool: "Bash", command} | {tool: "apply_patch", patch} |
 //   {tool: "sleep", ms} (lanza un hijo que duerme y anota su pid en FAKE_CODEX_PIDFILE).
 //   Con `sandbox_mode="read-only"` los parches se rechazan (sin evento, como el real).
+// - {tool: "mcp__<servidor>__<herramienta>", input}: arranca el servidor de `-c mcp_servers.<servidor>.*` y la llama.
+//   Sin `default_tools_approval_mode="approve"` se cancela sola, como el real con `approval_policy = never`.
 // - Contesta «listo: <mensaje>» y `turn.completed` con el uso ACUMULADO del hilo (+100 de entrada,
 //   40 de caché y 10 de salida por turno), como el real.
 // - `--image`: como el real (ver abajo); FAKE_CODEX_IMAGES_LOG anota lo que recibió.
@@ -94,10 +96,49 @@ if (process.env.FAKE_CODEX_FAIL === "api") {
   process.exit(1);
 }
 
+/** Una herramienta MCP, como el real: el servidor solo ve las variables de `env_vars`. */
+async function mcpTool(step, id) {
+  const [, server, tool] = step.tool.split("__");
+  const of = (k) => conf(`mcp_servers.${server}.${k}`);
+  const item = { id, type: "mcp_tool_call", server, tool, arguments: step.input ?? {}, result: null, error: null };
+  const d = runHook("PreToolUse", { tool_name: step.tool, tool_input: step.input ?? {}, tool_use_id: `exec-${id}` });
+  if (d.deny !== undefined) return;
+  out({ type: "item.started", item: { ...item, status: "in_progress" } });
+  const fail = (message) => out({ type: "item.completed", item: { ...item, error: { message }, status: "failed" } });
+  if (!of("command")) return fail(`unknown MCP server '${server}'`);
+  if (of("default_tools_approval_mode") !== '"approve"') return fail("user cancelled MCP tool call");
+  const { PATH, HOME, SystemRoot } = process.env;
+  const env = Object.fromEntries([["PATH", PATH], ["HOME", HOME], ["SystemRoot", SystemRoot], ...JSON.parse(of("env_vars") ?? "[]").map((k) => [k, process.env[k]])].filter(([, v]) => v !== undefined));
+  const c = spawn(JSON.parse(of("command")), JSON.parse(of("args") ?? "[]"), { env, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const waiting = new Map();
+  let buf = "";
+  c.stdout.setEncoding("utf8");
+  c.stdout.on("data", (chunk) => {
+    buf += chunk;
+    for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+      const m = JSON.parse(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+      waiting.get(m.id)?.(m);
+    }
+  });
+  let seq = 0;
+  const call = (method, params) => new Promise((ok) => (waiting.set(++seq, ok), c.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: seq, method, params })}\n`)));
+  await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-codex", version: "0" } });
+  const list = await call("tools/list", {});
+  if (process.env.FAKE_CODEX_MCP_LOG) appendFileSync(process.env.FAKE_CODEX_MCP_LOG, `${JSON.stringify(list.result.tools)}\n`);
+  const r = await call("tools/call", { name: tool, arguments: step.input ?? {} });
+  c.stdin.end();
+  out({ type: "item.completed", item: { ...item, result: { content: r.result?.content ?? [], structured_content: null }, error: null, status: r.result?.isError ? "failed" : "completed" } });
+}
+
 let n = 1;
 const plan = JSON.parse(process.env.FAKE_CODEX_PLAN || "[]");
 for (const step of plan) {
   const id = `item_${n++}`;
+  if (step.tool.startsWith("mcp__")) {
+    await mcpTool(step, id);
+    continue;
+  }
   const toolName = step.tool === "apply_patch" ? "apply_patch" : "Bash";
   const command = step.tool === "apply_patch" ? step.patch : step.tool === "sleep" ? `sleep ${Math.round(step.ms / 1000)}` : step.command;
   const tool_use_id = `exec-${id}`;

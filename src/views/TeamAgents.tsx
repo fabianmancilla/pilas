@@ -488,6 +488,10 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
   if (def.model && !models.includes(def.model)) models.unshift(def.model);
   const tools = def.tools.length ? def.tools : CAP_TOOLS[def.caps];
   const append = def.promptMode === "append";
+  // «no», solo si su modelo se puede apagar (Pi sube los demás al más bajo: GLM-5.4, Qwen4).
+  const levels = def.model ? c?.models.find((m) => `${m.provider}/${m.id}` === def.model)?.thinking?.levels : undefined;
+  const think = levels && !levels.includes("off") ? THINK.slice(1) : THINK;
+  const chosen = def.thinking ?? "medio";
   return (
     <div className="ag-in">
       <h2>Definición</h2>
@@ -516,7 +520,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         </div>
         <div className="form-field">
           <label id="f-think-lbl">Pensamiento</label>
-          <Segmented block labelledBy="f-think-lbl" value={def.thinking ?? "medio"} onChange={(t) => set({ thinking: t })} options={THINK.map((t) => ({ value: t, label: t }))} />
+          <Segmented block labelledBy="f-think-lbl" value={think.includes(chosen) ? chosen : think[0]} onChange={(t) => set({ thinking: t })} options={think.map((t) => ({ value: t, label: t }))} />
         </div>
       </div>
       <div className="form-field">

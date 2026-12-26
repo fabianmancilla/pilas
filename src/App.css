@@ -15,6 +15,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.danger { color: var(--err); border-color: var(--err-line); }
 
+/* El ejemplo dentro de un campo se lee igual en claro y en oscuro (el del navegador, no). */
+::placeholder { color: var(--muted); opacity: 1; }
+
 select, input, textarea {
   border: 1px solid var(--border);
   border-radius: var(--r-m);
@@ -185,7 +188,7 @@ kbd {
 .md li > p { margin: 0; }
 .md li.task-list-item { list-style: none; margin-left: -18px; }
 .md li.task-list-item input { margin: 0 6px 0 0; vertical-align: middle; }
-.md a { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.md a { color: var(--text); text-decoration: underline; cursor: pointer; }
 .md strong { font-weight: var(--w-strong); }
 .md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid var(--pick); color: var(--muted); }
 .md hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
@@ -337,7 +340,7 @@ table.diff tr.del { background: var(--del-bg); }
 table.diff tr.del td.sg { color: var(--err); }
 /* Comentar una línea (views/Results.tsx): el botón sale sobre su número al pasar el cursor. */
 table.diff td.ln { position: relative; }
-.line-add { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 20px; height: 100%; max-height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: var(--card); color: var(--text); box-shadow: var(--sh-key); opacity: 0; cursor: pointer; }
+.line-add { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 20px; height: 100%; max-height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: var(--pop); color: var(--text); box-shadow: var(--sh-key); opacity: 0; cursor: pointer; }
 table.diff tr:hover > td > .line-add, .line-add:focus-visible { opacity: 1; }
 table.diff tr.line-note > td { padding: 6px 10px 8px; background: var(--card); font-family: var(--font); font-size: var(--fs-ui); }
 .line-note > td > div { display: flex; align-items: center; gap: 8px; }
@@ -441,8 +444,6 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
 .warn { color: var(--text-2); }
 .warn > .ic { color: var(--warn); }
 
-.card-title { font-size: var(--fs-ui); line-height: 1.35; overflow-wrap: anywhere; }
-
 /* ---------- Tarea ---------- */
 /* Lo que se desplaza empieza debajo del encabezado de vidrio (`--cab-pad`) y pasa por detrás de él. */
 .task { --cab-pad: var(--cab-h); container: tarea / inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -465,11 +466,11 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
   padding-top: 12vh;
   background: var(--scrim);
 }
-.dialog { width: min(460px, 92vw); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--sh-float); padding: 20px 22px 16px; }
+.dialog { width: min(460px, 92vw); background: var(--pop); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--sh-float); padding: 20px 22px 16px; }
 .dialog h2 { margin: 0 0 8px; font-size: var(--fs-title); }
 .dialog p { margin: 0 0 10px; line-height: 1.45; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.palette { width: min(640px, 92vw); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--sh-float); overflow: hidden; }
+.palette { width: min(640px, 92vw); background: var(--pop); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--sh-float); overflow: hidden; }
 .palette [cmdk-input] { width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 14px 16px; font-size: var(--fs-prose); outline: none; }
 .palette-project { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: var(--fs-ui); }
 .palette-project select { font-size: var(--fs-ui); padding: 2px 6px; max-width: 260px; }
@@ -481,7 +482,7 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
 .palette [cmdk-empty] { padding: 14px; color: var(--muted); font-size: var(--fs-ui); }
 .cmd-icon { width: 18px; flex: none; text-align: center; color: var(--text); font-weight: var(--w-name); }
 .cmd-main { font-weight: var(--w-name); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
-.cmd-hint { min-width: 0; color: var(--muted); font-size: var(--fs-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-hint { min-width: 0; color: var(--text-2); font-size: var(--fs-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-foot { padding: 8px 16px; border-top: 1px solid var(--border); }
 
 /* ---------- Ventanas angostas (mínimo 900 px) ---------- */

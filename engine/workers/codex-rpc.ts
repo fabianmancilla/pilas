@@ -43,9 +43,13 @@ import { cliCommand } from "../lib/cli-proc.ts";
 // Igual que Claude Code: en Unix, grupo propio + vigía si el engine muere (process-tree.ts).
 import { correction, cutByYou, INTERRUPTED, stopped, toolError, type Friction } from "../lib/friction.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
-import { asPiCalls, codexError, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
-import { goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { asPiCalls, codexError, ownTool, hookCommand, itemKind, parsePatch, patchPaths, permissionArgs, sandboxNote, unknownTool, usageDelta, type CodexUsage } from "../lib/codex-policy.ts";
+import { askOptions, askTitle, decisionOf, goneWith, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { isOperate, OPERATE_SPECS, OPERATE_TOOLS, operateEnabled, runOperate } from "../lib/operar.ts";
 import { classify, discardTargets, MODES, type Mode, type Risk } from "../lib/policy.ts";
+import { ownBlock } from "../lib/propio.ts";
+import { inPilas } from "../extensions/rules.ts";
+import { readScripts } from "../guard/scripts.ts";
 import { projectRoot } from "../lib/project.ts";
 import { relay } from "../lib/relay.ts";
 import { acquireTurn, changesEnabled, queryPilas, releaseTurn, setTurnUI } from "../lib/turns.ts";
@@ -76,12 +80,16 @@ function effortOf(level: unknown): string | undefined {
 const CODEX_BIN = process.env.PILAS_CODEX_BIN || "codex";
 const PROVIDER = "codex-cli";
 const HOOK = fileURLToPath(new URL("../guard/codex-hook.mjs", import.meta.url));
+/** Rutinas, tareas y proyectos (engine/lib/operar.ts), por el servidor MCP que también usa Claude Code. */
+const TOOLS_MCP = fileURLToPath(new URL("./pilas-subagent-mcp.mjs", import.meta.url));
+const TOOLS = operateEnabled() ? JSON.stringify(OPERATE_TOOLS.map((name) => ({ name, description: OPERATE_SPECS[name].description, inputSchema: OPERATE_SPECS[name].parameters }))) : undefined;
 const cwd = process.cwd();
 /** Lo único que Codex necesita saber de Pilas (llega como contexto del hook de SessionStart). */
 const CONTEXT =
   "Trabajas dentro de Pilas, el asistente del usuario. Pilas decide los permisos de cada herramienta: si te niega una, " +
   "el usuario no la autorizó; no la intentes de otra forma ni hables de hooks: di qué necesitabas y sigue con lo que puedas. " +
-  "Responde en el idioma del usuario.";
+  "Responde en el idioma del usuario." +
+  inPilas().map((r) => `\n\n${r}`).join("");
 
 // ─────────────────────────── Salida RPC ───────────────────────────
 
@@ -128,18 +136,14 @@ setTurnUI({
 // ─────────────────────────── Permisos ───────────────────────────
 
 const rt = guardRuntime();
-const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"];
 /** Aquí el permiso sí vence (con Pi y Claude Code no): mientras el hook espera, Codex le devuelve el control al
  *  modelo cada 30 s, que gasta en preguntar «¿ya?» y acaba dando la acción por hecha (medido con 0.147). */
 const ASK_TIMEOUT_MS = 5 * 60_000;
 rt.asker = async (req, gone): Promise<Decision> => {
   const signal = turn ? AbortSignal.any([turn.abort.signal, gone]) : gone;
-  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, ASK_TIMEOUT_MS, signal);
-  const choice = r?.value;
-  if (choice === OPTIONS[0]) return "once";
-  if (choice === OPTIONS[1]) return "session";
+  const r = await dialog("select", { title: askTitle(req), options: askOptions(req) }, ASK_TIMEOUT_MS, signal);
   if (r === undefined && !signal.aborted) notify(`Permiso sin respuesta en 5 min: se rechazó (${req.reason}).`, "warning");
-  return "deny";
+  return decisionOf(r?.value);
 };
 if (rt.unattended) {
   rt.onDenied = (req) =>
@@ -194,6 +198,9 @@ async function gate(p: Proc, ev: any, gone?: AbortSignal): Promise<Verdict> {
   const where = typeof ev?.cwd === "string" && ev.cwd ? ev.cwd : cwd;
   const calls = asPiCalls(tool, input);
   for (const c of calls) {
+    // Lo de Pilas no se cambia desde otra parte (en cualquier modo, como el guardián).
+    const own = ownBlock(c.name, c.args, where, { from: cwd, scripts: () => readScripts(String(c.args.command ?? ""), c.name, where) });
+    if (own) return deny(tool, calls, own);
     if (c.name === "bash" || c.name === "powershell") {
       const why = await discardsOthers(String(c.args.command ?? ""), t.abort.signal);
       if (why) return deny(tool, calls, why);
@@ -344,9 +351,15 @@ class HookServer {
         out = v.allow ? { decision: "allow" } : { decision: "deny", reason: v.reason };
       } else if (phase === "post") {
         await this.p.changes.post(String(ev?.tool_use_id ?? ""));
+      } else if (phase === "herramienta" && isOperate(String(ev?.name))) {
+        // Solo si el turno sigue: detenida, nada más se hace.
+        const t = turn;
+        const live = t && !t.aborted && this.p === proc;
+        out = live ? await runOperate(ev.name, ev.args, rt, "Codex", AbortSignal.any([t.abort.signal, goneWith(res)])) : { text: "La tarea se detuvo.", isError: true };
       }
     } catch (e) {
       if (phase === "gate") out = { decision: "deny", reason: `Pilas no pudo revisar esta acción (${e instanceof Error ? e.message : e}).` };
+      if (phase === "herramienta") out = { text: `Pilas no pudo hacerlo (${e instanceof Error ? e.message : e}).`, isError: true };
     }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
   }
@@ -673,7 +686,7 @@ function onItem(p: Proc, phase: string, type: string, item: any) {
       break;
     }
     case "mcp_tool_call": {
-      const name = `mcp__${item.server ?? "mcp"}__${item.tool ?? "herramienta"}`;
+      const name = ownTool(`mcp__${item.server ?? "mcp"}__${item.tool ?? "herramienta"}`);
       if (!openTools.has(id) && phase !== "item.updated") {
         if (p.allowed.mcp <= 0) return bypassed(p, `usó «${name}»`);
         p.allowed.mcp--;
@@ -739,7 +752,7 @@ async function runProc(t: Turn, item: Queued): Promise<void> {
   await p.server.start();
   const node = process.execPath;
   const hooks = { start: hookCommand(node, HOOK, "start"), gate: hookCommand(node, HOOK, "gate"), post: hookCommand(node, HOOK, "post") };
-  const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox() })];
+  const base = ["--json", "--skip-git-repo-check", ...permissionArgs(rt.mode, hooks, { windowsSandbox: windowsSandbox(), ...(TOOLS ? { tools: { command: node, script: TOOLS_MCP } } : {}) })];
   if (model && model !== "predeterminado") base.push("-m", model);
   // Sin comillas: Codex toma como texto lo que no es TOML (y así no hay nada que escapar en el shell).
   if (effort) base.push("-c", `model_reasoning_effort=${effort}`);
@@ -765,7 +778,7 @@ async function runProc(t: Turn, item: Queued): Promise<void> {
       resolve();
     };
     try {
-      c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
+      c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url, ...(TOOLS ? { PILAS_CC_URL: p.server.url, PILAS_TOOLS: TOOLS } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
       p.failed = `No pude lanzar Codex (${CODEX_BIN}): ${e instanceof Error ? e.message : e}. ¿Está instalado?`;
       done(null);

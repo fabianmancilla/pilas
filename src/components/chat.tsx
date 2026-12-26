@@ -53,7 +53,7 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
     if (left === 0) onReply(null); // Pi ya lo dio por cancelado: solo se quita
   }, [left, onReply]);
   const [head, ...rest] = (d.title ?? "").split("\n");
-  if (head.startsWith("🔐") && d.method === "select") return <PermissionCard title={d.title ?? ""} left={left} onReply={(value) => onReply({ value })} />;
+  if (head.startsWith("🔐") && d.method === "select") return <PermissionCard title={d.title ?? ""} options={d.options} left={left} onReply={(value) => onReply({ value })} />;
   const body = [rest.join("\n"), d.message].filter(Boolean).join("\n");
   // Una pregunta con opciones es una decisión: los mismos renglones que la pregunta del modelo y el permiso.
   if (d.method === "select") {
@@ -634,7 +634,7 @@ export function ChatWindow({
             {/* Cada respuesta de Pilas abre con su marca (la primera parte que lo dice, no cada fragmento). */}
             {p.kind === "say" && before && before !== "say" && (
               <div className="who pilas" aria-label="Pilas">
-                <BrandMark size={18} />
+                <BrandMark size={14} />
                 Pilas
               </div>
             )}

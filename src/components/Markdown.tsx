@@ -1,8 +1,9 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { navigate, routeOf } from "../nav";
 import { Mermaid } from "./Mermaid";
 import { isViewablePath, useVisor } from "../ui/work/Visor";
 import { leafOf, linkPath } from "../ui/work/mentions";
@@ -50,15 +51,18 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 const link: Components["a"] = ({ href, children }) => {
   // Un archivo que se puede ver (en una tarea): se abre en el visor, no fuera.
   const visor = useVisor();
-  const file = visor && href ? linkPath(href) : null;
+  // Una rutina, tarea o proyecto que nombró el modelo: se abre aquí mismo.
+  const own = routeOf(href);
+  const file = visor && href && !own ? linkPath(href) : null;
   return (
     <a
       href={href}
-      title={file ? `Abrir en el visor · ${file}` : href}
+      title={own ? "Abrir en Pilas" : file ? `Abrir en el visor · ${file}` : href}
       className={file ? "md-file" : undefined}
       onClick={(e) => {
         e.preventDefault();
-        if (file) visor!.openMention(file);
+        if (own) navigate(own);
+        else if (file) visor!.openMention(file);
         else if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
       }}
     >
@@ -145,6 +149,8 @@ function componentsFor(base: string): Components {
   };
 }
 
+/** react-markdown quita los enlaces que no conoce; los de Pilas se quedan. */
+const urls = (u: string) => (routeOf(u) ? u : defaultUrlTransform(u));
 const remarkPlugins = [remarkGfm];
 const rehypePlugins = [[rehypeHighlight, { detect: false }]] as never;
 
@@ -157,7 +163,7 @@ export const Markdown = memo(function Markdown({ text, base }: { text: string; b
   const comps = useMemo(() => (base ? componentsFor(base) : components), [base]);
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={comps}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={comps} urlTransform={urls}>
         {text}
       </ReactMarkdown>
     </div>

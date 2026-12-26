@@ -166,7 +166,7 @@ export const SKILL_TOOL = "skill_manage";
 /** Cómo la ve el modelo, sea cual sea el motor. */
 export const SKILL_SPEC = {
   description:
-    "Create or improve your own skills (reusable procedures, loaded on demand). create: name + description + body (markdown steps, pitfalls, verification). patch: exact old→new replacement in SKILL.md and/or new description. write_file: supporting file under references/, scripts/, templates/ or assets/. delete. scope 'project' = only this repo.",
+    "Create or improve your own skills (reusable procedures, loaded on demand). create: name + description + body (markdown steps, pitfalls, verification). patch: exact old→new replacement in SKILL.md and/or new description. write_file: supporting file under references/, scripts/, templates/ or assets/. delete. scope (create): what the procedure is ABOUT decides, not where it was learned: 'project' = needs this repo, its servers or its cloud; 'global' = works the same in any project of this user.",
   parameters: Type.Object({
     action: StringEnum(["create", "patch", "write_file", "delete"] as const),
     name: Type.String({ description: "lowercase-with-hyphens" }),
@@ -212,6 +212,7 @@ export async function runSkillTool(args: any, ctx: { store: SkillStore; embedder
     switch (p.action) {
       case "create": {
         if (!p.description || !p.body) throw new Error("create necesita description y body");
+        if (p.scope !== "global" && p.scope !== "project") throw new Error('create necesita scope: "project" si solo sirve en este proyecto, "global" si sirve igual en cualquiera');
         const sim = p.force ? undefined : await similarTo(p.description, store, project, ctx.embedder);
         if (sim) {
           return {
@@ -219,7 +220,7 @@ export async function runSkillTool(args: any, ctx: { store: SkillStore; embedder
             details: { status: "similar", similar: sim.name },
           };
         }
-        const s = store.create({ name: p.name, description: p.description, body: p.body, scope: (p.scope ?? "global") as Scope, project, source: ctx.session });
+        const s = store.create({ name: p.name, description: p.description, body: p.body, scope: p.scope as Scope, project, source: ctx.session });
         return { text: `Skill «${s.name}» creado en ${s.file}. Queda en la lista de skills desde la próxima sesión; en esta ya conoces su contenido.`, details: { status: "created", name: s.name, file: s.file } };
       }
       case "patch": {

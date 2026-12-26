@@ -30,12 +30,12 @@ export type TurnResult = { lease: string; info?: Record<string, any> } | { skip:
 const UI_KEY = Symbol.for("pilas.turns.ui");
 const g = globalThis as Record<symbol, unknown>;
 
-export const turnsEnabled = () => process.env.PILAS_TURNS === "1";
+export const turnsEnabled = (env: NodeJS.ProcessEnv = process.env) => env.PILAS_TURNS === "1";
 
 /** La cola de cambios por archivo (turnos `file:` y consultas) necesita un Pilas que la entienda: solo
  *  el pool que la trae pone PILAS_CHANGES_DIR. Uno anterior trataría la consulta como una pregunta al
  *  usuario (el motor se carga del repo aunque la Pilas abierta sea de antes). */
-export const changesEnabled = () => turnsEnabled() && !!process.env.PILAS_CHANGES_DIR;
+export const changesEnabled = (env: NodeJS.ProcessEnv = process.env) => turnsEnabled(env) && !!env.PILAS_CHANGES_DIR;
 
 /** La sesión principal registra su UI (los subagentes no tienen). */
 export function setTurnUI(ui: TurnUI | undefined) {

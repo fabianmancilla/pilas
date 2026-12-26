@@ -12,6 +12,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StateBadge } from "../Badge";
 import { Icon } from "../icons";
 
+const LABEL = { ask: "Pregunta", perm: "Permiso", confirm: "Confirma" } as const;
+
 export type DecisionOption = {
   label: string;
   /** Por qué elegirlo, en una línea. */
@@ -31,7 +33,8 @@ export function Decision({
   disabled,
   children,
 }: {
-  kind: "ask" | "perm";
+  /** `confirm`: el sí a algo en particular; su detalle es texto para leer, no un comando. */
+  kind: "ask" | "perm" | "confirm";
   /** La pregunta, tal como se lee. */
   title: ReactNode;
   /** El comando o el cuerpo (va en mono, hundido). */
@@ -73,20 +76,20 @@ export function Decision({
     return () => window.removeEventListener("keydown", onKey);
   }, [sel, options, onPick, disabled]);
   return (
-    <div ref={root} className={`dec${kind === "perm" ? " dec--perm" : ""}`} data-need={need} role="group" aria-label={kind === "perm" ? "Permiso" : "Pregunta"}>
+    <div ref={root} className={`dec${kind === "perm" ? " dec--perm" : ""}`} data-need={need} role="group" aria-label={LABEL[kind]}>
       <div className="dec-head">
         <StateBadge tone="need" icon={kind === "perm" ? "lock" : "ask"}>
-          {kind === "perm" ? "Permiso" : "Pregunta"}
+          {LABEL[kind]}
         </StateBadge>
         {left !== undefined && (
-          <span className="dec-left" title={kind === "perm" ? "Si no respondes, se rechaza" : "Si no respondes, se cancela"}>
+          <span className="dec-left" title={kind === "ask" ? "Si no respondes, se cancela" : "Si no respondes, se rechaza"}>
             <Icon name="clock" small />
             {left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}
           </span>
         )}
       </div>
       <h3 className="dec-q">{title}</h3>
-      {detail && <pre className="dec-detail out">{detail}</pre>}
+      {detail && <pre className={`dec-detail out${kind === "confirm" ? " out--text" : ""}`}>{detail}</pre>}
       <div className="dec-opts" role="radiogroup">
         {options.map((o, i) => {
           const on = i === sel;

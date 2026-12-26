@@ -63,7 +63,7 @@
 .pv-frame.is-device[data-k=""]::after { display: none; }
 .pv-stage.is-flow { overflow: auto; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .pv-img { display: block; max-width: 100%; height: auto; border-radius: var(--r-m); background: var(--page); box-shadow: var(--sh-page); }
-.pv-doc { justify-self: center; min-width: 0; width: 100%; max-width: 760px; padding: 22px 26px; border-radius: var(--r-m); background: var(--card); --fs: 15px; --prose: 100%; }
+.pv-doc { justify-self: center; min-width: 0; width: 100%; max-width: 760px; padding: 22px 26px; border-radius: var(--r-m); background: var(--pop); --fs: 15px; --prose: 100%; }
 .pv-stage.is-code { overflow: auto; display: block; padding: 10px 0; background: var(--code-bg); }
 .pv-code { margin: 0; font: var(--fs-ui)/1.7 var(--mono); color: var(--text-2); white-space: pre; }
 .pv-code .ln { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
@@ -102,7 +102,7 @@
 .pv-ql-note { margin: 0; font-size: var(--fs-meta); color: var(--muted); text-align: center; }
 
 /* PDF (visor): el visor del propio webview, a todo el lienzo. */
-.pv-pdf { position: absolute; inset: 14px; width: calc(100% - 28px); height: calc(100% - 28px); border: 0; border-radius: var(--r-s); background: var(--card); }
+.pv-pdf { position: absolute; inset: 14px; width: calc(100% - 28px); height: calc(100% - 28px); border: 0; border-radius: var(--r-s); background: var(--pop); }
 
 /* ----- Fase 2–4 (docs/UX-VISTA-PREVIA.md §13) ----- */
 
@@ -147,6 +147,6 @@
 .pv-app-down p { margin: 0; }
 
 /* Ventana aparte (views/PreviewWindow.tsx): la vista a toda la ventana. */
-.pv-window { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--card); }
+.pv-window { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--pop); }
 /* Como en el visor: sin el renglón de arriba (barra · lienzo · pie). */
 .pv-window > .pv { flex: 1 1 auto; min-height: 0; padding-top: 8px; grid-template-rows: auto minmax(0, 1fr) auto; }

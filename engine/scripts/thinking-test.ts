@@ -78,6 +78,20 @@ await check("ayudantes: el nivel más bajo que admite el modelo, explícito", ()
   assert.deepEqual(quickReasoning(plain), {});
 });
 
+await check("Qwen4 local: en las tareas no se ofrece apagarlo; los ayudantes sí van sin razonar", async () => {
+  // Como sale de src-tauri/src/local.rs › provider_json.
+  const qwen4 = {
+    id: "qwen4-35b-a3b", provider: "local", api: "openai-completions", reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh", max: null },
+    compat: { thinkingFormat: "chat-template", chatTemplateKwargs: { enable_thinking: { $var: "thinking.enabled" }, reasoning_effort: { $var: "thinking.effort", omitWhenOff: true }, preserve_thinking: true } },
+  };
+  const c = await choicesOf(fakeRegistry((l) => ({ chat_template_kwargs: { enable_thinking: !!l, ...(l ? { reasoning_effort: l } : {}) } })), qwen4);
+  assert.deepEqual(c.levels, ["low", "high", "xhigh"]);
+  assert.equal(startLevel({}, "local/qwen4-35b-a3b", qwen4, c), "high", "arranca igual que antes");
+  assert.equal(startLevel({ modelThinkingLevels: { "local/qwen4-35b-a3b": "off" } }, "local/qwen4-35b-a3b", qwen4, c), "low", "un «no» guardado sube a «bajo»");
+  assert.deepEqual(quickReasoning(qwen4), {});
+});
+
 await check("el más cercano (empate: el de arriba, como Pi)", () => {
   assert.equal(nearest(["low", "high", "max"], "medium"), "high");
   assert.equal(nearest(["low", "high", "max"], "xhigh"), "max");

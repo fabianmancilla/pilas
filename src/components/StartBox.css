@@ -1,4 +1,4 @@
-/* La caja para empezar (components/StartBox.tsx): la misma cápsula que la caja de escribir, con más aire. */
+/* La caja para empezar (components/StartBox.tsx): una placa turquesa con su campo adentro. */
 .start {
   container: start / inline-size;
   margin-bottom: 40px;
@@ -7,15 +7,15 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 20px 14px 12px 22px;
-  border-radius: var(--r-l);
-  background: var(--cap-bg);
-  box-shadow: var(--sh-cap);
+  gap: 10px;
+  padding: 14px 14px 12px;
+  border-radius: var(--r-m);
+  background: var(--card);
+  box-shadow: var(--sh-card);
   transition: box-shadow var(--t-quick);
 }
 .start-box:focus-within {
-  box-shadow: var(--sh-cap), var(--focus-halo);
+  box-shadow: var(--sh-card), var(--focus-halo);
 }
 .start-box.is-drop {
   outline: 2px dashed var(--ring);
@@ -23,27 +23,28 @@
 }
 .start-box > textarea {
   width: 100%;
-  min-height: 28px;
+  min-height: 52px;
   max-height: 200px;
-  padding: 0;
+  padding: 12px 16px;
   border: 0;
+  border-radius: var(--r-m);
   outline: none;
-  background: none;
-  box-shadow: none;
+  background: var(--well-bg);
+  box-shadow: var(--sh-well);
   resize: none;
   color: var(--text);
   font: var(--w-lead) var(--fs-big)/1.45 var(--font);
   letter-spacing: var(--ls-display);
 }
 .start-box > textarea::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 .start-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin-left: -8px;
+  margin-left: 2px;
 }
 .start-foot .select {
   max-width: 300px;

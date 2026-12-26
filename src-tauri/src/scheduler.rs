@@ -77,6 +77,14 @@ pub struct Scheduler {
     wake: Notify,
 }
 
+/// Sin su ciclo: para probar lo que cambia rutinas (operate.rs).
+#[cfg(test)]
+impl Scheduler {
+    pub fn idle(db: Arc<Db>, pool: Arc<Pool>) -> Arc<Scheduler> {
+        Arc::new(Scheduler { db, pool, wake: Notify::new() })
+    }
+}
+
 impl Scheduler {
     /// Arranca el ciclo: corre lo que toca, duerme hasta la próxima hora (máx. 1 min) o hasta que
     /// cambie una rutina (`poke`).
@@ -207,6 +215,53 @@ impl Scheduler {
         Ok(run)
     }
 
+    /// Guardar (crear o cambiar), desde la ventana o desde el chat (operate.rs).
+    pub fn save(&self, input: RoutineSave) -> R<RoutineView> {
+        let db = &self.db;
+        let s = schedule::interpret(&input.when)?;
+        let title = if input.title.trim().is_empty() { default_title(&input.prompt) } else { input.title.trim().to_string() };
+        let enabled = match &input.id {
+            Some(id) => input.enabled.unwrap_or_else(|| db.routine_get(id).ok().flatten().is_some_and(|r| r.enabled)),
+            None => input.enabled.unwrap_or(true),
+        };
+        let next = if enabled { next_after_ms(&s.cron, now_ms()) } else { None };
+        let r = db.routine_save(
+            &RoutineInput {
+                id: input.id,
+                project_id: input.project_id,
+                title,
+                prompt: input.prompt,
+                schedule: s.cron,
+                schedule_text: input.when.trim().to_string(),
+                enabled: Some(enabled),
+                permission: input.permission,
+                output: input.output,
+                missed: input.missed,
+                model: input.model,
+                kind: None,
+                thinking: input.thinking,
+            },
+            next,
+        )?;
+        self.poke();
+        view(db, r)
+    }
+
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> R<RoutineView> {
+        let r = self.db.routine_get(id)?.ok_or("la rutina no existe")?;
+        let next = if enabled { next_after_ms(&r.schedule, now_ms()) } else { None };
+        let r = self.db.routine_set_enabled(id, enabled, next)?;
+        self.poke();
+        view(&self.db, r)
+    }
+
+    pub fn delete(&self, id: &str) -> R<()> {
+        self.db.routine_delete(id)?;
+        self.pool.resolve_routine_notices(id, "rutina borrada");
+        self.poke();
+        Ok(())
+    }
+
     /// *Probar ahora* o «Permitir y repetir»: corre ya, sin mover su próxima hora.
     pub fn run_now(&self, id: &str, why: Why) -> R<Run> {
         let r = self.db.routine_get(id)?.ok_or("la rutina no existe")?;
@@ -267,7 +322,7 @@ pub struct RoutineView {
     pub next: Vec<i64>,
 }
 
-fn view(db: &Db, routine: Routine) -> R<RoutineView> {
+pub fn view(db: &Db, routine: Routine) -> R<RoutineView> {
     let last = db.routine_runs(&routine.id, 1)?.into_iter().next();
     let running = db.routine_active_run(&routine.id)?.is_some();
     let next = if routine.enabled { upcoming(&routine.schedule, 3) } else { Vec::new() };
@@ -339,38 +394,12 @@ pub struct RoutineSave {
 }
 
 #[tauri::command]
-pub async fn routine_save(db: DbState<'_>, sched: SchedState<'_>, input: RoutineSave) -> Result<RoutineView, String> {
-    let s = schedule::interpret(&input.when)?;
-    let title = if input.title.trim().is_empty() { default_title(&input.prompt) } else { input.title.trim().to_string() };
-    let enabled = match &input.id {
-        Some(id) => input.enabled.unwrap_or_else(|| db.routine_get(id).ok().flatten().is_some_and(|r| r.enabled)),
-        None => input.enabled.unwrap_or(true),
-    };
-    let next = if enabled { next_after_ms(&s.cron, now_ms()) } else { None };
-    let r = db.routine_save(
-        &RoutineInput {
-            id: input.id,
-            project_id: input.project_id,
-            title,
-            prompt: input.prompt,
-            schedule: s.cron,
-            schedule_text: input.when.trim().to_string(),
-            enabled: Some(enabled),
-            permission: input.permission,
-            output: input.output,
-            missed: input.missed,
-            model: input.model,
-            kind: None,
-            thinking: input.thinking,
-        },
-        next,
-    )?;
-    sched.poke();
-    view(&db, r)
+pub async fn routine_save(sched: SchedState<'_>, input: RoutineSave) -> Result<RoutineView, String> {
+    sched.save(input)
 }
 
 /// Nombre por defecto: el principio de lo que debe hacer.
-fn default_title(prompt: &str) -> String {
+pub fn default_title(prompt: &str) -> String {
     let first = prompt.trim().lines().next().unwrap_or("").trim();
     let cut: String = first.chars().take(48).collect();
     let cut = if first.chars().count() > 48 { cut.rsplit_once(' ').map(|(a, _)| a.to_string()).unwrap_or(cut) + "…" } else { cut };
@@ -443,20 +472,13 @@ pub async fn review_dismiss(db: DbState<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn routine_set_enabled(db: DbState<'_>, sched: SchedState<'_>, id: String, enabled: bool) -> Result<RoutineView, String> {
-    let r = db.routine_get(&id)?.ok_or("la rutina no existe")?;
-    let next = if enabled { next_after_ms(&r.schedule, now_ms()) } else { None };
-    let r = db.routine_set_enabled(&id, enabled, next)?;
-    sched.poke();
-    view(&db, r)
+pub async fn routine_set_enabled(sched: SchedState<'_>, id: String, enabled: bool) -> Result<RoutineView, String> {
+    sched.set_enabled(&id, enabled)
 }
 
 #[tauri::command]
-pub async fn routine_delete(db: DbState<'_>, pool: PoolState<'_>, sched: SchedState<'_>, id: String) -> Result<(), String> {
-    db.routine_delete(&id)?;
-    pool.resolve_routine_notices(&id, "rutina borrada");
-    sched.poke();
-    Ok(())
+pub async fn routine_delete(sched: SchedState<'_>, id: String) -> Result<(), String> {
+    sched.delete(&id)
 }
 
 /// *Probar ahora*.

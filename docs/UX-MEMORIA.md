@@ -735,6 +735,8 @@ Lo que fallaba, medido en 158 notas:
 - **Corregir no daña.** Si la versión nueva pierde tres nombres o más (rutas, comandos, variables), se decide con las dos a la vista. Si la conversación leyó algo de fuera, la corrección espera aparte y la de antes se sigue usando. Lo que enseñaste tú o fijaste no se toca.
 - **Cuidado diario** (`memory-tidy.ts`): mira juntas las que se parecen desde 0.75, por familias, con la prueba que sostuvo a cada una. Si se contradicen gana la que su prueba respalda, no la más nueva. Lo que ya se vio distinto no se vuelve a preguntar mientras no cambie su texto.
 - **Las «para todo» se revisan una vez** y se propone moverlas: a su proyecto, a un solo motor o a la Papelera. El motor es una etiqueta que ves y puedes quitar (`solo-claude-code`, `solo-pi`); la nota ya no le llega al otro.
+- **Decide de qué trata, no dónde se dijo** (25 dic): cómo te gusta trabajar es «para todo» aunque lo hayas dicho dentro de un proyecto; una regla sobre su app, sus datos o su equipo es de ese proyecto. Lo dicen igual `memory_save` y el repaso, que además la escribe sin los nombres del proyecto.
+- **Lo de un proyecto no se toca desde otro** (25 dic): `memory_forget` y `replaces` no aceptan el id de una nota ajena.
 - **Nombres que se pierden al unir** (`lostIn`): se le pide al modelo una vuelta más con lo que faltó; lo que siga fuera se dice en la tarjeta («Ya no menciona: …»).
 - **Decide el modelo principal**, no el barato. Son pocas preguntas.
 - **En la ventana:** Por revisar › Pilas propone junta todo; mover va en una lista corta y «Aplicar los N» lo hace de una vez, con deshacer. Una lección nueva o algo para Siempre presente se decide de uno en uno.

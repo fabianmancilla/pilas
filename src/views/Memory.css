@@ -1,5 +1,5 @@
 /* Memoria (views/Memory*.tsx): solo tokens y piezas de src/ui (docs/DESIGN.md); estructura como Equipo.
-   La única paleta propia es la categórica del mapa (12 tonos apagados que conviven con el azul marino). */
+   La única paleta propia es la categórica del mapa (12 tonos apagados que conviven con el lila). */
 
 .mm {
   --mm-c0: var(--cat-0);
@@ -97,7 +97,7 @@
 }
 .mm-scope-n {
   font: var(--w-read) var(--fs-meta) var(--mono);
-  color: var(--muted);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -342,7 +342,7 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: var(--r-s);
-  background: var(--well-bg);
+  background: var(--sunken);
   font-size: var(--fs-ui);
   line-height: 1.45;
 }
@@ -498,7 +498,7 @@
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--r-m);
-  background: var(--well-bg);
+  background: var(--sunken);
   box-shadow: var(--sh-well);
   font: var(--w-read) var(--fs-ui)/1.55 var(--font);
   white-space: pre-wrap;
@@ -657,7 +657,7 @@
 .mm-cc-body {
   padding: 10px 12px;
   border-radius: var(--r-s);
-  background: var(--well-bg);
+  background: var(--sunken);
   font-size: var(--fs-ui);
   color: var(--text-2);
 }
@@ -747,7 +747,7 @@
   margin-top: 4px;
   padding: 6px 8px;
   border-radius: var(--r-s);
-  background: var(--well-bg);
+  background: var(--sunken);
   color: var(--text-2);
 }
 .mm-before::before,
@@ -935,7 +935,7 @@
   max-height: 320px;
   overflow: auto;
   border-radius: var(--r-s);
-  background: var(--well-bg);
+  background: var(--sunken);
   box-shadow: var(--sh-well);
 }
 .mm-bring-row {
@@ -1020,7 +1020,7 @@
   padding: 8px 10px;
   border: 0;
   border-radius: var(--r-s);
-  background: var(--well-bg);
+  background: var(--sunken);
   text-align: left;
   font: var(--w-read) var(--fs-ui)/1.5 var(--font);
   color: var(--text-2);
@@ -1171,7 +1171,7 @@
 .mm-graph {
   position: relative;
   border-radius: var(--r-m);
-  background: var(--well-bg);
+  background: var(--sunken);
   box-shadow: var(--sh-well);
   overflow: hidden;
 }

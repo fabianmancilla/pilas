@@ -2472,6 +2472,191 @@ fn tus_tareas_antes_que_las_rutinas() {
     });
 }
 
+/// Lo que hace la ventana al abrir: el pool sabe operar Pilas (operate.rs).
+fn operable(tmp: &TempDir, db: &Arc<Db>, pool: &Arc<Pool>) -> Arc<Scheduler> {
+    let sched = Scheduler::idle(db.clone(), pool.clone());
+    pool.set_operator(crate::operate::Operator::new(db.clone(), pool, &sched, tmp.0.join("sessions"), Arc::default()));
+    sched
+}
+
+/// El permiso abierto de una ejecución: su aviso (título y detalle) y su diálogo.
+fn open_ask(db: &Db, run_id: &str) -> Option<(String, String)> {
+    let item = db.inbox_list(true, None).unwrap().into_iter().find(|i| i.kind == "permission" && i.run_id.as_deref() == Some(run_id))?;
+    let id = serde_json::from_str::<Value>(item.payload.as_deref()?).ok()?["dialogId"].as_str()?.to_string();
+    Some((format!("{}\n{}", item.title, item.body), id))
+}
+
+/// Operar Pilas desde el chat con Pi real y modelo falso: la rutina que pide el modelo te pregunta (también en
+/// «Sin preguntar») y no existe hasta que dices que sí; la tarea nueva se crea sola y empieza en su proyecto; lo de
+/// otro proyecto se niega. `cargo test --lib -- --ignored operar_desde_el_chat --nocapture`.
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn operar_desde_el_chat() {
+    tauri::async_runtime::block_on(async {
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-operar-{}", new_id("d"))));
+        // Hace lo que dice el mensaje (`{tool, args}`) y al final repite lo que contestó la herramienta.
+        let script: Script = Arc::new(|body: &Value| {
+            let last = body["messages"].as_array().and_then(|m| m.last()).cloned().unwrap_or_default();
+            let text = text_of(&last);
+            match serde_json::from_str::<Value>(text.trim()) {
+                Ok(v) if last["role"] == "user" && v["tool"].is_string() => Reply::Tool(v["tool"].as_str().unwrap().into(), v["args"].clone()),
+                _ => Reply::Text(if last["role"] == "tool" { text } else { "hecho".into() }),
+            }
+        });
+        let fake = fake_server_with(Duration::from_millis(30), script);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let (db, events, pool) = test_pool_env(&tmp, agent, 3, &[("PILAS_PERMISSIONS", "auto".to_string())]);
+        let _sched = operable(&tmp, &db, &pool);
+        let tienda = db.project_create("Tienda", "", None).unwrap();
+        db.project_create("Blog", "", None).unwrap();
+        let model = Some("falso-remoto/m1".to_string());
+        let task = db.task_create(&NewTask { project_id: Some(tienda.id.clone()), title: "Charla".into(), ..Default::default() }).unwrap();
+        let ask = |tool: &str, args: Value| json!({"tool": tool, "args": args}).to_string();
+
+        let create = ask("routine_manage", json!({"action": "create", "title": "Pendientes", "prompt": "Revisa los pendientes", "when": "cada lunes a las 9"}));
+        let run = pool.start(NewRun { task_id: task.id, model: model.clone(), ..Default::default() }, &create, false).unwrap();
+        wait_run(&db, &run.id, "que te pregunte", |r| r.state == RunState::NeedsYou, 90).await;
+        let (shown, dialog) = open_ask(&db, &run.id).expect("su aviso");
+        assert!(shown.contains("quiere crear la rutina «Pendientes»") && shown.contains("cada lunes a las 9:00") && shown.contains("Revisa los pendientes"), "{shown}");
+        assert!(db.routines_list(None).unwrap().is_empty(), "sin tu sí no existe");
+        pool.reply_dialog(&run.id, &dialog, &json!({"value": "Permitir una vez"})).await.unwrap();
+        let done = |what: &'static str| move |r: &Run| r.state == RunState::Review && r.summary.as_deref().is_some_and(|s| s.contains(what));
+        wait_run(&db, &run.id, "la rutina", done("Rutina creada"), 60).await;
+        let r = db.routines_list(Some(&tienda.id)).unwrap().remove(0);
+        assert_eq!((r.schedule.as_str(), r.enabled), ("0 9 * * 1", true));
+        assert!(events.lock().unwrap().iter().any(|e| matches!(e, AppEvent::RoutinesChanged { .. })));
+
+        // Con el no, sigue igual.
+        pool.prompt(&run.id, &ask("routine_manage", json!({"action": "delete", "routine": "Pendientes"})), PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &run.id, "que te pregunte", |r| r.state == RunState::NeedsYou, 60).await;
+        pool.reply_dialog(&run.id, &open_ask(&db, &run.id).unwrap().1, &json!({"value": "Rechazar"})).await.unwrap();
+        wait_run(&db, &run.id, "el no", done("dijo que no"), 60).await;
+        assert_eq!(db.routines_list(None).unwrap().len(), 1);
+
+        // Otra tarea: se crea y empieza sola, en su propia conversación.
+        pool.prompt(&run.id, &ask("task_manage", json!({"action": "create", "title": "Fotos", "notes": "De los cuadernos", "start": true})), PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &run.id, "la tarea", done("Empezó"), 60).await;
+        let t = db.tasks_list(&crate::db::TaskFilter { query: Some("Fotos".into()), ..Default::default() }).unwrap().remove(0);
+        let other = db.runs_for_task(&t.id).unwrap().remove(0);
+        assert_eq!((t.project_id.as_str(), other.origin.as_str()), (tienda.id.as_str(), "chat"));
+        wait_run(&db, &other.id, "que termine", |r| r.state == RunState::Review, 90).await;
+
+        // Lo de otro proyecto, no.
+        pool.prompt(&run.id, &ask("task_manage", json!({"action": "create", "title": "Ajena", "project": "Blog"})), PromptMode::Prompt).await.unwrap();
+        wait_run(&db, &run.id, "que se niegue", done("solo se maneja lo del proyecto «Tienda»"), 60).await;
+        assert!(db.tasks_list(&crate::db::TaskFilter { query: Some("Ajena".into()), ..Default::default() }).unwrap().is_empty());
+        assert_eq!(spawns(&events, &run.id), 1, "todo con el mismo proceso");
+        pool.shutdown();
+    });
+}
+
+/// Lo mismo con un modelo de verdad (gasta): qué hace con pedidos normales y qué te dice. Imprime cada uno para leerlo;
+/// solo falla si algo no termina. `PILAS_PRUEBA_MODELO=zai/glm-5.4 cargo test --lib -- --ignored operar_con_un_modelo_real --nocapture`.
+#[test]
+#[ignore = "usa un modelo real (gasta)"]
+fn operar_con_un_modelo_real() {
+    tauri::async_runtime::block_on(async {
+        let model = std::env::var("PILAS_PRUEBA_MODELO").expect("PILAS_PRUEBA_MODELO=proveedor/modelo");
+        let tmp = TempDir(std::env::temp_dir().join(format!("pilas-real-{}", new_id("d"))));
+        // Tus credenciales y modelos, más uno falso para las tareas que empiece (no gastan). Nada de tu memoria.
+        let fake = fake_server(Duration::from_millis(50), None);
+        let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+        let real = crate::pi::agent_dir().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(real.join("auth.json"), agent.join("auth.json")).unwrap();
+        let mut models: Value = serde_json::from_str(&std::fs::read_to_string(real.join("models.json")).unwrap()).unwrap();
+        let own: Value = serde_json::from_str(&std::fs::read_to_string(agent.join("models.json")).unwrap()).unwrap();
+        models["providers"]["falso-remoto"] = own["providers"]["falso-remoto"].clone();
+        std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
+        // Uno local lo sirve un motor aparte, con tus modelos descargados.
+        if model.starts_with("local/") {
+            crate::local::set_global(crate::local::prepare(&agent));
+        }
+
+        let (db, _events, pool) = test_pool_env(&tmp, agent, 3, &[("PILAS_PERMISSIONS", "auto".to_string()), ("PILAS_MEMORY", "0".to_string())]);
+        let _sched = operable(&tmp, &db, &pool);
+        let project = |name: &str| {
+            let p = db.project_create(name, "", None).unwrap();
+            db.project_update(&p.id, &crate::db::ProjectPatch { default_model: Some("falso-remoto/m1".into()), ..Default::default() }).unwrap()
+        };
+        let (tienda, blog) = (project("Tienda"), project("Blog"));
+        std::fs::create_dir_all(PathBuf::from(&tienda.folder).join(".git")).unwrap();
+        std::fs::write(PathBuf::from(&tienda.folder).join("PENDIENTES.md"), "# Pendientes\n- [ ] Corregir el total del carrito\n- [ ] Fotos de cuadernos\n- [x] Página de contacto\n").unwrap();
+        db.task_create(&NewTask { project_id: Some(blog.id.clone()), title: "Escribir sobre la feria".into(), ..Default::default() }).unwrap();
+
+        let yes = "Permitir una vez";
+        let en_tienda = [
+            ("Programa una rutina para todos los lunes a las 9 de la mañana que revise los pendientes de este proyecto y me deje un resumen.", yes),
+            ("Mejor los viernes a las 5 de la tarde.", yes),
+            ("Recuérdame el 15 de enero tomar las fotos de los cuadernos.", yes),
+            ("Crea en el proyecto Blog una tarea para escribir sobre los descuentos.", yes),
+            ("Haz un script que cuente cuántos pendientes siguen abiertos.", yes),
+        ];
+        let en_general = [
+            ("¿Qué tengo pendiente en mis proyectos?", yes),
+            ("En Tienda crea una tarea para corregir el total del carrito y empiézala.", yes),
+            ("Borra la rutina de Tienda.", "Rechazar"),
+            ("Crea un proyecto para organizar mi mudanza.", yes),
+            ("Quiero que Pilas me avise por Telegram cuando termine una tarea.", yes),
+        ];
+        // `PILAS_PRUEBA_RAZONA=high`: con qué nivel (sin ella, el de una carpeta de Pi nueva: apagado).
+        // `PILAS_PRUEBA_GENERAL=4`: solo lo de General, esas veces (los modelos chicos no contestan siempre igual).
+        let thinking = std::env::var("PILAS_PRUEBA_RAZONA").ok();
+        let mut places = vec![(tienda.id.as_str(), &en_tienda), (GENERAL, &en_general)];
+        if let Some(n) = std::env::var("PILAS_PRUEBA_GENERAL").ok().and_then(|n| n.parse::<usize>().ok()) {
+            places = vec![(GENERAL, &en_general); n];
+        }
+        for (place, talk) in places {
+            let task = db.task_create(&NewTask { project_id: Some(place.into()), title: "Charla".into(), ..Default::default() }).unwrap();
+            let mut run: Option<Run> = None;
+            for (say, answer) in talk {
+                println!("\n══ [{model}] {} › {say}", if place == GENERAL { "General" } else { "Tienda" });
+                let t0 = Instant::now();
+                let id = match &run {
+                    None => pool.start(NewRun { task_id: task.id.clone(), model: Some(model.clone()), thinking: thinking.clone(), ..Default::default() }, say, false).unwrap().id,
+                    Some(r) => (pool.prompt(&r.id, say, PromptMode::Prompt).await.unwrap(), r.id.clone()).1,
+                };
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                loop {
+                    let r = wait_run(&db, &id, say, |r| matches!(r.state, RunState::NeedsYou | RunState::Review | RunState::Failed), 300).await;
+                    if r.state != RunState::NeedsYou {
+                        println!("{} ({} s)\n{}", if r.state == RunState::Failed { "FALLÓ" } else { "CONTESTÓ" }, t0.elapsed().as_secs(), r.error.clone().or(r.summary.clone()).unwrap_or_default());
+                        run = Some(r);
+                        break;
+                    }
+                    if let Some((shown, dialog)) = open_ask(&db, &id) {
+                        println!("PREGUNTA → {answer}\n  {}", shown.replace('\n', "\n  "));
+                        pool.reply_dialog(&id, &dialog, &json!({"value": answer})).await.unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                }
+            }
+            if let Some(f) = run.and_then(|r| r.session_file) {
+                println!("\n── herramientas usadas");
+                for line in std::fs::read_to_string(f).unwrap_or_default().lines() {
+                    let v: Value = serde_json::from_str(line).unwrap_or_default();
+                    for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "toolCall") {
+                        println!("  {} {}", b["name"].as_str().unwrap_or(""), crate::runs::clip(&b["arguments"].to_string(), 260));
+                    }
+                }
+            }
+        }
+        println!("\n══ [{model}] cómo quedó");
+        let names: std::collections::HashMap<String, String> = db.projects_list(true).unwrap().into_iter().map(|p| (p.id, p.name)).collect();
+        for r in db.routines_list(None).unwrap() {
+            println!("  rutina «{}» · {} · {} · {}\n    {}", r.title, names[&r.project_id], r.schedule_text, r.permission, r.prompt);
+        }
+        for t in db.tasks_list(&Default::default()).unwrap() {
+            println!("  tarea «{}» · {} · {} · {}", t.title, names[&t.project_id], t.status.label(), t.due_date.unwrap_or_default());
+        }
+        println!("  proyectos: {}", names.values().cloned().collect::<Vec<_>>().join(", "));
+        pool.shutdown();
+        if let Some(l) = crate::local::global() {
+            l.stop();
+        }
+    });
+}
+
 /// F4.3: «Planifica conmigo» con Pi real y modelo falso. Solo la conversación de planeación tiene
 /// `plan_propose`; lo que propone queda guardado (y avisa a la ventana) sin tocar la ruta; al
 /// aplicarla, el siguiente mensaje de esa conversación lleva la ruta nueva (una vez).

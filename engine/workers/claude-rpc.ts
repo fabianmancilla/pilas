@@ -50,7 +50,8 @@ import { ActivityReader, outputPathOf } from "../lib/activity.ts";
 import { ClaudeChanges, type GateEvent } from "../lib/claude-changes.ts";
 import { enabledNames } from "../lib/conectores.ts";
 import { correction, cutByYou, INTERRUPTED, stopped, toolError, type Friction } from "../lib/friction.ts";
-import { guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { askOptions, askTitle, decisionOf, guardRuntime, type Decision } from "../lib/guard-runtime.ts";
+import { isOperate, OPERATE_SPECS, OPERATE_TOOLS, operateEnabled, runOperate } from "../lib/operar.ts";
 import { classify, discardTargets, MODES, PILAS_SUBAGENT_TOOL, type Mode } from "../lib/policy.ts";
 import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../lib/pi-subagent.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
@@ -61,6 +62,7 @@ import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WI
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
+import { ownBlock } from "../lib/propio.ts";
 import { promptText } from "../lib/blocks-spec.ts";
 import { relay } from "../lib/relay.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
@@ -163,15 +165,11 @@ setTurnUI({
 // ─────────────────────────── Permisos (como engine/extensions/permissions.ts) ───────────────────────────
 
 const rt = guardRuntime();
-const OPTIONS = ["Permitir una vez", "Permitir en esta sesión", "Rechazar"];
 rt.asker = async (req, gone): Promise<Decision> => {
   // Al corregir, Claude Code rechaza las herramientas que esperaban permiso: su tarjeta se abandona.
   const signal = turn ? AbortSignal.any([turn.abort.signal, turn.asks.signal, gone]) : gone;
-  const r = await dialog("select", { title: `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`, options: OPTIONS }, undefined, signal);
-  const choice = r?.value;
-  if (choice === OPTIONS[0]) return "once";
-  if (choice === OPTIONS[1]) return "session";
-  return "deny";
+  const r = await dialog("select", { title: askTitle(req), options: askOptions(req) }, undefined, signal);
+  return decisionOf(r?.value);
 };
 if (rt.unattended) {
   rt.onDenied = (req) =>
@@ -259,6 +257,10 @@ export function asPiTool(name: string, input: Record<string, any>): { name: stri
     case `${PILAS_MCP}memory_save`:
     case `${PILAS_MCP}memory_forget`:
       return { name: name.slice(PILAS_MCP.length), args: input ?? {} };
+    case `${PILAS_MCP}routine_manage`:
+    case `${PILAS_MCP}task_manage`:
+    case `${PILAS_MCP}project_manage`:
+      return { name: name.slice(PILAS_MCP.length), args: input ?? {} };
     case `${PILAS_MCP}${SKILL_TOOL}`:
       return { name: SKILL_TOOL, args: { ...input, name: pilasSkill(input?.name) ?? input?.name } };
     case "Skill": {
@@ -316,6 +318,9 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
   if (halted()) return { allow: false, reason: "La tarea se detuvo." };
   const { name, args } = asPiTool(ev.tool_name, ev.tool_input ?? {});
   const where = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : cwd;
+  // Lo de Pilas no se cambia desde otra parte, en ningún modo. `from`: la carpeta de la conversación, no a la que haya entrado con `cd`.
+  const own = ownBlock(name, args, where, { from: cwd, scripts: () => readScripts(String(args.command ?? ""), name, where) });
+  if (own) return { allow: false, reason: own };
   if (name === "bash" || name === "powershell") {
     const why = await discardsOthers(String(args.command ?? ""), turn?.abort.signal);
     if (why) return { allow: false, reason: why };
@@ -576,10 +581,14 @@ const memoryTools = {
   },
 };
 
-/** Las herramientas de Pilas para el proceso que arranca: la memoria (si está encendida) y los skills. */
+/** Rutinas, tareas y proyectos (engine/lib/operar.ts). */
+const operateTools = operateEnabled() ? OPERATE_TOOLS.map((name) => ({ name, description: OPERATE_SPECS[name].description, inputSchema: OPERATE_SPECS[name].parameters })) : [];
+
+/** Las herramientas de Pilas para el proceso que arranca: la memoria (si está encendida), los skills y operar Pilas. */
 const pilasTools = () => ({
-  specs: [...(mem && !memoryOff() ? memoryTools.specs : []), skillTool],
-  run: async (name: string, args: unknown) => {
+  specs: [...(mem && !memoryOff() ? memoryTools.specs : []), skillTool, ...operateTools],
+  run: async (name: string, args: unknown, gone?: AbortSignal) => {
+    if (isOperate(name)) return runOperate(name, args, rt, "Claude Code", gone && turn ? AbortSignal.any([turn.abort.signal, gone]) : (gone ?? turn?.abort.signal));
     if (name !== SKILL_TOOL) return memoryTools.run(name, args);
     const r = await runSkillTool(args, { store: skills, embedder: mem?.embedder, project: projectRoot(cwd), session: sessionFile });
     if (r.details.status === "created") notify(`Nuevo skill: ${r.details.name}`);

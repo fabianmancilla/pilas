@@ -7,6 +7,7 @@
  *   → {"skills":[…],"drafts":[…],…}   ó   {"error":"…"}
  *
  * Operaciones: overview · apply · discard · undo (un borrador, `id`) · delete · restore · adopt (un skill) ·
+ * place (un skill: de `project` a `to`; `null` = para todo) ·
  * care (escribe los borradores pendientes; `noModel`: solo recoge las ideas) · move-project (`from`, `to`) ·
  * export (`dry`: solo revisar) · import (`content`) · file (un archivo de un borrador, para leerlo).
  * `projects` lo pone Rust desde la base; la ventana solo manda `project` (su id). Con PI_CODING_AGENT_DIR = la
@@ -124,6 +125,14 @@ async function main(): Promise<unknown> {
       return store.restore(String(input.backup ?? ""), keyOf(input.project));
     case "adopt":
       return store.adopt(name, keyOf(input.project) ?? "");
+    case "place": {
+      const from = keyOf(input.project);
+      const to = keyOf(input.to);
+      // Uno para todo taparía al que otro proyecto tenga con ese nombre.
+      const other = to ? undefined : real.find((p) => p.key !== from && store.list(p.key).some((s) => s.name === name && s.scope === "project"));
+      if (other) throw new Error(`«${other.name}» tiene otro skill «${name}»: quita o cambia ese primero`);
+      return store.place(name, from, to);
+    }
     case "export":
       return packSkills(store, { project: keyOf(input.project), title: String(input.title ?? "").trim() || "Pilas", dry: !!input.dry, dir: typeof input.dir === "string" && input.dir ? input.dir : undefined });
     case "import":

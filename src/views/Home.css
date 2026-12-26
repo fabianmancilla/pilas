@@ -13,14 +13,14 @@
   overflow: auto;
 }
 .ini-in {
-  max-width: 1200px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 36px 36px 64px;
+  padding: 24px 36px 64px;
 }
 .ini-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 24px 48px;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 33cqi, 420px);
+  gap: 24px 36px;
   align-items: start;
 }
 .ini-h {
@@ -71,12 +71,36 @@
   margin: 4px 8px;
   font-size: var(--fs-ui);
 }
-/* Los títulos envuelven: aquí hay lugar para decirlos enteros. */
+/* Los títulos envuelven: aquí hay lugar para decirlos enteros. Una tarea que corre o entregó es una pieza; lo de hoy, una
+   lista con su línea. */
 .ini-side > .now-row {
   padding: 10px 8px;
 }
-.ini-side > .now-row + .now-row {
+.ini-side > .now-row + .now-row:not([class*="is-"]) {
   box-shadow: 0 -1px 0 var(--hairline);
+}
+.ini-side > .now-row[class*="is-"] {
+  column-gap: 12px;
+  min-height: 54px;
+  margin-bottom: 12px;
+  padding: 11px 18px 11px 13px;
+  border-radius: var(--r-cap);
+  background: var(--card);
+  box-shadow: var(--sh-card);
+}
+.ini-side > .now-row[class*="is-"] > .st-icon {
+  grid-row: 1 / span 3;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+}
+.ini-side > .now-row[class*="is-"] .filo {
+  --s: 28px;
+}
+.ini-side > .now-row > .st-icon.done {
+  border-radius: 50%;
+  background: var(--kp-bg);
+  color: var(--kp-ink);
 }
 .ini-side .now-t {
   font-weight: var(--w-read);
@@ -156,7 +180,7 @@
 .att-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 18px;
 }
 
 /* Tarjeta: se cierra en su lugar y vuelve a abrirse donde estaba. Solo recorta mientras se abre o se
@@ -176,7 +200,7 @@
 .att-card:is(.gone, .entering) {
   grid-template-rows: 0fr;
   opacity: 0;
-  margin-bottom: -8px;
+  margin-bottom: -18px;
 }
 .att-card.gone {
   transition-timing-function: var(--ease-in);
@@ -186,18 +210,17 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--hairline);
+  gap: 10px;
+  padding: 14px 18px 16px;
+  border: 0;
   border-radius: var(--r-m);
   background: var(--card);
   box-shadow: var(--sh-card);
   cursor: default;
-  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-quick), border-color var(--t-quick);
+  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-quick);
 }
 .att-box:hover {
   transform: translateY(-1px);
-  border-color: var(--border);
   box-shadow: var(--sh-md);
 }
 .att-box:focus {
@@ -207,19 +230,25 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+/* Arriba, qué es y hace cuánto; abajo, a todo lo ancho, de qué se trata. */
 .card-hd {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-width: 0;
 }
+.card-hd > .state-badge {
+  margin-right: auto;
+}
 .card-title {
-  flex: 1;
+  order: 1;
+  flex: 1 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-  line-height: 1.35;
-  font-weight: var(--w-name);
-  font-size: var(--fs-body);
+  text-wrap: pretty;
+  font: var(--w-lead) var(--fs-big)/1.26 var(--font);
+  letter-spacing: var(--ls-display);
 }
 .card-time {
   font-size: var(--fs-meta);
@@ -330,5 +359,5 @@
   font-size: var(--fs-ui);
   color: var(--muted);
 }
-/* Una fila que calla: su reloj y su línea se van al naranja, sin dejar de latir. */
-.now-row.is-quiet > .now-s .quiet { color: var(--warn); font-weight: var(--w-read); font-variant-numeric: tabular-nums; }
+/* Una fila que calla: su reloj y su línea se van al durazno. */
+.now-row.is-quiet > .now-s .quiet { color: var(--warn-ink); font-weight: var(--w-read); font-variant-numeric: tabular-nums; }

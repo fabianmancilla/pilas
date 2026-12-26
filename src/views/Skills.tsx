@@ -8,9 +8,10 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { Button, IconButton, notify, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
+import { Button, IconButton, notify, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
 import { Icon } from "../ui/icons";
-import type { Project } from "../work/api";
+import { GENERAL, type Project } from "../work/api";
+import { useWork } from "../work/store";
 import {
   draftApply,
   draftDiscard,
@@ -19,6 +20,7 @@ import {
   editLines,
   skillAdopt,
   skillDelete,
+  skillPlace,
   skillRestore,
   skillsCareNow,
   useSkills,
@@ -263,6 +265,17 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
       () => skillRestore(backup, project),
     );
   };
+  const all = useWork((w) => w.projects);
+  const places = all.filter((p) => p.id !== GENERAL && p.id !== project).map((p) => ({ id: p.id, name: p.name }));
+  if (s.project?.id) places.push({ id: s.project.id, name: s.project.name });
+  places.sort((a, b) => a.name.localeCompare(b.name));
+  const move = (to: string | undefined) =>
+    void act(
+      () => skillPlace(s.name, project, to),
+      reload,
+      to ? `«${s.name}» ahora es de «${places.find((p) => p.id === to)?.name}»` : `«${s.name}» ahora vale para todo`,
+      () => skillPlace(s.name, to, project),
+    );
   return (
     <div className="sk-row">
       <div className="sk-row-main">
@@ -281,6 +294,18 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
           <Button size="sm" variant="ghost" title="Lo guarda en Pilas y lo quita de la carpeta del proyecto" onClick={() => void act(() => skillAdopt(s.name, project), reload, `«${s.name}» ya vive en Pilas, fuera de la carpeta del proyecto`)}>
             Sacar de la carpeta
           </Button>
+        )}
+        {s.place === "pilas" && (
+          <Select
+            size="sm"
+            variant="quiet"
+            ariaLabel="Vale para"
+            title="Para qué vale: todos tus proyectos o solo uno"
+            value={project ?? "*"}
+            onChange={(v) => move(v === "*" ? undefined : v)}
+            below
+            options={[{ value: "*", label: "Para todo (todos los proyectos)", short: "Para todo", icon: "tray" as const }, ...places.map((p) => ({ value: p.id, label: p.name, short: "Solo aquí", icon: "folder" as const }))]}
+          />
         )}
         <IconButton icon="open" label="Abrir el archivo" onClick={() => void openPath(s.file).catch(toastError)} />
         {!s.shared && <IconButton icon="x" label="Quitar" onClick={() => void remove()} />}

@@ -77,8 +77,8 @@ pub fn engine_trust(dir: &Path, exe: &Path) {
 
 /// Ícono de la barra de menús: la silueta del logo en negro con transparencia (`icons/tray-template.png`,
 /// 44 px = 22 pt en Retina, el alto de la barra). Se dibuja como *template*: macOS lo pinta del color de
-/// la barra en modo claro y oscuro. Sacado de `icons/icon.png` (lo claro del logo → negro, el azul →
-/// transparente); si cambia el logo, hay que volver a generarlo.
+/// la barra en modo claro y oscuro. Es la figura del logo sin su
+/// placa; si cambia el logo, hay que volver a generarlo.
 pub fn tray_template() -> tauri::image::Image<'static> {
     tauri::include_image!("icons/tray-template.png")
 }

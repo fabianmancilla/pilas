@@ -6,6 +6,7 @@ export { DateField } from "./DateField";
 export { Fold } from "./Fold";
 export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, type StateTone, type TaskState } from "./Badge";
 export { EdgeHandle } from "./EdgeHandle";
+export { ThemeButton } from "./ThemeButton";
 export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePanel, usePanels, type PanelId } from "./panels";
 export { collapse, EASE_IN, EASE_OUT, reducedMotion, replay, useBump, useFlip, useFogOut, useGrow, useMarker } from "./motion";
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";

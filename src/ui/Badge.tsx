@@ -3,14 +3,14 @@ import type { CSSProperties, ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { useBump } from "./motion";
 
-/** De quién es el turno, en un filo de 3 px (docs/DESIGN.md › Filo). `work`: trabaja Pilas; `turn`: te toca;
- *  `done`: entregó y no lo has visto; `seen`: nada pendiente (no se ve, guarda el lugar). */
+/** De quién es el turno (docs/DESIGN.md › Estado). `work`: trabaja Pilas, una gota con líquido; `queue`: la gota vacía;
+ *  `turn`: te toca, un punto; `done`: entregó y no lo has visto, una palomita; `seen`: nada pendiente (guarda el lugar). */
 export type FiloState = "work" | "turn" | "fail" | "queue" | "done" | "seen";
 
 /**
  * El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los subagentes y los pasos.
- * `k` (0 a 1) es avance CONOCIDO (paso n de m): entonces se llena desde abajo. Sin él, lo que trabaja va y
- * viene: un nivel inventado se leería como dato.
+ * `k` (0 a 1) es avance CONOCIDO (paso n de m): hasta ahí llega el líquido. Sin él, lo que trabaja va y
+ * viene: un nivel inventado se leería como dato. El vidrio y el oleaje los dibuja glass.ts.
  */
 export function Filo({ st, k, label, className }: { st: FiloState; k?: number | null; label?: string; className?: string }) {
   const known = st === "work" && k != null;
@@ -23,7 +23,7 @@ export function Filo({ st, k, label, className }: { st: FiloState; k?: number | 
       role={label ? "img" : undefined}
       aria-hidden={label ? undefined : true}
     >
-      <i />
+      {st === "done" ? <Icon name="check" small /> : <i />}
     </span>
   );
 }
@@ -85,7 +85,7 @@ export function StateIcon({ st, label, className }: { st: TaskState; label?: str
   );
 }
 
-/** Contador teñido: ámbar = te necesita, azul = corre, gris = lo demás. Brinca cuando cambia. */
+/** Contador teñido: durazno = te necesita, lila = corre, gris = lo demás. Brinca cuando cambia. */
 export function Counter({ value, tone = "warn", className, title }: { value: number; tone?: "warn" | "run" | "calm"; className?: string; title?: string }) {
   const ref = useBump<HTMLSpanElement>(value);
   return (

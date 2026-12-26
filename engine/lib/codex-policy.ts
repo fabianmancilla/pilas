@@ -40,6 +40,7 @@
  * `--dangerously-bypass-hook-trust`, que solo hace que corran los hooks de Pilas sin el paso de
  * «confiar» de `/hooks` (hooks de usuario en `~/.codex/hooks.json`, si los hubiera, también correrían).
  */
+import { isOperate } from "./operar.ts";
 import { MODES, type Mode } from "./policy.ts";
 
 /** Lo que Codex recibe para un modo de Pilas. */
@@ -81,7 +82,7 @@ export function hookCommand(node: string, script: string, phase: string): string
  * Argumentos de `codex exec` (o `codex exec resume`) que fijan permisos y hooks. Van con `-c` porque
  * `exec resume` no acepta `--sandbox`. Sin `danger-full-access` ni `--dangerously-bypass-approvals-and-sandbox`.
  */
-export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: { windowsSandbox?: string } = {}): string[] {
+export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: { windowsSandbox?: string; tools?: { command: string; script: string } } = {}): string[] {
   const s = sandboxFor(mode);
   const hook = (command: string, timeout: number) => `{type="command",command=${toml(command)},timeout=${timeout}}`;
   const args = [
@@ -110,6 +111,17 @@ export function permissionArgs(mode: Mode | string, hooks: HookCommands, opts: {
   // En Windows, `--ignore-user-config` también ignora qué sandbox preparaste (`[windows] sandbox`): se
   // repite aquí; sin uno preparado, `unelevated` (no necesita administrador).
   if (opts.windowsSandbox) args.push("-c", `windows.sandbox=${toml(opts.windowsSandbox)}`);
+  // Las herramientas de Pilas (rutinas, tareas y proyectos: engine/lib/operar.ts), por el mismo servidor MCP que
+  // usa Claude Code. `approve` es solo de este servidor: con `approval_policy = never` Codex cancela la llamada sin
+  // preguntar («user cancelled MCP tool call», 0.147); quien pregunta es Pilas. La espera cubre tu respuesta.
+  if (opts.tools) {
+    const set = (key: string, value: string) => args.push("-c", `mcp_servers.pilas.${key}=${value}`);
+    set("command", toml(opts.tools.command));
+    set("args", `[${toml(opts.tools.script)}]`);
+    set("env_vars", `["PILAS_CC_URL","PILAS_TOOLS"]`);
+    set("default_tools_approval_mode", toml("approve"));
+    set("tool_timeout_sec", "600");
+  }
   return args;
 }
 
@@ -218,9 +230,12 @@ export function asPiCalls(tool: string, input: any, platform: NodeJS.Platform = 
     case "Agent":
       return [{ name: "Agent", args: { description: input?.description ?? input?.agent_type, prompt: input?.message ?? input?.prompt } }];
     default:
-      return [{ name: tool, args: input ?? {} }];
+      return [{ name: ownTool(tool), args: input ?? {} }];
   }
 }
+
+/** `mcp__pilas__routine_manage` → `routine_manage`: las de Pilas se llaman igual con cualquier motor. */
+export const ownTool = (tool: string): string => (isOperate(tool.replace(/^mcp__pilas__/, "")) ? tool.replace(/^mcp__pilas__/, "") : tool);
 
 /** Herramientas de Codex que no cambian nada fuera de la conversación. */
 const CODEX_HARMLESS = new Set(["update_plan", "view_image", "request_user_input", "spawn_agent", "Agent", "wait", "send_input", "close_agent", "resume_agent"]);

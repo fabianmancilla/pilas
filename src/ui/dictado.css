@@ -62,7 +62,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-m);
-  background: var(--card);
+  background: var(--pop);
   box-shadow: var(--sh-md);
   font-size: var(--fs-ui);
   line-height: 1.45;

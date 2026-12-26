@@ -146,6 +146,10 @@ pub enum AppEvent {
     TaskChanged { task: Task },
     /// Eliminaste una tarea (`task_delete`): la ventana la quita de todas partes.
     TaskDeleted { task_id: String, project_id: String },
+    /// Una conversación eliminó una tarea (operate.rs): la ventana lo dice, con «Deshacer».
+    TaskTrashed { deleted: crate::work::Deleted },
+    /// Una conversación creó, cambió o archivó un proyecto (operate.rs): la ventana los vuelve a leer.
+    ProjectsChanged,
     InboxChanged { item: Option<InboxItem> },
     /// Una ejecución cambió un archivo (Tarea › Cambios: `run_changes`).
     ChangesChanged { run_id: String },
@@ -264,6 +268,8 @@ pub struct Pool {
     embed: Arc<EmbedService>,
     /// Retrospectivas, una a la vez (retro.rs).
     retro: Arc<RetroQueue>,
+    /// Operar Pilas desde el chat (operate.rs): se pone después, porque usa el programador de rutinas.
+    operator: std::sync::OnceLock<crate::operate::Operator>,
 }
 
 impl Pool {
@@ -279,7 +285,7 @@ impl Pool {
             extra_env: cfg.extra_env.clone(),
             enabled: cfg.retro,
         });
-        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone(), embed, retro });
+        let pool = Arc::new_cyclic(|me| Pool { db, cfg, sink, inner: StdMutex::new(inner), me: me.clone(), embed, retro, operator: std::sync::OnceLock::new() });
         pool.recover_after_restart();
         // Retrospectivas que quedaron pendientes (Pilas se cerró antes, o fallaron): sin estorbar el arranque
         // y otra vez cada rato, con Pilas abierta.
@@ -631,6 +637,10 @@ impl Pool {
     /// Para quien no es el pool (programador, bandeja): mandar un evento a la ventana.
     pub fn announce(&self, e: AppEvent) {
         self.emit(e);
+    }
+
+    pub fn set_operator(&self, o: crate::operate::Operator) {
+        let _ = self.operator.set(o);
     }
 
     /// Aplicaste o descartaste una propuesta: si venía de una rutina (la revisión semanal) y a su
@@ -1825,8 +1835,21 @@ impl Pool {
 
     /// Consultas del guardián (`pilas:consulta`). `otros-cambios`: cambios sin aceptar de otras tareas
     /// en el repositorio de `cwd` (`[{title, files}]`), para no descartarlos con git.
+    /// `operar`: rutinas, tareas y proyectos desde el chat (operate.rs).
     fn answer_query(&self, run_id: &str, generation: u64, dialog_id: String, q: &Value) {
         let answer = match q.get("kind").and_then(Value::as_str) {
+            Some("operar") => {
+                // Fuera de este hilo: puede mover archivos o empezar una tarea, y aquí se leen los procesos.
+                let (me, run_id, q) = (self.arc(), run_id.to_string(), q.clone());
+                tauri::async_runtime::spawn_blocking(move || {
+                    let answer = match me.operator.get() {
+                        Some(o) => o.answer(&run_id, &q),
+                        None => json!({"error": "Pilas todavía está arrancando: intenta de nuevo"}),
+                    };
+                    me.send_answer(&run_id, generation, dialog_id, answer);
+                });
+                return;
+            }
             Some("otros-cambios") => {
                 let cwd = PathBuf::from(q.get("cwd").and_then(Value::as_str).unwrap_or_default());
                 let root = crate::sessions::git_root(&cwd).unwrap_or(cwd);
@@ -1850,6 +1873,10 @@ impl Pool {
             }
             _ => Value::Null,
         };
+        self.send_answer(run_id, generation, dialog_id, answer);
+    }
+
+    fn send_answer(&self, run_id: &str, generation: u64, dialog_id: String, answer: Value) {
         let proc = self.lock().live.get(run_id).filter(|l| l.generation == generation).map(|l| l.proc.clone());
         if let Some(p) = proc {
             tauri::async_runtime::spawn(async move {

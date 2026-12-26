@@ -9,10 +9,10 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { navigate, openBeside, useActiveTask, useBeside, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { archiveProjectNoted, unarchiveProjectNoted, useWork } from "../work/store";
+import { unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
 import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
-import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, useFlip, useMarker, type FiloState, type IconName } from "../ui";
+import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, ThemeButton, useFlip, useMarker, type FiloState, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd, modKey } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
@@ -105,10 +105,9 @@ function ConvRow({ c, current, beside }: { c: Conv; current: boolean; /** A la v
   );
 }
 
-function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGroup; openId: string | null; besideId: string | null; current: boolean; hold: boolean; onNew: (projectId: string) => void }) {
+function ProjectGroup({ g, openId, besideId, current, writing, hold, onNew }: { g: MenuGroup; openId: string | null; besideId: string | null; current: boolean; /** Estás escribiendo una nueva aquí. */ writing: boolean; hold: boolean; onNew: (projectId: string) => void }) {
   const [all, setAll] = useState(false);
   const p = g.project;
-  const general = p.id === GENERAL;
   const order = useRef<string[]>([]);
   const next = visibleConvs(g.convs, all, openId);
   const rows = steady(order.current, next.shown, hold, (c) => c.task.id);
@@ -118,7 +117,7 @@ function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGr
   const ask = g.convs.filter((c) => c.st === "turn" || c.st === "fail").length;
   const working = g.convs.some((c) => c.st === "work");
   return (
-    <section className={`pj-group${g.convs.length ? "" : " is-empty"}`} data-project={p.id}>
+    <section className={`pj-group${g.convs.length || writing ? "" : " is-empty"}`} data-project={p.id}>
       <div className="pj-gh" data-flip={`p:${p.id}`}>
         <button type="button" className="nav-link proj" aria-current={current ? "page" : undefined} title={p.goal ? `${p.name}\n${p.goal}` : p.name} onClick={() => (closeOverlay(), navigate({ kind: "project", id: p.id }))}>
           <span className="init" aria-hidden="true">
@@ -132,10 +131,15 @@ function ProjectGroup({ g, openId, besideId, current, hold, onNew }: { g: MenuGr
             </span>
           )}
         </button>
-        {!general && <IconButton icon="check" className="pj-gx" label={`Cerrar el proyecto ${p.name} (vuelve desde Cerrados)`} onClick={() => void archiveProjectNoted(p)} />}
         <IconButton icon="plus" className="pj-gx" label={`Nueva tarea en ${p.name}`} onClick={() => onNew(p.id)} />
       </div>
       <div className="conv-rows">
+        {writing && (
+          <button type="button" className="conv-row is-new" aria-current="page" data-flip={`nueva:${p.id}`} onClick={() => onNew(p.id)}>
+            <Icon name="plus" small />
+            <span className="conv-t">Nueva tarea</span>
+          </button>
+        )}
         {rows.map((c) => (
           <ConvRow key={c.task.id} c={c} current={openId === c.task.id} beside={openId !== c.task.id && besideId === c.task.id} />
         ))}
@@ -174,7 +178,7 @@ export function Sidebar({
   /** Instancia de prueba: base, memoria y skills aparte. */
   testInstance: boolean;
   sideOpen: boolean;
-  /** Abre «Nueva tarea o buscar», en un proyecto si se dice. */
+  /** Con proyecto, una conversación nueva en él; sin decirlo, «Nueva tarea o buscar» (⌘K). */
   onNewTask: (projectId?: string) => void;
   /** «En marcha» abierta. */
   running: boolean;
@@ -230,7 +234,7 @@ export function Sidebar({
       {/* La ventana se arrastra desde aquí (lo que no es botón); en macOS, los semáforos van al principio. */}
       <header className="nav-head" data-tauri-drag-region="deep">
         <div className="nav-brand">
-          <BrandMark />
+          <BrandMark live={active > 0} />
           <BrandWord />
           {testInstance && (
             <em className="test-tag" title="Instancia de prueba: base, memoria y skills aparte. Nada de lo que hagas aquí cambia tu Pilas.">
@@ -238,6 +242,7 @@ export function Sidebar({
             </em>
           )}
         </div>
+        <ThemeButton />
         <EdgeHandle panel="side" controls="nav-panel" label="Menú" tip={sideOpen ? "Dejar solo los íconos" : "Mostrar el menú completo"} kbd="Ctrl B" />
       </header>
       <div className="nav-top">
@@ -273,7 +278,7 @@ export function Sidebar({
         <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
           {groups.map((g) => (
             <Fragment key={g.project.id}>
-              <ProjectGroup g={g} openId={openId} besideId={besideId} current={route.kind === "project" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
+              <ProjectGroup g={g} openId={openId} besideId={besideId} current={route.kind === "project" && route.id === g.project.id} writing={route.kind === "new-task" && route.id === g.project.id} hold={hold} onNew={onNewTask} />
               {g.project.id === GENERAL && (
                 <button type="button" className="nav-link add" data-flip="agregar" aria-current={route.kind === "new-project" ? "page" : undefined} title="Abrir una carpeta que ya tienes o empezar un proyecto nuevo" onClick={() => (closeOverlay(), navigate({ kind: "new-project", focus: "open" }))}>
                   <Icon name="folderPlus" />

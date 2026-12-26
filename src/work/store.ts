@@ -342,6 +342,20 @@ function forgetTask(id: string) {
   set({ tasks, runs, tasksVersion: state.tasksVersion + 1 });
 }
 
+/** «Eliminaste…», con «Deshacer». Desde el chat (`taskTrashed`) se dice igual y dura más: puede que mires otra cosa. */
+function tellDeleted(done: Deleted[], ms = 8000) {
+  const changed = done.reduce((n, d) => n + d.changedFiles, 0);
+  const what = done.length === 1 ? `Eliminaste «${done[0].title}»` : `Eliminaste ${done.length} tareas`;
+  const kept = changed ? `. Lo que cambió en ${changed === 1 ? "1 archivo" : `${changed} archivos`} se queda en la carpeta.` : ".";
+  notify(what + kept, {
+    ms,
+    undo: () =>
+      void Promise.all(done.map((d) => restoreTask(d.token).then(noteTask)))
+        .then(() => notify(done.length === 1 ? "La tarea volvió." : "Las tareas volvieron."))
+        .catch((e) => notify(String(e), { tone: "error" })),
+  });
+}
+
 /**
  * Eliminar tareas (docs/UX-INICIO-Y-NAVEGACION.md: nada de confirmaciones que bloquean; «Deshacer»
  * 8 s o Ctrl+Z). Las que trabajan no se tocan (Rust lo dice). Devuelve cuántas eliminó.
@@ -358,24 +372,13 @@ export async function deleteTasksNoted(list: { id: string; title: string }[]): P
       if (needsRestart(e)) break;
     }
   }
-  if (done.length) {
-    const changed = done.reduce((n, d) => n + d.changedFiles, 0);
-    const what = done.length === 1 ? `Eliminaste «${done[0].title}»` : `Eliminaste ${done.length} tareas`;
-    const kept = changed ? `. Lo que cambió en ${changed === 1 ? "1 archivo" : `${changed} archivos`} se queda en la carpeta.` : ".";
-    notify(what + kept, {
-      ms: 8000,
-      undo: () =>
-        void Promise.all(done.map((d) => restoreTask(d.token).then(noteTask)))
-          .then(() => notify(done.length === 1 ? "La tarea volvió." : "Las tareas volvieron."))
-          .catch((e) => notify(String(e), { tone: "error" })),
-    });
-  }
+  if (done.length) tellDeleted(done);
   if (failed.length) notify(`No se pudo eliminar: ${failed.join(" · ")}`, { tone: "error" });
   return done.length;
 }
 
 /**
- * Archivar un proyecto (menú y su encabezado): sin confirmar, con «Deshacer». Sale del menú y queda en
+ * Archivar un proyecto (desde su Ficha): sin confirmar, con «Deshacer». Sale del menú y queda en
  * «Archivados»; si lo estabas viendo, vas a Inicio. No se puede con tareas trabajando (Rust lo dice).
  */
 export async function archiveProjectNoted(p: { id: string; name: string }): Promise<boolean> {
@@ -387,7 +390,7 @@ export async function archiveProjectNoted(p: { id: string; name: string }): Prom
   }
   await refreshProjects();
   const r = currentRoute();
-  if ((r.kind === "project" && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
+  if (((r.kind === "project" || r.kind === "new-task") && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
   notify(`Archivaste «${p.name}». Sus tareas y conversaciones se conservan.`, {
     ms: 8000,
     undo: () => void unarchiveProjectNoted(p.id).catch((e) => notify(String(e), { tone: "error" })),
@@ -467,6 +470,12 @@ function onEvent(ev: AppEvent) {
       return;
     case "taskDeleted":
       forgetTask(ev.taskId);
+      return;
+    case "taskTrashed":
+      tellDeleted([ev.deleted], 20_000);
+      return;
+    case "projectsChanged":
+      void refreshProjects().catch(() => undefined);
       return;
     case "inboxChanged":
       refreshInbox();

@@ -635,7 +635,7 @@ pub struct NewRun {
     pub permission_mode: Option<String>,
     /// Continuar esta conversación (p. ej. una tarea ya hecha o importada) en vez de empezar una.
     pub session_file: Option<String>,
-    /// `user` (por defecto) | `routine`.
+    /// `user` (por defecto) | `routine` | `chat` (la empezó otra conversación: operate.rs).
     pub origin: Option<String>,
     /// `claude_code`: el modelo le pasa el trabajo a Claude Code (F2.7).
     pub via: Option<String>,
@@ -1402,7 +1402,7 @@ impl Db {
             }
         }
         let origin = input.origin.clone().unwrap_or_else(|| "user".into());
-        if !["user", "routine"].contains(&origin.as_str()) {
+        if !["user", "routine", "chat"].contains(&origin.as_str()) {
             return Err(format!("origen desconocido: {origin}"));
         }
         let via = input.via.clone().filter(|v| !v.is_empty());

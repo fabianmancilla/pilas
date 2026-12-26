@@ -332,15 +332,28 @@ fn level_map(ok: &[String]) -> serde_json::Map<String, Value> {
 }
 
 /// Plantillas que se apagan con `enable_thinking` y además aceptan niveles (Qwen4): sin mandar el nivel,
-/// razonarían siempre con el suyo por defecto, elija lo que elija quien usa Pilas.
+/// razonarían siempre con el suyo por defecto, elija lo que elija quien usa Pilas. Apagado no se ofrece, aunque la
+/// plantilla lo deje: sin razonar, Qwen4 dijo haber creado y borrado cosas sin usar ninguna herramienta (2 de 5
+/// vueltas; razonando, 0 de 4). Lo más rápido es «bajo». Los ayudantes, que solo escriben texto, sí lo apagan
+/// (engine/lib/thinking.ts › quickReasoning).
 fn switch_and_levels(ok: &[String], preserve: bool) -> (Value, Value) {
     let mut map = level_map(ok);
-    map.remove("off"); // apagado lo dice `enable_thinking`; mandar las dos cosas es un error de la plantilla
+    map.insert("off".into(), Value::Null);
     let mut kwargs = json!({ "enable_thinking": { "$var": "thinking.enabled" }, "reasoning_effort": { "$var": "thinking.effort", "omitWhenOff": true } });
     if preserve {
         kwargs["preserve_thinking"] = json!(true);
     }
     (Value::Object(map), json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": kwargs }))
+}
+
+/// No se ofrece apagarlo: porque su plantilla no deja, o porque ya tiene niveles (`switch_and_levels`).
+pub(crate) fn always_thinks(thinking: Thinking, niveles: Option<&[String]>) -> bool {
+    let Some(n) = niveles.filter(|n| !n.is_empty()) else { return false };
+    match thinking {
+        Thinking::None => false,
+        Thinking::ReasoningEffort => !n.iter().any(|x| x == "none"),
+        Thinking::Qwen | Thinking::EnableThinking => true,
+    }
 }
 
 pub(crate) fn thinking_for(m: &LocalModel, template: Option<&str>) -> Thinking {
@@ -1505,7 +1518,7 @@ pub fn model_view(m: &LocalModel, info: Option<&GgufInfo>, problema: Option<Stri
         aceleracion: acceleration_of(m, info),
         adaptador: m.adaptador.is_some(),
         razona: thinking != Thinking::None,
-        siempre_razona: thinking == Thinking::ReasoningEffort && m.niveles.as_ref().is_some_and(|n| !n.is_empty() && !n.iter().any(|x| x == "none")),
+        siempre_razona: always_thinks(thinking, m.niveles.as_deref()),
         muestreo,
         medido: m.medido.clone(),
         memoria_mb: m.medicion.as_ref().and_then(|x| x.memoria_mb).or(seen_mb),
@@ -2051,11 +2064,22 @@ pub(crate) mod tests {
         glimmer.model.niveles = Some(["low", "medium", "high", "xhigh"].map(String::from).to_vec());
         let g = &provider_json(&[glimmer], 9123, "llave")["models"][0]["thinkingLevelMap"];
         assert_eq!(*g, json!({ "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }));
-        // Qwen4: se apaga con `enable_thinking` y el nivel va aparte; apagado, sin nivel.
+        // Qwen4: el nivel va aparte de `enable_thinking`. Apagado no se ofrece; sin nivel (los ayudantes), sí se apaga.
         let mut q4 = qwen();
         q4.model.niveles = Some(["low", "high", "xhigh"].map(String::from).to_vec());
         let q = &provider_json(&[q4], 9123, "llave")["models"][0];
-        assert_eq!(q["thinkingLevelMap"], json!({ "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": "xhigh", "max": null }));
+        assert_eq!(q["thinkingLevelMap"], json!({ "off": null, "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": "xhigh", "max": null }));
+        let (n, none) = (["low", "high"].map(String::from), ["none", "low"].map(String::from));
+        for (t, levels, want) in [
+            (Thinking::Qwen, Some(&n[..]), true),
+            (Thinking::EnableThinking, Some(&n[..]), true),
+            (Thinking::ReasoningEffort, Some(&n[..]), true),
+            (Thinking::ReasoningEffort, Some(&none[..]), false),
+            (Thinking::Qwen, None, false),
+            (Thinking::None, Some(&n[..]), false),
+        ] {
+            assert_eq!(always_thinks(t, levels), want, "{t:?} {levels:?}");
+        }
         assert_eq!(
             q["compat"],
             json!({ "thinkingFormat": "chat-template", "chatTemplateKwargs": { "enable_thinking": { "$var": "thinking.enabled" }, "reasoning_effort": { "$var": "thinking.effort", "omitWhenOff": true }, "preserve_thinking": true } })

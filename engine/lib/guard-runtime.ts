@@ -10,7 +10,16 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { MODES, type Mode } from "./policy.ts";
 
 export type Decision = "once" | "session" | "deny";
-export type AskRequest = { who: string; reason: string; detail: string; key: string; tool: string };
+/** `confirm`: no es un permiso para una clase de acción, sino el sí a esto en particular (lib/operar.ts): la tarjeta no
+ *  ofrece «en esta sesión». */
+export type AskRequest = { who: string; reason: string; detail: string; key: string; tool: string; confirm?: boolean };
+/** Las opciones de la tarjeta (las pinta src/ui/work/Work.tsx › PermissionCard). */
+export const ASK_ONCE = "Permitir una vez";
+export const ASK_SESSION = "Permitir en esta sesión";
+export const ASK_DENY = "Rechazar";
+export const askOptions = (req: AskRequest): string[] => (req.confirm ? [ASK_ONCE, ASK_DENY] : [ASK_ONCE, ASK_SESSION, ASK_DENY]);
+export const askTitle = (req: AskRequest): string => `🔐 ${req.who} quiere ${req.reason}:\n${req.detail}`;
+export const decisionOf = (choice: unknown): Decision => (choice === ASK_ONCE ? "once" : choice === ASK_SESSION ? "session" : "deny");
 /** `gone` se aborta cuando ya nadie espera la respuesta (detenida, corregida, murió su proceso). */
 export type Asker = (req: AskRequest, gone: AbortSignal) => Promise<Decision>;
 

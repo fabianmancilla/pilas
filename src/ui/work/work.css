@@ -3,6 +3,8 @@
  * permisos, la línea de estado y la caja de escribir. Solo tokens de tokens.css; nombres propios
  * (.wcard, .wdiff, .lines-delta) porque App.css ya usa .card, .diff y .delta.
  */
+/* Lo que se desplaza se desvanece al llegar al encabezado y a la caja de escribir (`--dock-h`, medida en Task.tsx). */
+.stream:is(.conv-scroll, .results-stream) { --fade-top: calc(var(--cab-pad, 0px) - 8px); --fade-bottom: var(--dock-h, 120px); }
 /* La columna de la conversación: se desplaza sola; la línea de estado y la caja quedan fijas abajo.
    Su ancho se mide contra el área de la conversación (container `conv`), no contra la ventana: crece y
    encoge sola al abrir o cerrar el menú y el Contexto (docs/UX-CONVERSACION.md §15). */
@@ -10,7 +12,7 @@
 .stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; padding: 18px 20px 28px; }
 .conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
 .me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in 240ms var(--ease-out) both; }
-.me > div { padding: 10px 15px; border-radius: var(--r-l) var(--r-l) var(--r-s) var(--r-l); background: var(--pick); color: var(--text); font-size: var(--fs, 14px); line-height: 1.5; overflow-wrap: anywhere; }
+.me > div { padding: 10px 15px; border-radius: var(--r-m); background: var(--pick); color: var(--text); font-size: var(--fs, 14px); line-height: 1.5; overflow-wrap: anywhere; }
 .me > small { font-size: var(--fs-meta); color: var(--faint); }
 .me.is-choice > div::before { content: "Elegiste: "; color: var(--text); font-weight: var(--w-name); }
 .say { font-size: var(--fs, 14px); line-height: 1.65; color: var(--text); overflow-wrap: break-word; }
@@ -39,16 +41,16 @@
 .step .tag { height: 20px; padding: 0 7px; font-size: var(--fs-meta); }
 .step.quiet { color: var(--muted); }
 .step.is-run { color: var(--text); }
-.step.is-run > .filo { height: 14px; }
+.step.is-run > .filo { --s: 16px; }
 .step.is-fail { color: var(--err); }
 .step.is-fail > .ic { color: var(--err); }
 .step-detail { grid-column: 3 / -1; padding: 2px 0 6px; }
 .live-step { margin-top: -2px; }
-.out { margin: 0; padding: 8px 10px; border-radius: var(--r-m); background: var(--well-bg); box-shadow: var(--sh-well); font: var(--fs-meta)/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.out { margin: 0; padding: 8px 10px; border-radius: var(--r-m); background: var(--sunken); box-shadow: var(--sh-well); font: var(--fs-meta)/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .out .cmd { display: block; margin-bottom: 4px; color: var(--text); }
 .out .cmd::before { content: "> "; color: var(--faint); }
 .out-foot { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: var(--fs-meta); color: var(--muted); }
-.wcard { display: grid; gap: 8px; min-width: 0; padding: 11px 14px 12px; border: 1px solid var(--hairline); border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); }
+.wcard { display: grid; gap: 10px; min-width: 0; padding: 14px 18px 16px; border: 0; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); }
 .wcard-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-ui); color: var(--text-2); }
 .wcard-head > .ic { color: var(--muted); }
 .wcard-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-name); color: var(--text); }
@@ -56,7 +58,7 @@
 .lines-delta { font: var(--w-read) var(--fs-meta) var(--mono); white-space: nowrap; }
 .lines-delta .plus { color: var(--ok); }
 .lines-delta .minus { color: var(--err); margin-left: 4px; }
-.wdiff { margin: 0; overflow: hidden; border-radius: var(--r-m); background: var(--well-bg); box-shadow: var(--sh-well); font: var(--fs-meta)/1.6 var(--mono); }
+.wdiff { margin: 0; overflow: hidden; border-radius: var(--r-m); background: var(--sunken); box-shadow: var(--sh-well); font: var(--fs-meta)/1.6 var(--mono); }
 .wdiff > div { padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .wdiff > .d-add { background: var(--add-bg); color: var(--add-ink); }
 .wdiff > .d-del { background: var(--del-bg); color: var(--err-ink); }
@@ -64,8 +66,8 @@
 .wdiff > .d-add::before { content: "+"; }
 .wdiff > .d-del::before { content: "−"; }
 .wdiff > .d-ctx::before { content: " "; }
-.prev { margin: 0; padding: 8px 10px; border-radius: var(--r-m); background: var(--well-bg); box-shadow: var(--sh-well); font-size: var(--fs-ui); line-height: 1.5; color: var(--text-2); }
-.wcard.is-fail { border-color: var(--err-line); }
+.prev { margin: 0; padding: 8px 10px; border-radius: var(--r-m); background: var(--sunken); box-shadow: var(--sh-well); font-size: var(--fs-ui); line-height: 1.5; color: var(--text-2); }
+
 .wcard.is-fail .wcard-head > .ic { color: var(--err); }
 .wcard-acts { display: flex; justify-content: flex-end; align-items: center; gap: 14px; flex-wrap: wrap; }
 .wcard-acts .note { margin-right: auto; font-size: var(--fs-meta); color: var(--muted); }
@@ -93,7 +95,7 @@
 .pick { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; font: var(--fs-meta) var(--font); color: var(--muted); cursor: pointer; }
 .pick:hover { background: var(--hover); color: var(--text-2); }
 .pick .ic { width: 12px; height: 12px; }
-.jump { position: absolute; left: 50%; top: -18px; transform: translate(-50%, -100%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-l); background: var(--card); color: var(--text-2); box-shadow: var(--sh-md); font: var(--w-name) var(--fs-meta) var(--font); cursor: pointer; animation: rise-in 240ms var(--ease-out) both; }
+.jump { position: absolute; left: 50%; top: -18px; transform: translate(-50%, -100%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--pop); color: var(--text-2); box-shadow: var(--sh-md); font: var(--w-name) var(--fs-meta) var(--font); cursor: pointer; animation: rise-in 240ms var(--ease-out) both; }
 .outview { position: absolute; inset: var(--cab-pad, 0px) 0 0; z-index: 8; display: flex; flex-direction: column; border-radius: 0 0 var(--r-l) var(--r-l); background: var(--lienzo-bg); animation: fade-in var(--t-move) var(--ease-out); }
 .outview-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px 20px; border-bottom: 1px solid var(--hairline); }
 .outview-head b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-name) var(--fs-body) var(--font); }
@@ -161,7 +163,7 @@
 .away-bar .iconbtn { flex: none; }
 
 /* ===== Subagentes en la conversación (§12): estado, qué hace ahora, sus pasos con hora ===== */
-.sa-group { display: grid; gap: 8px; padding: 10px; border-radius: var(--r-l); background: var(--card); box-shadow: var(--sh-card); }
+.sa-group { display: grid; gap: 10px; padding: 12px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); }
 .sa-group.is-one { padding: 6px; }
 .sa-ghead { display: flex; align-items: center; gap: 8px; padding: 2px 4px; font-size: var(--fs-ui); color: var(--text-2); }
 .sa-ghead > .ic { color: var(--muted); }
@@ -174,7 +176,7 @@
 .sa-time { flex: none; margin-left: auto; font: var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
 .sa-now { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-ui); color: var(--text); }
 .sa-now > .ic { flex: none; color: var(--accent); }
-.sa-now > .filo { height: 14px; margin: 0 3px; }
+.sa-now > .filo { --s: 16px; }
 .sa-now .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sa-now .ago { flex: none; font-size: var(--fs-meta); color: var(--muted); }
 .sa-now.is-quiet .ago { color: var(--warn-ink); font-weight: var(--w-read); }
@@ -313,8 +315,8 @@
 .md .md-img { display: block; max-width: 100%; height: auto; margin: 0.6em 0 1em; border-radius: var(--r-m); }
 
 /* Estado bajo la caja: una línea discreta (punto de color + texto pequeño) y sus acciones como íconos. */
-.sline { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: -4px; padding-left: 2px; color: var(--muted); font-size: var(--fs-meta); }
-.sline > .filo { height: 14px; margin-right: 2px; }
+.sline { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: -2px; padding-left: 2px; color: var(--muted); font-size: var(--fs-meta); }
+.sline > .filo { margin-right: 2px; }
 .sline .lbl { flex: none; font-weight: var(--w-name); color: var(--text-2); }
 .sline .what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sline .what b { font-weight: var(--w-name); color: var(--text-2); }
@@ -325,7 +327,7 @@
 .sline.s-need .lbl, .sline.s-need .what b { color: var(--warn-ink); }
 .sline.s-fail .lbl { color: var(--err-ink); }
 .sline.arrive > .filo { animation: filo-in 520ms var(--ease-spring); }
-@keyframes filo-in { from { transform: scaleY(0.2); } }
+@keyframes filo-in { from { transform: scale(0.4); } }
 
 /* Junto a la caja, solo dos: enviar (o encolar) y detener. */
 .compose .btns { display: flex; gap: 8px; padding-bottom: 2px; }
@@ -360,8 +362,8 @@
 /* Visor (src/ui/work/Visor.tsx): los archivos que menciona o entrega el agente, como tarjetas; un clic
    los abre en el panel de vista previa. */
 .vf-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 2px; }
-.vf-card { display: inline-flex; align-items: center; gap: 10px; max-width: 300px; min-width: 0; padding: 6px 12px 6px 6px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-xs); font: var(--fs-ui) var(--font); color: var(--text-2); text-align: left; cursor: pointer; }
-.vf-card:hover { border-color: var(--border-strong); color: var(--text); }
+.vf-card { display: inline-flex; align-items: center; gap: 10px; max-width: 300px; min-width: 0; padding: 8px 14px 8px 8px; border: 0; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-xs); font: var(--fs-ui) var(--font); color: var(--text-2); text-align: left; cursor: pointer; }
+.vf-card:hover { color: var(--text); }
 .vf-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vf-thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); }
 .vf-card.is-image { flex-direction: column; align-items: stretch; gap: 6px; width: 200px; padding: 4px 4px 8px; }
@@ -370,7 +372,7 @@
 .vf-meta { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .vf-card.is-image .vf-meta { padding: 0 6px; }
 .vf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-name); color: var(--text); }
-.vf-kind { color: var(--faint); font-variant-numeric: tabular-nums; }
+.vf-kind { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .md a.md-file, .md code.md-file { cursor: pointer; }
 .md code.md-file { text-decoration: underline dotted; text-underline-offset: 3px; }
 .md code.md-file:hover { color: var(--text); }
@@ -394,9 +396,9 @@
 /* El aviso de «mientras no estabas» flota con volumen, no pegado a lo de abajo. */
 .away-bar { margin-bottom: 14px; background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-glass); }
 /* Las cajas que el modelo pone dentro de una respuesta (resultado, aviso) llevan el volumen de tarjeta. */
-.say .blk { border: 1px solid var(--hairline); background: var(--card); box-shadow: var(--sh-card); }
+.say .blk { border: 0; background: var(--card); box-shadow: var(--sh-card); }
 .say .note-blk { box-shadow: var(--sh-xs); }
-/* Traza del riel: una línea continua con una marca por parte; tu mensaje lleva la marca azul. */
+/* Traza del riel: una línea continua con una marca por parte; tu mensaje lleva la marca lila. */
 .conv-col { --line: 49px; }
 .tp::before { content: ""; position: absolute; left: var(--line); top: 0; bottom: 0; width: 1px; background: var(--border); }
 .tp::after { content: ""; position: absolute; left: calc(var(--line) - 2px); top: calc(7px + 0.62em); width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
@@ -408,26 +410,22 @@
 }
 /* Dos voces: la tuya, un bloque de tinta a la derecha con tu etiqueta; la de Pilas, su marca sobre prosa plana. */
 .me { max-width: min(76%, 640px); gap: 5px; }
-.me > div { padding: 10px 14px 12px; border-radius: var(--r-m) var(--r-m) var(--r-s) var(--r-m); font-weight: var(--w-read); font-size: 1em; background: var(--me-bg); color: var(--me-ink); }
+.me > div { padding: 11px 16px 12px; border-radius: var(--r-m); box-shadow: var(--sh-xs); font-weight: var(--w-read); font-size: 1em; background: var(--me-bg); color: var(--me-ink); }
 .who { display: flex; align-items: center; gap: 6px; font: var(--w-name) var(--fs-meta)/1 var(--font); color: var(--muted); }
 /* La marca de Pilas va quieta sobre la prosa, con aire arriba y abajo (no se pega al primer renglón). */
 .who.pilas { gap: 7px; margin: 6px 0; color: var(--text); }
-.who.pilas .brand-mark { width: 18px; height: 18px; }
+
 .tp.k-say { padding-top: 8px; padding-bottom: 10px; }
 .tp { padding: 9px 0; }
 .tp-b { gap: 8px; }
 .tp-b > .who + * { margin-top: 0; }
-/* Barra de escribir flotante: la cápsula 3D sobre la conversación, con un desvanecido hacia el papel. */
+/* Barra de escribir flotante: una cápsula de vidrio sobre la conversación, que se desvanece antes de llegar a ella. */
 /* Sin el anclaje del navegador: al plegar un turno subía la vista entera (WebView2; WKWebView no lo tiene). La
    conversación cuida su lugar sola (chat.tsx). */
 .stream.conv-scroll { padding-top: calc(var(--cab-pad, 0px) + 18px); padding-bottom: 190px; overflow-anchor: none; }
 .conv-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 44px 20px 10px; border-top: 0; pointer-events: none; }
-/* Lo que pasa detrás de la caja se empaña poco a poco. Va en su propia capa: con el desenfoque en el contenedor,
-   la bandeja y las listas de adentro no podrían tener el suyo. */
-.conv-dock::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 0 0 var(--r-l) var(--r-l); background: linear-gradient(transparent, color-mix(in srgb, var(--lienzo-bg) 84%, transparent) 62%); -webkit-backdrop-filter: blur(13px); backdrop-filter: blur(13px); -webkit-mask-image: linear-gradient(transparent, #000 46%); mask-image: linear-gradient(transparent, #000 46%); }
-:root[data-glass="solid"] .conv-dock::before { background: linear-gradient(transparent, var(--lienzo-bg) 46%); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .conv-dock-in { pointer-events: auto; gap: 8px; }
-.compose { position: relative; display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 7px; border-radius: var(--r-l); background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
+.compose { position: relative; display: flex; align-items: flex-end; gap: 6px; padding: 7px 8px 7px 12px; border-radius: var(--r-cap); background: var(--cap-bg); box-shadow: var(--sh-cap); transition: box-shadow var(--t-quick); }
 .compose:focus-within { box-shadow: var(--sh-cap), var(--focus-halo); }
 .compose textarea { height: 36px; min-height: 36px; padding: 7px 4px 7px 8px; border-radius: 0; background: none; box-shadow: none; }
 .compose textarea:focus { outline: none; }
@@ -436,10 +434,10 @@
    mandar (la única tecla con relieve). */
 .compose .iconbtn.cbtn .ic { width: 20px; height: 20px; stroke-width: 1.7; }
 .compose .iconbtn.cbtn--send .ic { stroke-width: 2.1; }
-.compose .iconbtn.cbtn { width: 36px; height: 36px; border-radius: var(--r-m); color: var(--text-2); background: none; box-shadow: none; transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease; }
-.compose .iconbtn.cbtn:hover { color: var(--text); background: var(--sunken); }
+.compose .iconbtn.cbtn { width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); background: none; box-shadow: none; transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease; }
+.compose .iconbtn.cbtn:hover { color: var(--text); background: var(--hover); }
 .compose .iconbtn.cbtn:active { transform: scale(0.94); }
-.compose .iconbtn.cbtn--stop { margin-left: 4px; color: var(--text); background: var(--well-bg); box-shadow: var(--sh-well); }
+.compose .iconbtn.cbtn--stop { margin-left: 4px; color: var(--text); background: var(--sunken); box-shadow: var(--sh-well); }
 .compose .iconbtn.cbtn--stop:hover { color: var(--err); background: var(--err-soft); }
 .compose .iconbtn.cbtn--send { margin-left: 4px; color: var(--kp-ink); background: var(--kp-bg); box-shadow: var(--sh-kp); }
 .compose .iconbtn.cbtn--send:hover { color: var(--kp-ink); background: var(--kp-bg-hover); }
@@ -452,37 +450,38 @@
 .conv-dock .sline { font-size: var(--fs-status); padding: 0 10px; }
 .conv-dock .sline .t { font-size: var(--fs-meta); }
 
-/* Decisión: la pregunta que te espera. Se distingue por estar más arriba que lo demás (sombra) y por el tamaño de
-   la pregunta; el naranja va solo en su ícono. Las opciones, renglones con radio y su razón. */
-.dec { display: grid; gap: 10px; min-width: 0; padding: 20px 22px 14px; border-radius: var(--r-l); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
+/* Decisión: la pregunta que te espera. Es la única tarjeta con color de la conversación, y el tamaño de la pregunta manda;
+   el durazno va solo en su ícono. Las opciones, píldoras con radio y su razón. */
+.dec { display: grid; gap: 12px; min-width: 0; padding: 18px 20px 16px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
 .dec-head { display: flex; align-items: center; gap: 8px; }
 .dec-left { display: inline-flex; align-items: center; gap: 4px; font: var(--w-name) var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--warn-ink); }
 .dec-q { margin: 0 0 6px; font: var(--w-lead) var(--fs-lead)/1.2 var(--font); letter-spacing: var(--ls-hero); text-wrap: balance; color: var(--text); overflow-wrap: anywhere; }
 .dec-detail.out { max-height: 160px; overflow: auto; }
-.dec-opts { position: relative; z-index: 0; display: grid; border-top: 1px solid var(--hairline); }
-.dopt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 46px; padding: 7px 8px 7px 6px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: none; text-align: left; cursor: pointer; color: var(--text-2); font: inherit; transition: background var(--t-quick), color var(--t-quick); }
+/* Lo que se confirma se lee completo: casi siempre cabe sin desplazar. */
+.dec-detail.out--text { max-height: min(46vh, 420px); padding: 12px 14px; }
+.dec-opts { position: relative; z-index: 0; display: grid; gap: 9px; }
+.dopt { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 52px; padding: 9px 16px 9px 16px; border: 0; border-radius: var(--r-cap); background: var(--card); box-shadow: var(--sh-xs); text-align: left; cursor: pointer; color: var(--text-2); font: inherit; transition: background var(--t-quick), color var(--t-quick); }
 .dopt { position: relative; }
-.dopt::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--pick); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--t-move) var(--ease-out); }
-.dopt.is-on::before { transform: none; }
-.dopt:hover:not(:disabled) { background: var(--hover); }
+.dopt::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--pick); opacity: 0; transition: opacity var(--t-quick); }
+.dopt:is(.is-on, :hover:not(:disabled))::before { opacity: 1; }
 .dopt .k { transition: transform var(--t-move) var(--ease-spring); }
 .dopt:hover:not(:disabled) .k { transform: translateY(-1px); }
 .dopt:active:not(:disabled) .k { transform: translateY(1px); transition-duration: var(--t-press); }
 .dopt:disabled { cursor: default; opacity: 0.7; }
-.dopt .radio { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); display: grid; place-items: center; transition: box-shadow var(--t-press); }
+.dopt .radio { width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); display: grid; place-items: center; transition: box-shadow var(--t-press); }
 .dopt .radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); transform: scale(0); transition: transform var(--t-press) var(--ease-spring); }
 .dopt.is-on .radio { box-shadow: inset 0 0 0 1.5px var(--text); }
 .dopt.is-on .radio::after { transform: none; }
 .dopt .l { display: grid; gap: 2px; min-width: 0; }
 .dopt .l b { font-weight: var(--w-name); color: var(--text); font-size: var(--fs-body); overflow-wrap: anywhere; }
-.dopt .l span { font-size: var(--fs-ui); color: var(--muted); }
+.dopt .l span { font-size: var(--fs-ui); color: var(--text-2); }
 .dopt .dside { display: flex; align-items: center; gap: 8px; }
 .dopt .rec { display: inline-flex; align-items: center; gap: 5px; font: var(--w-read) var(--fs-meta)/1 var(--font); color: var(--muted); }
 .dopt .k { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); font: var(--w-name) var(--fs-micro) var(--mono); }
 .dopt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.dec-foot { display: flex; align-items: center; gap: 10px; min-height: 22px; font-size: var(--fs-meta); color: var(--muted); }
+.dec-foot { display: flex; align-items: center; gap: 10px; min-height: 22px; font-size: var(--fs-meta); color: var(--text-2); }
 .dec-foot > :first-child:not(.dec-keys) { flex: 1 1 auto; }
-.dec-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; color: var(--faint); }
+.dec-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; color: inherit; }
 .dec-keys kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-xs); background: var(--sunken); font: var(--w-name) var(--fs-micro) var(--mono); color: var(--muted); }
 
 /* Turno: una línea quieta arriba (cuándo, cuánto, cuántos pasos, cuántos archivos) que pliega todo el turno. */
@@ -516,6 +515,13 @@
 .pile > .is-day { margin-top: 5px; }
 .pile > button:hover { background: var(--text); }
 .pile > .is-at { background: var(--text-2); }
+/* Con poco ancho, «Recomendada» baja: la opción se lee a lo ancho. */
+@container conv (max-width: 560px) {
+  .dec { padding-inline: 14px; }
+  .dopt { grid-template-columns: 20px minmax(0, 1fr); }
+  .dopt .dside { grid-column: 2; }
+  .dopt .dside .k { display: none; }
+}
 @container tarea (max-width: 860px) {
   .pile { display: none; }
   .acta-d > i { display: none; }
@@ -538,7 +544,7 @@
 .load-btn .on { stroke: var(--text-2); stroke-linecap: round; transition: stroke-dasharray var(--t-emph) var(--ease-out); }
 .load-btn.is-full .on { stroke: var(--warn); }
 /* El resumen para seguir en otra ya está: lo último de la conversación. */
-.handoff { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 8px 0 0 58px; padding: 12px 12px 12px 16px; border-radius: var(--r-l); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out); }
+.handoff { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 8px 0 0 58px; padding: 12px 12px 12px 18px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); animation: rise-in var(--t-move) var(--ease-out); }
 .handoff p { flex: 1 1 260px; margin: 0; font-size: var(--fs-ui); color: var(--text-2); }
 /* Buscar aquí y el índice de turnos (ConvFind.tsx): vidrio en la esquina, donde estaba la pila. */
 .find { position: absolute; top: calc(var(--cab-pad, 0px) + 10px); right: 14px; z-index: 6; display: flex; flex-direction: column; width: min(420px, calc(100% - 28px)); max-height: max(180px, calc(100% - var(--cab-pad, 0px) - 210px - var(--tray-h, 0px))); border-radius: var(--r-l); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-float); transform-origin: 100% 0; animation: find-open var(--t-move) var(--ease-out); }
@@ -581,7 +587,7 @@
 
 /* ===== v1 · Presencia (fase 3) ===== */
 /* En silencio: la línea de estado lo dice en ámbar (mono, tabular); a los 4 min, «¿se colgó?» más fuerte. */
-.sline .quiet { flex: none; color: var(--warn); font-weight: var(--w-read); }
+.sline .quiet { flex: none; color: var(--warn-ink); font-weight: var(--w-read); }
 /* Lo que hace se corta con «…»; el aviso de silencio no: va fuera del recorte. */
 .sline .what { display: flex; align-items: center; gap: 6px; }
 .sline .what > :is(.act, b) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

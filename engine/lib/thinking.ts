@@ -20,8 +20,11 @@ export type Choices = { levels: Level[]; switch: boolean; alias: Partial<Record<
 
 /** El nivel de los ayudantes (títulos, retrospectiva, cuidado de la memoria): el más bajo que el modelo
  *  admite, explícito. Con `complete` (sin nivel) Pi manda «sin razonar», y z.ai documenta que
- *  GLM-5.4/5.3 lo rechazan con error (por ahora el plan de código lo acepta). */
+ *  GLM-5.4/5.3 lo rechazan con error (por ahora el plan de código lo acepta).
+ *  Un local que se apaga con `enable_thinking` va apagado aunque en las tareas no se ofrezca (Qwen4, local.rs ›
+ *  switch_and_levels): un ayudante solo escribe texto, no dice haber hecho algo. */
 export function quickReasoning(model: any): { reasoning?: Level } {
+  if (model?.compat?.chatTemplateKwargs?.enable_thinking) return {};
   let levels: string[] = [];
   try {
     levels = model?.reasoning ? (getSupportedThinkingLevels(model) as string[]) : [];

@@ -10,7 +10,8 @@ import { resolveTs } from "./ts-resolve.mjs";
 
 // store.ts y describe.ts importan sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
-const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, partialArgs, testCounts } = await import("../../src/ui/work/describe.ts");
+const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, operateLink, partialArgs, testCounts } = await import("../../src/ui/work/describe.ts");
+const { routeOf } = await import("../../src/nav.ts");
 const { editDiff, groupItems } = await import("../../src/ui/work/group.ts");
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
 const { creationsOf, localApps, officeOutputs, previewUrl, relTo, vistaOrigin, withBase } = await import("../../src/ui/work/creations.ts");
@@ -34,6 +35,21 @@ caso("rutas cortas", () => {
   assert.equal(leaf("C:\\Users\\usuario\\dev\\pilas\\src\\api.ts"), "src/api.ts");
   assert.equal(leaf("api.ts"), "api.ts");
   assert.equal(leaf(""), ".");
+});
+
+caso("rutinas, tareas y proyectos: qué hizo y qué se abre", () => {
+  const made = "Rutina creada: [Precios](pilas://rutina/rt-1) · todos los días a las 8:00";
+  const t = tool("routine_manage", { action: "create", title: "Precios" }, made);
+  assert.equal(describeTool(t).title, "Creó la rutina «Precios»");
+  assert.equal(operateLink(t), "pilas://rutina/rt-1");
+  assert.equal(describeTool(tool("routine_manage", { action: "create", title: "Precios" }, "", "running")).act, "Crea la rutina «Precios»");
+  const no = tool("task_manage", { action: "delete", task: "t-0my3vb2agtc1pmiec" }, "El usuario dijo que no a eliminar la tarea «Fotos»", "error");
+  assert.equal(describeTool(no).title, "No se hizo: eliminar la tarea", "un id no se enseña");
+  assert.equal(operateLink(no), undefined);
+  const list = tool("task_manage", { action: "list" }, "Tienda:\n- [Fotos](pilas://tarea/t-1)");
+  assert.deepEqual([describeTool(list).title, operateLink(list)], ["Revisó las tareas", undefined]);
+  assert.deepEqual(routeOf("pilas://tarea/t-1"), { kind: "task", id: "t-1" });
+  for (const bad of ["pilas://otra/1", "pilas://tarea/../x", "https://a.b/pilas://tarea/t-1", undefined]) assert.equal(routeOf(bad), null);
 });
 
 caso("un conector se lee igual con Claude Code y con GLM", () => {

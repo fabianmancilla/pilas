@@ -32,6 +32,7 @@ mod local_get;
 mod local_strata;
 mod memory;
 mod model;
+mod operate;
 mod pi;
 mod pi_update;
 mod platform;
@@ -154,9 +155,12 @@ pub fn run() {
             pi_update::start(db.clone(), pool.clone());
             claude_models::start(pool.clone());
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
-            app.manage(scheduler::Scheduler::start(db.clone(), pool));
+            let sched = scheduler::Scheduler::start(db.clone(), pool.clone());
+            let trash = Arc::new(work::Trash::default());
+            pool.set_operator(operate::Operator::new(db.clone(), &pool, &sched, sessions_root.clone(), trash.clone()));
+            app.manage(sched);
             app.manage(work::SessionsRoot(sessions_root.clone()));
-            app.manage(work::Trash::default());
+            app.manage(trash);
             // Lo eliminado en la sesión anterior ya no se puede deshacer: se vacía la papelera.
             let _ = std::fs::remove_dir_all(work::trash_dir(&sessions_root));
 
