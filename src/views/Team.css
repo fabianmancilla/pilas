@@ -275,7 +275,7 @@
 /* Falta el motor */
 .lm-engine { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--hairline); }
 .lm-engine > .ic { color: var(--warn); }
-.lm-engine b { font-size: var(--fs-body); }
+.lm-engine > b { font-size: var(--fs-body); }
 .lm-engine small { grid-column: 2 / -1; display: block; font-size: var(--fs-meta); color: var(--muted); line-height: 1.45; }
 .lm-engine code { font: var(--fs-meta) var(--mono); }
 .lm-engine small.lm-err { color: var(--err); }
