@@ -54,6 +54,9 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 
 - Las **rutinas** se programan escribiendo cuándo, como lo dirías: «cada lunes a las 9», «de lunes a viernes
   8:30», «el último viernes de cada mes».
+- También se las puedes pedir en el chat: «revisa los pendientes todos los lunes a las 9». Pilas te enseña la rutina
+  completa y la crea cuando dices que sí. Igual con las tareas («crea una tarea para…, y empiézala») y los proyectos:
+  desde un proyecto maneja lo suyo; desde General, lo de cualquiera que nombres.
 - Corren aunque la ventana esté cerrada. Por defecto solo pueden *mirar* (leer y revisar); si necesitan hacer
   algo más, te lo piden y tú decides.
 

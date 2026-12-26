@@ -427,6 +427,9 @@ export type AppEvent =
   | { kind: "runChanged"; run: Run }
   | { kind: "taskChanged"; task: Task }
   | { kind: "taskDeleted"; taskId: string; projectId: string }
+  /** Una conversación eliminó una tarea o cambió los proyectos (src-tauri/src/operate.rs). */
+  | { kind: "taskTrashed"; deleted: Deleted }
+  | { kind: "projectsChanged" }
   | { kind: "inboxChanged"; item: InboxItem | null }
   | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }

@@ -62,7 +62,7 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deleted {
     /// Para «Deshacer».
@@ -74,10 +74,15 @@ pub struct Deleted {
 
 /// Eliminar una tarea (no mientras trabaja). Se puede deshacer mientras Pilas siga abierta.
 #[tauri::command]
-pub async fn task_delete(pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Trash>, id: String) -> Result<Deleted, String> {
-    let t = pool.delete_task(&id)?;
+pub async fn task_delete(pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Arc<Trash>>, id: String) -> Result<Deleted, String> {
+    trash_task(&pool, &root.0, &trash, &id)
+}
+
+/// Lo que hace `task_delete`; también desde el chat (operate.rs).
+pub fn trash_task(pool: &Pool, sessions_root: &Path, trash: &Trash, id: &str) -> Result<Deleted, String> {
+    let t = pool.delete_task(id)?;
     let token = crate::ids::new_id("x");
-    let dir = trash_dir(&root.0).join(&token);
+    let dir = trash_dir(sessions_root).join(&token);
     let mut moved = Vec::new();
     for (i, f) in t.session_files.iter().enumerate() {
         if !f.exists() {
@@ -96,7 +101,7 @@ pub async fn task_delete(pool: PoolState<'_>, root: State<'_, SessionsRoot>, tra
 
 /// «Deshacer» de `task_delete`.
 #[tauri::command]
-pub async fn task_restore(db: DbState<'_>, pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Trash>, token: String) -> Result<Task, String> {
+pub async fn task_restore(db: DbState<'_>, pool: PoolState<'_>, root: State<'_, SessionsRoot>, trash: State<'_, Arc<Trash>>, token: String) -> Result<Task, String> {
     let (t, moved) = trash.0.lock().map_err(|_| "papelera bloqueada")?.remove(&token).ok_or("ya no se puede deshacer")?;
     for (orig, now) in &moved {
         if let Err(e) = move_file(now, orig) {
@@ -266,10 +271,15 @@ pub async fn task_update(db: DbState<'_>, pool: PoolState<'_>, id: String, patch
 /// de columna, sus ejecuciones terminadas se cierran (a Hecha = aceptar; a Siguiente = descartar).
 #[tauri::command]
 pub async fn task_move(db: DbState<'_>, pool: PoolState<'_>, id: String, to: TaskStatus, position: Option<f64>) -> Result<Task, String> {
-    let before = db.task_get(&id)?.ok_or("la tarea no existe")?;
-    let task = db.task_move(&id, to, position)?;
+    move_task(&db, &pool, &id, to, position)
+}
+
+/// Lo que hace `task_move`; también desde el chat (operate.rs).
+pub fn move_task(db: &Db, pool: &Pool, id: &str, to: TaskStatus, position: Option<f64>) -> Result<Task, String> {
+    let before = db.task_get(id)?.ok_or("la tarea no existe")?;
+    let task = db.task_move(id, to, position)?;
     if task.status != before.status {
-        pool.close_finished_of_task(&id, "tarea movida")?;
+        pool.close_finished_of_task(id, "tarea movida")?;
     }
     Ok(task)
 }
@@ -466,6 +476,11 @@ pub struct TaskRun {
 /// Ejecutar una tarea que ya existe (▶ Ejecutar) o continuar su última conversación.
 #[tauri::command]
 pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> Result<RunAndTask, String> {
+    run_task(&db, &pool, input, None)
+}
+
+/// Lo que hace `task_run`; también desde el chat (operate.rs, con `origin = chat`).
+pub fn run_task(db: &Db, pool: &Pool, input: TaskRun, origin: Option<String>) -> Result<RunAndTask, String> {
     let task = db.task_get(&input.task_id)?.ok_or("la tarea no existe")?;
     let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
     let runs = db.runs_for_task(&task.id)?;
@@ -491,7 +506,7 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
         let model = input.model.or_else(|| last.model.clone());
         (last.session_file.clone(), cwd, message.to_string(), model, thinking)
     } else {
-        (None, None, crate::roadmap::first_message(&db, &pool, &project, &task, input.message.as_deref())?, input.model, input.thinking)
+        (None, None, crate::roadmap::first_message(db, pool, &project, &task, input.message.as_deref())?, input.model, input.thinking)
     };
     let new_run = NewRun {
         task_id: task.id.clone(),
@@ -501,6 +516,7 @@ pub async fn task_run(db: DbState<'_>, pool: PoolState<'_>, input: TaskRun) -> R
         permission_mode: input.permission_mode,
         session_file,
         from_scratch: pool.task_is_clean(&task.id),
+        origin,
         ..Default::default()
     };
     let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, input.attachments.as_deref())?;

@@ -173,6 +173,7 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 | `StepGroup` | Los pasos entre dos cosas que dice el modelo | Uno solo es su renglón; varios se pliegan en «N pasos» con íconos y resumen. Lo que corre y lo que falló siempre a la vista. «Pensó» y el plan son pasos tenues que no cuentan |
 | `EditCard` | Un archivo que cambió, con su diff corto | Nunca se pliega; «Ver en Resultados» |
 | `PermissionCard` | Un permiso, donde ocurrió | «No permitir» y `SplitButton` «Permitir ▾» (en esta tarea). Al contestarlo queda una `SysLine` antes del paso |
+| `PermissionCard` sin «en esta sesión» | El sí a algo en particular (una rutina nueva, borrar una tarea) | «¿Crear la rutina «X»?», lo que hará completo y en texto normal (hasta 420 px sin desplazar), «Sí, hazlo» y «No». Queda «Confirmaste» o «Dijiste que no» |
 | `StatusLine` | Una sola línea bajo la caja, con su filo: Trabajando · Te necesita · Entregó · Falló · En cola · Hecha · Lista | El encabezado no repite el estado. Lleva la acción que toca (Parar, Ver, Revisar cambios, Marcar hecha, Reintentar) y `MoreMenu` para lo demás |
 | `describeTool` | El registro de herramientas (y, en `bash`, de programas: git, pruebas, compilar, buscar…) | Lo desconocido cae en «Corrió `comando`». Para una herramienta nueva: una entrada en `describe.ts` y su caso en `scripts/ui/conversacion-test.ts` |
 

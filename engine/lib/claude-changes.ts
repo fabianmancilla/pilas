@@ -40,7 +40,7 @@ export type Gate = (ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
 export type SubagentRequest = { description?: unknown; task?: unknown; model?: unknown; toolUseId?: unknown };
 export type SubagentHandler = (req: SubagentRequest, signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
 /** Herramientas propias de Pilas (la memoria), con el esquema que ve Pi, y quién las corre. */
-export type PilasTools = { specs: Array<{ name: string; description: string; inputSchema: unknown }>; run: (name: string, args: unknown) => Promise<{ text: string; isError?: boolean }> };
+export type PilasTools = { specs: Array<{ name: string; description: string; inputSchema: unknown }>; run: (name: string, args: unknown, gone?: AbortSignal) => Promise<{ text: string; isError?: boolean }> };
 /** Conectores de Pilas (conectores.ts) para este proceso, y qué hacer si uno no se conecta. */
 export type Connectors = { agentDir: string; names: string[]; onProblem: (name: string, kind: "auth" | "error", detail: string) => void };
 type Opts = { changes?: boolean; gate?: Gate; subagent?: { handler: SubagentHandler; models: unknown[] }; tools?: PilasTools; connectors?: Connectors };
@@ -127,7 +127,7 @@ export class ClaudeChanges {
     try {
       const ev = JSON.parse(body);
       if (phase === "conector") this.connector(ev);
-      else if (phase === "herramienta") out = await this.tool(ev);
+      else if (phase === "herramienta") out = await this.tool(ev, goneWith(res));
       else out = phase === "gate" ? await this.gate(ev, goneWith(res)) : phase === "pre" ? await this.pre(ev) : await this.post(ev);
     } catch (e) {
       // `gate` que falla niega (el hook también niega si no le llega respuesta); `pre`/`post` no frenan.
@@ -137,10 +137,10 @@ export class ClaudeChanges {
   }
 
   /** Una llamada a una herramienta de Pilas (ya pasó por `gate`). */
-  private async tool(ev: any): Promise<Record<string, unknown>> {
+  private async tool(ev: any, gone: AbortSignal): Promise<Record<string, unknown>> {
     try {
       if (!this.opts.tools?.specs.some((t) => t.name === ev?.name)) throw new Error(`no existe «${ev?.name}»`);
-      return await this.opts.tools.run(String(ev.name), ev.args ?? {});
+      return await this.opts.tools.run(String(ev.name), ev.args ?? {}, gone);
     } catch (e) {
       return { text: `Pilas no pudo hacerlo (${e instanceof Error ? e.message : e}).`, isError: true };
     }

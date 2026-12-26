@@ -80,6 +80,13 @@ const activeId = () => (current.kind !== "task" ? null : beside.shown && beside.
 export const activeTask = activeId;
 export const useActiveTask = () => useSyncExternalStore(subscribe, activeId);
 
+/** Los enlaces que escriben las herramientas de Pilas (src-tauri/src/operate.rs): `pilas://rutina/rt-…`. */
+export function routeOf(href: string | undefined): Route | null {
+  const m = /^pilas:\/\/(rutina|tarea|proyecto)\/([\w-]+)$/.exec(href ?? "");
+  if (!m) return null;
+  return m[1] === "rutina" ? { kind: "routines", id: m[2] } : m[1] === "tarea" ? { kind: "task", id: m[2] } : { kind: "project", id: m[2] };
+}
+
 export function navigate(to: Route) {
   // La que ya está al lado se usa ahí; si no se veía, pasa a verse sola.
   if (to.kind === "task" && to.id === beside.id) {

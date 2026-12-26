@@ -459,6 +459,8 @@
 .dec-left { display: inline-flex; align-items: center; gap: 4px; font: var(--w-name) var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--warn-ink); }
 .dec-q { margin: 0 0 6px; font: var(--w-lead) var(--fs-lead)/1.2 var(--font); letter-spacing: var(--ls-hero); text-wrap: balance; color: var(--text); overflow-wrap: anywhere; }
 .dec-detail.out { max-height: 160px; overflow: auto; }
+/* Lo que se confirma se lee completo: casi siempre cabe sin desplazar. */
+.dec-detail.out--text { max-height: min(46vh, 420px); padding: 12px 14px; }
 .dec-opts { position: relative; z-index: 0; display: grid; border-top: 1px solid var(--hairline); }
 .dopt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 46px; padding: 7px 8px 7px 6px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: none; text-align: left; cursor: pointer; color: var(--text-2); font: inherit; transition: background var(--t-quick), color var(--t-quick); }
 .dopt { position: relative; }

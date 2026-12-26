@@ -445,6 +445,18 @@ pub fn describe_tool(name: &str, args: &Value) -> String {
         "tool_search" => "buscando herramientas".into(),
         "task_plan" => "actualizando el plan".into(),
         "plan_propose" => "proponiendo la ruta".into(),
+        "routine_manage" | "task_manage" | "project_manage" => {
+            let (one, many) = match name {
+                "routine_manage" => ("una rutina", "las rutinas"),
+                "task_manage" => ("una tarea", "las tareas"),
+                _ => ("un proyecto", "los proyectos"),
+            };
+            match arg("action") {
+                "create" => format!("creando {one}"),
+                "" | "list" => format!("viendo {many}"),
+                _ => format!("cambiando {one}"),
+            }
+        }
         n if n.starts_with("mcp__escritorio__") => "usando el escritorio".into(),
         n if n.starts_with("mcp__") => format!("usando {}", n.split("__").nth(1).unwrap_or("una herramienta externa")),
         n if n.to_lowercase().contains("agent") => {

@@ -7,8 +7,9 @@ import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
 import { Filo, Tag, type FiloState } from "../Badge";
 import { Icon, type IconName } from "../icons";
-import { describeTool, draftText, groupSummary, plain } from "./describe";
+import { describeTool, draftText, groupSummary, operateLink, plain } from "./describe";
 import { creationKind } from "./creations";
+import { navigate, routeOf } from "../../nav";
 import { useVisor, type Visor } from "./Visor";
 import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
@@ -161,6 +162,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   useTick(!!t && running && !waiting);
   const info = t ? describeTool(t) : null;
   const fail = t?.status === "error";
+  const opens = t && !running ? routeOf(operateLink(t)) : null;
   const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash" || t.draft));
   // Mientras el modelo escribe un archivo o un cambio, sus últimas líneas se ven sin abrir el paso.
   const live = !!t?.pending && t.draft !== undefined && (t.name === "write" || t.name === "edit") ? draftText(t) : "";
@@ -195,6 +197,11 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
           <Inline text={title} />
         </span>
         {(!running || t?.pending) && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
+        {opens && (
+          <button type="button" className="linkbtn" onClick={(e) => (e.stopPropagation(), navigate(opens))}>
+            Abrir
+          </button>
+        )}
       </div>
       <span className={`t${waiting ? " is-wait" : ""}`} title={at ? `Empezó a las ${hms(at)}` : undefined}>
         {time}
@@ -412,6 +419,13 @@ export function ThoughtFoot({ text }: { text: string }) {
 export const PERM_ONCE = "Permitir una vez";
 export const PERM_SESSION = "Permitir en esta sesión";
 export const PERM_DENY = "Rechazar";
+const CONFIRM_YES = "Sí, hazlo";
+const CONFIRM_NO = "No";
+/** «El agente principal quiere crear la rutina «X»» → «Crear la rutina «X»» (quién lo pide no importa: es tu chat). */
+const CONFIRM_ASKS = (what: string) => {
+  const s = what.replace(/^.*? quiere /, "");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
 /** «🔐 Pilas quiere publicar en origin:\ngit push origin main» → quién, qué y el detalle. */
 export function parsePermission(title: string): { what: string; detail: string } {
@@ -419,9 +433,25 @@ export function parsePermission(title: string): { what: string; detail: string }
   return { what: head.replace(/:\s*$/, ""), detail: rest.join("\n").trim() };
 }
 
-/** Un permiso: donde ocurrió, en ámbar, como una decisión (renglones: permitir una vez, en esta tarea, no). */
-export function PermissionCard({ title, left, onReply }: { title: string; left?: number; onReply: (value: string) => void }) {
+/** Un permiso: donde ocurrió, en ámbar, como una decisión (renglones: permitir una vez, en esta tarea, no). Sin «en
+ *  esta sesión» (`options`) es el sí a algo en particular, como una rutina nueva: se confirma leyendo lo que hará. */
+export function PermissionCard({ title, options, left, onReply }: { title: string; options?: string[]; left?: number; onReply: (value: string) => void }) {
   const { what, detail } = parsePermission(title);
+  if (options && !options.includes(PERM_SESSION))
+    return (
+      <Decision
+        kind="confirm"
+        need="perm"
+        title={`¿${CONFIRM_ASKS(what)}?`}
+        detail={detail || undefined}
+        left={left}
+        onPick={(l) => onReply(l === CONFIRM_YES ? PERM_ONCE : PERM_DENY)}
+        options={[
+          { label: CONFIRM_YES, rec: true, why: "se hace tal como está aquí" },
+          { label: CONFIRM_NO, why: "no se hace nada; me dices qué cambiar" },
+        ]}
+      />
+    );
   return (
     <Decision
       kind="perm"

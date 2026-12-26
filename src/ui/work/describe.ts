@@ -8,7 +8,7 @@
  */
 import { connectorTool } from "../../work/connectors";
 
-export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "list" | "folder" | "loop" | "doc" | "open";
+export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "list" | "folder" | "loop" | "doc" | "open" | "clock" | "steps" | "folderPlus";
 
 export type StepInfo = {
   icon: StepIcon;
@@ -377,6 +377,39 @@ export function groupSummary(tools: ToolLike[]): string {
 // ── El registro: una entrada por herramienta ──
 
 const SKILL_DOES: Record<string, [string, string]> = { create: ["Crea", "Creó"], patch: ["Mejora", "Mejoró"], write_file: ["Completa", "Completó"], delete: ["Borra", "Borró"] };
+/** Rutinas, tareas y proyectos desde el chat (engine/lib/operar.ts): en curso, hecho y, si no se hizo, qué era. */
+const OPERATE_DOES: Record<string, [string, string, string]> = {
+  create: ["Crea", "Creó", "crear"],
+  update: ["Cambia", "Cambió", "cambiar"],
+  delete: ["Elimina", "Eliminó", "eliminar"],
+  pause: ["Pausa", "Pausó", "pausar"],
+  resume: ["Reanuda", "Reanudó", "reanudar"],
+  run: ["Corre", "Corrió", "correr"],
+  move: ["Mueve", "Movió", "mover"],
+  start: ["Empieza", "Empezó", "empezar"],
+  archive: ["Archiva", "Archivó", "archivar"],
+  unarchive: ["Reactiva", "Reactivó", "reactivar"],
+};
+const OPERATE_WHAT: Record<string, { icon: StepIcon; one: string; many: string; arg: string }> = {
+  routine_manage: { icon: "clock", one: "la rutina", many: "las rutinas", arg: "routine" },
+  task_manage: { icon: "steps", one: "la tarea", many: "las tareas", arg: "task" },
+  project_manage: { icon: "folderPlus", one: "el proyecto", many: "los proyectos", arg: "project" },
+};
+/** Lo que se abre desde el paso: el primer enlace de Pilas de lo que contestó (no en una lista). */
+export const operateLink = (t: ToolLike): string | undefined =>
+  OPERATE_WHAT[t.name] && t.status !== "error" && t.args?.action !== "list" ? /\]\((pilas:\/\/[^)\s]+)\)/.exec(t.output ?? "")?.[1] : undefined;
+function describeOperate(t: ToolLike): StepInfo {
+  const { icon, one, many, arg } = OPERATE_WHAT[t.name];
+  const a = t.args ?? {};
+  const does = OPERATE_DOES[str(a.action)];
+  if (!does) return { icon, act: `Revisa ${many}`, title: `Revisó ${many}`, tags: [] };
+  // El nombre: el que quedó, el que pidió o, si solo dio un id, ninguno.
+  const asked = str(a.title || a.name || a[arg]);
+  const name = /\[([^\]]+)\]\(pilas:/.exec(t.output ?? "")?.[1] ?? (/^[a-z]+-[a-z0-9]{8,}$/i.test(asked) ? "" : asked);
+  const what = name ? `${one} «${cut(name, 48)}»` : one;
+  const [act, done, inf] = does;
+  return { icon, act: `${act} ${what}`, title: t.status === "error" ? `No se hizo: ${inf} ${what}` : `${done} ${what}`, tags: [] };
+}
 const DESK: Record<string, [string, string]> = {
   screenshot: ["Toma una captura", "Tomó una captura"],
   get_window_state: ["Revisa la ventana", "Revisó la ventana"],
@@ -469,6 +502,10 @@ function describeRun(t: ToolLike): StepInfo {
       return { icon: "mem", act: "Guarda una nota", title: "Guardó una nota en la memoria", tags: [] };
     case "memory_forget":
       return { icon: "mem", act: "Olvida una nota", title: "Olvidó una nota de la memoria", tags: [] };
+    case "routine_manage":
+    case "task_manage":
+    case "project_manage":
+      return describeOperate(t);
     case "skill_manage":
       return { icon: "doc", act: `${SKILL_DOES[str(a.action)]?.[0] ?? "Cambia"} un skill`, title: `${SKILL_DOES[str(a.action)]?.[1] ?? "Cambió"} el skill ${code(str(a.name || "?"))}`, tags: [] };
     case "skill":
