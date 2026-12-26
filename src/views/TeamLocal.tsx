@@ -270,7 +270,7 @@ function EngineRow({ overview, waiting, onReady }: { overview: LocalModels["over
           <>
             {overview.engine}, de <b>lemonade-sdk</b> (proyecto de AMD en GitHub). Pilas comprueba su huella SHA-256 fija y lo revisa con Defender antes de usarlo; no instala nada en Windows.
           </>
-        ) : org === "ggml-org" && overview.splash ? (
+        ) : (org === "ggml-org" || org === "incoai") && overview.splash ? (
           <>
             Splash {overview.splash}, de incoai, para los modelos recomendados, y {overview.engine} para los demás. Los dos vienen de GitHub; Pilas comprueba sus huellas SHA-256 fijas y no instala nada en tu Mac.
           </>
