@@ -76,6 +76,17 @@ export function useLocal() {
   return { data, live, old, reload, poll };
 }
 
+/** Un modelo que ya puede correr y que los selectores no conocen (acaba de llegar su motor): se vuelve a leer el
+ *  catálogo, para poder elegirlo sin reabrir Pilas. */
+function useListed(data: LocalModels | null, catalog: ModelInfo[]) {
+  const o = data?.overview;
+  const runs = o?.status.estado === "listo" || !!o?.waiting?.length;
+  const missing = runs && !!data?.models.some((v) => !v.problema && !catalog.some((m) => m.provider === "local" && m.id === v.id));
+  useEffect(() => {
+    if (missing) void reloadModels(true);
+  }, [missing]);
+}
+
 /** El modelo cargado ahora (o cargándose) según el router. */
 function current(live: LocalLive | null) {
   const m = live?.models.find((x) => x.status === "loaded" || x.status === "loading");
@@ -411,6 +422,7 @@ export function LocalGroup({
 }) {
   const { data, live, poll, reload } = local;
   const [recommended, setRecommended] = useState<string[]>([]);
+  useListed(data, catalog);
   if (!data) return null;
   const status = data.overview.status;
   const cur = current(live);
