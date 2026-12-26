@@ -335,6 +335,17 @@ Leer ese inicio baja de 24.6 a 14.3 s. A cambio deja menos memoria libre (43 % c
 
 **Para sumar otra familia:** mídela contra llama.cpp con la conversación de §6 y con el banco del agente, y agrégala a `FAMILIAS` con las huellas de su motor y su función de argumentos. Dos trampas: si `model_name` es el nombre que Strata le da a la familia, la toma por la suya y no usa el acelerador (por eso va `pilas-<id>`); y Qwen4 sin razonar recibe `presence_penalty` 1.5 si no se le dice otra cosa.
 
+### 9.0.2 La ventana gasta de la misma gráfica (26 dic)
+
+El vidrio de Penumbra es un lienzo del tamaño de la ventana, y en este equipo la pantalla y los modelos comparten la GPU. Cada cambio de la página lo ponía a cuadro completo, así que mientras contestaba un modelo se redibujaba 165 veces por segundo y le quitaba un tercio de la gráfica. Ahora, si ninguna pieza se movió, sigue en reposo (docs/DESIGN.md › Vidrio › Batería). A pantalla completa (2560×1600, 165 Hz), en tok/s mientras llega texto:
+
+| | Vidrio sólido | Vidrio, antes | Vidrio, ahora |
+|---|---|---|---|
+| NemoChonk Nano 95B (Strata) | 49.0 | 38.5 (−21 %) | 48.1 (−2 %) |
+| Qwen4 35B (llama.cpp) | 43.8 | 37.2 (−15 %) | 42.3 (−3 %) |
+
+Mover el cursor o desplazar la conversación sí lo lleva a cuadro completo. Para medir un modelo sin esto, minimiza Pilas.
+
 ### 9.1 Dar de alta midiendo (11 dic, `local_bench.rs`)
 
 Lo que antes hacía a mano en §5–§8, ahora en Equipo › Modelos › «Dar de alta» (y «Medir otra vez»):
