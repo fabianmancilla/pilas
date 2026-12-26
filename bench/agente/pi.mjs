@@ -40,21 +40,29 @@ export function entornoPilas() {
   return env;
 }
 
-/** Los modelos locales de Pilas tal como corren: el servidor sale de ~/.pilas/motores/modelos.json y lo
- * que ve Pi del proveedor `local` del models.json que generó Pilas (--agente <carpeta> para otra instancia). */
+/** Los modelos locales de Pilas tal como corren: el servidor sale de ~/.pilas/motores/modelos.json (el de los que no
+ * corren en llama.cpp, de lo que Pilas le escribió a su repartidor) y lo que ve Pi, del proveedor `local` del
+ * models.json que generó Pilas (--agente <carpeta> para otra instancia). */
 export function delRegistro() {
   const reg = JSON.parse(readFileSync(join(MOTORES, "modelos.json"), "utf8"));
   const agente = arg("--agente") ?? join(homedir(), ".pilas", "agent");
   const pi = JSON.parse(readFileSync(join(agente, "models.json"), "utf8")).providers?.local?.models ?? [];
+  const rep = join(agente, "motor-local-motores.json");
+  const motores = existsSync(rep) ? JSON.parse(readFileSync(rep, "utf8")).motores : {};
   return reg.modelos.map((m) => {
     const vista = pi.find((x) => x.id === m.id);
     if (!vista) throw new Error(`${m.id} no está en ${join(agente, "models.json")}: abre Pilas una vez (lo genera) o usa --agente`);
+    const comun = { nombre: m.id, thinking: vista.reasoning ? "high" : "off", compat: vista.compat, niveles: vista.thinkingLevelMap, contexto: m.contexto };
+    if (motores[m.id]) {
+      const [exe, ...args] = motores[m.id].cmd;
+      return { ...comun, id: m.id, exe, args, env: motores[m.id].env };
+    }
     const args = ["-m", m.archivo, "-c", String(m.contexto), "-ngl", "99", "-fa", "on", "-np", "1"];
     if (m.proyector) args.push("--mmproj", m.proyector);
     if (m.adaptador) args.push("--lora", m.adaptador);
     if (m.borrador) args.push("-md", m.borrador, "-ngld", "99");
     for (const [k, v] of Object.entries(m.ajustes ?? {})) v === true ? args.push("--" + k) : v !== false && args.push("--" + k, String(v));
-    return { nombre: m.id, exe: MOTOR, args, thinking: vista.reasoning ? "high" : "off", compat: vista.compat, niveles: vista.thinkingLevelMap, contexto: m.contexto };
+    return { ...comun, exe: MOTOR, args };
   });
 }
 
@@ -88,13 +96,13 @@ export function agentDir(c) {
     return d;
   }
   writeFileSync(join(d, "settings.json"), JSON.stringify({
-    defaultProvider: "banco", defaultModel: "m", defaultThinkingLevel: c.thinking,
+    defaultProvider: "banco", defaultModel: c.id ?? "m", defaultThinkingLevel: c.thinking,
     extensions: [join(ENGINE, "guard", "index.ts")], defaultTools: ["+tool_search"], retry: { maxRetries: 2, baseDelayMs: 1000 },
   }, null, 2));
   if (existsSync(join(real, "subagents.json"))) cpSync(join(real, "subagents.json"), join(d, "subagents.json"));
   writeFileSync(join(d, "models.json"), JSON.stringify({ providers: { banco: {
     baseUrl: `http://127.0.0.1:${PORT}/v1`, api: "openai-completions", apiKey: "local",
-    models: [{ id: "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: Number(process.env.BANCO_MAX_SALIDA ?? 16384), ...(c.niveles ? { thinkingLevelMap: c.niveles } : {}), compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
+    models: [{ id: c.id ?? "m", name: c.nombre, reasoning: c.thinking !== "off", contextWindow: c.contexto ?? 65536, maxTokens: Number(process.env.BANCO_MAX_SALIDA ?? 16384), ...(c.niveles ? { thinkingLevelMap: c.niveles } : {}), compat: c.compat ?? { thinkingFormat: c.thinkingFormat ?? "qwen-chat-template" } }],
   } } }, null, 2));
   return d;
 }
@@ -103,7 +111,11 @@ export async function servidor(c) {
   if (c.remoto) return { srv: null, st: { parseErr: 0, tail: "", acc: 0, gen: 0 }, arranque: 0 };
   const log = join(SCRATCH, `servidor-${c.nombre}.log`);
   writeFileSync(log, "");
-  const srv = spawn(c.exe, [...c.args, "--host", "127.0.0.1", "--port", String(PORT), "--no-webui", "--jinja"], { stdio: ["ignore", "pipe", "pipe"], detached: !WIN });
+  // Con `id`, es el comando de su propio motor, completo: solo falta decirle el puerto y la llave.
+  const poner = (s) => s.replaceAll("{puerto}", String(PORT)).replaceAll("{llave}", "local");
+  const args = c.id ? c.args.map(poner) : [...c.args, "--host", "127.0.0.1", "--port", String(PORT), "--no-webui", "--jinja"];
+  const env = { ...process.env, ...Object.fromEntries(Object.entries(c.env ?? {}).map(([k, v]) => [k, poner(v)])) };
+  const srv = spawn(c.exe, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: !WIN });
   const st = { parseErr: 0, tail: "", acc: 0, gen: 0 };
   const on = (d) => {
     const s = d.toString(); appendFileSync(log, s); st.tail = (st.tail + s).slice(-3000);
@@ -118,12 +130,14 @@ export async function servidor(c) {
     await sleep(1000);
   }
   srv.kill();
-  throw new Error(`llama-server no arrancó (${salio}): ${st.tail.slice(-800)}`);
+  throw new Error(`el motor no arrancó (${salio}): ${st.tail.slice(-800)}`);
 }
 
 export async function apagar(srv) {
   if (!srv) return;
-  srv.kill(); await sleep(WIN ? 0 : 1500); cerrar(srv); await sleep(5000);
+  // En Windows, primero el árbol completo: muerto el padre, ya no se sabe qué procesos abrió.
+  if (!WIN) { srv.kill(); await sleep(1500); }
+  cerrar(srv); await sleep(5000);
 }
 
 /** Un pedido a Pi en `dir`. Devuelve herramientas, errores, turnos, tokens, tiempo y el texto de las respuestas. */
@@ -166,7 +180,7 @@ export async function correrPi(c, agent, prompt, dir, st, { limiteMs = 15 * 6000
   });
   const t0 = Date.now(), parse0 = st.parseErr, acc0 = st.acc, gen0 = st.gen;
   await req({ type: "get_state" });
-  const [provider, ...mid] = (c.remoto ?? "banco/m").split("/");
+  const [provider, ...mid] = (c.remoto ?? `banco/${c.id ?? "m"}`).split("/");
   const sm = await req({ type: "set_model", provider, modelId: mid.join("/") });
   if (!sm.success) throw new Error("set_model: " + JSON.stringify(sm).slice(0, 300));
   await req({ type: "set_thinking_level", level: c.thinking });

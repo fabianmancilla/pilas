@@ -1,6 +1,6 @@
 /**
- * Repartidor de modelos locales en Mac: un puerto fijo para Pi y, detrás, el motor de cada modelo (Splash,
- * o llama.cpp con todos los que corren en él). Uno encendido a la vez. Lo arranca y lo apaga Rust
+ * Repartidor de modelos locales: un puerto fijo para Pi y, detrás, el motor de cada modelo (Splash en Mac, Strata
+ * en Windows, o llama.cpp con todos los que corren en él). Uno encendido a la vez. Lo arranca y lo apaga Rust
  * (src-tauri/src/local.rs) en lugar del router de llama.cpp, y contesta lo mismo que él:
  *
  *   GET  /health                    → {status: "ok"}
@@ -65,7 +65,7 @@ class Running {
     const env = Object.fromEntries(Object.entries(motor.env ?? {}).map(([k, v]) => [k, fill(v)]));
     const t0 = Date.now();
     // Mismo grupo de procesos que el repartidor: si Pilas lo mata, se va todo con él.
-    const child = spawn(cmd, args, { env: { ...process.env, PILAS_MOTOR_KEY: undefined, ...env }, stdio: ["ignore", "inherit", "inherit"] });
+    const child = spawn(cmd, args, { env: { ...process.env, PILAS_MOTOR_KEY: undefined, ...env }, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
     this.child = child;
     let ended = "";
     child.on("error", (e) => (ended = e.message));
@@ -114,26 +114,18 @@ class Running {
     }
   }
 
-  async stop() {
+  stop(): Promise<void> {
     const child = this.child;
     this.state = "dead";
     if (current === this) current = null;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    const gone = new Promise<void>((r) => child.once("exit", () => r()));
-    const tree = descendants(child.pid!); // un motor puede dejar procesos propios si se le corta de golpe
-    child.kill("SIGTERM");
-    await Promise.race([gone, sleep(20_000)]);
-    for (const pid of [child.pid!, ...tree]) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* ya no está */
-      }
-    }
+    if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return (dying = process.platform === "win32" ? killTree(child.pid!) : quit(child));
   }
 }
 
 let current: Running | null = null;
+/** El que se está apagando: el siguiente espera a que suelte la memoria. */
+let dying: Promise<void> = Promise.resolve();
 /** El último modelo que no pudo encender, para que Equipo › Modelos lo diga. */
 let failed: string | null = null;
 /** Encender y apagar van en fila: dos peticiones a la vez no prenden dos motores. */
@@ -169,6 +161,45 @@ function healthy(port: number): Promise<boolean> {
   });
 }
 
+async function quit(child: ChildProcess) {
+  const gone = new Promise<void>((r) => child.once("exit", () => r()));
+  const tree = descendants(child.pid!); // un motor puede dejar procesos propios si se le corta de golpe
+  child.kill("SIGTERM");
+  await Promise.race([gone, sleep(20_000)]);
+  for (const pid of [child.pid!, ...tree]) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* ya no está */
+    }
+  }
+}
+
+/**
+ * Windows no tiene SIGTERM: el motor y los procesos que abrió se cierran juntos, de golpe. Espera a que se vaya
+ * hasta el último: el modelo lo tiene uno de los que abrió, y encender otro antes de que suelte la memoria deja al
+ * equipo sin ella. Se mira en la lista de procesos porque `process.kill(pid, 0)` da por muerto a uno que todavía la
+ * está devolviendo (medido con uno de 40 GB: 0.1 s contra 2.1 s).
+ */
+async function killTree(pid: number) {
+  const said = await output("taskkill", ["/T", "/F", "/PID", String(pid)]);
+  // Dice una línea por proceso; el primer PID de cada una es el que cerró, en cualquier idioma.
+  const tree = new Set([pid, ...said.split("\n").map((l) => Number(/PID (\d+)/.exec(l)?.[1])).filter(Boolean)]);
+  const left = async () => (await output("tasklist", ["/NH", "/FO", "CSV"])).split("\n").some((l) => tree.has(Number(l.split('","')[1])));
+  const t0 = Date.now();
+  while ((await left()) && Date.now() - t0 < 20_000) await sleep(100);
+}
+
+function output(cmd: string, args: string[]): Promise<string> {
+  return new Promise((ok) => {
+    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    let s = "";
+    p.stdout.on("data", (d) => (s += d));
+    p.on("error", () => ok(s));
+    p.on("close", () => ok(s));
+  });
+}
+
 function descendants(pid: number): number[] {
   const out = spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "";
   const kids = new Map<number, number[]>();
@@ -200,6 +231,7 @@ async function take(model: string): Promise<Running> {
         await current.stop();
       }
     }
+    if (!current) await dying;
     current ??= new Running(name, motor);
     current.begin();
     return current;
@@ -341,7 +373,8 @@ async function leave() {
   if (leaving) return;
   leaving = true;
   server.close();
-  await Promise.race([current?.stop(), sleep(22_000)]);
+  void current?.stop();
+  await Promise.race([dying, sleep(22_000)]);
   process.exit(0);
 }
 process.on("SIGTERM", () => void leave());
