@@ -279,7 +279,7 @@ export function TelegramSection() {
           <p className="con-none">Todavía ningún chat. Empareja el tuyo para empezar.</p>
         )}
         <label className="setting-row tg-alerts">
-          <span>También llegan a Telegram los avisos de otras tareas: preguntas, permisos y fallas de lo que arrancaste en la Mac.</span>
+          <span>También llegan a Telegram los permisos y preguntas que detienen una tarea arrancada en la Mac (con botones para responder), y sus fallas.</span>
           <input type="checkbox" checked={status.alerts} disabled={!!busy} onChange={(e) => void setAlerts(e.target.checked)} />
         </label>
       </Section>

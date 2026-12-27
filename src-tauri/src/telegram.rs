@@ -913,8 +913,11 @@ impl Telegram {
                 }
                 if let Some((dialog_id, method, options)) = dialog_of(&item) {
                     self.card(&bot, &item, dialog_id, method, options).await;
-                } else if crate::inbox::notifies(&item) {
-                    // Lo de la conversación de este chat ya llega con su corrida (abajo).
+                } else if crate::inbox::notifies(&item) && item.kind != "question" {
+                    // Solo lo que de verdad te espera o te afecta: fallas, una rutina sin permiso, un subagente
+                    // callado. Las preguntas con las que un turno termina no detienen nada (la tarea queda en
+                    // revisión) ni se responden desde aquí: de otra tarea llegarían como ruido, con el texto de
+                    // una conversación que se está viendo en la ventana.
                     let own = item.run_id.as_deref().is_some_and(|r| !self.chats_for_run(r).is_empty());
                     if !own && self.alerts() {
                         for c in self.chats() {
@@ -975,8 +978,6 @@ impl Telegram {
     async fn notice(&self, bot: &Bot, chat: &TgChat, item: &InboxItem) {
         let icon = match item.kind.as_str() {
             "failure" => "⚠️ Falló una tarea",
-            "question" => "❓ Una tarea te pregunta",
-            "permission" => "🔐 Una tarea pide permiso",
             "routine" => "🔁 Una rutina necesita algo",
             _ => "💤 Un subagente lleva rato callado",
         };
@@ -1799,6 +1800,11 @@ mod tests {
         let failure = f.db.inbox_add(&NewInbox { kind: "failure".into(), run_id: Some(ajena.id.clone()), title: "Tarea ajena".into(), body: "el proveedor no contestó".into(), payload: None }).unwrap();
         f.tg.on_event(AppEvent::InboxChanged { item: Some(failure.clone()) }).await;
         assert_eq!(f.fake.last_text(), "<b>⚠️ Falló una tarea</b> · Tarea ajena\nel proveedor no contestó");
+        // Una pregunta con la que un turno termina (sin diálogo: la tarea quedó en revisión) no se reenvía:
+        // no detiene nada, no se responde desde aquí y traería el texto de una conversación de la ventana.
+        let fin_de_turno = f.db.inbox_add(&NewInbox { kind: "question".into(), run_id: Some(ajena.id.clone()), title: "¿Qué hago ahora?".into(), body: "Anotado y aplicado. El repo es público…".into(), payload: None }).unwrap();
+        f.tg.on_event(AppEvent::InboxChanged { item: Some(fin_de_turno) }).await;
+        assert_eq!(f.fake.sent("sendMessage").len(), 1, "{}", f.fake.last_text());
         // Apagado, no llega.
         f.db.setting_set(ALERTS_KEY, "0").unwrap();
         let otra = f.db.inbox_add(&NewInbox { kind: "failure".into(), run_id: Some(ajena.id.clone()), title: "Tarea ajena".into(), body: "otra vez".into(), payload: None }).unwrap();
