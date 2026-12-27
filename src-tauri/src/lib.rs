@@ -55,6 +55,9 @@ mod skills;
 mod shellenv;
 mod system;
 mod tend;
+mod telegram;
+mod telegram_api;
+mod telegram_render;
 mod titles;
 mod tray;
 mod visor;
@@ -112,7 +115,10 @@ pub fn run() {
             // Pool de procesos Pi: sus eventos van al canal de la ventana (si hay una suscrita).
             let subs = work::Subscribers::default();
             let sink_subs = subs.clone();
+            let subs_tg = subs.clone();
             let handle = app.handle().clone();
+            // Telegram (telegram.rs) ve los mismos eventos por su canal: los atiende en su propio ciclo.
+            let (tg_tx, tg_rx) = tokio::sync::mpsc::unbounded_channel();
             // Avisos de Windows (F2.5): ven los mismos eventos que la ventana.
             let notifier_cell: Arc<std::sync::OnceLock<Arc<inbox::Notifier>>> = Arc::default();
             let cell = notifier_cell.clone();
@@ -123,6 +129,11 @@ pub fn run() {
                 }
                 if let Some(n) = cell.get() {
                     n.observe(&e);
+                }
+                // Telegram (telegram.rs) solo hace caso de avisos y cambios de corrida; los registros crudos
+                // de Pi (deltas de texto) no se le copian.
+                if matches!(e, pool::AppEvent::InboxChanged { .. } | pool::AppEvent::RunChanged { .. }) {
+                    let _ = tg_tx.send(e.clone());
                 }
                 sink_subs.send(e)
             });
@@ -154,6 +165,10 @@ pub fn run() {
             pi_update::prune();
             let pool = pool::Pool::new(db.clone(), cfg, sink);
             app.manage(pool.clone());
+            // Telegram (docs/UX-TELEGRAM.md): lee el bot si hay token guardado; si no, espera a Ajustes.
+            let tg_file = pi::agent_dir()?.join("telegram.json");
+            let tg = telegram::Telegram::start(db.clone(), pool.clone(), subs_tg, tg_file, tg_rx);
+            app.manage(tg);
             app.manage(pi_update::PiUpdate::default());
             app.manage(Arc::new(agents::AgentTests::default()));
             pi_update::start(db.clone(), pool.clone());
@@ -318,6 +333,12 @@ pub fn run() {
             connectors::connectors,
             connectors::connector_login,
             connectors::connector_login_cancel,
+            telegram::telegram_status,
+            telegram::telegram_set_token,
+            telegram::telegram_clear_token,
+            telegram::telegram_pair,
+            telegram::telegram_forget,
+            telegram::telegram_test,
             git::git_state,
             git::git_github,
             git::git_commit,

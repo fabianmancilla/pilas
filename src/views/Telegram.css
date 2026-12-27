@@ -1,0 +1,60 @@
+/* Telegram (Telegram.tsx): las tarjetas y renglones son los de Conectores (Connectors.css). */
+.tg-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: var(--fs-ui);
+}
+.tg-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.tg-token > .btn {
+  flex: none;
+}
+.tg-pair {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--card);
+  font-size: var(--fs-ui);
+  animation: rise-in var(--t-move) var(--ease-out);
+}
+.tg-pair > p,
+.tg-note {
+  margin: 0;
+}
+.tg-code {
+  font: var(--w-name) var(--fs-hero) / 1.2 var(--mono);
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.tg-paired {
+  margin: 0;
+  color: var(--ok);
+  font-size: var(--fs-ui);
+}
+.tg-steps code,
+.tg-pair code,
+.tg-can code {
+  font-family: var(--mono);
+  user-select: text;
+}
+.tg-can {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+  font-size: var(--fs-ui);
+}
+.tg-alerts > input {
+  flex: none;
+}

@@ -457,6 +457,51 @@ pub fn transcribe_pcm(base: &Path, b: &WhisperBuild, m: &ModelFile, vad: Option<
     Ok(Transcripcion { texto: r?, audio_seg: secs, tardo_seg: start.elapsed().as_secs_f32(), gpu })
 }
 
+/// Cuánto dura un WAV (RIFF), con `fmt ` y `data` estén donde estén. `None` si no es un WAV.
+pub fn wav_seconds(path: &Path) -> Option<f32> {
+    let b = std::fs::read(path).ok()?;
+    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return None;
+    }
+    let u32at = |i: usize| -> Option<u32> { Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?)) };
+    let u16at = |i: usize| -> Option<u16> { Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)) };
+    let (mut i, mut fmt, mut data) = (12usize, None, None);
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let n = u32at(i + 4)? as usize;
+        if id == b"fmt " && n >= 16 {
+            // canales (2), tasa (4) y bits (14) dentro de `fmt `.
+            fmt = Some((u16at(i + 10)?, u32at(i + 12)?, u16at(i + 22)?));
+        } else if id == b"data" {
+            data = Some(n);
+        }
+        i += 8 + n + (n & 1);
+    }
+    let (ch, rate, bits) = fmt?;
+    let per_sec = rate as usize * ch as usize * (bits as usize / 8);
+    (per_sec > 0).then(|| data.unwrap_or(0) as f32 / per_sec as f32)
+}
+
+/// Un archivo de audio ya en disco (WAV de 16 kHz) → texto, con el motor y el modelo de `base`. Lo usa
+/// Telegram con las notas de voz que decodifica (telegram.rs). Igual que `transcribe_pcm`: uno a la vez,
+/// en la GPU si cabe, y `Err("falta-descarga")` si falta el motor o el modelo.
+pub fn transcribe_wav(base: &Path, wav: &Path, lang: &str) -> Result<Transcripcion, String> {
+    let secs = wav_seconds(wav).ok_or("no es un archivo de audio WAV")?;
+    if secs < MIN_SECS {
+        return Err("Muy corto: no alcanza a ser un audio.".into());
+    }
+    let (exe, model, vad) = (exe_path(base, &BUILD), model_path(base, &MODEL), model_path(base, &VAD));
+    if !exe.is_file() || !model.is_file() || !vad.is_file() {
+        return Err("falta-descarga".into());
+    }
+    let gpu = gpu_now();
+    let _turno = UNO_A_LA_VEZ.lock().unwrap_or_else(|p| p.into_inner());
+    let start = Instant::now();
+    let limit = Duration::from_secs(60) + Duration::from_secs_f32(secs * 4.0);
+    let texto = transcribe_file(&exe, &model, Some(&vad), wav, lang, gpu, limit)?;
+    Ok(Transcripcion { texto, audio_seg: secs, tardo_seg: start.elapsed().as_secs_f32(), gpu })
+}
+
 // ───────────────────────────── Comandos ─────────────────────────────
 
 #[derive(Debug, Clone, Serialize)]
@@ -914,5 +959,45 @@ mod tests {
                 assert!(errors * 20 <= r.len(), "WER de más de 5 % (cuenta también lo que inventa, como «Gracias por ver el video»)");
             }
         }
+    }
+
+    #[test]
+    fn un_wav_dice_cuanto_dura() {
+        let dir = temp("wav-secs");
+        let wav = dir.join("a.wav");
+        std::fs::write(&wav, wav16(&vec![0.0f32; 16_000 * 3])).unwrap();
+        assert_eq!(wav_seconds(&wav), Some(3.0));
+        // Como escribe afconvert: un pedazo antes de `fmt ` (aquí un LIST) y `data` no al final.
+        let data = 16_000usize * 2;
+        let mut b = b"RIFF".to_vec();
+        b.extend_from_slice(&((4 + (8 + 6) + (8 + 16) + (8 + data) + (8 + 2)) as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVE");
+        b.extend_from_slice(b"LIST"); b.extend_from_slice(&6u32.to_le_bytes()); b.extend_from_slice(b"hola\0\0");
+        b.extend_from_slice(b"fmt "); b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&48_000u32.to_le_bytes()); b.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes()); b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data"); b.extend_from_slice(&(data as u32).to_le_bytes()); b.extend(std::iter::repeat(0u8).take(data));
+        b.extend_from_slice(b"fact"); b.extend_from_slice(&2u32.to_le_bytes()); b.extend_from_slice(&[0, 0]);
+        let raro = dir.join("raro.wav");
+        std::fs::write(&raro, &b).unwrap();
+        // 32,000 bytes de PCM estéreo a 48 kHz y 16 bits = 1/6 de segundo.
+        assert!((wav_seconds(&raro).unwrap() - 32_000.0 / 192_000.0).abs() < 1e-4);
+        std::fs::write(dir.join("x.txt"), "hola").unwrap();
+        assert_eq!(wav_seconds(&dir.join("x.txt")), None);
+        assert!(wav_seconds(&dir.join("no-existe.wav")).is_none());
+    }
+
+    #[test]
+    fn transcribe_wav_sin_motor_dice_falta_descarga() {
+        let dir = temp("wav-sin-motor");
+        let wav = dir.join("a.wav");
+        std::fs::write(&wav, wav16(&vec![0.1f32; 16_000])).unwrap();
+        assert_eq!(transcribe_wav(&dir, &wav, "es").unwrap_err(), "falta-descarga");
+        // Antes de mirar el motor: un audio que no alcanza o un archivo que no es WAV.
+        std::fs::write(&wav, wav16(&vec![0.1f32; 1_600])).unwrap();
+        assert!(transcribe_wav(&dir, &wav, "es").unwrap_err().starts_with("Muy corto"));
+        std::fs::write(&wav, "hola").unwrap();
+        assert_eq!(transcribe_wav(&dir, &wav, "es").unwrap_err(), "no es un archivo de audio WAV");
     }
 }

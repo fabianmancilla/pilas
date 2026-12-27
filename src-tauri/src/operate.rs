@@ -134,7 +134,7 @@ fn some(s: &Option<String>) -> Option<&str> {
 }
 
 /// Para comparar nombres: sin mayúsculas, acentos, espacios ni signos.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {

@@ -273,6 +273,21 @@ const MIGRATIONS: &[&str] = &[
     // 10 — Razonamiento (docs/UX-RAZONAMIENTO.md): el nivel elegido para un intento (NULL = el de su
     //      modelo, que Pi toma de `modelThinkingLevels`), el del proyecto (va con su modelo) y el de una rutina.
     "ALTER TABLE runs ADD COLUMN thinking TEXT; ALTER TABLE projects ADD COLUMN default_thinking TEXT; ALTER TABLE routines ADD COLUMN thinking TEXT;",
+    // 11 — Telegram (telegram.rs, docs/UX-TELEGRAM.md): los chats emparejados. El emparejamiento lo inicia
+    //     la ventana (Ajustes › Telegram, un código que vale 10 minutos) y se confirma con `/start <código>`:
+    //     por medio del bot se corre un agente con shell, así que solo entra quien vea la pantalla de Pilas.
+    //     `project_id` siempre lleva uno (General = "general"); `run_id` es la conversación abierta del chat
+    //     (NULL: lo que siga abre una tarea nueva).
+    "
+    CREATE TABLE telegram_chats (
+      chat_id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      project_id TEXT NOT NULL DEFAULT 'general',
+      run_id TEXT,
+      first_name TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// Un nivel de razonamiento (`off` … `max` de Pi; Codex trae alguno más, como `ultra`): `""` = ninguno.
@@ -851,6 +866,25 @@ pub struct NewInbox {
 }
 
 // ─────────────────────────── Base ───────────────────────────
+
+/// Un chat de Telegram emparejado (telegram.rs): lo que escribe entra como conversación de `project_id`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TgChat {
+    pub chat_id: i64,
+    /// Quién lo emparejó; un mensaje de otro usuario en ese chat no se atiende.
+    pub user_id: i64,
+    /// Siempre lleva uno (General = `GENERAL`).
+    pub project_id: String,
+    /// La conversación abierta del chat; `None`: la siguiente frase abre una tarea nueva.
+    pub run_id: Option<String>,
+    pub first_name: String,
+    pub created_at: i64,
+}
+
+fn tg_chat_row(r: &Row) -> rusqlite::Result<TgChat> {
+    Ok(TgChat { chat_id: r.get(0)?, user_id: r.get(1)?, project_id: r.get(2)?, run_id: r.get(3)?, first_name: r.get(4)?, created_at: r.get(5)? })
+}
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -2374,6 +2408,50 @@ impl Db {
             args.push(d.to_string().into());
         }
         self.lock().execute(&sql, params_from_iter(args.iter())).map_err(err)
+    }
+
+    // ─────────────────────── Ajustes ───────────────────────
+
+    // ─────────────────────── Telegram (telegram.rs) ───────────────────────
+
+    /// Los chats emparejados, del más reciente al más viejo.
+    pub fn telegram_chats(&self) -> R<Vec<TgChat>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT chat_id, user_id, project_id, run_id, first_name, created_at FROM telegram_chats ORDER BY created_at DESC, chat_id").map_err(err)?;
+        let rows = stmt.query_map([], tg_chat_row).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    pub fn telegram_chat_get(&self, chat_id: i64) -> R<Option<TgChat>> {
+        self.lock()
+            .query_row("SELECT chat_id, user_id, project_id, run_id, first_name, created_at FROM telegram_chats WHERE chat_id = ?1", [chat_id], tg_chat_row)
+            .optional()
+            .map_err(err)
+    }
+
+    /// Da de alta el chat (o lo actualiza si ya estaba: otro nombre, otro usuario).
+    pub fn telegram_chat_upsert(&self, c: &TgChat) -> R<()> {
+        self.lock()
+            .execute(
+                "INSERT INTO telegram_chats (chat_id, user_id, project_id, run_id, first_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)\n                 ON CONFLICT(chat_id) DO UPDATE SET user_id = excluded.user_id, first_name = excluded.first_name",
+                params![c.chat_id, c.user_id, c.project_id, c.run_id, c.first_name, c.created_at],
+            )
+            .map_err(|_| "no pude guardar el chat de Telegram".to_string())?;
+        Ok(())
+    }
+
+    /// Cambia de proyecto el chat. Su conversación abierta era del otro: se suelta.
+    pub fn telegram_chat_set_project(&self, chat_id: i64, project_id: &str) -> R<bool> {
+        self.lock().execute("UPDATE telegram_chats SET project_id = ?2, run_id = NULL WHERE chat_id = ?1", params![chat_id, project_id]).map(|n| n > 0).map_err(err)
+    }
+
+    /// La conversación abierta del chat (`None`: la siguiente frase abre una tarea nueva).
+    pub fn telegram_chat_set_run(&self, chat_id: i64, run_id: Option<&str>) -> R<bool> {
+        self.lock().execute("UPDATE telegram_chats SET run_id = ?2 WHERE chat_id = ?1", params![chat_id, run_id]).map(|n| n > 0).map_err(err)
+    }
+
+    pub fn telegram_chat_delete(&self, chat_id: i64) -> R<bool> {
+        self.lock().execute("DELETE FROM telegram_chats WHERE chat_id = ?1", [chat_id]).map(|n| n > 0).map_err(err)
     }
 
     // ─────────────────────── Ajustes ───────────────────────

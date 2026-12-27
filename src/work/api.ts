@@ -1220,3 +1220,30 @@ export function loginConnector(name: string, onUrl: (url: string) => void) {
   return invoke<{ tools: number }>("connector_login", { name, onEvent });
 }
 export const cancelConnectorLogin = () => invoke<void>("connector_login_cancel");
+
+// ── Telegram (Ajustes › Telegram; src-tauri/src/telegram.rs) ──
+export type TelegramChat = { chatId: number; userId: number; firstName: string; projectId: string; projectName: string; runId: string | null; createdAt: number };
+export type TelegramPairing = { code: string; expiresAt: number; bot: string };
+export type TelegramStatus = {
+  /** Hay token guardado. */
+  configured: boolean;
+  /** «@nombre» del bot, o null. */
+  bot: string | null;
+  /** off = sin token (o token rechazado: mira `error`); polling = leyendo mensajes; error = sin conexión u otro problema. */
+  state: "off" | "polling" | "error";
+  error: string | null;
+  /** Ajuste `telegram.alerts`. */
+  alerts: boolean;
+  chats: TelegramChat[];
+  /** Código de emparejamiento vigente, si lo hay. */
+  pairing: TelegramPairing | null;
+};
+export const telegramStatus = () => invoke<TelegramStatus>("telegram_status");
+/** Valida el token con Telegram (getMe) antes de guardarlo; si lo rechaza, Err con el motivo. Nunca devuelve el token. */
+export const telegramSetToken = (token: string) => invoke<TelegramStatus>("telegram_set_token", { token });
+export const telegramClearToken = () => invoke<TelegramStatus>("telegram_clear_token");
+export const telegramPair = () => invoke<TelegramPairing>("telegram_pair");
+export const telegramForget = (chatId: number) => invoke<TelegramStatus>("telegram_forget", { chatId });
+export const telegramTest = (chatId: number | null) => invoke<void>("telegram_test", { chatId });
+/** Ajuste: "0" apaga que también lleguen a Telegram los avisos de otras tareas (sin valor = encendido). */
+export const TELEGRAM_ALERTS_KEY = "telegram.alerts";

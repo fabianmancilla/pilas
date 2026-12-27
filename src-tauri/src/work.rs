@@ -331,6 +331,13 @@ pub struct QuickStart {
 /// Tarea nueva y su primera ejecución en un paso (el chat; Ctrl+K «Hazlo ahora» en el punto C).
 #[tauri::command]
 pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, Subscribers>, input: QuickStart) -> Result<RunAndTask, String> {
+    let attach = input.attach.unwrap_or(true);
+    quick_start(db.inner(), pool.inner(), &subs, input, attach)
+}
+
+/// Lo que hace `task_quick_start`, sin Tauri: lo llama también Telegram (telegram.rs). `attach`: la UI la
+/// tiene abierta (recibe sus eventos crudos desde el primero).
+pub(crate) fn quick_start(db: &Arc<Db>, pool: &Arc<Pool>, subs: &Subscribers, input: QuickStart, attach: bool) -> Result<RunAndTask, String> {
     let message = input.message.trim();
     let files = input.attachments.unwrap_or_default();
     if message.is_empty() && files.is_empty() {
@@ -358,7 +365,7 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
     let task = db.task_create(&NewTask { project_id: Some(project_id), title, source: Some("quick".into()), ..Default::default() })?;
     if auto_title {
         // El mensaje completo es el primero de la conversación; el título llega en ~3 s.
-        titles::spawn(db.inner().clone(), subs.inner().clone(), task.id.clone(), task.title.clone(), message.to_string());
+        titles::spawn(db.clone(), subs.clone(), task.id.clone(), task.title.clone(), message.to_string());
     }
     // El título sale del mensaje: solo se antepone el objetivo del proyecto (si tiene).
     let message = match project_line(&project) {
@@ -367,7 +374,7 @@ pub async fn task_quick_start(db: DbState<'_>, pool: PoolState<'_>, subs: State<
     };
     let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, Some(&files))?;
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, thinking: input.thinking, permission_mode: input.permission_mode, ..Default::default() };
-    let run = pool.start_with(new_run, message, input.attach.unwrap_or(true))?;
+    let run = pool.start_with(new_run, message, attach)?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task, reverted: None })
 }

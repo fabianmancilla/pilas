@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "setup": "node scripts/setup.mjs",
+    "instalar": "node scripts/instalar.mjs",
     "doctor": "node scripts/doctor.mjs",
     "test": "node scripts/test.mjs",
     "engine:install": "npm --prefix engine install",
