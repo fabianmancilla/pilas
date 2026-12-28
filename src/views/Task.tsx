@@ -1097,6 +1097,7 @@ export function TaskView({ id, focus, pane, on, others }: {
             <ChatWindow
               items={view?.items ?? []}
               resetKey={shown?.id ?? task.id}
+              working={isLast && sl.tone === "run"}
               onOpenResults={openResults}
               onNeedVisible={setNeedVisible}
               onChoose={choose}

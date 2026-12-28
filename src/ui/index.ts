@@ -4,6 +4,7 @@ export { Button, IconButton, PopMenu, SplitButton, type ButtonVariant, type Menu
 export { Select, SelectMany, type SelectOption } from "./Select";
 export { DateField } from "./DateField";
 export { Fold } from "./Fold";
+export { AgentFigure } from "./AgentFigure";
 export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, type StateTone, type TaskState } from "./Badge";
 export { EdgeHandle } from "./EdgeHandle";
 export { ThemeButton } from "./ThemeButton";

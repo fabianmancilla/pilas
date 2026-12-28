@@ -5,7 +5,7 @@
 //!   (solo ese proyecto). pi-subagents los lee al arrancar cada proceso de Pi: valen desde la siguiente tarea.
 //! - Formato: frontmatter de pi-subagents (`name`, `display_name`, `description`, `model`, `thinking`,
 //!   `tools`, `max_turns`, `allowed_subagents`, `prompt_mode`) + `pilas_permisos` (lo lee el guardián:
-//!   «Solo mirar» se niega sin preguntar) y las instrucciones en el cuerpo.
+//!   «Solo mirar» se niega sin preguntar), `pilas_figura` (cómo se ve en Pilas) y las instrucciones en el cuerpo.
 //! - Probar: `engine/scripts/agent-test.mjs`, uno por modelo, en una copia de la carpeta; resultados en
 //!   `<datos>/pruebas-agentes/<nombre>/<prueba>/` (datos = `~/.pilas` o la carpeta de `PILAS_DB`).
 
@@ -54,6 +54,8 @@ pub struct AgentDef {
     pub prompt_mode: Option<String>,
     /// `enabled: false` en el archivo: pi-subagents no lo ofrece; Pilas tampoco como «quién lo hace».
     pub disabled: bool,
+    /// Silueta y color con que se reconoce (`pila-0`, src/work/figures.ts); vacío = sale del nombre.
+    pub figure: Option<String>,
     /// Archivo (al leerlo).
     pub path: Option<String>,
 }
@@ -96,6 +98,13 @@ pub fn slug(label: &str) -> String {
     out.trim_end_matches('-').chars().take(48).collect()
 }
 
+/// `silueta-color`: qué siluetas y colores hay lo sabe la interfaz; aquí solo que sea una línea de YAML segura.
+fn is_figure(s: &str) -> bool {
+    s.split_once('-').is_some_and(|(shape, hue)| {
+        (1..=16).contains(&shape.len()) && shape.bytes().all(|b| b.is_ascii_lowercase()) && (1..=2).contains(&hue.len()) && hue.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 fn q(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
@@ -107,7 +116,7 @@ pub fn to_markdown(d: &AgentDef) -> String {
 }
 
 /// Claves del frontmatter que Pilas entiende y reescribe; las demás se conservan tal cual.
-const KNOWN_KEYS: [&str; 10] = ["name", "display_name", "description", "model", "thinking", "tools", "max_turns", "prompt_mode", "pilas_permisos", "allowed_subagents"];
+const KNOWN_KEYS: [&str; 11] = ["name", "display_name", "description", "model", "thinking", "tools", "max_turns", "prompt_mode", "pilas_permisos", "pilas_figura", "allowed_subagents"];
 
 /// Las líneas del frontmatter que Pilas no entiende (`enabled`, `skills`, `isolated`, un
 /// `allowed_subagents` con lista…): al guardar desde Pilas un agente escrito a mano, no se pierden.
@@ -165,6 +174,9 @@ pub fn to_markdown_keeping(d: &AgentDef, extra: &[String]) -> String {
         fm.push(format!("prompt_mode: {p}"));
     }
     fm.push(format!("pilas_permisos: {}", if d.caps.is_empty() { "editar" } else { &d.caps }));
+    if let Some(f) = d.figure.as_deref().filter(|f| is_figure(f)) {
+        fm.push(format!("pilas_figura: {f}"));
+    }
     fm.extend(extra.iter().cloned());
     format!("---\n{}\n---\n\n{}\n", fm.join("\n"), d.instructions.trim())
 }
@@ -199,6 +211,7 @@ pub fn from_markdown(text: &str, file_stem: &str) -> AgentDef {
             "max_turns" => d.max_turns = v.parse().unwrap_or(0),
             "prompt_mode" => d.prompt_mode = Some(v),
             "pilas_permisos" => perm = Some(v),
+            "pilas_figura" => d.figure = Some(v).filter(|f| is_figure(f)),
             // `all`/`true` = puede lanzar cualquier subagente; una lista (`[Explore]`) no amplía permisos.
             "allowed_subagents" => allowed = matches!(v.as_str(), "all" | "true"),
             "enabled" => d.disabled = v == "false",
@@ -834,6 +847,22 @@ mod tests {
         assert_eq!((back.caps.as_str(), back.disabled, back.label.as_str()), ("mirar", true, "Auditor de seguridad"));
         // Lo que Pilas reescribe no se duplica (tampoco sus continuaciones).
         assert!(unknown_lines("---\nname: a\ntools:\n  - read\nmodel: x/y\n---\n").is_empty());
+    }
+
+    #[test]
+    fn la_figura_se_guarda_y_se_lee() {
+        let mut d = AgentDef { name: "a".into(), caps: "mirar".into(), figure: Some("rombo-11".into()), ..Default::default() };
+        let md = to_markdown(&d);
+        assert!(md.contains("\npilas_figura: rombo-11\n"), "{md}");
+        assert_eq!(from_markdown(&md, "a").figure.as_deref(), Some("rombo-11"));
+        // Es de Pilas: al guardar no se duplica como si fuera una línea ajena.
+        assert!(unknown_lines(&md).is_empty());
+        // Sin figura no se escribe nada; una que no lo es no entra al archivo ni sale de él.
+        for f in [None, Some("rombo".into()), Some("x\nenabled: false-1".into()), Some("Rombo-1".into())] {
+            d.figure = f;
+            assert!(!to_markdown(&d).contains("pilas_figura"));
+        }
+        assert_eq!(from_markdown("---\npilas_figura: ???\n---\n", "a").figure, None);
     }
 
     #[test]

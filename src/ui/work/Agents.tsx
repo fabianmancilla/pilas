@@ -1,24 +1,28 @@
 /**
  * Subagentes en la conversación (docs/UX-CONVERSACION.md §12): una tarjeta por subagente, donde lo
- * lanzó el modelo. Dice en qué estado va, qué hace ahora y desde cuándo, y abre sus pasos con la hora
- * de cada uno. «Corregir» y «Detener» viven en la tarjeta (sin ventanas encima).
+ * lanzó el modelo. Su figura lleva el estado en la esquina; junto, su nombre, el encargo y cuánto lleva;
+ * debajo, un renglón con lo que hace ahora, que al terminar se vuelve lo que entregó. Abre sus pasos con
+ * la hora de cada uno. «Corregir» y «Detener» viven en la tarjeta (sin ventanas encima).
  *
  * De dónde sale cada cosa: la llamada a `Agent` (siempre está, también en conversaciones viejas), la
  * foto en vivo de `pilas-bridge.ts` (estado, tokens, archivo de su conversación) y lo que pi-subagents
  * guardó al terminar (`subagents:record`, leído con la sesión). Los pasos salen de su propio archivo.
  */
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Button } from "../Button";
-import { Filo, StateBadge } from "../Badge";
-import { Icon } from "../icons";
-import { replay } from "../motion";
+import { AgentFigure } from "../AgentFigure";
+import { Filo } from "../Badge";
+import { Icon, type IconName } from "../icons";
+import { replay, useSmoothHeight } from "../motion";
 import { steerSubagent, stopSubagent, type SubagentView } from "../../pi/bridge";
 import type { Item, SubagentRecord } from "../../pi/store";
+import { agentFace, type Figure } from "../../work/figures";
+import { useAgentList } from "../../work/workers";
 import { notify } from "../toast";
 import { claudeCall } from "./claudeCall";
 import { describeTool, plain } from "./describe";
 import type { Step, ToolItem } from "./group";
-import { agoShort, hms, span, whenAt, whenRange } from "./time";
+import { agoShort, hm, hms, span, whenAt, whenRange } from "./time";
 
 /** «13:43–13:58 · 15 min», o «13:43 · 24 s» si fue en el mismo minuto. */
 export const fromTo = (a: number, b: number) => `${whenRange(a, b)} · ${span(b - a)}`;
@@ -42,6 +46,8 @@ export type AgentInfo = {
   error?: string;
   sessionFile?: string;
   lastSteer?: string;
+  /** Cuándo dio su última señal (`lastAt` de pilas-bridge.ts). */
+  pulse?: number;
   /** Un comando de fondo (Claude Code): sin pasos ni «Corregir». */
   command: boolean;
   /** Se le puede corregir el rumbo (los de Claude Code no). */
@@ -104,12 +110,13 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
           ? "fail"
           : "done";
     const start = v?.startedAt ?? rec?.startedAt ?? t.startedAt;
+    const command = v?.kind === "command" || t.details?.background === "command";
     const end = state === "run" || state === "wait" ? undefined : (v?.completedAt ?? rec?.completedAt ?? (t.durationMs ? t.startedAt + t.durationMs : undefined));
     return {
       id,
       key: t.id,
       // El tipo con el que se lanzó; `displayName` del resultado a veces dice solo «Agent».
-      label: String(v?.type ?? t.args.subagent_type ?? t.details?.displayName ?? "Subagente"),
+      label: String(v?.type ?? t.args.subagent_type ?? t.details?.displayName ?? (command ? "Comando" : "Subagente")),
       desc: desc || v?.description || "",
       state,
       start,
@@ -119,8 +126,9 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
       error: v?.error ?? (t.status === "error" ? t.output : undefined),
       sessionFile: v?.sessionFile ?? rec?.sessionFile,
       lastSteer: v?.lastSteer,
-      command: v?.kind === "command" || t.details?.background === "command",
-      canSteer: v?.canSteer !== false && t.details?.background !== "command",
+      pulse: v?.lastAt,
+      command,
+      canSteer: v?.canSteer !== false && !command,
     };
   });
 }
@@ -150,29 +158,58 @@ function nowLine(steps: Step[], now: number): { text: string; ago: number; runni
   return { text: running ? d.act : d.title, ago: Math.max(0, now - since), running, icon: d.icon };
 }
 
-const BADGE: Record<AgentState, { tone: "run" | "ok" | "fail" | "queued"; text: string; icon?: "check" | "fail" | "stop" | "clock" }> = {
-  run: { tone: "run", text: "Trabajando" },
-  wait: { tone: "queued", text: "En cola", icon: "clock" },
-  done: { tone: "ok", text: "Listo", icon: "check" },
-  fail: { tone: "fail", text: "Falló", icon: "fail" },
-  stop: { tone: "queued", text: "Detenido", icon: "stop" },
-};
+/** Desde cuándo vale la pena decir «hace 8 s»: antes, el renglón ya dice lo que pasa. */
+const AGO_MS = 5_000;
+
+const WORD: Record<AgentState, string> = { run: "Trabajando", wait: "En cola", done: "Listo", fail: "Falló", stop: "Detenido" };
+
+/** Si un texto recortado a unos renglones (`-webkit-line-clamp`) no se alcanza a leer entero. */
+function useCut(ref: RefObject<HTMLElement | null>, text: string): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const look = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, text]);
+  return cut;
+}
+
+/** Cómo se llama y cómo se ve: tus agentes y los de serie, con su figura; Claude Code y los comandos, con un ícono. */
+export function useFace(a: AgentInfo): { name: string; figure: Figure | IconName } {
+  const list = useAgentList();
+  if (a.command) return { name: a.label, figure: "term" };
+  if (a.lines) return { name: a.label, figure: "code" };
+  const f = agentFace(a.label, list);
+  return { name: f.label, figure: f.figure };
+}
 
 export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; onView: (title: string, text: string) => void }) {
   const live = a.state === "run";
   useTick(live);
-  const data = useSubagentSteps(a.sessionFile, live);
+  const { name, figure } = useFace(a);
+  const data = useSubagentSteps(a.sessionFile, live, a.pulse);
   const steps = useMemo(() => stepsOf(data?.items ?? []), [data]);
   const [open, setOpen] = useState(false);
   const [steering, setSteering] = useState(false);
   const [draft, setDraft] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useSmoothHeight(box, a.state);
+  // Solo lo que cambió a la vista llega con movimiento; una conversación que abres ya está quieta.
+  const [first] = useState(a.state);
   const now = Date.now();
   const said = a.lines?.[a.lines.length - 1];
-  const line = live ? (said ? { text: said, ago: 0, running: true, icon: "code" as const } : nowLine(steps, now)) : null;
+  const line = live && !said ? nowLine(steps, now) : null;
   const quiet = !!line && line.ago > QUIET_MS && !line.running;
-  const b = BADGE[a.state];
-  const timeText = a.state === "run" ? `${whenAt(a.start)} · ${clock(now - a.start)}` : a.end ? fromTo(a.start, a.end) : whenAt(a.start);
+  const doing = said ?? line?.text ?? (live ? (a.command ? "Corriendo…" : "Empezando…") : a.state === "wait" ? "En cola: empieza cuando se libere un lugar" : "");
+  const result = !live && !a.error && a.result ? plainPreview(a.result).slice(0, 600) : "";
+  const resultRef = useRef<HTMLDivElement>(null);
+  const cut = useCut(resultRef, result);
+  const corner = live ? <Filo st="work" at={a.pulse} /> : a.state === "done" ? <Filo st="done" /> : a.state === "fail" ? <Icon name="fail" /> : a.state === "stop" ? <Icon name="stop" /> : null;
 
   const send = async () => {
     const msg = draft.trim();
@@ -181,64 +218,89 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
       fieldRef.current?.focus();
       return;
     }
-    if (!a.id) return notify(`${a.label} todavía no tiene id: intenta en un momento.`, { tone: "error" });
+    if (!a.id) return notify(`${name} todavía no tiene id: intenta en un momento.`, { tone: "error" });
     const r = await steerSubagent(a.id, msg).catch((e) => ({ success: false, error: String(e) }));
-    if (!r.success) return notify(`No pude corregir a ${a.label}: ${r.error}`, { tone: "error" });
+    if (!r.success) return notify(`No pude corregir a ${name}: ${r.error}`, { tone: "error" });
     setSteering(false);
     setDraft("");
-    notify(`${a.label} recibe tu corrección en su siguiente paso.`);
+    notify(`${name} recibe tu corrección en su siguiente paso.`);
   };
   const stop = async () => {
     if (!a.id) return;
     const r = await stopSubagent(a.id).catch((e) => ({ success: false, error: String(e) }));
-    const who = a.command ? `el comando «${a.desc}»` : a.label;
+    const who = a.command ? `el comando «${a.desc}»` : name;
     notify(r.success ? `Detuviste ${a.command ? who : `a ${who}`}: queda lo que alcanzó a hacer.` : `No pude detener ${a.command ? who : `a ${who}`}: ${r.error}`, r.success ? {} : { tone: "error" });
   };
 
   return (
-    <div className={`sa sa-${a.state}`} id={a.id ? `sa-${a.id}` : undefined} data-agent={a.id ?? undefined} data-item={a.key}>
+    <div ref={box} className={`sa sa-${a.state}${first !== a.state ? " is-fresh" : ""}`} id={a.id ? `sa-${a.id}` : undefined} data-agent={a.id ?? undefined} data-item={a.key}>
+      <AgentFigure figure={figure} size={30} asleep={a.state === "wait"} corner={corner} />
       <div className="sa-head">
-        <StateBadge tone={b.tone} icon={b.icon}>
-          {b.text}
-        </StateBadge>
-        <b className="sa-name">{a.label}</b>
+        <b className="sa-name" title={a.model ? `${name} · ${a.model}` : undefined}>
+          {name}
+        </b>
+        <span className="sr">{WORD[a.state]}</span>
         <span className="sa-desc" title={a.desc}>
           {a.desc}
         </span>
         <span className="sa-time" title={a.end ? `De ${hms(a.start)} a ${hms(a.end)}` : `Empezó a las ${hms(a.start)}`}>
-          {timeText}
+          {live ? clock(now - a.start) : a.end ? span(a.end - a.start) : a.state === "wait" ? "" : whenAt(a.start)}
         </span>
       </div>
-      {live ? (
-        line ? (
+      <div className="sa-line">
+        {live || a.state === "wait" ? (
           <div className={`sa-now${quiet ? " is-quiet" : ""}`}>
-            {line.running ? <Filo st="work" /> : <Icon name={line.icon} small />}
-            <span className="txt">
-              <Inline text={line.text} />
+            <span key={doing} className="txt">
+              <Inline text={doing} />
             </span>
-            {!said && <span className="ago">{quiet ? `sin novedades ${agoShort(line.ago)}` : agoShort(line.ago)}</span>}
+            {line && line.ago > AGO_MS && <span className="ago">{quiet ? `sin novedades ${agoShort(line.ago)}` : agoShort(line.ago)}</span>}
+          </div>
+        ) : a.error ? (
+          <pre className="sa-error">{a.error.slice(0, 600)}</pre>
+        ) : result ? (
+          <div ref={resultRef} className="sa-result">
+            <Inline text={result} />
           </div>
         ) : (
           <div className="sa-now">
-            <Filo st="work" />
-            <span className="txt">{a.command ? "Corriendo…" : "Empezando…"}</span>
+            <span className="txt">{WORD[a.state]}</span>
           </div>
-        )
-      ) : a.error ? (
-        <pre className="sa-error">{a.error.slice(0, 600)}</pre>
-      ) : a.result ? (
-        <div className="sa-result">
-          <Inline text={plainPreview(a.result).slice(0, 600)} />
-          {plainPreview(a.result).length > 600 && (
+        )}
+        <span className="sa-acts">
+          {result && cut && (
+            <button type="button" className="linkbtn" onClick={() => onView(`${name}: ${a.desc}`, a.result!)}>
+              Ver completo
+            </button>
+          )}
+          {(live || a.state === "wait") && a.id && (
             <>
-              {"… "}
-              <button type="button" className="linkbtn" onClick={() => onView(`${a.label}: ${a.desc}`, a.result!)}>
-                Ver completo
+              {live && !steering && a.canSteer && (
+                <button type="button" className="linkbtn" onClick={() => setSteering(true)}>
+                  Corregir
+                </button>
+              )}
+              <button type="button" className="linkbtn danger" onClick={() => void stop()}>
+                Detener
               </button>
             </>
           )}
-        </div>
-      ) : null}
+          {a.command ? null : a.lines ? (
+            live ? (
+              <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.lines.length} onClick={() => setOpen((v) => !v)}>
+                <Icon name="chev" small className="chev" />
+                Lo último que hizo
+              </button>
+            ) : (
+              !!a.turns && <span className="sa-meta">{a.turns === 1 ? "1 turno" : `${a.turns} turnos`}</span>
+            )
+          ) : a.state === "wait" || (live && !a.sessionFile) ? null : (
+            <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.sessionFile} onClick={() => setOpen((v) => !v)} title={a.sessionFile ? undefined : "Sus pasos no quedaron guardados"}>
+              <Icon name="chev" small className="chev" />
+              {a.sessionFile ? (steps.length === 1 ? "1 paso" : `${steps.length} pasos`) : "sin pasos"}
+            </button>
+          )}
+        </span>
+      </div>
       {a.lastSteer && live && (
         <div className="sa-steered">
           <Icon name="send" small />
@@ -252,7 +314,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
             rows={1}
             autoFocus
             value={draft}
-            placeholder={`Qué debe cambiar ${a.label}…`}
+            placeholder={`Qué debe cambiar ${name}…`}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -272,39 +334,10 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
           </Button>
         </div>
       )}
-      <div className="sa-foot">
-        {a.command ? null : a.lines ? (
-          live ? (
-            <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.lines.length} onClick={() => setOpen((v) => !v)}>
-              <Icon name="chev" small className="chev" />
-              Lo último que hizo
-            </button>
-          ) : (
-            a.turns && <span className="sa-meta">{a.turns === 1 ? "1 turno de Claude" : `${a.turns} turnos de Claude`}</span>
-          )
-        ) : (
-          <button type="button" className="sa-toggle" aria-expanded={open} disabled={!a.sessionFile} onClick={() => setOpen((v) => !v)} title={a.sessionFile ? undefined : "Sus pasos no quedaron guardados"}>
-            <Icon name="chev" small className="chev" />
-            {a.sessionFile ? (steps.length === 1 ? "1 paso" : `${steps.length} pasos`) : "sin pasos guardados"}
-          </button>
-        )}
-        <span className="sa-meta">{a.model ?? ""}</span>
-        {(live || a.state === "wait") && a.id && (
-          <span className="sa-acts">
-            {live && !steering && a.canSteer && (
-              <button type="button" className="linkbtn" onClick={() => setSteering(true)}>
-                Corregir
-              </button>
-            )}
-            <button type="button" className="linkbtn danger" onClick={() => void stop()}>
-              Detener
-            </button>
-          </span>
-        )}
-      </div>
       {open && (
         <div className="sa-steps">
-          {live && a.lines?.map((l, i) => <div key={i} className="sa-line">{l}</div>)}
+          {(a.model || a.end) && <div className="sa-meta">{[a.model, a.end ? fromTo(a.start, a.end) : `empezó a las ${hm(a.start)}`].filter(Boolean).join(" · ")}</div>}
+          {live && a.lines?.map((l, i) => <div key={i} className="sa-said">{l}</div>)}
           {steps.map((s) => (
             <StepRow key={s.id} step={s} onView={onView} />
           ))}
@@ -318,28 +351,30 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
 /** Los subagentes que el modelo lanzó juntos: encabezado si son varios, y una tarjeta por cada uno. */
 export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]; live: SubagentView[]; records: Record<string, SubagentRecord>; onView: (title: string, text: string) => void }) {
   const infos = agentInfos(tools, live, records);
-  const running = infos.filter((a) => a.state === "run").length;
-  const waiting = infos.filter((a) => a.state === "wait").length;
-  const over = infos.length - running - waiting;
+  const n = (s: AgentState) => infos.filter((a) => a.state === s).length;
+  const [running, waiting, done, failed, stopped] = [n("run"), n("wait"), n("done"), n("fail"), n("stop")];
+  const over = [done && `${done} ${done === 1 ? "listo" : "listos"}`, failed && `${failed} ${failed === 1 ? "falló" : "fallaron"}`, stopped && `${stopped} ${stopped === 1 ? "detenido" : "detenidos"}`];
   const ended = infos.map((a) => a.end ?? 0);
   const start = Math.min(...infos.map((a) => a.start));
   const end = running || waiting ? 0 : Math.max(...ended);
   const many = infos.length > 1;
-  const word = infos.every((a) => a.command) ? "comandos de fondo" : infos.some((a) => a.command) ? "tareas de fondo" : "subagentes";
+  // Los que se acaban de lanzar llegan creciendo, y los que se suman también; al abrir la conversación ya están.
+  const box = useRef<HTMLDivElement>(null);
+  const [fresh] = useState(() => running > 0 && Date.now() - start < 2000);
+  useSmoothHeight(box, String(infos.length), fresh);
+  const word = infos.every((a) => a.command) ? "comandos de fondo" : infos.some((a) => a.command) ? "tareas de fondo" : "agentes";
   return (
-    <div className={`sa-group${many ? "" : " is-one"}`}>
+    <div ref={box} className={`sa-group${many ? "" : " is-one"}${fresh ? " is-new" : ""}`}>
       {many && (
         <div className="sa-ghead">
           <Icon name="agent" />
           <b>
-            {infos.length} {word} en paralelo
+            {infos.length} {word}
           </b>
           <span className="sa-gsub">
             {running || waiting
-              ? [running && `${running} trabajando`, waiting && `${waiting} en cola`, over && `${over} ${over === 1 ? "listo" : "listos"}`].filter(Boolean).join(" · ")
-              : end
-                ? `listos · ${fromTo(start, end)}`
-                : "listos"}
+              ? [running && `${running} trabajando`, waiting && `${waiting} en cola`, ...over].filter(Boolean).join(" · ")
+              : [...(failed || stopped ? over : ["listos"]), end && fromTo(start, end)].filter(Boolean).join(" · ")}
           </span>
         </div>
       )}
@@ -354,7 +389,7 @@ export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]
 export function useAgentNow(a: AgentInfo): string {
   const live = a.state === "run";
   useTick(live);
-  const data = useSubagentSteps(a.sessionFile, live);
+  const data = useSubagentSteps(a.sessionFile, live, a.pulse);
   const steps = useMemo(() => stepsOf(data?.items ?? []), [data]);
   const word = a.state === "wait" ? "en cola" : a.state === "stop" ? "detenido" : a.state === "fail" ? "falló" : "listo";
   if (!live) return a.end ? `${word} · ${fromTo(a.start, a.end).split(" · ")[0]}` : word;

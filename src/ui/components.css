@@ -62,6 +62,70 @@
   }
 }
 
+/* ----- La figura de un agente (src/ui/AgentFigure.tsx): silueta de color y los ojos del logo. `--fig` y `--c` van en el
+   elemento. Las mezclas dan 3:1 contra el papel y contra los ojos, de día y de noche. ----- */
+.fig {
+  --lleno: color-mix(in srgb, var(--c) 70%, var(--pop));
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--fig);
+  height: var(--fig);
+}
+:root[data-theme="night"] .fig {
+  --lleno: color-mix(in srgb, var(--c) 56%, var(--pop));
+}
+.fig > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.fig-body {
+  fill: var(--lleno);
+  stroke: var(--lleno);
+  stroke-width: 0;
+}
+.fig-eyes > rect {
+  fill: color-mix(in srgb, var(--c) 6%, var(--text));
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.fig.is-asleep .fig-eyes > rect {
+  transform: scaleY(0.24);
+}
+.fig.is-icon > .ic {
+  padding: 4px;
+  color: var(--text-2);
+}
+/* La esquina se recorta de verdad: el vidrio de la gota se dibuja detrás de la interfaz (glass.ts) y se tiene que ver. */
+.fig.has-corner > svg {
+  -webkit-mask: radial-gradient(circle calc(var(--fig) * 0.27) at 93% 93%, #0000 96%, #000);
+  mask: radial-gradient(circle calc(var(--fig) * 0.27) at 93% 93%, #0000 96%, #000);
+}
+.fig-corner {
+  position: absolute;
+  left: 93%;
+  top: 93%;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  color: var(--muted);
+}
+.sa-fail .fig-corner {
+  color: var(--err);
+}
+.fig-corner > .filo {
+  --s: 14px;
+}
+.fig-corner .ic {
+  width: 14px;
+  height: 14px;
+}
+
 /* ----- El marcador de lo elegido: uno por lista, viaja (src/ui/motion.ts › useMarker) ----- */
 .ind {
   position: absolute;

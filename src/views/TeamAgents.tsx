@@ -1,15 +1,16 @@
 /**
  * Equipo › Agentes (docs/UX-EQUIPO.md, maqueta `pilas-diseno\Equipo v1.html`): la lista, «Agente nuevo»
- * (borrador con el modelo predeterminado) y cada agente en dos columnas: Definición | Probar.
+ * (borrador con el modelo predeterminado) y cada agente en dos columnas: Definición | Probar (con poco ancho, dos
+ * pestañas). Cada uno se reconoce por su figura (work/figures.ts), que se cambia junto al nombre.
  * Los agentes son los `.md` de pi-subagents (src-tauri/src/agents.rs); probar corre el agente en una
  * copia con hasta 3 modelos (engine/scripts/agent-test.mjs).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, rovingKeys, Segmented, Select, tabStop } from "../ui";
+import { AgentFigure, Button, Icon, notify, rovingKeys, Segmented, Select, tabStop, ViewTabs } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -31,6 +32,7 @@ import {
   type TestRun,
 } from "../work/api";
 import { useModels } from "../work/catalog";
+import { BUILTIN_FACE, figureOf, figureText, freshFigure, HUE_NAME, SHAPE_NAME, SHAPES, type Figure } from "../work/figures";
 import { useWork } from "../work/store";
 import { agentsNeedRestart, CLI_PROVIDERS, reloadAgents, useAgentList } from "../work/workers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
@@ -51,19 +53,8 @@ const TOOLS: [string, string][] = [
 ];
 const CAP_TOOLS: Record<AgentCaps, string[]> = { mirar: ["read", "grep", "find", "ls", "bash"], editar: ["read", "grep", "find", "ls", "bash", "edit", "write"], todo: [] };
 const THINK = ["no", "bajo", "medio", "alto"];
-/** Un color por agente, siempre el mismo (tokens.css › --cat-*). */
-const COLORS = [0, 1, 2, 3, 4, 6].map((n) => `var(--cat-${n})`);
 
 const errText = (e: unknown) => String(e).replace(/^Error: /, "");
-const initials = (s: string) =>
-  s
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-const colorOf = (s: string) => COLORS[[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
 const ago = (ms: number) => {
   const m = Math.round((Date.now() - ms) / 60000);
   if (m < 2) return "hace un momento";
@@ -91,7 +82,7 @@ const blank = (): AgentDef => ({
   path: null,
 });
 /** Lo que se edita: comparar con lo guardado (sin campos de solo lectura). */
-const shape = (d: AgentDef) => JSON.stringify([d.label, d.description, d.instructions, d.model, d.thinking, d.caps, d.tools, d.maxTurns, d.projectId]);
+const shape = (d: AgentDef) => JSON.stringify([d.label, d.description, d.instructions, d.model, d.thinking, d.caps, d.tools, d.maxTurns, d.projectId, d.figure ?? null]);
 
 /** Lo que suma un agente al prompt de TODAS las tareas: pi-subagents lo lista dos veces (herramientas
  *  Agent y SubagentWorkflow) como «- nombre: cuándo usarlo (Tools: …)». Medido (11 dic, glm-5-turbo): un
@@ -106,6 +97,12 @@ const listingTokens = (d: AgentDef) => {
  *  Los agentes nuevos tienen cada uno su id (`nuevo-…`): empezar otro no pisa uno sin guardar. */
 const drafts = new Map<string, { def: AgentDef; testTask: string }>();
 const isDraftId = (id: string) => id.startsWith("nuevo");
+
+/** Un agente nuevo nace con una figura que no se confunda con las que ya hay. */
+const withFigure = (def: AgentDef, list: AgentItem[] | null): AgentDef => ({
+  ...def,
+  figure: figureText(freshFigure([...Object.values(BUILTIN_FACE).map((b) => b.figure), ...(list ?? []).map(figureOf), ...[...drafts].filter(([k]) => isDraftId(k)).map(([, d]) => figureOf(d.def))])),
+});
 
 /** Abre un agente nuevo con `entry` (su propio borrador). */
 function openNewDraft(entry: { def: AgentDef; testTask: string }) {
@@ -151,7 +148,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
     try {
       const d = await agentDraft(t);
       const entry = {
-        def: { ...blank(), label: d.label, description: d.description, instructions: d.instructions, caps: d.caps, thinking: d.thinking, maxTurns: d.maxTurns },
+        def: withFigure({ ...blank(), label: d.label, description: d.description, instructions: d.instructions, caps: d.caps, thinking: d.thinking, maxTurns: d.maxTurns }, list),
         testTask: d.testTask,
       };
       setText("");
@@ -170,33 +167,30 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
     }
   }
 
-  const row = (key: string, label: string, desc: string, model: string, caps: AgentCaps, right: React.ReactNode, onOpen: () => void) => (
+  /** `state`: si ya se probó; `where`: si solo vale en un proyecto. */
+  const row = (key: string, figure: Figure, label: string, desc: string, model: string, caps: AgentCaps, state: ReactNode, where: string | null, onOpen: () => void) => (
     <button type="button" className="ag-row" key={key} onClick={onOpen}>
-      <span className="ag-av" style={{ "--c": colorOf(label) } as CSSProperties}>
-        {initials(label)}
-      </span>
+      <AgentFigure figure={figure} />
       <span className="ag-main">
         <span className="ag-name">{label}</span>
         <span className="ag-desc" title={desc}>
           {desc || "sin «cuándo usarlo»"}
         </span>
       </span>
-      <span className="ag-tags">
-        <span className="tag tag--sm">
-          <Icon name="chip" small />
-          <span className="tag-text">{model}</span>
+      <span className="ag-meta">
+        <span className="ag-how">
+          <span title={model}>{model}</span>
+          <span>{CAPS[caps][0]}</span>
         </span>
-        <span className="tag tag--sm">
-          <span className="tag-text">{CAPS[caps][0]}</span>
+        <span className="ag-state">
+          <span>{state}</span>
+          {where && <span title={where}>{where}</span>}
         </span>
       </span>
-      <span className="ag-test">
-        {right}
-        <Icon name="chevr" small className="ag-chev" />
-      </span>
+      <Icon name="chevr" small className="ag-chev" />
     </button>
   );
-  const where = (a: AgentItem) => (a.projectId ? ` · solo en ${projects.find((p) => p.id === a.projectId)?.name ?? "un proyecto"}` : "");
+  const where = (a: AgentItem) => (a.projectId ? `solo en ${projects.find((p) => p.id === a.projectId)?.name ?? "un proyecto"}` : null);
 
   return (
     <div className="scroll team-scroll">
@@ -231,11 +225,11 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
             <button
               type="button"
               className="linkbtn"
-              onClick={() => openNewDraft({ def: blank(), testTask: "" })}
+              onClick={() => openNewDraft({ def: withFigure(blank(), list), testTask: "" })}
             >
               Empezar en blanco
             </button>
-            <span>· Se guarda como archivo en la carpeta de agentes de Pilas (o en la del proyecto, si solo vale ahí).</span>
+            <span className="ag-opt">· Se guarda como archivo en la carpeta de agentes de Pilas (o en la del proyecto, si solo vale ahí).</span>
           </div>
         </div>
 
@@ -245,7 +239,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
             <h2 className="team-gtitle">Tuyos</h2>
             <span className="team-n">{mine.length}</span>
             <span className="rule" />
-            <span className="team-side">el modelo principal los llama cuando la tarea lo pide</span>
+            <span className="team-side ag-opt">el modelo principal los llama cuando la tarea lo pide</span>
           </div>
           <div className="team-card">
             {list === null && <div className="team-note">Cargando…</div>}
@@ -253,17 +247,20 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
             {pending.map(([pid, p]) =>
               row(
                 pid,
+                figureOf(p.def),
                 p.def.label || "Agente nuevo",
                 p.def.description,
                 p.def.model ? p.def.model.split("/").pop()! : "el de la tarea",
                 p.def.caps,
-                <span>borrador sin guardar</span>,
+                "borrador sin guardar",
+                null,
                 () => navigate({ kind: "team", tab: "agents", agent: pid }),
               ),
             )}
             {mine.map((a) =>
               row(
                 a.path ?? a.name,
+                figureOf(a),
                 a.label,
                 a.description,
                 a.model ? a.model.split("/").pop()! : "el de la tarea",
@@ -273,14 +270,12 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
                     <span className={a.lastTest.ok === a.lastTest.of ? "ok" : "bad"}>
                       <Icon name={a.lastTest.ok === a.lastTest.of ? "check" : "alert"} small />
                     </span>
-                    <span>
-                      probado {ago(a.lastTest.at)}
-                      {where(a)}
-                    </span>
+                    probado {ago(a.lastTest.at)}
                   </>
                 ) : (
-                  <span>sin probar{where(a)}</span>
+                  "sin probar"
                 ),
+                where(a),
                 () => navigate({ kind: "team", tab: "agents", agent: a.path ?? a.name }),
               ),
             )}
@@ -293,17 +288,19 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
             <h2 className="team-gtitle">De serie</h2>
             <span className="team-n">{BUILTINS.length}</span>
             <span className="rule" />
-            <span className="team-side">personalízalos para cambiar su modelo o sus instrucciones</span>
+            <span className="team-side ag-opt">personalízalos para cambiar su modelo o sus instrucciones</span>
           </div>
           <div className="team-card">
             {BUILTINS.map((b) =>
               row(
                 b.type,
+                BUILTIN_FACE[b.type].figure,
                 b.label,
                 b.summary,
                 "el de la tarea",
                 b.caps,
-                <span>{overridden.has(b.type) ? "personalizado" : "de serie"}</span>,
+                overridden.has(b.type) ? "personalizado" : "de serie",
+                null,
                 () => navigate({ kind: "team", tab: "agents", agent: `serie:${b.type}` }),
               ),
             )}
@@ -322,6 +319,8 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
   const [def, setDef] = useState<AgentDef | null>(() => drafts.get(id)?.def ?? null);
   const [testTask, setTestTask] = useState(() => drafts.get(id)?.testTask ?? "");
   const [saving, setSaving] = useState(false);
+  /** Con poco ancho no caben lado a lado: cuál se ve. */
+  const [part, setPart] = useState<"def" | "test">("def");
 
   // Lo guardado llega después (la lista carga): parte de ahí si no hay un borrador.
   useEffect(() => {
@@ -383,7 +382,7 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
           key: "dup",
           label: "Duplicar",
           hint: "una copia sin guardar para cambiarla",
-          onSelect: () => openNewDraft({ def: { ...def, label: `${def.label} (copia)`, name: "", path: null, builtin: null }, testTask }),
+          onSelect: () => openNewDraft({ def: withFigure({ ...def, label: `${def.label} (copia)`, name: "", path: null, builtin: null }, list), testTask }),
         },
         { key: "open", label: "Abrir el archivo", hint: saved.path ?? "", onSelect: () => void openPath(saved.path!).catch((e) => notify(errText(e), { tone: "error" })) },
         { key: "del", label: "Eliminar", hint: "se puede deshacer unos segundos", onSelect: () => void remove() },
@@ -400,12 +399,13 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
           <Icon name="chevr" small />
         </div>
         <div className="ag-titlerow">
+          <FigureButton def={def} onPick={(f) => set({ figure: figureText(f) })} />
           <input className="ag-title" value={def.label} placeholder="Nombre del agente" onChange={(e) => set({ label: e.target.value })} aria-label="Nombre del agente" />
           {dirty && <span className="ag-dirty">{isNew ? "Borrador sin guardar" : "Cambios sin guardar"}</span>}
           {saved && <MoreMenu below options={more} label="Más acciones del agente" />}
           {dirty && saved && (
             <Button variant="ghost" onClick={() => (drafts.delete(id), setDef({ ...saved }))}>
-              Descartar cambios
+              Descartar<span className="ag-opt"> cambios</span>
             </Button>
           )}
           <Button variant={dirty ? "primary" : "secondary"} disabled={!dirty} sending={saving} onClick={() => void save()}>
@@ -420,7 +420,8 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
               : `Lo llama el modelo principal como «${saved?.name ?? def.name}».`}
         </div>
       </div>
-      <div className="ag-detail">
+      <ViewTabs className="ag-parts" label="Partes del agente" value={part} onPick={setPart} tabs={[{ key: "def", label: "Definición" }, { key: "test", label: "Probar" }]} />
+      <div className="ag-detail" data-part={part}>
         <div className="ag-col">
           <Definition def={def} set={set} />
         </div>
@@ -429,6 +430,57 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
         </div>
       </div>
     </div>
+  );
+}
+
+/** La figura junto al nombre: un clic abre las siluetas y los colores; se cambia al momento y se guarda con lo demás. */
+function FigureButton({ def, onPick }: { def: AgentDef; onPick: (f: Figure) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const f = figureOf(def);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [open]);
+  return (
+    <span
+      ref={box}
+      className="ag-fig"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        box.current?.querySelector("button")?.focus();
+      }}
+    >
+      <button type="button" className="ag-pic" aria-haspopup="dialog" aria-expanded={open} aria-label={`Cambiar la figura (${SHAPE_NAME[f.shape]}, ${HUE_NAME[f.hue]})`} title="Cambiar la figura" onClick={() => setOpen((v) => !v)}>
+        <AgentFigure figure={f} size={36} />
+      </button>
+      {open && (
+        <div className="fig-pop" role="dialog" aria-label="Figura del agente">
+          <h3 id="fig-shape">Silueta</h3>
+          <div className="fig-grid" role="radiogroup" aria-labelledby="fig-shape" onKeyDown={rovingKeys}>
+            {SHAPES.map((s) => (
+              <button key={s} type="button" role="radio" aria-checked={s === f.shape} tabIndex={tabStop(s === f.shape)} aria-label={SHAPE_NAME[s]} title={SHAPE_NAME[s]} onClick={() => onPick({ ...f, shape: s })}>
+                <AgentFigure figure={{ ...f, shape: s }} size={24} />
+              </button>
+            ))}
+          </div>
+          <h3 id="fig-hue">Color</h3>
+          <div className="fig-grid is-hues" role="radiogroup" aria-labelledby="fig-hue" onKeyDown={rovingKeys}>
+            {HUE_NAME.map((n, hue) => (
+              <button key={n} type="button" role="radio" aria-checked={hue === f.hue} tabIndex={tabStop(hue === f.hue)} aria-label={n} title={n} onClick={() => onPick({ ...f, hue })}>
+                <i style={{ "--c": `var(--cat-${hue})` } as CSSProperties} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -444,6 +496,7 @@ function BuiltinDetail({ b, list }: { b: Builtin; list: AgentItem[] | null }) {
           <Icon name="chevr" small />
         </div>
         <div className="ag-titlerow">
+          <AgentFigure figure={BUILTIN_FACE[b.type].figure} size={36} />
           <h1 className="ag-h1">{b.label}</h1>
           {mine ? (
             <Button variant="primary" onClick={() => navigate({ kind: "team", tab: "agents", agent: mine.path ?? mine.name })}>

@@ -10,7 +10,7 @@ import { splitAttachments } from "../work/attachments";
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Icon, IconButton, reducedMotion, replay, Select, StateBadge } from "../ui";
 import { BrandMark } from "../ui/Brand";
-import { landMessage } from "../ui/motion";
+import { GROWS, landMessage } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
 import { Turn, TurnLine } from "../ui/work/Turn";
@@ -231,8 +231,11 @@ const ChatPart = memo(function ChatPart({
   onFork,
   live,
   records,
+  tip,
 }: {
   part: Part;
+  /** Lo último de un turno que sigue: sus pasos llevan el renglón vivo (Work.tsx › StepGroup). */
+  tip?: boolean;
   /** Otro camino desde este mensaje tuyo. */
   onFork?: (id: string) => void;
   onView: (title: string, text: string) => void;
@@ -268,7 +271,7 @@ const ChatPart = memo(function ChatPart({
     case "steps":
       return (
         <>
-          <StepGroup steps={part.steps} onView={onView} />
+          <StepGroup steps={part.steps} tip={tip} onView={onView} />
           <CommandFiles steps={part.steps} />
         </>
       );
@@ -288,9 +291,9 @@ const ChatPart = memo(function ChatPart({
  * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
  * la parte que creció (medido con bench/chat/largo.js).
  */
-type PartProps = { part: Part; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; onPreview?: unknown; live: unknown; records: unknown };
+type PartProps = { part: Part; tip?: boolean; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; onPreview?: unknown; live: unknown; records: unknown };
 function samePart(a: PartProps, b: PartProps): boolean {
-  if (a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose || a.onPreview !== b.onPreview) return false;
+  if (a.tip !== b.tip || a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose || a.onPreview !== b.onPreview) return false;
   const x = a.part;
   const y = b.part;
   if (x === y) return true;
@@ -355,10 +358,13 @@ export function ChatWindow({
   since = null,
   endedAt = null,
   finding = 0,
+  working,
   onFindClose,
   onFork,
 }: {
   items: Item[];
+  /** El turno sigue: lo último de la conversación está vivo. */
+  working?: boolean;
   resetKey: string;
   /** Buscar aquí (Ctrl+F): 0 = cerrado; cambia cada vez que se pide. */
   finding?: number;
@@ -553,6 +559,27 @@ export function ChatWindow({
     checkReading();
     landMessage();
   });
+  // Algo crece con movimiento (motion.ts › growing): si se seguía el final, se sigue mientras crece. Solo eso: lo que
+  // abres tú no mueve la conversación.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let until = 0;
+    let frame = 0;
+    const follow = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+      frame = performance.now() < until ? requestAnimationFrame(follow) : 0;
+    };
+    const grows = (e: Event) => {
+      until = Math.max(until, performance.now() + (e as CustomEvent<number>).detail);
+      frame ||= requestAnimationFrame(follow);
+    };
+    el.addEventListener(GROWS, grows);
+    return () => {
+      el.removeEventListener(GROWS, grows);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
   // Marcar lo que se busca, en lo que está montado.
   useEffect(() => {
     const el = scrollRef.current;
@@ -578,6 +605,7 @@ export function ChatWindow({
     setWin((w) => ({ ...w, from: Math.max(0, w.from - CHAT_PAGE) }));
   };
   const parts = useMemo(() => groupItems(items.slice(hidden)), [items, hidden]);
+  const tip = working ? parts[parts.length - 1]?.id : undefined;
   // Lo de «mientras no estabas» llega hasta que volviste; lo que pasa con la conversación abierta ya lo ves.
   const backAt = useMemo(() => (since ? Date.now() : 0), [since]);
   const afterAway = since ? parts.filter((p) => p.at >= since && p.at <= backAt) : [];
@@ -639,7 +667,7 @@ export function ChatWindow({
               </div>
             )}
             <ErrorBoundary name="mensaje">
-              <ChatPart part={p} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} onFork={p.id === turns[0]?.id ? undefined : onFork} live={subagents} records={records} />
+              <ChatPart part={p} tip={p.id === tip} onView={onView} onOpenResults={onOpenResults} onChoose={onChoose} onPreview={onPreview} onFork={p.id === turns[0]?.id ? undefined : onFork} live={subagents} records={records} />
             </ErrorBoundary>
           </div>
         </div>,
@@ -684,10 +712,12 @@ export function ChatWindow({
     const own = !cutHere ? (byTurn.get(t.id) ?? []) : byHand ? groupItems(items.slice(t.from, t.to + 1)).filter((p) => p.kind !== "user" || p.id === t.id) : loose;
     const { pre, rows } = rowsOf(own);
     const st = turnStats(own);
+    // Entre un paso y el siguiente nada corre, pero el turno sigue: todavía no entrega.
+    const open = st.open || (!!working && t === turns[turns.length - 1]);
     body.push(
       <Fragment key={t.id}>
         {pre}
-        <Turn id={t.id} n={t.n} start={t.at || st.start} end={st.open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults} onFold={onFold}>
+        <Turn id={t.id} n={t.n} start={t.at || st.start} end={open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults} onFold={onFold}>
           {cutHere && !byHand && olderButton(hidden - t.from)}
           {rows}
         </Turn>
@@ -708,7 +738,7 @@ export function ChatWindow({
             onEnd={() => {
               unpin();
               stick.current = true;
-              scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+              scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
             }}
             onClose={() => setAwayOff(since)}
           />

@@ -1016,6 +1016,8 @@ export type AgentDef = {
   promptMode: string | null;
   /** `enabled: false` en el archivo: no se ofrece como «quién lo hace». */
   disabled?: boolean;
+  /** Su silueta y color (`pila-0`, work/figures.ts); vacío = sale del nombre. */
+  figure?: string | null;
   path: string | null;
 };
 export type AgentItem = AgentDef & { lastTest: { ok: number; of: number; at: number } | null };

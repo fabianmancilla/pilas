@@ -8,6 +8,8 @@ import { isStill } from "./look";
 
 export const EASE_OUT = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 export const EASE_IN = "cubic-bezier(0.4, 0, 1, 1)";
+/** Para lo que crece empujando a lo demás: arranca suave (con EASE_OUT, el primer cuadro ya brinca). */
+const EASE_GROW = "cubic-bezier(0.3, 0, 0.2, 1)";
 
 /** «Movimiento: Reducido» en Ajustes o «Reducir animaciones» del sistema (se lee cada vez: puede cambiar con Pilas abierta). */
 export const reducedMotion = isStill;
@@ -70,6 +72,46 @@ export async function collapse(el: HTMLElement, open: boolean) {
   const frames = open ? [{ height: "0px", opacity: 0 }, { height: `${h}px`, opacity: 1 }] : [{ height: `${h}px`, opacity: 1 }, { height: "0px", opacity: 0 }];
   await el.animate(frames, { duration: open ? 260 : 200, easing: open ? EASE_OUT : EASE_IN }).finished.catch(() => undefined);
   el.style.overflow = "";
+}
+
+/** Avisa a la conversación que algo suyo crece durante `ms`: si seguía el final, lo sigue mientras crece (chat.tsx). */
+export const GROWS = "pilas:crece";
+export const growing = (el: Element | null | undefined, ms: number) => void el?.dispatchEvent(new CustomEvent(GROWS, { bubbles: true, detail: ms }));
+
+/** Una tarjeta que cambia de alto porque cambió `key` (un agente entregó) crece o se encoge hasta su lugar, y lo de
+ *  abajo se desliza con ella; con `enter`, también al aparecer. Lo que cambia sin cambiar `key` se acomoda solo. */
+export function useSmoothHeight(ref: RefObject<HTMLElement | null>, key: string, enter = false) {
+  const last = useRef<{ key: string | null; h: number; run: Animation | null } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const was = (last.current ??= { key: enter ? null : key, h: 0, run: null });
+    if (was.run) {
+      if (was.key === key) return;
+      // Cambió a medio camino: sigue desde donde va.
+      was.h = el.offsetHeight;
+      was.run.cancel();
+      was.run = null;
+      el.style.overflow = "";
+    }
+    const from = was.h;
+    const to = (was.h = el.offsetHeight);
+    const same = was.key === key;
+    const born = was.key === null;
+    was.key = key;
+    if (same || Math.abs(from - to) < 4 || reducedMotion()) return;
+    el.style.overflow = "hidden";
+    growing(el, 320);
+    const run = (was.run = el.animate([{ height: `${from}px`, ...(born && { paddingBlock: "0px", opacity: 0 }) }, { height: `${to}px` }], { duration: 280, easing: EASE_GROW }));
+    void run.finished
+      .catch(() => undefined)
+      .then(() => {
+        if (was.run !== run) return;
+        was.run = null;
+        was.h = el.offsetHeight;
+        el.style.overflow = "";
+      });
+  });
 }
 
 /**

@@ -81,6 +81,8 @@ export type SubagentView = {
   parentAgentId?: string;
   workflowId?: string;
   lastSteer?: string;
+  /** Cuándo dio su última señal: un paso, tokens o un cambio de estado. */
+  lastAt?: number;
   /** Su conversación en disco (pilas-bridge.ts); de ahí salen sus pasos con hora. */
   sessionFile?: string;
   /** `false`: no se le puede corregir el rumbo (los de Claude Code; claude-rpc.ts). */

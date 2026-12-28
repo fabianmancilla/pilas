@@ -90,3 +90,25 @@ un paso tenue «Razonamiento» que no cuenta. Listar una carpeta dice cuál y cu
 Una conversación real llegó a 48 turnos: para releer lo que pediste había que desplazarse por todo lo que Pilas contestó. Ahora los
 dos últimos turnos se ven completos y los de antes son un renglón (número, lo que pediste, cuánto tardó). A la derecha, la pila: una
 barra por turno, tan alta como lo que duró. Lo que pasó mientras no estabas sigue abierto. Detalle en `docs/DESIGN.md` › El lienzo.
+
+## 18. El trabajo en vivo y los agentes (28 dic)
+
+La conversación brincaba con cada paso: el renglón del paso aparecía y se quitaba, y entre uno y otro se alcanzaba a pintar
+«Entregó». Medido en la app simulada con el mismo turno (5 pasos y 3 agentes, a 1280 × 820): 12 saltos de 8 px o más y
+5 parpadeos; ahora, ninguno.
+
+- **Un solo renglón vivo.** Los pasos que son lo último de un turno que sigue (`tip`) llevan su encabezado desde el primero y,
+  abajo, un renglón que cambia lo que dice y no su lugar: el paso que corre o «Pensando…». Cada uno se queda al menos 600 ms;
+  de varios seguidos gana el último. Al terminar se pliega (`Work.tsx › StepGroup`).
+- **«Entregó» solo al entregar.** Que nada corra un instante no cierra el turno: lo dice el estado de la tarea.
+- **La tarjeta de un agente**: su figura con el estado en la esquina · nombre visible (no `general-purpose`), encargo y cuánto
+  lleva · un renglón con lo que hace, que al terminar se vuelve lo que entregó (tres renglones, y «Ver completo» si no cabe).
+  «hace 8 s» sale a los 5 s sin pasos nuevos; a los 150 s, «sin novedades». El modelo, al pasar el cursor por el nombre y al
+  abrir sus pasos.
+- **Los pasos de un agente se leen cuando da señal** (`lastAt` de `pilas-bridge.ts`), a lo más cada 600 ms, con el sondeo de
+  2 s de respaldo (`subagentSteps.ts`).
+- **Por el ancho de la conversación** (contenedor `conv`), también con dos al lado: a 620 px el encargo baja a su renglón; a
+  460, las acciones van abajo.
+- Los relojes comparten un latido (`useTick`): cambian juntos.
+
+Queda por decidir: que el texto llegue a ritmo parejo y la vista se deslice con él (hoy sube de renglón en renglón).

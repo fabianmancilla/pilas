@@ -4,8 +4,9 @@
  * ruta); aquí se lee con `session_read` (sin arrancar nada) y se vuelve pasos como los de la tarea.
  *
  * Una sola lectura por archivo aunque lo muestren la tarjeta de la conversación y la lista de
- * Contexto: cada archivo tiene sus suscriptores y se vuelve a leer cada 2 s solo mientras el subagente
- * trabaja y alguien lo mira. Terminado, se lee una vez más (los últimos pasos) y queda en memoria.
+ * Contexto: cada archivo tiene sus suscriptores y se vuelve a leer solo mientras el subagente trabaja y
+ * alguien lo mira: en cuanto `pilas-bridge.ts` avisa que dio señal (`pulse`) y, por si el aviso no llega,
+ * a los 2 s. Terminado, se lee una vez más (los últimos pasos) y queda en memoria.
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { readSession } from "../../work/api";
@@ -13,15 +14,19 @@ import { itemsFromMessages, type Item } from "../../pi/store";
 
 export type SubSteps = { items: Item[]; at: number; error?: string };
 
-type Entry = { data: SubSteps | null; subs: Set<() => void>; live: boolean; timer?: ReturnType<typeof setTimeout>; reading: boolean; lastSize: number };
+type Entry = { data: SubSteps | null; subs: Set<() => void>; live: boolean; timer?: ReturnType<typeof setTimeout>; soon?: ReturnType<typeof setTimeout>; reading: boolean; lastSize: number; readAt: number; took: number };
 
 const POLL_MS = 2000;
+/** Tras la señal, lo que tarda Pi en escribir el paso; y lo mínimo entre dos lecturas (se lee el archivo entero:
+ *  una conversación larga espera más, para no pasar más de una sexta parte del tiempo leyendo). */
+const WRITE_MS = 120;
+const GAP_MS = 600;
 const entries = new Map<string, Entry>();
 
 function entry(file: string): Entry {
   let e = entries.get(file);
   if (!e) {
-    e = { data: null, subs: new Set(), live: false, reading: false, lastSize: -1 };
+    e = { data: null, subs: new Set(), live: false, reading: false, lastSize: -1, readAt: 0, took: 0 };
     entries.set(file, e);
   }
   return e;
@@ -31,6 +36,7 @@ async function read(file: string) {
   const e = entry(file);
   if (e.reading) return;
   e.reading = true;
+  const from = performance.now();
   try {
     const s = await readSession(file);
     // Las herramientas sin resultado siguen corriendo solo si el subagente sigue vivo.
@@ -46,7 +52,25 @@ async function read(file: string) {
     e.subs.forEach((l) => l());
   } finally {
     e.reading = false;
+    e.readAt = performance.now();
+    e.took = e.readAt - from;
   }
+}
+
+/** Dio señal: se lee en cuanto toca, una sola vez aunque lleguen varias. */
+function readSoon(file: string) {
+  const e = entry(file);
+  if (e.soon) return;
+  const wait = Math.max(WRITE_MS, e.readAt + Math.max(GAP_MS, e.took * 6) - performance.now());
+  e.soon = setTimeout(async () => {
+    e.soon = undefined;
+    if (!e.subs.size) return;
+    if (e.reading) return readSoon(file);
+    clearTimeout(e.timer);
+    e.timer = undefined;
+    await read(file);
+    schedule(file);
+  }, wait);
 }
 
 function schedule(file: string) {
@@ -64,9 +88,9 @@ const noSnap = () => null;
 
 /**
  * Pasos del subagente cuya conversación está en `file` (null mientras no se sabe dónde). `live`:
- * sigue trabajando (se relee cada 2 s); al pasar a terminado se lee una última vez.
+ * sigue trabajando (se relee con cada señal, `pulse`); al pasar a terminado se lee una última vez.
  */
-export function useSubagentSteps(file: string | null | undefined, live: boolean): SubSteps | null {
+export function useSubagentSteps(file: string | null | undefined, live: boolean, pulse?: number): SubSteps | null {
   useEffect(() => {
     if (!file) return;
     const e = entry(file);
@@ -84,6 +108,9 @@ export function useSubagentSteps(file: string | null | undefined, live: boolean)
       }
     };
   }, [file, live]);
+  useEffect(() => {
+    if (file && live && pulse) readSoon(file);
+  }, [file, live, pulse]);
   const e = file ? entry(file) : null;
   return useSyncExternalStore(
     e

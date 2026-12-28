@@ -42,7 +42,7 @@ const FILO: Record<ReturnType<typeof runningState>, FiloState> = { run: "work", 
 
 /** Los últimos pasos de un subagente, o lo último que escribió un comando. */
 function Detail({ it }: { it: BackgroundItem }) {
-  const data = useSubagentSteps(isCommand(it) ? null : it.sessionFile, it.status === "running");
+  const data = useSubagentSteps(isCommand(it) ? null : it.sessionFile, it.status === "running", it.lastAt ?? undefined);
   const steps = useMemo(() => stepsOf(data?.items ?? []).slice(-6), [data]);
   const onView = () => undefined;
   if (isCommand(it)) return <pre className="mr-out">{it.tail ?? "Todavía no escribe nada."}</pre>;

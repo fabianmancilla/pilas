@@ -58,6 +58,7 @@ const JS = [
   "scripts/ui/calendario-test.ts",
   "scripts/ui/horario-test.ts",
   "scripts/ui/corriendo-ahora-test.ts",
+  "scripts/ui/figuras-test.ts",
   "scripts/ui/en-marcha-test.ts",
   "scripts/ui/menu-test.ts",
   "scripts/ui/turnos-test.ts",

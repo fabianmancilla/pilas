@@ -11,13 +11,15 @@ export type FiloState = "work" | "turn" | "fail" | "queue" | "done" | "seen";
  * El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los subagentes y los pasos.
  * `k` (0 a 1) es avance CONOCIDO (paso n de m): hasta ahí llega el líquido. Sin él, lo que trabaja va y
  * viene: un nivel inventado se leería como dato. El vidrio y el oleaje los dibuja glass.ts.
+ * `at`: cuándo dio su última señal (ms); con él se agita al llegar una y se calma si no hay novedades.
  */
-export function Filo({ st, k, label, className }: { st: FiloState; k?: number | null; label?: string; className?: string }) {
+export function Filo({ st, k, at, label, className }: { st: FiloState; k?: number | null; at?: number; label?: string; className?: string }) {
   const known = st === "work" && k != null;
   return (
     <span
       className={["filo", `is-${st}`, st === "work" && !known && "is-open", className].filter(Boolean).join(" ")}
       style={known ? ({ "--k": Math.max(0.12, Math.min(1, k)) } as CSSProperties) : undefined}
+      data-at={st === "work" ? at : undefined}
       title={label}
       aria-label={label}
       role={label ? "img" : undefined}

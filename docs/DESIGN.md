@@ -19,11 +19,12 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 | `icons.tsx` | `Icon`, `EdgeIcon` |
 | `Button.tsx` | `Button`, `IconButton`, `SplitButton`, `PopMenu` |
 | `Badge.tsx` | `Filo`, `StateBadge`, `StateIcon`, `Tag`, `Counter` |
+| `AgentFigure.tsx` | La figura de un agente, con su estado en la esquina |
 | `Over.tsx` | Lo que va encima de toda la ventana (visor, diálogos), fuera de la hoja |
 | `toast.tsx` | `notify`, `dismissToast`, `undoLast`, `ToastHost` |
 | `tooltip.ts` | `installTooltips` |
 | `panels.ts` · `EdgeHandle.tsx` | Estado de los paneles y su asa |
-| `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse`, `useMarker`, `useGrow`, `useFogOut`, `launchFrom`/`landMessage` |
+| `motion.ts` | `reducedMotion`, `replay`, `useBump`, `useFlip`, `collapse`, `useSmoothHeight`, `growing`, `useMarker`, `useGrow`, `useFogOut`, `launchFrom`/`landMessage` |
 | `blocks/` | Bloques que escribe el modelo (F5.3b): `spec.ts` (catálogo), `Blocks.tsx` (`Block`) y `blocks.css` |
 | `work/` | La conversación (F5.3a): `describe.ts` (qué hizo cada herramienta, en una línea), `group.ts` (los mensajes en partes), `Work.tsx` (`StepGroup`, `StepRow`, `EditCard`, `PermissionCard`, `StatusLine`, `PlanDots`, `OutputViewer`, `MoreMenu`, `SysLine`, `Inline`), `Running.tsx` + `running.css` («En marcha») y `work.css` |
 
@@ -112,7 +113,9 @@ Reglas: como máximo una principal por tarjeta, abajo a la derecha. La etiqueta 
 
 Planas: sin brillo ni sombra.
 
-- **`Filo`: de quién es el turno, en una casilla de 18 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work`, una gota de vidrio con líquido lila (con `k`, avance **conocido** del plan, el líquido llega hasta ahí; sin él va y viene: un nivel inventado se leería como dato) · `queue`, la gota vacía · `turn`, un punto durazno · `fail`, un punto rojo · `done`, una palomita (entregó) · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
+- **`Filo`: de quién es el turno, en una casilla de 18 px.** El estado de lo que corre o te espera, igual en el menú, Inicio, el proyecto, los pasos, los subagentes y la línea de estado, con Claude Code y con GLM. `work`, una gota de vidrio con líquido lila (con `k`, avance **conocido** del plan, el líquido llega hasta ahí; sin él va y viene: un nivel inventado se leería como dato; con `at`, la hora de su última señal, se agita al llegar una y se va calmando: quieta es que no hay novedades) · `queue`, la gota vacía · `turn`, un punto durazno · `fail`, un punto rojo · `done`, una palomita (entregó) · `seen` no se ve y guarda el lugar. **La batería solo existe en el logo y en el banco**; en ningún otro lugar.
+
+- **`AgentFigure`: quién es un agente.** Silueta de color (`--cat-*`) con los ojos del logo; relleno mezclado para dar 3:1 contra el papel y contra los ojos, de día y de noche. En la conversación lleva su estado en la esquina (`corner`: la gota, la palomita…); en cola, los ojos cerrados. La esquina se recorta con una máscara, no con un aro de color: la gota se dibuja en el lienzo, detrás de la interfaz. Lo que no es un agente (Claude Code, un comando de fondo) lleva un ícono en el mismo lugar.
 
 - `StateBadge`: el tipo de aviso, sin caja: el color va en el ícono y la palabra en tinta. Tonos: `need` (ícono naranja: «Te necesita», «Pregunta»), `fail` (rojo: «Falló»), `ok`, `review` y `routine` (gris), `run` (con su gota) y `queued` (gris).
 - `Tag`: un dato que sirve para decidir («1 archivo», «2 propuestas»); con `code`, en mono (un comando). Si no cabe, se corta con «…»; con `title`, la ayuda muestra el texto completo. `icon` pone un ícono chico antes, `tone="accent"` dice a qué pertenece («ya es «Pilas»») y `small` es para filas densas (listas de carpetas).
@@ -170,6 +173,7 @@ Trampas conocidas:
 - `useBump(valor)` hace brincar un número cuando cambia.
 - `useFlip(contenedor, deps)` desliza las filas con `data-flip` a su nuevo lugar cuando cambia el orden; lo nuevo entra desde arriba y se resalta.
 - `collapse(el, abierto)` abre o cierra un bloque animando su alto (plegar Proyectos en el menú).
+- `useSmoothHeight(ref, clave, enter?)`: una tarjeta que cambia de alto porque cambió `clave` (un agente entregó) crece hasta su lugar. Avisa con `growing(el, ms)`, y la conversación, si seguía el final, lo sigue mientras crece.
 
 Reglas (UX §4.7): toda acción responde donde se hizo en menos de 100 ms; el movimiento explica a dónde van las cosas; nada más brinca; lo que corre se ve vivo y tranquilo; lo que te necesita se resalta una vez al llegar.
 

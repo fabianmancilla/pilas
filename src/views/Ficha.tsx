@@ -6,7 +6,7 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { DateField, Filo, Fold, Icon, IconButton, replay, Select, Tag } from "../ui";
 import { leaf } from "../ui/work/describe";
-import { agentInfos, type AgentInfo } from "../ui/work/Agents";
+import { agentInfos, useFace, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
 import { revealItem } from "../ui/work/reveal";
 import { span, whenAt, whenRange } from "../ui/work/time";
@@ -361,6 +361,7 @@ function MainRow({ m }: { m: MainNow }) {
 
 /** Un subagente que terminó: qué se le encargó y cuánto tardó; clic = ir a su tarjeta en la conversación. */
 function AgentRow({ a }: { a: AgentInfo }) {
+  const { name } = useFace(a);
   const go = async () => {
     await revealItem(a.key);
     const card = document.querySelector<HTMLElement>(`.sa[data-item="${CSS.escape(a.key)}"]`);
@@ -374,9 +375,9 @@ function AgentRow({ a }: { a: AgentInfo }) {
     <button type="button" className={`ctx-ag ag-${a.state}`} onClick={() => void go()} title={a.desc}>
       <span className="ag-dot" />
       <span className="ag-txt">
-        <b>{a.desc || a.label}</b>
+        <b>{a.desc || name}</b>
         <small>
-          {a.desc ? a.label : ""}
+          {a.desc ? name : ""}
           {a.state !== "done" && <em>{a.state === "fail" ? "falló" : "detenido"}</em>}
         </small>
       </span>

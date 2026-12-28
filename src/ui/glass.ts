@@ -347,11 +347,13 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         i.hover += ((i.el === over ? 1 : 0) - i.hover) * (1 - Math.exp(-dt * 12));
         let lv = -1, ag = 0;
         if (i.kind === "gota") {
-          // Nivel conocido (--k) o ninguno: sin él va y viene, no se inventa.
-          const known = i.el.style.getPropertyValue("--k"), work = i.work;
+          // Nivel conocido (--k) o ninguno: sin él va y viene, no se inventa. Si dice cuándo dio su última señal
+          // (`data-at`, un subagente), se agita al llegar y se va calmando: quieta es que no hay novedades.
+          const known = i.el.style.getPropertyValue("--k"), work = i.work, at = +(i.el.dataset.at ?? 0);
+          const sway = at ? (0.03 + 0.25 * Math.exp(-Math.max(0, Date.now() - at) / 2600)) * Math.sin(t * 2.4 + i.id) : 0.2 * Math.sin(t * 1.1 + i.id);
           ag = work ? 1 : 0;
           if (work) live = true;
-          const to = !work ? 0 : known ? +known : 0.5 + 0.2 * Math.sin(t * 1.1 + i.id);
+          const to = !work ? 0 : known ? +known : 0.5 + sway;
           i.level = still ? to : i.level + (to - i.level) * (1 - Math.exp(-dt * 3.2));
           lv = i.level;
         }

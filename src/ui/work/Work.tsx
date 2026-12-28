@@ -2,7 +2,7 @@
  * Piezas de la conversación (F5.3a, docs/UX-CONVERSACION.md §8): pasos del trabajo plegables, tarjetas
  * de cambios y de permisos, la línea de estado y el visor de una salida larga. Todo con `src/ui`.
  */
-import { memo, useContext, useEffect, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
 import { Filo, Tag, type FiloState } from "../Badge";
@@ -14,6 +14,7 @@ import { useVisor, type Visor } from "./Visor";
 import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { SeekContext } from "./mark";
+import { growing, useBump } from "../motion";
 import { hms, span } from "./time";
 import "./work.css";
 
@@ -44,13 +45,22 @@ export function plainPreview(md: string): string {
     .join("\n");
 }
 
-/** Vuelve a pintar cada segundo mientras `on` (relojes de lo que corre). */
+const beats = new Set<() => void>();
+let beat: ReturnType<typeof setInterval> | undefined;
+/** Vuelve a pintar cada segundo mientras `on` (relojes de lo que corre). Un solo latido para todos: cambian juntos. */
 export function useTick(on: boolean) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
+    const f = () => tick((n) => n + 1);
+    beats.add(f);
+    beat ??= setInterval(() => beats.forEach((b) => b()), 1000);
+    return () => {
+      beats.delete(f);
+      if (beats.size) return;
+      clearInterval(beat);
+      beat = undefined;
+    };
   }, [on]);
 }
 
@@ -231,12 +241,31 @@ function groupClock(steps: Step[], running: boolean, total: number): { text: str
   return { text: took >= 60_000 ? span(took) : fmtDur(took) || span(took), title: `De ${hms(at)} a ${hms(end)}` };
 }
 
+/** Lo mínimo que se queda un paso en el renglón vivo: los de 80 ms pasarían parpadeando. */
+const HOLD_MS = 600;
+/** El último id que llegó, sin cambiar antes de HOLD_MS: de varios seguidos gana el más nuevo. */
+function useHeld(id: string): string {
+  const [held, setHeld] = useState(id);
+  const since = useRef(0);
+  useEffect(() => void (since.current = performance.now()), [held]);
+  useEffect(() => {
+    if (held === id) return;
+    const t = setTimeout(() => setHeld(id), Math.max(0, since.current + HOLD_MS - performance.now()));
+    return () => clearTimeout(t);
+  }, [id, held]);
+  return held;
+}
+
+const isFail = (s: Step) => s.kind === "tool" && s.item.status === "error";
+
 /**
- * Los pasos entre dos cosas que dice el modelo. Uno solo es su propio renglón; varios se pliegan en
- * «N pasos» con su resumen. Lo que corre y lo que falló quedan siempre a la vista.
+ * Los pasos entre dos cosas que dice el modelo. Uno solo es su propio renglón; varios se pliegan en «N pasos» con su
+ * resumen. Mientras son lo último y el turno sigue (`tip`), abajo hay un solo renglón vivo que cambia lo que dice, no
+ * su lugar: el paso que corre o «Pensando…». Al terminar se pliega. Lo que falló queda siempre a la vista.
  */
-export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: string, text: string) => void }) {
+export function StepGroup({ steps, tip, onView }: { steps: Step[]; tip?: boolean; onView: (title: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   // Se está saltando a uno de estos pasos (buscar en la conversación): el grupo se abre en el mismo render.
   const seek = useContext(SeekContext);
   const [seen, setSeen] = useState(seek);
@@ -245,46 +274,67 @@ export function StepGroup({ steps, onView }: { steps: Step[]; onView: (title: st
     if (seek && steps.some((s) => s.id === seek.itemId)) setOpen(true);
   }
   const work = steps.filter((s) => !isQuiet(s));
-  const running = steps.find((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming));
-  const failed = steps.filter((s) => s.kind === "tool" && s.item.status === "error");
-  useTick(!!running);
-  if (work.length <= 1 && !failed.length) {
-    return (
-      <div className="steps">
-        {steps.map((s) => (
-          <StepRow key={s.id} step={s} onView={onView} />
-        ))}
-      </div>
-    );
-  }
   const tools = work.filter((s): s is Extract<Step, { kind: "tool" }> => s.kind === "tool");
-  const kinds = [...new Set(tools.map((s) => describeTool(s.item).icon))].slice(0, 3);
+  const failed = steps.filter(isFail);
+  const running = [...steps].reverse().find((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming));
+  const alive = !!tip || !!running;
+  useTick(alive);
+  const held = useHeld(running?.kind === "tool" ? running.id : "");
+  const now = steps.find((s) => s.id === held && !isFail(s)) ?? (running?.kind === "tool" ? running : undefined);
+  // Siendo lo último llegarán más: el encabezado va desde el primero, y el renglón vivo no se mueve con el segundo.
+  const group = work.length > 1 || failed.length > 0 || (!!tip && work.length > 0);
+  const listed = group && open;
+  // El renglón vivo sigue montado hasta que termina de plegarse.
+  const [live, setLive] = useState(alive);
+  if (alive !== live && (alive || listed)) setLive(alive);
+  useLayoutEffect(() => {
+    if (alive) growing(box.current, 320);
+  }, [alive, group]);
+  const count = useBump<HTMLSpanElement>(work.length);
   const done = tools.filter((s) => s.item.status === "done");
-  const sum = done.length ? groupSummary(done.map((s) => s.item)) : running?.kind === "tool" ? plain(describeTool(running.item).act) : "";
-  const total = tools.reduce((a, s) => a + Math.max(0, toolMs(s.item)), 0);
-  const gc = groupClock(steps, !!running, total);
+  const sum = done.length ? groupSummary(done.map((s) => s.item)) : "";
+  const gc = groupClock(steps, alive, tools.reduce((a, s) => a + Math.max(0, toolMs(s.item)), 0));
   return (
-    <div className={`steps${open ? " open" : ""}`}>
-      <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="chev" className="chev" />
-        <span className="kinds">
-          {kinds.map((k) => (
-            <Icon key={k} name={k} />
+    <div ref={box} className={["steps", listed && "open", alive && "is-live"].filter(Boolean).join(" ")}>
+      {group ? (
+        <button key="head" type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <Icon name="chev" className="chev" />
+          <span className="steps-n">
+            <span ref={count}>{work.length}</span> {work.length === 1 ? "paso" : "pasos"}
+          </span>
+          <span className="sum">{sum}</span>
+          <span className="t" title={gc.title}>
+            {gc.text}
+          </span>
+        </button>
+      ) : (
+        !alive && steps.map((s) => <StepRow key={s.id} step={s} onView={onView} />)
+      )}
+      {listed && (
+        <div key="body" className="steps-body">
+          {steps.map((s) => (
+            <StepRow key={s.id} step={s} onView={onView} />
           ))}
-        </span>
-        <span className="steps-n">{work.length === 1 ? "1 paso" : `${work.length} pasos`}</span>
-        <span className="sum">{sum}</span>
-        <span className="t" title={gc.title}>
-          {gc.text}
-        </span>
-      </button>
-      <div className="steps-body">{open && steps.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}</div>
-      {!open && running && running.kind === "tool" && (
-        <div className="live-step">
-          <StepRow step={running} onView={onView} />
         </div>
       )}
-      {!open && failed.map((s) => <StepRow key={s.id} step={s} onView={onView} />)}
+      {group && !open && failed.map((s) => <StepRow key={`f:${s.id}`} step={s} onView={onView} />)}
+      {live && !listed && (
+        <div key="live" className={`live-step${alive ? "" : " is-off"}`} inert={!alive} onTransitionEnd={(e) => e.target === e.currentTarget && !alive && setLive(false)}>
+          <div>
+            {now ? (
+              <StepRow key={now.id} step={now} onView={onView} />
+            ) : (
+              <div key="think" className="step quiet">
+                <span className="rc" />
+                <Icon name="think" />
+                <div className="what">
+                  <span>Pensando…</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -511,7 +561,7 @@ export function StatusLine({ tone, label, since, k, actions, children }: { tone:
       <span className="lbl">{label ?? text}</span>
       <span className="what">{children}</span>
       {since ? (
-        <span className="t" title={`Desde las ${hms(since)}`}>
+        <span className="t" aria-live="off" title={`Desde las ${hms(since)}`}>
           {clock(Date.now() - since)}
         </span>
       ) : null}
