@@ -27,6 +27,19 @@ pub fn reopened(event: &tauri::RunEvent) -> bool {
     matches!(event, tauri::RunEvent::Reopen { .. })
 }
 
+/// Cuánto hace que nadie toca el teclado, el ratón ni el trackpad, en cualquier app (y con la pantalla bloqueada). Cuenta
+/// solo lo que viene del hardware: los clics que hace un agente con el escritorio no parecen que estés. No pide permisos.
+pub fn idle() -> Option<std::time::Duration> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    }
+    // kCGEventSourceStateHIDSystemState = 1; kCGAnyInputEventType = ~0.
+    // SAFETY: función de consulta de CoreGraphics, sin punteros; se puede llamar desde cualquier hilo.
+    let secs = unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
+    std::time::Duration::try_from_secs_f64(secs).ok()
+}
+
 // ── Datos del sistema y de los procesos ────────────────────────────────────────────────────────────────
 
 /// Un valor de texto de `sysctl` (`kern.osproductversion` → «27.2.1»); vacío si no existe.
@@ -577,6 +590,17 @@ mod tests {
         if let Some(name) = super::desktop_grantee() {
             assert!(!name.is_empty());
         }
+    }
+
+    #[test]
+    fn se_sabe_cuanto_hace_que_nadie_la_usa() {
+        // En la CI puede no haber sesión gráfica; en una Mac con sesión, un dato creíble.
+        if std::env::var_os("CI").is_some() {
+            return;
+        }
+        let d = super::idle().expect("CoreGraphics lo dice sin permisos");
+        eprintln!("sin usar: {d:?}");
+        assert!(d < std::time::Duration::from_secs(30 * 86_400), "{d:?}");
     }
 
     /// Un portapapeles propio (no el general ni el de arrastre) con lo que pondría Finder: archivos y

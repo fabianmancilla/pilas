@@ -260,6 +260,7 @@ export function asPiTool(name: string, input: Record<string, any>): { name: stri
     case `${PILAS_MCP}routine_manage`:
     case `${PILAS_MCP}task_manage`:
     case `${PILAS_MCP}project_manage`:
+    case `${PILAS_MCP}telegram_send`:
       return { name: name.slice(PILAS_MCP.length), args: input ?? {} };
     case `${PILAS_MCP}${SKILL_TOOL}`:
       return { name: SKILL_TOOL, args: { ...input, name: pilasSkill(input?.name) ?? input?.name } };

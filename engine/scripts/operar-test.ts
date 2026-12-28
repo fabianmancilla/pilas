@@ -22,7 +22,7 @@ const agent = join(dir, "agent");
 mkdirSync(join(project, ".git"), { recursive: true });
 mkdirSync(agent, { recursive: true });
 for (const k of ["PILAS_UNATTENDED", "PILAS_ALLOWED", "PILAS_PERMISSIONS", "PILAS_OPERATE"]) delete process.env[k];
-Object.assign(process.env, { PI_CODING_AGENT_DIR: agent, CLAUDE_CONFIG_DIR: join(dir, "claude"), PILAS_MODELS_DIR: join(dir, "sin-modelos"), PILAS_MEMORY: "0", PILAS_RUN_ID: "r-1", PILAS_TURNS: "1", PILAS_CHANGES_DIR: join(dir, "cambios") });
+Object.assign(process.env, { PI_CODING_AGENT_DIR: agent, CLAUDE_CONFIG_DIR: join(dir, "claude"), PILAS_MODELS_DIR: join(dir, "sin-modelos"), PILAS_MEMORY: "0", PILAS_RUN_ID: "r-1", PILAS_TELEGRAM: "1", PILAS_TURNS: "1", PILAS_CHANGES_DIR: join(dir, "cambios") });
 
 const { askOptions, askTitle, decisionOf, GuardRuntime } = await import("../lib/guard-runtime.ts");
 const { OPERATE_SPECS, OPERATE_TOOLS, operateEnabled, runOperate } = await import("../lib/operar.ts");
@@ -40,6 +40,7 @@ function pilas() {
       if (q.args.action === "list") return { text: "No hay rutinas." };
       if (q.args.title === "ajena") return { error: "Desde esta conversación solo se maneja lo del proyecto «Tienda»." };
       if (q.go) return { text: `Hecho: [${q.args.title}](pilas://rutina/rt-1)` };
+      if (q.tool === "telegram_send") return { ask: { key: "telegram:mandar", reason: "mandarte «r.pdf» por Telegram", detail: "/x/r.pdf" }, always: q.args.files?.[0] === ".env" };
       const always = q.tool === "routine_manage";
       return { ask: { key: always ? "rutina:crear" : "tarea:crear", reason: `crear «${q.args.title}»`, detail: `Cuándo: ${q.args.when ?? "—"}` }, always };
     },
@@ -87,6 +88,14 @@ function pilas() {
   const sola = await run("routine_manage", rutina, { unattended: true });
   check(sola.r.isError && /sin supervisión/.test(sola.r.text) && sola.denied.join() === "rutina:crear" && !sola.titles.length && sola.p.asked.length === 1, "en una rutina nadie contesta: queda pendiente, con una clave que se puede permitir", sola);
   check(!(await run("routine_manage", rutina, { unattended: true, allowed: ["rutina:crear"] })).r.isError, "«Permitir y repetir» la deja");
+
+  // A tu propio Telegram: no cambia nada, así que solo pregunta en «estricto» o si trae llaves.
+  for (const [mode, n] of [["auto", 0], ["seguro", 0], ["mirar", 0], ["estricto", 1]] as const) {
+    const m = await run("telegram_send", { files: ["r.pdf"] }, { mode });
+    check(m.titles.length === n && !m.r.isError && m.p.asked.length === 2, `mandar por Telegram en «${mode}»: ${n ? "pregunta" : "directo"}`, m.titles);
+  }
+  check((await run("telegram_send", { files: [".env"] })).titles.length === 1, "un archivo con llaves se confirma aun con «Sin preguntar»");
+  check(!(await run("telegram_send", { files: ["r.pdf"] }, { unattended: true, mode: "mirar" })).r.isError, "una rutina de «solo mirar» entrega su reporte");
 
   setTurnUI(undefined);
   const mudo = await runOperate("task_manage", { action: "list" }, new GuardRuntime(), "Pilas");
@@ -162,7 +171,7 @@ try {
     const yes = await go("Permitir una vez");
     const spec = (t: any) => JSON.stringify([t.name, t.description, t.inputSchema.required, Object.keys(t.inputSchema.properties)]);
     const mine = yes.tools.filter((t) => t.name in OPERATE_SPECS).map(spec);
-    check(mine.join() === OPERATE_TOOLS.map((n) => spec({ name: n, description: OPERATE_SPECS[n].description, inputSchema: OPERATE_SPECS[n].parameters })).join(), `${who}: recibe las tres, idénticas`, mine);
+    check(mine.join() === OPERATE_TOOLS.map((n) => spec({ name: n, description: OPERATE_SPECS[n].description, inputSchema: OPERATE_SPECS[n].parameters })).join(), `${who}: recibe las cuatro, idénticas`, mine);
     check(yes.titles.length === 1 && yes.titles[0] === `🔐 ${who} quiere crear «Pendientes»:\nCuándo: cada lunes a las 9`, `${who}: confirma la rutina y nada más`, yes.titles);
     check(yes.ends.map((e) => `${e.name}:${e.error}`).join() === "routine_manage:false,task_manage:false,routine_manage:true", `${who}: se ven con el mismo nombre y dicen si se hizo`, yes.ends);
     check(yes.ends[0].text.includes("(pilas://rutina/rt-1)") && /solo se maneja/.test(yes.ends[2].text), `${who}: el modelo lee lo que contestó Pilas`, yes.ends);
@@ -185,7 +194,7 @@ try {
   check(!operateEnabled({ PILAS_TURNS: "1", PILAS_CHANGES_DIR: "x" }) && !operateEnabled({ PILAS_RUN_ID: "r" }) && !operateEnabled({ ...process.env, PILAS_OPERATE: "0" }), "fuera de una conversación de Pilas no están");
   // Van en cada llamada al modelo: que no crezcan sin querer.
   const weight = JSON.stringify(OPERATE_TOOLS.map((n) => ({ name: n, description: OPERATE_SPECS[n].description, parameters: OPERATE_SPECS[n].parameters }))).length;
-  check(weight < 5600, `pesan ${weight} letras (≈ ${Math.round(weight / 4)} tokens)`, weight);
+  check(weight < 6500, `pesan ${weight} letras (≈ ${Math.round(weight / 4)} tokens)`, weight);
 } catch (e) {
   check(false, "las pruebas terminan", e instanceof Error ? e.message : e);
 } finally {

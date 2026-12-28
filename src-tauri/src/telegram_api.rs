@@ -4,7 +4,11 @@
 //!
 //! Abajo, un Telegram falso en 127.0.0.1 para las pruebas (lo usa también el ciclo de telegram.rs).
 
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -14,6 +18,8 @@ use crate::runs::clip;
 pub const API: &str = "https://api.telegram.org";
 /// Un `getUpdates` con `timeout` 25 s (telegram.rs) contesta antes; pasado esto, curl se mata.
 pub const CALL: Duration = Duration::from_secs(40);
+/// Subir un archivo (hasta 50 MB) con una conexión lenta.
+const UPLOAD: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApiErr {
@@ -95,7 +101,26 @@ impl Bot {
             quoted(&body.to_string()),
             self.call.as_secs()
         );
-        let out = self.run(cfg).await?;
+        self.answer(self.run(cfg, self.call).await?)
+    }
+
+    /// Una llamada que sube un archivo (`sendDocument`, `sendPhoto`…): formulario, no JSON. curl lee el archivo del
+    /// disco; los textos van con `form-string`, que no interpreta `@` ni `<` al principio (con `form`, un pie de foto
+    /// «@/ruta» mandaría ese archivo).
+    pub async fn upload(&self, method: &str, texts: &[(&str, String)], field: &str, path: &Path, name: &str) -> Result<Value, ApiErr> {
+        let path = path.to_str().filter(|p| !p.chars().any(char::is_control)).ok_or_else(|| ApiErr::Net("la ruta del archivo tiene caracteres que no se pueden mandar".into()))?;
+        let name: String = name.chars().map(|c| if c.is_control() { '_' } else { c }).collect();
+        let mut cfg = format!("url = \"{}/{}\"\nsilent\nshow-error\nmax-time = {}\nwrite-out = \"\\n%{{http_code}}\"\n", self.base, method, UPLOAD.as_secs());
+        for (k, v) in texts {
+            cfg.push_str(&format!("form-string = \"{}\"\n", quoted(&format!("{k}={v}"))));
+        }
+        // Dos niveles de comillas: las del formulario (la ruta puede traer `;` o `,`) y las de la configuración.
+        cfg.push_str(&format!("form = \"{}\"\n", quoted(&format!("{field}=@\"{}\";filename=\"{}\"", quoted(path), quoted(&name)))));
+        self.answer(self.run(cfg, UPLOAD).await?)
+    }
+
+    /// Lo que contestó Telegram: `result`, o por qué no.
+    fn answer(&self, out: std::process::Output) -> Result<Value, ApiErr> {
         let all = String::from_utf8_lossy(&out.stdout);
         let (text, status) = match all.trim_end().rsplit_once('\n') {
             Some((t, c)) => (t.trim(), c.trim().parse::<i64>().unwrap_or(0)),
@@ -129,7 +154,7 @@ impl Bot {
             quoted(&url),
             self.call.as_secs()
         );
-        let out = self.run(cfg).await?;
+        let out = self.run(cfg, self.call).await?;
         let all = out.stdout;
         let (body, status) = match all.iter().rposition(|b| *b == b'\n') {
             // El último renglón es el código; el archivo puede traer los saltos que quiera antes.
@@ -147,7 +172,7 @@ impl Bot {
         Err(ApiErr::Bot { code: v.get("error_code").and_then(Value::as_i64).unwrap_or(status), description: why, retry_after: None })
     }
 
-    async fn run(&self, cfg: String) -> Result<std::process::Output, ApiErr> {
+    async fn run(&self, cfg: String, limit: Duration) -> Result<std::process::Output, ApiErr> {
         let mut cmd = tokio::process::Command::new(&self.curl);
         cmd.arg("-K").arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         crate::platform::prepare_std(cmd.as_std_mut());
@@ -156,7 +181,7 @@ impl Bot {
             // Si curl murió antes de leer, el tubo se cierra y el error se ignora: el que cuenta es el de abajo.
             let _ = tokio::time::timeout(Duration::from_secs(10), stdin.write_all(cfg.as_bytes())).await;
         }
-        match tokio::time::timeout(self.call + Duration::from_secs(10), child.wait_with_output()).await {
+        match tokio::time::timeout(limit + Duration::from_secs(10), child.wait_with_output()).await {
             Ok(Ok(out)) => Ok(out),
             Ok(Err(e)) => Err(ApiErr::Net(format!("curl: {e}"))),
             Err(_) => Err(ApiErr::Net("Telegram no contestó a tiempo".into())),
@@ -164,9 +189,10 @@ impl Bot {
     }
 }
 
-/// Un valor para el archivo de configuración de curl, entre comillas dobles: solo `\` y `"` se escapan.
+/// Un valor para el archivo de configuración de curl, entre comillas dobles: se escapan `\`, `"` y los saltos (cada
+/// opción es un renglón; un salto suelto la cortaría y lo que sigue se leería como otra opción).
 fn quoted(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r")
 }
 
 #[cfg(test)]
@@ -236,6 +262,30 @@ pub mod fake {
         }
     }
 
+    /// Un formulario (`multipart/form-data`) como objeto: los textos tal cual; los archivos, `{filename, bytes}`.
+    fn form(head: &str, body: &[u8]) -> Value {
+        let Some(mark) = head.split("boundary=").nth(1).and_then(|r| r.lines().next()) else { return Value::Null };
+        let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+        let sep = format!("--{}", mark.trim());
+        let mut out = json!({});
+        let mut rest = body;
+        while let Some(p) = find(rest, sep.as_bytes()) {
+            rest = &rest[p + sep.len()..];
+            let Some(end) = find(rest, format!("\r\n{sep}").as_bytes()) else { break };
+            let part = &rest[..end];
+            let Some(h) = find(part, b"\r\n\r\n") else { continue };
+            let (top, data) = (String::from_utf8_lossy(&part[..h]).to_string(), &part[h + 4..]);
+            let attr = |k: &str| top.split(&format!("{k}=\"")).nth(1).and_then(|r| r.split("\"\r\n").next()).map(|r| r.split("\";").next().unwrap_or(r).trim_end_matches('"').to_string());
+            let name = attr(" name").unwrap_or_default();
+            out[name] = match attr("filename") {
+                Some(f) => json!({"filename": f, "bytes": data}),
+                None => json!(String::from_utf8_lossy(data)),
+            };
+            rest = &rest[end..];
+        }
+        out
+    }
+
     /// Un `ok: false` como los manda la Bot API.
     async fn reject(mut stream: TcpStream, http: i64, description: &str) {
         let body = json!({"ok": false, "error_code": http, "description": description}).to_string();
@@ -280,7 +330,7 @@ pub mod fake {
             return;
         }
         let method = path.rsplit('/').next().unwrap_or("").to_string();
-        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| form(&head, &body));
         let (fail, next) = {
             let mut k = kept.lock().unwrap();
             k.sent.push((method.clone(), v.clone()));
@@ -311,7 +361,7 @@ pub mod fake {
                             return;
                         }
                     },
-                    "sendMessage" | "editMessageText" => json!({"message_id": next}),
+                    "sendMessage" | "editMessageText" | "sendDocument" | "sendPhoto" | "sendAnimation" | "sendVideo" => json!({"message_id": next}),
                     _ => json!(true),
                 };
                 (200, json!({"ok": true, "result": result}).to_string())
@@ -381,6 +431,31 @@ mod tests {
         assert!(e.is(400) && e.text().contains("too big"), "{}", e.text());
         let e = b.download("documents/fantasma.pdf").await.unwrap_err();
         assert!(e.is(404), "{}", e.text());
+    }
+
+    #[tokio::test]
+    async fn un_archivo_se_sube_intacto_y_el_texto_no_se_interpreta() {
+        let fake = fake::Fake::start().await;
+        let b = bot(&fake.base);
+        let dir = std::env::temp_dir().join(format!("pilas-subir-{}", crate::ids::new_id("d")));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Lo que rompe un formulario de curl sin comillas: espacios, `;`, `,` y acentos.
+        let path = dir.join("año; ventas, final.bin");
+        let bytes: Vec<u8> = (0..70_000u32).map(|i| (i * 13 % 256) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        // Un pie que empieza con `@` no manda ese archivo, y sus renglones no son opciones de curl.
+        let caption = "@/etc/hosts \"así\" \\ \nurl = \"http://127.0.0.1:9/otro\"\nfin";
+        b.upload("sendDocument", &[("chat_id", "10".into()), ("caption", caption.into())], "document", &path, "año; ventas, final.bin").await.unwrap();
+        let sent = fake.sent("sendDocument");
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0]["chat_id"].as_str(), sent[0]["caption"].as_str()), (Some("10"), Some(caption)));
+        assert_eq!(sent[0]["document"]["filename"], "año; ventas, final.bin");
+        let got: Vec<u8> = sent[0]["document"]["bytes"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u8).collect();
+        assert!(got == bytes, "{} bytes", got.len());
+        // Lo que ya no está es un error que se entiende, sin el token.
+        let e = b.upload("sendDocument", &[], "document", &dir.join("nada"), "nada").await.unwrap_err();
+        assert!(matches!(e, ApiErr::Net(_)) && !e.text().contains("AAEjemplo"), "{}", e.text());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

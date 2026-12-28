@@ -1234,6 +1234,8 @@ export type TelegramStatus = {
   error: string | null;
   /** Ajuste `telegram.alerts`. */
   alerts: boolean;
+  /** Ajuste `telegram.away_only`: los avisos de otras tareas esperan mientras uses la computadora. */
+  awayOnly: boolean;
   chats: TelegramChat[];
   /** Código de emparejamiento vigente, si lo hay. */
   pairing: TelegramPairing | null;
@@ -1247,3 +1249,5 @@ export const telegramForget = (chatId: number) => invoke<TelegramStatus>("telegr
 export const telegramTest = (chatId: number | null) => invoke<void>("telegram_test", { chatId });
 /** Ajuste: "0" apaga que también lleguen a Telegram los avisos de otras tareas (sin valor = encendido). */
 export const TELEGRAM_ALERTS_KEY = "telegram.alerts";
+/** Ajuste: "0" los manda aunque estés usando la computadora (sin valor = solo si no estás). */
+export const TELEGRAM_AWAY_KEY = "telegram.away_only";

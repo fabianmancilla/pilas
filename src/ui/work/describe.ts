@@ -506,6 +506,11 @@ function describeRun(t: ToolLike): StepInfo {
     case "task_manage":
     case "project_manage":
       return describeOperate(t);
+    case "telegram_send": {
+      const files = Array.isArray(a.files) ? a.files.map((f) => str(f).split(/[\\/]/).pop() || str(f)) : [];
+      const what = files.length === 1 ? code(cut(files[0], 40)) : files.length ? `${files.length} archivos` : "un mensaje";
+      return { icon: "open", act: `Te manda ${what} por Telegram`, title: t.status === "error" ? `No se pudo mandar ${what} por Telegram` : `Te mandó ${what} por Telegram`, tags: [] };
+    }
     case "skill_manage":
       return { icon: "doc", act: `${SKILL_DOES[str(a.action)]?.[0] ?? "Cambia"} un skill`, title: `${SKILL_DOES[str(a.action)]?.[1] ?? "Cambió"} el skill ${code(str(a.name || "?"))}`, tags: [] };
     case "skill":

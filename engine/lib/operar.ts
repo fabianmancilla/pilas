@@ -1,5 +1,5 @@
 /**
- * Operar Pilas desde el chat: rutinas, tareas y proyectos. Una sola definición para los tres motores: Pi
+ * Operar Pilas desde el chat: rutinas, tareas, proyectos y mandarle algo al usuario por Telegram. Una sola definición para los tres motores: Pi
  * (extensions/operar.ts), Claude Code (workers/claude-rpc.ts) y Codex (workers/codex-rpc.ts); cada uno solo la
  * entrega.
  *
@@ -69,10 +69,25 @@ export const OPERATE_SPECS = {
       folder: optional("create: an existing folder, only if the user gives one"),
     }),
   },
+  telegram_send: {
+    label: "Telegram",
+    snippet: "Send the user files, images or a short message on their Telegram",
+    description:
+      "Send something to the user's own Telegram right now, also in the middle of a task: files (images show inline) and/or a short message. " +
+      "Use it when they ask for it («mándamelo»), or when what they asked for from Telegram is a file: on the phone they cannot open paths of this computer. " +
+      "In a conversation from Telegram your final answer already reaches them: do not send that text here.",
+    parameters: Type.Object({
+      text: optional("Markdown; with files, their caption"),
+      files: Type.Optional(Type.Array(Type.String(), { description: "Paths, up to 10, 50 MB each" })),
+    }),
+  },
 } as const;
 
 export type OperateTool = keyof typeof OPERATE_SPECS;
-export const OPERATE_TOOLS = Object.keys(OPERATE_SPECS) as OperateTool[];
+/** Hay un Telegram emparejado (lo pone pool.rs al arrancar el proceso). */
+export const telegramOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.PILAS_TELEGRAM === "1";
+/** Las que recibe el modelo: la de Telegram, solo si hay a quién mandarle. */
+export const OPERATE_TOOLS = (Object.keys(OPERATE_SPECS) as OperateTool[]).filter((n) => n !== "telegram_send" || telegramOn());
 export const isOperate = (name: string): name is OperateTool => Object.hasOwn(OPERATE_SPECS, name);
 
 /** Solo en conversaciones de Pilas (`PILAS_RUN_ID`) y con una Pilas que contesta consultas. `PILAS_OPERATE=0` las
@@ -94,7 +109,9 @@ export async function runOperate(tool: OperateTool, args: unknown, rt: GuardRunt
   const plan = await query(false);
   if (!plan?.ask) return said(plan);
   const { key, reason, detail } = plan.ask;
-  if (plan.always || rt.mode === "estricto" || rt.mode === "mirar") {
+  // Mandarle algo a su propio Telegram no cambia nada: una rutina de «solo mirar» puede entregar así su reporte.
+  const looks = rt.mode === "mirar" && tool !== "telegram_send";
+  if (plan.always || rt.mode === "estricto" || looks) {
     // Cada confirmación es de ESTO: «permitir en esta sesión» no vale para la siguiente. Sin supervisión la clave
     // va sola: es la que se guarda con «Permitir y repetir».
     const own = rt.unattended ? key : `${key}#${createHash("sha256").update(`${reason}\n${detail}`).digest("hex").slice(0, 16)}`;

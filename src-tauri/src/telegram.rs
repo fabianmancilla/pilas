@@ -14,6 +14,9 @@
 //! - **Respuesta completa**: `run.summary` solo trae 600 caracteres (runs.rs › clip), así que se lee el
 //!   último mensaje del asistente de la sesión JSONL (sessions.rs).
 //! - **Formato**: telegram_render.rs (Markdown y bloques → HTML de Telegram, en mensajes de ≤ 4,096).
+//! - **De Pilas hacia ti**: la herramienta `telegram_send` (operate.rs) manda archivos, imágenes o un mensaje corto a
+//!   mitad de la tarea (`parcel` revisa, `send_parcel` manda). Solo a chats emparejados.
+//! - **Avisos de otras tareas**: esperan mientras uses la computadora y salen si te vas sin atenderlos (`at_desk`).
 //! - **Token**: `<agent>/telegram.json` con 0600, como `auth.json`. La ventana nunca lo recibe: solo
 //!   «conectado como @bot».
 
@@ -46,6 +49,22 @@ use crate::{
 
 /// Ajuste: "0" apaga que también lleguen los avisos de otras tareas.
 pub const ALERTS_KEY: &str = "telegram.alerts";
+/// Ajuste: "0" manda los avisos de otras tareas aunque estés usando la computadora.
+pub const AWAY_ONLY_KEY: &str = "telegram.away_only";
+/// Sin tocar teclado ni ratón este rato, ya no estás en la computadora.
+const AWAY: Duration = Duration::from_secs(120);
+/// Cada cuánto se revisa si ya te fuiste (solo con avisos esperando).
+const AWAY_CHECK: Duration = Duration::from_secs(15);
+/// Lo que dice «Reintentar»: lo mismo que la ventana (src/work/api.ts › RETRY_MESSAGE).
+const RETRY: &str = "El intento anterior falló. Inténtalo de nuevo desde donde te quedaste.";
+/// Al final de lo que escribes desde Telegram: así el modelo sabe que lees en el celular (engine/extensions/rules.ts).
+pub const FROM_PHONE: &str = "(Desde Telegram)";
+/// Topes de la Bot API para mandar: un archivo, y una foto que se ve en el chat.
+const MAX_SEND: u64 = 50 * 1024 * 1024;
+const MAX_PHOTO: u64 = 10 * 1024 * 1024;
+const MAX_SEND_COUNT: usize = 10;
+/// Un pie de foto admite 1,024 caracteres; más largo va como mensaje aparte.
+const MAX_CAPTION: usize = 1000;
 /// Hasta dónde se leyó de Telegram: sobrevive reinicios, nada se repite.
 const OFFSET_KEY: &str = "telegram.offset";
 /// Cuánto vale el código de emparejamiento.
@@ -77,7 +96,7 @@ const HELP: &str = "<b>Comandos</b>\n\
 /cancelar — cancela la pregunta de texto que te hice\n\
 /ayuda — esto\n\
 \n\
-Fotos y documentos llegan como adjuntos (hasta 20 MB); las notas de voz las transcribo con el dictado de Pilas.\n\
+Fotos y documentos llegan como adjuntos (hasta 20 MB); las notas de voz las transcribo con el dictado de Pilas. Pídeme «mándame el archivo» y te lo mando aquí (hasta 50 MB).\n\
 \n\
 Lo demás se lo pides en texto: tu mensaje continúa la conversación. Y con lenguaje natural puedes mover tareas, crear rutinas o cambiar proyectos: te pediré confirmar.";
 
@@ -123,6 +142,8 @@ pub struct Status {
     pub state: BotState,
     pub error: Option<String>,
     pub alerts: bool,
+    /// Los avisos de otras tareas esperan mientras uses la computadora.
+    pub away_only: bool,
     pub chats: Vec<ChatView>,
     pub pairing: Option<Pairing>,
 }
@@ -149,7 +170,19 @@ enum Fetched {
 }
 
 type Decoder = Arc<dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync>;
+type Idle = Arc<dyn Fn() -> Option<Duration> + Send + Sync>;
 type Transcriber = Arc<dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync>;
+
+/// Lo que el agente manda por Telegram, ya revisado (`Telegram::parcel`).
+#[derive(Debug)]
+pub struct Parcel {
+    chats: Vec<TgChat>,
+    run: Run,
+    pub text: String,
+    pub files: Vec<PathBuf>,
+    /// El primero que parece traer llaves o contraseñas: se confirma siempre.
+    pub delicate: Option<String>,
+}
 
 /// Una tarjeta de diálogo mandada a Telegram: al resolverse, se le quitan los botones.
 #[derive(Clone, Debug)]
@@ -189,6 +222,10 @@ struct Inner {
     albums: HashMap<(i64, String), Album>,
     /// Lo que se mandó mientras la conversación arrancaba, por chat: se le pasa en cuanto trabaja.
     held: HashMap<i64, Outgoing>,
+    /// Avisos de otras tareas que esperan a que dejes la computadora (ids de Inicio).
+    waiting: Vec<String>,
+    /// Corridas que reintentaste desde un chat sin ser su conversación: ahí se dice en qué acabaron.
+    watch: HashMap<String, i64>,
 }
 
 pub struct Telegram {
@@ -206,6 +243,8 @@ pub struct Telegram {
     decoder: Option<Decoder>,
     transcriber: Option<Transcriber>,
     album_wait: Duration,
+    /// Cuánto hace que nadie usa la computadora; sin él (las pruebas), nunca estás.
+    idle: Option<Idle>,
 }
 
 type Button = (String, String);
@@ -214,7 +253,7 @@ impl Telegram {
     /// Sin sus ciclos (las pruebas); `start` los arranca.
     fn new(db: Arc<Db>, pool: Arc<Pool>, subs: work::Subscribers, file: PathBuf) -> Arc<Telegram> {
         let offset = db.setting_get(OFFSET_KEY).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
-        Arc::new(Telegram { db, pool, subs, file, wake: Notify::new(), pair: StdMutex::new(None), inner: StdMutex::new(Inner { offset, ..Default::default() }), base: None, cap: Duration::MAX, decoder: None, transcriber: None, album_wait: ALBUM_WAIT })
+        Arc::new(Telegram { db, pool, subs, file, wake: Notify::new(), pair: StdMutex::new(None), inner: StdMutex::new(Inner { offset, ..Default::default() }), base: None, cap: Duration::MAX, decoder: None, transcriber: None, album_wait: ALBUM_WAIT, idle: None })
     }
 
     /// El cliente para un token (en las pruebas, contra el Telegram falso).
@@ -228,12 +267,23 @@ impl Telegram {
 
     /// Arranca el servicio (y se guarda en Tauri con `app.manage`). `events`: lo que el `Sink` de lib.rs va dejando.
     pub fn start(db: Arc<Db>, pool: Arc<Pool>, subs: work::Subscribers, file: PathBuf, events: UnboundedReceiver<AppEvent>) -> Arc<Telegram> {
-        let tg = Self::new(db, pool, subs, file);
+        let mut tg = Self::new(db, pool, subs, file);
+        if let Some(t) = Arc::get_mut(&mut tg) {
+            t.idle = Some(Arc::new(crate::platform::idle));
+        }
         let me = tg.clone();
         tauri::async_runtime::spawn(async move {
             let mut events = events;
-            while let Some(e) = events.recv().await {
-                me.on_event(e).await;
+            let mut tick = tokio::time::interval(AWAY_CHECK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    e = events.recv() => match e {
+                        Some(e) => me.on_event(e).await,
+                        None => break,
+                    },
+                    _ = tick.tick() => me.release().await,
+                }
             }
         });
         let me = tg.clone();
@@ -256,6 +306,15 @@ impl Telegram {
         self.db.setting_get(ALERTS_KEY).ok().flatten().as_deref() != Some("0")
     }
 
+    fn away_only(&self) -> bool {
+        self.db.setting_get(AWAY_ONLY_KEY).ok().flatten().as_deref() != Some("0")
+    }
+
+    /// Estás usando la computadora (y quieres que en ese caso Telegram se calle).
+    fn at_desk(&self) -> bool {
+        self.away_only() && self.idle.as_ref().and_then(|f| f()).is_some_and(|d| d < AWAY)
+    }
+
     fn chats(&self) -> Vec<TgChat> {
         self.db.telegram_chats().unwrap_or_default()
     }
@@ -263,6 +322,12 @@ impl Telegram {
     /// Los chats cuya conversación abierta es esa corrida.
     fn chats_for_run(&self, run_id: &str) -> Vec<TgChat> {
         self.chats().into_iter().filter(|c| c.run_id.as_deref() == Some(run_id)).collect()
+    }
+
+    /// Los chats que siguen una corrida: los de su conversación y el que la reintentó.
+    fn followers(&self, run_id: &str) -> Vec<TgChat> {
+        let watcher = self.lock().watch.get(run_id).copied();
+        self.chats().into_iter().filter(|c| c.run_id.as_deref() == Some(run_id) || Some(c.chat_id) == watcher).collect()
     }
 
     /// Las tarjetas de un diálogo (una por chat adonde llegó).
@@ -298,8 +363,8 @@ impl Telegram {
             .filter(|(_, exp)| *exp > now_ms())
             .map(|(c, e)| Pairing { code: c.clone(), expires_at: *e, bot: bot.clone().unwrap_or_default() });
         let chats = self.chats().into_iter().map(|c| ChatView { project_name: self.project_name(&c.project_id), chat_id: c.chat_id, user_id: c.user_id, first_name: c.first_name, project_id: c.project_id, run_id: c.run_id, created_at: c.created_at }).collect();
-        let alerts = self.alerts();
-        Status { configured: i.configured, bot, state: i.state, error: i.error.clone(), alerts, chats, pairing }
+        let (alerts, away_only) = (self.alerts(), self.away_only());
+        Status { configured: i.configured, bot, state: i.state, error: i.error.clone(), alerts, away_only, chats, pairing }
     }
 
     /// El token guardado, si cambió. Sin él (o si no sirve) el lector duerme hasta que lo cambies en Ajustes.
@@ -565,7 +630,7 @@ impl Telegram {
         let name = args.trim();
         if name.is_empty() {
             let all: Vec<Button> = std::iter::once(("General".to_string(), format!("p:{GENERAL}")))
-                .chain(projects.iter().map(|p| (clip(&p.name, 60), format!("p:{}", p.id))))
+                .chain(projects.iter().filter(|p| p.id != GENERAL).map(|p| (clip(&p.name, 60), format!("p:{}", p.id))))
                 .collect();
             return self.say_buttons(bot, chat.chat_id, "¿En qué proyecto trabaja este chat?", rows_of(all)).await;
         }
@@ -643,7 +708,7 @@ impl Telegram {
         }
     }
 
-    /// Un botón (`callback_data`): `p:<proyecto>` · `s:<corrida>` · `o:<corrida>:<n>` · `d:<diálogo>:<n|y|n|c>`.
+    /// Un botón (`callback_data`): `p:<proyecto>` · `s:<corrida>` · `o:<corrida>:<n>` · `d:<diálogo>:<n|y|n|c>` · `r:<corrida>`.
     async fn on_callback(&self, bot: &Bot, q: &Value) {
         let Some(m) = q.get("message") else { return };
         let Some(chat_id) = m.pointer("/chat/id").and_then(Value::as_i64) else { return };
@@ -671,6 +736,7 @@ impl Telegram {
             },
             "o" => self.on_option(bot, &a, &b).await,
             "d" => self.on_dialog_button(bot, &a, &b).await,
+            "r" => self.on_retry(bot, chat_id, m.get("message_id").and_then(Value::as_i64).unwrap_or(0), &a).await,
             _ => String::new(),
         };
         self.answer_callback(bot, &cq, &answer).await;
@@ -691,6 +757,30 @@ impl Telegram {
                 o.label.clone()
             }
             Err(e) => clip(&e, 190),
+        }
+    }
+
+    /// «Reintentar» en una falla: sigue la misma conversación, como el botón de la ventana. Si no era la de este chat,
+    /// el chat la sigue hasta que acabe.
+    async fn on_retry(&self, bot: &Bot, chat_id: i64, message_id: i64, run_id: &str) -> String {
+        let run = self.db.run_get(run_id).ok().flatten();
+        if run.is_none_or(|r| r.state != RunState::Failed) {
+            self.clear_buttons(bot, chat_id, message_id).await;
+            return "Esa tarea ya no está en falla.".into();
+        }
+        if !self.chats_for_run(run_id).iter().any(|c| c.chat_id == chat_id) {
+            self.lock().watch.insert(run_id.to_string(), chat_id);
+        }
+        match self.pool.prompt(run_id, RETRY, PromptMode::Prompt).await {
+            Ok(_) => {
+                self.clear_buttons(bot, chat_id, message_id).await;
+                self.typing(bot, chat_id);
+                "Reintentando.".into()
+            }
+            Err(e) => {
+                self.lock().watch.remove(run_id);
+                clip(&e, 190)
+            }
         }
     }
 
@@ -842,7 +932,7 @@ impl Telegram {
     async fn continue_(&self, bot: &Bot, chat: &TgChat, run: &Run, text: &str, files: Vec<Attachment>) {
         let title = self.db.task_get(&run.task_id).ok().flatten().map(|t| t.title).unwrap_or_default();
         // Los archivos se guardan con la tarea ahora (una sola vez), haya texto o no.
-        let outgoing = || attachments::prepare(&self.pool.attachments_dir(), &run.task_id, text, (!files.is_empty()).then_some(files.as_slice()));
+        let outgoing = || attachments::prepare(&self.pool.attachments_dir(), &run.task_id, &from_phone(text), (!files.is_empty()).then_some(files.as_slice()));
         let mut mode = PromptMode::Prompt;
         match run.state {
             RunState::NeedsYou => {
@@ -865,7 +955,19 @@ impl Telegram {
                 // Todavía no hay proceso a quién escribirle: se guarda y se le pasa en cuanto trabaje (`on_run`).
                 return match outgoing() {
                     Ok(o) => {
-                        self.lock().held.insert(chat.chat_id, o);
+                        {
+                            let mut i = self.lock();
+                            match i.held.get_mut(&chat.chat_id) {
+                                // Ya había algo esperando: van juntos, en orden.
+                                Some(h) => {
+                                    h.text = format!("{}\n\n{}", h.text, o.text);
+                                    h.images.extend(o.images);
+                                }
+                                None => {
+                                    i.held.insert(chat.chat_id, o);
+                                }
+                            }
+                        }
                         self.say(bot, chat.chat_id, &format!("«{}» está arrancando: en cuanto trabaje le paso tu mensaje.", render::escape(&title))).await;
                     }
                     Err(e) => {
@@ -889,7 +991,7 @@ impl Telegram {
     }
 
     async fn new_task(&self, bot: &Bot, chat: &TgChat, text: &str, files: Vec<Attachment>) {
-        let input = work::QuickStart { project_id: Some(chat.project_id.clone()), message: text.to_string(), attach: Some(false), attachments: (!files.is_empty()).then_some(files), ..Default::default() };
+        let input = work::QuickStart { project_id: Some(chat.project_id.clone()), message: text.to_string(), note: Some(FROM_PHONE), attach: Some(false), attachments: (!files.is_empty()).then_some(files), ..Default::default() };
         match work::quick_start(&self.db, &self.pool, &self.subs, input, false) {
             Ok(rt) => {
                 let _ = self.db.telegram_chat_set_run(chat.chat_id, Some(&rt.run.id));
@@ -911,20 +1013,7 @@ impl Telegram {
                 if item.resolved_at.is_some() {
                     return;
                 }
-                if let Some((dialog_id, method, options)) = dialog_of(&item) {
-                    self.card(&bot, &item, dialog_id, method, options).await;
-                } else if crate::inbox::notifies(&item) && item.kind != "question" {
-                    // Solo lo que de verdad te espera o te afecta: fallas, una rutina sin permiso, un subagente
-                    // callado. Las preguntas con las que un turno termina no detienen nada (la tarea queda en
-                    // revisión) ni se responden desde aquí: de otra tarea llegarían como ruido, con el texto de
-                    // una conversación que se está viendo en la ventana.
-                    let own = item.run_id.as_deref().is_some_and(|r| !self.chats_for_run(r).is_empty());
-                    if !own && self.alerts() {
-                        for c in self.chats() {
-                            self.notice(&bot, &c, &item).await;
-                        }
-                    }
-                }
+                self.attend(&bot, &item).await;
             }
             AppEvent::InboxChanged { item: None } => self.sweep(&bot).await,
             AppEvent::RunChanged { run } => self.on_run(&bot, run).await,
@@ -932,16 +1021,67 @@ impl Telegram {
         }
     }
 
-    /// Un diálogo nuevo (permiso o pregunta) llega con sus botones a los chats que lo atienden.
-    async fn card(&self, bot: &Bot, item: &InboxItem, dialog_id: String, method: String, options: Vec<String>) {
-        let mut to = item.run_id.as_deref().map(|r| self.chats_for_run(r)).unwrap_or_default();
-        if self.alerts() {
+    /// Los avisos que esperaban a que dejaras la computadora: salen los que nadie atendió.
+    async fn release(&self) {
+        if self.lock().waiting.is_empty() || self.at_desk() {
+            return;
+        }
+        let Some(bot) = self.bot() else { return };
+        let ids = std::mem::take(&mut self.lock().waiting);
+        for id in ids {
+            if let Some(item) = self.db.inbox_get(&id).ok().flatten().filter(|i| i.resolved_at.is_none()) {
+                self.attend(&bot, &item).await;
+            }
+        }
+    }
+
+    /// Un aviso de Inicio: lo de la conversación de un chat le llega siempre; lo de otras tareas, a todos, si lo
+    /// quieres y no estás en la computadora (si estás, espera: `release`).
+    async fn attend(&self, bot: &Bot, item: &InboxItem) {
+        let others = self.alerts();
+        let wait = others && self.at_desk();
+        let hold = || {
+            let mut i = self.lock();
+            if !i.waiting.contains(&item.id) {
+                i.waiting.push(item.id.clone());
+            }
+        };
+        if let Some((dialog_id, method, options)) = dialog_of(item) {
+            if wait {
+                hold();
+            }
+            self.card(bot, item, dialog_id, method, options, others && !wait).await;
+        } else if crate::inbox::notifies(item) && item.kind != "question" {
+            // Solo lo que de verdad te espera o te afecta: fallas, una rutina sin permiso, un subagente
+            // callado. Las preguntas con las que un turno termina no detienen nada (la tarea queda en
+            // revisión) ni se responden desde aquí: de otra tarea llegarían como ruido, con el texto de
+            // una conversación que se está viendo en la ventana.
+            let own = item.run_id.as_deref().is_some_and(|r| !self.followers(r).is_empty());
+            if own || !others {
+                return;
+            }
+            if wait {
+                return hold();
+            }
+            for c in self.chats() {
+                self.notice(bot, &c, item).await;
+            }
+        }
+    }
+
+    /// Un diálogo nuevo (permiso o pregunta) llega con sus botones a los chats que lo atienden; con `others`, a todos.
+    /// Donde ya está su tarjeta no se repite.
+    async fn card(&self, bot: &Bot, item: &InboxItem, dialog_id: String, method: String, options: Vec<String>, others: bool) {
+        let mut to = item.run_id.as_deref().map(|r| self.followers(r)).unwrap_or_default();
+        if others {
             for c in self.chats() {
                 if !to.iter().any(|t| t.chat_id == c.chat_id) {
                     to.push(c);
                 }
             }
         }
+        let there: Vec<i64> = self.cards_of(&dialog_id).iter().filter(|c| c.item_id == item.id).map(|c| c.chat_id).collect();
+        to.retain(|c| !there.contains(&c.chat_id));
         if to.is_empty() {
             return;
         }
@@ -987,7 +1127,8 @@ impl Telegram {
         if !body.is_empty() {
             text.push_str(&format!("\n{}", render::escape(&clip(&body, 1500))));
         }
-        if let Err(e) = self.send(bot, chat.chat_id, &text, vec![]).await {
+        let buttons = item.run_id.as_deref().filter(|_| item.kind == "failure").map(retry_button).unwrap_or_default();
+        if let Err(e) = self.send(bot, chat.chat_id, &text, buttons).await {
             eprintln!("[telegram] aviso: {}", e.text());
         }
     }
@@ -1021,10 +1162,13 @@ impl Telegram {
                 i.seen.remove(&run.id);
                 i.sent.remove(&run.id);
                 i.labels.remove(&run.id);
+                i.watch.remove(&run.id);
             }
             p
         };
-        let chats = self.chats_for_run(&run.id);
+        // `held` es de la conversación del chat; quien solo sigue un reintento no tiene nada guardado para ella.
+        let own = self.chats_for_run(&run.id);
+        let chats = self.followers(&run.id);
         if chats.is_empty() {
             return;
         }
@@ -1032,7 +1176,7 @@ impl Telegram {
         let was_active = prev.is_some_and(|p| p.is_active());
         // Lo que mandaste mientras arrancaba: ya trabaja, se le pasa.
         if run.state == RunState::Working && prev != Some(RunState::Working) {
-            for c in &chats {
+            for c in &own {
                 let held = self.lock().held.remove(&c.chat_id);
                 if let Some(out) = held {
                     if let Err(e) = self.pool.prompt_with(&run.id, out, PromptMode::FollowUp).await {
@@ -1043,7 +1187,7 @@ impl Telegram {
         }
         // Si falló o la detuviste antes de trabajar, eso que mandaste no llegó.
         if matches!(run.state, RunState::Failed | RunState::Stopped) && fresh {
-            for c in &chats {
+            for c in &own {
                 let held = self.lock().held.remove(&c.chat_id);
                 if held.is_some() {
                     self.say(bot, c.chat_id, "Lo que mandaste mientras arrancaba no llegó: escríbelo otra vez.").await;
@@ -1055,13 +1199,15 @@ impl Telegram {
             // manda solo lo que todavía no se mandó.
             RunState::Review => {
                 for c in &chats {
-                    self.reply(bot, c, &run).await;
+                    if self.reply(bot, c, &run).await {
+                        self.lock().watch.remove(&run.id);
+                    }
                 }
             }
             RunState::Failed if fresh => {
                 let detail = run.error.clone().or(run.summary.clone()).unwrap_or_else(|| "sin detalle".into());
                 for c in &chats {
-                    self.say(bot, c.chat_id, &format!("<b>⚠️ Falló</b>\n{}", render::escape(&clip(&detail, 1500)))).await;
+                    self.say_buttons(bot, c.chat_id, &format!("<b>⚠️ Falló</b>{}\n{}", self.origin_of(c, &run), render::escape(&clip(&detail, 1500))), retry_button(&run.id)).await;
                 }
             }
             RunState::Stopped if fresh => {
@@ -1080,19 +1226,25 @@ impl Telegram {
 
     /// Lo que contestó el agente en el turno que terminó: la sesión JSONL (pool.rs guarda solo 600
     /// caracteres en `summary`). Las etiquetas de un «:::opciones» final se hacen botones.
-    async fn reply(&self, bot: &Bot, chat: &TgChat, run: &Run) {
-        let Some((n, text)) = self.wait_tail(run).await else { return };
+    /// `true` si mandó algo.
+    async fn reply(&self, bot: &Bot, chat: &TgChat, run: &Run) -> bool {
+        let Some((n, text)) = self.wait_tail(run).await else { return false };
         if text.trim().is_empty() {
-            return;
+            return false;
         }
         {
             let mut i = self.lock();
             if i.sent.get(&run.id).is_some_and(|k| *k >= n) {
-                return;
+                return false;
             }
             i.sent.insert(run.id.clone(), n);
         }
-        let msgs = render::messages(&text);
+        let mut msgs = render::messages(&text);
+        // La respuesta de una tarea que solo reintentaste desde aquí dice de cuál es.
+        let origin = self.origin_of(chat, run);
+        if let Some(m) = msgs.first_mut().filter(|_| !origin.is_empty()) {
+            m.html = format!("<b>🔁 Terminó</b>{origin}\n\n{}", m.html);
+        }
         let opts = render::trailing_options(&text);
         let mut last = None;
         for (k, m) in msgs.iter().enumerate() {
@@ -1108,6 +1260,19 @@ impl Telegram {
         }
         if let (Some(o), Some(id)) = (opts, last) {
             self.lock().labels.insert(run.id.clone(), (o, chat.chat_id, id));
+        }
+        true
+    }
+
+    /// « · Proyecto · Tarea» si la corrida no es la conversación del chat; si lo es, nada.
+    fn origin_of(&self, chat: &TgChat, run: &Run) -> String {
+        if chat.run_id.as_deref() == Some(run.id.as_str()) {
+            return String::new();
+        }
+        let project = self.db.task_get(&run.task_id).ok().flatten().map(|t| t.project_id);
+        match self.where_of(project.as_deref(), Some(&run.task_id)) {
+            w if w.is_empty() => w,
+            w => format!(" · {w}"),
         }
     }
 
@@ -1135,6 +1300,135 @@ impl Telegram {
             }
         }
         tail(Path::new(&path))
+    }
+
+    // ─────────────────────── Lo que manda el agente (`telegram_send`) ───────────────────────
+
+    /// Revisa lo que el agente quiere mandar: a quién le toca y que cada archivo exista y quepa. No manda nada.
+    /// Va al chat de esa conversación; si no es la de ninguno, al único emparejado.
+    pub fn parcel(&self, run: &Run, text: &str, files: &[String]) -> Result<Parcel, String> {
+        if self.bot().is_none() {
+            return Err("Telegram no está conectado en Pilas: díselo al usuario (Ajustes › Telegram).".into());
+        }
+        let mut chats = self.followers(&run.id);
+        if chats.is_empty() {
+            chats = self.chats();
+            match chats.len() {
+                0 => return Err("Todavía no hay un Telegram emparejado: díselo al usuario (Ajustes › Telegram › «Emparejar mi Telegram»).".into()),
+                1 => {}
+                _ => {
+                    let names = chats.iter().map(|c| c.first_name.clone()).collect::<Vec<_>>().join(", ");
+                    return Err(format!("Hay varios Telegram emparejados ({names}) y esta conversación no es de ninguno: no se sabe a cuál mandarlo. Díselo al usuario; pidiéndolo desde su Telegram le llega a él."));
+                }
+            }
+        }
+        let text = text.trim().to_string();
+        if text.is_empty() && files.is_empty() {
+            return Err("falta qué mandar: `text`, `files` o los dos".into());
+        }
+        if files.len() > MAX_SEND_COUNT {
+            return Err(format!("son {} archivos: hasta {MAX_SEND_COUNT} por vez, o júntalos en un .zip", files.len()));
+        }
+        let own = self.file.parent().and_then(|d| d.canonicalize().ok());
+        let (mut paths, mut delicate) = (Vec::new(), None);
+        for f in files {
+            let asked = Path::new(&run.cwd).join(crate::operate::home_path(f.trim()));
+            // La de verdad: un enlace con otro nombre no esconde qué archivo es.
+            let path = asked.canonicalize().map_err(|_| format!("no existe «{f}»: usa la ruta completa"))?;
+            let meta = std::fs::metadata(&path).map_err(|e| format!("no pude leer «{f}»: {e}"))?;
+            if own.as_ref().is_some_and(|d| path.starts_with(d)) {
+                return Err(format!("«{f}» es de la configuración de Pilas (ahí están sus llaves): no se manda"));
+            }
+            if !meta.is_file() {
+                return Err(format!("«{f}» es una carpeta: comprímela en un .zip y manda ese archivo"));
+            }
+            if meta.len() == 0 {
+                return Err(format!("«{f}» está vacío: Telegram no lo acepta"));
+            }
+            if meta.len() > MAX_SEND {
+                return Err(format!("«{f}» pesa {} MB y Telegram admite hasta 50: comprímelo o divídelo", meta.len() / (1024 * 1024)));
+            }
+            if delicate.is_none() && (is_delicate(&path) || is_delicate(&asked)) {
+                delicate = Some(name_of(&path));
+            }
+            paths.push(path);
+        }
+        Ok(Parcel { chats, run: run.clone(), text, files: paths, delicate })
+    }
+
+    /// Manda lo que `parcel` revisó. Si algo no llegó, dice qué sí y qué no: el modelo no debe repetir lo que ya está.
+    pub async fn send_parcel(&self, p: &Parcel) -> Result<String, String> {
+        let bot = self.bot().ok_or("Telegram se desconectó: no se mandó")?;
+        let (mut sent, mut lost): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for chat in &p.chats {
+            let origin = self.origin_of(chat, &p.run);
+            let head = if origin.is_empty() { String::new() } else { format!("<b>{}</b>", origin.trim_start_matches(" · ")) };
+            let mut msgs: Vec<String> = render::messages(&p.text).into_iter().map(|m| m.html).collect();
+            match msgs.first_mut() {
+                Some(m) if !head.is_empty() => *m = format!("{head}\n{m}"),
+                None if !head.is_empty() && !p.files.is_empty() => msgs.push(head),
+                _ => {}
+            }
+            // Un texto corto va como pie del primer archivo; uno largo, antes y aparte.
+            let caption = match msgs.as_slice() {
+                [m] if !p.files.is_empty() && render::visible(m).chars().count() <= MAX_CAPTION => msgs.pop(),
+                _ => None,
+            };
+            let mut said = !msgs.is_empty();
+            for m in &msgs {
+                if let Err(e) = self.send(&bot, chat.chat_id, m, vec![]).await {
+                    lost.push(format!("el mensaje ({})", e.text()));
+                    said = false;
+                    break;
+                }
+            }
+            if said {
+                sent.push("el mensaje".into());
+            }
+            for (n, f) in p.files.iter().enumerate() {
+                let name = name_of(f);
+                match self.send_file(&bot, chat.chat_id, f, &name, caption.as_deref().filter(|_| n == 0)).await {
+                    Ok(()) => sent.push(name),
+                    Err(e) => lost.push(format!("{name} ({})", e.text())),
+                }
+            }
+        }
+        match (sent.is_empty(), lost.is_empty()) {
+            (_, true) => Ok(format!("Ya está en su Telegram: {}.", sent.join(", "))),
+            (true, _) => Err(format!("No se pudo mandar: {}.", lost.join("; "))),
+            _ => Err(format!("Llegó: {}. No llegó: {}. Si reintentas, manda solo lo que faltó.", sent.join(", "), lost.join("; "))),
+        }
+    }
+
+    /// Un archivo: las imágenes y los videos se ven en el chat; si Telegram no los quiere así (muy grandes o muy largos),
+    /// y todo lo demás, como documento.
+    async fn send_file(&self, bot: &Bot, chat_id: i64, path: &Path, name: &str, caption: Option<&str>) -> Result<(), ApiErr> {
+        let mut ways = vec![("sendDocument", "document")];
+        ways.extend(shown_inline(path));
+        let mut html = true;
+        let mut waited = false;
+        loop {
+            let (method, field) = ways[ways.len() - 1];
+            let mut texts = vec![("chat_id", chat_id.to_string())];
+            if let Some(c) = caption {
+                texts.push(("caption", if html { c.to_string() } else { render::visible(c) }));
+                if html {
+                    texts.push(("parse_mode", "HTML".into()));
+                }
+            }
+            match bot.upload(method, &texts, field, path, name).await {
+                Ok(_) => return Ok(()),
+                Err(e) if e.is(429) && !waited => {
+                    waited = true;
+                    tokio::time::sleep(Duration::from_secs(e.retry_after().unwrap_or(3).clamp(1, 60) as u64)).await;
+                }
+                Err(ApiErr::Bot { code: 400, ref description, .. }) if html && caption.is_some() && description.to_lowercase().contains("entit") => html = false,
+                Err(e) if ways.len() > 1 && matches!(e, ApiErr::Bot { code: 400 | 413, .. }) => {
+                    ways.pop();
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     // ─────────────────────── Mandar ───────────────────────
@@ -1249,6 +1543,50 @@ fn dialog_buttons(dialog_id: &str, method: &str, options: &[String]) -> Vec<Vec<
         "input" | "editor" => vec![vec![("Cancelar".into(), format!("d:{dialog_id}:c"))]],
         _ => Vec::new(),
     }
+}
+
+/// Lo que escribiste desde el celular, con su marca al final.
+fn from_phone(text: &str) -> String {
+    format!("{}\n\n{FROM_PHONE}", text.trim()).trim().to_string()
+}
+
+fn retry_button(run_id: &str) -> Vec<Vec<Button>> {
+    vec![vec![("🔁 Reintentar".into(), format!("r:{run_id}"))]]
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archivo".into())
+}
+
+/// Con qué llamada se ve en el chat (por su contenido, no por el nombre); `None`: como documento.
+fn shown_inline(path: &Path) -> Option<(&'static str, &'static str)> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.take(16).read_to_end(&mut head).ok()?;
+    match attachments::image_mime(&head) {
+        Some("image/gif") => Some(("sendAnimation", "animation")),
+        Some(_) if size <= MAX_PHOTO => Some(("sendPhoto", "photo")),
+        Some(_) => None,
+        None if head.get(4..8) == Some(b"ftyp") && extension_of(&name_of(path)).eq_ignore_ascii_case(".mp4") => Some(("sendVideo", "video")),
+        None => None,
+    }
+}
+
+/// ¿Parece traer llaves o contraseñas? Entonces se pregunta aunque solo vaya a tu chat: pasa por los servidores de
+/// Telegram y se queda ahí.
+fn is_delicate(path: &Path) -> bool {
+    let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    let name = parts.last().cloned().unwrap_or_default();
+    parts.iter().any(|p| [".ssh", ".gnupg", ".aws", ".kube", ".docker", "keychains"].contains(&p.as_str()))
+        || name.starts_with(".env")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("pilas.db")
+        || ["credential", "secret", "password", "contraseñ"].iter().any(|w| name.contains(w))
+        || ["auth.json", "token.json", "token.txt", ".npmrc", ".netrc", ".pgpass"].contains(&name.as_str())
+        || [".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore", ".jks"].iter().any(|e| name.ends_with(e))
 }
 
 /// Dos botones por renglón si son cortos; si no, uno.
@@ -1830,6 +2168,158 @@ mod tests {
         f.tg.on_update(&f.bot, &msg(1, 10, 7, "/parar")).await;
         let last = f.fake.sent("sendMessage").last().unwrap().clone();
         assert!(buttons_of(&last).contains(&format!("s:{}", ajena.id)), "{}", last);
+    }
+
+    #[tokio::test]
+    async fn los_avisos_esperan_mientras_usas_la_computadora() {
+        let mut f = fixture().await;
+        paired(&f, 10);
+        let secs = Arc::new(std::sync::atomic::AtomicU64::new(5));
+        let s = secs.clone();
+        Arc::get_mut(&mut f.tg).unwrap().idle = Some(Arc::new(move || Some(Duration::from_secs(s.load(std::sync::atomic::Ordering::SeqCst)))));
+        let ajena = working(&f);
+        let falla = |body: &str| f.db.inbox_add(&NewInbox { kind: "failure".into(), run_id: Some(ajena.id.clone()), title: "Tarea ajena".into(), body: body.into(), payload: None }).unwrap();
+        let perm = dialog(&f, &ajena, "permission", "confirm", &[]);
+        let atendida = falla("la viste en la ventana");
+        for i in [&perm, &atendida, &perm] {
+            f.tg.on_event(AppEvent::InboxChanged { item: Some(i.clone()) }).await;
+        }
+        f.tg.release().await;
+        assert!(f.fake.sent("sendMessage").is_empty(), "estás en la computadora");
+        // Una la atiendes ahí; te vas, y llega solo la otra, una vez.
+        f.db.inbox_resolve(&atendida.id, "vista").unwrap();
+        secs.store(300, std::sync::atomic::Ordering::SeqCst);
+        f.tg.release().await;
+        f.tg.release().await;
+        let sent = f.fake.sent("sendMessage");
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0]["text"].as_str().unwrap().starts_with("<b>🔐 Permiso</b>") && buttons_of(&sent[0]).len() == 2);
+        // Lo de la conversación de este chat no espera, estés donde estés.
+        secs.store(0, std::sync::atomic::Ordering::SeqCst);
+        f.db.telegram_chat_set_run(10, Some(&ajena.id)).unwrap();
+        let propio = dialog(&f, &ajena, "permission", "confirm", &[]);
+        f.tg.on_event(AppEvent::InboxChanged { item: Some(propio) }).await;
+        assert_eq!(f.fake.sent("sendMessage").len(), 2);
+        f.db.telegram_chat_set_run(10, None).unwrap();
+        // Sin la casilla, llegan aunque estés.
+        f.db.setting_set(AWAY_ONLY_KEY, "0").unwrap();
+        assert!(!f.tg.status().away_only);
+        f.tg.on_event(AppEvent::InboxChanged { item: Some(falla("otra")) }).await;
+        assert_eq!(f.fake.sent("sendMessage").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn general_sale_una_vez_en_los_proyectos() {
+        let f = fixture().await;
+        paired(&f, 10);
+        let p = f.db.project_create("Tienda", "", None).unwrap();
+        f.tg.on_update(&f.bot, &msg(1, 10, 7, "/proyecto")).await;
+        assert_eq!(buttons_of(f.fake.sent("sendMessage").last().unwrap()), vec![format!("p:{GENERAL}"), format!("p:{}", p.id)]);
+    }
+
+    #[tokio::test]
+    async fn una_falla_se_reintenta_con_su_boton() {
+        let f = fixture().await;
+        paired(&f, 10);
+        // El mismo texto que la ventana.
+        assert!(include_str!("../../src/work/api.ts").contains(&format!("RETRY_MESSAGE = \"{RETRY}\"")));
+        let run = reviewed(&f, "Ya quedó.");
+        for ev in [RunEvent::Continue, RunEvent::Admitted] {
+            f.db.run_apply(&run.id, ev).unwrap();
+        }
+        let failed = f.db.run_apply(&run.id, RunEvent::Failed).unwrap().0;
+        assert_eq!(failed.state, RunState::Failed);
+        let item = f.db.inbox_add(&NewInbox { kind: "failure".into(), run_id: Some(run.id.clone()), title: "Prueba".into(), body: "sin red".into(), payload: None }).unwrap();
+        f.tg.on_event(AppEvent::InboxChanged { item: Some(item) }).await;
+        let boton = format!("r:{}", run.id);
+        assert_eq!(buttons_of(f.fake.sent("sendMessage").last().unwrap()), vec![boton.clone()]);
+        f.tg.on_update(&f.bot, &cb(1, 10, 7, &boton)).await;
+        assert_eq!(f.fake.sent("answerCallbackQuery").last().unwrap()["text"], "Reintentando.");
+        assert_eq!(f.fake.sent("editMessageReplyMarkup").len(), 1, "el botón se va");
+        assert!(f.db.run_get(&run.id).unwrap().unwrap().state.is_active());
+        // Otra vez: ya no está en falla.
+        f.tg.on_update(&f.bot, &cb(2, 10, 7, &boton)).await;
+        assert!(f.fake.sent("answerCallbackQuery").last().unwrap()["text"].as_str().unwrap().contains("ya no está en falla"));
+        // No es la conversación del chat, pero aquí se dice en qué acabó, de quién es, y una sola vez.
+        let chat = f.db.telegram_chat_get(10).unwrap().unwrap();
+        assert!(chat.run_id.is_none());
+        f.tg.lock().held.insert(10, Outgoing::from("de otra conversación"));
+        let mut w = run.clone();
+        w.state = RunState::Working;
+        f.tg.on_event(AppEvent::RunChanged { run: w }).await;
+        assert!(f.tg.lock().held.contains_key(&10), "lo guardado para la conversación del chat no va a esta");
+        f.tg.on_event(AppEvent::RunChanged { run: run.clone() }).await;
+        assert_eq!(f.fake.last_text(), "<b>🔁 Terminó</b> · Prueba\n\nYa quedó.");
+        assert!(f.tg.lock().watch.is_empty());
+    }
+
+    #[tokio::test]
+    async fn el_agente_manda_archivos() {
+        let f = fixture().await;
+        let run = reviewed(&f, "x");
+        let dir = f.dir.0.canonicalize().unwrap();
+        let mut run = run;
+        run.cwd = dir.to_string_lossy().into_owned();
+        let write = |n: &str, b: &[u8]| std::fs::write(dir.join(n), b).unwrap();
+        write("reporte.pdf", b"%PDF-1.4 hola");
+        write("captura.png", b"\x89PNG\r\n\x1a\n....");
+        write("vacio.txt", b"");
+        write(".env", b"LLAVE=1");
+        let files = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(f.tg.parcel(&run, "hola", &[]).unwrap_err().contains("emparejado"));
+        paired(&f, 10);
+        // Lo que no se puede mandar se dice antes, y nada sale.
+        std::fs::create_dir_all(dir.join("agent")).unwrap();
+        write("agent/telegram.json", b"{}");
+        for (l, why) in [(files(&[]), "falta qué mandar"), (files(&["nada.pdf"]), "no existe"), (files(&["vacio.txt"]), "vacío"), (files(&["agent"]), "configuración de Pilas"), (files(&["agent/telegram.json"]), "configuración de Pilas"), (vec!["reporte.pdf".to_string(); 11], "hasta 10")] {
+            let e = f.tg.parcel(&run, " ", &l).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(f.fake.sent("sendDocument").is_empty());
+        // Con pinta de llaves: se marca para confirmar, también detrás de un enlace con otro nombre.
+        assert_eq!(f.tg.parcel(&run, "", &files(&["reporte.pdf", ".env"])).unwrap().delicate.as_deref(), Some(".env"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join(".env"), dir.join("notas.txt")).unwrap();
+            assert_eq!(f.tg.parcel(&run, "", &files(&["notas.txt"])).unwrap().delicate.as_deref(), Some(".env"));
+        }
+        // Desde una conversación de la ventana dice de cuál viene; el texto es el pie del primero; la imagen se ve.
+        let p = f.tg.parcel(&run, "Aquí **está**", &files(&["reporte.pdf", "captura.png"])).unwrap();
+        assert!(p.delicate.is_none());
+        assert_eq!(f.tg.send_parcel(&p).await.unwrap(), "Ya está en su Telegram: reporte.pdf, captura.png.");
+        let doc = &f.fake.sent("sendDocument")[0];
+        assert_eq!((doc["chat_id"].as_str(), doc["caption"].as_str(), doc["document"]["filename"].as_str()), (Some("10"), Some("<b>Prueba</b>\nAquí <b>está</b>"), Some("reporte.pdf")));
+        assert!(f.fake.sent("sendPhoto")[0]["caption"].is_null());
+        // En la conversación del chat, sin encabezado. Una foto que Telegram no quiere como foto va como documento.
+        f.db.telegram_chat_set_run(10, Some(&run.id)).unwrap();
+        f.fake.fail_next("sendPhoto", 400, json!({"ok": false, "error_code": 400, "description": "Bad Request: PHOTO_INVALID_DIMENSIONS"}));
+        let p = f.tg.parcel(&run, "", &files(&["captura.png"])).unwrap();
+        f.tg.send_parcel(&p).await.unwrap();
+        assert_eq!(f.fake.sent("sendDocument").last().unwrap()["document"]["filename"], "captura.png");
+        // Un texto largo va aparte; si algo no llega, se dice qué sí y qué no.
+        f.fake.fail_next("sendDocument", 403, json!({"ok": false, "error_code": 403, "description": "Forbidden"}));
+        let p = f.tg.parcel(&run, &"palabra ".repeat(200), &files(&["reporte.pdf", "captura.png"])).unwrap();
+        let e = f.tg.send_parcel(&p).await.unwrap_err();
+        assert!(e.starts_with("Llegó: el mensaje, captura.png. No llegó: reporte.pdf (Telegram 403"), "{e}");
+        // Solo texto, a mitad de la tarea.
+        let p = f.tg.parcel(&run, "Voy a la mitad", &[]).unwrap();
+        f.tg.send_parcel(&p).await.unwrap();
+        assert_eq!(f.fake.last_text(), "Voy a la mitad");
+        // Con dos Telegram y una conversación de ninguno, no se adivina.
+        f.db.telegram_chat_set_run(10, None).unwrap();
+        paired(&f, 11);
+        assert!(f.tg.parcel(&run, "hola", &[]).unwrap_err().contains("varios Telegram"));
+    }
+
+    #[tokio::test]
+    async fn lo_mandado_mientras_arranca_se_junta_y_dice_de_donde_viene() {
+        let f = fixture().await;
+        paired(&f, 10);
+        f.tg.on_update(&f.bot, &msg(1, 10, 7, "haz el reporte")).await;
+        f.tg.on_update(&f.bot, &msg(2, 10, 7, "en PDF")).await;
+        f.tg.on_update(&f.bot, &msg(3, 10, 7, "y corto")).await;
+        assert_eq!(f.tg.lock().held.get(&10).unwrap().text, "en PDF\n\n(Desde Telegram)\n\ny corto\n\n(Desde Telegram)");
+        assert_eq!(f.db.tasks_list(&Default::default()).unwrap()[0].title, "haz el reporte", "la marca no entra al título");
     }
 
     #[tokio::test]

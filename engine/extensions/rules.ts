@@ -12,6 +12,7 @@
  *    con cron, launchd o su base. Medido el 24-dic-2026: sin esto, GLM y Claude Code contestaban a «programa una rutina»
  *    con un LaunchAgent, y GLM intentó escribir una tarea en la base de Pilas. Lo que sí lo impide es lib/propio.ts.
  *    Las rutinas, tareas y proyectos sí las maneja, con las herramientas de lib/operar.ts.
+ * 5. Con un Telegram emparejado (`PILAS_TELEGRAM`): qué mensajes vienen del celular, qué se ve ahí y cómo mandarle un archivo.
  *
  * El agente de Pi las recibe aquí; Claude Code, en su contexto (workers/claude-rpc.ts); Codex, solo la 4 (trae las suyas).
  * Los subagentes las heredan con el prompt del principal (no son líneas de una herramienta:
@@ -19,7 +20,7 @@
  * `PILAS_RULES=0` las apaga (para medir).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { operateEnabled } from "../lib/operar.ts";
+import { operateEnabled, telegramOn } from "../lib/operar.ts";
 import { blocksEnabled } from "./blocks.ts";
 
 /** Dónde trabaja, y qué hacer cuando le piden a Pilas algo que no hace. */
@@ -33,6 +34,12 @@ export function inPilas(env: NodeJS.ProcessEnv = process.env): string[] {
         : "You have no tool for its projects, tasks or routines: the user manages them in the sidebar (a routine: Rutinas › Nueva rutina, with what to do, the project and the time)."),
     `When the user wants from Pilas something that it or your tools cannot do, ${first}. ` +
       "Do not start building the missing feature, and do not imitate it with cron, launchd, scripts or Pilas's own files. Build it only if they ask for exactly that, in Pilas's own project.",
+    ...(telegramOn(env) && operateEnabled(env)
+      ? [
+          "The user also talks to you from Telegram: a message ending in «(Desde Telegram)» was written on their phone, and your answer is read there. Keep it short, without wide tables; paths and pilas:// links do not open there, so hand over files with telegram_send. " +
+            "From there they can send you text, photos, files up to 20 MB and voice notes (you get the transcript), and answer permissions and :::opciones with buttons.",
+        ]
+      : []),
   ];
 }
 

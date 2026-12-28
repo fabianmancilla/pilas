@@ -1545,6 +1545,10 @@ impl Pool {
         if self.cfg.turns {
             env.push(("PILAS_TURNS".to_string(), "1".to_string()));
         }
+        // Con un Telegram emparejado, el agente puede mandarle cosas (`telegram_send`) y sabe qué se ve en el celular.
+        if self.cfg.agent_dir.join("telegram.json").is_file() && self.db.telegram_chats().is_ok_and(|c| !c.is_empty()) {
+            env.push(("PILAS_TELEGRAM".to_string(), "1".to_string()));
+        }
         env.push(("PILAS_CHANGES_DIR".to_string(), self.cfg.changes_dir.to_string_lossy().into_owned()));
         // Un solo modelo de embeddings para todos los que usan la memoria (F2.3): Pi y Claude Code; sin
         // servicio, el proceso carga el suyo. Codex no la carga.
@@ -1835,7 +1839,7 @@ impl Pool {
 
     /// Consultas del guardián (`pilas:consulta`). `otros-cambios`: cambios sin aceptar de otras tareas
     /// en el repositorio de `cwd` (`[{title, files}]`), para no descartarlos con git.
-    /// `operar`: rutinas, tareas y proyectos desde el chat (operate.rs).
+    /// `operar`: rutinas, tareas, proyectos y Telegram desde el chat (operate.rs).
     fn answer_query(&self, run_id: &str, generation: u64, dialog_id: String, q: &Value) {
         let answer = match q.get("kind").and_then(Value::as_str) {
             Some("operar") => {

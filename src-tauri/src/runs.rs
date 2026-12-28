@@ -457,6 +457,7 @@ pub fn describe_tool(name: &str, args: &Value) -> String {
                 _ => format!("cambiando {one}"),
             }
         }
+        "telegram_send" => "mandándote algo por Telegram".into(),
         n if n.starts_with("mcp__escritorio__") => "usando el escritorio".into(),
         n if n.starts_with("mcp__") => format!("usando {}", n.split("__").nth(1).unwrap_or("una herramienta externa")),
         n if n.to_lowercase().contains("agent") => {

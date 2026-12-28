@@ -7,6 +7,28 @@ pub const NAME: &str = "Windows";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Cuánto hace que nadie toca el teclado ni el ratón, en cualquier app.
+pub fn idle() -> Option<std::time::Duration> {
+    #[repr(C)]
+    struct LastInput {
+        size: u32,
+        tick: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetLastInputInfo(info: *mut LastInput) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTickCount() -> u32;
+    }
+    let mut info = LastInput { size: std::mem::size_of::<LastInput>() as u32, tick: 0 };
+    // SAFETY: `info` es la estructura LASTINPUTINFO (dos u32) con su tamaño puesto, viva durante la llamada.
+    let ok = unsafe { GetLastInputInfo(&mut info) } != 0;
+    // SAFETY: sin argumentos. Los dos relojes dan la vuelta juntos cada 49 días: la resta también.
+    ok.then(|| std::time::Duration::from_millis(unsafe { GetTickCount() }.wrapping_sub(info.tick) as u64))
+}
+
 // ── Procesos hijos ─────────────────────────────────────────────────────────────────────────────────────
 //
 // Job Object con `KILL_ON_JOB_CLOSE` (la forma estándar en Windows, como cargo o Chromium): el sistema

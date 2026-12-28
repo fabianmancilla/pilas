@@ -1,6 +1,6 @@
 /**
- * Pilas · operar Pilas desde el chat: `routine_manage`, `task_manage` y `project_manage` (engine/lib/operar.ts, las
- * mismas que reciben Claude Code y Codex). Solo la sesión principal: los subagentes no cargan esta extensión.
+ * Pilas · operar Pilas desde el chat: `routine_manage`, `task_manage`, `project_manage` y, con Telegram emparejado,
+ * `telegram_send` (engine/lib/operar.ts, las mismas que reciben Claude Code y Codex). Solo la sesión principal: los subagentes no cargan esta extensión.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { guardRuntime } from "../lib/guard-runtime.ts";

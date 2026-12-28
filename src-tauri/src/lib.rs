@@ -168,7 +168,7 @@ pub fn run() {
             // Telegram (docs/UX-TELEGRAM.md): lee el bot si hay token guardado; si no, espera a Ajustes.
             let tg_file = pi::agent_dir()?.join("telegram.json");
             let tg = telegram::Telegram::start(db.clone(), pool.clone(), subs_tg, tg_file, tg_rx);
-            app.manage(tg);
+            app.manage(tg.clone());
             app.manage(pi_update::PiUpdate::default());
             app.manage(Arc::new(agents::AgentTests::default()));
             pi_update::start(db.clone(), pool.clone());
@@ -176,7 +176,7 @@ pub fn run() {
             // Rutinas (F3): corren a su hora aunque la ventana esté cerrada (Pilas en la bandeja).
             let sched = scheduler::Scheduler::start(db.clone(), pool.clone());
             let trash = Arc::new(work::Trash::default());
-            pool.set_operator(operate::Operator::new(db.clone(), &pool, &sched, sessions_root.clone(), trash.clone()));
+            pool.set_operator(operate::Operator::new(db.clone(), &pool, &sched, sessions_root.clone(), trash.clone()).with_telegram(&tg));
             app.manage(sched);
             app.manage(work::SessionsRoot(sessions_root.clone()));
             app.manage(trash);

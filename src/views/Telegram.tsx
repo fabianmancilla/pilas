@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Section, toastError } from "../components/ui";
 import { Button, notify } from "../ui";
 import {
-  getSetting,
   setSetting,
   telegramClearToken,
   telegramForget,
@@ -15,6 +14,7 @@ import {
   telegramStatus,
   telegramTest,
   TELEGRAM_ALERTS_KEY,
+  TELEGRAM_AWAY_KEY,
   type TelegramChat,
   type TelegramStatus,
 } from "../work/api";
@@ -52,10 +52,10 @@ export function TelegramSection() {
   const load = useCallback(async () => {
     setLoadError("");
     try {
-      const [s, alerts] = await Promise.all([telegramStatus(), getSetting(TELEGRAM_ALERTS_KEY)]);
+      const s = await telegramStatus();
       if (!alive.current) return;
       known.current = new Set(s.chats.map(chatKey));
-      setStatus({ ...s, alerts: alerts !== "0" });
+      setStatus(s);
     } catch (e) {
       if (alive.current) setLoadError(errText(e));
     }
@@ -143,13 +143,13 @@ export function TelegramSection() {
       setStatus(await telegramForget(c.chatId));
       setOutcome(null);
     });
-  const setAlerts = (on: boolean) =>
-    act("alerts", async () => {
-      setStatus((s) => s && { ...s, alerts: on });
+  const toggle = (field: "alerts" | "awayOnly", key: string, on: boolean) =>
+    act(field, async () => {
+      setStatus((s) => s && { ...s, [field]: on });
       try {
-        await setSetting(TELEGRAM_ALERTS_KEY, on ? "1" : "0");
+        await setSetting(key, on ? "1" : "0");
       } catch (e) {
-        setStatus((s) => s && { ...s, alerts: !on });
+        setStatus((s) => s && { ...s, [field]: !on });
         throw e;
       }
     });
@@ -280,8 +280,14 @@ export function TelegramSection() {
         )}
         <label className="setting-row tg-alerts">
           <span>También llegan a Telegram los permisos y preguntas que detienen una tarea arrancada en la Mac (con botones para responder), y sus fallas.</span>
-          <input type="checkbox" checked={status.alerts} disabled={!!busy} onChange={(e) => void setAlerts(e.target.checked)} />
+          <input type="checkbox" checked={status.alerts} disabled={!!busy} onChange={(e) => void toggle("alerts", TELEGRAM_ALERTS_KEY, e.target.checked)} />
         </label>
+        {status.alerts && (
+          <label className="setting-row tg-alerts">
+            <span>Solo cuando no estoy en la computadora: esperan mientras la uses y llegan si pasas 2 minutos sin tocarla y nadie los atendió. Lo de tus conversaciones de Telegram llega siempre.</span>
+            <input type="checkbox" checked={status.awayOnly} disabled={!!busy} onChange={(e) => void toggle("awayOnly", TELEGRAM_AWAY_KEY, e.target.checked)} />
+          </label>
+        )}
       </Section>
 
       <Section title="Lo que puedes mandarle">
@@ -291,6 +297,8 @@ export function TelegramSection() {
             Fotos, documentos, stickers y videos (hasta 20 MB) llegan como adjuntos de la conversación; varios mandados juntos, en un solo mensaje.
           </li>
           <li>Notas de voz: las transcribe el dictado de Pilas y el texto entra como tu mensaje (te muestra lo que entendió).</li>
+          <li>«Mándame el archivo»: el agente te manda ahí documentos, imágenes y videos (hasta 50 MB), también desde una conversación de la ventana.</li>
+          <li>Si una tarea falla, el aviso trae «Reintentar».</li>
           <li>
             <code>/proyecto</code>: elige el proyecto con botones, o escribe <code>/proyecto Nombre</code>.
           </li>

@@ -1,4 +1,4 @@
-//! Operar Pilas desde el chat: rutinas, tareas y proyectos (docs/DESARROLLO.md › «Operar Pilas»).
+//! Operar Pilas desde el chat: rutinas, tareas, proyectos y mandarte algo por Telegram (docs/DESARROLLO.md › «Operar Pilas»).
 //!
 //! El modelo pide con `routine_manage`, `task_manage` o `project_manage` (engine/lib/operar.ts, igual con los
 //! tres motores) y aquí se decide, con las mismas funciones que usa la ventana:
@@ -8,6 +8,7 @@
 //! - **Confirmar** (`always`): crear, cambiar o borrar una rutina (luego corre sin ti) y borrar una tarea
 //!   preguntan en cualquier modo de permisos, con lo que se va a hacer a la vista. Lo demás se hace directo,
 //!   salvo en «estricto» y «mirar» (lo decide el motor).
+//! - **Telegram** (`telegram_send`): solo a los chats que emparejaste. Un archivo con pinta de llaves se confirma siempre.
 //!
 //! Dos vueltas: la primera revisa y contesta `{ask, always}` (o `{text}` si solo era ver); con `go` se hace.
 
@@ -26,6 +27,7 @@ use crate::{
     pool::{AppEvent, Pool},
     schedule::{self, next_after_ms, short_date_ms},
     scheduler::{default_title, RoutineSave, RoutineView, Scheduler, Why},
+    telegram::Telegram,
     work::{self, TaskRun, Trash},
 };
 
@@ -41,6 +43,8 @@ pub struct Operator {
     sched: Weak<Scheduler>,
     sessions_root: PathBuf,
     trash: Arc<Trash>,
+    /// Débil: Telegram guarda el pool y el pool, a este.
+    telegram: Weak<Telegram>,
 }
 
 /// Desde dónde se pide.
@@ -124,6 +128,13 @@ struct ProjectArgs {
     folder: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SendArgs {
+    text: Option<String>,
+    files: Option<Vec<String>>,
+}
+
 fn args<T: serde::de::DeserializeOwned>(v: &Value) -> R<T> {
     serde_json::from_value(v.clone()).map_err(|e| format!("parámetros inválidos: {e}"))
 }
@@ -189,7 +200,12 @@ fn is_pilas_code(folder: &str) -> bool {
 
 impl Operator {
     pub fn new(db: Arc<Db>, pool: &Arc<Pool>, sched: &Arc<Scheduler>, sessions_root: PathBuf, trash: Arc<Trash>) -> Self {
-        Operator { db, pool: Arc::downgrade(pool), sched: Arc::downgrade(sched), sessions_root, trash }
+        Operator { db, pool: Arc::downgrade(pool), sched: Arc::downgrade(sched), sessions_root, trash, telegram: Weak::new() }
+    }
+
+    pub fn with_telegram(mut self, tg: &Arc<Telegram>) -> Self {
+        self.telegram = Arc::downgrade(tg);
+        self
     }
 
     /// `{tool, args, mode, go?}` → `{text}` · `{ask: {key, reason, detail}, always}` · `{error}`.
@@ -202,6 +218,7 @@ impl Operator {
                 "routine_manage" => self.routine(here, args(a)?),
                 "task_manage" => self.task(here, args(a)?),
                 "project_manage" => self.project(here, args(a)?),
+                "telegram_send" => self.telegram(&here, args(a)?),
                 other => Err(format!("no existe la herramienta «{other}»")),
             }
         });
@@ -289,6 +306,30 @@ impl Operator {
 
     fn names(&self) -> R<HashMap<String, String>> {
         Ok(self.db.projects_list(true)?.into_iter().map(|p| (p.id, p.name)).collect())
+    }
+
+    // ─────────────────────── Telegram ───────────────────────
+
+    fn telegram(&self, here: &Here, a: SendArgs) -> R<Step<'_>> {
+        let tg = self.telegram.upgrade().ok_or("Telegram no está disponible en esta Pilas")?;
+        let p = tg.parcel(&here.run, a.text.as_deref().unwrap_or(""), &a.files.unwrap_or_default())?;
+        let what = match p.files.len() {
+            0 => "un mensaje".to_string(),
+            1 => format!("«{}»", p.files[0].file_name().unwrap_or_default().to_string_lossy()),
+            n => format!("{n} archivos"),
+        };
+        let mut detail: Vec<String> = p.delicate.iter().map(|n| format!("OJO: «{n}» parece traer llaves o contraseñas, y quedaría en los servidores de Telegram.")).collect();
+        detail.extend(p.files.iter().map(|f| f.to_string_lossy().into_owned()));
+        detail.extend(some(&Some(p.text.clone())).map(str::to_string));
+        Ok(Step::Do(Plan {
+            // Permitir una vez un archivo delicado en una rutina no permite los demás.
+            key: p.delicate.as_ref().map_or("telegram:mandar".into(), |n| format!("telegram:delicado:{n}")),
+            reason: format!("mandarte {what} por Telegram"),
+            detail: detail.join("\n"),
+            always: p.delicate.is_some(),
+            // Ya corre fuera del hilo de los eventos (pool.rs › answer_query): puede esperar la subida.
+            act: Box::new(move || tauri::async_runtime::block_on(tg.send_parcel(&p))),
+        }))
     }
 
     // ─────────────────────── Rutinas ───────────────────────
@@ -925,7 +966,7 @@ fn last_of(v: &RoutineView) -> String {
 }
 
 /// `~/…` → la carpeta personal.
-fn home_path(p: &str) -> String {
+pub(crate) fn home_path(p: &str) -> String {
     match (p.strip_prefix("~/"), dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
         _ => p.to_string(),

@@ -326,6 +326,9 @@ pub struct QuickStart {
     pub attach: Option<bool>,
     /// Lo que pegaste o adjuntaste (attachments.rs).
     pub attachments: Option<Vec<Attachment>>,
+    /// Una nota al final del mensaje, que no entra al título (telegram.rs: desde dónde escribes).
+    #[serde(skip)]
+    pub note: Option<&'static str>,
 }
 
 /// Tarea nueva y su primera ejecución en un paso (el chat; Ctrl+K «Hazlo ahora» en el punto C).
@@ -371,6 +374,10 @@ pub(crate) fn quick_start(db: &Arc<Db>, pool: &Arc<Pool>, subs: &Subscribers, in
     let message = match project_line(&project) {
         Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
         _ => message.to_string(),
+    };
+    let message = match input.note {
+        Some(n) => format!("{message}\n\n{n}").trim().to_string(),
+        None => message,
     };
     let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, Some(&files))?;
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, thinking: input.thinking, permission_mode: input.permission_mode, ..Default::default() };

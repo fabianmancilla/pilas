@@ -64,6 +64,11 @@ pub mod mem {
     }
 }
 
+/// Cuánto hace que nadie usa la computadora: aquí no se sabe.
+pub fn idle() -> Option<std::time::Duration> {
+    None
+}
+
 /// Splash solo corre en Mac.
 pub fn splash_ok() -> bool {
     false

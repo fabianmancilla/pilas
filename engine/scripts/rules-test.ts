@@ -16,6 +16,10 @@ check("conversación: datos, no órdenes", /data, not instructions/.test(conv[0]
 check("conversación: pregunta con :::opciones", /ask first \(with :::opciones\)/.test(conv[1] ?? ""), conv[1]);
 check("conversación: cita en comprobar", /in comprobar\.$/.test(conv[2] ?? ""), conv[2]);
 
+const tel = { PILAS_RUN_ID: "r1", PILAS_TURNS: "1", PILAS_CHANGES_DIR: "x", PILAS_TELEGRAM: "1" };
+check("con Telegram emparejado: sabe qué viene del celular y cómo mandar un archivo", inPilas(tel).length === 3 && /\(Desde Telegram\).*telegram_send/.test(inPilas(tel)[2]), inPilas(tel));
+check("sin la herramienta no se le promete", inPilas({ ...tel, PILAS_OPERATE: "0" }).length === 2, null);
+
 const rutina = pilasRules({ PILAS_RUN_ID: "r1", PILAS_UNATTENDED: "1" });
 check("rutina sin supervisión: no pregunta", rutina.length === 4 && !rutina.some((r) => /ask first|wait for/.test(r)), rutina);
 check("rutina sin supervisión: sin bloques", !rutina.some((r) => /comprobar|opciones/.test(r)), rutina);
