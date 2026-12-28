@@ -126,7 +126,7 @@ export function WelcomeView() {
   const more = groups.more.filter((x) => showMore || pc.joining === x.id || pc.signing?.id === x.id);
 
   return (
-    <div className="team welcome">
+    <div className="view welcome">
       <section className="panel welcome-panel" aria-labelledby="welcome-title">
         <div className="scroll welcome-scroll">
           <div className="welcome-inner">
