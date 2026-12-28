@@ -25,7 +25,7 @@ use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_web_kit::WKWebViewConfiguration;
 use tauri::{Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-use super::Pulse;
+use super::{Mouse, Pulse};
 
 /// El nombre de la opción en WebKit (`WKPreferences._features`).
 const FEATURE: &str = "SiteIsolationEnabled";
@@ -186,6 +186,69 @@ pub fn pulse<R: Runtime>(window: &WebviewWindow<R>, key: &str, prefix: &str) -> 
             Pulse::Alive
         }
     }
+}
+
+// ── El ratón de la ventana ─────────────────────────────────────────────────────────────────────────────
+
+/// Cuánto se espera a que la ventana atienda lo que el ratón ya hizo. Lo normal son milisegundos.
+const MOUSE_WAIT: Duration = Duration::from_millis(1200);
+
+/// ¿La ventana atiende al ratón? WebKit manda sus eventos de uno en uno y espera la respuesta: si el marco
+/// que recibió el último se trabó o se quitó antes de contestar, la fila se detiene para TODA la ventana.
+/// Bloquea hasta `WAIT` + `MOUSE_WAIT`: fuera del hilo principal.
+pub fn mouse<R: Runtime>(window: &WebviewWindow<R>) -> Mouse {
+    let (tx, rx) = mpsc::channel::<bool>();
+    let asked = window.with_webview(move |wv| {
+        // SAFETY: en el hilo principal, con la WKWebView viva; el método privado se comprueba y recibe un
+        // bloque `void (^)(void)`.
+        unsafe {
+            let Some(view) = (wv.inner() as *mut AnyObject).as_ref() else { return };
+            if !responds(view, sel!(_doAfterProcessingAllPendingMouseEvents:)) || tracking() {
+                return;
+            }
+            let _ = tx.send(false);
+            let done = RcBlock::new(move || {
+                let _ = tx.send(true);
+            });
+            let _: () = msg_send![view, _doAfterProcessingAllPendingMouseEvents: &*done];
+        }
+    });
+    // Sin el primer aviso no se llegó a preguntar (un menú abierto, otro WebKit): no se sabe.
+    if asked.is_err() || rx.recv_timeout(WAIT).is_err() {
+        return Mouse::Unknown;
+    }
+    match rx.recv_timeout(MOUSE_WAIT) {
+        Err(mpsc::RecvTimeoutError::Timeout) => Mouse::Blocked,
+        _ => Mouse::Ok,
+    }
+}
+
+/// ¿Hay un menú abierto o algo arrastrándose? Entonces el clic que lo abrió sigue sin contestar, y es normal.
+/// SAFETY: en el hilo principal.
+unsafe fn tracking() -> bool {
+    unsafe {
+        let run_loop: Retained<AnyObject> = msg_send![class!(NSRunLoop), mainRunLoop];
+        let mode: Option<Retained<NSString>> = msg_send![&run_loop, currentMode];
+        mode.is_some_and(|m| m.to_string() == "NSEventTrackingRunLoopMode")
+    }
+}
+
+/// Le devuelve el ratón a una ventana que lo perdió (`Mouse::Blocked`). Ni quitar el marco ni terminar su
+/// proceso vacían la fila: solo empezar de nuevo el proceso de la página, que vuelve a cargar.
+pub fn rescue<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    end_window(Some(window.label()));
+    window
+        .with_webview(|wv| {
+            // SAFETY: como en `mouse`; los dos métodos son `void` y sin argumentos (`reload` devuelve un objeto).
+            unsafe {
+                let Some(view) = (wv.inner() as *mut AnyObject).as_ref() else { return };
+                if responds(view, sel!(_killWebContentProcessAndResetState)) {
+                    let _: () = msg_send![view, _killWebContentProcessAndResetState];
+                    let _: *mut AnyObject = msg_send![view, reload];
+                }
+            }
+        })
+        .is_ok()
 }
 
 // ── Terminarlo ─────────────────────────────────────────────────────────────────────────────────────────

@@ -829,6 +829,19 @@ pub async fn preview_end(app: tauri::AppHandle, key: String, stuck: bool) -> boo
     tauri::async_runtime::spawn_blocking(move || crate::platform::vista::end(&app, &key, stuck)).await.unwrap_or(false)
 }
 
+/// ¿La ventana atiende al ratón, o un marco se quedó con él?
+#[tauri::command]
+pub async fn preview_mouse(window: tauri::WebviewWindow) -> crate::platform::Mouse {
+    tauri::async_runtime::spawn_blocking(move || crate::platform::vista::mouse(&window)).await.unwrap_or(crate::platform::Mouse::Unknown)
+}
+
+/// Vuelve a cargar la ventana para devolverle el ratón. Lo que hay que conservar ya lo guardó ella (rescue.ts).
+#[tauri::command]
+pub fn preview_rescue(window: tauri::WebviewWindow) -> bool {
+    eprintln!("[pilas] la ventana «{}» no atendía al ratón: se vuelve a cargar", window.label());
+    crate::platform::vista::rescue(&window)
+}
+
 /// Desde una ventana aparte, «Pedir que lo arregle» o «Señalar»: el texto va a tu mensaje en esa tarea
 /// (la ventana principal lo recibe como `vista-ask`, abre la tarea y lo suma a lo que escribías).
 #[tauri::command]

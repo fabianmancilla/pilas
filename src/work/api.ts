@@ -200,6 +200,10 @@ export const previewDraft = (key: string, html: string) => invoke<void>("preview
 export const previewPulse = (key: string, prefix: string) => invoke<"alive" | "silent" | "unknown">("preview_pulse", { key, prefix });
 /** Ese marco ya se quitó: fuera su borrador y su proceso. */
 export const previewEnd = (key: string, stuck: boolean) => invoke<boolean>("preview_end", { key, stuck });
+/** ¿La ventana atiende al ratón? `blocked`: un marco se quedó con él. `unknown`: aquí no se sabe. */
+export const previewMouse = () => invoke<"ok" | "blocked" | "unknown">("preview_mouse");
+/** Vuelve a cargar esta ventana para devolverle el ratón (work/rescue.ts guarda antes lo tuyo). */
+export const previewRescue = () => invoke<boolean>("preview_rescue");
 /** Desde una ventana aparte: el texto va a tu mensaje en esa tarea, en la ventana principal. */
 export const previewToMain = (taskId: string, text: string) => invoke<void>("preview_to_main", { taskId, text });
 /** Un archivo que apareció en la conversación de una ejecución, listo para el visor (visor.rs). `rel` va

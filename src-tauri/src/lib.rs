@@ -225,6 +225,10 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 folders::install_drop(&window);
             }
+            // macOS: conserva su tamaño y lugar cuando la pantalla se apaga, se bloquea o se reconecta.
+            if let Some(window) = app.get_webview_window("main") {
+                platform::ventana::guard(&window);
+            }
             // La ventana nace oculta (tauri.conf.json): se muestra salvo al arrancar con Windows.
             let db = app.state::<Arc<db::Db>>().inner().clone();
             system::start(app.handle(), &db);
@@ -248,6 +252,7 @@ pub fn run() {
                     let _ = window.hide();
                     presence::went_away(window.app_handle());
                 }
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) if window.label() == "main" => platform::ventana::moved(),
                 // Una ventana aparte que se cierra con su prototipo trabado: su proceso no se queda corriendo.
                 tauri::WindowEvent::Destroyed => platform::vista::end_window(Some(window.label())),
                 _ => {}
@@ -265,6 +270,8 @@ pub fn run() {
             preview::preview_draft,
             preview::preview_pulse,
             preview::preview_end,
+            preview::preview_mouse,
+            preview::preview_rescue,
             visor::visor_file,
             pi::models_list,
             local::local_overview,

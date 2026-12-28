@@ -43,6 +43,28 @@ pub enum Pulse {
     Unknown,
 }
 
+/// ¿La ventana atiende al ratón? (`vista::mouse`)
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mouse {
+    Ok,
+    /// Un marco se quedó con el último evento: ningún clic llega a la ventana.
+    Blocked,
+    /// Aquí no se puede saber.
+    Unknown,
+}
+
+#[cfg(target_os = "macos")]
+#[path = "ventana_macos.rs"]
+pub mod ventana;
+
+/// Fuera de macOS el sistema no le cambia el tamaño a la ventana al volver del reposo.
+#[cfg(not(target_os = "macos"))]
+pub mod ventana {
+    pub fn guard<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}
+    pub fn moved() {}
+}
+
 #[cfg(target_os = "macos")]
 #[path = "vista_macos.rs"]
 pub mod vista;
@@ -66,6 +88,14 @@ pub mod vista {
     }
 
     pub fn end<R: Runtime>(_app: &AppHandle<R>, _key: &str, _stuck: bool) -> bool {
+        false
+    }
+
+    pub fn mouse<R: Runtime>(_window: &WebviewWindow<R>) -> super::Mouse {
+        super::Mouse::Unknown
+    }
+
+    pub fn rescue<R: Runtime>(_window: &WebviewWindow<R>) -> bool {
         false
     }
 

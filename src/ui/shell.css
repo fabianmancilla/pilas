@@ -31,8 +31,9 @@
 /* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay): los semáforos viven en la cabecera
    del menú y la marca empieza después de ellos. */
 .app.is-mac {
-  --rail: 72px;
-  --lights-inset: 78px;
+  /* Los tres semáforos miden 60 px y empiezan a 22 de la ventana (10 de esta placa): así quedan al centro. */
+  --rail: 80px;
+  --lights-inset: 83px;
   --head-drop: 32px;
 }
 /* Solo una conversación tiene orilla derecha (su Ficha). */
@@ -217,7 +218,7 @@
 .nav-brand {
   position: absolute;
   left: max(18px, var(--lights-inset));
-  top: 9px;
+  top: 8px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -469,23 +470,28 @@
   opacity: var(--mini);
   pointer-events: none;
 }
-.nav-link .counter.rail-badge {
-  top: 0;
-  right: -1px;
+/* Los contadores van en la esquina de su ícono, no en la orilla del menú, y crecen hacia afuera. */
+.nav-link .counter.rail-badge,
+.app.rail .nav-tool > .counter {
+  top: 1px;
+  right: auto;
+  left: calc(50% + 4px);
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--halo);
   font-size: var(--fs-micro);
   line-height: 16px;
-  box-shadow: 0 0 0 2px var(--halo);
+  text-align: center;
 }
 /* En los proyectos el contador se corre un poco más para no tapar las iniciales. */
 .nav-link.proj .counter.rail-badge {
-  right: -5px;
+  left: calc(50% + 7px);
 }
 .nav-link .live.rail-live {
-  right: 4px;
-  bottom: 2px;
+  left: calc(50% + 10px);
+  bottom: 3px;
   box-shadow: 0 0 0 2px var(--halo);
 }
 .nav-link.add {
@@ -1052,8 +1058,7 @@
 .app.rail .nav-tool > .label {
   display: none;
 }
-.app.rail .nav-tool > :is(.counter, .live, .ic.sm) {
-  top: 2px;
-  right: 0;
-  left: auto;
+.app.rail .nav-tool > :is(.live, .ic.sm) {
+  top: 4px;
+  left: calc(50% + 8px);
 }

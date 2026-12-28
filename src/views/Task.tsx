@@ -70,11 +70,10 @@ import { takeOut } from "../work/at";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { trailingQuestion } from "../ui/blocks/spec";
+import { drafts } from "../work/drafts";
 import { leaf } from "../ui/work/describe";
 import { atTime, whenAt } from "../ui/work/time";
 
-/** Lo escrito en cada tarea sobrevive al cambiar de pantalla. */
-const drafts = new Map<string, string>();
 export function useDraft(taskId: string): [string, (v: string) => void] {
   const [text, setText] = useState(() => drafts.get(taskId) ?? "");
   useEffect(() => setText(drafts.get(taskId) ?? ""), [taskId]);

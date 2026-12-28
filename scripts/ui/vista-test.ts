@@ -8,7 +8,7 @@ import { registerHooks } from "node:module";
 import { resolveTs } from "./ts-resolve.mjs";
 
 registerHooks({ resolve: resolveTs });
-const { BEAT, FrameWatch, MISSES, Turns } = await import("../../src/ui/work/frameWatch.ts");
+const { BEAT, BLOCKED, FrameWatch, MISSES, MouseWatch, Turns } = await import("../../src/ui/work/frameWatch.ts");
 const { frameUrl, startUrl } = await import("../../src/ui/work/creations.ts");
 
 let n = 0;
@@ -30,6 +30,14 @@ function run(beats: number, o: { answers?: (i: number) => boolean; active?: (i: 
   }
   return { w, first, t };
 }
+
+caso("la ventana solo se recarga si de verdad se quedó sin ratón", () => {
+  const w = new MouseWatch();
+  const all = (xs: Array<"ok" | "blocked" | "unknown">) => xs.map((x) => w.saw(x));
+  assert.deepEqual(all(["blocked", "blocked", "ok"]), [false, false, false], "un clic lento que al final se contestó");
+  assert.deepEqual(all(["blocked", "blocked", "unknown", "blocked"]), [false, false, false, false], "con un menú abierto no se sabe: se empieza de cero");
+  assert.deepEqual(all(["ok", ...Array<"blocked">(BLOCKED).fill("blocked")]).at(-1), true);
+});
 
 caso("uno sano nunca se marca, ni contestando lento", () => {
   assert.equal(run(500, { answers: () => true }).first, -1);

@@ -6,12 +6,14 @@
  *
  * Quien lo usa lo monta de nuevo (`key`) para volver a cargarlo.
  */
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type IframeHTMLAttributes, type RefObject } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "../ui/Button";
 import { previewDraft, previewEnd, previewPulse } from "../work/api";
 import { frameUrl, startUrl } from "../ui/work/creations";
-import { BEAT, FrameWatch, Turns } from "../ui/work/frameWatch";
+import { checkMouse, isStopped, letRun } from "../work/rescue";
+import { MAC } from "../ui/keys";
+import { BEAT, FrameWatch, GOODBYE, Turns } from "../ui/work/frameWatch";
 import "./SafeFrame.css";
 
 export type FrameState = "ok" | "stuck" | "stopped";
@@ -38,6 +40,21 @@ const active = () => focused && document.visibilityState === "visible";
 const turns = new Turns();
 const newKey = () => `p${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
+/** El iframe. Se despide antes de irse (`GOODBYE`): React limpia esto justo antes de quitarlo de la página. */
+function Frame({ frameRef, mouse, ...rest }: { frameRef: RefObject<HTMLIFrameElement | null>; mouse: boolean } & IframeHTMLAttributes<HTMLIFrameElement>) {
+  useLayoutEffect(() => {
+    const el = frameRef.current;
+    if (!MAC || !mouse || !el) return;
+    el.style.pointerEvents = "";
+    return () => {
+      el.style.pointerEvents = "none"; // lo que siga del ratón ya es de la ventana
+      const until = performance.now() + GOODBYE;
+      while (performance.now() < until);
+    };
+  }, []);
+  return <iframe ref={frameRef} {...rest} />;
+}
+
 export function SafeFrame({ url, draft, app = false, title, sandbox, style, lazy, hidden, frameRef, onLoad, onState, onFix, onReload }: {
   /** La página (de `previewUrl`) o, con `app`, la dirección de localhost. */
   url: string;
@@ -62,7 +79,7 @@ export function SafeFrame({ url, draft, app = false, title, sandbox, style, lazy
   const own = useRef<HTMLIFrameElement>(null);
   const ref = frameRef ?? own;
   const [ready, setReady] = useState(app);
-  const [state, setState] = useState<FrameState>("ok");
+  const [state, setState] = useState<FrameState>(() => (draft === undefined && !hidden && isStopped(url) ? "stopped" : "ok"));
   const wasStuck = useRef(false);
   const stopped = state === "stopped";
   const prefix = app ? `${new URL(url).origin}/` : startUrl(key).replace(/[^/]*$/, "");
@@ -74,8 +91,24 @@ export function SafeFrame({ url, draft, app = false, title, sandbox, style, lazy
   // Al quitarlo (o detenerlo), fuera su proceso: ya no está en la ventana cuando corre esta limpieza.
   useEffect(() => {
     if (stopped) return;
-    return () => void previewEnd(key, wasStuck.current).catch(() => undefined);
+    return () =>
+      void previewEnd(key, wasStuck.current)
+        .catch(() => undefined)
+        .then(() => (hidden ? undefined : checkMouse(wasStuck.current && draft === undefined ? url : undefined)));
   }, [key, stopped]);
+
+  // Trabado y con el ratón encima, la ventana entera deja de recibir clics (también «Detener»): se rescata sola.
+  useEffect(() => {
+    if (state !== "stuck") return;
+    let off = false;
+    const look = () => void checkMouse(draft === undefined ? url : undefined, () => !off);
+    look();
+    const t = setInterval(look, 2000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [state]);
 
   // Espera a verse (`lazy`) y a su turno (frameWatch.ts › Turns). Una app no: no carga por `pilas-vista`.
   const [src, setSrc] = useState(app ? url : undefined);
@@ -190,8 +223,9 @@ export function SafeFrame({ url, draft, app = false, title, sandbox, style, lazy
   return (
     <>
       {!stopped && (
-        <iframe
-          ref={ref}
+        <Frame
+          frameRef={ref}
+          mouse={!hidden}
           title={title}
           sandbox={sandbox}
           src={src}
@@ -208,7 +242,7 @@ export function SafeFrame({ url, draft, app = false, title, sandbox, style, lazy
             <div className="sf-acts">
               {stopped ? (
                 onReload && (
-                  <Button size="sm" variant="secondary" icon="loop" onClick={onReload}>
+                  <Button size="sm" variant="secondary" icon="loop" onClick={() => (letRun(url), onReload())}>
                     Volver a cargar
                   </Button>
                 )

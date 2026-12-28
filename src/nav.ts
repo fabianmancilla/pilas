@@ -132,6 +132,15 @@ export const currentRoute = () => current;
 /** Hay a dónde volver (cerrar una vista que se abrió encima de otra). */
 export const canGoBack = () => back.length > 0;
 
+/** Dónde estás, para volver igual si la ventana se tiene que recargar (work/rescue.ts). */
+export type NavState = { route: Route; beside: Beside };
+export const navState = (): NavState => ({ route: current, beside });
+export function restoreNav(s: NavState) {
+  current = s.route;
+  beside = s.beside;
+  emit();
+}
+
 function subscribe(l: () => void) {
   listeners.add(l);
   return () => {

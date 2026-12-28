@@ -43,6 +43,27 @@ export class FrameWatch {
   }
 }
 
+/** Cuántos vistazos seguidos sin ratón para volver a cargar la ventana (cada uno espera más de un segundo). */
+export const BLOCKED = 3;
+
+/** ¿La ventana se quedó sin ratón? (work/rescue.ts). Un clic lento o un menú abierto no cuentan: tienen que ser seguidos. */
+export class MouseWatch {
+  private seen = 0;
+  /** Lo que contestó un vistazo. Devuelve si ya no hay duda. */
+  saw(answer: "ok" | "blocked" | "unknown"): boolean {
+    this.seen = answer === "blocked" ? this.seen + 1 : 0;
+    return this.seen >= BLOCKED;
+  }
+}
+
+/**
+ * Cuánto se detiene la página al quitar un marco con el que se puede usar el ratón. WebKit entrega los eventos de
+ * uno en uno: si el marco se va con uno sin contestar, no llega ninguno más a la ventana. En ese rato termina
+ * de contestarlo. Medido en macOS 27.2 con el ratón encima: sin pausa se bloquea 5 de 25 veces; con 15 y con 40 ms,
+ * ninguna de 45. A un marco que tarda más lo cubre el rescate.
+ */
+export const GOODBYE = 40;
+
 /**
  * Los marcos cargan de uno en uno. En macOS, con un proceso por marco, los que piden archivos por
  * `pilas-vista` al mismo tiempo se estorban y algunos se quedan sin cargar (medido: de cinco a la vez cargan

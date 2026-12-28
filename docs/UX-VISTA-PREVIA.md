@@ -352,5 +352,16 @@ aviso se quita solo. Una miniatura trabada se quita sin preguntar y queda su íc
 - **Las apps de `localhost`** no llevan el espía: se le pregunta a WebKit cada 2 s. En Windows no hay a quién preguntarle: la ventana
   sigue viva, pero sin aviso.
 
+**El ratón (28 dic).** El 28 de diciembre Pilas dejó de responder a todos los clics al quitar un artifact con el ratón encima. WebKit
+entrega los eventos del ratón de uno en uno y espera la respuesta del marco que lo recibió; con un proceso por marco, si ese marco se quita
+o se traba antes de contestar, la fila se detiene para **toda** la ventana (en el registro: `handleMouseEvent: skipped … possibly stuck?`).
+Reproducido fuera de Pilas en macOS 27.2: ni quitar el marco ni terminar su proceso la destraban; solo volver a cargar la página.
+
+- **Se despide antes de irse** (`SafeFrame.tsx › Frame`): al quitarlo deja de recibir el ratón y la página espera 40 ms (`GOODBYE`). Sin
+  pausa se bloqueó 5 de 25 veces; con 15 y con 40 ms, 0 de 45. Un marco que tarda 60 ms por evento sí se escapa (7 de 18): lo cubre lo que sigue.
+- **Si aun así se queda sin ratón, se rescata sola** (`work/rescue.ts`, `vista_macos.rs › mouse` y `rescue`): tras quitar un marco, y
+  mientras uno está trabado, se le pregunta a WebKit si terminó con el ratón. Tres «no» seguidos y la ventana se vuelve a cargar donde
+  estabas, con lo que escribías; el prototipo trabado aparece detenido. Los adjuntos sin mandar se pierden. Con un menú abierto no se decide nada.
+
 **Costo**: unos 20–30 MB por marco mientras se ve; se liberan al salir. Pruebas: `node scripts/ui/vista-test.ts` y
 `cargo test --lib -- vista preview`. **Sin probar a mano en Windows**: la forma de sus direcciones y el aviso se probaron en Chrome.
