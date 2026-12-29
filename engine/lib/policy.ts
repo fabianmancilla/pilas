@@ -505,6 +505,31 @@ export function partReads(words: string[], shell: "bash" | "powershell" = "bash"
   return !!READ_PROGRAMS[programOf(words[0])]?.(words.slice(1));
 }
 
+/**
+ * PowerShell: las variables a las que el texto les guarda una ruta (`$p = "C:\…"`, `$p = Join-Path $env:USERPROFILE ".pilas"`),
+ * con su valor tal cual está escrito. Lo que se arma con un comando (`$p = (Get-Item x).FullName`) no se puede saber.
+ * Lo usa lib/propio.ts: en `Remove-Item "$p\x"` lo que cambia es lo que haya en `$p`.
+ */
+export function psVariables(command: string): Map<string, string> {
+  const vars = new Map<string, string>();
+  const toks = tokenize(command, true);
+  for (let i = 0; i < toks.length; i++) {
+    const k = toks[i];
+    const eq = toks[i + 1];
+    if (k.t !== "w" || !/^\$[A-Za-z_]\w*$/.test(k.v) || eq?.t !== "op" || eq.v !== "=") continue;
+    const value: string[] = [];
+    let j = i + 2;
+    for (; j < toks.length && toks[j].t === "w"; j++) value.push(toks[j].v);
+    // `$p = (Get-Item x).FullName`, `$p = @(…)`: una expresión, no una ruta.
+    const end = toks[j];
+    if (end && !(end.t === "op" && /^[;|&\n)}]/.test(end.v))) continue;
+    const name = k.v.slice(1);
+    if (value.length === 1) vars.set(name, value[0]);
+    else if (/^join-path$/i.test(value[0] ?? "") && value.length > 1) vars.set(name, value.slice(1).filter((w) => !/^-(path|childpath)$/i.test(w)).join("/"));
+  }
+  return vars;
+}
+
 /** Herramientas con subcomandos: la clave del permiso lleva el subcomando («npm audit», «npm run build»). */
 const MULTI = new Set(["git", "npm", "pnpm", "yarn", "npx", "cargo", "uv", "pip", "pip3", "dotnet", "go", "docker", "kubectl", "gh", "az", "aws", "gcloud", "winget"]);
 
@@ -560,9 +585,17 @@ function inside(child: string, parent: string): boolean {
   return rel === "" || (!!rel && !rel.startsWith("..") && !isAbsolute(rel));
 }
 
+/**
+ * La ruta como la ve el sistema. Git Bash escribe `C:\…` como `/c/…` (y WSL, `/mnt/c/…`): para `resolve` sería una carpeta `c`
+ * en el disco actual. Solo en Windows: en macOS y Linux `/c/…` es una carpeta normal y no se toca. `//equipo/…` es un
+ * recurso de red, no el disco: tampoco.
+ */
+export const nativePath = (p: string) =>
+  process.platform === "win32" ? p.replace(/^\/(?:mnt\/)?([a-z])([\\/]|$)/i, (_m, d: string, sep: string) => `${d}:${sep || "\\"}`) : p;
+
 function abs(p: string, cwd: string): string {
   const expanded = p.startsWith("~") ? homedir() + p.slice(1) : p;
-  return resolve(cwd, expanded);
+  return resolve(cwd, nativePath(expanded));
 }
 
 const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

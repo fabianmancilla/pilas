@@ -1,6 +1,6 @@
 // Prueba de la política de permisos: node engine/scripts/policy-test.ts
 import { join } from "node:path";
-import { builtinScript, classify, commandKey, discardTargets, readOnlyCommand, scriptPaths, type Mode } from "../lib/policy.ts";
+import { builtinScript, classify, commandKey, discardTargets, nativePath, readOnlyCommand, psVariables, scriptPaths, type Mode } from "../lib/policy.ts";
 
 // Rutas como las de cada sistema: los casos de «fuera del proyecto» dependen de qué es una ruta absoluta.
 const WIN = process.platform === "win32";
@@ -111,6 +111,15 @@ const cases: Case[] = [
   ["mirar", "mcp__pilas__subagente", { description: "x", task: "y", model: "zai/glm-5.3" }, null],
   ["seguro", "mcp__pilas__otra", { x: 1 }, "mcp:pilas"],
 ];
+// Git Bash escribe `C:\…` como `/c/…`: en Windows es una ruta más, dentro o fuera del proyecto (antes daba `C:\c\…`: fuera siempre).
+if (WIN) {
+  cases.push(
+    ["seguro", "write", { path: "/c/Users/usuario/dev/pilas/x.txt" }, null],
+    ["mirar", "write", { path: "/c/Users/usuario/dev/pilas/x.txt" }, "escritura:proyecto"],
+    ["seguro", "edit", { path: "/c/Users/usuario/Documents/x.txt" }, `fuera:${P}`],
+    ["seguro", "claude_code", { task: "x", cwd: "/c/Users/usuario/dev/pilas", mode: "edit" }, null],
+  );
+}
 
 let fail = 0;
 for (const [mode, tool, input, want] of cases) {
@@ -313,5 +322,29 @@ for (const [p, want] of builtin) {
   if (!ok) fail++;
   console.log(`${ok ? "ok  " : "FALLA"} propio     ${p.padEnd(50)} → ${want}`);
 }
-console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length + scripts.length + inside.length + builtin.length} casos OK`);
+// Rutas como las escribe Git Bash (`/c/…`, y `/mnt/c/…` en WSL); `//equipo/…` es un recurso de red, no el disco.
+const nativos: Array<[string, string]> = WIN
+  ? [["/c/Users/x", "c:/Users/x"], ["/C/x/y", "C:/x/y"], ["/c", "c:\\"], ["/mnt/c/x", "c:/x"], ["//c/x", "//c/x"], ["/cd/x", "/cd/x"], ["C:/x", "C:/x"], ["~/x", "~/x"]]
+  : [["/c/Users/x", "/c/Users/x"], ["/mnt/c/x", "/mnt/c/x"]];
+for (const [p, want] of nativos) {
+  const got = nativePath(p);
+  const ok = got === want;
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} nativo     ${p.padEnd(22)} → ${got}${ok ? "" : `  (esperaba ${want})`}`);
+}
+// PowerShell: la ruta que el texto guarda en una variable (`$p = "C:\…"; Remove-Item "$p\x"`), tal cual está escrita.
+const psVars: Array<[string, Array<[string, string]>]> = [
+  ['$p = "C:\\Users\\x\\.pilas"; Remove-Item "$p\\a.db"', [["p", "C:\\Users\\x\\.pilas"]]],
+  ['$p = Join-Path $env:USERPROFILE ".pilas"; Remove-Item "$p\\a.db"', [["p", "$env:USERPROFILE/.pilas"]]],
+  ['$p = Join-Path -Path "C:\\a" -ChildPath b; Remove-Item $p', [["p", "C:\\a/b"]]],
+  ["$p = (Get-Item a).FullName; Remove-Item $p", []],
+  ['Get-Content "$p"', []],
+];
+for (const [command, want] of psVars) {
+  const got = [...psVariables(command)];
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fail++;
+  console.log(`${ok ? "ok  " : "FALLA"} ps-var     ${command.slice(0, 52).padEnd(52)} → ${JSON.stringify(got)}${ok ? "" : `  (esperaba ${JSON.stringify(want)})`}`);
+}
+console.log(fail ? `\n${fail} fallas` : `\n${cases.length + targets.length + reads.length + scripts.length + inside.length + builtin.length + nativos.length + psVars.length} casos OK`);
 process.exit(fail ? 1 : 0);

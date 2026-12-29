@@ -103,9 +103,33 @@ try {
     no("volver a firmarla", "codesign --force -s - /Applications/Pilas.app");
     si("abrirla", "open -a Pilas; open /Applications/Pilas.app");
   }
+  // ── Git Bash escribe `C:\…` como `/c/…` (solo en Windows; en macOS y Linux es una carpeta normal) ──
+  if (process.platform === "win32") {
+    const G = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`);
+    const GD = G(datos);
+    const GP = G(pilas);
+    no("borrar en la base con /c/…", `rm ${GD}/pilas.db`);
+    no("con /C/… en mayúscula", `rm ${GD.replace(/^\/[a-z]/, (c) => c.toUpperCase())}/pilas.db`);
+    no("con una variable en /c/…", `S=${GD}; rm "$S/pilas.db"`);
+    no("cd a sus datos en /c/…", `cd ${GD} && rm pilas.db`);
+    no("copiar a sus datos en /c/…", `cp x ${GD}/x`);
+    no("sed -i con /c/…", `sed -i s/a/b/ ${GD}/agent/settings.json`);
+    no("redirigir a /c/…", `echo x > ${GD}/x`);
+    no("heredoc a /c/…", `cat > ${GD}/x <<EOF\nhola\nEOF`);
+    no("python en línea con /c/…", `python3 -c "open('${GD}/x','w').write('x')"`);
+    no("cd a su código en /c/… y commit", `cd ${GP} && git commit -am x`);
+    no("git -C con /c/…", `git -C ${GP} commit -am x`);
+    check("no: escribir con /c/…", !!ownBlock("write", { path: `${GD}/x`, content: "y" }, tienda, { from: tienda }));
+    check("no: editar su código con /c/…", !!ownBlock("edit", { path: `${GP}/README.md`, oldText: "a", newText: "b" }, tienda, { from: tienda }));
+    check("no: Claude Code con cwd en /c/…", !!ownBlock("claude_code", { cwd: GP, task: "x" }, tienda, { from: tienda }));
+    si("leer con /c/…", `cat ${GD}/agent/settings.json && ls ${GP} && git -C ${GP} log --oneline | head -5`);
+    si("copiar de sus datos con /c/… a lo propio", `cp ${GD}/agent/settings.json ./copia.json`);
+    si("escribir en la carpeta de la conversación con /c/…", `echo x > ${G(tienda)}/nota.txt`);
+  }
   delete process.env.PILAS_HOME;
   no("sus datos con ~", `echo x > ~/.pilas/agent/settings.json`);
   no("sus datos con $HOME", 'rm "$HOME/.pilas/pilas.db"');
+  no("sus datos con $USERPROFILE", 'rm "$USERPROFILE/.pilas/pilas.db"');
   no("sus datos con Path.home()", `python3 -c "from pathlib import Path;(Path.home()/'.pilas'/'x').write_text('x')"`);
   si("otra carpeta de tu casa", `echo x > ${homedir().replace(/\\/g, "/")}/no-existe-pilas/x`);
 
@@ -113,6 +137,10 @@ try {
   const ps = (command: string) => ownBlock("powershell", { command }, tienda, { from: tienda });
   check("no: PowerShell que escribe", !!ps(`Set-Content -Path "${P}/README.md" -Value x`));
   check("sí: PowerShell que lee", ps(`Get-Content "${P}/README.md" | Select-Object -First 5`) === undefined, ps(`Get-Content "${P}/README.md" | Select-Object -First 5`));
+  // La ruta guardada en una variable: en bash ya se seguía (`R=…; echo x >> "$R/…"`), en PowerShell no.
+  check("no: PowerShell con la ruta en una variable", !!ps(`$p = "${join(homedir(), ".pilas")}"; Remove-Item "$p\\pilas.db"`));
+  check("no: PowerShell con Join-Path", !!ps(`$p = Join-Path $env:USERPROFILE ".pilas"; Remove-Item "$p\\pilas.db"`));
+  check("sí: PowerShell que lee de una variable", ps(`$p = "${P}/README.md"; Get-Content "$p" | Select-Object -First 5`) === undefined);
 
   const why = ownBlock("bash", { command: `echo x >> ${P}/README.md` }, tienda, { from: tienda }) ?? "";
   check("dice qué hacer en lugar de buscar otra forma", /No lo intentes de otra forma: dile al usuario qué falta/.test(why), why);

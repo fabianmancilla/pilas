@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pilasDir } from "./pilas-home.ts";
-import { commandParts, partReads, programOf } from "./policy.ts";
+import { commandParts, nativePath, partReads, programOf, psVariables } from "./policy.ts";
 import { projectRoot } from "./project.ts";
 
 export type Own = { kind: "codigo" | "app" | "datos"; path: string };
@@ -29,7 +29,7 @@ type Script = { path: string; text: string };
 /** La ruta de verdad (sin enlaces), exista o no todavía. */
 function real(path: string): string {
   const tail: string[] = [];
-  for (let p = resolve(path); ; p = dirname(p)) {
+  for (let p = resolve(nativePath(path)); ; p = dirname(p)) {
     try {
       return join(realpathSync.native(p), ...tail);
     } catch {
@@ -102,7 +102,7 @@ const expand = (w: string, vars: Map<string, string>) =>
   w
     .replace(/^~(?=[\\/]|$)/, homedir())
     .replace(/\$env:(USERPROFILE|HOME)\b/gi, homedir())
-    .replace(/\$\{(\w+)\}|\$(\w+)/g, (all, a, b) => vars.get(a ?? b) ?? ((a ?? b) === "HOME" ? homedir() : all));
+    .replace(/\$\{(\w+)\}|\$(\w+)/g, (all, a, b) => vars.get(a ?? b) ?? (/^(HOME|USERPROFILE)$/.test(a ?? b) ? homedir() : all));
 
 /** Lo de Pilas que menciona un código, si además tiene señas de escribir. */
 function ownInCode(code: string, look: Look): Own | undefined {
@@ -115,7 +115,7 @@ function ownInCode(code: string, look: Look): Own | undefined {
   return /["'/\\]\.pilas\b/.test(code) && inside(join(homedir(), ".pilas"), pilasDir()) ? { kind: "datos", path: pilasDir() } : undefined;
 }
 
-const pathLike = (w: string, at: string) => (/\s/.test(w) ? existsSync(resolve(at, w)) : /[\\/~]/.test(w) || existsSync(resolve(at, w)));
+const pathLike = (w: string, at: string) => (/\s/.test(w) ? existsSync(resolve(at, nativePath(w))) : /[\\/~]/.test(w) || existsSync(resolve(at, nativePath(w))));
 
 /** Lo de Pilas que cambiaría un comando que no solo lee. `at`: la carpeta donde corre. */
 function ownInPart(words: string[], at: string, shell: Shell, look: Look): Own | undefined {
@@ -127,7 +127,7 @@ function ownInPart(words: string[], at: string, shell: Shell, look: Look): Own |
     const first = args.findIndex((a) => !/^-|^\w+=/.test(a));
     return first < 0 ? undefined : ownInPart(args.slice(first), at, shell, look);
   }
-  const check = (w: string) => ownOf(resolve(at, w), look.from);
+  const check = (w: string) => ownOf(resolve(at, nativePath(w)), look.from);
   const plain = args.filter((a) => !a.startsWith("-"));
   const body = () => args.flatMap((a) => look.bodies[Number(/^__HEREDOC(\d+)__$/.exec(a)?.[1] ?? -1)] ?? []).join("\n");
   if (SHELLS.has(prog)) {
@@ -161,6 +161,8 @@ export function ownInCommand(command: string, shell: Shell, cwd: string, from = 
   const look: Look = { from, vars: new Map(), bodies: [] };
   // Lo que va en un heredoc es texto para ese comando, no comandos: una nota que habla de `~/.pilas` no la cambia.
   const text = command.replace(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1([^\n]*)\n([\s\S]*?)(?:^[ \t]*\2[ \t]*$|(?![\s\S]))/gm, (_m, _q, _tag, rest, body) => ` __HEREDOC${look.bodies.push(body) - 1}__ ${rest}\n`);
+  // PowerShell: `$p = "C:\…"; Remove-Item "$p\x"` también guarda la ruta en una variable (en bash la sigue el `while` de abajo).
+  if (shell === "powershell") for (const [name, value] of psVariables(text)) look.vars.set(name, expand(value, look.vars));
   let at = cwd;
   for (const part of commandParts(text, shell)) {
     const words = part.words.map((w) => expand(w, look.vars));
@@ -169,11 +171,11 @@ export function ownInCommand(command: string, shell: Shell, cwd: string, from = 
       look.vars.set(name, value.join("=").replace(/^~(?=\/|$)/, homedir()));
     }
     for (const w of part.writes) {
-      const own = ownOf(resolve(at, expand(w, look.vars)), from);
+      const own = ownOf(resolve(at, nativePath(expand(w, look.vars))), from);
       if (own) return own;
     }
     if (/^(cd|pushd|chdir|set-location|sl)$/i.test(words[0] ?? "")) {
-      at = resolve(at, words.slice(1).find((w) => !w.startsWith("-")) ?? homedir());
+      at = resolve(at, nativePath(words.slice(1).find((w) => !w.startsWith("-")) ?? homedir()));
       continue;
     }
     const own = ownInPart(words, at, shell, look);
@@ -199,9 +201,9 @@ const WHY: Record<Own["kind"], (path: string) => string> = {
 export function ownBlock(tool: string, input: Record<string, any> | undefined, cwd: string, opts: { from?: string; scripts?: () => Script[] } = {}): string | undefined {
   const from = opts.from ?? process.cwd();
   let own: Own | undefined;
-  if (tool === "edit" || tool === "write") own = input?.path ? ownOf(resolve(cwd, expand(String(input.path), new Map())), from) : undefined;
+  if (tool === "edit" || tool === "write") own = input?.path ? ownOf(resolve(cwd, nativePath(expand(String(input.path), new Map()))), from) : undefined;
   else if (tool === "bash" || tool === "powershell") own = ownInCommand(String(input?.command ?? ""), tool, cwd, from, opts.scripts?.());
-  else if (tool === "claude_code" && input?.mode !== "plan") own = ownOf(resolve(cwd, expand(String(input?.cwd || cwd), new Map())), from);
+  else if (tool === "claude_code" && input?.mode !== "plan") own = ownOf(resolve(cwd, nativePath(expand(String(input?.cwd || cwd), new Map()))), from);
   if (!own) return undefined;
   return `${WHY[own.kind](own.path.replace(homedir(), "~"))} No lo intentes de otra forma: dile al usuario qué falta y qué opciones tiene, y espera a que elija.`;
 }
