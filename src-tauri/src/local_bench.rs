@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::gguf::{read_gguf, shards, GgufInfo};
-use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, ENGINE, NIVELES};
+use crate::local::{global, http, origin_of, thinking_from_template, LocalModel, Medicion, Prueba, Thinking, NIVELES};
 use crate::local_strata;
 
 // ───────────────────────────── Estado que ve la UI ─────────────────────────────
@@ -506,7 +506,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         alta: existing.as_ref().and_then(|m| m.alta.clone()).or_else(|| Some(chrono::Local::now().format("%Y-%m-%d").to_string())),
         medicion: Some(Medicion {
             fecha: chrono::Local::now().format("%Y-%m-%d").to_string(),
-            motor: ENGINE.name.into(),
+            motor: engine.activo("llama").name.clone(),
             escribe: Some((best.3 * 10.0).round() / 10.0),
             lee: Some(read_speed.round()),
             memoria_mb: Some(best.4),
@@ -564,9 +564,9 @@ fn run_splash(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
     let shown: Vec<String> = model.ajustes.iter().map(|(k, v)| format!("{} {}", label(k), crate::local::ini_value(v))).collect();
     job.set(2, "ok", Some(format!("{} (los de quien lo hizo)", shown.join(" · "))));
 
-    let own = OwnEngine { motor: crate::local::SPLASH.name, corto: "Splash", acelera: Some("DFlash2"), aviso: "encendiendo Splash; la primera vez prepara el modelo y puede tardar unos 4 minutos…" };
+    let own = OwnEngine { motor: engine.activo("splash").name.clone(), corto: "Splash", acelera: Some("DFlash2"), aviso: "encendiendo Splash; la primera vez prepara el modelo y puede tardar unos 4 minutos…" };
     model.medicion = Some(measure_as_it_runs(job, pool, &model, thinking, r.memoria_gb as u64 * 1024, &own, |port| {
-        Ok(crate::local::splash_command(&model, thinking != Thinking::None, engine.engines_dir(), port, ""))
+        Ok(crate::local::splash_command(&model, thinking != Thinking::None, &engine.activo("splash"), engine.engines_dir(), port, ""))
     })?);
     job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
     Ok(())
@@ -629,12 +629,13 @@ fn run_strata(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
 
     // Lo que ya se le midió, o lo que pesa.
     let need = existing.as_ref().and_then(|m| m.medicion.as_ref()?.memoria_mb).unwrap_or_else(|| shards(path).iter().map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).sum::<u64>() >> 20);
-    let own = OwnEngine { motor: local_strata::CONTROL.name, corto: "Strata", acelera: local_strata::acelera(&model, Some(f.arch)), aviso: "encendiendo Strata y cargando el modelo…" };
+    let own = OwnEngine { motor: engine.activo(local_strata::CONTROL).name.clone(), corto: "Strata", acelera: local_strata::acelera(&model, Some(f.arch)), aviso: "encendiendo Strata y cargando el modelo…" };
     model.medicion = Some(measure_as_it_runs(job, pool, &model, thinking, need, &own, |port| {
         let file = std::env::temp_dir().join(format!("pilas-medir-{port}.json"));
-        let c = local_strata::config(&model, f, thinking != Thinking::None, engine.engines_dir(), &file.with_extension("log"));
+        let [control, motor] = engine.piezas(f);
+        let c = local_strata::config(&model, f, &control, &motor, thinking != Thinking::None, engine.engines_dir(), &file.with_extension("log"));
         local_strata::write_config(&file, &c)?;
-        Ok(local_strata::command(engine.engines_dir(), &file, &c, port, ""))
+        Ok(local_strata::command(engine.engines_dir(), &control, &file, &c, port, ""))
     })?);
     job.view.lock().unwrap_or_else(|p| p.into_inner()).propuesta = Some(model);
     Ok(())
@@ -642,12 +643,12 @@ fn run_strata(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: O
 
 /// Las piezas de Strata que falten: como las publica una cuenta personal, antes de bajarlas se pregunta.
 fn fetch_strata(job: &Job, engine: &Arc<crate::local::LocalEngine>, f: &'static local_strata::Familia) -> Result<(), String> {
-    let piezas = local_strata::piezas(f);
+    let piezas = engine.piezas(f);
     let falta = || crate::local::first_bad(engine.engines_dir(), &piezas).is_some();
     if !falta() {
         return Ok(());
     }
-    let go = job.ask(3, format!("Falta su motor, {}. Es código abierto y lo publica Niko1221 en GitHub, una cuenta personal. Pesa menos de 1 GB; antes de usarlo, Pilas comprueba su huella SHA-256 y lo revisa con Defender.", local_strata::CONTROL.name))?;
+    let go = job.ask(3, format!("Falta su motor, {}. Es código abierto y lo publica Niko1221 en GitHub, una cuenta personal. Pesa menos de 1 GB; antes de usarlo, Pilas comprueba su huella SHA-256 y lo revisa con Defender.", engine.activo(local_strata::CONTROL).name))?;
     if !go {
         return Err("no se dio de alta: le falta su motor".into());
     }
@@ -673,7 +674,8 @@ fn fetch_strata(job: &Job, engine: &Arc<crate::local::LocalEngine>, f: &'static 
 
 /// Un motor que atiende un solo modelo, y cómo se cuenta lo que se midió en él.
 struct OwnEngine {
-    motor: &'static str,
+    /// El nombre del motor con el que se midió (el que se usa: `local.rs`).
+    motor: String,
     corto: &'static str,
     acelera: Option<&'static str>,
     aviso: &'static str,
@@ -717,7 +719,7 @@ fn measure_as_it_runs(job: &Job, pool: &Arc<crate::pool::Pool>, model: &LocalMod
     let acelerado = own.acelera.map(|_| (" con su acelerador", " No se comparó con correrlo sin acelerar.")).unwrap_or_default();
     Ok(Medicion {
         fecha: today(),
-        motor: own.motor.into(),
+        motor: own.motor.clone(),
         escribe: Some((result.speed * 10.0).round() / 10.0),
         lee: Some(result.read.round()),
         memoria_mb: Some(mem),
@@ -1275,7 +1277,7 @@ mod tests {
             assert!(matches!(v.pasos[4].estado.as_str(), "ok" | "aviso"), "la tarea corta: {:?}", v.pasos[4]);
             let model = v.propuesta.clone().expect("propuesta");
             let own = model.own_engine();
-            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(if model.in_splash() { crate::local::SPLASH.name } else if model.in_strata() { local_strata::CONTROL.name } else { ENGINE.name }));
+            assert_eq!(model.medicion.as_ref().map(|m| m.motor.as_str()), Some(if model.in_splash() { "Splash" } else if model.in_strata() { "Strata" } else { "llama.cpp" }));
             if let Some(out) = std::env::var_os("PILAS_PRUEBA_SALIDA") {
                 std::fs::write(PathBuf::from(out).join(format!("{}.json", model.id)), serde_json::to_string_pretty(&model).unwrap()).unwrap();
             }

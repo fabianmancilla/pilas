@@ -279,6 +279,9 @@
 .lm-engine small { grid-column: 2 / -1; display: block; font-size: var(--fs-meta); color: var(--muted); line-height: 1.45; }
 .lm-engine code { font: var(--fs-meta) var(--mono); }
 .lm-engine small.lm-err { color: var(--err); }
+/* Hay motor nuevo: la misma fila, otro tono */
+.lm-engine.lm-new > .ic { color: var(--text-2); }
+.lm-engine .lm-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 /* El modelo recomendado: misma fila que el motor */
 .lm-get > .ic { color: var(--text-2); }
 .lm-get b { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: var(--w-name); }

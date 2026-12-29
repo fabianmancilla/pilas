@@ -789,6 +789,8 @@ export type ModelUsage = { model: string; tasks: number; last: number };
 export const modelsUsage = (since: number) => invoke<ModelUsage[]>("models_usage", { since });
 // ── Modelos locales (Equipo › Modelos › «En este equipo»; src-tauri/src/local.rs) ──
 export type LocalEngineStatus = { estado: "listo"; exe: string } | { estado: "falta"; carpeta: string } | { estado: "distinto"; exe: string; sha256: string };
+/** Un motor con versión nueva, por grupo (`llama`, `splash`, `strata`): sus piezas cambian juntas. */
+export type LocalNuevo = { grupo: string; nombre: string; actual: string; masNueva: boolean; bytes: number; ids: string[] };
 export type LocalOverview = {
   engine: string;
   /** La versión de Splash, si este equipo lo usa además de llama.cpp. */
@@ -797,6 +799,10 @@ export type LocalOverview = {
   strata?: string | null;
   /** Los modelos que esperan a Strata, si es lo único que falta: los demás siguen corriendo. */
   waiting?: string[];
+  /** Los motores con una versión más nueva que la que se usa: se ofrece «Actualizar» (motores.rs). */
+  nuevos?: LocalNuevo[];
+  /** Los grupos con una versión anterior instalada: se ofrece volver a ella. */
+  anteriores?: string[];
   engineUrl: string;
   engineSha256: string;
   status: LocalEngineStatus;
@@ -892,6 +898,12 @@ export type EngineDownload = { estado: "bajando" | "verificando" | "listo" | "er
 /** Descarga el motor fijo de esta plataforma (lemonade-sdk en Windows, ggml-org en Mac) y comprueba sus huellas. */
 export const localEngineDownload = () => invoke<void>("local_engine_download");
 export const localEngineStatus = () => invoke<EngineDownload | null>("local_engine_status");
+/** Pregunta si salió una versión nueva de los motores (Rust pregunta a lo más una vez al día); el estado si cambió algo. */
+export const localEnginesCheck = () => invoke<LocalOverview | null>("local_engines_check");
+/** «Actualizar motor»: baja, prueba y deja en uso esas piezas; la versión de antes queda para volver. El avance, en `localEngineStatus`. */
+export const localEngineUpdate = (ids: string[]) => invoke<void>("local_engine_update", { ids });
+/** «Volver a la versión anterior» de un grupo de piezas. */
+export const localEngineRollback = (grupo: string) => invoke<LocalOverview>("local_engine_rollback", { grupo });
 /** El modelo recomendado para la memoria de este equipo (local_get.rs); nada si ya está dado de alta. */
 export type LocalRecommended = {
   nombre: string;

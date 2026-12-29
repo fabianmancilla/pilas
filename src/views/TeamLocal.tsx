@@ -19,6 +19,9 @@ import {
   localEnrollStop,
   localEngineDownload,
   localEngineStatus,
+  localEnginesCheck,
+  localEngineRollback,
+  localEngineUpdate,
   localFound,
   localLive,
   localModels,
@@ -35,6 +38,7 @@ import {
   type LocalLive,
   type LocalModelView,
   type LocalModels,
+  type LocalNuevo,
   type LocalPublisher,
   type LocalRecommended,
   type LocalTrial,
@@ -295,6 +299,104 @@ function EngineRow({ overview, waiting, onReady }: { overview: LocalModels["over
   );
 }
 
+/** Una vez por sesión se pregunta si salió versión nueva de los motores (Rust pregunta a lo más una vez al día). Si
+ * cambió algo, cada «En este equipo» que esté abierto se vuelve a leer. */
+let enginesChecked: Promise<void> | null = null;
+const enginesListeners = new Set<() => void>();
+function checkEngines() {
+  enginesChecked ??= localEnginesCheck()
+    .then((o) => {
+      if (o) enginesListeners.forEach((l) => l());
+    })
+    .catch(() => undefined);
+  return enginesChecked;
+}
+
+/** «Hay motor nuevo»: de dónde sale y «Actualizar» (el clic es el permiso); avance hasta «listo». Si la versión de
+ * antes sigue instalada, se puede volver a ella. */
+function EngineUpdateRow({ nuevo, puedeVolver, onDone }: { nuevo: LocalNuevo; puedeVolver: boolean; onDone: () => void }) {
+  const [dl, setDl] = useState<EngineDownload | null>(null);
+  const [volviendo, setVolviendo] = useState(false);
+  // Al llegar: si ya se estaba actualizando (se salió y se volvió), se retoma el avance.
+  useEffect(() => {
+    void localEngineStatus().then((d) => {
+      if (d && (d.estado === "bajando" || d.estado === "verificando")) setDl(d);
+    });
+  }, []);
+  useEffect(() => {
+    if (!dl || dl.estado === "listo" || dl.estado === "error") return;
+    const t = window.setInterval(() => {
+      void localEngineStatus().then((d) => {
+        setDl(d);
+        if (d?.estado === "listo") {
+          notify(d.detalle);
+          onDone();
+        }
+      });
+    }, 700);
+    return () => window.clearInterval(t);
+  }, [dl, onDone]);
+  const busy = dl?.estado === "bajando" || dl?.estado === "verificando";
+  async function start() {
+    try {
+      await localEngineUpdate(nuevo.ids);
+      setDl({ estado: "bajando", detalle: "Empezando…", hechoMb: 0, totalMb: null });
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    }
+  }
+  async function back() {
+    setVolviendo(true);
+    try {
+      await localEngineRollback(nuevo.grupo);
+      notify(`${nuevo.actual} otra vez en uso.`);
+      setDl(null);
+      onDone();
+    } catch (e) {
+      notify(errText(e), { tone: "error" });
+    } finally {
+      setVolviendo(false);
+    }
+  }
+  return (
+    <div className="lm-engine lm-new" role="status">
+      {busy || volviendo ? <span className="spin" aria-hidden="true" /> : <Icon name="info" />}
+      <b>
+        Hay motor nuevo: {nuevo.nombre}
+        {nuevo.masNueva ? "" : " (otra versión)"}
+      </b>
+      <span className="lm-acts">
+        {puedeVolver ? (
+          <Button size="sm" variant="secondary" sending={volviendo} disabled={busy || volviendo} onClick={() => void back()}>
+            Volver a la versión de antes
+          </Button>
+        ) : null}
+        <Button size="sm" variant="primary" icon="arrowDown" disabled={busy || volviendo} onClick={() => void start()}>
+          {dl?.estado === "error" ? "Intentar otra vez" : "Actualizar"}
+        </Button>
+      </span>
+      <small className={dl?.estado === "error" ? "lm-err" : ""}>
+        {dl ? (
+          <>
+            {dl.detalle}
+            {dl.estado === "bajando" && dl.hechoMb > 0 ? ` ${dl.hechoMb}${dl.totalMb ? ` de ${dl.totalMb}` : ""} MB` : ""}
+          </>
+        ) : (
+          <>
+            Tienes {nuevo.actual}.{nuevo.bytes > 0 ? ` Baja ${size(nuevo.bytes)}.` : ""} Pilas comprueba sus huellas SHA-256, lo revisa y lo prueba con tus modelos antes de usarlo; la versión de antes se queda para
+            volver.
+          </>
+        )}
+      </small>
+      {dl?.estado === "bajando" && dl.totalMb ? (
+        <div className="lm-bar">
+          <i style={{ width: `${Math.min(100, Math.round((dl.hechoMb / dl.totalMb) * 100))}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** «faltan 12 min»: redondeado, porque la red cambia. */
 export function timeLeft(bytes: number, perSecond: number | null | undefined) {
   if (!perSecond || bytes <= 0) return null;
@@ -423,6 +525,14 @@ export function LocalGroup({
   const { data, live, poll, reload } = local;
   const [recommended, setRecommended] = useState<string[]>([]);
   useListed(data, catalog);
+  useEffect(() => {
+    const l = () => void reload();
+    enginesListeners.add(l);
+    void checkEngines();
+    return () => {
+      enginesListeners.delete(l);
+    };
+  }, [reload]);
   if (!data) return null;
   const status = data.overview.status;
   const cur = current(live);
@@ -443,6 +553,10 @@ export function LocalGroup({
       </div>
       <div className="team-card">
         {ready && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
+        {ready &&
+          (data.overview.nuevos ?? []).map((n) => (
+            <EngineUpdateRow key={n.grupo} nuevo={n} puedeVolver={(data.overview.anteriores ?? []).includes(n.grupo)} onDone={reload} />
+          ))}
         {status.estado !== "listo" && <EngineRow overview={data.overview} waiting={waiting} onReady={reload} />}
         <RecommendedRows engineReady={ready} onPaths={setRecommended} />
         {data.models.map((v) => {

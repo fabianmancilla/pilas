@@ -32,6 +32,7 @@ mod local_get;
 mod local_strata;
 mod memory;
 mod model;
+mod motores;
 mod operate;
 mod pi;
 mod pi_update;
@@ -286,6 +287,9 @@ pub fn run() {
             local::local_adjust,
             local::local_adjust_reset,
             local::local_engine_status,
+            local::local_engines_check,
+            local::local_engine_update,
+            local::local_engine_rollback,
             local_bench::local_enroll,
             local_bench::local_enroll_status,
             local_bench::local_enroll_answer,

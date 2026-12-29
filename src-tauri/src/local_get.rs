@@ -213,7 +213,7 @@ pub fn para(gpu_mb: Option<u64>, splash: bool) -> Vec<&'static Recomendado> {
 }
 
 fn este_equipo() -> Vec<&'static Recomendado> {
-    if crate::local::ENGINE.zip_url.is_empty() {
+    if !crate::motores::hay_motor() {
         return vec![]; // sin motor para este equipo no hay qué recomendar
     }
     para(crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb), crate::local::splash_ok())

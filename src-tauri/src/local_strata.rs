@@ -1,10 +1,11 @@
 //! Strata (github.com/Niko1221/Strata, MIT): en Windows, el motor de los modelos que en este equipo rinden más con
 //! él que con llama.cpp (medido: docs/MOTORES-LOCALES.md §6 y §9.0.1).
 //!
-//! Son dos piezas con versión y SHA-256 fijos, como los demás motores: el **control** (un servidor compatible con
-//! OpenAI, con su propio Python) y el **motor** de cada familia de modelos. Viven en `~/.pilas/motores/strata`,
-//! aparte de un Strata instalado en el equipo, y las baja Pilas: a él se le prohíbe descargar o actualizarse. Solo se
-//! piden si hay un modelo dado de alta que las use.
+//! Son dos piezas, el **control** (un servidor compatible con OpenAI, con su propio Python) y el **motor** de cada
+//! familia de modelos. Cuál se usa de cada una (versión y huellas) está en el manifiesto de motores
+//! (`motores.rs`), como los demás. Viven en `~/.pilas/motores/strata`, aparte de un Strata instalado en el
+//! equipo, y las baja Pilas: a él se le prohíbe descargar o actualizarse. Solo se piden si hay un modelo dado de
+//! alta que las use.
 //!
 //! Atiende un modelo por proceso: lo enciende y lo apaga el repartidor (`engine/services/motor.ts`). Lo que necesita
 //! cada modelo va en su propio archivo, `<agente>/strata/<id>.json`.
@@ -17,20 +18,15 @@ use std::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::local::{max_razonar, EngineBuild, LocalModel};
+use crate::local::{max_razonar, LocalModel};
+use crate::motores::EngineBuild;
+
+/// El control de Strata, como se nombra en el manifiesto de motores.
+pub const CONTROL: &str = "strata-control";
 
 /// Bajo `~/.pilas/motores`. Dentro, los nombres que él espera: `control/<versión>` y
 /// `shapes/<familia>/engine/<versión>-<equipo>`.
 const RAIZ: &str = "strata";
-
-pub const CONTROL: EngineBuild = EngineBuild {
-    name: "Strata 0.2.44",
-    dir: "strata/control/0.1.96",
-    exe: "serve/server.py",
-    exe_sha256: "fcdfdf92f283631ed0a1d45506085e4f5b51239c9e7ec7efbea267fc44ae45d1",
-    zip_url: "https://github.com/Niko1221/Strata/releases/download/v0.2.44/strata-control-0.1.96-windows-x86_64.zip",
-    zip_sha256: "cd2e3e106de2966cc3253ea78a8e2ef0875873ea7d688e53c040b566c0d47a21",
-};
 
 /// Una familia de modelos que aquí corre en Strata porque así rinde más.
 #[derive(Debug)]
@@ -39,7 +35,8 @@ pub struct Familia {
     pub arch: &'static str,
     /// Cómo llama Strata a su motor.
     componente: &'static str,
-    pub motor: EngineBuild,
+    /// Su motor, como se nombra en el manifiesto de motores.
+    pub motor: &'static str,
     /// Con qué acelera, para mostrarlo.
     pub acelera: &'static str,
     /// Los niveles de razonamiento que entiende (`none` = se puede apagar). Strata no tiene cómo preguntárselos.
@@ -51,14 +48,7 @@ pub struct Familia {
 const FAMILIAS: [Familia; 1] = [Familia {
     arch: "nemochonk",
     componente: "component:strata-nemochonk",
-    motor: EngineBuild {
-        name: "Strata 0.2.44 para NemoChonk",
-        dir: "strata/shapes/nemochonk/engine/0.1.96-windows-x86_64-hip",
-        exe: "strata-nemochonk.exe",
-        exe_sha256: "0338dcb3dfdad06e9ff709b274d1218caf85ba53b129ea48f27ae29dd9508d4a",
-        zip_url: "https://github.com/Niko1221/Strata/releases/download/v0.2.44/strata-nemochonk-0.1.96-windows-x86_64-hip.tar.gz",
-        zip_sha256: "b188ae92a1d4e37284640f23a78cb66363723dae837e08114e01434f52b83ce6",
-    },
+    motor: "strata-nemochonk",
     acelera: "MTP",
     niveles: &["none", "low", "high", "max"],
     contexto: 65_536,
@@ -74,11 +64,6 @@ pub fn familia(arch: Option<&str>) -> Option<&'static Familia> {
     FAMILIAS.iter().find(|f| Some(f.arch) == arch)
 }
 
-/// Lo que hace falta para correr `f`.
-pub fn piezas(f: &'static Familia) -> [&'static EngineBuild; 2] {
-    [&CONTROL, &f.motor]
-}
-
 /// Con qué acelera `m`, si tiene con qué.
 pub fn acelera(m: &LocalModel, arch: Option<&str>) -> Option<&'static str> {
     familia(arch).filter(|_| m.borrador.is_some()).map(|f| f.acelera)
@@ -92,21 +77,18 @@ pub fn al_lado(gguf: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     (find("-vision.strata"), find("-dmtp5.strata"))
 }
 
-/// Las piezas de todas las familias.
-#[cfg(test)]
-pub fn todas() -> Vec<&'static EngineBuild> {
-    std::iter::once(&CONTROL).chain(FAMILIAS.iter().map(|f| &f.motor)).collect()
-}
-
-/// La configuración de Strata para `m`: qué motor, qué archivos y cómo. `log` es donde escribe el motor.
-pub fn config(m: &LocalModel, f: &Familia, thinks: bool, engines: &Path, log: &Path) -> Value {
+/// La configuración de Strata para `m`: qué motor, qué archivos y cómo. `control` es el que se usa (allí vive su
+/// Python); `motor`, el de su familia: no va en el archivo porque el control lo busca por nombre de componente y
+/// toma el más nuevo que encuentre (por eso solo hay uno a la vista: `local.rs` aparta al anterior). `log` es
+/// donde escribe el motor.
+pub fn config(m: &LocalModel, f: &Familia, control: &EngineBuild, _motor: &EngineBuild, thinks: bool, engines: &Path, log: &Path) -> Value {
     let mut c = json!({
         "exe": f.componente,
         "arch": f.arch,
         "backend": "hip",
         // No el nombre a secas: si coincide con el que él le da a una familia, lo toma por el suyo.
         "model_name": format!("pilas-{}", m.id),
-        "cwd": engines.join(CONTROL.dir),
+        "cwd": engines.join(&control.dir),
         "log": log,
         "lib_dirs": [],
         "drafting": "off",
@@ -174,10 +156,10 @@ pub fn write_config(path: &Path, c: &Value) -> Result<(), String> {
 
 /// Cómo se enciende: el servidor de su control, directo, con el Python que trae. `key` vacía: sin llave (al medir).
 /// `c` es lo que dice el archivo: su huella va en las variables para que el repartidor note un ajuste.
-pub fn command(engines: &Path, path: &Path, c: &Value, port: &str, key: &str) -> (Vec<String>, BTreeMap<String, String>) {
+pub fn command(engines: &Path, control: &EngineBuild, path: &Path, c: &Value, port: &str, key: &str) -> (Vec<String>, BTreeMap<String, String>) {
     let text = |p: PathBuf| p.to_string_lossy().into_owned();
-    let (root, control) = (engines.join(RAIZ), engines.join(CONTROL.dir));
-    let mut cmd = vec![text(control.join("python/python.exe")), "-u".into(), text(control.join(CONTROL.exe))];
+    let (root, dir) = (engines.join(RAIZ), engines.join(&control.dir));
+    let mut cmd = vec![text(dir.join("python/python.exe")), "-u".into(), text(dir.join(&control.exe))];
     cmd.extend(["--engine", "strata", "--config"].map(String::from));
     cmd.push(text(path.to_path_buf()));
     cmd.extend(["--host", "127.0.0.1", "--port", port, "--offline"].map(String::from));
@@ -206,6 +188,7 @@ pub fn command(engines: &Path, path: &Path, c: &Value, port: &str, key: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     pub(crate) fn nemo() -> LocalModel {
         LocalModel {
@@ -221,10 +204,37 @@ mod tests {
         }
     }
 
+    /// Una pieza de prueba (estas pruebas corren también donde no hay Strata: no dependen del manifiesto).
+    fn pieza(id: &str, nombre: &str, version: &str, dir: &str, exe: &str) -> Arc<EngineBuild> {
+        Arc::new(EngineBuild {
+            id: id.into(),
+            name: format!("{nombre} {version}"),
+            version: version.into(),
+            plataforma: "prueba".into(),
+            dir: dir.into(),
+            exe: exe.into(),
+            exe_sha256: "a".repeat(64),
+            zip_url: format!("https://github.com/Niko1221/Strata/releases/download/v0.2.44/{id}-{version}.zip"),
+            zip_sha256: "b".repeat(64),
+            bytes: None,
+            fecha: None,
+            notas: None,
+        })
+    }
+
+    /// El control y el motor de NemoChonk.
+    fn piezas() -> (Arc<EngineBuild>, Arc<EngineBuild>) {
+        (
+            pieza(CONTROL, "Strata", "0.1.96", "strata/control/0.1.96", "serve/server.py"),
+            pieza("strata-nemochonk", "Strata para NemoChonk", "0.1.96", "strata/shapes/nemochonk/engine/0.1.96-windows-x86_64-hip", "strata-nemochonk.exe"),
+        )
+    }
+
     #[test]
     fn configuracion_de_nemochonk() {
+        let (control, motor) = piezas();
         let f = familia(Some("nemochonk")).unwrap();
-        let c = config(&nemo(), f, true, Path::new("/motores"), Path::new("/a/strata/n.log"));
+        let c = config(&nemo(), f, &control, &motor, true, Path::new("/motores"), Path::new("/a/strata/n.log"));
         let args: Vec<&str> = c["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         for pair in [["--model", "C:/m/nemo/n.gguf"], ["--ctx", "65536"], ["--vision-mode", "cpu"], ["--dmtp5", "C:/m/nemo/d.strata"]] {
             assert!(args.windows(2).any(|w| w == pair), "falta {pair:?} en {args:?}");
@@ -235,27 +245,40 @@ mod tests {
         assert_eq!(muestreo(&LocalModel { ajustes: BTreeMap::from([("top-k".to_string(), json!(100))]), ..nemo() }), json!({ "top_k": 64 }));
         assert_eq!((c["reasoning_budget_tokens"].as_u64(), c["model_name"].as_str()), (Some(16_384), Some("pilas-nemochonk-nano")));
         assert!(c["tokenizer"].as_str().unwrap().replace('\\', "/").ends_with("/nemo/tokenizer-serve"));
+        // Su Python es el del control que se usa.
+        assert!(c["cwd"].as_str().unwrap().replace('\\', "/").ends_with(&format!("/motores/strata/control/{}", control.version)));
+        // Solo lo que Strata entiende: una clave de más y no enciende.
+        for k in c.as_object().unwrap().keys() {
+            assert!(!k.starts_with("pilas"), "{k}");
+        }
         // Sin imágenes ni acelerador, sus argumentos no aparecen.
-        let c = config(&LocalModel { proyector: None, borrador: None, ..nemo() }, f, false, Path::new("/motores"), Path::new("/a/n.log"));
+        let c = config(&LocalModel { proyector: None, borrador: None, ..nemo() }, f, &control, &motor, false, Path::new("/motores"), Path::new("/a/n.log"));
         assert_eq!(c["args"].as_array().unwrap().len(), 4);
         assert!(c.get("nemochonk_vision").is_none() && c.get("nemochonk_dmtp5").is_none() && c.get("reasoning_budget_tokens").is_none());
     }
 
     #[test]
     fn se_enciende_aparte_y_sin_descargar() {
+        let (control, motor) = piezas();
         let f = familia(Some("nemochonk")).unwrap();
         let path = config_path(Path::new("/a"), "nemochonk-nano");
-        let c = config(&nemo(), f, true, Path::new("/motores"), &path.with_extension("log"));
-        let (cmd, env) = command(Path::new("/motores"), &path, &c, "{puerto}", "{llave}");
-        assert!(cmd[0].replace('\\', "/").ends_with("/motores/strata/control/0.1.96/python/python.exe"));
+        let c = config(&nemo(), f, &control, &motor, true, Path::new("/motores"), &path.with_extension("log"));
+        let (cmd, env) = command(Path::new("/motores"), &control, &path, &c, "{puerto}", "{llave}");
+        assert!(cmd[0].replace('\\', "/").ends_with(&format!("/motores/strata/control/{}/python/python.exe", control.version)));
+        assert!(cmd[2].replace('\\', "/").ends_with(&format!("/control/{}/serve/server.py", control.version)), "{}", cmd[2]);
         assert!(cmd.windows(2).any(|w| w == ["--port", "{puerto}"]) && cmd.contains(&"--offline".to_string()));
         assert!(!cmd.iter().any(|a| a.contains("{llave}")), "la llave va en una variable: los argumentos los ve cualquiera");
         assert_eq!((env["STRATA_API_KEY"].as_str(), env["STRATA_NO_ACQUIRE"].as_str()), ("{llave}", "1"));
         assert!(env["STRATA_COMPONENTS_DIR"].replace('\\', "/").ends_with("/motores/strata"));
         // Un ajuste cambia el archivo, no el comando: el repartidor lo nota por la huella.
-        let otro = config(&LocalModel { contexto: 32_768, ..nemo() }, f, true, Path::new("/motores"), &path.with_extension("log"));
-        assert_ne!(command(Path::new("/motores"), &path, &otro, "1", "").1["PILAS_AJUSTES"], env["PILAS_AJUSTES"]);
-        assert!(!command(Path::new("/motores"), &path, &c, "1", "").1.contains_key("STRATA_API_KEY"));
+        let otro = config(&LocalModel { contexto: 32_768, ..nemo() }, f, &control, &motor, true, Path::new("/motores"), &path.with_extension("log"));
+        assert_ne!(command(Path::new("/motores"), &control, &path, &otro, "1", "").1["PILAS_AJUSTES"], env["PILAS_AJUSTES"]);
+        assert!(!command(Path::new("/motores"), &control, &path, &c, "1", "").1.contains_key("STRATA_API_KEY"));
+        // Con otro control (una versión nueva), todo apunta a él.
+        let nuevo = pieza(CONTROL, "Strata", "0.1.97", "strata/control/0.1.97", "serve/server.py");
+        let c2 = config(&nemo(), f, &nuevo, &motor, true, Path::new("/motores"), &path.with_extension("log"));
+        assert_ne!(c2["cwd"], c["cwd"], "cada control en su carpeta");
+        assert!(command(Path::new("/motores"), &nuevo, &path, &c2, "1", "").0[0].replace('\\', "/").contains("/control/0.1.97/"));
     }
 
     #[test]
@@ -271,17 +294,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Cada familia tiene su motor en el manifiesto que trae Pilas, donde Strata lo espera, y su componente es su nombre.
+    #[cfg(windows)]
     #[test]
-    fn piezas_con_version_y_huella_fijas() {
+    fn las_familias_tienen_motor_en_el_manifiesto() {
         assert!(familia(Some("qwen3")).is_none() && familia(None).is_none());
+        let cat = crate::motores::Catalogo::sin_estado();
         for f in &FAMILIAS {
-            for b in piezas(f) {
+            for b in cat.conocidos(f.motor).into_iter().chain(cat.conocidos(CONTROL)) {
                 assert!(b.dir.starts_with("strata/") && b.zip_url.starts_with("https://github.com/Niko1221/Strata/releases/download/v"), "{}", b.name);
-                for h in [b.exe_sha256, b.zip_sha256] {
-                    assert!(h.len() == 64 && h.chars().all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f')), "{h}");
-                }
             }
-            assert!(f.motor.dir.contains("/engine/") && f.componente.starts_with("component:strata-"), "{}", f.arch);
+            assert!(cat.conocidos(f.motor)[0].dir.contains("/engine/") && f.componente.starts_with("component:strata-"), "{}", f.arch);
         }
     }
 }
