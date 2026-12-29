@@ -136,6 +136,8 @@ try {
   // ── PowerShell ──
   const ps = (command: string) => ownBlock("powershell", { command }, tienda, { from: tienda });
   check("no: PowerShell que escribe", !!ps(`Set-Content -Path "${P}/README.md" -Value x`));
+  check("no: PowerShell que escribe con \\", !!ps(`Set-Content -Path "${P}\\README.md" -Value x`));
+  check("sí: PowerShell que lee con \\", ps(`Get-Content "${P}\\README.md" | Select-Object -First 5`) === undefined);
   check("sí: PowerShell que lee", ps(`Get-Content "${P}/README.md" | Select-Object -First 5`) === undefined, ps(`Get-Content "${P}/README.md" | Select-Object -First 5`));
   // La ruta guardada en una variable: en bash ya se seguía (`R=…; echo x >> "$R/…"`), en PowerShell no.
   check("no: PowerShell con la ruta en una variable", !!ps(`$p = "${join(homedir(), ".pilas")}"; Remove-Item "$p\\pilas.db"`));

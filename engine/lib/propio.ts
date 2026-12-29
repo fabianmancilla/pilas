@@ -160,7 +160,9 @@ function ownInPart(words: string[], at: string, shell: Shell, look: Look): Own |
 export function ownInCommand(command: string, shell: Shell, cwd: string, from = process.cwd(), scripts: Script[] = []): Own | undefined {
   const look: Look = { from, vars: new Map(), bodies: [] };
   // Lo que va en un heredoc es texto para ese comando, no comandos: una nota que habla de `~/.pilas` no la cambia.
-  const text = command.replace(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1([^\n]*)\n([\s\S]*?)(?:^[ \t]*\2[ \t]*$|(?![\s\S]))/gm, (_m, _q, _tag, rest, body) => ` __HEREDOC${look.bodies.push(body) - 1}__ ${rest}\n`);
+  const typed = command.replace(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1([^\n]*)\n([\s\S]*?)(?:^[ \t]*\2[ \t]*$|(?![\s\S]))/gm, (_m, _q, _tag, rest, body) => ` __HEREDOC${look.bodies.push(body) - 1}__ ${rest}\n`);
+  // PowerShell separa carpetas con `\` también en macOS y Linux, donde `resolve` lo toma por parte del nombre. Ahí `\` no escapa nada.
+  const text = shell === "powershell" && process.platform !== "win32" ? typed.replace(/\\/g, "/") : typed;
   // PowerShell: `$p = "C:\…"; Remove-Item "$p\x"` también guarda la ruta en una variable (en bash la sigue el `while` de abajo).
   if (shell === "powershell") for (const [name, value] of psVariables(text)) look.vars.set(name, expand(value, look.vars));
   let at = cwd;
