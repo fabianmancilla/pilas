@@ -12,7 +12,7 @@
 //! los que se vaciaron se borran de la lista cada 2 s.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -64,17 +64,27 @@ fn unregister(pid: i32) {
     }
 }
 
-/// Listas de instancias que ya no existen y cuyo vigía no llegó a borrarlas: solo se borra el archivo (no
-/// se mata nada: esos números de grupo pudieron reutilizarse).
-fn forget_dead_lists() {
-    let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else { return };
-    for entry in dir.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix("pilas-hijos-")).and_then(|p| p.parse::<i32>().ok()) else { continue };
-        let gone = unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if pid > 1 && gone {
-            let _ = std::fs::remove_file(entry.path());
-        }
+/// Las listas de instancias que ya no existen.
+fn dead_lists(dir: &Path) -> BTreeSet<PathBuf> {
+    let gone = |pid: i32| unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    let Ok(dir) = std::fs::read_dir(dir) else { return BTreeSet::new() };
+    dir.flatten()
+        .filter(|e| e.file_name().to_str().and_then(|n| n.strip_prefix("pilas-hijos-")?.parse().ok()).is_some_and(|pid| pid > 1 && gone(pid)))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Borra las que su vigía no llegó a borrar. Solo el archivo: no se mata nada, porque esos números de grupo
+/// pudieron reutilizarse. Las mira, espera y quita las que sigan ahí: si una instancia se acaba de caer, su
+/// vigía todavía tiene que leer la suya para matar a sus hijos.
+fn forget_dead_lists(dir: &Path, wait: impl FnOnce()) {
+    let dead = dead_lists(dir);
+    if dead.is_empty() {
+        return;
+    }
+    wait();
+    for list in dead_lists(dir).intersection(&dead) {
+        let _ = std::fs::remove_file(list);
     }
 }
 
@@ -82,7 +92,8 @@ fn forget_dead_lists() {
 fn start_guards() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        forget_dead_lists();
+        // El vigía de la otra mira cada segundo: en 10 ya leyó su lista.
+        std::thread::spawn(|| forget_dead_lists(&std::env::temp_dir(), || std::thread::sleep(Duration::from_secs(10))));
         let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 1; done; [ -f "$2" ] && for g in $(cat "$2"); do kill -9 -- "-$g" 2>/dev/null; done; rm -f "$2" "$2.tmp""#;
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.arg("-c")
@@ -321,7 +332,7 @@ mod tests {
         });
     }
 
-    /// «Pilas» de mentira para las dos pruebas de abajo: lanza un hijo que dura 60 s, dice su pid y se cae
+    /// «Pilas» de mentira para las pruebas de abajo: lanza un hijo que dura 60 s, dice su pid y se cae
     /// (`caida`) o sale bien (`salida`). Solo corre si la lanza una de ellas.
     #[test]
     #[ignore = "la lanzan las pruebas del vigía"]
@@ -337,40 +348,81 @@ mod tests {
         use std::io::Write;
         std::io::stdout().flush().unwrap();
         if modo == "caida" {
+            // Que su vigía ya esté esperando, como el de una Pilas que llevaba rato abierta.
+            std::thread::sleep(Duration::from_millis(300));
             // SIGKILL y no `abort()`: con abort, macOS arma un informe de fallo (~4 s) antes de soltar el
             // proceso y en la CI se pasaba de la ventana de la prueba.
             unsafe { libc::kill(std::process::id() as i32, libc::SIGKILL) };
+            // La señal tarda un instante, y lo que sigue es la salida normal: mataría al hijo en lugar del vigía.
+            loop {
+                std::thread::park();
+            }
         }
         shutdown_children();
         std::process::exit(0);
     }
 
-    fn hijo_muere_con_pilas(modo: &str) {
+    /// Corre una de ésas hasta que termina y devuelve el pid de su hijo.
+    fn corre_pilas(modo: &str) -> i32 {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "platform::unix::tests::pilas_de_prueba", "--ignored", "--nocapture", "--test-threads=1"])
             .env("PILAS_PRUEBA_VIGIA", modo)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
-        let pid: i32 = text.lines().find_map(|l| l.split("HIJO ").nth(1)).and_then(|p| p.trim().parse().ok()).expect(&format!("sin pid del hijo:\n{text}"));
-        // El vigía revisa cada segundo.
-        for _ in 0..40 {
+        text.lines().find_map(|l| l.split("HIJO ").nth(1)).and_then(|p| p.trim().parse().ok()).expect(&format!("sin pid del hijo:\n{text}"))
+    }
+
+    fn debe_morir(pid: i32) {
+        // El vigía revisa cada segundo; lo demás es margen para una CI ocupada.
+        for _ in 0..100 {
             if unsafe { libc::kill(pid, 0) } != 0 {
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         unsafe { libc::kill(pid, libc::SIGKILL) };
-        panic!("{modo}: el hijo {pid} siguió vivo después de que Pilas terminó");
+        panic!("el hijo {pid} siguió vivo después de que Pilas terminó");
     }
 
     #[test]
     fn si_pilas_se_cae_el_vigia_mata_a_sus_hijos() {
-        hijo_muere_con_pilas("caida");
+        debe_morir(corre_pilas("caida"));
+    }
+
+    /// La que abre enseguida no le borra su lista antes de que la lea.
+    #[test]
+    fn si_abre_otra_enseguida_el_vigia_los_mata_igual() {
+        let hijo = corre_pilas("caida");
+        corre_pilas("salida");
+        debe_morir(hijo);
+    }
+
+    /// Si su vigía no llegó a borrarla (se apagó la Mac), la borra la siguiente, pero no de inmediato; y la de una
+    /// que se cae mientras tanto, tampoco.
+    #[test]
+    fn la_lista_de_una_muerta_se_borra_con_calma() {
+        let dir = std::env::temp_dir().join(format!("pilas-listas-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let muerto = || {
+            let mut p = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+            p.wait().unwrap();
+            p.id().to_string()
+        };
+        let [muerta, recien, viva, otra] = [muerto(), muerto(), std::process::id().to_string(), "sin-pid".into()].map(|n| dir.join(format!("pilas-hijos-{n}")));
+        for lista in [&muerta, &viva, &otra] {
+            std::fs::write(lista, "123").unwrap();
+        }
+        forget_dead_lists(&dir, || {
+            assert!(muerta.exists(), "su vigía puede estar por leerla");
+            std::fs::write(&recien, "123").unwrap();
+        });
+        assert_eq!([muerta, recien, viva, otra].map(|l| l.exists()), [false, true, true, true]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn si_pilas_sale_bien_no_deja_hijos() {
-        hijo_muere_con_pilas("salida");
+        debe_morir(corre_pilas("salida"));
     }
 }
