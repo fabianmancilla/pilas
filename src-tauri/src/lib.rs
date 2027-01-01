@@ -197,6 +197,14 @@ pub fn run() {
             // Lo eliminado en la sesión anterior ya no se puede deshacer: se vacía la papelera.
             let _ = std::fs::remove_dir_all(work::trash_dir(&sessions_root));
 
+            // Con Pilas abierta varios días (también en la bandeja): cada hora se ve si ya toca el respaldo de hoy.
+            let daily = db.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                if let Err(e) = daily.backup_daily() {
+                    eprintln!("[pilas] {e}");
+                }
+            });
             // En segundo plano: respaldo del día e importar sesiones nuevas que no tengan tarea.
             std::thread::spawn(move || {
                 if let Err(e) = db.backup_daily() {

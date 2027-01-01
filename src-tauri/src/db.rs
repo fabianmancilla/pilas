@@ -15,7 +15,7 @@ use std::{
 use rusqlite::{
     params, params_from_iter,
     types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, Value, ValueRef},
-    Connection, OptionalExtension, Row, ToSql,
+    Connection, OpenFlags, OptionalExtension, Row, ToSql,
 };
 use serde::{Deserialize, Serialize};
 
@@ -911,6 +911,7 @@ pub struct Paths {
 
 pub struct Db {
     conn: Mutex<Connection>,
+    file: PathBuf,
     paths: Paths,
 }
 
@@ -936,15 +937,15 @@ impl Db {
             std::fs::create_dir_all(dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
         }
         let conn = Connection::open(file).map_err(|e| format!("no pude abrir {}: {e}", file.display()))?;
-        Db::init(conn, paths)
+        Db::init(conn, file, paths)
     }
 
     #[cfg(test)]
     pub fn open_in_memory(paths: Paths) -> R<Db> {
-        Db::init(Connection::open_in_memory().map_err(err)?, paths)
+        Db::init(Connection::open_in_memory().map_err(err)?, Path::new(":memory:"), paths)
     }
 
-    fn init(mut conn: Connection, paths: Paths) -> R<Db> {
+    fn init(mut conn: Connection, file: &Path, paths: Paths) -> R<Db> {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -953,7 +954,7 @@ impl Db {
         )
         .map_err(err)?;
         migrate(&mut conn, paths.backups_dir.as_deref())?;
-        let db = Db { conn: Mutex::new(conn), paths };
+        let db = Db { conn: Mutex::new(conn), file: file.to_path_buf(), paths };
         db.ensure_general()?;
         Ok(db)
     }
@@ -991,12 +992,20 @@ impl Db {
 
     /// Copia del día con `VACUUM INTO` (si aún no existe) y deja solo las 7 más recientes.
     pub fn backup_daily(&self) -> R<Option<PathBuf>> {
+        self.backup_of(chrono::Local::now().date_naive())
+    }
+
+    fn backup_of(&self, day: impl std::fmt::Display) -> R<Option<PathBuf>> {
         let Some(dir) = &self.paths.backups_dir else { return Ok(None) };
-        let name = format!("{DAILY}{}.db", utc_date(now_ms()));
+        let name = format!("{DAILY}{day}.db");
         if dir.join(&name).exists() {
             return Ok(None);
         }
-        let made = copy_base(&self.lock(), dir, &name).map_err(|e| format!("respaldo fallido: {e}"))?;
+        // Con su propia conexión: se hace a cualquier hora, y quien use la base mientras tanto no espera.
+        let made = Connection::open_with_flags(&self.file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(err)
+            .and_then(|conn| copy_base(&conn, dir, &name))
+            .map_err(|e| format!("respaldo fallido: {e}"))?;
         prune_backups(dir, DAILY, BACKUPS_KEPT)?;
         Ok(Some(made))
     }
@@ -2772,20 +2781,6 @@ pub(crate) fn fts_query(q: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" AND "))
 }
 
-/// `AAAA-MM-DD` (UTC) de un instante en ms. Algoritmo de días civiles de H. Hinnant.
-pub fn utc_date(ms: i64) -> String {
-    let z = ms.div_euclid(86_400_000) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// Copia la base completa a un solo archivo de `dir`, con lo que siga en el WAL. Toma su nombre hasta que está terminada: si
 /// Pilas se cierra a la mitad, no queda una copia rota que parezca buena.
 fn copy_base(conn: &Connection, dir: &Path, name: &str) -> R<PathBuf> {
@@ -3498,6 +3493,35 @@ mod tests {
         (c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap(), titles)
     }
 
+    /// Con Pilas abierta varios días hay una por día, cada una con lo que había al hacerla.
+    #[test]
+    fn cada_dia_tiene_su_respaldo_sin_cerrar_pilas() {
+        let tmp = TempDir::new();
+        let db = Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap();
+        new_task(&db, None, "del lunes");
+        let monday = db.backup_of("2026-11-09").unwrap().expect("la del lunes");
+        new_task(&db, None, "del martes");
+        assert!(db.backup_of("2026-11-09").unwrap().is_none(), "la del lunes ya está");
+        let tuesday = db.backup_of("2026-11-10").unwrap().expect("la del martes");
+        assert_eq!(version_and_tasks(&monday).1, ["del lunes"]);
+        assert_eq!(version_and_tasks(&tuesday).1, ["del lunes", "del martes"]);
+    }
+
+    /// Se hace a cualquier hora: ni espera a quien usa la base ni lo hace esperar.
+    #[test]
+    fn el_respaldo_no_toma_el_candado_de_la_base() {
+        let tmp = TempDir::new();
+        let db = std::sync::Arc::new(Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap());
+        new_task(&db, None, "guardada");
+        let busy = db.lock();
+        busy.execute_batch("BEGIN IMMEDIATE; UPDATE tasks SET title = 'a medias'").unwrap();
+        let (done, made) = std::sync::mpsc::channel();
+        let other = db.clone();
+        std::thread::spawn(move || done.send(other.backup_daily()));
+        let made = made.recv_timeout(std::time::Duration::from_secs(5)).expect("se quedó esperando el candado").unwrap().unwrap();
+        assert_eq!(version_and_tasks(&made).1, ["guardada"], "sin lo que está a medias");
+    }
+
     /// Una Pilas anterior no abre la base que ya subió de esquema: antes de subirla queda una copia que sí abre, con todo.
     #[test]
     fn antes_de_subir_la_base_guarda_una_copia() {
@@ -3858,11 +3882,7 @@ mod tests {
     }
 
     #[test]
-    fn fechas_utc() {
-        assert_eq!(utc_date(0), "1970-01-01");
-        assert_eq!(utc_date(11_017 * 86_400_000), "2000-03-01");
-        assert_eq!(utc_date(19_782 * 86_400_000), "2024-02-29");
-        assert_eq!(utc_date(-86_400_000), "1969-12-31");
+    fn fechas_que_existen() {
         assert!(check_date(Some("2026-02-30")).is_err());
         assert!(check_date(Some("2026-13-01")).is_err());
         assert_eq!(check_date(Some("2028-02-29")).unwrap().as_deref(), Some("2028-02-29"));
