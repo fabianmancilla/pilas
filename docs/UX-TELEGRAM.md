@@ -30,7 +30,7 @@ Telegram es otra cara de Pilas, no otro agente. Lo que escribes entra como una *
 | Recibir archivos | «Mándame el reporte»: el agente te manda hasta 10 archivos de 50 MB, con pie; las imágenes, los GIF y los MP4 se ven en el chat. También un mensaje corto a mitad de una tarea. Desde una conversación de la ventana, «mándamelo por Telegram» llega con el nombre de la tarea. |
 | Reintentar | El aviso de una falla trae «🔁 Reintentar»: sigue la misma conversación. Si no era la de este chat, aquí te llega en qué acabó, sin cambiar la conversación del chat. |
 | Que no suene de más | Ajuste «Solo cuando no estoy en la computadora» (encendido): lo de otras tareas espera mientras la uses y llega si pasas 2 minutos sin tocarla y nadie lo atendió. Lo de tus conversaciones de Telegram llega siempre. |
-| Control | `/estado` (proyecto y conversación del chat; qué trabaja en Pilas y qué te espera), `/parar` (detiene la conversación del chat; si no hay, ofrece detener las demás), `/ayuda`. |
+| Control | `/estado` (proyecto y conversación del chat; qué trabaja en Pilas y qué te espera), `/parar` (detiene la conversación del chat y te dice qué no alcanzó a leer; si no hay, ofrece detener las demás), `/ayuda`. |
 
 Reglas:
 

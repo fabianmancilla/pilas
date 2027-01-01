@@ -15,10 +15,16 @@ Camino (b) de la fila C5 de `docs/PLAN-MACOS.md`. Vale para Windows y macOS. El 
 - Por dentro corre `codex exec --json` con **un proceso por mensaje**. El primero abre un hilo y los
   siguientes lo retoman con `codex exec resume <hilo>`. El hilo se guarda en una entrada `custom`
   (`pilas-codex`) del archivo de sesión, que tiene el formato de Pi. El mensaje va por stdin.
-- **Detener**: se mata el árbol (`engine/lib/cli-proc.ts`). En Windows con `taskkill /T /F`. En Unix se
-  recorre `ps` y se manda SIGTERM y luego SIGKILL a Codex y a lo que lanzó. Codex sigue en el grupo de
-  procesos del trabajador, que crea `platform::prepare`, así que si Pilas suelta al trabajador, `killpg`
-  también se lo lleva. **Corregir**: se detiene y se retoma el hilo con el mensaje nuevo.
+- **Lo que escribes mientras trabaja** espera en una fila y entra a la conversación cuando le toca su
+  proceso. Habla como Pi: `queue_update` dice qué falta por leer y `clear_queue` lo devuelve.
+- **Detener**: se mata el árbol (`engine/lib/process-tree.ts`). En Windows con `taskkill /T /F`. En Unix,
+  Codex va en su propio grupo de procesos: se le manda SIGTERM, a él y a lo que lanzó, y SIGKILL a los 2 s
+  a lo que quede. Si Pilas suelta al trabajador, lo mata el vigía de ese mismo archivo. «Detener» contesta
+  cuando el turno ya cerró (si no cierra, a los 5 s se da por cerrado); lo que no leyó sigue en la fila.
+- **Corregir**: se detiene y se retoma el hilo con el mensaje nuevo, antes que la fila.
+- **Lo que no le llegó** (lo detuviste o corregiste antes de `thread.started`, o no arrancó) va delante de
+  lo siguiente que le mandes, también si la conversación la retoma otro proceso: la entrada `pilas-unread`
+  dice cuántos de tus últimos mensajes son (`engine/lib/relay.ts`, igual con Claude Code).
 - **Uso**: `turn.completed.usage` trae el total acumulado del hilo, así que cada turno suma solo la
   diferencia. El costo es 0, porque Codex no informa cuánto costó; `billing.rs` no lo cuenta como pago
   por uso.

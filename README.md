@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/pilas.svg" width="96" alt="Logotipo de Pilas: una pila con la letra π">
+  <img src="public/pilas.svg" width="96" alt="Logotipo de Pilas: ¡ y ! dibujados como dos pilas">
 </p>
 
 <h1 align="center">Pilas</h1>
@@ -45,7 +45,8 @@ tener varias tareas trabajando a la vez mientras sigues con lo tuyo: Pilas se qu
 
 ### Revisar antes de aceptar
 
-- Cada intento muestra los archivos que cambió (con las diferencias), los documentos nuevos y las capturas.
+- Cada intento muestra los archivos que cambió con sus diferencias (primero, los que más conviene leer) y las
+  capturas.
 - Puedes deshacer un intento completo o un solo archivo, pedir **otro intento** (con otro modelo, si quieres)
   o quedarte con el que más te guste.
 - Si dos tareas tocan el mismo archivo, Pilas cuida que ninguna borre el trabajo de la otra.
@@ -126,8 +127,8 @@ minutos.
 - [Rust](https://rustup.rs).
 - [Git](https://git-scm.com).
 - En Windows: [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) con
-  «Desarrollo para el escritorio con C++». En macOS: las herramientas de Xcode (`xcode-select --install` en
-  la Terminal).
+  «Desarrollo para el escritorio con C++». En macOS (14.4 o más nuevo): las herramientas de Xcode
+  (`xcode-select --install` en la Terminal).
 
 No te preocupes si falta algo: en el paso 3, Pilas lo revisa y te dice qué instalar y cómo.
 
@@ -153,8 +154,8 @@ npm run tauri dev
 La primera vez compila (unos minutos); las siguientes abre en segundos.
 
 **Ya adentro:** ve a **Equipo › Modelos** y conecta un proveedor, ya sea pegando tu llave o con «Iniciar
-sesión». Si ya usas Claude Code o Codex en esta computadora, Pilas los encuentra sola. Después, crea un
-proyecto con **Abrir carpeta…** y escríbele tu primera tarea.
+sesión». Si ya usas Claude Code o Codex en esta computadora, Pilas los encuentra sola. Después, elige
+una carpeta en **Agregar proyecto** y escríbele tu primera tarea.
 
 ## Atajos útiles
 
@@ -163,8 +164,8 @@ proyecto con **Abrir carpeta…** y escríbele tu primera tarea.
 | Ctrl+K | Nueva tarea, o buscar en tareas y conversaciones |
 | Ctrl+Alt+Espacio (⌘⇧Espacio en Mac) | Captura rápida desde cualquier app |
 | Ctrl+B | Menú completo o solo sus íconos |
-| Ctrl+Z | Deshace lo último que ofreció «Deshacer» |
-| Alt+← / Alt+→ | Atrás y adelante |
+| Ctrl+Z | Deshace lo del último aviso con «Deshacer» |
+| Alt+← / Alt+→ (⌥⌘← / ⌥⌘→ en Mac) | Atrás y adelante |
 
 ## Preguntas frecuentes
 

@@ -1,6 +1,6 @@
 # Vista previa (panel de creaciones / «artifacts»)
 
-Propuesta del 11 dic. Estado: **fase 1 hecha (11 dic)**; **fases 2–4 hechas (21 dic, §13)**; maqueta aprobada `pilas-diseno/Vista previa v1.html`. Decisiones de §9 tomadas como se recomendaron. Pedido: «necesitamos un panel de artifacts en el sistema…
+Propuesta del 11 dic. Estado: **fase 1 hecha (11 dic)**; **fases 2–4 hechas (21 dic, §13)**; maqueta aprobada `pilas-diseno/Vista previa v1.html`. §4 a §6 son la propuesta y lo de §9 ya está decidido; dónde abre y qué trae hoy, en §14 y en `docs/DESIGN.md` › El visor y Artifacts. Pedido: «necesitamos un panel de artifacts en el sistema…
 para poder previsualizar creaciones en tiempo real».
 
 ## 1. En una línea
@@ -52,20 +52,19 @@ inventa otro almacén: muestra esos archivos, y las versiones salen del diario s
 | Revisar a fondo / interactuar | ✅ ancho ajustable | ✅ pantalla completa | ✅ | ❌ |
 | Saber que hay algo que ver | ⚠️ si está cerrado | ❌ | ❌ | ✅ |
 | Volver a una creación de antes | ✅ selector | ✅ | ⚠️ | ⚠️ buscando |
-| Coherencia con Pilas hoy | ✅ es la orilla de «Contexto» | ⚠️ ya hay Conversación · Resultados | nueva | ✅ como la tarjeta de cambios |
+| Coherencia con Pilas hoy | ✅ es la orilla de la Ficha | ⚠️ ya hay Conversación y Cambios | nueva | ✅ como la tarjeta de cambios |
 
 **Recomendación: A + D, con C como opción.** En la conversación, la tarjeta del archivo lleva una
 miniatura en vivo y «Abrir en la vista previa» (D, para saber que existe). El panel vive en la orilla
-derecha (A), donde hoy está «Contexto». Mientras está abierto, Contexto queda como pestaña en esa
-orilla. El ancho se ajusta arrastrando el borde y se recuerda; la conversación se angosta sola,
-porque desde la v3 se mide contra su área. «Ventana aparte» (C) despega el panel a otra ventana para
-un segundo monitor.
+derecha (A), la de la Ficha: al abrir uno se guarda la otra. El ancho se ajusta arrastrando el borde y
+se recuerda; la conversación se angosta sola, porque desde la v3 se mide contra su área. «Ventana
+aparte» (C) despega el panel a otra ventana para un segundo monitor.
 
 ## 5. Pantalla
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Pilas                                   Tarea: Candidatos a patente                                   Contexto > │
+│ Pilas                                   Tarea: Candidatos a patente                                      Ficha > │
 ├──────────────┬──────────────────────────────────────────────┬────────────────────────────────────────────────────┤
 │ Menu (riel)  │ CONVERSACION (se angosta sola)               │ VISTA PREVIA                    [x]                │
 │              │                                              │ informe.html v   Vista | Codigo                    │
@@ -101,9 +100,9 @@ Partes del panel:
 
 | Flujo | Pasos | Cómo |
 |---|---|---|
-| Ver una página mientras se crea | 0 | La primera creación de la tarea abre el panel sola; se arma mientras llega |
+| Ver una página mientras se crea | 1 | «Ver», en el aviso de la primera creación de la tarea; se arma mientras llega |
 | Abrir una creación de antes | 1–2 | Selector del panel, o «Abrir en la vista previa» en su tarjeta |
-| Volver a una versión | 1 | «‹» en la barra (solo mirar; «Restaurar esta» usa Deshacer de Resultados) |
+| Volver a una versión | 1 | «‹» en la barra (solo mirar; para dejar el archivo como estaba, «Deshacer» en Cambios) |
 | Arreglar un error de la página | 1 | «Pedir que lo arregle» |
 | Verla en otro monitor | 1 | «Ventana aparte» |
 | Ver la app de un servidor (`npm run dev`) | 1 | Aparece como creación «localhost:5173» en el selector (fase 3) |
@@ -121,14 +120,13 @@ Partes del panel:
   la herramienta, cambia a la URL del archivo. (Era `srcdoc` + `<base>`; desde §15 va por el protocolo.)
 - **Recarga y versiones**: el diario de cambios ya guarda antes/después (`changes`); un comando nuevo
   devuelve las versiones de un archivo. Para cambios hechos por fuera, revisar la fecha del archivo
-  mientras el panel lo muestra (cada ~1 s, sin dependencias nuevas; `notify` no está en el árbol y
+  mientras el panel lo muestra (cada 1.5 s, sin dependencias nuevas; `notify` no está en el árbol y
   sería una descarga a revisar).
 - **Errores de consola**: un script pequeño inyectado en la respuesta del protocolo manda
   `window.onerror` y `console.error` al panel por `postMessage` (sin dar acceso a Pilas).
 - **Tokens del modelo**: 0. Nada nuevo en su prompt.
-- **localhost** (fase 3): el iframe apunta a la URL; el servidor lo arranca el modelo con su comando.
-  Para que no muera al terminar el comando hace falta un «proceso de fondo de la tarea» atado a Pilas
-  (Job Object), con su propio renglón en Contexto. Es la parte más grande; va al final.
+- **localhost** (fase 3): el iframe apunta a la URL; el servidor lo arranca el modelo con su comando y
+  Pilas toma la dirección de lo que se dijo (§13).
 
 ## 8. Fases (cada una sirve sola)
 
@@ -143,14 +141,13 @@ Nada se descarga ni se instala en ninguna fase.
 
 ## 9. Decisiones abiertas
 
-1. **¿Se abre sola?** Recomendación: sí, la primera vez que la tarea crea algo que se puede ver;
-   después solo late el punto y la miniatura. Cambia: §6, el panel y la tarjeta del archivo.
+1. **¿Se abre sola?** No: la primera vez que la tarea crea algo que se puede ver, un aviso lo dice con
+   «Ver». Abrirse sola se probó y se quitó: nada se pone encima de lo que haces.
 2. **¿Las páginas pueden usar internet** (Tailwind por CDN, fuentes)? Recomendación: sí, porque el
    iframe no puede tocar Pilas ni tus archivos fuera del proyecto, con un interruptor «Sin internet»
    por si quieres probarla sin conexión. Cambia: §7.
-3. **Contexto y vista previa a la vez.** Recomendación: no; la vista previa ocupa la orilla y
-   Contexto queda como pestaña, porque los dos a la vez dejan la conversación en ~500 px a 1366.
-   Cambia: §4 y §5.
+3. **La Ficha y la vista previa a la vez.** No: comparten la orilla, porque las dos a la vez dejan la
+   conversación en ~500 px a 1366.
 
 ## 10. Fase 1: cómo quedó (11 dic)
 
@@ -163,19 +160,19 @@ Nada se descarga ni se instala en ninguna fase.
 - **Creaciones** `src/ui/work/creations.ts`: de los `write`/`edit` de la ejecución que se ve, una por archivo, la más reciente
   primero; `.html .htm .svg .png .jpg .jpeg .gif .webp .md`. Si el modelo manda el contenido antes que la ruta (Inkling y también
   glm-5-turbo, medido), se reconoce por cómo empieza (`<!DOCTYPE html`, `<html`, `<svg`) y se ve como «archivo nuevo».
-- **Panel** `src/views/Preview.tsx` + `Preview.css`; pestañas `TaskSide.tsx` en la orilla derecha (App.tsx deja `#ctx-slot`
-  como `.side-slot`). La orilla se ensancha con `panels.nowW` → `--now-w` en `.app` (automático 42 % de lo que queda junto al menú,
-  400–760 px; arrastrar el borde lo cambia y se recuerda en `pilas.vista.ancho`; doble clic: automático).
+- **Panel** `src/views/Preview.tsx` + `Preview.css`, en la orilla derecha (`#ctx-slot`, de App.tsx), que comparte con la Ficha. La
+  orilla se ensancha con `panels.nowW` → `--now-w` en `.app` (automático: la mitad de lo que queda junto al menú, 400–860 px;
+  arrastrar el borde lo cambia y se recuerda en `pilas.vista.ancho`; doble clic: automático).
   Iframe `sandbox="allow-scripts allow-forms allow-modals"` (sin `allow-same-origin` ni `allow-popups`). En vivo: a lo
   más cada 400 ms (§15). Errores: cuenta los del iframe que se ve (`e.source`), ignora los de la página a
   medias y los repetidos; «Pedir que lo arregle» deja el texto en tu caja de mensaje.
-- **Se abre sola** la primera vez que una tarea crea algo que se puede ver mientras la miras (`pilas.vista.abierta.<tarea>`);
-  lo nuevo que se escribe se sigue solo. Las tareas viejas abren en Contexto, con la pestaña disponible.
+- **Avisa, no se abre sola**: la primera vez que una tarea crea algo que se puede ver mientras la miras, un aviso lo dice con «Ver»
+  (`pilas.vista.abierta.<tarea>`). Abierta, lo nuevo que se escribe se sigue solo.
 - **Conversación**: la tarjeta de un archivo que se puede ver dice «Abrir en la vista previa»; las páginas y SVG escritos con
   `write` llevan miniatura (iframe `sandbox=""`, sin scripts).
 - Pruebas: `cargo test --lib preview::` (rutas, límites, espía) y `node scripts/ui/conversacion-test.ts` (creaciones, rutas,
-  archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: se abrió sola, la página se armó mientras se escribía,
-  el error de una función inexistente llegó al pie y «Pedir que lo arregle» llenó la caja.
+  archivo sin ruta). En vivo con glm-5-turbo en la copia de prueba: la página se armó mientras se escribía, el
+  error de una función inexistente llegó al pie y «Pedir que lo arregle» llenó la caja.
 
 ### Markdown en la vista previa (12 dic)
 
@@ -183,9 +180,9 @@ Nada se descarga ni se instala en ninguna fase.
   imágenes se muestran y las relativas (`![](img/logo.svg)`) se resuelven contra esa carpeta; en la conversación las imágenes
   siguen siendo enlace (no se cargan solas).
 - Diagramas ` ```mermaid ` dibujados (`components/Mermaid.tsx`), también en las respuestas de la conversación. La librería
-  (mermaid 12.4.1, ~166 KB gzip) se carga solo con el primer diagrama; `securityLevel: "strict"`. Se encogen hasta 3/4 de su
-  tamaño y, si no caben, se desplazan de lado dentro de su recuadro (antes un flujo horizontal quedaba con letra de 6 px). Un
-  diagrama a medias o con errores muestra su código y una línea con el error.
+  (mermaid 12.4.1, ~166 KB gzip) se carga solo con el primer diagrama y pide Safari 17.4: por eso, en Mac, Pilas pide macOS 14.4;
+  `securityLevel: "strict"`. Se encogen hasta 3/4 de su tamaño y, si no caben, se desplazan de lado dentro de su recuadro (antes
+  un flujo horizontal quedaba con letra de 6 px). Un diagrama a medias o con errores muestra su código y una línea con el error.
 - Límite que queda: mientras se escribe, un `.md` aparece cuando llega su nombre (GLM e Inkling lo mandan al final).
 - Probado en vivo con glm-5-turbo: `guia.md` con logo relativo (cargó, 240 px), tabla y flujo de 4 pasos.
 
@@ -227,9 +224,9 @@ pedirle que los abriera y se abrían por fuera.
   bloques de código ni de las direcciones web) y de los comandos (`cp`, python, `say -o`…), aunque los
   pasos estén plegados. Las rutas en código en línea y los enlaces del texto también se abren de un clic.
   Los adjuntos tuyos que se pueden ver se abren igual. Extracción pura: `src/ui/work/mentions.ts`.
-- **Un clic** abre el panel en ese archivo (se suma a las creaciones en el mismo menú). El panel solo se
-  abre cuando lo pides; se cierra con ✕ o Esc. La apertura automática de la primera creación (§10) no cambió.
-- En el panel: imágenes, SVG, HTML (aislado como siempre, sus CSS/JS/imágenes relativos desde SU carpeta),
+- **Un clic** lo abre, al lado o en grande según qué sea (§14), y lo suma a las creaciones de la tarea. Se
+  cierra con × o Esc.
+- Qué se ve: imágenes, SVG, HTML (aislado como siempre, sus CSS/JS/imágenes relativos desde SU carpeta),
   Markdown renderizado (sin HTML crudo), PDF con el visor del propio webview, y Office (§11). Botones
   «Abrir con la app del sistema» (en páginas: «Abrir en el navegador») y «Mostrar en Finder / en el Explorador».
 - **Permiso de lectura** (`src-tauri/src/visor.rs`): la ventana pide `visor_file(ejecución, mención)` y
@@ -244,8 +241,8 @@ pedirle que los abriera y se abrían por fuera.
 
 ## 13. Fases 2–4 (21 dic)
 
-Todo vive en el mismo visor (`components/Viewer.tsx` → `views/Preview.tsx`); nada nuevo bloquea la pantalla
-y nada se descarga ni se instala.
+Todo vive en `views/Preview.tsx`, al lado de la conversación o en el visor (`components/Viewer.tsx`); nada se
+descarga ni se instala.
 
 **Versiones (fase 2).** Salen del diario de cambios que ya existía (`changes.rs`: cada `edit`/`write`
 guarda el contenido de antes y de después, hasta 2 MB, 30 días). `preview_versions` arma la lista: el
@@ -253,8 +250,8 @@ archivo antes de la primera tarea (si existía), lo que dejó cada cambio y, si 
 último del diario, «cambió por fuera»; sin repetir seguidas, solo las que tienen copia, las últimas 30.
 - En la barra: `‹ v3 de 5 ›` y **Comparar** (lado a lado con la anterior, cada lado con su rótulo
   «Antes · v2 · 15:20 · tarea» / «Ahora · v3 · …»; en Vista o en Código).
-- Viendo una versión vieja, el pie lo dice en ámbar («Viendo v1 · 15:20 · …: no es lo que hay ahora») con
-  **Ver la actual**. No hay «restaurar»: deshacer ya está en Resultados (por intento y por archivo).
+- Viendo una versión vieja, el pie lo dice en durazno («Viendo v1 · 15:20 · …: no es lo que hay ahora») con
+  **Ver la actual**. No hay «restaurar»: deshacer ya está en Cambios (por intento y por archivo).
 - `pilas-vista` entrega una versión con `?ver=<hash>` **solo si ese hash está en el diario de ESE archivo**
   (antes o después de algún cambio): no sirve para leer copias de otros archivos. Las rutas relativas de una
   versión vieja (CSS, imágenes) se resuelven contra lo que hay ahora en la carpeta.
@@ -267,9 +264,10 @@ desaparece: «Ya no existe: se borró o se movió». Office se vuelve a dibujar 
 **Ventana aparte (fase 2).** Un botón en la barra abre el archivo (o la app) en su propia ventana para otro
 monitor o junto al editor, y cierra el visor. Una ventana por archivo (si ya está abierta, se trae al
 frente). Es la misma interfaz montando solo `views/PreviewWindow.tsx` (`#vista?run=…&rel=…&kind=…&task=…`,
-`main.tsx`: nada de la app corre ahí). Se recarga sola con los cambios, tiene versiones y Señalar, y lo que
-pides desde ahí («Pedir que lo arregle», «Señalar») va a **tu mensaje en esa tarea** en la ventana principal
-(`preview_to_main` → evento `vista-ask` → `work/vistaAsk.ts`), que se abre en esa tarea y pasa al frente.
+`main.tsx`: nada de la app corre ahí). Mientras carga, su fondo ya es el del tema elegido. Se recarga sola con
+los cambios, tiene versiones y Señalar, y lo que pides desde ahí («Pedir que lo arregle», «Señalar») va a
+**tu mensaje en esa tarea** en la ventana principal (`preview_to_main` → evento `vista-ask` →
+`work/vistaAsk.ts`), que se abre en esa tarea y pasa al frente.
 Cerrarla la cierra de verdad: solo la ventana principal se oculta al cerrar (`lib.rs`). Permisos: la
 capacidad `default` cubre `main` y `vista-*`.
 

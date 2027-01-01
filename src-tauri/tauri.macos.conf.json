@@ -4,6 +4,7 @@
     "beforeBundleCommand": "node scripts/empaquetar-motor.mjs"
   },
   "bundle": {
+    "macOS": { "minimumSystemVersion": "14.4" },
     "resources": {
       "target/engine-dist/": "engine/"
     }

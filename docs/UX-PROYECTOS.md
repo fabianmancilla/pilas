@@ -1,6 +1,6 @@
 # Proyectos, tareas, avance y rutinas — propuesta de UX
 
-Estado: propuesta del 8 dic 2026, ya construida. La navegación de §4 cambió el 21 dic: el menú lleva las conversaciones y el proyecto empieza por ellas (`docs/UX-INICIO-Y-NAVEGACION.md` §13).
+Estado: propuesta del 8 dic 2026, ya construida. La navegación y los dibujos de §4 son los de entonces: desde el 21 dic el menú lleva las conversaciones y el proyecto empieza por ellas (`docs/UX-INICIO-Y-NAVEGACION.md` §5 y §13).
 
 ## 1. Qué hacen hoy las herramientas de agentes (investigación)
 
@@ -189,28 +189,28 @@ Regla de oro: **el estado de la tarea lo decides tú; el estado de la ejecución
 
 | Elemento | Estados | Quién lo cambia | Dónde se ve |
 |---|---|---|---|
-| Tarea | Backlog → Siguiente → En curso → **Revisión** → Hecho (o Archivada) | Tú; el sistema solo pone *En curso* al ejecutar y *Revisión* al terminar | Proyecto › Tareas; Inicio › Hoy |
-| Ejecución | En cola → Trabajando → **Te necesita** → Terminó / Falló / Detenida | El sistema | Inicio › En curso; punto en la barra; fila de la tarea |
-| Aviso en Inicio | Pregunta · Permiso · Revisión · Falla · Resultado de rutina | Se va al responder, aceptar o archivar | Inicio › Necesita tu atención (agrupado por proyecto) |
+| Tarea | Backlog → Siguiente → En curso → **Entregada** → Cerrada (o Archivada) | Tú; el sistema solo pone *En curso* al ejecutar y *Entregada* al terminar | Proyecto › Conversaciones; Inicio › Para hoy |
+| Ejecución | En cola → Trabajando → **Tu turno** → Entregada / Falló / Detenida | El sistema | Inicio; su renglón en el menú y en el proyecto |
+| Aviso en Inicio | Permiso · Pregunta · Falla · Rutina · Revisión semanal | Se va al contestarlo o quitarlo (×) | Inicio › Tu turno (agrupado por proyecto) |
 | Rutina | Activa / Pausada; cada corrida = una ejecución con origen "rutina" | Tú | Rutinas (global y por proyecto) |
 
 Reglas:
-1. Una tarea **termina en Revisión, no en Hecho**: tú la cierras (salvo rutinas de "solo informar").
+1. Una tarea **termina Entregada, no Cerrada**: tú la cierras (salvo rutinas de "solo informar"), o se cierra sola si ya la viste y lleva 7 días sin moverse (Ajustes › General).
 2. Una ejecución a la vez por tarea; varias tareas a la vez con **límite global (4)**, **1 con modelo local** y límite opcional por proyecto. Lo que no cabe queda *En cola* y se ve.
 3. Dos tareas que editan el **mismo repo** trabajan a la vez sobre la misma carpeta, sin copias aisladas (decisión del 8 dic: casi nunca se cambian los mismos archivos a la vez). Si coinciden en un archivo, Pilas ordena sus cambios: una escritura a la vez por archivo, nadie pisa una versión que no ha visto y cada cambio queda registrado con copia de antes y de después. La tarea muestra qué archivos cambió y cuáles tocó también otra.
-4. Las conversaciones sueltas viven en **General**; cualquier conversación se puede *Convertir en tarea* o *Mover a proyecto*.
-5. Notificación de Windows **solo** para Pregunta, Permiso y Falla. Lo demás espera en Inicio. (✅ F2.5: varias juntas van en un aviso; con Pilas al frente avisa la ventana, no Windows; un clic lleva a Inicio con ese aviso marcado y se responde ahí.)
+4. Las conversaciones sueltas viven en **General**; cualquiera se puede *Mover a otro proyecto*, sola o con otras.
+5. Notificación de Windows **solo** para Pregunta, Permiso y Falla. Lo demás espera en Inicio. (✅ F2.5: varias juntas van en un aviso; con Pilas al frente avisa la ventana, no Windows; un clic lleva a su conversación, justo en lo que te pide.)
 6. Lo que una rutina hace sin supervisión usa un modo de permisos propio (por defecto **solo mirar**); si necesita algo riesgoso, deja un aviso de Permiso en vez de hacerlo.
 
 ## 6. Flujos principales
 
-1. **Algo rápido sin proyecto**: `Ctrl+K` → escribes → *Hazlo ahora* → se abre la tarea en General y corre. (2 pasos) Desde el 9 dic también en General › Tareas: escribes → Enter (Ctrl+Enter la guarda); en un proyecto, Enter la guarda y Alt+Enter o *▶ Empezar* la empieza.
-2. **Proyecto nuevo desde una lluvia de ideas**: *+ Proyecto* → nombre y (opcional) carpeta → "cuéntame qué quieres lograr" → Pilas propone backlog y ruta Ahora/Siguiente/Después → ajustas arrastrando → *Ejecutar* lo primero.
-3. **Varias tareas en paralelo**: en Tareas seleccionas 3 → *Ejecutar en paralelo* → Inicio › En curso muestra las 3 con su paso actual → una pregunta algo → aparece en *Necesita tu atención* → respondes ahí mismo sin abrir la tarea.
-4. **Revisar un resultado**: la tarea pasa a Revisión → abres → se abre en **Resultados** (resumen, archivos con sus diferencias, documentos nuevos, capturas; la Conversación queda en la otra pestaña) → *Aceptar* (Hecho) · *Pedir cambios* (sigue la misma conversación) · *Otro intento* (un modelo o Claude Code; desde cero —deshago lo anterior— o encima) · *Descartar* (si hay cambios en la carpeta: deshacerlos o conservarlos). Para comparar: el selector de intentos cambia lo que muestra Resultados (las diferencias de cada intento se ven aunque ya no estén en la carpeta) y *Quedarme con este intento* deja la carpeta con los suyos. Cada archivo se puede deshacer o volver a aplicar solo.
-5. **Rutina de un proyecto**: Proyecto › Rutinas › *Nueva* → "cada lunes a las 9 revisa…" → Pilas muestra las próximas 3 fechas → *Probar ahora* → el resultado llega a Inicio con *Crear tareas* → *Guardar*.
+1. **Algo rápido sin proyecto**: Inicio o `Ctrl+K` → escribes → Enter → se abre su conversación en General y corre. (2 pasos) La caja de Inicio es la misma en cada proyecto: Enter la empieza y Ctrl+Enter la guarda en el backlog.
+2. **Proyecto nuevo desde una lluvia de ideas**: *Agregar proyecto* → nombre y (opcional) carpeta → "cuéntame qué quieres lograr" → Pilas propone backlog y ruta Ahora/Siguiente/Después → ajustas arrastrando → *Ejecutar* lo primero.
+3. **Varias tareas en paralelo**: en el proyecto seleccionas 3 → *Ejecutar en paralelo* → Inicio › Trabajando muestra las 3 con su paso actual → una pregunta algo → aparece en *Tu turno* → respondes ahí mismo sin abrir la tarea.
+4. **Revisar un resultado**: la tarea queda Entregada → abres su conversación → **Cambios** (archivos con sus diferencias, primero lo que más conviene leer, y capturas) → *Cerrar* · escribirle lo que falta (sigue la misma conversación) · *Otro intento* (un modelo o Claude Code; desde cero —deshago lo anterior— o encima) · *Descartar* (si hay cambios en la carpeta: deshacerlos o conservarlos). Para comparar: el selector de intentos cambia lo que muestra Cambios (las diferencias de cada intento se ven aunque ya no estén en la carpeta) y *Quedarme con este intento* deja la carpeta con los suyos. Cada archivo se puede deshacer o volver a aplicar solo.
+5. **Rutina de un proyecto**: Proyecto › Rutinas › *Nueva rutina* → "cada lunes a las 9 revisa…" → Pilas muestra las próximas 3 fechas → *Probar ahora* → el resultado llega a Inicio con *Crear tarea* → *Guardar*.
 6. **Revisión semanal** (rutina global sugerida, viernes): Pilas arma el resumen por proyecto (de los episodios de la retrospectiva), propone qué subir a Ahora y qué archivar → aceptas o arrastras.
-7. **Cambiar de contexto**: `Ctrl+K` → "tesis" → saltas al proyecto; los números en la barra dicen dónde te necesitan.
+7. **Cambiar de contexto**: `Ctrl+K` → "tesis" → saltas al proyecto; el menú dice en cuáles es tu turno.
 
 ## 7. Qué implica en la arquitectura (honesto)
 

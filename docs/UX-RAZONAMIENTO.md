@@ -43,8 +43,8 @@ modelo tiene algo que elegir.
 |---|---|---|
 | Tarea, línea de abajo de la caja | Ícono + «alto» junto al modelo (compacto: a 1040 px el modelo no se recorta); el menú dice «razonamiento alto», marca el **predeterminado** y da una pista (más rápido, lo más profundo y lo más lento) | `runs.thinking` del intento; en vivo, `set_thinking_level` y aviso «Razonamiento bajo desde el siguiente mensaje» |
 | Proyecto, «Sus tareas usan» | Junto a su modelo (solo si el proyecto tiene modelo propio) | `projects.default_thinking`; cambiar el modelo del proyecto lo borra |
-| Rutina | Campo «Razonamiento» debajo de «Quién lo hace» | `routines.thinking` |
-| Otro intento (Resultados) | Junto al modelo; empieza con el del intento anterior y vuelve al del modelo si cambias el modelo | `runs.thinking` del nuevo |
+| Rutina | Junto al modelo, en «Quién la hace» | `routines.thinking` |
+| Otro intento | Junto al modelo; empieza con el del intento anterior y vuelve al del modelo si cambias el modelo | `runs.thinking` del nuevo |
 | Equipo › Modelos | Debajo del nombre de cada modelo que razona | `modelThinkingLevels` de Pi (`models_set_thinking`) |
 
 **Qwen4 local no ofrece «sin razonamiento»** (25 dic): su plantilla deja apagarlo, pero así dijo haber creado y borrado

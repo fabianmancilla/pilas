@@ -127,7 +127,7 @@ Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas 
 │ Pilas                                         Memoria                                          ─ □ × │
 ├───────────────┬───────────────────┬──────────────────────────────────────────────────────────────────┤
 │ Inicio      2 │ ▸ Todas        72 │ [Lo que sabe]  Cómo lo aprendió      [ Buscar…     ] [+ Enseñar] │
-│ General       │   Para todo    16 │ ● Recuerda por significado               núcleo 50 de 150 tokens │
+│ General       │   Para todo    16 │ ● Recuerda por significado                                       │
 │               │   tablero-web  21 │                                                                  │
 │ PROYECTOS     │   taller       20 │ POR REVISAR · 4                                                  │
 │  tablero-web  │   General       7 │ ┌──────────────────────────────────────────────────────────────┐ │
@@ -144,7 +144,7 @@ Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas 
 │               │                   │ ▸ Se parecen · 2 notas dicen casi lo mismo                [Unir] │
 │               │                   │ ▸ Sin usar en 30 días · 1 nota                        [Archivar] │
 │               │                   │                                                                  │
-│               │                   │ SIEMPRE PRESENTE                                        [Editar] │
+│               │                   │ SIEMPRE PRESENTE · 50 de 150 tokens                     [Editar] │
 │               │                   │   Escribe en español de México; directo, sin relleno.            │
 │               │                   │   Windows 11; en proyectos del usuario se usa npm.               │
 │               │                   │                                                                  │
@@ -215,7 +215,7 @@ Lo que no recomiendo: grafo de conocimiento (Zep, Mem0 con grafo). Con 90 notas 
 └───────────────┴───────────────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-En todas partes: el menú muestra el número de pendientes en gris (nunca ámbar: revisar la memoria no es urgente) y un punto si la búsqueda por significado no funciona. Ctrl+K: «Memoria», «Enseñar a Pilas…» y buscar notas. Con menos de 900 px los alcances pasan a un selector.
+En todas partes: el menú muestra el número de pendientes en gris (nunca ámbar: revisar la memoria no es urgente) y un punto si la búsqueda por significado no funciona. Ctrl+K: «Memoria», «Enseñar a Pilas…» y buscar notas. Con menos de 860 px los alcances pasan a un selector.
 
 ## 7. Reglas
 
@@ -274,8 +274,8 @@ Reemplazadas por el plan de §17, que suma el mapa y llevar y traer. Cada una se
 
 ## 11. Decisiones
 
-1. **Las retrospectivas se mudan con la memoria; los skills se quedan en Ajustes por ahora.** Las retrospectivas son cómo se formó la memoria. Los skills son capacidades: su lugar natural es Equipo, y eso es otra ronda.
-2. **La pestaña «Notas y skills» del proyecto deja de manejar notas.** Queda como «Skills», con la línea que abre Memoria en ese alcance. Un solo lugar para manejar notas.
+1. **Las retrospectivas se mudan con la memoria; los skills tienen su propia sección** (UX-SKILLS.md). Las retrospectivas son cómo se formó la memoria. Los skills son capacidades.
+2. **La pestaña «Notas y skills» del proyecto deja de manejar notas.** Queda como «Skills»; la línea que abre Memoria en ese alcance está en «Historial». Un solo lugar para manejar notas.
 3. **Lo que Pilas aprende contigo se usa de inmediato** y aparece en «Por revisar». Solo lo aprendido sin ti espera tu visto bueno.
 4. **El alcance global se llama «para todo»**, no «general»: General ya es un proyecto.
 
@@ -426,7 +426,7 @@ Cómo lo entendí:
 |---|---|---|
 | **M1 · Su lugar y su base** | Esquema v2, reglas, eventos y el camino único. Memoria en el menú: alcances con conteo, lista con filtros y búsqueda, nota abierta en su lugar (editar, tipo, alcance, etiquetas, fijar, vale hasta, historia), Enseñar, Papelera y Deshacer, núcleo editable ahí mismo, estado del motor y «Cómo lo aprendió». Fuera de Ajustes; el proyecto enlaza a su alcance. | hecha (20 dic) |
 | **M2 · Llevar y traer** | Exportar lo que estás viendo en los tres formatos, con revisión de secretos y rutas. Importar archivo o texto con vista previa, sin duplicados, asignación de alcances, confianza y deshacer. | hecha (20 dic) |
-| **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic); sin filtros de líneas todavía (§18) |
+| **M3 · Mapa** | Temas automáticos, notas parecidas y linaje; vista de grafo con filtros, color, grafo local y acciones sobre un tema. | hecha (20 dic; los filtros y «Líneas», el 21: §18) |
 | **M4 · Revisar** | Por revisar (nuevas, en espera, en duda, vencidas, parecidas), calificar desde la tarea, unir notas. | hecha (20 dic) |
 | **M5 · Recuerda mejor** | Técnicas 1–4 y 6 de §3, medidas antes y después. | hecha (20 dic, §19): 1, 2, 3 y 6; la 4 medida y descartada |
 | **M6 · Se cuida sola** | Caducidad sin refuerzo, evidencia, consolidación en ratos libres. | hecha (20 dic, §20): 7, 8, 9 y 10 |
@@ -438,13 +438,13 @@ Probado en una Pilas de prueba con una memoria sintética de 28 notas (tienda en
 
 | Pieza | Dónde | Cómo quedó |
 |---|---|---|
-| Menú | `Sidebar.tsx` | «Memoria» entre Equipo y Rutinas, con el número de lo que espera que decidas (en espera, en duda, vencidas). Ajustes ya no tiene memoria; Proyecto › «Skills» enlaza a Memoria en ese proyecto. |
-| Lo que sabe | `views/Memory.tsx` | Línea del motor (recuerda por significado o solo por palabras, notas sin vector con «calcular ya», tokens del núcleo), Por revisar, Siempre presente, Enseñar (avisa si ya sabe algo parecido, desde 0.80), lista con búsqueda por palabras y por significado, tipo, etiqueta y orden; nota abierta en su lugar con historia y «ver cómo decía»; selección con Archivar, Mover a…, Etiquetar, Unir y Llevar. Todo con Deshacer. |
+| Menú | `Sidebar.tsx` | «Memoria» entre Equipo y Skills, con el número de lo que espera que decidas (en espera, en duda, vencidas y lo que Pilas propone). Ajustes ya no tiene memoria; Proyecto › «Historial» enlaza a lo que aprendió en ese proyecto. |
+| Lo que sabe | `views/Memory.tsx` | Línea del motor (recuerda por significado o solo por palabras, y notas sin vector con «calcular ya»), Por revisar (cuenta lo mismo que el menú: lo nuevo y lo parecido es para mirar), Siempre presente (con los tokens que gasta en cada conversación), Enseñar (avisa si ya sabe algo parecido, desde 0.80), lista con búsqueda por palabras y por significado, tipo, etiqueta y orden; nota abierta en su lugar con historia y «ver cómo decía»; selección con Archivar, Mover a…, Etiquetar, Unir y Llevar. Todo con Deshacer. |
 | Mapa | `views/MemoryMap.tsx`, `engine/lib/memory-map.ts` | Grafo SVG propio (fuerzas + tirón al centro de su tema), color por tema o por proyecto, tamaño por uso, lecciones más claras, en duda con borde punteado, líneas entre parecidas y punteadas para lo que se unió. Temas a la derecha: elegir uno lo resalta y deja Llevar o volverlo etiqueta. Pasar el ratón resalta las vecinas; doble clic (o «Solo sus vecinas») deja el grafo local: la nota y lo que está a dos pasos. El umbral de las líneas se adapta (percentil 85, entre 0.45 y 0.8) y el número de temas se busca entre √n/2 y n/3: con la memoria real salen 6 temas (26, 17, 9, 8, 4 y 4 notas) en vez de 2. |
-| Cómo lo aprendió | `views/MemoryLearned.tsx` | Lo que corregiste, y por día: retrospectivas (resumen, lo que aprendió, lo que calificó y skills propuestos, que se crean ahí) e importaciones con Deshacer. En un proyecto, solo lo que lo toca. |
+| Cómo lo aprendió | `views/MemoryLearned.tsx` | Lo que corregiste, y por día: retrospectivas (resumen, lo que aprendió, lo que calificó y skills propuestos, que se deciden en Skills) e importaciones con Deshacer. En un proyecto, solo lo que lo toca. |
 | Llevar | `views/MemoryCarry.tsx`, `engine/lib/memory-io.ts` | Tres formatos; revisión previa sin escribir; «llevarla igual» para una nota con posible llave; Copiar (Markdown) o Guardar en Descargas y «Mostrar» (solo archivos que Memoria guardó). Los alcances van por el nombre del proyecto, nunca por su carpeta. |
 | Traer | igual | Soltar, elegir o pegar; la indicación para pedirle su memoria a otro asistente, con Copiar. Cada grupo del archivo (alcance de un paquete o «##» de otro asistente) elige su destino; si se llama como un proyecto tuyo, va ahí solo. |
-| Tarea | `components/chat.tsx` | Lo que recordó el último turno se califica ahí («ayudó» / «no venía al caso») y cada nota abre su lugar en Memoria. |
+| Tarea | `views/FichaMemory.tsx` | En la Ficha, lo que recordó el último turno se califica ahí («ayudó» / «no venía al caso»); esas notas y las que aprendió abren su lugar en Memoria. |
 | Ctrl+K | `CommandPalette.tsx` | «En la memoria»: hasta 4 notas por palabras (no espera al modelo). |
 
 Falta, en orden:
@@ -452,7 +452,6 @@ Falta, en orden:
 1. ~~Filtros del mapa y «Unir» desde las vecinas~~: hecho (21 dic). En la barra del mapa, «Todas · Nuevas N · En duda N» (las demás se esconden sin que el mapa se vuelva a acomodar: cada nota se queda donde estaba) y «Líneas» para ver u ocultar los pares parecidos. En «Se parece a» de una nota elegida, las vecinas desde el umbral de «Se parecen» (`SIMILAR_AT`) llevan «Unir…», que abre la misma tarjeta de unir de Lo que sabe, encima del mapa.
 2. ~~Probar Traer con un archivo de verdad~~: probado (21 dic) en la copia de prueba con archivos del disco, eligiéndolo (un `AGENTS.md`: 4 notas, una «se parece a» una que ya estaba) y soltándolo (una memoria MCP `.jsonl`: 3 notas repartidas entre «Para todo» y su proyecto); traer subió las notas de 35 a 38 y «Deshacer» las regresó a 35. `scripts/ui/cdp.mjs` ganó `file` (elegir) y `drop` (soltar) con archivos de verdad. Se corrigió el aviso final cuando nada espera visto bueno («Ya se usan y aparecen como nuevas»).
 3. ~~M6 · Se cuida sola~~: hecha (§20).
-4. Pasar Equipo › skills como lugar natural de los skills (decisión 1).
 
 ## 19. M5 · Recuerda mejor (20 dic): lo medido y lo decidido
 
@@ -553,7 +552,7 @@ Lo que cambió, en una frase: lo que Pilas guarda después de leer algo de fuera
 |---|---|---|
 | 11 | Origen y confianza | `engine/lib/memory-taint.ts`. Cuenta como «de fuera»: un comando con una URL que no es de esta máquina (el sitio), un programa de red (`curl`, `Invoke-WebRequest`…), `gh` (issues, PR: texto de terceros), leer un archivo con la Marca de la Web de Windows (`Zone.Identifier` ≥ 3: lo bajó un navegador) [33], la pantalla (escritorio), otro servidor MCP y lo que Claude Code leyó (`WebFetch`, `WebSearch`). Se anota **al pedir la herramienta** (Pi revisa una por una las de un mensaje antes de correrlas juntas, así un `memory_save` en paralelo con un `curl` ya lo ve) y al terminar; lo anotan la extensión de memoria y el guardián (también en subagentes) y queda en la sesión (`pilas-external`). Como en el control de flujo de información (FIDES [31], CaMeL [32]): la conversación queda marcada y no se desmarca. Desde ahí, lo que guarde Pilas o la retrospectiva —nuevo o una corrección— entra **en espera** con el porqué; lo que parece veneno (`memory-scan.ts`) espera venga de donde venga. No esperan: lo que enseñas, lo que apruebas desde una propuesta y los resúmenes (no se usan como instrucción). |
 | 11b | Confiar en una fuente | «Confiar en api.github.com» en la tarjeta: lo que se aprenda de ahí ya no espera (cubre sus subdominios) y lo que esperaba **solo** por eso se usa desde ya, con Deshacer. Lo que además parece veneno sigue esperando. La lista vive en la memoria (`meta › trusted.sources`) y se quita desde la línea del motor («confías en 2 fuentes»). |
-| 12 | Tarea sin memoria | Junto al modelo y los permisos de la tarea: «con memoria · sin memoria» (`tasks.memory_off`, migración 9). Pilas lo pasa al proceso (`PILAS_MEMORY=0`) y, si ya corre, lo cambia en vivo (`/pilas-memory off`). Sin memoria: sin cuaderno, sin recuerdo, sin las herramientas de memoria (el modelo ni las ve), sin lecciones para subagentes ni Claude Code, y la retrospectiva no deja nada de esa conversación (ni resumen, ni lecciones, ni calificaciones, ni fricción). Siempre presente sí aplica: son tus indicaciones, como las instrucciones personalizadas en el chat temporal de ChatGPT [34]. |
+| 12 | Tarea sin memoria | Junto al modelo y los permisos de la tarea: «con memoria · sin memoria» (`tasks.memory_off`, migración 9). Pilas lo pasa al proceso (`PILAS_MEMORY=0`) y, si ya corre, lo cambia en vivo (`/pilas-memory off`). Sin memoria: sin cuaderno, sin recuerdo, sin las herramientas de memoria (el modelo ni las ve), sin lecciones para subagentes ni Claude Code, y la retrospectiva no deja nada de esa conversación (ni resumen, ni lecciones, ni calificaciones, ni fricción), sea cual sea el motor. Siempre presente sí aplica: son tus indicaciones, como las instrucciones personalizadas en el chat temporal de ChatGPT [34]. Con Codex, que no recibe ni eso ni las notas, el selector dice «aprende de esta · sin memoria». |
 | 13 | Aprender de la fricción | La retrospectiva guarda la fricción de cada conversación (tabla `frictions`, esquema v4) y la pasada diaria lee la de las conversaciones que cambiaron (también las de antes de M7). Cada error de herramienta lleva una firma sin rutas, números ni opciones; el que sale en **3 o más conversaciones** en 30 días va al modelo barato, que propone una lección o nada. Tus correcciones a media tarea (3 o más en un proyecto, en 2 o más conversaciones) también. Son propuestas («el mismo error en 3 conversaciones», con un ejemplo del error) y nunca se repite la misma pregunta. Ahora la fricción guarda qué comando falló (antes solo el error). |
 
 **Medido con tus conversaciones reales** (los últimos 30 días, solo lectura, solo números; la memoria, de una copia):
@@ -635,7 +634,7 @@ Medido y no adoptado: buscar con el título de la tarea o con el mensaje anterio
 - **Después de la primera respuesta, las notas pueden diferir.** Si cada motor contesta distinto, se busca con contextos distintos. La regla es la misma.
 - **La línea de fábrica de «Siempre presente» decía Windows en cualquier sistema.** Se corrige al leerla solo si sigue tal cual la escribió Pilas.
 
-Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); ~~que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas~~ (§24); ~~unir las notas repetidas~~ (§25). Codex sigue sin memoria.
+Falta: ~~que GLM lea la memoria de Claude Code~~ (§23); ~~que las conversaciones con Claude registren fricción; que la retrospectiva lea completas las conversaciones largas~~ (§24); ~~unir las notas repetidas~~ (§25). Codex sigue sin recibir notas, pero desde el 31 dic deja las mismas marcas que los demás (tarea sin memoria y lo que leyó de fuera), así que la retrospectiva también las respeta con él.
 
 ## 23. Lo que Claude Code ya sabe, para todos los motores (22 dic)
 

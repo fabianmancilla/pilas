@@ -164,7 +164,7 @@ CREATE TABLE milestones (
 | review → doing | tú | *Pedir cambios* (misma conversación) u *Otro intento* (ejecución nueva) |
 | review → next | tú | *Descartar* (F2.7: pregunta si deshacer los cambios en archivos de los intentos o conservarlos) |
 | backlog/next → done | tú | tareas sin agente ("Llamar al hotel"): palomita |
-| done → review | tú | *Deshacer* después de «Marcar hecha» en Inicio (F5.2; solo si su último intento quedó cerrado al aceptarla) |
+| done → review o doing | tú | *Deshacer* después de «Cerrar» (F5.2; solo si su último intento quedó cerrado al aceptarla): a revisión si estaba entregada; en curso si había fallado o la detuviste |
 
 ### Ejecución: la informa el sistema
 
@@ -178,7 +178,7 @@ CREATE TABLE milestones (
 | `review` | terminó el turno y espera tu revisión (el proceso puede estar apagado) | `starting`/`working` (pedir cambios), `closed` |
 | `failed` | error del proveedor tras reintentos, o 3 caídas en 2 min | `starting` (reintentar), `closed` |
 | `stopped` | la detuviste | `starting` (continuar), `closed` |
-| `closed` | la tarea se aceptó o se descartó | `review` (*Deshacer* de «Marcar hecha» en Inicio, solo el último intento; F5.2) |
+| `closed` | la tarea se aceptó o se descartó | como estaba: `review`, `failed` o `stopped` (*Deshacer* de «Cerrar», solo el último intento; F5.2). Lo guarda `runs.closed_from` (migración 12); lo cerrado antes de ella vuelve a `review` |
 
 La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`, `failed` o `stopped`, sin diálogos pendientes y tras 10 min sin uso. Una caída se recupera con el mismo `--session-id`; es lo que hoy hace `App.tsx`, ahora en Rust.
 
@@ -201,7 +201,7 @@ La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`
 | `run_attach` · `run_detach` | eventos crudos solo de la tarea abierta |
 | `session_read(ruta)` | conversación sin proceso |
 | `inbox_list` · `inbox_resolve` · `search(texto)` | bandeja y Ctrl+K |
-| `inbox_reopen` · `run_reopen` | *Deshacer* en Inicio: la × y «Marcar hecha» (F5.2) |
+| `inbox_reopen` · `run_reopen` | *Deshacer*: la × de Inicio y «Cerrar» (F5.2) |
 | `project_create(nombre, objetivo?, carpeta?, parent?)` · `project_folder_for(nombre, parent?)` · `project_discard(id, removeFolder)` · `project_update {folder}` | «Nuevo proyecto» (F5): en una carpeta que ya tienes o en una nueva dentro de `parent` (o `~/Pilas`; « 2» si ya hay una con algo adentro), la carpeta que se haría mientras escribes, deshacer un proyecto que aún no tiene nada (y su carpeta, si Pilas la hizo y sigue vacía) y cambiar la carpeta (las ejecuciones conservan su `cwd`; las notas del proyecto se van con él) |
 | `folders_suggested` · `folders_list(ruta?)` · `folder_info(ruta)` | carpetas: dónde trabajaste hace poco, explorar el equipo (`~` = tu carpeta; sin ruta = «Este equipo») y qué es una carpeta (repositorio y rama, de qué proyecto es, si la hizo Pilas) |
 

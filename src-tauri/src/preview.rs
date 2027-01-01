@@ -795,10 +795,12 @@ pub async fn preview_window(app: tauri::AppHandle, run_id: String, rel: String, 
     }
     let url = format!("index.html#vista?run={}&rel={}&kind={}&task={}", enc(&run_id), enc(&rel), enc(&kind), enc(&task_id));
     crate::platform::vista::on_main(&app, move |app| {
+        let desk = crate::system::desk(app, &app.state::<Arc<crate::db::Db>>());
         crate::platform::vista::isolate(tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App(url.into())))
             .title(format!("{title} · Pilas"))
             .inner_size(1100.0, 820.0)
             .min_inner_size(420.0, 320.0)
+            .background_color(desk)
             .build()
             .map(|_| ())
             .map_err(|e| format!("no pude abrir la ventana: {e}"))

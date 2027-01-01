@@ -46,7 +46,7 @@ Baja su límite en `limites.mjs`: así el siguiente cambio no lo puede deshacer.
 | Guiones de teclas que no pasan, de 33 | 29 | 0 | 0 |
 | Trabajo por cuadro, menú y Ficha | 12 a 17 y 10 a 12 ms | 2 a 3 ms | 5 y 5 |
 | Anchos en que se acomoda el texto mientras | 15 a 20 y 26 a 28 | 1 y 1 | 1 y 1 |
-| Brinco al abrir o cerrar algo, en medio y peor | 116 a 130 y 392 px | 12 a 14 y 43 a 47 px | 30 y 85 |
+| Brinco al abrir o cerrar algo, en medio y peor | 116 a 130 y 392 px | 12 a 14 y 41 a 47 px | 30 y 85 |
 | Lo mismo al abrir un turno largo | 1,381 px | 96 a 131 px | 300 |
 | Lo que se va tu renglón al abrir la Ficha, en medio y peor | 229 a 246 y 540 px | 0 y 19 px | 2 y 20 |
 | Lo mismo con «Reducido» | 284 y 643 px | 0 y 1 px | 2 y 2 |

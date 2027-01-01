@@ -5,9 +5,9 @@
 //! - Con la ventana de Pilas al frente no hay aviso de Windows: Rust le pide a la ventana que lo
 //!   muestre ella (`AppEvent::Notice`; src/work/store.ts). Lo decide Rust porque dentro de la página
 //!   `document.hasFocus()` y `visibilityState` dicen «visible» aunque la ventana esté oculta.
-//! - Un clic en el aviso abre Pilas en Inicio con ese aviso marcado (`AppEvent::AttentionRequested`):
-//!   se responde ahí sin abrir la tarea. Si no se le hizo clic, abrir Pilas desde la bandeja también
-//!   lleva a Inicio.
+//! - Un clic en el aviso abre Pilas en esa conversación, en lo que espera (`AppEvent::AttentionRequested`;
+//!   src/work/store.ts). Si no se le hizo clic, abrir Pilas desde la bandeja lleva a Inicio, donde también
+//!   se responde. En Mac el aviso no dice cuál se tocó: siempre es lo segundo.
 //! - Cuando lo respondes en Pilas (o caduca), el aviso se quita del centro de notificaciones.
 //! - Notificaciones nativas (WinRT) con el nombre «Pilas»: el nombre y el ícono se registran en
 //!   `HKCU\Software\Classes\AppUserModelId\<id>` (lo que haría un instalador). Ajuste `notify.windows`
@@ -281,7 +281,7 @@ impl Notifier {
         }
     }
 
-    /// Muestra un aviso; un clic abre Inicio (con el primero de `items` marcado).
+    /// Muestra un aviso; un clic abre el primero de `items` que siga esperando.
     fn show(&self, text: &ToastText, items: &[String]) -> Result<(), String> {
         let tag = items.first().cloned().unwrap_or_else(|| "prueba".into());
         let launch = format!("inbox:{}", items.join(","));
@@ -338,7 +338,7 @@ impl Notifier {
         }
     }
 
-    /// Clic en el aviso: Pilas al frente, en Inicio, con el aviso marcado.
+    /// Clic en el aviso: Pilas al frente, en lo que espera.
     fn activate(&self, args: &str) {
         self.unseen.store(false, Ordering::SeqCst);
         let item_id = parse_launch(args).into_iter().find(|id| self.db.inbox_get(id).ok().flatten().is_some_and(|i| i.resolved_at.is_none()));

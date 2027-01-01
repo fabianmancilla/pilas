@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime, State};
+use tauri::{plugin::TauriPlugin, window::Color, AppHandle, Manager, Runtime, State, Theme};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -35,6 +35,12 @@ pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
 pub const DEFAULT_SHORTCUT: &str = "Super+Shift+Space";
 
 const MAC: bool = cfg!(target_os = "macos");
+
+/// El tema que elegiste (`day`, `night` o `system`): lo guarda la ventana (src/ui/look.ts).
+const THEME_KEY: &str = "look:theme";
+/// El color de en medio del escritorio de cada tema (src/ui/tokens.css › `--desk`).
+const DAY: Color = Color(0xd8, 0xdb, 0xee, 255);
+const NIGHT: Color = Color(0x29, 0x2a, 0x43, 255);
 
 /// Por qué el atajo guardado no está activo (otra app lo usa, no se entiende…).
 static SHORTCUT_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -85,6 +91,10 @@ pub fn started_in_tray() -> bool {
 
 /// Al arrancar: muestra la ventana (salvo con `--bandeja`) y registra el atajo guardado.
 pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Db) {
+    // También si arranca oculta: al abrirla después, a veces asomaba el blanco.
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_background_color(Some(desk(app, db)));
+    }
     if started_in_tray() {
         // Nadie la está viendo: al abrirla, «Mientras no estabas» cuenta lo que hicieron las rutinas.
         crate::presence::went_away(app);
@@ -95,6 +105,23 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Db) {
     if let Err(e) = apply_shortcut(app, &accel) {
         eprintln!("[pilas] atajo global: {e}");
     }
+}
+
+/// De qué color es una ventana mientras su página pinta el primer cuadro: el de tu tema. Sin él es blanca (con el sistema en
+/// claro) y Pilas abría con un destello.
+pub fn desk<R: Runtime>(app: &AppHandle<R>, db: &Db) -> Color {
+    let theme = db.setting_get(THEME_KEY).ok().flatten();
+    desk_of(theme.as_deref(), || app.get_webview_window("main").and_then(|w| w.theme().ok()))
+}
+
+/// Mientras no elijas otra cosa, de noche.
+fn desk_of(theme: Option<&str>, system: impl FnOnce() -> Option<Theme>) -> Color {
+    let day = match theme {
+        Some("day") => true,
+        Some("system") => system() == Some(Theme::Light),
+        _ => false,
+    };
+    if day { DAY } else { NIGHT }
 }
 
 /// Atajo → ventana al frente con la captura rápida abierta.
@@ -241,6 +268,23 @@ mod tests {
         let sc = parse_shortcut("ctrl+alt+space").unwrap().unwrap();
         assert_eq!(parse_shortcut(&sc.into_string()).unwrap(), Some(sc));
         assert_ne!(autostart_name(true), autostart_name(false));
+    }
+
+    /// Antes del primer cuadro se ve el escritorio de tu tema, con los colores de la página.
+    #[test]
+    fn el_color_de_la_ventana_es_el_de_tu_tema() {
+        let of = |theme, system| desk_of(theme, || system);
+        assert_eq!(of(None, Some(Theme::Light)), NIGHT);
+        assert_eq!(of(Some("night"), Some(Theme::Light)), NIGHT);
+        assert_eq!(of(Some("day"), Some(Theme::Dark)), DAY);
+        assert_eq!(of(Some("system"), Some(Theme::Light)), DAY);
+        assert_eq!(of(Some("system"), Some(Theme::Dark)), NIGHT);
+        let css = include_str!("../../src/ui/tokens.css");
+        let desks: Vec<&str> = css.lines().map(str::trim).filter(|l| l.starts_with("--desk:")).collect();
+        for (line, Color(r, g, b, _)) in desks.iter().zip([DAY, NIGHT]) {
+            assert!(line.contains(&format!("#{r:02x}{g:02x}{b:02x}")), "{line}");
+        }
+        assert_eq!(desks.len(), 2);
     }
 
     /// Windows conserva su atajo y su nombre en el registro.

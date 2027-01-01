@@ -5,7 +5,7 @@ Origen (21-dic-2026): dos veces un subagente se trabó y la única salida fue ce
 ## Qué ve el usuario
 
 - **Bandeja** sobre la caja de escribir (`RunningTray`): subagentes y comandos de fondo de esa tarea. No depende del mensaje que los lanzó, así que sigue ahí aunque la conversación avance. Plegada dice cuántos hay y, si alguien calla, quién y desde cuándo.
-- **Todas las tareas** (`RunningPanel`): se abre en el pie del menú («2 de 4 tareas») desde cualquier pantalla. El pie lleva un contador ámbar si hay alguien callado.
+- **Todas las tareas** (`RunningPanel`): se abre en el pie del menú («2 de 4 tareas») desde cualquier pantalla. El pie dice «1 sin novedad» si hay alguien callado.
 - **Ficha › Corriendo ahora**: los mismos renglones (`RunningList`), con su «Detener».
 - Cada renglón: estado, qué hace ahora, modelo, tiempo y «Detener» siempre visible. Al abrirlo, sus últimos pasos (subagente) o sus últimas líneas (comando).
 
@@ -25,7 +25,7 @@ Estados (`src/work/running.ts`, iguales para Claude Code y GLM): **sin novedad**
 
 - **Detener** (`background_stop`) no se cree la respuesta del motor: confirma con la foto que dejó de correr. Pi contesta «bien» aunque el subagente siga.
 - Si en 8 s sigue vivo, el renglón ofrece **Forzar** (`run_force`): cierra solo el proceso de esa tarea, con lo que lanzó. La conversación se conserva y el siguiente mensaje la retoma. Lo que estaba vivo queda «detenido» en la conversación (`/pilas-forzar`, 3 s de gracia).
-- **Detener la tarea** también detiene a sus subagentes en Pi: abortar no los tocaba.
+- **Detener la tarea** también detiene a sus subagentes en Pi: abortar no los tocaba. Desde aquí se queda detenida, y lo que no alcanzó a leer regresa a su caja; en la conversación, Detener sigue con eso (UX-CONVERSACION §16).
 
 ## Cómo llega el dato
 
