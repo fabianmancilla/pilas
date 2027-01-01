@@ -13,7 +13,7 @@
 .blk-check { display: flex; gap: 6px; align-items: baseline; font-size: var(--fs-ui); color: var(--muted); }
 .blk-check b { font-weight: var(--w-name); color: var(--text-2); }
 .blk-res .blk-head > .ic { color: var(--ok); }
-.blk-res .blk-head > .ic.oc { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 450ms 120ms var(--ease-out) forwards; }
+.blk-res .blk-head > .ic.oc { animation: pop-in var(--t-travel) var(--ease-spring) backwards; }
 .blk-opt .blk-head > .ic { color: var(--warn); }
 .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px 14px; }
 /* La columna de cada opción no crece con su botón: un texto largo se parte en renglones dentro de su
@@ -55,8 +55,7 @@
 .kv span { font-size: var(--fs-meta); color: var(--muted); }
 .kv b { font: var(--w-name) var(--fs-prose)/1.25 var(--font); color: var(--text); overflow-wrap: anywhere; }
 .blk-raw { font-size: var(--fs-body); line-height: 1.55; white-space: pre-wrap; color: var(--text); }
-.writing { height: 10px; width: 46%; border-radius: var(--r-s); background: linear-gradient(90deg, var(--sunken), var(--card), var(--sunken)); background-size: 200% 100%; animation: shimmer 1.1s linear infinite; }
-@keyframes shimmer { to { background-position: -200% 0; } }
+.writing { height: 10px; width: 46%; border-radius: var(--r-s); background: var(--border-strong); animation: pulse var(--loop-wait) ease-in-out infinite; }
 
 /* Añadidos al construirlo en la app (F5.3b) */
 .note-blk p { margin: 0; }

@@ -120,9 +120,6 @@
   }
 }
 /* La que no usas baja la voz: su título y su botón de mandar, en gris. */
-.pane .cab h1 {
-  transition: color var(--t-quick);
-}
 .panes.is-pair > .pane:not(.is-on) .cab h1 {
   color: var(--muted);
 }
@@ -165,11 +162,17 @@
   position: absolute;
   width: 230px;
   height: 230px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--glow), transparent 68%);
   opacity: 0;
   transform: scale(0.5);
-  transition: opacity 900ms, transform 900ms var(--ease-out);
+  transition: opacity var(--t-slow) var(--ease-out), transform var(--t-slow) var(--ease-out);
+}
+/* Uno crece y su capa respira: con las dos cosas en el mismo elemento, WebKit deja viva la transición y trabaja en cada cuadro. */
+.glow > :is(i, b)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--glow), transparent 68%);
 }
 .glow > i:nth-child(1) {
   left: -70px;
@@ -190,17 +193,19 @@
 .glow > b {
   left: 60px;
   top: -100px;
+}
+.glow > b::before {
   background: radial-gradient(circle, var(--glow-you), transparent 68%);
 }
 .glow > .is-on {
   opacity: 0.8;
   transform: none;
 }
-.glow > i.is-on {
-  animation: breathe 9s ease-in-out infinite alternate;
+.glow > i.is-on::before {
+  animation: breathe var(--loop-amb) ease-in-out infinite alternate;
 }
-.glow > i.is-on:nth-child(even) {
-  animation-duration: 12s;
+.glow > i.is-on:nth-child(even)::before {
+  animation-duration: calc(var(--loop-amb) * 1.35);
 }
 @keyframes breathe {
   to {
@@ -230,8 +235,12 @@
 .nav-brand > * {
   pointer-events: none;
 }
-.nav-brand .brand-mark {
+.brand-mark {
   flex: none;
+  display: inline-grid;
+}
+.brand-mark > svg {
+  grid-area: 1 / 1;
   display: block;
 }
 .brand-word {
@@ -244,10 +253,10 @@
   opacity: 0.62;
 }
 .brand-mark.is-live > .a {
-  animation: cell-a 2.6s ease-in-out infinite;
+  animation: cell-a var(--loop-slow) ease-in-out infinite;
 }
 .brand-mark.is-live > .b {
-  animation: cell-b 2.6s ease-in-out infinite;
+  animation: cell-b var(--loop-slow) ease-in-out infinite;
 }
 @keyframes cell-a {
   50% {
@@ -292,7 +301,7 @@
   color: var(--muted);
   cursor: pointer;
   touch-action: none;
-  transition: color var(--t-quick), background-color var(--t-quick), transform var(--t-move) var(--ease-spring);
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .edge-handle .edge-ic {
   width: 18px;
@@ -312,7 +321,7 @@
 }
 .edge-handle:hover {
   color: var(--text);
-  background-color: var(--hover-pane);
+  background-color: var(--hover);
 }
 /* Al pasar el ratón el ícono se inclina hacia donde iría el panel. */
 .edge-handle:hover .edge-ic {
@@ -323,7 +332,6 @@
   transition-duration: var(--t-press);
 }
 .edge-handle:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .nav-top {
@@ -348,7 +356,7 @@
   font: var(--w-name) var(--fs-ui)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--t-quick), box-shadow var(--t-press), transform var(--t-move) var(--ease-spring);
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .newtask .ic {
   transition: transform var(--t-panel) var(--ease-spring);
@@ -368,7 +376,6 @@
   box-shadow: var(--sh-kp-on);
 }
 .newtask:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 .newtask kbd {
@@ -411,10 +418,10 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: transform var(--t-press) var(--ease-out), background var(--t-quick), color var(--t-quick);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .nav-link:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text);
 }
 .nav-link[aria-current="page"] {
@@ -425,7 +432,6 @@
   transform: scale(0.98);
 }
 .nav-link:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .nav-link > .label {
@@ -450,7 +456,7 @@
   height: 24px;
   margin-top: -12px;
   border-radius: var(--r-s);
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text-2);
   font: var(--w-name) var(--fs-meta)/1 var(--font);
   opacity: var(--mini);
@@ -544,14 +550,12 @@
   color: var(--muted);
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick);
 }
 .pool-meter:is(:hover, [aria-expanded="true"]) {
   background: var(--hover);
   color: var(--text-2);
 }
 .pool-meter:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 /* ----- Adaptable: responde al ancho de la ventana ----- */
@@ -657,7 +661,7 @@
   cursor: pointer;
 }
 .proj-archived-head:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text-2);
 }
 .proj-archived-head .chev {
@@ -687,11 +691,10 @@
   cursor: pointer;
 }
 .proj-archived-row:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text-2);
 }
 .proj-archived-row:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .proj-archived-row .label {
@@ -754,7 +757,7 @@
   height: 24px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t-quick), color var(--t-quick), background var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .pj-gh:is(:hover, :focus-within) > .iconbtn.pj-gx {
   opacity: 1;
@@ -785,11 +788,15 @@
   font: var(--w-read) var(--fs-ui)/1.35 var(--font);
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press) var(--ease-out);
+  transition: transform var(--t-press) var(--ease-out);
 }
+/* Las que no piden nada van en un renglón y bajan la voz: dejan lugar a las que sí. */
 .conv-row.is-idle {
-  color: var(--text-2);
+  color: var(--muted);
   font-weight: var(--w-read);
+}
+.conv-row.is-idle > .conv-t {
+  -webkit-line-clamp: 1;
 }
 /* La que estás por empezar: aún no existe, así que su marca es el «+». */
 .conv-row.is-new > .ic {
@@ -797,7 +804,7 @@
   align-self: center;
 }
 .conv-row:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
 }
 .conv-row:active {
   transform: scale(0.985);
@@ -806,7 +813,6 @@
 .conv-more:focus-visible,
 .nav-tool:focus-visible,
 .bank :is(.bank-slot, .bank-warn):focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .conv-row.is-beside {
@@ -846,7 +852,7 @@
   cursor: pointer;
 }
 .conv-more:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text-2);
 }
 .app.rail :is(.conv-rows, .pj-gx, .nav-ask) {
@@ -906,7 +912,7 @@
   position: relative;
 }
 .bank-slot.is-on {
-  --c: var(--kp-ink);
+  --c: var(--kp-fill);
   background: var(--kp-bg);
   box-shadow: var(--sh-kp);
   color: var(--kp-ink);
@@ -924,14 +930,21 @@
     transform: translateX(138%);
   }
 }
+.bank-slot.is-on:hover {
+  background: var(--kp-bg-hover);
+}
 .bank-slot.is-on:hover > i::before {
-  opacity: 0.4;
+  opacity: 0.1;
+}
+.bank-slot.is-on.is-ask:hover > i::before {
+  opacity: 0.24;
 }
 .bank-slot.is-on:active {
   transform: scale(0.95);
   transition-duration: var(--t-press);
 }
-.bank-slot.is-on.is-ask {
+.bank-slot.is-on.is-ask,
+.bank-slot.is-on.is-ask:hover {
   --c: var(--warn);
   background: var(--card);
   box-shadow: var(--sh-xs);
@@ -967,10 +980,9 @@
   font: var(--w-read) var(--fs-meta) var(--font);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .bank-warn:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
 }
 .app.rail :is(.bank-slots, .bank-warn, .bank .pool-meter .full) {
   display: none;
@@ -1021,7 +1033,7 @@
   font: var(--fs-meta)/1 var(--font);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .nav-tool > :is(.counter, .live, .ic.sm) {
   position: absolute;
@@ -1029,7 +1041,7 @@
   left: calc(50% + 8px);
 }
 .nav-tool:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text);
 }
 .nav-tool:active {

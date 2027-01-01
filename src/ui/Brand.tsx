@@ -16,18 +16,19 @@ const DRAW: Record<20 | 14, { box: string; up: Piece[]; down: Piece[] }> = {
 export function BrandMark({ size = 20, live = false }: { size?: number; live?: boolean }) {
   const d = DRAW[size <= 16 ? 14 : 20];
   const [, , w, h] = d.box.split(" ").map(Number);
+  // Cada pila en su propio dibujo: así son dos capas, y encenderlas por turnos no vuelve a pintar nada.
   const cell = (cls: string, ps: Piece[]) => (
-    <g className={cls}>
+    <svg className={cls} viewBox={d.box} width={(w / h) * size} height={size} fill="currentColor">
       {ps.map(([x, y, pw, ph, r]) => (
         <rect key={`${x}-${y}`} x={x} y={y} width={pw} height={ph} rx={r} />
       ))}
-    </g>
+    </svg>
   );
   return (
-    <svg className={`brand-mark${live ? " is-live" : ""}`} viewBox={d.box} width={(w / h) * size} height={size} fill="currentColor" aria-hidden="true">
+    <span className={`brand-mark${live ? " is-live" : ""}`} aria-hidden="true">
       {cell("a", d.up)}
       {cell("b", d.down)}
-    </svg>
+    </span>
   );
 }
 

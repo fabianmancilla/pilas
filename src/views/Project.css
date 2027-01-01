@@ -95,7 +95,6 @@
   padding: 6px 8px 6px 10px;
   border-radius: var(--r-m);
   cursor: pointer;
-  transition: background var(--t-quick), box-shadow var(--t-quick);
 }
 .pj-row:is(:hover, :has(.pj-open:focus-visible)) {
   background: var(--card);

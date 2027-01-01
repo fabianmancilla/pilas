@@ -16,10 +16,21 @@ export type Look = {
 const KEY = "pilas-aspecto-2";
 const OLD = "pilas-aspecto";
 const DEFAULT: Look = { theme: "night", glass: "frost", motion: "full" };
-const query = (q: string) => (typeof matchMedia === "function" ? matchMedia(q) : null);
-const dark = query("(prefers-color-scheme: dark)");
-const opaque = query("(prefers-reduced-transparency: reduce)");
-const still = query("(prefers-reduced-motion: reduce)");
+/** Lo que pide el sistema. Se guarda lo que dice el aviso: si se vuelve a preguntar, Chromium a veces contesta lo de antes. */
+const asks = (q: string) => {
+  const m = typeof matchMedia === "function" ? matchMedia(q) : null;
+  const w = { matches: !!m?.matches };
+  m?.addEventListener("change", (e) => {
+    w.matches = e.matches;
+    apply();
+  });
+  return w;
+};
+const dark = asks("(prefers-color-scheme: dark)");
+const opaque = asks("(prefers-reduced-transparency: reduce)");
+const still = asks("(prefers-reduced-motion: reduce)");
+/** «Aumentar contraste» de macOS y los temas de contraste de Windows. */
+const sharp = [asks("(prefers-contrast: more)"), asks("(forced-colors: active)")];
 
 function load(): Look {
   try {
@@ -37,14 +48,16 @@ function load(): Look {
 
 let look = load();
 const listeners = new Set<() => void>();
-export const isNight = () => (look.theme === "system" ? !!dark?.matches : look.theme === "night");
+export const isNight = () => (look.theme === "system" ? dark.matches : look.theme === "night");
 /** Sin desplazamientos: lo pediste en Ajustes o lo pide el sistema. */
-export const isStill = () => look.motion === "reduced" || !!still?.matches;
+export const isStill = () => look.motion === "reduced" || still.matches;
 
 function apply() {
   const d = document.documentElement.dataset;
   d.theme = isNight() ? "night" : "day";
-  d.glass = look.glass === "solid" || opaque?.matches ? "solid" : "frost";
+  const more = sharp.some((m) => m.matches);
+  d.glass = look.glass === "solid" || opaque.matches || more ? "solid" : "frost";
+  d.contrast = more ? "more" : "normal";
   d.motion = isStill() ? "reduced" : "full";
   listeners.forEach((l) => l());
 }
@@ -64,7 +77,6 @@ function native() {
 export function startLook() {
   apply();
   if (look.theme !== "system") native();
-  for (const m of [dark, opaque, still]) m?.addEventListener("change", apply);
   window.addEventListener("storage", (e) => {
     if (e.key !== KEY) return;
     look = load();

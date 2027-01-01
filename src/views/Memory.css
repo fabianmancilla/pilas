@@ -70,7 +70,7 @@
   flex: none;
 }
 .mm-scope:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
   color: var(--text);
 }
 .mm-scope[aria-current="true"] {
@@ -85,7 +85,6 @@
   color: var(--muted);
 }
 .mm-scope:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .mm-scope-name {
@@ -555,7 +554,7 @@
 }
 .mm-row:hover,
 .mm-row.is-checked {
-  background: var(--hover-pane);
+  background: var(--hover);
 }
 .mm-row.is-checked {
   box-shadow: inset 0 0 0 1px var(--pick);
@@ -581,7 +580,6 @@
   cursor: pointer;
 }
 .mm-row-main:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: var(--r-xs);
 }
@@ -662,7 +660,7 @@
 }
 /* Nota abierta */
 .mm-card[data-note] {
-  box-shadow: var(--sh-card), 0 0 0 1px var(--pick);
+  outline: 1px solid var(--pick);
 }
 .mm-facts {
   display: grid;
@@ -691,9 +689,6 @@
   background: none;
   font: var(--w-read) var(--fs-ui) var(--font);
   color: var(--text);
-}
-.mm-tag-input:focus {
-  outline: none;
 }
 .mm-tag-input::placeholder {
   color: var(--faint);
@@ -880,7 +875,8 @@
   color: var(--ok);
 }
 .mm-bring.is-drag {
-  box-shadow: var(--sh-card), 0 0 0 2px var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .mm-drop {
   padding: 18px 14px;
@@ -1311,7 +1307,7 @@
   cursor: pointer;
 }
 button.mm-topic:hover {
-  background: var(--hover-pane);
+  background: var(--hover);
 }
 .mm-topic-name {
   flex: 1;

@@ -67,7 +67,6 @@
 }
 .rt-row {
   cursor: pointer;
-  transition: background var(--t-quick), box-shadow var(--t-quick);
 }
 .rt-row:hover {
   background: var(--card);
@@ -78,11 +77,10 @@
   box-shadow: none;
 }
 .rt-row:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.rt-row.is-off :is(.rt-title, .mw) {
-  opacity: 0.6;
+.rt-row.is-off :is(.rt-title, .mw, .mw-days > i) {
+  color: var(--muted);
 }
 .rt-row > .live {
   position: absolute;
@@ -207,7 +205,6 @@
   font: var(--w-title) var(--fs-title)/1.3 var(--font);
   letter-spacing: var(--ls-display);
   text-overflow: ellipsis;
-  transition: background var(--t-quick);
 }
 .rt-name::placeholder,
 .wh-say::placeholder {
@@ -360,7 +357,6 @@
   color: var(--faint);
   font: var(--w-name) var(--fs-ui)/1 var(--font);
   cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick);
 }
 .wk-day:hover {
   background: var(--hover);
@@ -413,7 +409,6 @@
   font-variant-numeric: tabular-nums;
   cursor: grab;
   touch-action: none;
-  transition: left var(--t-move) var(--ease-out), background var(--t-quick), box-shadow var(--t-quick);
 }
 .wk-run:hover {
   box-shadow: var(--sh-sel), inset 0 0 0 1px var(--text);
@@ -422,10 +417,6 @@
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: var(--sh-sel);
-}
-.wk-run:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .wk.is-dragging,
 .wk.is-dragging .wk-run {
@@ -465,7 +456,7 @@
   width: 3px;
   height: 12px;
   border-radius: 1px;
-  background: var(--text-2);
+  background: var(--pick-ink);
   opacity: 0.6;
 }
 .wk-tick.is-next {
@@ -550,7 +541,6 @@
   grid-column: span 4;
 }
 :is(.wk-day, .mo > button):focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 

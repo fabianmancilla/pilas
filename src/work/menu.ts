@@ -16,6 +16,8 @@ export type Conv = {
   st: ConvState;
   /** La palabra bajo el título («tu turno», «paso 3 de 5 · 1 sin novedad»); `null` si no hay nada que decir. */
   what: string | null;
+  /** Lo que la marca de color no dice ya («paso 3 de 5 · 1 en marcha»): el segundo renglón del menú; `null` y no hay renglón. */
+  note: string | null;
   /** Solo lo de fondo («3 en marcha», «1 sin novedad»), para quien ya dice en qué va. */
   extra: string | null;
   /** Algo de fondo lleva rato sin señales: la palabra va en ámbar. */
@@ -67,11 +69,11 @@ export function convOf(task: Task, run: Run | null, ctx: ConvContext): Conv {
   const n = countRunning(run ? (ctx.background[run.id] ?? []) : [], ctx.now, asking);
   // Lo de fondo se dice después del estado: «tu turno · 3 en marcha», «paso 2 de 5 · 1 sin novedad».
   const extra = n.quiet ? `${n.quiet} sin novedad` : n.alive ? `${n.alive} en marcha` : "";
-  const say = (st: ConvState, word: string | null): Conv => ({ task, run, st, what: [word, extra].filter(Boolean).join(" · ") || null, extra: extra || null, quiet: n.quiet > 0, k: st === "work" ? progressOf(run) : null, at });
+  const say = (st: ConvState, word: string | null, adds = false): Conv => ({ task, run, st, what: [word, extra].filter(Boolean).join(" · ") || null, note: [adds && word, extra].filter(Boolean).join(" · ") || null, extra: extra || null, quiet: n.quiet > 0, k: st === "work" ? progressOf(run) : null, at });
   if (need === "failure" || run?.state === "failed") return say("fail", "falló");
   if (asking || need) return say("turn", "tu turno");
   if (run?.state === "queued") return say("queue", "en cola");
-  if (run && ACTIVE.has(run.state)) return say("work", steps(run));
+  if (run && ACTIVE.has(run.state)) return say("work", steps(run), !!plan(run));
   if (n.alive) return say("work", null);
   if (run?.state === "review" && (run.endedAt ?? 0) > ctx.seenAt(task.id)) return say("new", "entregó");
   return say("idle", null);

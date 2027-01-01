@@ -16,7 +16,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.danger { color: var(--err); border-color: var(--err-line); }
 
 /* El ejemplo dentro de un campo se lee igual en claro y en oscuro (el del navegador, no). */
-::placeholder { color: var(--muted); opacity: 1; }
+::placeholder { color: var(--hint); opacity: 1; }
+:where(input, textarea, [contenteditable="true"]):focus { caret-color: var(--accent); }
 
 select, input, textarea {
   border: 1px solid var(--border);
@@ -373,7 +374,7 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: var(--card); }
 
 .editable { cursor: text; border-radius: var(--r-s); padding: 1px 4px; margin: -1px -4px; }
-.editable:hover:not(.disabled), .editable:focus-visible { background: var(--hover); outline: none; }
+.editable:hover:not(.disabled), .editable:focus-visible { background: var(--hover); }
 .editable.is-empty { color: var(--faint); }
 .editable.disabled { cursor: default; }
 .editable-input { width: 100%; padding: 2px 6px; }
@@ -406,10 +407,10 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
 .set-cols { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 40px; align-items: start; }
 .set-index { position: sticky; top: 0; display: grid; gap: 2px; margin-left: -11px; }
 .set-index > .ind { border-radius: var(--r-s); background: var(--pick); }
-.set-index > button { position: relative; z-index: 1; padding: 7px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: var(--w-read) var(--fs-body)/1.35 var(--font); text-align: left; cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.set-index > button { position: relative; z-index: 1; padding: 7px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: var(--w-read) var(--fs-body)/1.35 var(--font); text-align: left; cursor: pointer; }
 .set-index > button:hover:not([aria-current]) { background: var(--hover); color: var(--text); }
 .set-index > button[aria-current] { color: var(--text); font-weight: var(--w-name); }
-.set-index > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.set-index > button:focus-visible { outline-offset: -2px; }
 .set-page { display: grid; gap: 28px; align-content: start; min-width: 0; max-width: 680px; animation: rise-in var(--t-move) var(--ease-out); }
 @container vp (max-width: 720px) {
   .set-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
@@ -509,7 +510,7 @@ button.link.attn { color: var(--warn); font-weight: var(--w-name); }
 /* ─────────── Planifica conmigo y propuestas (F4.3) ─────────── */
 .proposal { background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--r-l); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .proposal.is-applied { border-color: var(--ok-line); }
-.proposal.is-replaced, .proposal.is-dismissed { border-color: var(--border); background: var(--hover-pane); }
+.proposal.is-replaced, .proposal.is-dismissed { border-color: var(--border); background: var(--hover); }
 .proposal.is-replaced .proposal-summary, .proposal.is-dismissed .proposal-summary { color: var(--muted); }
 .proposal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .proposal-head .spacer { flex: 1; }
@@ -541,7 +542,7 @@ button.link.attn { color: var(--warn); font-weight: var(--w-name); }
 .proposal-project { font-size: var(--fs-ui); }
 
 /* Ajustes › Pi: versión nueva, su prueba y sus notas. */
-.pi-new { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--hover-pane); display: flex; flex-direction: column; gap: 6px; }
+.pi-new { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m); display: flex; flex-direction: column; gap: 6px; }
 .pi-new.passed { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .pi-new.failed { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); }
 .pi-new-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-ui); }

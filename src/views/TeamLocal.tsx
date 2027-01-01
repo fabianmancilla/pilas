@@ -295,7 +295,7 @@ function EngineRow({ overview, waiting, onReady }: { overview: LocalModels["over
       </small>
       {dl?.estado === "bajando" && dl.totalMb ? (
         <div className="lm-bar">
-          <i style={{ width: `${Math.min(100, Math.round((dl.hechoMb / dl.totalMb) * 100))}%` }} />
+          <i style={{ transform: `translateX(${Math.min(0, (dl.hechoMb / dl.totalMb - 1) * 100)}%)` }} />
         </div>
       ) : null}
     </div>
@@ -393,7 +393,7 @@ function EngineUpdateRow({ nuevo, puedeVolver, onDone }: { nuevo: LocalNuevo; pu
       </small>
       {dl?.estado === "bajando" && dl.totalMb ? (
         <div className="lm-bar">
-          <i style={{ width: `${Math.min(100, Math.round((dl.hechoMb / dl.totalMb) * 100))}%` }} />
+          <i style={{ transform: `translateX(${Math.min(0, (dl.hechoMb / dl.totalMb - 1) * 100)}%)` }} />
         </div>
       ) : null}
     </div>
@@ -484,7 +484,7 @@ function RecommendedRow({ rec, engineReady, wait, load }: { rec: LocalRecommende
       {rec.descarga?.detalle && !rec.descargado && <small className={state === "error" ? "lm-err" : ""}>{rec.descarga.detalle}</small>}
       {!rec.descargado && (started || busy) && (
         <div className="lm-bar" role="progressbar" aria-label={`Descarga de ${rec.nombre}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-          <i style={{ width: `${pct}%` }} />
+          <i style={{ transform: `translateX(${pct - 100}%)` }} />
         </div>
       )}
     </div>

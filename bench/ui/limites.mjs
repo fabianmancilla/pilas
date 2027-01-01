@@ -24,10 +24,10 @@ const todavia = [
 export const LIMITES = {
   hoy: {
     peso: { ...TOPES, letras: 70, todo: 2050, vistas },
-    contraste: { bajos: 136, decima: 350 },
+    contraste: { bajos: 0, decima: 29 },
     desbordes: { con: [1, 0], sin: 0 },
     teclas: { todavia },
-    movimiento: { cuadro: [20, 18], anchos: [22, 30], brinco: [145, 400], turno: 1450, renglon: [260, 550], renglonReducido: [300, 650], renglonOtros: [10, 285], empuje: 120, pesadas: 100, quietas: 2, fallas: 3 },
+    movimiento: { cuadro: [20, 18], anchos: [22, 30], brinco: [145, 400], turno: 1450, renglon: [260, 550], renglonReducido: [300, 650], renglonOtros: [10, 285], empuje: 120, pesadas: 15, quietas: 0, fallas: 3 },
   },
   final: {
     peso: { ...META, letras: 70, todo: 2050, vistas },

@@ -67,7 +67,6 @@
   gap: 12px;
   padding: 12px max(24px, calc((100% - 760px) / 2));
   border-top: 1px solid var(--hairline);
-  background: var(--card);
 }
 .welcome-count {
   flex: 1;

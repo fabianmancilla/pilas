@@ -71,7 +71,6 @@
   background: var(--hover);
 }
 .ag-row:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .ag-main {
@@ -197,7 +196,6 @@
   background: var(--hover);
 }
 :is(.ag-pic, .fig-grid > button):focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .fig-pop {
@@ -271,10 +269,6 @@
 .ag-title:hover {
   background: var(--hover);
 }
-.ag-title:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ring);
-}
 .ag-dirty {
   font-size: var(--fs-meta);
   color: var(--warn-ink);
@@ -301,7 +295,7 @@
 }
 .ag-col--test {
   border-left: 1px solid var(--hairline);
-  background: var(--hover-pane);
+  background: var(--hover);
 }
 .ag-in {
   max-width: 560px;
@@ -412,12 +406,11 @@
   box-shadow: var(--sh-well);
 }
 .ag-cap[aria-checked="true"] .dot {
-  background: radial-gradient(circle, var(--text-2) 0 4px, var(--well-bg) 4.5px);
+  background: radial-gradient(circle, var(--pick-ink) 0 4px, var(--well-bg) 4.5px);
 }
 .ag-cap[aria-checked="true"] {
-  box-shadow:
-    0 0 0 1.5px var(--text),
-    var(--sh-card);
+  outline: 1.5px solid var(--text);
+  outline-offset: -1.5px;
 }
 .ag-cap b {
   font-size: var(--fs-ui);
@@ -470,7 +463,7 @@
   background: var(--well-bg);
   box-shadow: var(--sh-well);
   font: var(--w-name) var(--fs-meta) var(--font);
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
 }
 .ag-chip[aria-pressed="true"] {
@@ -492,9 +485,15 @@
   padding: 12px 14px;
 }
 .ag-res.is-fail {
-  box-shadow:
-    inset 3px 0 0 var(--err),
-    var(--sh-card);
+  position: relative;
+}
+.ag-res.is-fail::before {
+  content: "";
+  position: absolute;
+  inset: 12px auto 12px 0;
+  width: 3px;
+  border-radius: var(--r-xs);
+  background: var(--err);
 }
 .ag-res-head {
   display: flex;

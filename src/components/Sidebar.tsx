@@ -100,7 +100,7 @@ function ConvRow({ c, current, beside }: { c: Conv; current: boolean; /** A la v
     >
       <Filo st={FILO[c.st]} k={c.k} label={SAYS[c.st] || undefined} />
       <span className="conv-t">{c.task.title}</span>
-      {c.what && <small>{c.what}</small>}
+      {c.note && <small>{c.note}</small>}
     </button>
   );
 }

@@ -227,17 +227,13 @@
   background: var(--card);
   box-shadow: var(--sh-card);
   cursor: default;
-  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-quick);
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .att-box:hover {
   transform: translateY(-1px);
   box-shadow: var(--sh-md);
 }
-.att-box:focus {
-  outline: none;
-}
 .att-box:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 /* Arriba, qué es y hace cuánto; abajo, a todo lo ancho, de qué se trata. */
@@ -330,7 +326,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: transform var(--t-press) var(--ease-out), background var(--t-quick);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .now-row:hover {
   background: var(--hover);
@@ -339,7 +335,6 @@
   transform: scale(0.99);
 }
 .now-row:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .now-t {

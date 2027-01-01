@@ -208,7 +208,7 @@
 .m-row.lm-row { grid-template-columns: 40px minmax(0, 1fr) 64px 112px 132px 18px; }
 .lm-open { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .lm-open:hover .m-name b > span:first-child { color: var(--text); }
-.lm-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-xs); }
+.lm-open:focus-visible { outline-offset: 3px; border-radius: var(--r-xs); }
 .lm-row .m-name small { display: block; margin-top: 1px; font-size: var(--fs-meta); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lm-chev { display: inline-flex; justify-self: end; color: var(--faint); }
 .lm-row:hover .lm-chev { color: var(--text); }
@@ -220,14 +220,14 @@
 .sep { color: var(--faint); padding: 0 4px; }
 
 /* «Ahora»: qué está cargado en la GPU, arriba del grupo */
-.lm-now { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 10px 7px 14px; background: var(--sunken); font-size: var(--fs-ui); color: var(--text-2); border-bottom: 1px solid var(--hairline); }
+.lm-now { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 10px 7px 14px; font-size: var(--fs-ui); color: var(--text-2); border-bottom: 1px solid var(--hairline); }
 .team-card > .lm-now:first-child { border-radius: var(--r-m) var(--r-m) 0 0; }
 .lm-now .txt { flex: 1 1 auto; min-width: 0; }
 .lm-now .txt b { color: var(--text); font-weight: var(--w-name); }
 .lm-now.quiet { color: var(--muted); }
 .lm-now .mem { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 .lm-mem { width: 72px; height: 6px; border-radius: var(--r-xs); background: var(--well-bg); box-shadow: var(--sh-well); overflow: hidden; }
-.lm-mem i { display: block; height: 100%; border-radius: var(--r-xs); background: var(--text-2); }
+.lm-mem i { display: block; height: 100%; border-radius: var(--r-xs); background: var(--pick-ink); }
 .team-card > .lm-now + .m-row { border-top: 0; }
 /* Claude Code: hay versión nueva (Equipo › Modelos, claude_update.rs) */
 .lm-now.cc-update.is-error { background: var(--warn-soft); color: var(--warn-ink); }
@@ -286,7 +286,7 @@
 .lm-kv code { font: var(--fs-meta) var(--mono); }
 
 .lm-bar { grid-column: 2 / -1; height: 6px; border-radius: var(--r-xs); background: var(--well-bg); box-shadow: var(--sh-well); overflow: hidden; }
-.lm-bar i { display: block; height: 100%; background: var(--accent); transition: width var(--t-move) var(--ease-out); }
+.lm-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: transform var(--t-move) var(--ease-out); }
 
 /* Ajustar a mano */
 .lm-adj { padding: 14px; display: grid; gap: 16px; }

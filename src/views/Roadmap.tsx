@@ -64,7 +64,7 @@ export const pct = (done: number, total: number) => (total > 0 ? Math.round((don
 function Bar({ done, total }: { done: number; total: number }) {
   return (
     <span className="rm-bar" aria-hidden>
-      <span style={{ width: `${total > 0 ? (done * 100) / total : 0}%` }} />
+      <span style={{ transform: `translateX(${pct(done, total) - 100}%)` }} />
     </span>
   );
 }

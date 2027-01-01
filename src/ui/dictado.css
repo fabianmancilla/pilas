@@ -19,19 +19,20 @@
 .compose .dictado-btn.iconbtn.cbtn.is-on {
   color: var(--lienzo-bg);
   background: var(--err);
-  animation: dictado-pulso 1.4s var(--ease-out) infinite;
+  isolation: isolate;
+}
+.dictado-btn.is-on::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--err);
+  animation: ring-out var(--loop-wait) var(--ease-out) infinite;
 }
 .dictado-btn.is-on:hover,
 .compose .dictado-btn.iconbtn.cbtn.is-on:hover {
   color: var(--lienzo-bg);
-}
-@keyframes dictado-pulso {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--err) 45%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 8px transparent;
-  }
 }
 /* Mientras graba: nivel y reloj; mientras transcribe: el círculo que gira. */
 .dictado-rec {

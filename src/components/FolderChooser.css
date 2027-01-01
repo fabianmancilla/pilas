@@ -53,12 +53,11 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .fc-sug:hover,
 .fc-sug:focus-visible {
   background: var(--hover);
-  outline: none;
+  outline-offset: -2px;
 }
 .fc-sug > .ic {
   color: var(--muted);
@@ -121,7 +120,7 @@
 .fc-crumbs button:focus-visible {
   background: var(--hover);
   color: var(--text);
-  outline: none;
+  outline-offset: 0;
 }
 .fc-crumbs .sep {
   color: var(--faint);
@@ -161,7 +160,7 @@
 .fc-dir:focus-visible {
   background: var(--card);
   box-shadow: var(--sh-xs);
-  outline: none;
+  outline-offset: -2px;
 }
 .fc-dir > .ic {
   color: var(--muted);
@@ -190,7 +189,6 @@
   color: var(--muted);
   font-size: var(--fs-ui);
   text-align: center;
-  transition: border-color var(--t-quick), background-color var(--t-quick), color var(--t-quick);
 }
 .fc-drop .ic {
   width: 22px;

@@ -51,7 +51,6 @@
   --page: #ffffff;
   /* Con el cursor encima: sobre la hoja y sobre el menú. Elegido, en el menú. */
   --hover: rgba(62, 58, 112, 0.07);
-  --hover-pane: rgba(62, 58, 112, 0.07);
   --sel-bg: rgba(255, 255, 255, 0.72);
   /* Lo de atrás de un diálogo; el contorno que separa un globo de su ícono. */
   --scrim: rgba(38, 35, 66, 0.3);
@@ -74,10 +73,14 @@
   --hairline: rgba(62, 58, 112, 0.13);
   --border: rgba(62, 58, 112, 0.18);
   --border-strong: rgba(62, 58, 112, 0.36);
+  /* La orilla que dice «aquí escribes»: 3:1 contra la hoja y contra el campo. */
+  --field-line: rgba(62, 58, 112, 0.64);
   --text: #1d1b2d;
-  --text-2: #37344f;
-  --muted: #413e5a;
-  --faint: #4f4c68;
+  --text-2: rgba(29, 27, 45, 0.86);
+  --muted: rgba(29, 27, 45, 0.76);
+  /* El ejemplo dentro de un campo, que es más claro que lo que lo rodea. */
+  --hint: var(--muted);
+  --faint: rgba(29, 27, 45, 0.68);
 
   /* Lo elegido, lo encendido, el renglón bajo el cursor en una lista: gris, nunca lila. */
   --pick: rgba(62, 58, 112, 0.1);
@@ -90,8 +93,7 @@
   --accent-soft: rgba(110, 96, 210, 0.14);
   --accent-line: rgba(110, 96, 210, 0.34);
   --on-accent: #ffffff;
-  --ring: rgba(90, 79, 191, 0.46);
-  --focus-halo: 0 0 0 3px rgba(90, 79, 191, 0.22);
+  --ring: rgba(90, 79, 191, 0.72);
   --warn: #cf5524;
   --warn-soft: rgba(240, 130, 80, 0.12);
   --warn-tint: rgba(240, 130, 80, 0.2);
@@ -169,7 +171,6 @@
   --w-hero: 390;
   --w-lead: 460;
   --ls-hero: -0.024em;
-  --fs-brief: var(--fs-prose);
   --fs-status: var(--fs-ui);
 
   /* ----- Radios: tecla de teclado · etiqueta · fila, campo o tarjeta · panel · píldora de varios renglones · botón. El
@@ -188,7 +189,6 @@
   --lights-inset: 0px;
 
   /* ----- Volumen de respaldo y de lo sólido: una luz, arriba a la izquierda ----- */
-  --shade: rgb(44, 41, 84);
   --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(62, 58, 112, 0.11), 0 1px 2px rgba(62, 58, 112, 0.1);
   --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(62, 58, 112, 0.12);
   --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(62, 58, 112, 0.11), 0 12px 22px -14px rgba(62, 58, 112, 0.36);
@@ -210,6 +210,7 @@
   --kp-bg: linear-gradient(150deg, #7163cd, #5449b0 55%, #7a5fbd);
   --kp-bg-hover: linear-gradient(150deg, #7a6cd6, #5d52bb 55%, #8368c6);
   --kp-bg-on: linear-gradient(150deg, #5a4fb8, #4b409f 55%, #6951aa);
+  --kp-fill: #140e32; /* lo que lleva hecho, dentro de una tecla lila: de día oscurece, para que el número blanco se lea */
   --kp-ink: #ffffff;
   --kp-seam: rgba(255, 255, 255, 0.3);
   /* Una tecla de atajo sobre un botón de color. */
@@ -236,6 +237,14 @@
   --t-panel: 300ms;
   --t-travel: 380ms;
   --t-emph: 450ms;
+  --t-slow: 900ms;
+  --t-flash: 1400ms;
+  /* Lo que se repite: girar, esperar, trabajar, respirar (el fondo) y el cursor. Nada más tiene su propio ritmo. */
+  --loop-fast: 800ms;
+  --loop-wait: 1600ms;
+  --loop-slow: 2600ms;
+  --loop-amb: 9s;
+  --loop-caret: 1s;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
@@ -257,7 +266,6 @@
   --code-bg: rgba(9, 9, 24, 0.34);
   --well-bg: rgba(190, 184, 222, 0.24);
   --hover: rgba(255, 255, 255, 0.08);
-  --hover-pane: rgba(255, 255, 255, 0.08);
   --sel-bg: rgba(255, 255, 255, 0.11);
   --scrim: rgba(7, 7, 16, 0.56);
   --halo: #3b394f;
@@ -273,10 +281,12 @@
   --hairline: rgba(255, 255, 255, 0.12);
   --border: rgba(255, 255, 255, 0.17);
   --border-strong: rgba(255, 255, 255, 0.34);
+  --field-line: rgba(255, 255, 255, 0.62);
   --text: #faf7fc;
-  --text-2: #ece9f3;
-  --muted: #e6e2ef;
-  --faint: #e0dcea;
+  --text-2: rgba(250, 247, 252, 0.88);
+  --muted: rgba(250, 247, 252, 0.76);
+  --hint: rgba(250, 247, 252, 0.81);
+  --faint: rgba(250, 247, 252, 0.72);
   --pick: rgba(255, 255, 255, 0.1);
   --pick-ink: #ece9f3;
 
@@ -285,7 +295,6 @@
   --accent-line: rgba(201, 194, 247, 0.34);
   --on-accent: #241f48;
   --ring: rgba(201, 194, 247, 0.56);
-  --focus-halo: 0 0 0 3px rgba(201, 194, 247, 0.24);
   --warn: #ffb48f;
   --warn-soft: rgba(255, 171, 132, 0.12);
   --warn-tint: rgba(255, 171, 132, 0.22);
@@ -328,7 +337,6 @@
   --tip-bg: #474463;
   --label-bg: rgba(12, 12, 24, 0.8);
 
-  --shade: rgb(7, 7, 15);
   --sh-xs: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 0 0 1px rgba(255, 255, 255, 0.09);
   --sh-sel: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.1);
   --sh-card: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 24px -14px rgba(7, 7, 15, 0.72);
@@ -347,6 +355,7 @@
   --kp-bg: linear-gradient(150deg, #6d5db4, #4a429e 55%, #7a5fae);
   --kp-bg-hover: linear-gradient(150deg, #7868bf, #544baa 55%, #856ab9);
   --kp-bg-on: linear-gradient(150deg, #574aa0, #40388c 55%, #67509a);
+  --kp-fill: #ffffff;
   --cap-bg: rgba(150, 143, 186, 0.34);
   --sh-cap: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.13), 0 14px 30px -14px rgba(7, 7, 15, 0.8);
   --knob: linear-gradient(150deg, #ffffff, #d9d4ea);
@@ -364,6 +373,12 @@
   --glow: transparent;
   --glow-you: transparent;
   --note-bg: var(--tip-bg);
+}
+/* De noche, los campos y las hojas sólidas son más claros que su vidrio: la letra en gris sube con ellos. */
+:root[data-glass="solid"][data-theme="night"]:not([data-contrast="more"]) {
+  --muted: rgba(250, 247, 252, 0.84);
+  --hint: rgba(250, 247, 252, 0.9);
+  --faint: rgba(250, 247, 252, 0.8);
 }
 
 /* ===== El vidrio lo dibuja el lienzo (src/ui/glass.ts) =====
@@ -429,9 +444,14 @@ body,
     transform: translateY(6px);
   }
 }
-@keyframes draw {
+/* Algo vivo (graba, corre un servidor): un anillo que crece y se apaga. */
+@keyframes ring-out {
+  from {
+    opacity: 0.45;
+  }
   to {
-    stroke-dashoffset: 0;
+    opacity: 0;
+    transform: scale(2.2);
   }
 }
 @keyframes spin {
@@ -470,11 +490,6 @@ body,
     opacity: 0;
   }
 }
-@keyframes flash-bg {
-  from {
-    background-color: var(--accent-soft);
-  }
-}
 @keyframes ping {
   0% {
     transform: scale(0.5);
@@ -484,15 +499,6 @@ body,
   100% {
     transform: scale(2);
     opacity: 0;
-  }
-}
-@keyframes sheen {
-  0% {
-    transform: translateX(-100%);
-  }
-  60%,
-  100% {
-    transform: translateX(100%);
   }
 }
 @keyframes menu-in {
@@ -515,23 +521,50 @@ body,
     transform: scaleX(0);
   }
 }
-@keyframes nudge-r {
-  20% {
-    transform: translateX(-7px);
+
+/* ----- Más contraste (lo pide el sistema; src/ui/look.ts): sin vidrio, con la letra y los bordes más marcados ----- */
+:root[data-contrast="more"] {
+  --text-2: color-mix(in srgb, var(--text) 95%, transparent);
+  --muted: color-mix(in srgb, var(--text) 90%, transparent);
+  --hint: var(--muted);
+  --faint: color-mix(in srgb, var(--text) 86%, transparent);
+  --hairline: color-mix(in srgb, var(--text) 32%, transparent);
+  --border: color-mix(in srgb, var(--text) 48%, transparent);
+  --border-strong: color-mix(in srgb, var(--text) 72%, transparent);
+  --field-line: var(--border-strong);
+}
+:root[data-contrast="more"] :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline-width: 3px;
+}
+
+/* Temas de contraste de Windows: el sistema quita sombras y fondos, así que el filo de cada pieza se dibuja, lo elegido lleva
+   el color de selección y las marcas de estado conservan el suyo. */
+@media (forced-colors: active) {
+  :is(.btn:not(.btn--ghost, .split-btn *), .split-btn, .newtask, .iconbtn.cbtn--send, .segmented, .sw, .bank-slot, .dopt, .well, .compose, .start-box, .reply-box textarea, .pop-menu, .cal, .dialog, .palette, .toast, .tip, .plan-pop, .dec, .waits, .att-box, .wcard, .me-b, .out, .team-card, .sk-card, .file-card, .con-card, .git-card, .mm-card, .lane-card, .rm-card, .proposal, .nav-panel, .now-panel, .lienzo, .vp):not(:focus-visible) {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
   }
-  45% {
-    transform: none;
+  :is([aria-current]:not([aria-current="false"]), [aria-selected="true"], [data-selected="true"], [aria-checked="true"]):not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
-  65% {
-    transform: translateX(-3px);
-  }
-  85% {
-    transform: none;
+  :is(.filo, .filo > i, .st-icon, .badge .ic, .sw::after, .bank-slot > i::before, .dopt .radio, .dopt .radio::after, .plan-dots > i) {
+    forced-color-adjust: none;
   }
 }
 
-/* ----- Movimiento reducido (Ajustes o el sistema; src/ui/look.ts): sin viajes; el estado cambia de golpe ----- */
-:root[data-motion="reduced"] :is(*, *::before, *::after) {
+/* ----- Movimiento reducido (Ajustes o el sistema; src/ui/look.ts): sin viajes; el estado cambia de golpe. `:is()` no acepta
+   seudoelementos: van sueltos. Sigue lo que es señal y no viaja: cuánto le queda a un aviso y el resalte de lo que llegó ----- */
+/* Quien no declara transición no la tiene: con el 1 ms de abajo todo cambiaría «a su paso», y lo que se hereda (el tamaño de la
+   letra) bajaría un nivel de la página por cuadro. Sin peso: cualquier transición declarada le gana. */
+:where(:root[data-motion="reduced"]) :where(*),
+:where(:root[data-motion="reduced"]) *::before,
+:where(:root[data-motion="reduced"]) *::after {
+  transition-property: none;
+}
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *:not(.flash-bg)::before,
+:root[data-motion="reduced"] *:not(.toast, .is-flash)::after {
   animation-duration: 1ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;

@@ -5,7 +5,7 @@
 .mr-line { display: grid; grid-template-columns: minmax(0, 1fr) auto 128px 76px; align-items: center; gap: 0 12px; min-height: 36px; }
 .mr-main { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 0 10px; min-width: 0; padding: 4px 0; border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .mr-main:hover .mr-name { text-decoration: underline; text-underline-offset: 3px; }
-.mr-main:focus-visible, .mr-head:focus-visible, .mr-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mr-main:focus-visible, .mr-head:focus-visible, .mr-title:focus-visible { outline-offset: 1px; }
 .mr-txt { display: grid; min-width: 0; }
 .mr-name { font-size: var(--fs-ui); overflow-wrap: anywhere; }
 .mr-txt small { font-size: var(--fs-meta); color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

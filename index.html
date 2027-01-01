@@ -1,10 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="es-MX">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/pilas.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tauri + React + Typescript</title>
+    <title>Pilas</title>
+    <!-- El tema y su fondo antes de la primera pintura: la hoja de estilos llega después y se veía blanco, luego de día.
+         Lo completa src/ui/look.ts; los colores son los de `--desk` (src/ui/tokens.css). -->
+    <script>
+      try {
+        var t = JSON.parse(localStorage.getItem("pilas-aspecto-2") || "{}").theme;
+        document.documentElement.dataset.theme = t === "day" || (t === "system" && !matchMedia("(prefers-color-scheme: dark)").matches) ? "day" : "night";
+      } catch (e) {
+        document.documentElement.dataset.theme = "night";
+      }
+    </script>
+    <style>
+      :where(html) { background: #d8dbee; color-scheme: light; }
+      :where(html[data-theme="night"]) { background: #292a43; color-scheme: dark; }
+    </style>
   </head>
 
   <body>

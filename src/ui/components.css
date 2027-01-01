@@ -178,7 +178,7 @@
   color: var(--text);
   background: var(--key-bg);
   box-shadow: var(--sh-key);
-  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-press) ease, background var(--t-quick) ease, color var(--t-quick);
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .btn:active {
   transform: translateY(1px) scale(0.985);
@@ -217,7 +217,7 @@
   box-shadow: var(--sh-kp-on);
 }
 .btn--danger {
-  color: var(--err);
+  color: var(--err-ink);
 }
 .btn--ghost,
 .btn--ghost:hover,
@@ -239,7 +239,6 @@
   font-size: var(--fs-meta);
 }
 .btn:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 .btn--ghost:focus-visible {
@@ -266,7 +265,7 @@
   box-shadow: none;
 }
 .is-calm .btn--primary {
-  transition: transform var(--t-move) var(--ease-spring), box-shadow var(--t-quick) ease, background var(--t-quick) ease, color var(--t-quick);
+  transition: transform var(--t-move) var(--ease-spring);
 }
 .btn.is-sending {
   pointer-events: none;
@@ -354,7 +353,6 @@
   font-size: var(--fs-ui);
   color: var(--text);
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .pop-menu > button:hover,
 .pop-menu:not([data-by="mouse"]) > button:focus {
@@ -413,7 +411,11 @@
   font: var(--w-read) var(--fs-meta)/1 var(--font);
   color: var(--muted);
   gap: 4px;
-  transition: color var(--t-quick), background var(--t-quick);
+}
+.select--quiet .select-btn::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
 }
 .select--quiet .select-btn:hover {
   color: var(--text);
@@ -554,16 +556,13 @@
   animation: pop-in var(--t-quick) var(--ease-out);
 }
 .select--quiet .select-btn {
-  transition: color var(--t-quick), background var(--t-quick), transform var(--t-press) ease;
+  transition: transform var(--t-press) var(--ease-out);
 }
 .select--quiet .select-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
 .pop-menu.is-list > button.is-selected .pop-check .ic {
   animation: rise-in var(--t-quick) var(--ease-out) both;
-}
-.pop-menu.is-list > button {
-  transition: background var(--t-quick);
 }
 .pop-menu .pop-empty {
   padding: 8px 10px;
@@ -584,7 +583,7 @@
   background: none;
   color: var(--muted);
   cursor: pointer;
-  transition: transform var(--t-press) var(--ease-out), background var(--t-quick), color var(--t-quick);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .iconbtn:is(:hover, .is-pressed) {
   background: var(--hover);
@@ -592,10 +591,6 @@
 }
 .iconbtn:active {
   transform: scale(0.95);
-}
-.iconbtn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 /* Ya está en la orilla: se apaga sin soltar el foco, para poder regresar. */
 .iconbtn[aria-disabled="true"] {
@@ -803,7 +798,6 @@
   box-shadow: var(--sh-well);
   font: inherit;
   font-size: var(--fs-ui);
-  transition: box-shadow var(--t-quick), background var(--t-quick);
 }
 .reply-box textarea:focus {
   outline: 2px solid var(--ring);
@@ -863,15 +857,10 @@
   text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;
   cursor: pointer;
-  transition: color var(--t-quick), text-decoration-color var(--t-quick);
 }
 .linkbtn:hover {
   color: var(--text);
   text-decoration-color: currentColor;
-}
-.linkbtn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* ----- Resultado en su lugar: un ícono que se dibuja y lo que pasó ----- */
@@ -894,9 +883,7 @@
   height: 22px;
   flex: none;
   stroke-width: 2.2;
-  stroke-dasharray: 32;
-  stroke-dashoffset: 32;
-  animation: draw 380ms var(--ease-out) 80ms forwards;
+  animation: pop-in var(--t-travel) var(--ease-spring) backwards;
 }
 .outcome.ok .oc {
   color: var(--ok);
@@ -944,11 +931,19 @@
 .bump {
   animation: bump var(--t-emph) var(--ease-spring);
 }
-.flash-bg {
-  animation: flash-bg 1400ms var(--ease-out);
-}
+/* Lo que acaba de llegar se enciende una vez y se apaga: una capa encima que solo cambia su opacidad. */
+.flash-bg,
 .is-flash {
   position: relative;
+}
+.flash-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--pick);
+  animation: flash-out var(--t-flash) var(--ease-out) forwards;
 }
 .is-flash::after {
   content: "";
@@ -1048,8 +1043,8 @@
   border-radius: var(--r-m);
   background: var(--note-bg);
   color: var(--note-ink);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
-  backdrop-filter: blur(20px) saturate(1.6);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
   font-size: var(--fs-ui);
   box-shadow: var(--sh-note);
   pointer-events: auto;
@@ -1085,7 +1080,7 @@
   font: var(--w-name) var(--fs-meta)/1.2 var(--font);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--t-quick), transform var(--t-press);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .toast-act:hover {
   background: var(--note-btn-hover);
@@ -1152,13 +1147,11 @@
 }
 button.fold-h {
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 button.fold-h:hover {
   background: var(--hover);
 }
 button.fold-h:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .fold-v {
@@ -1203,7 +1196,6 @@ button.fold-h:focus-visible {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .datef-btn.is-empty {
   color: var(--faint);
@@ -1246,7 +1238,7 @@ button.fold-h:focus-visible {
   color: var(--text);
 }
 .cal-quick > button.is-on {
-  background: var(--text-2);
+  background: var(--pick-ink);
   color: var(--lienzo-bg);
 }
 .cal-quick > button:last-child:not(:nth-child(3)) {
@@ -1285,7 +1277,6 @@ button.fold-h:focus-visible {
   font: var(--fs-ui)/1 var(--font);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .cal-grid > button:hover {
   background: var(--hover);
@@ -1298,11 +1289,10 @@ button.fold-h:focus-visible {
   color: var(--text);
 }
 .cal-grid > .is-on {
-  background: var(--text-2);
+  background: var(--pick-ink);
   color: var(--lienzo-bg);
 }
 :is(.datef-btn, .cal-quick > button, .cal-grid > button):focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 

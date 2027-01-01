@@ -29,7 +29,7 @@ export const PIECES: Array<[Material, string]> = [
   // Lo apagado no lleva color.
   ["clear", ".btn:disabled:not(.is-sending), .cbtn--send:disabled"],
   // Contestar desde Inicio.
-  ["teal", ".reply-box .btn--primary:not(:disabled)"],
+  ["teal", ".att-box .reply-box .btn--primary:not(:disabled)"],
   // Con varias tarjetas, solo se enciende la acción de la tarjeta donde estás.
   ["matte", ".is-calm:not(:hover, :focus-within) :is(.btn--primary:not(.split-btn *), .split-btn)"],
   // Acciones y lo encendido.
@@ -70,7 +70,7 @@ const NIGHT: Look = {
   scene: light("#6a5c70 #3b3a54 #23253a #12141f #2fa9b4 #a14d9c #5f4bd0 #b9aee8", 0.62),
   veil: 0.3,
   k: {
-    slab: mat("#37354b #282a40 #2d2d45 #362f53", 0.76, 0, 4, 13, 34, 36, 0.62, 0.42, 0.42, "#0b0b18", "#b9a4ff"),
+    slab: mat("#2b293c #1f2130 #232338 #292440", 1.02, 0, 4, 13, 34, 36, 0.62, 0.42, 0.42, "#0b0b18", "#b9a4ff"),
     clear: mat("#8f95c4 #8f95c4 #8f95c4 #8f95c4", 0.12, 0, 1.6, 12, 28, 15, 0.44, 0.34, 0.5, "#0c0c1a", "#a8b4ff"),
     matte: mat("#6f6990 #575272 #645e80 #4f4a6a", 0.58, 0, 5, 9, 14, 19, 0.5, 0.2, 0.5, "#0b0b18", "#cbbcff"),
     campo: mat("#7d7799 #706a8d #777193 #6b6588", 0.6, 0, 3.2, 9, 20, 19, 0.5, 0.2, 0.42, "#0b0b18", "#cbbcff"),
@@ -79,14 +79,14 @@ const NIGHT: Look = {
     teal: mat("#407480 #2c5a67 #518e8e #34676f", 0.76, 0.9, 3, 13, 26, 19, 0.66, 1, 0.8, "#2b4e57", "#b8f9ed"),
     solid: mat("#807bd8 #5a55c2 #6f68d3 #5551bd", 0.92, 0.6, 2, 10, 14, 13, 0.55, 0.4, 0.6, "#1d1c42", "#c9bcee"),
     aqua: mat("#5f97a8 #46538a #3f8794 #4d508f", 0.5, 0.3, 2.6, 15, 36, 19, 0.52, 0.8, 0.7, "#0c1624", "#86f2ff"),
-    aura: mat("#9c5049 #533f97 #7f3974 #246873", 0.68, 0.3, 2.6, 17, 42, 24, 0.55, 1, 0.7, "#140f2a", "#ff9fe0"),
+    aura: mat("#5e3435 #352b5e #4e2849 #1d434b", 0.96, 0.3, 2.6, 17, 42, 24, 0.55, 1, 0.7, "#140f2a", "#ff9fe0"),
   },
 };
 const DAY: Look = {
   scene: light("#ecebf5 #dcdcec #cbd0e6 #b0b5d3 #8fd3da #e3b4dc #b3a6f0 #ffffff", 0.5),
   veil: 0.12,
   k: {
-    slab: mat("#ffffff #f3f4fb #f6f5fc #fbf6fc", 0.5, 0, 4, 13, 30, 34, 0.3, 0.35, 0.26, "#6a6c98", "#ffffff"),
+    slab: mat("#ffffff #f3f4fb #f6f5fc #fbf6fc", 0.8, 0, 4, 13, 30, 34, 0.3, 0.35, 0.26, "#6a6c98", "#ffffff"),
     clear: mat("#ffffff #ffffff #ffffff #ffffff", 0.62, 0, 1.6, 12, 26, 14, 0.26, 0.34, 0.24, "#6a6c98", "#ffffff"),
     matte: mat("#ffffff #efeef9 #f7f6fd #e8e7f5", 0.86, 0, 5, 9, 14, 17, 0.34, 0.2, 0.24, "#63659a", "#ffffff"),
     campo: mat("#ffffff #ffffff #ffffff #fdfcff", 0.94, 0, 3.2, 9, 18, 17, 0.3, 0.2, 0.2, "#63659a", "#ffffff"),
@@ -142,7 +142,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
 
   // ───────────── Lienzo: dos capas que se turnan; cada nivel de vidrio ve la anterior ─────────────
   let W = 0, H = 0, D = 0, cap = 2;
-  let tex: WebGLTexture[] = [], fbo: WebGLFramebuffer[] = [];
+  let tex: WebGLTexture[] = [], /** Un marco por nivel: en el 0 se dibuja; los demás, cada uno la mitad del anterior, son lo borroso. */ fbo: WebGLFramebuffer[][] = [];
   function size() {
     const w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio || 1, cap);
     if (w === W && h === H && d === D) return;
@@ -150,7 +150,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     cv.width = Math.round(W * D);
     cv.height = Math.round(H * D);
     tex.forEach((x) => gl!.deleteTexture(x));
-    fbo.forEach((x) => gl!.deleteFramebuffer(x));
+    fbo.flat().forEach((x) => gl!.deleteFramebuffer(x));
     tex = [];
     fbo = [];
     for (let i = 0; i < 2; i++) {
@@ -160,11 +160,15 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
       gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR_MIPMAP_LINEAR);
       gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE);
       gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_T, gl!.CLAMP_TO_EDGE);
-      const f = gl!.createFramebuffer()!;
-      gl!.bindFramebuffer(gl!.FRAMEBUFFER, f);
-      gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, x, 0);
       tex.push(x);
-      fbo.push(f);
+      fbo.push(
+        [0, 1, 2, 3, 4].map((l) => {
+          const f = gl!.createFramebuffer()!;
+          gl!.bindFramebuffer(gl!.FRAMEBUFFER, f);
+          gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, x, l);
+          return f;
+        }),
+      );
     }
   }
 
@@ -313,13 +317,21 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     const U = { R: [W, H], L: [W * (-0.15 + 0.75 * lt.x), H * (-0.45 + 0.6 * lt.y)], Z: [W * (0.26 + 0.44 * lt.x), H * 0.45], t: t + 20, D, N: look.veil };
     gl!.viewport(0, 0, cv.width, cv.height);
     gl!.disable(gl!.BLEND);
-    gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbo[0]);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbo[0][0]);
     gl!.useProgram(scene.p);
     set(scene, { ...U, ck: look.scene[24], sy: 0 });
     gl!.uniform3fv(scene.u.k, look.scene.slice(0, 24));
     quad(scene, 0, 0, W, H);
     let a = 0;
-    const mip = (i: number) => (gl!.bindTexture(gl!.TEXTURE_2D, tex[i]), gl!.generateMipmap(gl!.TEXTURE_2D));
+    // No con `generateMipmap`: en WebKit le cuesta unos 84 MB al proceso de gráficos.
+    const mip = (i: number) => {
+      for (let l = 1; l < 5; l++) {
+        gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, fbo[i][l - 1]);
+        gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, fbo[i][l]);
+        gl!.blitFramebuffer(0, 0, cv.width >> (l - 1), cv.height >> (l - 1), 0, 0, cv.width >> l, cv.height >> l, gl!.COLOR_BUFFER_BIT, gl!.LINEAR);
+      }
+      gl!.bindTexture(gl!.TEXTURE_2D, tex[i]);
+    };
     mip(0);
     gl!.useProgram(glass.p);
     set(glass, { ...U, X: 0.7, rp: [rip.x, rip.y, Math.min(9, t - rip.t)] });
@@ -331,10 +343,10 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     }
     for (const z of [...new Set(seen.map((s) => s.i.z))].sort((x, y) => x - y)) {
       const s = 1 - a;
-      gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, fbo[a]);
-      gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, fbo[s]);
+      gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, fbo[a][0]);
+      gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, fbo[s][0]);
       gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, cv.width, cv.height, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
-      gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbo[s]);
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbo[s][0]);
       gl!.bindTexture(gl!.TEXTURE_2D, tex[a]);
       gl!.enable(gl!.BLEND);
       gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
@@ -398,7 +410,8 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     if (dead) return;
     if (dirty && collect()) stale = true;
     const row = drew, every = pace(), now = place();
-    drew = stale || ms < until || (!!every && ms - last > every - 2) || moved(now);
+    // La luz tras el cursor es suave: con 60–80 cuadros basta, aunque el monitor dé más. Lo que se mueve de lugar va a todos.
+    drew = stale || (ms < until && ms - last > 12.5) || (!!every && ms - last > every - 2) || moved(now);
     if (drew) draw(ms, row, now);
     plan();
   }

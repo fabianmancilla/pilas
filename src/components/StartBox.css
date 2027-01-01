@@ -12,10 +12,9 @@
   border-radius: var(--r-m);
   background: var(--card);
   box-shadow: var(--sh-card);
-  transition: box-shadow var(--t-quick);
 }
 .start-box:focus-within {
-  box-shadow: var(--sh-card), var(--focus-halo);
+  outline: 1.5px solid var(--field-line);
 }
 .start-box.is-drop {
   outline: 2px dashed var(--ring);
@@ -79,13 +78,11 @@
   font: var(--fs-ui)/1.4 var(--font);
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick);
 }
 .start-hit:hover {
   background: var(--pick);
 }
 .start-hit:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .start-hit > .ic {

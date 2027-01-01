@@ -63,7 +63,10 @@ const FRAME = 1000 / 165;
 let clock = 1000, uid = 1, focus = true;
 let mutate = (_: unknown[]) => {}, frames = 0, shown: number[][] = [], boxes: number[][] = [];
 const timers = new Map<number, { at: number; f: () => void }>(), rafs = new Map<number, (ms: number) => void>();
-const still = { matches: false, addEventListener() {} };
+/** «Reducir movimiento» del sistema: cambia y avisa (look.ts guarda lo que dice el aviso). */
+const hears: Array<(e: { matches: boolean }) => void> = [];
+const still = { matches: false, addEventListener: (_: string, f: (e: { matches: boolean }) => void) => void hears.push(f) };
+const setStill = (matches: boolean) => ((still.matches = matches), hears.forEach((f) => f({ matches })));
 const win = Object.assign(new EventTarget(), {
   setTimeout: (f: () => void, ms = 0) => (timers.set(++uid, { at: clock + ms, f }), uid),
 });
@@ -168,13 +171,13 @@ check("y entra a 60 cuadros por segundo", r.fps >= 45 && r.fps <= 90, r);
 run(1000);
 pointer("pointermove", 500, 300);
 r = run(300, 30, (n) => pointer("pointermove", 500 + n * 9, 300));
-check("la luz sigue al cursor a cuadro completo", r.fps > 160, r);
+check("la luz sigue al cursor a unos 80 cuadros por segundo: más no se nota y cuesta el doble", r.fps >= 55 && r.fps <= 95, r);
 run(700);
 r = run(2000);
 check("y vuelve al reposo cuando para", r.fps <= rest.fps + 1, r);
 
 // Movimiento reducido: la luz no avanza, así que nada se dibuja solo.
-still.matches = true;
+setStill(true);
 pieces = [...pieces, drop];
 attr(drop, "class");
 run(1000);
@@ -184,7 +187,7 @@ drop.vars["--k"] = "0.6";
 attr(drop, "style");
 r = run(1000);
 check("y el nivel de una gota es un cambio", r.frames === 1, r);
-still.matches = false;
+setStill(false);
 
 stop();
 r = run(1000, 60, () => pointer("pointermove", 10, 10));
