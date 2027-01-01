@@ -927,7 +927,7 @@ fn one<T>(mut hits: Vec<T>, what: &str, wanted: &str, show: impl Fn(&T) -> (&Str
 /// La tarea de esta conversación está trabajando: moverla, empezarla o borrarla le toca al usuario.
 fn mine(here: &Here, t: &Task) -> R<()> {
     if t.id == here.task.id {
-        return Err("Esa tarea es esta conversación: al terminar tu turno queda en revisión, y el usuario la marca hecha o la elimina.".into());
+        return Err("Esa tarea es esta conversación: al terminar tu turno queda entregada, y el usuario la cierra o la elimina.".into());
     }
     Ok(())
 }

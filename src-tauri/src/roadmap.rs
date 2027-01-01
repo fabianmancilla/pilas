@@ -338,7 +338,7 @@ fn write_milestone(out: &mut String, m: &Milestone, tasks: &[Task]) {
 fn task_line(t: &Task) -> String {
     let state = match t.status {
         TaskStatus::Doing => " _(en curso)_",
-        TaskStatus::Review => " _(en revisión)_",
+        TaskStatus::Review => " _(entregada)_",
         TaskStatus::Next => " _(siguiente)_",
         _ => "",
     };
@@ -864,17 +864,6 @@ impl Db {
 
 // ─────────────────── La conversación de planeación ───────────────────
 
-fn status_es(s: TaskStatus) -> &'static str {
-    match s {
-        TaskStatus::Backlog => "backlog",
-        TaskStatus::Next => "siguiente",
-        TaskStatus::Doing => "en curso",
-        TaskStatus::Review => "en revisión",
-        TaskStatus::Done => "hecha",
-        TaskStatus::Archived => "archivada",
-    }
-}
-
 /// La ruta de hoy en texto para el modelo, con los ids de Pilas (para mover o reutilizar lo que ya
 /// existe). Las hechas solo dentro de sus hitos; las pendientes sin hito, hasta 40.
 pub fn route_digest(db: &Db, project_id: &str) -> R<String> {
@@ -894,7 +883,7 @@ pub fn route_digest(db: &Db, project_id: &str) -> R<String> {
             out.push_str(&format!("- [{}] {} · {}/{}{date}\n", m.id, m.title, m.done, m.total));
             let mine: Vec<&Task> = tasks.iter().filter(|t| t.milestone_id.as_deref() == Some(m.id.as_str())).collect();
             for t in mine.iter().take(15) {
-                out.push_str(&format!("  - [{}] {} ({})\n", t.id, t.title, status_es(t.status)));
+                out.push_str(&format!("  - [{}] {} ({})\n", t.id, t.title, t.status.label()));
             }
             if mine.len() > 15 {
                 out.push_str(&format!("  - …y {} más\n", mine.len() - 15));
@@ -907,7 +896,7 @@ pub fn route_digest(db: &Db, project_id: &str) -> R<String> {
     } else {
         out.push_str("Sin hito (pendientes):\n");
         for t in loose.iter().take(40) {
-            out.push_str(&format!("- [{}] {} ({})\n", t.id, t.title, status_es(t.status)));
+            out.push_str(&format!("- [{}] {} ({})\n", t.id, t.title, t.status.label()));
         }
         if loose.len() > 40 {
             out.push_str(&format!("- …y {} más\n", loose.len() - 40));
@@ -1034,7 +1023,7 @@ fn week_of(db: &Db, memory: Option<&Connection>, project: Project, since: i64, n
     let stale = stale
         .iter()
         .take(10)
-        .map(|t| format!("[{}] {}{} · {}, {} días sin moverse", t.id, t.title, in_milestone(&t.milestone_id), status_es(t.status), (now - t.updated_at) / DAY_MS))
+        .map(|t| format!("[{}] {}{} · {}, {} días sin moverse", t.id, t.title, in_milestone(&t.milestone_id), t.status.label(), (now - t.updated_at) / DAY_MS))
         .collect();
     // Los episodios de la retrospectiva: qué se pidió, qué se logró, qué quedó (uno por conversación).
     let episodes = match memory {

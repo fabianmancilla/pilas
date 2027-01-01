@@ -188,7 +188,7 @@ const NOTICE: Record<string, string> = { permission: "pide permiso", question: "
 function noticeInApp(items: InboxItem[]) {
   const route = currentRoute();
   if (route.kind === "home") return;
-  const fresh = items.filter((i) => NOTICE[i.kind] && !i.resolvedAt && !(route.kind === "task" && route.id === i.taskId));
+  const fresh = items.filter((i) => NOTICE[i.kind] && !i.resolvedAt && !(i.taskId && onScreen(i.taskId)));
   if (!fresh.length) return;
   const name = (i: InboxItem) => `«${short((i.taskId && state.tasks[i.taskId]?.title) || i.title)}»`;
   const first = fresh[0];
@@ -378,9 +378,9 @@ export async function putAway(list: Task[], to: "done" | "archived", after?: () 
   const one = moved.length === 1, what = nameThem(moved);
   const undo = () =>
     void each(moved, async ({ task, run }) => {
-      if (!run) return moveTaskNoted(task.id, task.status);
+      if (!run) return moveTaskNoted(task.id, task.status, task.position);
       if (to === "archived") await moveTask(task.id, "done");
-      await runReopen(run.id).then((r) => noteRun(r.run, r.task));
+      await runReopen(run.id, task.position).then((r) => noteRun(r.run, r.task));
     }).then(tell);
   if (moved.length) notify(to === "done" ? `Cerraste ${what}.` : `Archivaste ${what}. ${one ? "Sale de las listas; su conversación se conserva." : "Salen de las listas; sus conversaciones se conservan."}`, { undo });
   tell();
@@ -558,7 +558,7 @@ function onEvent(ev: AppEvent) {
       noticeInApp(ev.items);
       return;
     case "unread":
-      giveBack(ev.taskId, ev.texts);
+      giveBack(ev.taskId, ev.texts, ev.resend);
       if (onScreen(ev.taskId)) notify("Lo que no alcanzó a leer regresó a la caja.");
       else notify(`«${short(state.tasks[ev.taskId]?.title ?? "Una conversación")}» no alcanzó a leer lo último que le escribiste: está en su caja.`, { action: { label: "Abrir", run: () => navigate({ kind: "task", id: ev.taskId }) } });
       return;

@@ -910,7 +910,6 @@ function endTurn(error?: string) {
   flushHeld();
   for (const [id, name] of [...openTools]) finishTool(id, name, INTERRUPTED, true);
   if (t.aborted) friction(stopped());
-  if (unread.length) custom("pilas-unread", { last: unread.length });
   t.abort.abort();
   send({ type: "agent_end", messages: [] });
   send({ type: "agent_settled", aborted: t.aborted });
@@ -924,6 +923,7 @@ function recordUser(text: string, images: PiImage[] = []) {
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
   unread.push(user);
+  custom("pilas-unread", { last: unread.length }); // por si Pilas se cierra antes de que lo reciba
 }
 
 function startTurn(text: string, images: PiImage[] = []) {
@@ -996,9 +996,8 @@ async function onCommand(c: any) {
       while (turn?.aborted) await turn.closed.promise;
       const images = imagesOf(c);
       if (!turn) {
-        respond(id, type, { disposition: "started" });
-        startTurn(message, images);
-        return;
+        startTurn(message, images); // ya en la conversación cuando dice que lo tiene: si se cae ahí, Pilas se lo vuelve a dar
+        return respond(id, type, { disposition: "started" });
       }
       // Trabajando: «steer» corta lo que hace y sigue con esto (retomando el hilo); si no, a la fila.
       if (c.streamingBehavior === "steer") {

@@ -84,14 +84,18 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
   // Con su proceso cerrado (lleva rato quieta, o acabas de abrir Pilas) nadie publica la foto: las notas que
   // usó la última vez salen de la memoria.
   const [past, setPast] = useState<MemoryNoteView[]>([]);
+  /** Lo que se dice mientras no se sabe cuáles usó. */
+  const [blank, setBlank] = useState("");
   const live = !!mem;
   useEffect(() => {
     setPast([]);
+    setBlank("");
     if (live || !sessionFile) return;
     let alive = true;
+    setBlank("leyendo…");
     memoryUsed(sessionFile).then(
-      (r) => alive && setPast(r?.notes ?? []),
-      () => undefined, // Pilas de antes: sin la operación
+      (r) => alive && (setPast(r?.notes ?? []), setBlank("")),
+      () => alive && setBlank("no se pudo leer"),
     );
     return () => {
       alive = false;
@@ -105,7 +109,7 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
   const fresh = learned.length;
   const failed = !job && (!!done?.error || !!stored?.failed || !!stored?.result?.error);
   const said = [notes.length && plural(notes.length, "nota usada", "notas usadas"), fresh && plural(fresh, "lección nueva", "lecciones nuevas")].filter(Boolean).join(" · ");
-  const value = job ? (job.state === "running" ? "repasando…" : "en cola") : failed ? "falló el repaso" : mem?.off ? "apagada" : said || "nada nuevo";
+  const value = job ? (job.state === "running" ? "repasando…" : "en cola") : failed ? "falló el repaso" : mem?.off ? "apagada" : said || blank || "nada nuevo";
   const status = done?.error
     ? retroSummary(null, done.error)
     : stored

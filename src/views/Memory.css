@@ -621,8 +621,10 @@ ul.mm-core > li::marker {
   color: var(--text);
 }
 .mm-tag {
+  min-width: 0;
   font: var(--w-read) var(--fs-meta) var(--mono);
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 .mm-tag.is-edit {
   display: inline-flex;
@@ -885,6 +887,11 @@ ul.mm-core > li::marker {
   width: 15px;
   height: 15px;
   color: var(--ok);
+}
+/* En una ventana baja se desplaza ella: su encabezado siempre queda a la mano. */
+.mm-bring {
+  max-width: 860px;
+  overflow: auto;
 }
 .mm-bring.is-drag {
   outline: 2px solid var(--accent);

@@ -13,6 +13,7 @@ import { addConnector, bringConnectors, cancelConnectorLogin, checkConnectors, e
 import { connectorLabel, projectAt, readEnv, toggleWhere, whereLabel, whereNames, type Connector, type ConnectorCheck, type FoundConnector } from "../work/connectors";
 import { useWork } from "../work/store";
 import { usePanel } from "../ui/focus";
+import { openLink } from "../ui/link";
 import "./Connectors.css";
 
 const ALL = "*";
@@ -48,20 +49,23 @@ export function ConnectorsSection() {
   /** Cada cambio espera al anterior: escriben el mismo archivo. */
   const saving = useRef<Promise<unknown>>(Promise.resolve());
 
+  /** Si no se pudo probar ninguno, lo dice cada uno con su «Reintentar» en vez de quedarse en «probando…». */
+  const names = useRef<string[]>([]);
   const check = useCallback(async (name?: string) => {
     setChecks((c) => (name ? { ...c, [name]: undefined } : {}));
     try {
       const got = await checkConnectors(name);
       if (alive.current) setChecks((c) => ({ ...c, ...Object.fromEntries(got.map((x) => [x.name, x])) }));
     } catch (e) {
-      if (name && alive.current) setChecks((c) => ({ ...c, [name]: { name, state: "error", tools: [], error: errText(e) } }));
-      else toastError(e);
+      const why = errText(e);
+      if (alive.current) setChecks((c) => ({ ...c, ...Object.fromEntries((name ? [name] : names.current).map((n) => [n, { name: n, state: "error" as const, tools: [], error: why }])) }));
     }
   }, []);
   const load = useCallback(async () => {
     const r = await listConnectors();
     if (!alive.current) return;
     setList(r.servers);
+    names.current = r.servers.map((c) => c.name);
     setErrors(r.errors);
     void foundConnectors().then((f) => alive.current && setFound(f), () => undefined);
   }, []);
@@ -245,7 +249,7 @@ function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onScope, o
             {signing.url ? "Autoriza en tu navegador" : "Abriendo el navegador…"}
           </span>
           {signing.url && (
-            <Button size="sm" variant="ghost" onClick={() => void openUrl(signing.url!)}>
+            <Button size="sm" variant="ghost" onClick={() => openLink(signing.url!)}>
               Abrir otra vez
             </Button>
           )}

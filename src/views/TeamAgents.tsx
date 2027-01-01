@@ -12,7 +12,7 @@ import { Markdown } from "../components/Markdown";
 import { fmtSince } from "../components/ui";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { cantRead, Empty, AgentFigure, Button, Fold, Icon, leaves, notify, rovingKeys, Segmented, Select, tabStop, useFlip, ViewBody, ViewTabs, Tag } from "../ui";
+import { cantRead, Empty, AgentFigure, Button, Fold, Icon, leaves, notify, rovingKeys, Segmented, Select, tabStop, useFlip, ViewBody, ViewTabs, Tag, useTall } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -34,12 +34,13 @@ import {
   type TestRun,
 } from "../work/api";
 import { useModels } from "../work/catalog";
+import { drafts as typed, useDraft } from "../work/drafts";
 import { BUILTIN_FACE, figureOf, figureText, freshFigure, HUE_NAME, SHAPE_NAME, SHAPES, type Figure } from "../work/figures";
 import { useWork } from "../work/store";
 import { agentsNeedRestart, CLI_PROVIDERS, modelName, reloadAgents, useAgentList, useAgentsError } from "../work/workers";
 import { providerName } from "../work/providers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
-import { QUIT_FROM } from "../ui/keys";
+import { modKey, QUIT_FROM } from "../ui/keys";
 
 const CAPS: Record<AgentCaps, [string, string]> = {
   mirar: ["Solo mirar", "Leer, buscar y comandos que no cambian nada. Lo demás se le niega sin preguntarte."],
@@ -126,9 +127,10 @@ export function AgentsTab({ open }: { open?: string }) {
 }
 
 function AgentList({ list, error, reload, old }: { list: AgentItem[] | null; error: string | null; reload: () => void; old: boolean }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft("agente-nuevo");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  useTall(ref, text);
   const projects = useWork((s) => s.projects);
   const mine = list ?? [];
   const overridden = new Set(mine.map((a) => a.builtin).filter(Boolean));
@@ -148,7 +150,7 @@ function AgentList({ list, error, reload, old }: { list: AgentItem[] | null; err
         def: withFigure({ ...blank(), label: d.label, description: d.description, instructions: d.instructions, caps: d.caps, thinking: d.thinking, maxTurns: d.maxTurns }, list),
         testTask: d.testTask,
       };
-      setText("");
+      if (typed.get("agente-nuevo")?.trim() === t) setText("");
       // Tarda: si ya te fuiste de la lista de agentes, no te saca de donde estás.
       const r = currentRoute();
       if (r.kind === "team" && (r.tab ?? "agents") === "agents" && !r.agent) openNewDraft(entry);
@@ -311,11 +313,14 @@ function AgentList({ list, error, reload, old }: { list: AgentItem[] | null; err
 
 // ─────────────────────────── Un agente ───────────────────────────
 
+/** La tarea con que lo pruebas, aparte: escribirla no lo deja «sin guardar». */
+const tasksOf = new Map<string, string>();
+
 function AgentDetail({ id, list, error, reload }: { id: string; list: AgentItem[] | null; error: string | null; reload: () => Promise<AgentItem[]> }) {
   const builtin = id.startsWith("serie:") ? BUILTINS.find((b) => `serie:${b.type}` === id) : undefined;
   const saved = useMemo(() => (builtin || isDraftId(id) ? null : (list?.find((a) => (a.path ?? a.name) === id) ?? null)), [builtin, id, list]);
   const [def, setDef] = useState<AgentDef | null>(() => drafts.get(id)?.def ?? null);
-  const [testTask, setTestTask] = useState(() => drafts.get(id)?.testTask ?? "");
+  const [testTask, setTestTask] = useState(() => drafts.get(id)?.testTask ?? tasksOf.get(id) ?? "");
   const [saving, setSaving] = useState(false);
   /** Con poco ancho no caben lado a lado: cuál se ve. */
   const [part, setPart] = useState<"def" | "test">("def");
@@ -326,9 +331,17 @@ function AgentDetail({ id, list, error, reload }: { id: string; list: AgentItem[
     if (saved) setDef({ ...saved });
   }, [saved, def, builtin]);
   // Guardar el borrador al salir y en cada cambio (sin preguntas al cambiar de vista).
+  // Su archivo cambió por fuera y no lo tocaste: el nuevo.
+  const [was, setWas] = useState(saved);
+  if (was !== saved) {
+    setWas(saved);
+    if (saved && was && def && shape(def) === shape(was)) setDef({ ...saved });
+  }
   useEffect(() => {
     if (!def) return;
-    if (saved && shape(def) === shape(saved) && !testTask) drafts.delete(id);
+    if (testTask) tasksOf.set(id, testTask);
+    else tasksOf.delete(id);
+    if (saved && shape(def) === shape(saved)) drafts.delete(id);
     else drafts.set(id, { def, testTask });
   }, [def, testTask, id, saved]);
 
@@ -392,7 +405,7 @@ function AgentDetail({ id, list, error, reload }: { id: string; list: AgentItem[
     : [];
 
   return (
-    <div className="ag-wrap">
+    <div className="ag-wrap" onKeyDown={(e) => modKey(e) && e.key === "Enter" && dirty && !saving && (e.preventDefault(), void save())}>
       <div className="ag-head">
         <div className="ag-crumb">
           <button type="button" onClick={() => navigate({ kind: "team", tab: "agents" })}>
@@ -410,7 +423,7 @@ function AgentDetail({ id, list, error, reload }: { id: string; list: AgentItem[
               Descartar<span className="ag-opt"> cambios</span>
             </Button>
           )}
-          <Button variant={dirty ? "primary" : "secondary"} disabled={!dirty} sending={saving} onClick={() => void save()}>
+          <Button variant={dirty ? "primary" : "secondary"} disabled={!dirty} kbd="Ctrl Enter" sending={saving} onClick={() => void save()}>
             Guardar
           </Button>
         </div>
@@ -569,7 +582,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
       <div className="ag-two">
         <div className="form-field">
           <label htmlFor="f-model">Modelo</label>
-          <Select variant="button" className="team-model" ariaLabel="Modelo" value={def.model ?? ""} onChange={(v) => set({ model: v || null })} options={[{ value: "", label: "El de la tarea" }, ...models.map((m) => ({ value: m, label: modelName(m), group: providerName(m.slice(0, m.indexOf("/"))) }))]} />
+          <Select id="f-model" variant="button" className="team-model" ariaLabel="Modelo" value={def.model ?? ""} onChange={(v) => set({ model: v || null })} options={[{ value: "", label: "El de la tarea" }, ...models.map((m) => ({ value: m, label: modelName(m), group: providerName(m.slice(0, m.indexOf("/"))) }))]} />
         </div>
         <div className="form-field">
           <label id="f-think-lbl">Pensamiento</label>
@@ -615,7 +628,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         </div>
         <div className="form-field">
           <label htmlFor="f-scope">Vale en</label>
-          <Select variant="button" className="team-model" ariaLabel="Vale en" value={def.projectId ?? ""} onChange={(v) => set({ projectId: v || null })} options={[{ value: "", label: "Todos los proyectos" }, ...projects.map((p) => ({ value: p.id, label: `Solo en ${p.name}` }))]} />
+          <Select id="f-scope" variant="button" className="team-model" ariaLabel="Vale en" value={def.projectId ?? ""} onChange={(v) => set({ projectId: v || null })} options={[{ value: "", label: "Todos los proyectos" }, ...projects.map((p) => ({ value: p.id, label: `Solo en ${p.name}` }))]} />
         </div>
       </div>
     </div>
@@ -679,13 +692,20 @@ function Probe({
   // Mientras corre, seguirla.
   useEffect(() => {
     if (!run || run.done) return;
+    let misses = 0;
     const t = setInterval(() => {
       void agentTestStatus(run.id)
         .then((r) => {
+          misses = 0;
           setRun(r);
           if (r.done) loadPast();
         })
-        .catch(() => undefined);
+        .catch((e) => {
+          if (++misses < 5) return;
+          clearInterval(t);
+          setRun(null);
+          notify(cantRead("cómo va la prueba", e), { tone: "error" });
+        });
     }, 800);
     return () => clearInterval(t);
   }, [run, loadPast]);
@@ -720,7 +740,7 @@ function Probe({
         </div>
         <div className="form-field">
           <label htmlFor="t-where">Dónde</label>
-          <Select variant="button" className="team-model" ariaLabel="Dónde" value={where} onChange={setWhere} options={[...projects.map((p) => ({ value: p.id, label: `Copia de ${p.name}` })), { value: "", label: "Carpeta vacía" }]} />
+          <Select id="t-where" variant="button" className="team-model" ariaLabel="Dónde" value={where} onChange={setWhere} options={[...projects.map((p) => ({ value: p.id, label: `Copia de ${p.name}` })), { value: "", label: "Carpeta vacía" }]} />
         </div>
         <div className="form-field">
           <label>

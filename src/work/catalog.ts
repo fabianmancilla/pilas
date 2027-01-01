@@ -9,6 +9,7 @@ import { setClaudeNames } from "./workers";
 let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
 let failed: string | null = null;
+let tries = 0;
 const listeners = new Set<() => void>();
 
 /** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado, o al llegar `modelsChanged`).
@@ -28,8 +29,9 @@ function load(refresh = false) {
       listeners.forEach((l) => l());
     })
     .catch((e) => {
-      loading = null; // se reintenta en el siguiente uso
+      loading = null; // se reintenta en el siguiente uso, y solo mientras no haya ninguno
       failed = String(e);
+      if (!catalog && ++tries < 6) setTimeout(() => !catalog && void load(), 2000 * tries);
       listeners.forEach((l) => l());
     });
   return loading;

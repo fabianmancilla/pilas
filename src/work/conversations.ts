@@ -6,13 +6,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useBeside, useRoute } from "../nav";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { useTick } from "../components/ui";
+import { cantRead } from "../ui";
 import { GENERAL, listTasks, type Task } from "./api";
 import { convOf, freshest, isOpen, menuGroups, type Conv, type ConvState, type MenuGroup } from "./menu";
 import { useNeeds } from "./needs";
 import { leftUnseen, seenAt, useSeenVersion } from "./seen";
 import { useWork, type RunEntry } from "./store";
 
-export type Conversations = { groups: MenuGroup[]; all: Conv[]; ready: boolean };
+export type Conversations = { groups: MenuGroup[]; all: Conv[]; ready: boolean; failed: string | null };
 
 export function useConversations(): Conversations {
   const route = useRoute();
@@ -24,11 +25,12 @@ export function useConversations(): Conversations {
   const seen = useSeenVersion();
   const needs = useNeeds();
   const [open, setOpen] = useState<Task[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     void listTasks({ statuses: ["doing", "review"] })
-      .then((l) => alive && setOpen(l))
-      .catch(() => alive && setOpen((o) => o ?? []));
+      .then((l) => alive && (setOpen(l), setFailed(null)))
+      .catch((e) => alive && (setOpen((o) => o ?? []), setFailed(cantRead("tus conversaciones", e))));
     return () => {
       alive = false;
     };
@@ -65,9 +67,9 @@ export function useConversations(): Conversations {
     };
     const all = [...tasks.values()].filter(isOpen).map((t) => convOf(t, last.get(t.id)?.run ?? null, ctx));
     const groups = menuGroups(projects, all, GENERAL);
-    return { groups, all: groups.flatMap((g) => g.convs), ready: open !== null };
+    return { groups, all: groups.flatMap((g) => g.convs), ready: open !== null, failed };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, known, last, needs, background, projects, openId, seen, minute]);
+  }, [open, failed, known, last, needs, background, projects, openId, seen, minute]);
 }
 
 /** Lo que un lector de pantalla oye de tus conversaciones: que una terminó, falló o te necesita. Lo demás es ruido. */
@@ -81,7 +83,7 @@ export function useNews({ all, ready }: Conversations): string {
     const said = all.flatMap((c) => {
       const was = had?.get(c.task.id);
       if (!was || was === c.st) return [];
-      return c.st === "turn" ? [`Tu turno: ${c.task.title}`] : c.st === "fail" ? [`Falló: ${c.task.title}`] : was === "work" && c.st !== "queue" ? [`Terminó: ${c.task.title}`] : [];
+      return c.st === "turn" ? [`Tu turno: ${c.task.title}`] : c.st === "fail" ? [`Falló: ${c.task.title}`] : was === "work" && c.st !== "queue" ? [`${c.run?.state === "stopped" ? "Detenida" : "Terminó"}: ${c.task.title}`] : [];
     });
     // La misma noticia dos veces seguidas se vuelve a oír solo si el texto cambia.
     const text = said.join(". ");

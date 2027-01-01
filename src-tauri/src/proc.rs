@@ -56,12 +56,15 @@ pub struct Handlers {
 
 /// Lo que contesta `request` si el proceso muere con la respuesta pendiente.
 pub const GONE: &str = "Pi terminó antes de responder";
+/// Y con lo que empieza su error si no contesta a tiempo.
+pub const SILENT: &str = "Pi no respondió";
 
 type Pending = Arc<StdMutex<HashMap<String, oneshot::Sender<Value>>>>;
 
 pub struct PiProc {
     pub pid: u32,
-    stdin: Mutex<ChildStdin>,
+    /// `None`: se quedó a medias escribiéndole (dejó de leer); media línea no le sirve a nadie, así que su entrada se cierra.
+    stdin: Mutex<Option<ChildStdin>>,
     pending: Pending,
     next_id: AtomicU64,
     kill_tx: StdMutex<Option<oneshot::Sender<()>>>,
@@ -189,7 +192,7 @@ impl PiProc {
 
         Ok(Arc::new(PiProc {
             pid,
-            stdin: Mutex::new(stdin),
+            stdin: Mutex::new(Some(stdin)),
             pending,
             next_id: AtomicU64::new(1),
             kill_tx: StdMutex::new(Some(kill_tx)),
@@ -204,18 +207,15 @@ impl PiProc {
         obj.insert("id".into(), Value::String(id.clone()));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), tx);
-        if let Err(e) = self.send(&command).await {
+        let answer = async {
+            self.send(&command).await?;
+            rx.await.map_err(|_| GONE.to_string())
+        };
+        let r = tokio::time::timeout(timeout, answer).await.unwrap_or_else(|_| Err(format!("{SILENT} en {} s", timeout.as_secs())));
+        if r.is_err() {
             self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
-            return Err(e);
         }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(resp)) => Ok(resp),
-            Ok(Err(_)) => Err(GONE.into()),
-            Err(_) => {
-                self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
-                Err(format!("Pi no respondió en {} s", timeout.as_secs()))
-            }
-        }
+        r
     }
 
     /// Registro sin respuesta esperada (p. ej. `extension_ui_response`).
@@ -223,8 +223,11 @@ impl PiProc {
         let mut line = serde_json::to_vec(record).map_err(|e| e.to_string())?;
         line.push(b'\n');
         let mut stdin = self.stdin.lock().await;
-        stdin.write_all(&line).await.map_err(|e| format!("no pude escribir a Pi: {e}"))?;
-        stdin.flush().await.map_err(|e| format!("no pude escribir a Pi: {e}"))
+        let mut pipe = stdin.take().ok_or("Pi dejó de leer lo que se le manda")?;
+        pipe.write_all(&line).await.map_err(|e| format!("no pude escribir a Pi: {e}"))?;
+        pipe.flush().await.map_err(|e| format!("no pude escribir a Pi: {e}"))?;
+        *stdin = Some(pipe);
+        Ok(())
     }
 
     /// Mata el proceso (y su árbol); `on_exit` llega después.

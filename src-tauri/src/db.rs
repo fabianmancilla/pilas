@@ -6,6 +6,7 @@
 //! - Las reglas de estado viven en `model.rs`; aquí solo se aplican dentro de una transacción.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{SystemTime, UNIX_EPOCH},
@@ -289,8 +290,10 @@ const MIGRATIONS: &[&str] = &[
     );
     ",
     // 12 — Deshacer el cierre (`run_reopen`): cómo estaba la ejecución al cerrarse, la cierre quien la cierre.
-    //      NULL: se cerró antes de esta versión.
+    //      NULL: se cerró antes de esta versión. Y lo que le escribiste y todavía no lee (`unread`, textos en JSON): si
+    //      Pilas se cierra, vuelve a su caja (pool.rs).
     "
+    ALTER TABLE runs ADD COLUMN unread TEXT;
     ALTER TABLE runs ADD COLUMN closed_from TEXT;
     CREATE TRIGGER runs_closed AFTER UPDATE OF state ON runs WHEN new.state = 'closed' AND old.state <> 'closed' BEGIN
       UPDATE runs SET closed_from = old.state WHERE id = new.id;
@@ -1620,8 +1623,8 @@ impl Db {
 
     /// Deshacer el cierre: la ejecución vuelve a como estaba y su tarea, de hecha a donde le toca, juntas. Lo cerrado antes
     /// de la migración 12 no dice cómo estaba: a revisión. Solo el último intento de la tarea (si ya hay otro, no hay nada
-    /// que deshacer).
-    pub fn run_reopen(&self, run_id: &str) -> R<(Run, Task)> {
+    /// que deshacer). `position`: el lugar que tenía en su columna; sin él, al final.
+    pub fn run_reopen(&self, run_id: &str, position: Option<f64>) -> R<(Run, Task)> {
         let mut conn = self.lock();
         let tx = conn.transaction().map_err(err)?;
         let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
@@ -1635,7 +1638,7 @@ impl Db {
         let was: Option<RunState> = tx.query_row("SELECT closed_from FROM runs WHERE id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
         let to = run_transition(run.state, RunEvent::Reopen { was: was.unwrap_or(RunState::Review) }).map_err(|e| e.to_string())?;
         tx.execute("UPDATE runs SET state = ?2 WHERE id = ?1", params![run_id, to]).map_err(err)?;
-        let task = apply_task_event(&tx, &run.task_id, TaskEvent::Reopen { delivered: to == RunState::Review }, None)?;
+        let task = apply_task_event(&tx, &run.task_id, TaskEvent::Reopen { delivered: to == RunState::Review }, position)?;
         let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
         tx.commit().map_err(err)?;
         Ok((run, task))
@@ -1668,6 +1671,25 @@ impl Db {
         .map_err(err)?;
         tx.commit().map_err(err)?;
         Ok(task)
+    }
+
+    /// Lo que le escribiste a una ejecución y todavía no lee. No va en `Run`: solo sirve si Pilas se cierra (pool.rs). Si se va
+    /// la luz, la base puede perder sus últimos segundos (`synchronous = NORMAL`); esto se asienta en el disco al guardarlo.
+    pub fn run_keep_unread(&self, id: &str, texts: &[String]) -> R<()> {
+        let json = Some(texts).filter(|t| !t.is_empty()).and_then(|t| serde_json::to_string(t).ok());
+        let conn = self.lock();
+        conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;").map_err(err)?;
+        let saved = conn.execute("UPDATE runs SET unread = ?2 WHERE id = ?1 AND unread IS NOT ?2", params![id, json]);
+        conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF;").map_err(err)?;
+        saved.map(drop).map_err(err)
+    }
+
+    /// Lo que quedó sin leer la vez anterior, por ejecución.
+    pub fn runs_unread(&self) -> R<HashMap<String, Vec<String>>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT id, unread FROM runs WHERE unread IS NOT NULL").map_err(err)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        Ok(rows.into_iter().map(|(id, texts)| (id, serde_json::from_str(&texts).unwrap_or_default())).collect())
     }
 
     pub fn run_update(&self, id: &str, p: &RunPatch) -> R<Run> {
@@ -2595,7 +2617,11 @@ fn set_status(tx: &Connection, t: &Task, status: TaskStatus, position: Option<f6
         None => next_position(tx, &t.project_id, status)?,
     };
     let now = now_ms();
-    let done_at = if status == TaskStatus::Done { Some(t.done_at.unwrap_or(now)) } else { None };
+    let done_at = match status {
+        TaskStatus::Done => Some(t.done_at.unwrap_or(now)),
+        TaskStatus::Archived => t.done_at, // si la sacas de ahí, se cerró cuando se cerró
+        _ => None,
+    };
     tx.execute(
         "UPDATE tasks SET status = ?2, position = ?3, done_at = ?4, updated_at = ?5 WHERE id = ?1",
         params![t.id, status, position, done_at, now],
@@ -2855,14 +2881,14 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&file, Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
-        let (run, task) = db.run_reopen("r").unwrap();
+        let (run, task) = db.run_reopen("r", None).unwrap();
         assert_eq!((run.state, task.status), (RunState::Review, TaskStatus::Review));
         for ev in [RunEvent::Continue, RunEvent::Stop] {
             db.run_apply("r", ev).unwrap();
         }
         db.task_move("t", TaskStatus::Done, None).unwrap();
         db.run_close_only("r").unwrap();
-        let (run, task) = db.run_reopen("r").unwrap();
+        let (run, task) = db.run_reopen("r", None).unwrap();
         assert_eq!((run.state, task.status), (RunState::Stopped, TaskStatus::Doing));
     }
 
@@ -3506,16 +3532,16 @@ mod tests {
         let item = db.inbox_add(&NewInbox { kind: "review".into(), run_id: Some(run.id.clone()), title: "listo".into(), ..Default::default() }).unwrap();
         db.run_close(&run.id, TaskEvent::Accept).unwrap();
         assert_eq!(db.inbox_resolve_for_run(&run.id, &["review"], None, "aceptada").unwrap(), 1);
-        let (r, task) = db.run_reopen(&run.id).unwrap();
+        let (r, task) = db.run_reopen(&run.id, None).unwrap();
         assert_eq!((r.state, task.status), (RunState::Review, TaskStatus::Review));
         assert!(task.done_at.is_none());
         assert_eq!(db.inbox_reopen_for_run(&run.id, "aceptada").unwrap(), 1);
         assert_eq!(db.inbox_list(true, None).unwrap().iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [item.id.clone()]);
         // Ya está en revisión: no hay nada que deshacer.
-        assert!(db.run_reopen(&run.id).is_err());
+        assert!(db.run_reopen(&run.id, None).is_err());
         // Descartada (la tarea pasa a siguiente): no se reabre como hecha.
         db.run_close(&run.id, TaskEvent::Discard).unwrap();
-        assert!(db.run_reopen(&run.id).is_err());
+        assert!(db.run_reopen(&run.id, None).is_err());
         // Aceptada y con otro intento después: tampoco.
         let t2 = new_task(&db, None, "Con otro intento");
         let (r1, _) = db.run_create(&NewRun { task_id: t2.id.clone(), ..Default::default() }).unwrap();
@@ -3524,7 +3550,7 @@ mod tests {
         }
         db.run_close(&r1.id, TaskEvent::Accept).unwrap();
         db.run_create(&NewRun { task_id: t2.id.clone(), ..Default::default() }).unwrap();
-        assert!(db.run_reopen(&r1.id).is_err());
+        assert!(db.run_reopen(&r1.id, None).is_err());
         // La «×»: se quita y se deshace una vez.
         assert!(db.inbox_resolve(&item.id, "archivado").unwrap());
         assert!(db.inbox_reopen(&item.id).unwrap());
@@ -3576,7 +3602,7 @@ mod tests {
                 for _ in 0..2 {
                     close(&run);
                     assert_eq!(db.run_get(&run.id).unwrap().unwrap().state, RunState::Closed);
-                    let (r, t) = db.run_reopen(&run.id).unwrap();
+                    let (r, t) = db.run_reopen(&run.id, None).unwrap();
                     if (r.state, t.status) != (state, status) {
                         wrong.push(format!("{way}: estaba {} y volvió {} con su tarea en {}", state.label(), r.state.label(), t.status.label()));
                     }

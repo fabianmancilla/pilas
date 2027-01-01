@@ -21,23 +21,22 @@ export function useAutoClose(convs: Conv[], ready: boolean, open: (string | null
       busy = true;
       try {
         const days = readDays(await getSetting(AUTOCLOSE_KEY));
-        const closed: { run: Run; title: string }[] = [];
+        const closed: { run: Run; title: string; position: number }[] = [];
         for (const c of quietOnes(now.current.convs, days, Date.now(), seenAt, new Set(now.current.open.filter((x): x is string => !!x)))) {
           // Si una no se deja cerrar (empezó a moverse), las demás sí.
           const r = await runAccept(c.run!.id).catch(() => null);
           if (!r) continue;
           noteRun(r.run, r.task);
-          closed.push({ run: r.run, title: r.task.title });
+          closed.push({ run: r.run, title: r.task.title, position: c.task.position });
         }
         if (!closed.length) return;
         notify(closedText(closed.map((c) => c.title), days), {
           ms: 15_000,
           undo: () =>
             void (async () => {
-              for (const c of closed) {
-                const r = await runReopen(c.run.id).catch(() => null);
-                if (r) noteRun(r.run, r.task);
-              }
+              const failed: string[] = [];
+              for (const c of closed) await runReopen(c.run.id, c.position).then((r) => noteRun(r.run, r.task), (e) => failed.push(`«${c.title}»: ${e}`));
+              if (failed.length) notify(`No se pudo reabrir ${failed.join(" · ")}`, { tone: "error" });
             })(),
         });
       } catch {

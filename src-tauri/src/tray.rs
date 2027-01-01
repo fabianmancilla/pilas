@@ -208,16 +208,14 @@ fn tray_icon() -> Option<tauri::image::Image<'static>> {
     None
 }
 
-/// Texto del tooltip: «Pilas · 1 trabajando · 2 te necesitan».
+/// Texto del tooltip: «Pilas · 1 trabajando · 2 en tu turno», como el menú de la ventana.
 pub fn tooltip_text(working: usize, attention: usize) -> String {
     let mut parts = vec!["Pilas".to_string()];
     if working > 0 {
         parts.push(format!("{working} trabajando"));
     }
-    match attention {
-        0 => {}
-        1 => parts.push("1 te necesita".into()),
-        n => parts.push(format!("{n} te necesitan")),
+    if attention > 0 {
+        parts.push(format!("{attention} en tu turno"));
     }
     if parts.len() == 1 {
         parts.push("nada trabajando".into());
@@ -256,7 +254,7 @@ mod tests {
     fn tooltip_dice_lo_que_pasa() {
         assert_eq!(tooltip_text(0, 0), "Pilas · nada trabajando");
         assert_eq!(tooltip_text(2, 0), "Pilas · 2 trabajando");
-        assert_eq!(tooltip_text(1, 1), "Pilas · 1 trabajando · 1 te necesita");
-        assert_eq!(tooltip_text(0, 3), "Pilas · 3 te necesitan");
+        assert_eq!(tooltip_text(1, 1), "Pilas · 1 trabajando · 1 en tu turno");
+        assert_eq!(tooltip_text(0, 3), "Pilas · 3 en tu turno");
     }
 }

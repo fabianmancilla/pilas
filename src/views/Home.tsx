@@ -11,7 +11,6 @@ import {
   getSetting,
   listTasks,
   localDate,
-  RETRY_MESSAGE,
   GENERAL,
   openRoutineOutput,
   promoteRoutineRun,
@@ -32,7 +31,7 @@ import {
   type Task,
 } from "../work/api";
 import { ACTIVE_STATES, dialogAnswered } from "../pi/runViews";
-import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
+import { bumpRoutines, ensureTasks, getWork, noteRun, noteTask, useWork } from "../work/store";
 import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
 import { kbd } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
@@ -41,9 +40,10 @@ import type { Conv } from "../work/menu";
 import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { minutes } from "../work/running";
 import { markSeen } from "../work/seen";
+import { retryRun, useDraft } from "../work/drafts";
 import { workingSince } from "../work/since";
 import type { Opt } from "../ui/blocks/spec";
-import { Button, Counter, Icon, IconButton, ms, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone, glide, refuse } from "../ui";
+import { Button, Counter, Icon, IconButton, ms, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone, glide, refuse, useTall } from "../ui";
 import { busyLayer } from "../ui/focus";
 import { allowOptions } from "../ui/work/Permit";
 import { useModels } from "../work/catalog";
@@ -299,7 +299,8 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
             <Button
               variant="primary"
               icon="check"
-              onClick={() =>
+              onClick={() => {
+                const place = item.taskId ? getWork().tasks[item.taskId]?.position : undefined; // para que «Deshacer» la regrese ahí
                 void resolve(
                   item,
                   "done",
@@ -310,12 +311,12 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
                   {
                     text: `«${model.title}» está en Cerradas.`,
                     undo: async () => {
-                      const r = await runReopen(runId);
+                      const r = await runReopen(runId, place);
                       noteRun(r.run, r.task);
                     },
                   },
-                )
-              }
+                );
+              }}
             >
               Cerrar
             </Button>
@@ -327,7 +328,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
         <>
           {open}
           {runId && (
-            <Button variant="primary" onClick={() => void resolve(item, "retry", () => runPrompt(runId, RETRY_MESSAGE), { text: "Reintentando en la misma conversación." })}>
+            <Button variant="primary" onClick={() => void resolve(item, "retry", () => retryRun(runId, item.taskId), { text: "Reintentando en la misma conversación." })}>
               Reintentar
             </Button>
           )}
@@ -449,10 +450,11 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
 }
 
 /** Caja de respuesta: crece con el texto; Enter envía. Vacía, tiembla en lugar de avisar. */
-function ReplyBox({ label, placeholder, onSend, onOpen }: { label: string; placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void }) {
-  const [text, setText] = useState("");
+function ReplyBox({ slot, label, placeholder, onSend, onOpen }: { /** Para conservar lo escrito si te vas. */ slot: string; label: string; placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void }) {
+  const [text, setText] = useDraft(`aviso:${slot}`);
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  useTall(ta, text);
   const send = async () => {
     if (sending) return;
     if (!text.trim()) {
@@ -461,7 +463,8 @@ function ReplyBox({ label, placeholder, onSend, onOpen }: { label: string; place
       return;
     }
     setSending(true);
-    if (!(await onSend(text.trim()))) setSending(false);
+    if (await onSend(text.trim())) setText("");
+    else setSending(false);
   };
   return (
     <div className="reply-box">
@@ -551,6 +554,14 @@ function AttCard({
   }, [flashSeq]);
   const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
   const gone = fx?.phase === "gone";
+  /** La opción que elegiste, mientras sale. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const pick = async (label: string) => {
+    if (picked) return;
+    setPicked(label);
+    await replyHandler(item, model, ctx.resolve)(label);
+    setPicked(null);
+  };
   return (
     <div className={`att-card is-calm${gone ? " gone" : ""}`} data-id={item.id} data-flip={item.id}>
         <article ref={box} className={`surface att-box${model.kind === "permission" ? " is-need" : ""}`} tabIndex={-1} data-card={item.id}>
@@ -583,7 +594,7 @@ function AttCard({
               {model.choices.length > 0 && (
                 <div className="card-choices" role="group" aria-label={model.full}>
                   {model.choices.map((o) => (
-                    <button key={o.label} type="button" className="card-choice" title={plain(o.hint)} onClick={() => void replyHandler(item, model, ctx.resolve)(o.label)}>
+                    <button key={o.label} type="button" className="card-choice" aria-pressed={picked === o.label} title={plain(o.hint)} onClick={() => void pick(o.label)}>
                       <span className="radio" aria-hidden="true" />
                       <b>{o.label}</b>
                       <span>{plain(o.hint)}</span>
@@ -598,6 +609,7 @@ function AttCard({
                 </div>
               )}
               <ReplyBox
+                slot={item.id}
                 label={`Responder a «${model.full}»`}
                 placeholder={model.dialog?.placeholder || (model.choices.length ? "O escribe otra respuesta…" : "Respóndele aquí (Enter envía)")}
                 onSend={replyHandler(item, model, ctx.resolve)}
@@ -675,7 +687,7 @@ function ImportNotice() {
   return (
     <div className="att-notice">
       <span>
-        {report.imported > 0 && `Importé ${report.imported === 1 ? "1 conversación anterior como tarea hecha" : `${report.imported} conversaciones anteriores como tareas hechas`}${report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes ${report.imported === 1 ? "abrirla y continuarla" : "abrirlas y continuarlas"}. `}
+        {report.imported > 0 && `Importé ${report.imported === 1 ? "1 conversación anterior como tarea cerrada" : `${report.imported} conversaciones anteriores como tareas cerradas`}${report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes ${report.imported === 1 ? "abrirla y continuarla" : "abrirlas y continuarlas"}. `}
         {bad.length > 0 && (
           <>
             {bad.length === 1 ? "Una conversación anterior no se pudo leer." : `${bad.length} conversaciones anteriores no se pudieron leer.`}{" "}
@@ -945,9 +957,12 @@ export function HomeView({ convs }: { convs: Conversations }) {
     upNext.current = null;
   }, [displayed, focusCard]);
 
+  /** Avisos con una respuesta en camino. */
+  const sending = useRef(new Set<string>());
   const resolve: Resolve = useCallback(
     async (item, key, perform, opts = {}) => {
-      if (fxs.current.get(item.id)?.outcome) return false;
+      if (fxs.current.get(item.id)?.outcome || sending.current.has(item.id)) return false;
+      sending.current.add(item.id);
       const token = {};
       const live = () => fxs.current.get(item.id)?.token === token;
       const ids = order();
@@ -962,6 +977,8 @@ export function HomeView({ convs }: { convs: Conversations }) {
         if (live() || opts.after) setFx(item.id, null);
         toastError(e);
         return false;
+      } finally {
+        sending.current.delete(item.id);
       }
       if (opts.after) setFx(item.id, { item, outcome: key, label: opts.label, phase: "outcome", token });
       else if (!live()) return true;
@@ -1058,7 +1075,7 @@ export function HomeView({ convs }: { convs: Conversations }) {
       } else if (onCard && (k === "Delete" || k === "Backspace")) {
         e.preventDefault();
         const item = displayedRef.current.find((i) => i.id === onCard);
-        if (item) ctxRef.current.dismiss(item);
+        if (item && !e.repeat) ctxRef.current.dismiss(item); // dejarla apretada quitaba uno tras otro
       } else if (onCard && k === "Escape") {
         (document.activeElement as HTMLElement).blur();
       }

@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Icon, IconButton, notify, Segmented, Select, StateBadge, glide } from "../ui";
+import { cantRead, Empty, useRetry } from "../ui/Empty";
 import { usePanel } from "../ui/focus";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
@@ -25,6 +26,7 @@ import {
   type ImportPreview,
   type MemOverview,
 } from "../work/memory";
+import { useDraft } from "../work/drafts";
 import { destinations, GLOBAL_NAME, inScope, normKey, scopeName } from "./Memory";
 import { errText } from "./localFormat";
 
@@ -46,6 +48,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   const [withCore, setWithCore] = useState(false);
   const [include, setInclude] = useState<string[]>([]);
   const [check, setCheck] = useState<ExportResult | null>(null);
+  const look = useRetry();
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -59,13 +62,13 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
     let alive = true;
     setSaved(null);
     memoryExport({ ids, format, title, anonymize, include, withCore, dry: true }).then(
-      (r) => alive && setCheck(r),
-      () => alive && setCheck(null),
+      (r) => alive && (setCheck(r), look.setError(null)),
+      (e) => alive && (setCheck(null), look.setError(cantRead("qué se llevaría", e))),
     );
     return () => {
       alive = false;
     };
-  }, [ids, format, anonymize, include, withCore, title]);
+  }, [ids, format, anonymize, include, withCore, title, look.n]);
   const byId = new Map(notes.map((n) => [n.id, n]));
   const save = async (inline: boolean) => {
     setBusy(true);
@@ -172,7 +175,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
         </div>
       ) : (
         <div className="mm-row-actions">
-          <span className="mm-hint">{check ? `${check.count} de ${notes.length} van` : "Revisando…"}</span>
+          {look.error ? <Empty line error={look.error} onRetry={look.retry} /> : <span className="mm-hint">{check ? `${check.count} de ${notes.length} van` : "Revisando…"}</span>}
           {format === "markdown" && (
             <Button size="sm" icon="copy" disabled={!check?.count || busy} onClick={() => void save(true)}>
               Copiar
@@ -203,7 +206,7 @@ const STATUS: Record<string, [Parameters<typeof StateBadge>[0]["tone"], string]>
 
 export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview | null; scope: string; onClose: () => void; onDone: () => void }) {
   const [source, setSource] = useState<{ content: string; name?: string } | null>(null);
-  const [paste, setPaste] = useState("");
+  const [paste, setPaste] = useDraft("traer");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -254,6 +257,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
       const choices: Record<string, "import"> = {};
       for (const c of preview.candidates) if (c.status === "known" && checked.has(c.key)) choices[c.key] = "import";
       const r = await memoryImportApply({ ...source, title, scopes: dest, skip, choices });
+      setPaste("");
       setApplied(r);
       onDone();
     } catch (e) {

@@ -16,8 +16,10 @@ import { ACTIVE_STATES } from "../../pi/runViews";
 import { workingSince } from "../../work/since";
 import { countRunning, countText, isCommand, minutes, runningName, runningNow, runningState, runningWhen, steadyOrder, type BackgroundItem } from "../../work/running";
 import { stopBackground, useWork, waitBackground, type RunEntry } from "../../work/store";
+import { workerLabel } from "../../work/workers";
 import { Filo, type FiloState } from "../Badge";
 import { Button, IconButton } from "../Button";
+import { isField } from "../focus";
 import { Icon } from "../icons";
 import { reflow, useBump, useFlip, useLeave } from "../motion";
 import { notify } from "../toast";
@@ -79,7 +81,7 @@ export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run
             {st !== "ended" && <small>{runningNow(it)}</small>}
           </span>
         </button>
-        <span className="mr-model">{isCommand(it) ? "comando" : (it.model ?? "")}</span>
+        <span className="mr-model">{isCommand(it) ? "comando" : it.model ? workerLabel(it.model, undefined, true) : ""}</span>
         <span className="mr-when" title={it.lastAt ? `Su última señal fue hace ${minutes(now - it.lastAt)}` : undefined}>
           {runningWhen(it, now, asking)}
         </span>
@@ -284,7 +286,8 @@ export function RunningPanel({ onClose }: { onClose: () => void }) {
     const before = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // Lo que se abrió encima (la paleta) y el campo de «Corregir» tienen su propio Esc.
+      if (e.key !== "Escape" || document.querySelector("[aria-modal='true']:not(.se-va)") || (isField(e.target) && ref.current?.contains(e.target as Node))) return;
       e.stopPropagation();
       close.current();
     };

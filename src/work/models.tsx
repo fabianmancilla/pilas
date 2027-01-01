@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Select, type SelectOption } from "../ui";
 import { filterModels } from "../pi/bridge";
 import type { ModelCatalog, ModelInfo, Project, ThinkingInfo } from "./api";
-import { useModels } from "./catalog";
+import { useModels, useModelsError } from "./catalog";
 import { providerName } from "./providers";
 import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, modelName, useAgentList, workerLabel } from "./workers";
 
@@ -151,6 +151,7 @@ export function ModelSelect({
   projectId?: string | null;
 }) {
   const c = useModels();
+  const failed = useModelsError();
   const agents = useAgentList();
   const list = visibleModels(c, value || null);
   const def = fallback || c?.defaultModel;
@@ -170,7 +171,7 @@ export function ModelSelect({
   // lista carga no se sabe: se muestra sin «ya no existe».
   const missing = isAgent(value) && !mine.some((a) => AGENT_PREFIX + a.name === value);
   const options: SelectOption<string>[] = [];
-  if (!value || clearable) options.push({ value: "", label: def ? `${workerLabel(def, agents)} (predeterminado)` : c ? "predeterminado" : "cargando modelos…", short: def ? workerLabel(def, agents) : undefined });
+  if (!value || clearable) options.push({ value: "", label: def ? `${workerLabel(def, agents)} (predeterminado)` : c ? "predeterminado" : failed ? "modelos sin leer" : "cargando modelos…", short: def ? workerLabel(def, agents) : undefined });
   for (const m of models) options.push({ value: `${m.provider}/${m.id}`, label: modelName(m.id), group: providerName(m.provider) });
   // Claude Code hace la tarea entera con su CLI (engine/workers/claude-rpc.ts).
   if (claude.length > 0 || isClaude(value)) {

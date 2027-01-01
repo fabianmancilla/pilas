@@ -87,7 +87,7 @@ export function CommandPalette({ byKey, onClose }: { byKey?: boolean; onClose: (
     const t = setTimeout(() => {
       void listTasks(q ? { query: q, limit: 8, includeArchived: true } : { recent: true, limit: 6 })
         .then((list) => alive && setFound(list))
-        .catch(() => undefined);
+        .catch(() => alive && setFound([]));
       // También dentro de las conversaciones (lo que dijeron tú y Pilas). Una Pilas abierta desde antes
       // no tiene el comando: sin resultados hasta reiniciarla.
       if (q.length >= 2)

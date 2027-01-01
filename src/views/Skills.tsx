@@ -6,9 +6,9 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
-import { fmtAgo, fmtSince, toastError } from "../components/ui";
+import { fmtAgo, fmtSince, once, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { Button, cantRead, Empty, IconButton, notify, Select, Tag, useFlip, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
+import { Button, cantRead, Empty, IconButton, notify, Select, Tag, useFlip, useRetry, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
 import { Icon } from "../ui/icons";
 import { GENERAL, type Project } from "../work/api";
 import { useWork } from "../work/store";
@@ -220,7 +220,9 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
 /** Un archivo que trae el borrador: se lee antes de aceptar, sobre todo si es un script. */
 function FileText({ id, path }: { id: string; path: string }) {
   const [text, setText] = useState<string | null>();
-  useEffect(() => void draftFile(id, path).then((r) => setText(r.text), () => setText(null)), [id, path]);
+  const fail = useRetry();
+  useEffect(() => void draftFile(id, path).then((r) => (setText(r.text), fail.setError(null)), (e) => fail.setError(cantRead("este archivo", e))), [id, path, fail.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (fail.error) return <Diff title={path}><Empty line error={fail.error} onRetry={fail.retry} /></Diff>;
   return (
     <Diff title={path}>
       <pre className="sk-file">{text === undefined ? "Leyendo…" : (text ?? "No es un archivo de texto.")}</pre>
@@ -253,7 +255,7 @@ function DiffLines({ lines }: { lines: ReturnType<typeof editLines> }) {
 
 /** Con una sola vez no hay nada que promediar. */
 const helpText = (s: Skill) => (s.judged && s.judged > 1 ? ` · ayudó en ${s.helped} de ${s.judged} conversaciones` : "");
-const usedText = (s: Skill) => (s.uses ? `${s.uses === 1 ? "usado una vez" : `usado ${s.uses} veces`}${s.lastUsed ? `, ${fmtSince(s.lastUsed)}` : ""}` : "sin usar todavía");
+const usedText = (s: Skill) => (s.uses ? `${s.uses === 1 ? "usado una vez" : `usado ${s.uses} veces${s.lastUsed ? ", la última" : ""}`}${s.lastUsed ? `${s.uses === 1 ? "," : ""} ${fmtSince(s.lastUsed)}` : ""}` : "sin usar todavía");
 
 export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> }) {
   const project = s.project?.id;
@@ -309,7 +311,7 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
           />
         )}
         <IconButton icon="open" label="Abrir el archivo" aria-label={`Abrir el archivo: ${s.name}`} onClick={() => void openPath(s.file).catch(toastError)} />
-        {!s.shared && <IconButton icon="x" label="Quitar" aria-label={`Quitar: ${s.name}`} onClick={() => void remove()} />}
+        {!s.shared && <IconButton icon="x" label="Quitar" aria-label={`Quitar: ${s.name}`} onClick={() => void once(`quita:${s.file}`, remove)} />}
       </div>
     </div>
   );

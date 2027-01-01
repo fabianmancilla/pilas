@@ -53,11 +53,13 @@ pub struct Saved {
 pub struct Outgoing {
     pub text: String,
     pub images: Vec<(PathBuf, &'static str)>,
+    /// Lo que escribiste tú, sin lo que Pilas le puso antes: es lo que vuelve a la caja si el mensaje no llega.
+    pub typed: Option<String>,
 }
 
 impl From<&str> for Outgoing {
     fn from(text: &str) -> Self {
-        Outgoing { text: text.to_string(), images: vec![] }
+        Outgoing { text: text.to_string(), ..Default::default() }
     }
 }
 
@@ -175,12 +177,13 @@ pub fn block(saved: &[Saved]) -> String {
 pub fn compose(text: &str, saved: &[Saved]) -> Outgoing {
     let text = text.trim();
     if saved.is_empty() {
-        return Outgoing { text: text.to_string(), images: vec![] };
+        return Outgoing::from(text);
     }
     let block = block(saved);
     Outgoing {
         text: if text.is_empty() { block } else { format!("{text}\n\n{block}") },
         images: saved.iter().filter(|s| s.bytes <= MAX_INLINE_IMAGE).filter_map(|s| Some((s.path.clone(), s.mime?))).collect(),
+        typed: None,
     }
 }
 
@@ -188,6 +191,12 @@ pub fn compose(text: &str, saved: &[Saved]) -> Outgoing {
 pub fn prepare(root: &Path, task_id: &str, text: &str, items: Option<&[Attachment]>) -> Result<Outgoing, String> {
     let saved = save(root, task_id, items.unwrap_or(&[]))?;
     Ok(compose(text, &saved))
+}
+
+/// El primero de una tarea: `typed` es lo que escribiste y `text`, eso mismo con lo que Pilas le puso.
+pub fn prepare_first(root: &Path, task_id: &str, text: &str, typed: &str, items: Option<&[Attachment]>) -> Result<Outgoing, String> {
+    let saved = save(root, task_id, items.unwrap_or(&[]))?;
+    Ok(Outgoing { typed: Some(compose(typed, &saved).text).filter(|t| !t.is_empty()), ..compose(text, &saved) })
 }
 
 /// ¿El modelo del proceso ve imágenes? De `get_state` (`model.input`, como lo da Pi). Si no lo dice
@@ -210,7 +219,7 @@ pub fn revive(root: &Path, text: &str) -> Outgoing {
         in_block = line == HEAD || path.is_some();
         images.extend(path.and_then(|p| Some((p.to_path_buf(), inline_mime(root, p)?))));
     }
-    Outgoing { text, images }
+    Outgoing { text, images, typed: None }
 }
 
 /// `image/png`… si esa ruta es un adjunto de Pilas que puede ir dentro del mensaje.

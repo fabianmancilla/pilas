@@ -28,6 +28,7 @@ export type SelectOption<V extends string = string> = {
 };
 
 export function Select<V extends string>({
+  id,
   value,
   options,
   onChange,
@@ -41,6 +42,8 @@ export function Select<V extends string>({
   align = "end",
   icon,
 }: {
+  /** El de la etiqueta que lo nombra (`htmlFor`). */
+  id?: string;
   value: V | "";
   options: SelectOption<V>[];
   onChange: (value: V) => void;
@@ -66,6 +69,7 @@ export function Select<V extends string>({
     <span className={cls}>
       <button
         type="button"
+        id={id}
         className={variant === "quiet" ? "select-btn" : `btn select-btn${size === "sm" ? " btn--sm" : ""}`}
         aria-haspopup="listbox"
         aria-expanded={open}

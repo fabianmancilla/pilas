@@ -142,6 +142,7 @@ export function AdjustCard({ name, id, contexto, ed, own, onClose }: { name: str
           <div className="form-field">
             <label htmlFor="f-think">Razonamiento</label>
             <Select
+              id="f-think"
               variant="button"
               className="team-model"
               ariaLabel="Razonamiento"

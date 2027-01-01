@@ -64,7 +64,7 @@ function ConvPane({ pane, on, id, focus, others, leaving }: { pane: Pane; on: bo
     <section className={`pane${on ? " is-on" : ""}${leaving ? " is-leaving" : ""}`} inert={leaving} onPointerDownCapture={() => pressPane(pane)} onFocusCapture={() => focusPane(pane)}>
       {/* El encabezado lo llena Task.tsx con un portal y flota, esmerilado, sobre ella. */}
       <header className="cab-bar" id={leaving ? undefined : `tb-slot-${pane}`} data-tauri-drag-region="deep" />
-      <ErrorBoundary name="vista">
+      <ErrorBoundary name="vista" sheet>
         <TaskView id={id} focus={focus} pane={pane} on={on} others={others} />
       </ErrorBoundary>
     </section>
@@ -103,6 +103,7 @@ export default function App() {
   const second = route.kind === "task" && beside.id !== route.id ? beside.id : null;
   const pair = !!second && room;
   const left = !second || pair || beside.on === "main";
+  const right = !!second && (pair || beside.on === "beside");
   // Entra o sale la de al lado: se mide antes de acomodar, y la que ya estaba viaja a su lugar. La que se cierra sigue
   // montada mientras sale por su orilla.
   const duo = useRef<[string, string] | null>(null);
@@ -113,11 +114,18 @@ export default function App() {
     setOut(i < 0 || reducedMotion() ? null : { id: duo.current![1 - i], pane: i ? "main" : "beside" });
   }
   duo.current = pair ? [(route as { id: string }).id, second!] : null;
+  // Si la vuelves a abrir mientras sale, deja de salir: dos hermanas con la misma llave traban la ventana.
+  const going = out && ![left && route.kind === "task" && route.id, right && second].includes(out.id) ? out : null;
+  const paired = useRef(pair);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (paired.current && !pair && (at === document.body || at?.closest("[inert]"))) document.querySelector<HTMLElement>(".pane:not(.is-leaving) .compose textarea")?.focus({ preventScroll: true });
+    paired.current = pair;
+  }, [pair]);
   useEffect(() => {
     const t = out && setTimeout(() => setOut(null), ms("travel") + 40);
     return () => void (t && clearTimeout(t));
   }, [out]);
-  const right = !!second && (pair || beside.on === "beside");
   useEffect(() => noteBesideShown(right), [right]);
   useEffect(() => setPair(!!second), [second]);
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
@@ -160,13 +168,16 @@ export default function App() {
       closeOverlay();
       navigate({ kind: "new-project", focus: "open", chosen: folders[0] });
     });
-    // Las demás vistas: al acercarte al menú, o un momento después de abrir.
+    // Las demás vistas: al acercarte al menú o tocar ⌘ (vas por ⌘K), o un momento después de abrir.
     const soon = setTimeout(() => void bringViews(), 1200);
     const near = (e: PointerEvent) => (e.target as Element | null)?.closest?.(".nav-panel") && void bringViews();
+    const mod = (e: KeyboardEvent) => (e.key === "Meta" || e.key === "Control") && void bringViews();
     window.addEventListener("pointerover", near, { passive: true });
+    window.addEventListener("keydown", mod, { passive: true });
     return () => {
       clearTimeout(soon);
       window.removeEventListener("pointerover", near);
+      window.removeEventListener("keydown", mod);
       off();
       offFolds();
       offFocus();
@@ -218,7 +229,10 @@ export default function App() {
 
   const paletteOpen = !!palette;
   useEffect(() => {
+    /** Un diálogo abierto (la paleta aparte): las teclas son suyas; navegar detrás lo cerraría con lo que llevas escrito. */
+    const covered = () => !paletteOpen && !!document.querySelector("[aria-modal='true']:not(.se-va)");
     const onKey = (e: KeyboardEvent) => {
+      if (covered() && (e.key === "Escape" || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k")) return;
       // En Mac, Control y ⌥← son del texto (final del renglón, la palabra de antes): mientras escribes, los atajos van con ⌘.
       const typing = MAC && isField(e.target);
       const mod = e.metaKey || (e.ctrlKey && !typing);
@@ -258,6 +272,7 @@ export default function App() {
     };
     // Botones laterales del ratón: atrás / adelante.
     const onMouse = (e: MouseEvent) => {
+      if (covered()) return;
       if (e.button === 3) goBack();
       if (e.button === 4) goForward();
     };
@@ -318,10 +333,10 @@ export default function App() {
         )}
         {ready && !error && route.kind === "task" && (
           <div className={`panes${pair ? " is-pair" : ""}`}>
-            {out?.pane === "main" && <ConvPane key={out.id} {...out} on={false} leaving others={convs.all} />}
+            {going?.pane === "main" && <ConvPane key={going.id} {...going} on={false} leaving others={convs.all} />}
             {left && <ConvPane key={route.id} pane="main" on={!right || beside.on === "main"} id={route.id} focus={route.focus} others={convs.all} />}
             {right && <ConvPane key={second} pane="beside" on={!left || beside.on === "beside"} id={second!} focus={beside.focus} others={convs.all} />}
-            {out?.pane === "beside" && <ConvPane key={out.id} {...out} on={false} leaving others={convs.all} />}
+            {going?.pane === "beside" && <ConvPane key={going.id} {...going} on={false} leaving others={convs.all} />}
           </div>
         )}
         {ready && !error && route.kind !== "task" && (
@@ -346,9 +361,13 @@ export default function App() {
         </aside>
       )}
 
-      {palette && <CommandPalette byKey={palette.byKey} onClose={() => setPalette(null)} />}
+      {palette && (
+        <ErrorBoundary name="Buscar" onGone={() => setPalette(null)}>
+          <CommandPalette byKey={palette.byKey} onClose={() => setPalette(null)} />
+        </ErrorBoundary>
+      )}
       {marcha && (
-        <ErrorBoundary name="En marcha">
+        <ErrorBoundary name="En marcha" onGone={() => setMarcha(false)}>
           <RunningPanel onClose={() => setMarcha(false)} />
         </ErrorBoundary>
       )}

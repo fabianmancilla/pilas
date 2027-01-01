@@ -395,7 +395,7 @@ fn pool_con_pi_real() {
         assert_eq!(pool.live_count(), 2);
 
         // 7) Otro intento: el anterior se cierra Y la UI se entera (evento), el nuevo es el intento 2.
-        let rb_new = pool.new_attempt(NewRun { task_id: b.id.clone(), model: model.clone(), ..Default::default() }, "Responde solo: dos").unwrap();
+        let rb_new = pool.new_attempt(NewRun { task_id: b.id.clone(), model: model.clone(), ..Default::default() }, "Responde solo: dos".into()).unwrap();
         assert_eq!(rb_new.attempt, 2);
         let closed_event = events.lock().unwrap().iter().any(|e| matches!(e, AppEvent::RunChanged { run } if run.id == rb.id && run.state == RunState::Closed));
         assert!(closed_event, "otro intento debía emitir el cierre del intento anterior");
@@ -868,7 +868,7 @@ fn intentos_deshacer_y_quedarse() {
         let rep = pool.revert_task(&task.id).await.unwrap();
         assert_eq!((rep.done.len(), rep.skipped.len()), (1, 0), "{rep:?}");
         assert_eq!(read(), original);
-        let r2 = pool.new_attempt(new_run(), "INTENTO DOS").unwrap();
+        let r2 = pool.new_attempt(new_run(), "INTENTO DOS".into()).unwrap();
         assert!(r2.from_scratch);
         let r2 = in_review(&db, r2).await;
         assert_eq!(read(), "# Plan\n\n- uno\n- dos\n- TRES (intento 2)\n");
@@ -1130,7 +1130,7 @@ fn otro_camino_en_pi_solo_recuerda_lo_anterior() {
 
         let fork = crate::sessions::fork_before(&file, 1, "AZUL").unwrap();
         let input = NewRun { task_id: task.id, model: old.model, cwd, session_file: Some(fork.to_string_lossy().into_owned()), ..Default::default() };
-        let other = pool.new_attempt_with(input, "VERDE".into()).unwrap();
+        let other = pool.new_attempt(input, "VERDE".into()).unwrap();
         assert_eq!(other.attempt, 2);
         wait_run(&db, &other.id, "ROJO VERDE, sin AZUL", |r| said(r, "ROJO VERDE"), 90).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), whole, "la anterior queda entera");
@@ -2070,7 +2070,7 @@ fn vigilante_proveedor_colgado() {
         });
         let fake = fake_server_with(Duration::from_millis(50), script);
         let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
-        let (db, _events, pool) = test_pool_cfg(&tmp, agent, 2, &[], |cfg| {
+        let (db, events, pool) = test_pool_cfg(&tmp, agent, 2, &[], |cfg| {
             cfg.stall_timeout = Duration::from_secs(3);
             cfg.reap_every = Duration::from_millis(500);
         });
@@ -2083,6 +2083,8 @@ fn vigilante_proveedor_colgado() {
         assert_eq!(failed.state, RunState::Failed, "{failed:?}");
         assert!(t0.elapsed() >= Duration::from_secs(2), "falló antes del límite: {:?}", t0.elapsed());
         assert!(failed.error.as_deref().is_some_and(|e| e.contains("no respondió en 1 min")), "{failed:?}");
+        let said = events.lock().unwrap().iter().find_map(|e| match e { AppEvent::RunChanged { run: r } if r.id == run.id && r.state == RunState::Failed => Some(r.error.clone()), _ => None });
+        assert_eq!(said, Some(failed.error.clone()), "la ventana recibe el motivo con la falla");
         let inbox = db.inbox_list(true, None).unwrap();
         assert!(inbox.iter().any(|i| i.kind == "failure" && i.run_id.as_deref() == Some(run.id.as_str())), "{inbox:?}");
         assert_eq!(pool.live_count(), 1, "el proceso sigue (Pi abortó el turno)");

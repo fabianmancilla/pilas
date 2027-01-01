@@ -200,10 +200,14 @@ export function Steer({ name, send, onDone }: { name: string; send: (text: strin
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => focusHere(box.current), []);
+  const busy = useRef(false);
   const go = async () => {
     const said = text.trim();
+    if (busy.current) return;
     if (!said) return refuse(box.current), box.current?.focus();
+    busy.current = true;
     const r = await send(said).catch((e) => ({ success: false, error: String(e) }));
+    busy.current = false;
     if (!r.success) return notify(`No pude corregir a ${name}: ${r.error}`, { tone: "error" });
     onDone();
     notify(`${name} recibe tu corrección en su siguiente paso.`);

@@ -15,6 +15,7 @@ export { ThemeButton } from "./ThemeButton";
 export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePanel, usePanels, type PanelId } from "./panels";
 export { ease, glide, landFrom, leaves, ms, reducedMotion, reflow, refuse, replay, useBump, useFlip, useLeave, useGrow, useMarker } from "./motion";
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";
+export { useTall } from "./tall";
 export { installTooltips } from "./tooltip";
 export { rovingKeys, tabStop } from "./roving";
 export { Segmented, ViewBody, ViewPanel, ViewSection, ViewTabs, type SegmentedOption, type ViewTab } from "./View";

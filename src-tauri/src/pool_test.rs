@@ -14,9 +14,9 @@ use crate::{
     db::{Db, NewRun, NewTask, Paths, Run, TaskPatch},
     ids::new_id,
     model::{RunState, TaskStatus},
-    pool::{Pool, PoolConfig, PromptMode, RECOVERY_PROMPT},
+    pool::{Pool, PoolConfig, PromptMode, RECOVERY_PROMPT, RETRY},
     runs::{queued_of, WAITING},
-    work::move_task,
+    work::{move_task, quick_start, read_conversation, run_task, QuickStart, Subscribers, TaskRun},
 };
 
 /// Una carpeta `engine/` con el motor falso en el lugar de Codex: así lo lanza el pool sin buscar nada instalado.
@@ -27,6 +27,7 @@ pub(crate) fn fake_engine(dir: &Path) -> PathBuf {
         ("guard/index.ts", ""),
         ("workers/codex-rpc.ts", include_str!("../tests/fixtures/motor-falso.mjs")),
         ("helpers/retro.ts", FAKE_RETRO),
+        ("helpers/title.ts", r#"console.log(JSON.stringify({ title: "Pintar la sala" }));"#),
     ];
     for (name, text) in files {
         let path = engine.join(name);
@@ -56,6 +57,7 @@ struct Bench {
     dir: PathBuf,
     db: Arc<Db>,
     events: Arc<StdMutex<Vec<Value>>>,
+    cfg: PoolConfig,
     pool: Arc<Pool>,
 }
 
@@ -71,13 +73,17 @@ fn bench(tweak: impl FnOnce(&mut PoolConfig)) -> Bench {
     std::fs::create_dir_all(dir.join("agent")).unwrap();
     let db = Arc::new(Db::open_in_memory(Paths { projects_dir: dir.join("Pilas"), backups_dir: None }).unwrap());
     let events: Arc<StdMutex<Vec<Value>>> = Arc::default();
-    let seen = events.clone();
     let mut cfg = PoolConfig::new(fake_engine(&dir), dir.join("agent"));
     cfg.shared_embeddings = false;
     cfg.extra_env = vec![("PILAS_CODEX_BIN".into(), "falso".into())];
     tweak(&mut cfg);
-    let pool = Pool::new(db.clone(), cfg, Arc::new(move |e| seen.lock().unwrap().push(serde_json::to_value(&e).unwrap())));
-    Bench { dir, db, events, pool }
+    let pool = open(&db, &cfg, &events);
+    Bench { dir, db, events, cfg, pool }
+}
+
+fn open(db: &Arc<Db>, cfg: &PoolConfig, events: &Arc<StdMutex<Vec<Value>>>) -> Arc<Pool> {
+    let seen = events.clone();
+    Pool::new(db.clone(), cfg.clone(), Arc::new(move |e| seen.lock().unwrap().push(serde_json::to_value(&e).unwrap())))
 }
 
 impl Bench {
@@ -159,15 +165,21 @@ impl Bench {
         mine.flat_map(|e| e["texts"].as_array().unwrap().clone()).map(|t| t.as_str().unwrap().into()).collect()
     }
 
+    /// ¿Lo último que volvió ni empezó? Entonces reintentar es mandarlo.
+    fn resend(&self, id: &str) -> bool {
+        let all = self.events.lock().unwrap();
+        all.iter().rfind(|e| e["kind"] == "unread" && e["runId"] == id).is_some_and(|e| e["resend"] == true)
+    }
+
     /// El botón Detener de la conversación (`resume`), o «En marcha», Telegram y liberar memoria. Lo que volvió a la caja.
     async fn stop(&self, id: &str, resume: bool) -> Vec<String> {
         self.pool.stop_with(id, resume).await.unwrap().1
     }
 
     /// Detener sin esperar a que acabe: vuelve en cuanto dice «Detenida».
-    async fn stop_meanwhile(&self, id: &str) -> tauri::async_runtime::JoinHandle<Vec<String>> {
+    async fn stop_meanwhile(&self, id: &str, resume: bool) -> tauri::async_runtime::JoinHandle<Vec<String>> {
         let (pool, run) = (self.pool.clone(), id.to_string());
-        let stopping = tauri::async_runtime::spawn(async move { pool.stop_with(&run, false).await.unwrap().1 });
+        let stopping = tauri::async_runtime::spawn(async move { pool.stop_with(&run, resume).await.unwrap().1 });
         self.state(id, RunState::Stopped).await;
         stopping
     }
@@ -232,19 +244,28 @@ fn detener_y_seguir_junta_lo_que_falta_con_sus_imagenes() {
     });
 }
 
+/// Tampoco con un Claude Code viejo o trabado, que no suelta lo que tiene en su fila hasta que cierra el turno.
 #[test]
 fn seguir_no_pierde_su_lugar_en_la_cola() {
     block_on(async {
-        let b = bench(|c| c.max_active = 1);
-        let id = b.working("uno").await;
-        b.say(&id, "dos", PromptMode::FollowUp).await;
-        let other = b.start("otra tarea");
-        b.stop(&id, true).await;
-        b.until("que siga con lo que faltaba", || b.read_texts(&id) == ["uno", "dos"]).await;
-        assert_eq!(b.run(&other).state, RunState::Queued);
-        // Detener de verdad sí deja pasar a la que esperaba.
-        b.stop(&id, false).await;
-        b.state(&other, RunState::Working).await;
+        for stuck in [false, true] {
+            let b = bench(|c| c.max_active = 1);
+            let id = b.working("uno").await;
+            if stuck {
+                b.engine(&id, json!({"haz": "aferrado"})).await;
+            }
+            b.say(&id, "dos", PromptMode::FollowUp).await;
+            let other = b.start("otra tarea");
+            b.stop(&id, true).await;
+            b.until("que siga con lo que faltaba", || b.read_texts(&id) == ["uno", "dos"]).await;
+            assert_eq!(b.run(&other).state, RunState::Queued);
+            // Detener de verdad sí deja pasar a la que esperaba, y devuelve lo que no leyó.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            b.say(&id, "tres", PromptMode::FollowUp).await;
+            assert_eq!(b.stop(&id, false).await, ["tres"]);
+            assert_eq!(b.unread(&id), ["tres"], "aferrado: {stuck}");
+            b.state(&other, RunState::Working).await;
+        }
     });
 }
 
@@ -257,17 +278,17 @@ fn si_falla_el_turno_lo_no_leido_vuelve() {
         b.engine(&id, json!({"haz": "falla"})).await;
         b.state(&id, RunState::Failed).await;
         b.until("lo no leído", || !b.unread(&id).is_empty()).await;
-        assert_eq!(b.unread(&id), ["dos"]);
-        b.say(&id, "reintenta", PromptMode::Prompt).await;
+        assert_eq!((b.unread(&id), b.resend(&id)), (vec!["dos".to_string()], false), "«Reintentar» sigue con lo que hacía, no con «dos»");
+        b.say(&id, RETRY, PromptMode::Prompt).await;
         b.until("que lea lo nuevo", || b.read(&id).len() == 2).await;
-        assert_eq!(b.read_texts(&id), ["uno", "reintenta"]);
+        assert_eq!(b.read_texts(&id), ["uno", RETRY]);
     });
 }
 
 #[test]
 fn si_el_vigilante_lo_cancela_lo_no_leido_vuelve() {
     block_on(async {
-        for deaf in [false, true] {
+        for how in ["", "sordo", "aferrado"] {
             let b = bench(|c| {
                 c.stall_timeout = Duration::from_millis(1200);
                 c.reap_every = Duration::from_millis(100);
@@ -275,12 +296,10 @@ fn si_el_vigilante_lo_cancela_lo_no_leido_vuelve() {
             });
             let id = b.working("uno").await;
             b.say(&id, "dos", PromptMode::Steer).await;
-            if deaf {
-                b.engine(&id, json!({"haz": "sordo"})).await;
-            }
+            b.engine(&id, json!({"haz": how})).await;
             b.state(&id, RunState::Failed).await;
             b.until("lo no leído", || !b.unread(&id).is_empty()).await;
-            assert_eq!(b.unread(&id), ["dos"], "sordo: {deaf}");
+            assert_eq!(b.unread(&id), ["dos"], "{how}");
         }
     });
 }
@@ -333,6 +352,42 @@ fn si_se_cae_al_recibirlo_se_le_da_otra_vez() {
     });
 }
 
+/// Se cae mientras prepara tu mensaje, y ya le habías escrito otro: el primero se le da otra vez y el de atrás vuelve.
+#[test]
+fn si_se_cae_preparandolo_lo_de_atras_vuelve() {
+    block_on(async {
+        let b = bench(|_| {});
+        let id = b.old_conversation("uno").await;
+        b.engine(&id, json!({"haz": "tarda", "ms": 5000})).await;
+        b.say(&id, "dos", PromptMode::Prompt).await;
+        b.state(&id, RunState::Working).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        b.say(&id, "tres", PromptMode::FollowUp).await;
+        b.engine(&id, json!({"haz": "cae"})).await;
+        b.until("que lo lea el segundo proceso", || b.read_texts(&id) == ["uno", "dos"]).await;
+        assert_eq!(b.unread(&id), ["tres"]);
+    });
+}
+
+/// No contesta si aceptó tu mensaje: vuelve a ti y su proceso se cierra. Si no, lo leería después y otra vez cuando lo mandes.
+#[test]
+fn si_no_contesta_si_lo_acepto_vuelve_una_vez() {
+    block_on(async {
+        let b = bench(|c| c.accept_timeout = Duration::from_millis(400));
+        let id = b.old_conversation("uno").await;
+        b.engine(&id, json!({"haz": "tarda", "ms": 900})).await;
+        b.say(&id, "dos", PromptMode::Prompt).await;
+        b.state(&id, RunState::Failed).await;
+        b.until("lo no leído", || !b.unread(&id).is_empty()).await;
+        assert_eq!((b.unread(&id), b.resend(&id), b.pool.pid_of(&id)), (vec!["dos".to_string()], true, None));
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        b.say(&id, "dos", PromptMode::Prompt).await;
+        b.until("que lo lea", || b.read(&id).len() == 2).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!((b.read_texts(&id), b.unread(&id).len()), (vec!["uno".to_string(), "dos".to_string()], 1));
+    });
+}
+
 #[test]
 fn si_el_motor_no_lo_acepta_vuelve() {
     block_on(async {
@@ -343,7 +398,60 @@ fn si_el_motor_no_lo_acepta_vuelve() {
         b.say(&id, "dos", PromptMode::Prompt).await;
         b.state(&id, RunState::Failed).await;
         b.until("lo no leído", || !b.unread(&id).is_empty()).await;
+        assert_eq!((b.unread(&id), b.resend(&id)), (vec!["dos".to_string()], true));
+        // «Reintentar» es dárselo otra vez. Si tampoco lo acepta, no se repite en tu caja: ahí sigue.
+        b.engine(&id, json!({"haz": "rechaza"})).await;
+        b.say(&id, RETRY, PromptMode::Prompt).await;
+        b.state(&id, RunState::Failed).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(b.unread(&id), ["dos"]);
+        b.say(&id, RETRY, PromptMode::Prompt).await;
+        b.until("que lo lea", || b.read_texts(&id) == ["uno", "dos"]).await;
+        // Ya lo leyó: si falla después, se sigue desde donde iba.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        b.engine(&id, json!({"haz": "falla"})).await;
+        b.state(&id, RunState::Failed).await;
+        b.say(&id, RETRY, PromptMode::Prompt).await;
+        b.until("que lo lea", || b.read_texts(&id) == ["uno", "dos", RETRY]).await;
+    });
+}
+
+/// Sin nada conectado, el motor abre y no acepta lo primero: no hay conversación que seguir. Al retomarla le llega lo que
+/// llevaba la primera vez (el objetivo, la tarea, sus notas), con lo que digas ahora.
+#[test]
+fn la_que_no_arranco_empieza_otra_vez() {
+    block_on(async {
+        let b = bench(|c| c.extra_env.push(("FALSO_RECHAZA".into(), "1".into())));
+        let casa = b.db.project_create("Casa", "Que quede lista en enero.", None).unwrap();
+        let model = Some(FAKE_MODEL.to_string());
+        let new = NewTask { project_id: Some(casa.id.clone()), title: "Arreglar la puerta".into(), notes: "Rechina.".into(), ..Default::default() };
+        let input = TaskRun { task_id: b.db.task_create(&new).unwrap().id, model: model.clone(), ..Default::default() };
+        let planned = run_task(&b.db, &b.pool, input, None).unwrap().run;
+        let input = QuickStart { project_id: Some(casa.id), message: "Pinta la sala".into(), model, ..Default::default() };
+        let quick = quick_start(&b.db, &b.pool, &Subscribers::default(), input, false).unwrap().run;
+        for (id, back) in [(&planned.id, vec![]), (&quick.id, vec!["Pinta la sala".to_string()])] {
+            b.state(id, RunState::Failed).await;
+            b.until("lo que vuelve", || b.unread(id) == back).await;
+            assert_eq!(b.resend(id), !back.is_empty());
+            // Se puede abrir, aunque el motor no haya creado su archivo.
+            let file = b.run(id).session_file.unwrap();
+            assert!(!Path::new(&file).exists() && read_conversation(&b.db, file).unwrap().messages.is_empty());
+        }
+        b.say(&planned.id, RETRY, PromptMode::Prompt).await;
+        b.say(&quick.id, "Píntala de azul", PromptMode::Prompt).await;
+        b.until("que lo lean", || b.read(&planned.id).len() + b.read(&quick.id).len() == 2).await;
+        let goal = "Proyecto: Casa — Que quede lista en enero.";
+        assert_eq!(b.read_texts(&planned.id), [format!("{goal}\nTarea: Arreglar la puerta\nNotas:\nRechina.\n\nTrabaja en esta tarea.")]);
+        assert_eq!(b.read_texts(&quick.id), [format!("{goal}\n\nPíntala de azul")]);
+        // Ya empezó: lo que sigue va tal cual. Y si su archivo desaparece, se dice.
+        b.engine(&quick.id, json!({"haz": "termina"})).await;
+        b.state(&quick.id, RunState::Review).await;
+        b.say(&quick.id, "¿Quedó?", PromptMode::Prompt).await;
+        b.until("que lo lea", || b.read(&quick.id).len() == 2).await;
+        assert_eq!(b.read_texts(&quick.id)[1], "¿Quedó?");
+        let file = b.run(&quick.id).session_file.unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(read_conversation(&b.db, file).is_err());
     });
 }
 
@@ -361,10 +469,38 @@ fn detener_una_que_esperaba_lugar_devuelve_tu_mensaje() {
             b.stop(&old, resume).await;
             assert_eq!((b.run(&old).state, b.unread(&old)), (RunState::Stopped, vec!["dos".to_string()]));
         }
-        // El primer mensaje de una tarea nueva lo conserva la tarea.
+        // De una tarea que ya tenías, sin nada escrito aquí: lo que iba a leer sigue en ella.
         let new = b.start("tarea nueva");
         b.stop(&new, false).await;
         assert_eq!((b.run(&new).state, b.unread(&new)), (RunState::Stopped, vec![]));
+    });
+}
+
+/// El primer mensaje que escribes en Inicio, en «Nueva tarea» o en una tarea que nunca había corrido: solo está ahí.
+#[test]
+fn lo_primero_que_escribes_tambien_vuelve() {
+    block_on(async {
+        let b = bench(|c| c.max_active = 1);
+        let casa = b.db.project_create("Casa", "Que quede lista en enero.", None).unwrap();
+        b.working("ocupa el lugar").await;
+        let png = || Some(vec![Attachment { name: "plano.png".into(), data: "iVBORw0KGgoAAAANSUhEUg==".into() }]);
+        let model = Some(FAKE_MODEL.to_string());
+
+        let input = QuickStart { project_id: Some(casa.id.clone()), message: "Pinta la sala\nde blanco".into(), attachments: png(), model: model.clone(), ..Default::default() };
+        let quick = quick_start(&b.db, &b.pool, &Subscribers::default(), input, false).unwrap().run;
+        let new = NewTask { project_id: Some(casa.id), title: "Arreglar la puerta".into(), notes: "Rechina.".into(), ..Default::default() };
+        let task_id = b.db.task_create(&new).unwrap().id;
+        let input = TaskRun { task_id, message: Some("Empieza por las bisagras".into()), attachments: png(), model, ..Default::default() };
+        let planned = run_task(&b.db, &b.pool, input, None).unwrap().run;
+
+        b.until("su título, del motor de este pool", || b.db.task_get(&quick.task_id).unwrap().unwrap().title == "Pintar la sala").await;
+        for (run, typed) in [(quick, "Pinta la sala\nde blanco"), (planned, "Empieza por las bisagras")] {
+            assert_eq!(b.run(&run.id).state, RunState::Queued);
+            b.stop(&run.id, false).await;
+            let back = b.unread(&run.id);
+            assert!(b.resend(&run.id));
+            assert!(back.len() == 1 && back[0].starts_with(&format!("{typed}\n\n{HEAD}\n- ")), "sin lo que Pilas le puso y con su adjunto: {back:?}");
+        }
     });
 }
 
@@ -392,7 +528,7 @@ fn escribir_otra_cosa_a_una_que_detuviste_mientras_arrancaba() {
         let b = bench(|c| c.extra_env.push(("FALSO_ARRANQUE_MS".into(), "500".into())));
         let id = b.old_conversation("uno").await;
         b.say(&id, "dos", PromptMode::Prompt).await;
-        let stopping = b.stop_meanwhile(&id).await;
+        let stopping = b.stop_meanwhile(&id, false).await;
         b.say(&id, "tres", PromptMode::Prompt).await;
         assert_eq!(stopping.await.unwrap(), ["dos"]);
         b.until("que lea lo nuevo", || b.read(&id).len() == 2).await;
@@ -410,13 +546,36 @@ fn lo_que_escribes_mientras_corta_espera_al_cierre() {
         let id = b.working("uno").await;
         b.engine(&id, json!({"haz": "lento", "ms": 1500})).await;
         let t0 = Instant::now();
-        let stopping = b.stop_meanwhile(&id).await;
+        let stopping = b.stop_meanwhile(&id, false).await;
         assert!(t0.elapsed() < Duration::from_millis(1000), "no esperó al motor");
         b.say(&id, "dos", PromptMode::Prompt).await;
         stopping.await.unwrap();
         b.until("que lea lo nuevo", || b.read(&id).len() == 2).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!((b.read_texts(&id), b.run(&id).state), (vec!["uno".to_string(), "dos".to_string()], RunState::Working));
+    });
+}
+
+/// «Detener y seguir» y, mientras corta, otro Detener (en el celular, en «En marcha»): ya no sigue y lo que faltaba vuelve a ti.
+#[test]
+fn detener_otra_vez_mientras_corta_para_seguir() {
+    block_on(async {
+        let b = bench(|_| {});
+        let id = b.working("uno").await;
+        b.say(&id, "dos", PromptMode::FollowUp).await;
+        b.engine(&id, json!({"haz": "lento", "ms": 600})).await;
+        // Dos veces el mismo botón es un doble clic: sigue.
+        let stopping = b.stop_meanwhile(&id, true).await;
+        b.stop(&id, true).await;
+        assert!(stopping.await.unwrap().is_empty());
+        b.until("que siga con lo que faltaba", || b.read_texts(&id) == ["uno", "dos"]).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        b.say(&id, "tres", PromptMode::FollowUp).await;
+        let stopping = b.stop_meanwhile(&id, true).await;
+        b.stop(&id, false).await;
+        assert_eq!(stopping.await.unwrap(), ["tres"]);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((b.run(&id).state, b.read(&id).len(), b.unread(&id)), (RunState::Stopped, 2, vec!["tres".to_string()]));
     });
 }
 
@@ -454,6 +613,25 @@ fn detener_a_un_motor_que_no_contesta() {
     });
 }
 
+/// Dejó hasta de leer su entrada y le mandas algo que no cabe en el tubo (un texto pegado, una imagen): Detener contesta igual.
+#[test]
+fn detener_a_un_motor_congelado() {
+    block_on(async {
+        let b = bench(|c| c.cut_timeout = Duration::from_millis(400));
+        let id = b.working("uno").await;
+        b.engine(&id, json!({"haz": "congela"})).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (pool, run) = (b.pool.clone(), id.clone());
+        let said = tauri::async_runtime::spawn(async move { pool.prompt(&run, &"x".repeat(300_000), PromptMode::FollowUp).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let stopped = tokio::time::timeout(Duration::from_secs(5), b.pool.stop(&id)).await;
+        assert!(stopped.is_ok() && b.pool.pid_of(&id).is_none(), "contesta, con su proceso cerrado");
+        assert!(said.await.unwrap().is_err(), "y el que se quedó a medias dice que no llegó");
+        b.say(&id, "dos", PromptMode::Prompt).await;
+        b.until("que lea lo nuevo", || b.read_texts(&id) == ["uno", "dos"]).await;
+    });
+}
+
 /// Una corrida de rutina que detienes se cierra sin aviso; si le habías escrito algo y sigue con ello, sigue abierta.
 #[test]
 fn detener_una_corrida_de_rutina() {
@@ -471,6 +649,86 @@ fn detener_una_corrida_de_rutina() {
         assert_eq!(b.stop(&id, false).await, ["tres"]);
         assert_eq!(b.run(&id).state, RunState::Closed);
         b.until("su proceso apagado", || b.pool.pid_of(&id).is_none()).await;
+    });
+}
+
+/// Cierras Pilas, o se va la luz, con algo que nadie leyó. El aviso lo dice y, al abrir esa conversación, vuelve a su caja una vez.
+#[test]
+fn lo_que_nadie_leyo_sobrevive_a_cerrar_pilas() {
+    block_on(async {
+        let mut b = bench(|c| c.max_active = 4);
+        let (waiting, taking) = (b.old_conversation("uno").await, b.old_conversation("cinco").await);
+        let (busy, idle, cutting) = (b.working("dos").await, b.working("tres").await, b.working("cuatro").await);
+        b.engine(&taking, json!({"haz": "tarda", "ms": 5000})).await;
+        b.say(&taking, "va en camino", PromptMode::Prompt).await;
+        b.state(&taking, RunState::Working).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        b.say(&taking, "y esto detrás", PromptMode::FollowUp).await;
+        let with_image = b.say_with_image(&busy, "mira", PromptMode::FollowUp).await;
+        b.say(&busy, "corrige esto", PromptMode::Steer).await;
+        b.say(&waiting, "cuando haya lugar", PromptMode::Prompt).await;
+        b.say(&cutting, "sigue con esto", PromptMode::FollowUp).await;
+        b.engine(&cutting, json!({"haz": "lento", "ms": 3000})).await;
+        let stopping = b.stop_meanwhile(&cutting, true).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Ya está en la base antes de cerrar, así que tampoco se va con la luz.
+        let kept = b.db.runs_unread().unwrap();
+        b.pool.shutdown();
+        stopping.await.unwrap();
+        b.until("sus procesos apagados", || b.pool.live_count() == 0).await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!((b.pool.live_count(), b.run(&cutting).state), (0, RunState::Queued), "con Pilas cerrándose ya nada empieza");
+        assert_eq!((kept.len(), b.db.runs_unread().unwrap()), (4, kept));
+        b.events.lock().unwrap().clear();
+        b.pool = open(&b.db, &b.cfg, &b.events);
+        let told = "Lo que no alcanzó a leer está en su caja: mándalo para continuar.";
+        for (id, texts, next) in [
+            (&busy, vec!["corrige esto", &with_image], told),
+            (&waiting, vec!["cuando haya lugar"], told),
+            (&cutting, vec!["sigue con esto"], told),
+            (&taking, vec!["va en camino", "y esto detrás"], told),
+            (&idle, vec![], "Escríbele para continuar."),
+        ] {
+            let notices = b.db.inbox_list(true, None).unwrap().into_iter().filter(|i| i.run_id.as_ref() == Some(id)).map(|i| i.body);
+            assert_eq!(notices.collect::<Vec<_>>(), [format!("Se interrumpió porque Pilas se cerró. {next}")]);
+            assert_eq!((b.run(id).state, b.unread(id).len()), (RunState::Stopped, 0), "todavía no la abres");
+            for _ in 0..2 {
+                b.pool.attach(id);
+                b.pool.detach(id);
+                assert_eq!(b.unread(id), texts);
+            }
+        }
+        assert!(b.db.runs_unread().unwrap().is_empty());
+    });
+}
+
+/// Le escribiste desde el celular y luego la abres en la ventana, que no vio cuando entró a la fila.
+#[test]
+fn al_abrirla_se_sabe_lo_que_falta_por_leer() {
+    block_on(async {
+        let b = bench(|_| {});
+        let id = b.working("uno").await;
+        b.say(&id, "dos", PromptMode::FollowUp).await;
+        assert_eq!(b.queued(&id), 0);
+        b.pool.attach(&id);
+        assert_eq!(b.queued(&id), 1);
+    });
+}
+
+/// Un mensaje con imagen volvió a la caja, cierras la conversación y lo mandas desde ahí: sigue en otra ejecución, con su imagen.
+#[test]
+fn lo_que_volvio_lleva_su_imagen_a_la_que_sigue() {
+    block_on(async {
+        let b = bench(|_| {});
+        let id = b.working("uno").await;
+        b.say_with_image(&id, "mira", PromptMode::FollowUp).await;
+        let back = b.stop(&id, false).await.join("\n\n");
+        let task_id = b.run(&id).task_id;
+        move_task(&b.db, &b.pool, &task_id, TaskStatus::Done, None).unwrap();
+        let input = TaskRun { task_id, message: Some(back.clone()), model: Some(FAKE_MODEL.into()), continue_last: true, ..Default::default() };
+        let next = run_task(&b.db, &b.pool, input, None).unwrap().run.id;
+        b.until("que lo lea", || b.read(&next).len() == 2).await;
+        assert_eq!(b.read(&next)[1], (format!("{back}\n{NOTE_SEEN}"), 1));
     });
 }
 
@@ -514,7 +772,8 @@ fn una_tarea_sin_memoria_no_se_repasa() {
     });
 }
 
-/// Cerrar o archivar, y deshacer, con lo mismo que pide la ventana: vuelve como estaba y con sus avisos, también el de la falla.
+/// Cerrar o archivar, y deshacer, con lo mismo que pide la ventana: vuelve como estaba, a su lugar y con sus avisos, también el de
+/// la falla.
 #[test]
 fn deshacer_regresa_la_conversacion_con_sus_avisos() {
     block_on(async {
@@ -534,6 +793,7 @@ fn deshacer_regresa_la_conversacion_con_sus_avisos() {
                     _ => b.engine(&id, end.clone()).await,
                 }
                 b.until("cómo terminó y su aviso", || b.run(&id).state == state && notices() == notice).await;
+                let place = b.db.task_move(&task, status, Some(0.5)).unwrap().position; // arriba de las demás
                 if to == TaskStatus::Done && state == RunState::Review {
                     b.pool.close(&id, true).unwrap();
                 } else {
@@ -543,13 +803,36 @@ fn deshacer_regresa_la_conversacion_con_sus_avisos() {
                 if to == TaskStatus::Archived {
                     move_task(&b.db, &b.pool, &task, TaskStatus::Done, None).unwrap();
                 }
-                let (run, task) = b.pool.reopen(&id).unwrap();
-                if (run.state, task.status, notices()) != (state, status, notice.to_string()) {
-                    wrong.push(format!("{} y {}: volvió {}, su tarea en {} y con «{}»", state.label(), to.label(), run.state.label(), task.status.label(), notices()));
+                let (run, task) = b.pool.reopen(&id, Some(place)).unwrap();
+                if (run.state, task.status, task.position, notices()) != (state, status, place, notice.to_string()) {
+                    wrong.push(format!("{} y {}: volvió {}, su tarea en {} ({} en vez de {place}) y con «{}»", state.label(), to.label(), run.state.label(), task.status.label(), task.position, notices()));
                 }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// Lo mismo en una tarea sin conversación. La que ya estaba cerrada conserva la fecha en que se cerró.
+#[test]
+fn deshacer_regresa_la_tarea_a_su_lugar() {
+    block_on(async {
+        let b = bench(|_| {});
+        let ids = ["primera", "segunda", "tercera"].map(|t| b.task(t));
+        for id in &ids {
+            b.db.task_move(id, TaskStatus::Next, None).unwrap();
+        }
+        let there_and_back = |to| {
+            let before = b.db.task_get(&ids[0]).unwrap().unwrap();
+            move_task(&b.db, &b.pool, &ids[0], to, None).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+            let after = move_task(&b.db, &b.pool, &ids[0], before.status, Some(before.position)).unwrap();
+            assert_eq!((after.position, after.done_at), (before.position, before.done_at));
+        };
+        there_and_back(TaskStatus::Done);
+        there_and_back(TaskStatus::Archived);
+        move_task(&b.db, &b.pool, &ids[0], TaskStatus::Done, None).unwrap();
+        there_and_back(TaskStatus::Archived);
     });
 }
 

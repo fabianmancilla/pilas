@@ -826,7 +826,7 @@ button.tag:hover {
   letter-spacing: -0.005em;
 }
 
-/* Las cajas donde escribes crecen con el texto (de su `min-height` a su `max-height`), sin código que las mida. */
+/* Las cajas donde escribes crecen con el texto, de su `min-height` a su `max-height` (sin `field-sizing`, tall.ts). */
 :is(.compose, .start-box, .reply-box) textarea {
   field-sizing: content;
 }

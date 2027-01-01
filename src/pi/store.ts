@@ -172,6 +172,8 @@ export const initialState: State = {
 };
 
 const MAX_LOG = 400;
+/** Lo que queda en la conversación donde la paraste. */
+export const STOPPED = "Detenido.";
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}`;
 
@@ -263,7 +265,7 @@ function onPiEvent(state: State, e: PiEvent): State {
       return {
         ...go(state, "idle", "agent_settled"),
         items: e.aborted
-          ? [...dropPending(state.items, "Se detuvo mientras la escribía."), { kind: "notice", id: uid("n"), text: "Detenido.", tone: "warn", at: Date.now() }]
+          ? [...dropPending(state.items, "Se detuvo mientras la escribía."), { kind: "notice", id: uid("n"), text: STOPPED, tone: "warn", at: Date.now() }]
           : dropPending(state.items, "No llegó a correr."),
       };
 
@@ -311,6 +313,14 @@ function onPiEvent(state: State, e: PiEvent): State {
       const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking).join("\n");
       const u = m.usage ?? {};
       const index = lastStreaming(state.items);
+      const before = dropped ? dropPending(state.items, dropped) : state.items;
+      const end = { text, thinking, streaming: false, error: m.stopReason === "error" || m.stopReason === "aborted" ? (m.errorMessage ?? m.stopReason) : cutShort(m) };
+      // La abriste a medio mensaje: su principio no llegó (o se lo llevó la lectura del archivo), pero el final lo trae completo.
+      const late = (items: Item[]): Item[] => {
+        const had = [...items].reverse().find((it) => it.kind === "assistant");
+        if ((!text && !thinking && !end.error) || (had?.kind === "assistant" && had.text === text && had.thinking === thinking)) return items;
+        return [...items, { kind: "assistant", id: uid("a"), at: toMs(m.timestamp) || Date.now(), model: m.model, ...end }];
+      };
       return {
         ...state,
         usage: {
@@ -321,20 +331,7 @@ function onPiEvent(state: State, e: PiEvent): State {
           toolCost: state.usage.toolCost,
         },
         load: nextLoad(state.load, loadOf(m)),
-        items: updateAt(dropped ? dropPending(state.items, dropped) : state.items, index, (it) =>
-          it.kind !== "assistant"
-            ? it
-            : {
-                ...it,
-                text,
-                thinking,
-                streaming: false,
-                error:
-                  m.stopReason === "error" || m.stopReason === "aborted"
-                    ? (m.errorMessage ?? m.stopReason)
-                    : cutShort(m),
-              },
-        ),
+        items: index < 0 ? late(before) : updateAt(before, index, (it) => (it.kind !== "assistant" ? it : { ...it, ...end })),
       };
     }
 
@@ -593,7 +590,7 @@ export function itemsFromMessages(messages: any[], { open = false }: { open?: bo
         const details = m.details && typeof m.details === "object" ? m.details : undefined;
         items[i!] = { ...it, status: m.isError ? "error" : "done", output: textOf(m.content), image: imageOf(m.content), startedAt, durationMs: took, details };
       }
-    }
+    } else if (m.role === "stopped") items.push({ kind: "notice", id: uid("n"), text: STOPPED, tone: "warn", at: toMs(m.timestamp) }); // sessions.rs › read_session
   }
   return items;
 }
@@ -649,6 +646,8 @@ export function reducer(state: State, action: Action): State {
       return { ...state, read: true, lost: action.error };
     case "dialogDone": {
       const dialogs = state.dialogs.filter((d) => d.id !== action.id);
+      // Uno que vino de Inicio no está aquí: sin cambio, o quien lo quita al vencer se cicla (Permit.tsx, chat.tsx).
+      if (dialogs.length === state.dialogs.length && !state.items.some((it) => it.kind === "tool" && it.waitingSince)) return state;
       return { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };
     }
     case "bridge": {
@@ -661,13 +660,13 @@ export function reducer(state: State, action: Action): State {
           if (ev.crashed) {
             // Pilas (pool.rs) lo reanuda solo con la misma conversación y repite el turno.
             return notice(
-              { ...state, pid: undefined, dialogs: [], items: interruptOpen(state.items) },
+              { ...state, pid: undefined, dialogs: [], queue: initialState.queue, items: interruptOpen(state.items) },
               `Pi se detuvo inesperadamente (código ${ev.code ?? "?"}). Pilas lo reanuda con la misma conversación…`,
               "warn",
             );
           }
           // Apagado normal (inactividad, tarea cerrada): al escribir se reanuda solo.
-          return { ...state, pid: undefined, dialogs: [], log: pushLog(state.log, `proceso  Pi se apagó (código ${ev.code ?? "?"}); se reanuda al escribir`) };
+          return { ...state, pid: undefined, dialogs: [], queue: initialState.queue, log: pushLog(state.log, `proceso  Pi se apagó (código ${ev.code ?? "?"}); se reanuda al escribir`) };
         case "stderr":
           return { ...state, log: pushLog(state.log, `stderr  ${ev.line}`) };
         case "event": {

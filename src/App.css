@@ -172,7 +172,8 @@ kbd {
 .changed-files .delta { font-family: var(--mono); color: var(--muted); font-size: var(--fs-meta); }
 
 /* Tarea › Resultados (F2.7): lo que hizo un intento, con las diferencias de cada archivo */
-.results-stream { gap: 14px; }
+/* De lado no se recorre: la zona de toque de un botón de la orilla le daba 5 px. */
+.results-stream { gap: 14px; overflow-x: hidden; }
 /* La misma columna que la caja de escribir: lo que lees y donde contestas, en la misma orilla. */
 .results { --edge: 58px; display: flex; flex-direction: column; gap: 18px; width: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); min-width: 0; margin-inline: auto; padding-left: var(--edge); }
 @container tarea (max-width: 720px) { .results { --edge: 0px; } .results .only-wide { display: none; } }
@@ -198,7 +199,6 @@ kbd {
 .file-toggle .mono b { flex: none; max-width: 100%; font-weight: var(--w-name); color: var(--text); }
 /* Lo visto y lo que casi nadie lee bajan la voz; siguen ahí. */
 .file-card:is(.is-read, .is-auto) .mono b { color: var(--muted); font-weight: inherit; }
-.file-err { padding: 6px 12px 10px; }
 button.mini { font-size: var(--fs-meta); padding: 2px 9px; border-radius: var(--r-s); }
 /* Solo a lo ancho: con barra propia a lo alto (la zona de toque del «+» se sale 2 px), la rueda se atoraba sobre el código. */
 .diff-view { border-top: 1px solid var(--border); overflow: auto hidden; }
@@ -287,8 +287,9 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
 .history-day-title { margin: 0; font-size: var(--fs-meta); font-weight: var(--w-name); color: var(--muted); }
 .history-entry { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
 .history-meta { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-ui); min-width: 0; }
+.history-meta > .linkbtn { min-width: 0; overflow-wrap: anywhere; }
 .history-time { font-family: var(--mono); font-size: var(--fs-micro); color: var(--muted); flex: none; }
-.history-text { font-size: var(--fs-ui); line-height: 1.45; white-space: pre-wrap; }
+.history-text { font-size: var(--fs-ui); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-entry > .linkbtn { align-self: flex-start; }
 .history-text.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .history-learned { display: flex; flex-direction: column; gap: 3px; border-top: 1px dashed var(--border); padding-top: 6px; }

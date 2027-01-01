@@ -511,7 +511,8 @@ const AFTER: usize = 120;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Asked {
     pub question: String,
-    /// Las de su bloque «:::opciones», con los nombres con que las conoce la ventana (src/ui/blocks/spec.ts › `Opt`).
+    /// Las de su bloque «:::opciones», con los nombres con que las conoce la ventana (src/ui/blocks/spec.ts › `Opt`). Con dos
+    /// bloques, ninguna: un botón no contesta las dos preguntas.
     pub options: Vec<Opt>,
     /// El cuerpo del aviso: la pregunta con lo que la sigue y lo que venía diciendo, si cabe.
     #[serde(skip)]
@@ -524,11 +525,19 @@ pub fn asked(text: &str) -> Option<Asked> {
     let len = |s: &str| s.chars().count();
     let join = |s: &[Sentence]| s.iter().map(|s| s.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
     let segs = segment(text);
-    let block = segs.iter().enumerate().rev().find_map(|(n, s)| {
-        let (question, options) = render_options(s)?;
-        Some((sentences(&segs[..n]), question, options, join(&sentences(&segs[n + 1..]))))
+    let blocks: Vec<_> = segs.iter().enumerate().filter_map(|(n, s)| Some((n, render_options(s)?))).collect();
+    let block = blocks.last().map(|(n, (question, options))| {
+        // Los que van pegados a él preguntan junto con él.
+        let (mut first, mut question, mut options) = (*n, question.clone(), options.clone());
+        for (p, (q, _)) in blocks.iter().rev().skip(1) {
+            if !sentences(&segs[p + 1..first]).is_empty() {
+                break;
+            }
+            (first, question, options) = (*p, format!("{q} {question}"), Vec::new());
+        }
+        (sentences(&segs[..first]), question.clone(), question, options, join(&sentences(&segs[n + 1..])))
     });
-    let (before, question, options, after) = match block.filter(|b| len(&b.3) <= AFTER) {
+    let (before, question, told, options, after) = match block.filter(|b| len(&b.4) <= AFTER) {
         Some(b) => b,
         None => {
             let mut said = sentences(&segs);
@@ -537,14 +546,14 @@ pub fn asked(text: &str) -> Option<Asked> {
             if rest.first().is_some_and(|r| len(&after) > AFTER || rhetorical(&said[said.len() - 1].text, if r.prose { &after } else { "" })) {
                 return None;
             }
-            // Varias seguidas van juntas: «¿Lo publico hoy? ¿O prefieres esperar?».
-            let question = said.split_off(said.iter().rposition(|s| !s.asks).map_or(0, |n| n + 1));
-            (said, join(&question), Vec::new(), after)
+            let (from, question, told) = questions(&said);
+            said.truncate(from);
+            (said, question, told, Vec::new(), after)
         }
     };
-    // Una oración larguísima se queda en lo que pregunta.
+    // Con lo que comenta entre una y otra, si cabe. Una oración larguísima se queda en lo que pregunta.
     let start = question.rfind('¿').filter(|_| len(&question) > NOTICE).unwrap_or(0);
-    let mut notice = question[start..].to_string();
+    let mut notice = if len(&told) <= NOTICE { told } else { question[start..].to_string() };
     let fits = |a: &str, b: &str| len(a) + 1 + len(b) <= NOTICE;
     if !after.is_empty() && fits(&notice, &after) {
         notice = format!("{notice} {after}");
@@ -558,6 +567,27 @@ pub fn asked(text: &str) -> Option<Asked> {
         notice = format!("{} {notice}", s.text);
     }
     Some(Asked { question, options, notice })
+}
+
+/// Lo que pregunta `said`, que acaba preguntando: desde cuál oración, y sin y con lo que comenta en medio. Con la última van
+/// las de antes: las seguidas («¿Lo publico hoy? ¿O prefieres esperar?») y las de su párrafo o su lista aunque las separe un
+/// comentario, salvo las que se contestan solas. Y puede venir partida en una lista: «¿Quieres que: - suba la rama - avise?».
+fn questions(said: &[Sentence]) -> (usize, String, String) {
+    let text = |s: &[Sentence], with: &str| s.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(with);
+    let last = &said[said.len() - 1];
+    let opens = |s: &Sentence| s.para == last.para && s.text.contains('¿') && !s.text.contains('?');
+    if let Some(n) = said.iter().rposition(opens).filter(|_| !last.text.contains('¿')) {
+        let question = format!("{} {}", said[n].text, text(&said[n + 1..], ", "));
+        return (n, question.clone(), question);
+    }
+    let mut from = said.iter().rposition(|s| !s.asks).map_or(0, |n| n + 1);
+    let (para, mut question) = (said[from].para, text(&said[from..], " "));
+    for n in (0..from).rev().take_while(|n| said[*n].para == para) {
+        if said[n].asks && !rhetorical(&said[n].text, &said[n + 1].text) {
+            (from, question) = (n, format!("{} {question}", said[n].text));
+        }
+    }
+    (from, question, text(&said[from..], " "))
 }
 
 /// ¿La pregunta solo presentaba lo que sigue? «¿Por qué fallaba? Faltaba una coma.», «The catch? It needs Node 22.»
@@ -952,6 +982,10 @@ mod tests {
             ),
             ("¿Lo publico hoy? ¿O prefieres esperar?", "¿Lo publico hoy? ¿O prefieres esperar?"),
             ("Dos dudas:\n1. ¿Lo publico hoy?\n2. ¿Aviso al cliente?", "¿Lo publico hoy? ¿Aviso al cliente?"),
+            ("1. ¿Lo publico hoy? El servidor está libre.\n\n2. ¿Aviso al cliente?", "¿Lo publico hoy? ¿Aviso al cliente?"),
+            ("¿Lo publico hoy? El servidor está libre. ¿Aviso al cliente?", "¿Lo publico hoy? ¿Aviso al cliente?"),
+            ("¿Por qué fallaba? Faltaba una coma. ¿Lo publico?", "¿Lo publico?"),
+            ("¿Quieres que:\n- suba la rama\n- avise al equipo\n- cierre el ticket?", "¿Quieres que: suba la rama, avise al equipo, cierre el ticket?"),
             ("¿Subo `main`? 🚀", "¿Subo main?"),
             ("Quedó (¿lo subo?)", "Quedó (¿lo subo?)"),
             ("¿Qué hago con los viejos? Los dejé donde estaban.", "¿Qué hago con los viejos?"),
@@ -975,6 +1009,7 @@ mod tests {
             ("Comparé las tres.\n:::opciones ¿Cuál compro?\n- ThinkPad | 32 GB (recomendada)\n- MacBook | 16 GB\n:::\n", "¿Cuál compro?"),
             (":::opciones Elige el proveedor\n- Ágil\n- Del Valle\n:::\n\nCon eso lo aparto.", "Elige el proveedor"),
             (":::opciones ¿Sigo?\n- Sí\n:::", "¿Sigo?"),
+            (":::opciones ¿Qué color?\n- Azul\n- Verde\n:::\n\n:::opciones ¿Qué tamaño?\n- Chico\n- Grande\n:::", "¿Qué color? ¿Qué tamaño?"),
         ];
         for (text, question) in yes {
             assert_eq!(asked(text).map(|a| a.question).as_deref(), Some(question), "{text}");
@@ -1033,6 +1068,8 @@ mod tests {
             (":::datos\nCommits: 3\nPruebas: 128\n:::\n\n:::opciones ¿Lo subo?\n- Sí\n- No\n:::".into(), "¿Lo subo?"),
             (":::aviso riesgo\nEsto borra 3 tablas.\n:::\n\n¿Sigo?".into(), "Esto borra 3 tablas. ¿Sigo?"),
             (format!("{lead}así que ¿se lo paso a Ana?"), "¿se lo paso a Ana?"),
+            ("Dos dudas:\n\n1. ¿Lo publico hoy? El servidor está libre.\n2. ¿Aviso al cliente?".into(), "Dos dudas: ¿Lo publico hoy? El servidor está libre. ¿Aviso al cliente?"),
+            (format!("1. ¿Lo publico hoy? {long}\n2. ¿Aviso al cliente?"), "¿Lo publico hoy? ¿Aviso al cliente?"),
         ] {
             let got = asked(&text).unwrap().notice;
             assert_eq!(got, notice);

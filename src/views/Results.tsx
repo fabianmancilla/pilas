@@ -30,6 +30,7 @@ import {
   type Run,
   type Task,
 } from "../work/api";
+import { drafts, useDraft } from "../work/drafts";
 import { GitSection } from "./GitSection";
 import { lineComment } from "../work/at";
 import { inReadingOrder, markRead, tierOf, useRead } from "../work/reading";
@@ -132,14 +133,14 @@ type Comments = { add: (text: string) => void; remove: (text: string) => void };
 const Draft = createContext("");
 
 /** Escribirlo, justo debajo de su línea. */
-function CommentForm({ onAdd, onClose }: { onAdd: (said: string) => void; onClose: () => void }) {
-  const [said, setSaid] = useState("");
+function CommentForm({ line, onAdd, onClose }: { line: string; onAdd: (said: string) => void; onClose: () => void }) {
+  const [said, setSaid] = useDraft(`linea:${line}`);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     box.current?.focus({ preventScroll: true });
     box.current?.parentElement?.scrollIntoView({ block: "nearest" });
   }, []);
-  const add = () => (said.trim() ? onAdd(said) : box.current?.focus());
+  const add = () => (said.trim() ? (setSaid(""), onAdd(said)) : box.current?.focus());
   return (
     <div className="line-form">
       <textarea
@@ -229,6 +230,7 @@ const HunkView = memo(function HunkView({ h, path, comments }: { h: Hunk; path: 
                 <tr className="line-note">
                   <td colSpan={4}>
                     <CommentForm
+                      line={`${path}:${r.o ?? ""}:${r.n ?? ""}`}
                       onClose={() => setAt(null)}
                       onAdd={(said) => {
                         const text = lineComment(path, (r.n ?? r.o)!, r.n === null, r.s, said);
@@ -279,13 +281,17 @@ function DiffView({ review, path, comments }: { review: FileReview; path: string
           {s.missing ? (
             <div className="muted small">No hay copia de esta versión (archivo de más de 2 MB, o de hace más de 30 días).</div>
           ) : s.hunks.length === 0 ? (
-            <div className="muted small">Sin diferencias.</div>
+            !review.omitted && <div className="muted small">Sin diferencias.</div>
           ) : (
             s.hunks.map((h, k) => <HunkView key={k} h={h} path={path} comments={comments} />)
           )}
         </div>
       ))}
-      {review.omitted > 0 && <div className="muted small">… y {review.omitted} {review.omitted === 1 ? "línea" : "líneas"} más (muy grande para mostrarlo aquí: ábrelo en tu editor).</div>}
+      {review.omitted > 0 && (
+        <div className="muted small">
+          {review.segments.some((s) => s.hunks.length) ? `… y ${review.omitted} ${review.omitted === 1 ? "línea" : "líneas"} más` : `${review.omitted} líneas`} (muy grande para mostrarlo aquí: ábrelo en tu editor).
+        </div>
+      )}
     </div>
   );
 }
@@ -316,7 +322,7 @@ function FileCard({
 }) {
   const rev = useWork((s) => s.changesRev[run.id] ?? 0);
   const [review, setReview] = useState<FileReview | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const { error, setError, n, retry } = useRetry();
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -324,13 +330,14 @@ function FileCard({
       .then((r) => {
         if (!alive) return;
         setReview(r);
-        setErr(null);
+        setError(null);
       })
-      .catch((e) => alive && setErr(String(e)));
+      .catch((e) => alive && setError(cantRead("este archivo", e)));
     return () => {
       alive = false;
     };
-  }, [open, run.id, f.key, rev, f.state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, run.id, f.key, rev, f.state, n]);
   const st = f.state;
   const gone = f.created && st === "undone";
   const path = relPath(f.path, run.cwd).replace(/\\/g, "/");
@@ -372,7 +379,7 @@ function FileCard({
           Visto
         </Button>
       </div>
-      {open && (err ? <div className="muted small file-err">{err}</div> : review ? <DiffView review={review} path={path} comments={comments} /> : <div className="muted small file-err">Cargando…</div>)}
+      {open && (review && !error ? <DiffView review={review} path={path} comments={comments} /> : <Empty line loading error={error} onRetry={retry} />)}
     </div>
   );
 }
@@ -570,7 +577,13 @@ export function AttemptDialog({
     if (last?.via === "claude_code" && hasClaude) setModel((m) => (m === (last?.model ?? "") ? "claude-code/sonnet" : m));
   }, [hasClaude, last?.via, last?.model]);
   const [scratch, setScratch] = useState(true);
-  const [text, setText] = useState(draft);
+  const slot = `intento:${task.id}`;
+  // Lo que ya habías puesto aquí, con lo que hayas escrito después en la caja: al empezar, la caja se vacía.
+  useState(() => {
+    const was = drafts.get(slot);
+    if (was && !was.includes(draft)) drafts.set(slot, `${was}\n\n${draft}`);
+  });
+  const [text, setText] = useDraft(slot, draft);
   /** Razonamiento del intento nuevo (docs/UX-RAZONAMIENTO.md); "" = el del modelo. Con el mismo modelo, el de antes. */
   const [thinking, setThinking] = useState(last?.thinking ?? "");
   const [applied, setApplied] = useState<number | null>(null);
@@ -598,6 +611,7 @@ export function AttemptDialog({
         undoPrevious: !!applied && scratch,
       });
       if (r.reverted && (r.reverted.done.length || r.reverted.skipped.length)) toast(revertSummary(r.reverted), r.reverted.skipped.length ? "error" : "info");
+      drafts.delete(slot);
       onStarted(r.run);
     } catch (e) {
       toastError(e);

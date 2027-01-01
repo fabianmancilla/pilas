@@ -24,8 +24,9 @@ const mira = () => {
     // Sin ancho, el texto se parte letra por letra: no se sale de nada, pero nadie lo lee.
     if (t.length > 9 && r.width < 34 && r.height > 90 && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) sale.push(`se aprieta en ${Math.round(r.width)} px: ${di(e)} «${t}»`);
     if (!r.width) continue;
-    const cp = getComputedStyle(p);
-    if (cp.overflowX === "visible" && cp.display !== "contents" && r.right > q.right + 14 && q.width > 8) sale.push(`se sale ${Math.round(r.right - q.right)} px: ${di(p)} > ${di(e)} «${t}»`);
+    // Lo que se asoma a propósito trae su margen negativo; los 2 px son de los íconos, que van centrados en su caja.
+    const cp = getComputedStyle(p), sobra = r.right + Math.min(0, parseFloat(c.marginRight) || 0) - q.right;
+    if (cp.overflowX === "visible" && cp.display !== "contents" && sobra > 2.5 && q.width > 8) sale.push(`se sale ${Math.round(sobra)} px: ${di(p)} > ${di(e)} «${t}»`);
     if (c.overflowX === "hidden" && c.textOverflow !== "ellipsis" && e.scrollWidth > e.clientWidth + 2 && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) sale.push(`se corta ${e.scrollWidth - e.clientWidth} px: ${di(e)} «${t}»`);
   }
   for (const e of document.querySelectorAll(".main .scroll, .main .conv-scroll")) if (e.scrollWidth > e.clientWidth + 2) sale.push(`se recorre de lado ${e.scrollWidth - e.clientWidth} px: ${di(e)}`);

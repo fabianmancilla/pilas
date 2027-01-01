@@ -7,7 +7,7 @@ import { StartBox } from "../components/StartBox";
 import { cantRead, Empty, landFrom, useFlip, useRetry, Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
-import { workerLabel } from "../work/workers";
+import { useAgentList, workerLabel } from "../work/workers";
 import { busyLayer, useRows } from "../ui/focus";
 import { combo } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
@@ -43,7 +43,7 @@ import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
 import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, moveToProject, noteRun, openRunOfTask, putAway, refreshProjects, updateTaskNoted, useWork } from "../work/store";
-import { EditableText, fmtAgo, fmtDue, Glyph, runLine, toast, toastError } from "../components/ui";
+import { EditableText, fmtAgo, fmtDue, Glyph, once, runLine, toast, toastError } from "../components/ui";
 import { useAsks } from "../work/needs";
 
 type Mode = "list" | "board";
@@ -90,7 +90,7 @@ function TaskRow({ task, run, asks, today, sel, milestone }: { task: Task; run: 
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = canRunTask(task, run);
   // Qué pasa ahora (o qué falta); quién la hace y cuándo se movió van en su columna.
-  const who = run?.model ? workerLabel(run.model, null, true) : null;
+  const who = run?.model ? workerLabel(run.model, undefined, true) : null;
   const sub = run && (asks || isActive(run) || run.state === "failed" || run.state === "stopped") ? runLine(run, asks) : !run && task.status !== "done" && task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
   const when = fmtAgo(task.status === "done" ? task.doneAt : (run?.endedAt ?? task.updatedAt));
   // Cerrar sin ceremonia: en una conversación entregada, la marca de hecha aparece al pasar el ratón (o con E).
@@ -154,7 +154,7 @@ function TaskRow({ task, run, asks, today, sel, milestone }: { task: Task; run: 
           <Icon name="sun" small />
         </span>
       )}
-      {who && <span className="pj-who">{who}</span>}
+      {who && <span className="pj-who" title={who}>{who}</span>}
       <span className="pj-when">{when}</span>
       <span className="pj-acts">
         {canDone && task.status !== "done" && (
@@ -189,7 +189,7 @@ function TaskRow({ task, run, asks, today, sel, milestone }: { task: Task; run: 
             aria-label={`Ejecutar «${task.title}»`}
             onClick={(e) => {
               e.stopPropagation();
-              void runTask(task);
+              void once(`empieza:${task.id}`, () => runTask(task));
             }}
           />
         )}
@@ -240,7 +240,7 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
         variant="primary"
         icon="play"
         disabled={busy || runnable.length === 0}
-        title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están cerradas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
+        title={skipped ? `${skipped} no: ya trabajan, están entregadas o cerradas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
         onClick={() => void runAll()}
       >
         {runnable.length < 2 && n > 1 ? (runnable.length ? "Ejecutar 1" : "Ejecutar") : runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
@@ -333,6 +333,7 @@ const LANE = 15;
 
 function ListView({ tasks, done, archived, runFor, today, msName, whole, onMore }: { tasks: Task[]; done: Task[]; archived: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName; /** Llegaste a ver todas las cerradas. */ whole?: boolean; /** Pedir más cerradas. */ onMore?: () => void }) {
   const [allDone, setAllDone] = useState(!!whole);
+  useAgentList(); // un agente, por su nombre y no por el de su archivo
   const [gone, setGone] = useState(false);
   // Por momento: lo que se mueve o te espera, lo entregado, lo que sigue y lo cerrado.
   const asked = useAsks();
@@ -503,7 +504,7 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
                   <div className="pj-card-top">
                     <Glyph task={t} run={run} asks={asked(run)} />
                     <button type="button" className="pj-open" data-first>
-                      <span className="pj-card-title">{t.title}</span>
+                      <span className="pj-card-title" title={t.title.length > 80 ? t.title : undefined}>{t.title}</span>
                     </button>
                   </div>
                   {/* Lo mismo que arrastrar, con el teclado. */}
@@ -610,10 +611,7 @@ function ProjectSpend({ projectId }: { projectId: string }) {
 }
 
 /** Guardar un cambio del proyecto (nombre, objetivo, carpeta, modelo…) y avisar a la ventana. */
-const saveProject = (id: string) => (patch: ProjectPatch) =>
-  void updateProject(id, patch)
-    .then(refreshProjects)
-    .catch(toastError);
+const saveProject = (id: string) => (patch: ProjectPatch) => updateProject(id, patch).then(refreshProjects);
 
 /** Los conectores que puede usar este proyecto (del archivo, sin salir a la red). */
 function ProjectConnectors({ projectId }: { projectId: string }) {
@@ -636,7 +634,7 @@ function ProjectFicha({ project }: { project: Project }) {
     <div className="pj-ficha">
       {!general && <EditableText value={project.goal} placeholder="¿Qué quieres lograr? (objetivo en una o dos frases)" onSave={(v) => save({ goal: v })} />}
       <ProjectFolder project={project} />
-      <ProjectDefaults project={project} save={save} />
+      <ProjectDefaults project={project} save={(patch) => void save(patch).catch(toastError)} />
       <div className="pj-ficha-end">
         {!general && <NowProgress projectId={project.id} />}
         <ProjectSpend projectId={project.id} />
@@ -795,7 +793,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
       id="project"
       scrollAll
       className={project.name.length > 32 ? "is-long" : undefined}
-      title={isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => { if (v) save({ name: v }); }} />}
+      title={isGeneral ? project.name : <EditableText value={project.name} placeholder="Nombre" onSave={(v) => (v ? save({ name: v }) : undefined)} />}
       sub={ficha ? undefined : isGeneral ? "Tareas sueltas y conversaciones rápidas." : project.goal || undefined}
       actions={
         <>

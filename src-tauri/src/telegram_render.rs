@@ -239,7 +239,7 @@ pub struct Sentence {
     pub prose: bool,
     /// Pregunta algo: su `?` no es de una cita, de código ni de una dirección.
     pub asks: bool,
-    /// El número de su párrafo.
+    /// El número de su párrafo. Una lista es uno solo, aunque haya renglones en blanco entre sus puntos.
     pub para: usize,
 }
 
@@ -268,14 +268,20 @@ pub fn sentences(segs: &[Seg]) -> Vec<Sentence> {
                 None => lines.push(l.to_string()),
             }
         }
+        let (mut gap, mut listed) = (false, false);
         for l in &lines {
+            if l.is_empty() {
+                gap = true;
+                continue;
+            }
+            let item = if is_bullet(l) { Some(strip_bullet(l)) } else { l.split_once(char::is_whitespace).filter(|_| is_num_item(l)).map(|(_, s)| s) };
+            para += usize::from(gap && !(listed && item.is_some()));
+            (gap, listed) = (false, item.is_some());
             if l.starts_with(['|', '>']) {
                 out.push(apart(para));
                 continue;
             }
-            para += usize::from(l.is_empty());
             let title = block_open(l).map(|(_, t)| t).or_else(|| heading(l).map(String::from));
-            let item = if is_bullet(l) { Some(strip_bullet(l)) } else { l.split_once(char::is_whitespace).filter(|_| is_num_item(l)).map(|(_, s)| s) };
             let prose = flows && title.is_none() && item.is_none();
             let plain = visible(&inline(&mute(title.as_deref().or(item).unwrap_or(l))));
             for s in cut(&plain).into_iter().filter(|s| s.contains(char::is_alphanumeric)) {

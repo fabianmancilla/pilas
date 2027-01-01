@@ -5,7 +5,7 @@
 import { Icon } from "../ui/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Section, toastError } from "../components/ui";
-import { Empty, Button, notify, SettingRow, Switch, Tag, useFlip } from "../ui";
+import { cantRead, Empty, Button, notify, SettingRow, Switch, Tag, useFlip } from "../ui";
 import {
   setSetting,
   telegramClearToken,
@@ -19,7 +19,6 @@ import {
   type TelegramChat,
   type TelegramStatus,
 } from "../work/api";
-import { errText } from "./localFormat";
 import { dayShort, hm } from "../ui/work/time";
 import "./Connectors.css";
 import "./Telegram.css";
@@ -57,7 +56,7 @@ export function TelegramSection() {
       known.current = new Set(s.chats.map(chatKey));
       setStatus(s);
     } catch (e) {
-      if (alive.current) setLoadError(errText(e));
+      if (alive.current) setLoadError(cantRead("lo de Telegram", e));
     }
   }, []);
   useEffect(() => {
@@ -159,10 +158,8 @@ export function TelegramSection() {
   if (!status) {
     if (!loadError) return null;
     return (
-      <Section title="Telegram" extra={<Button size="sm" onClick={() => void load()}>Reintentar</Button>}>
-        <p className="con-err" role="alert">
-          {loadError}
-        </p>
+      <Section title="Telegram">
+        <Empty line error={loadError} onRetry={() => void load()} />
       </Section>
     );
   }
@@ -171,7 +168,7 @@ export function TelegramSection() {
     <div className="set-group" ref={box}>
       <Section title="Telegram" extra={<Tag tone={st.tone}>{st.label}</Tag>}>
         <p className="muted small">
-          Escríbele a Pilas desde Telegram: pides algo, respondes preguntas y das permisos sin abrir la Mac. Cada chat tiene un proyecto y una conversación, igual que en la ventana.
+          Escríbele a Pilas desde Telegram: pides algo, respondes preguntas y das permisos sin abrir la computadora. Cada chat tiene un proyecto y una conversación, igual que en la ventana.
         </p>
         {status.configured ? (
           <div className="surface surface--line">
@@ -284,9 +281,9 @@ export function TelegramSection() {
 
       <Section title="Avisos por Telegram">
         <SettingRow
-          label="Avisar de las tareas de la Mac"
+          label="Avisar de las tareas de esta computadora"
           htmlFor="tg-alerts"
-          help="Los permisos y preguntas que detienen una tarea arrancada en la Mac llegan con botones para responder. También sus fallas."
+          help="Los permisos y preguntas que detienen una tarea arrancada aquí llegan con botones para responder. También sus fallas."
         >
           <Switch id="tg-alerts" checked={status.alerts} disabled={!!busy} onChange={(on) => void toggle("alerts", TELEGRAM_ALERTS_KEY, on)} />
         </SettingRow>

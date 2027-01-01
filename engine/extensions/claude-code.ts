@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { ClaudeChanges } from "../lib/claude-changes.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { lessonsFor } from "../lib/lessons.ts";
-import { externalSources } from "../lib/memory-taint.ts";
+import { externalSources, memoryOff } from "../lib/memory-taint.ts";
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { changesEnabled } from "../lib/turns.ts";
 
@@ -137,7 +137,8 @@ export default function (pi: ExtensionAPI) {
       };
 
       const [bin, pre] = /\.(m?js|ts)$/i.test(CLAUDE_BIN) ? [process.execPath, [CLAUDE_BIN]] : [CLAUDE_BIN, []];
-      const env = { ...process.env, ...iso.env, ...changes?.env() };
+      // Sin memoria, tampoco la suya (como en workers/claude-rpc.ts).
+      const env = { ...process.env, ...iso.env, ...changes?.env(), ...(memoryOff() ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}) };
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         // Cancelar mata todo el árbol de Claude Code (en macOS/Linux, por grupo de procesos: process-tree.ts).
         const child = spawnTree(bin, [...pre, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });

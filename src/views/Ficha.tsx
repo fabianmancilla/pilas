@@ -158,12 +158,12 @@ function Data({ task, projects, late }: Props) {
         <IconButton icon="sun" className={`ficha-today${task.today ? " is-on" : ""}`} label={task.today ? "Quitar de «Para hoy»" : "Ponerla en «Para hoy»"} aria-pressed={task.today} onClick={() => void save({ today: !task.today })} />
       </Row>
       <Row label="Hecho cuando">
-        <EditableText value={task.doneWhen} title={task.doneWhen ? "Clic para editar" : "Cómo sabremos que está hecha"} placeholder="Agregar" onSave={(v) => save({ doneWhen: v })} />
+        <EditableText value={task.doneWhen} title={task.doneWhen ? "Clic para editar" : "Cómo sabremos que está hecha"} placeholder="Agregar" onSave={(v) => updateTaskNoted(task.id, { doneWhen: v })} />
       </Row>
       <div className={`ficha-row${task.notes ? " is-wide" : ""}`}>
         <span className="ficha-l">Notas</span>
         <div className="ficha-v">
-          <EditableText multiline value={task.notes} title={combo("Clic para editar (Ctrl+Enter guarda)")} placeholder="Agregar" onSave={(v) => save({ notes: v })} />
+          <EditableText multiline value={task.notes} title={combo("Clic para editar (Ctrl+Enter guarda)")} placeholder="Agregar" onSave={(v) => updateTaskNoted(task.id, { notes: v })} />
         </div>
       </div>
     </Part>

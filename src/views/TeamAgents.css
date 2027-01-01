@@ -403,7 +403,7 @@
 .ag-cap[aria-checked="true"] .dot {
   background: radial-gradient(circle, var(--pick-ink) 0 4px, var(--well-bg) 4.5px);
 }
-.ag-cap[aria-checked="true"] {
+.ag-cap[aria-checked="true"]:not(:focus-visible) {
   outline: 1.5px solid var(--text);
   outline-offset: -1.5px;
 }
@@ -445,6 +445,7 @@
   padding: 0 10px;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   border: 0;
   border-radius: var(--r-l);
   background: var(--well-bg);

@@ -10,7 +10,7 @@ import { PermissionsControl, type PermMode } from "../components/permissions";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { adoptStarted } from "../pi/runViews";
-import { IconButton, refuse } from "../ui";
+import { IconButton, refuse, useTall } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { launchFrom } from "../ui/motion";
 import { sayFirst } from "../work/sent";
@@ -35,11 +35,12 @@ export function NewTaskView({ projectId }: { projectId: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const att = useAttachments(slot);
   const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
+  useTall(box, text);
   const name = !project || project.id === GENERAL ? "General" : project.name;
 
   useEffect(() => {
     void permissionsGlobal()
-      .then((m) => setGlobalPerm(m as PermMode))
+      .then(setGlobalPerm)
       .catch(() => undefined);
     box.current?.focus({ preventScroll: true });
   }, []);
@@ -57,10 +58,11 @@ export function NewTaskView({ projectId }: { projectId: string }) {
     try {
       const { files, sent } = await att.take();
       const r = await quickStart({ message, projectId, ...who.sent, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
-      launchFrom(box.current?.closest(".compose"));
       adoptStarted(r.run);
       noteRun(r.run, r.task);
       sayFirst(r.task.id, message);
+      if (!box.current) return void sent(); // te fuiste a otra pantalla: no te saca de ahí
+      launchFrom(box.current.closest(".compose"));
       drafts.set(r.task.id, drafts.get(slot) ?? "");
       setText("");
       sent(r.task.id);

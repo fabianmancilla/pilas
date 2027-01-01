@@ -14,7 +14,7 @@ use serde_json::Value;
 use tauri::{ipc::Channel, State};
 
 use crate::{
-    attachments::Attachment,
+    attachments::{Attachment, Outgoing},
     changes,
     db::{folder_key, AwaySummary, Db, InboxItem, NewFolder, NewRun, NewTask, Project, ProjectCost, ProjectPatch, Run, Task, TaskFilter, TaskPatch, GENERAL},
     model::{RunState, TaskStatus},
@@ -251,7 +251,7 @@ pub async fn task_create(db: DbState<'_>, pool: PoolState<'_>, subs: State<'_, S
         created = db.task_update(&created.id, &TaskPatch { notes: Some(notes), ..Default::default() })?;
     }
     if let Some(text) = long_text {
-        titles::spawn(db.inner().clone(), subs.inner().clone(), created.id.clone(), created.title.clone(), text);
+        titles::spawn(db.inner().clone(), pool.helper_ctx(), subs.inner().clone(), created.id.clone(), created.title.clone(), text);
     }
     Ok(created)
 }
@@ -368,18 +368,14 @@ pub(crate) fn quick_start(db: &Arc<Db>, pool: &Arc<Pool>, subs: &Subscribers, in
     let task = db.task_create(&NewTask { project_id: Some(project_id), title, source: Some("quick".into()), ..Default::default() })?;
     if auto_title {
         // El mensaje completo es el primero de la conversación; el título llega en ~3 s.
-        titles::spawn(db.clone(), subs.clone(), task.id.clone(), task.title.clone(), message.to_string());
+        titles::spawn(db.clone(), pool.helper_ctx(), subs.clone(), task.id.clone(), task.title.clone(), message.to_string());
     }
-    // El título sale del mensaje: solo se antepone el objetivo del proyecto (si tiene).
-    let message = match project_line(&project) {
-        Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
-        _ => message.to_string(),
+    let whole = with_goal(&project, message);
+    let whole = match input.note {
+        Some(n) => format!("{whole}\n\n{n}").trim().to_string(),
+        None => whole,
     };
-    let message = match input.note {
-        Some(n) => format!("{message}\n\n{n}").trim().to_string(),
-        None => message,
-    };
-    let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, Some(&files))?;
+    let message = crate::attachments::prepare_first(&pool.attachments_dir(), &task.id, &whole, message, Some(&files))?;
     let new_run = NewRun { task_id: task.id.clone(), cwd, model: input.model, thinking: input.thinking, permission_mode: input.permission_mode, ..Default::default() };
     let run = pool.start_with(new_run, message, attach)?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
@@ -399,6 +395,24 @@ fn project_line(project: &Project) -> Option<String> {
     }
     let goal = project.goal.trim();
     Some(if goal.is_empty() { format!("Proyecto: {}", project.name) } else { format!("Proyecto: {} — {goal}", project.name) })
+}
+
+/// El primero de una tarea que salió de lo que escribiste: su título ya es eso; solo se antepone el objetivo del proyecto (si tiene).
+fn with_goal(project: &Project, message: &str) -> String {
+    match project_line(project) {
+        Some(line) if !project.goal.trim().is_empty() => format!("{line}\n\n{message}"),
+        _ => message.to_string(),
+    }
+}
+
+/// Lo primero que lee una ejecución que no arrancó o que detuviste antes: lo que llevaba la primera vez, con lo que digas ahora.
+pub(crate) fn first_again(db: &Db, pool: &Pool, run: &Run, typed: Option<&str>) -> Result<String, String> {
+    let task = db.task_get(&run.task_id)?.ok_or("la tarea no existe")?;
+    let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
+    match typed {
+        Some(text) if task.source == "quick" => Ok(with_goal(&project, text)),
+        _ => crate::roadmap::first_message(db, pool, &project, &task, typed),
+    }
 }
 
 /// Primer mensaje de una tarea planeada: su contexto viaja aquí, no en el prompt del sistema
@@ -533,7 +547,8 @@ pub fn run_task(db: &Db, pool: &Pool, input: TaskRun, origin: Option<String>) ->
         origin,
         ..Default::default()
     };
-    let message = crate::attachments::prepare(&pool.attachments_dir(), &task.id, &message, input.attachments.as_deref())?;
+    let typed = input.message.as_deref().unwrap_or_default();
+    let message = crate::attachments::prepare_first(&pool.attachments_dir(), &task.id, &message, typed, input.attachments.as_deref())?;
     let run = pool.start_with(new_run, message, input.attach.unwrap_or(true))?;
     let task = db.task_get(&task.id)?.unwrap_or(task);
     Ok(RunAndTask { run, task, reverted: None })
@@ -641,10 +656,10 @@ pub async fn run_accept(pool: PoolState<'_>, run_id: String) -> Result<RunAndTas
 }
 
 /// Deshacer el cierre: la conversación vuelve a como estaba (entregó, falló o la detuviste) y con sus avisos. Una archivada
-/// pasa antes por Hecha (`task_move`).
+/// pasa antes por Hecha (`task_move`). Con `position`, su tarea vuelve a ese lugar de su columna (Deshacer).
 #[tauri::command]
-pub async fn run_reopen(pool: PoolState<'_>, run_id: String) -> Result<RunAndTask, String> {
-    pool.reopen(&run_id).map(|(run, task)| RunAndTask { run, task, reverted: None })
+pub async fn run_reopen(pool: PoolState<'_>, run_id: String, position: Option<f64>) -> Result<RunAndTask, String> {
+    pool.reopen(&run_id, position).map(|(run, task)| RunAndTask { run, task, reverted: None })
 }
 
 /// Revisión → descartar (tarea a siguiente). Con `undo`, antes deshace los cambios en archivos de
@@ -679,10 +694,10 @@ pub async fn run_new_attempt(
 ) -> Result<NewAttempt, String> {
     let task = db.task_get(&run.task_id)?.ok_or("la tarea no existe")?;
     let project = db.project_get(&task.project_id)?.ok_or("el proyecto de la tarea no existe")?;
-    let message = with_via(crate::roadmap::first_message(&db, &pool, &project, &task, message.as_deref())?, run.via.as_deref());
+    let whole = with_via(crate::roadmap::first_message(&db, &pool, &project, &task, message.as_deref())?, run.via.as_deref());
     let reverted = if undo_previous.unwrap_or(false) { Some(pool.revert_task(&task.id).await?) } else { None };
     run.from_scratch = pool.task_is_clean(&task.id);
-    let run = pool.new_attempt(run, &message)?;
+    let run = pool.new_attempt(run, Outgoing { text: whole, typed: message.filter(|m| !m.trim().is_empty()), ..Default::default() })?;
     Ok(NewAttempt { run, reverted })
 }
 
@@ -716,7 +731,7 @@ pub async fn run_fork(
         ..Default::default()
     };
     // Sin su intento, la copia volvería como una conversación importada.
-    let run = pool.new_attempt_with(new_run, message).inspect_err(|_| drop(std::fs::remove_file(&copy)))?;
+    let run = pool.new_attempt(new_run, message).inspect_err(|_| drop(std::fs::remove_file(&copy)))?;
     let task = db.task_get(&old.task_id)?.ok_or("la tarea no existe")?;
     Ok(RunAndTask { run, task, reverted: None })
 }
@@ -829,8 +844,19 @@ pub async fn turns_set_caps(db: DbState<'_>, pool: PoolState<'_>, caps: String) 
 
 /// Conversación de una sesión sin arrancar Pi.
 #[tauri::command]
-pub async fn session_read(path: String) -> Result<SessionView, String> {
-    sessions::read_session(std::path::Path::new(&path))
+pub async fn session_read(db: DbState<'_>, path: String) -> Result<SessionView, String> {
+    read_conversation(&db, path)
+}
+
+/// Vacía si nunca contestó: Pi crea su archivo hasta entonces. Si ya había contestado, que falte sí es un error.
+pub(crate) fn read_conversation(db: &Db, path: String) -> Result<SessionView, String> {
+    if !Path::new(&path).exists() {
+        let run = db.run_of_session(&path)?.map(|id| db.run_get(&id)).transpose()?.flatten();
+        if run.is_some_and(|r| r.summary.is_none() && r.tokens_in + r.tokens_out == 0) {
+            return Ok(SessionView { path, ..Default::default() });
+        }
+    }
+    sessions::read_session(Path::new(&path))
 }
 
 #[tauri::command]

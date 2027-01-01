@@ -103,7 +103,8 @@ export function relay(messages: Message[], seen: number, own: string | undefined
 
 /** Lo que le toca leer: `unread` junto, como Rust junta la fila, con sus imágenes; delante, lo que hizo otro modelo. */
 export function toRead(messages: Message[], unread: Message[], seen: number, own: string | undefined) {
-  const once = [...new Map(unread.map((m) => [JSON.stringify(m.content), m])).values()]; // si volviste a mandar lo mismo, va una vez
+  const same = (m: Message) => JSON.stringify(m.content);
+  const once = unread.filter((m, i) => !unread.slice(i + 1).some((x) => same(x) === same(m))); // si volviste a mandar lo mismo, va una vez: la última
   const asked = once.map(said).join("\n\n");
   const text = relay(messages.filter((m) => !unread.includes(m)), seen, own, asked);
   return { asked, text, images: once.flatMap(blocks).filter((b) => b?.type === "image") };
@@ -111,8 +112,7 @@ export function toRead(messages: Message[], unread: Message[], seen: number, own
 
 /** Ya recibió `last` y lo de antes: el programa dijo algo después de que se lo mandaron. */
 export function received(unread: Message[], last: Message | undefined, append: (customType: string, data: Record<string, unknown>) => void) {
-  // Más de uno: quizá la sesión aún dice que le falta alguno.
-  if (unread.splice(0, unread.indexOf(last!) + 1).length > 1) append("pilas-unread", { last: 0 });
+  if (unread.splice(0, unread.indexOf(last!) + 1).length) append("pilas-unread", { last: unread.length });
 }
 
 /** Al retomar la conversación: lo que no recibió. Si después contestó otro modelo, ese ya lo leyó. */

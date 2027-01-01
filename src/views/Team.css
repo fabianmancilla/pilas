@@ -65,6 +65,9 @@
   color: var(--muted);
   white-space: nowrap;
 }
+.team-ghead .team-side :focus-visible {
+  outline-offset: -2px; /* aquí lo de afuera se recorta */
+}
 
 /* Predeterminado y barato */
 .team-roles {

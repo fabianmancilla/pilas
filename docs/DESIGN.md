@@ -66,7 +66,7 @@ El porqué de cada decisión (una sola luz, volumen «Sutil», etiquetas planas,
 - **Materiales**: `slab` (paneles y hojas: tapan la mayor parte del fondo, para que se lea lo de encima) · `clear` (tarjetas y lo demás) · `matte` (botones, tu mensaje, lo elegido) · `campo` (donde se escribe: más claro que lo de alrededor) · `violet` (la acción principal, lo encendido) · `teal` (contestar) · `solid` (enviar) · `aqua` (la caja para empezar) · `aura` (te espera) · `gota` (lo que corre).
 - **Relieve** (`RELIEF`): campo 10 %, botón 30 %, tarjeta 50 %, panel 75 %.
 - **Lo que flota es sólido** (`--pop`): menús, listas, diálogos, avisos, el visor y los paneles que salen encima en una ventana angosta. El lienzo va detrás de todo; ahí el vidrio quedaría tapado.
-- **Respaldo**: sin WebGL2, con «Vidrio: Sólido», con «Reducir transparencia» o «Aumentar contraste» del sistema, o con un tema de contraste de Windows, nadie lleva `data-gl` y valen los fondos de `tokens.css`. Toda pieza nueva necesita los dos.
+- **Respaldo**: sin WebGL2, con «Vidrio: Sólido», con «Aumentar contraste» del sistema, con un tema de contraste de Windows o con sus efectos de transparencia apagados, nadie lleva `data-gl` y valen los fondos de `tokens.css`. Toda pieza nueva necesita los dos. En Mac, «Reducir transparencia» no llega a la página: WebKit no conoce `prefers-reduced-transparency`; ahí se elige «Sólido».
 - **Grano**: uno solo, de un píxel y con la misma fuerza en toda la ventana; lo pone el último paso (`FINAL`). Ninguna pieza agrega el suyo: encimadas se sumaban y las tarjetas salían más granuladas que el panel. Sin motas ni destellos sueltos (corrección del 25 dic: «más uniforme y más chico»).
 - **Lo que se desplaza se desvanece en las orillas** (`--fade-top`, `--fade-bottom`): la máscara del texto y el recorte del lienzo leen las mismas variables.
 - **Batería**: a cuadro completo solo mientras se mueve una pieza o el vidrio mismo (la luz tras el cursor, una onda). Que cambie la página no basta: mientras llega texto se mira dónde está cada pieza y solo se dibuja si alguna se movió (`follow` en `glass.ts`; lo cuida `scripts/ui/vidrio-test.ts`), porque los modelos locales usan la misma gráfica (docs/MOTORES-LOCALES.md §9.0.2). En reposo, 12 a 25 cuadros por segundo; sin foco, 10 si algo corre y nada si no; oculta, nada. Con movimiento reducido solo se dibuja al cambiar algo. Si la máquina no alcanza, baja la resolución del vidrio, no la del texto.
@@ -139,9 +139,10 @@ SVG en línea con trazo fino (1.8) y sin emoji. `Icon` mide 16 px (`small`: 14 p
 
 ## Avisos y ayudas
 
-- `notify(texto, { tone, action, undo, ms })` muestra un aviso abajo. Duración: 5 s con `undo` (también Ctrl+Z, fuera de los campos de texto o con la caja vacía), 9 s con `action`, 7 s si es error y 3.5 s en otro caso. Una línea abajo muestra cuánto queda y se pausa con el ratón encima o el foco adentro. `toast()` y `toastError()` de `components/ui.tsx` pasan por aquí. `ToastHost` se monta una vez, en `App`.
+- `notify(texto, { tone, action, undo, ms })` muestra un aviso abajo; en una conversación, arriba, para no tapar la caja. Duración: 5 s con `undo` (también Ctrl+Z, fuera de los campos de texto o con la caja vacía), 9 s con `action`, 7 s si es error y 3.5 s en otro caso. Una línea abajo muestra cuánto queda y se pausa con el ratón encima o el foco adentro. `toast()` y `toastError()` de `components/ui.tsx` pasan por aquí. `ToastHost` se monta una vez, en `App`.
 - `installTooltips()` (una vez, en `App`) cambia el `title` del sistema por una ayuda propia a los 450 ms, con el atajo de `data-kbd`. En el menú y en las asas sale de lado. No aparece si el texto ya se ve completo.
-- **Vacíos, carga y errores**: `Empty`, una pieza para los tres. Vacío dice qué va a quedar ahí y cómo empezar; `loading` tarda un momento en verse, para que nada parpadee si llega pronto; `error` dice qué falló y ofrece «Reintentar» ahí mismo (`useRetry`), no en un aviso que se va solo. Al centro de la vista o, con `line`, en un renglón.
+- **Lo que escribes no se pierde**: toda caja o campo largo usa `useDraft(clave, inicio)` (`work/drafts.ts`): sobrevive a un Esc, a cambiar de pantalla y a que la ventana se recargue, y se borra al guardar. Un título que no se pudo guardar (`EditableText`) ofrece «Reintentar» y, al abrirlo, ahí sigue. Las llaves no: solo viven en su campo.
+- **Vacíos, carga y errores**: `Empty`, una pieza para los tres. Vacío dice qué va a quedar ahí y cómo empezar; `loading` tarda un momento en verse, para que nada parpadee si llega pronto; `error` dice qué falló y ofrece «Reintentar» ahí mismo (`useRetry`), no en un aviso que se va solo. Si no llegó el archivo de una vista, «Reintentar» recarga la ventana con lo escrito a salvo; lo que flota (⌘K, «En marcha») se cierra y lo dice un aviso. Al centro de la vista o, con `line`, en un renglón.
 
 ## Estructura de la ventana
 
@@ -241,7 +242,7 @@ La Tarea pinta su conversación con `src/ui/work/` (docs/UX-CONVERSACION.md §8)
 3. Lo de una sola pantalla va en el CSS de esa vista (p. ej. `views/Home.css`), solo con tokens.
 4. Se revisa en la instancia de prueba (`scripts/ui/lanzar-prueba.mjs`) a ~1040 y ~1670 px, a 860 px para la ventana angosta y con «reducir animaciones».
 5. Se mide: `node bench/ui/medir.mjs peso|contraste|desbordes|teclas|movimiento` (docs/DESARROLLO.md).
-6. La tienda (`work/store.ts`), las conversaciones (`pi/store.ts`) y la ruta (`nav.ts`) no importan de `../ui` ni de `components/ui`. Así, editar el sistema en caliente no las vuelve a ejecutar; si un cambio las alcanza, recargan la ventana entera.
+6. La tienda (`work/store.ts`), las conversaciones (`pi/store.ts`) y la ruta (`nav.ts`) no importan `../ui` ni `components/ui`; si necesitan algo de ahí, solo lo que no pinta una pieza y directo de su módulo (hoy, `ui/toast.tsx` y `ui/work/time.ts`). Así, editar el sistema en caliente no las vuelve a ejecutar; si un cambio las alcanza, recargan la ventana entera.
 
 ## El lienzo (v1): la conversación
 

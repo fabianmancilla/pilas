@@ -55,7 +55,12 @@ func haz(_ o: [String: Any]) {
   case "raton":
     let tipos: [String: NSEvent.EventType] = ["llega": .mouseMoved, "baja": .leftMouseDown, "sube": .leftMouseUp], tipo = tipos[t("tipo")]!
     let e = NSEvent.mouseEvent(with: tipo, location: NSPoint(x: n("x"), y: web.frame.height - n("y")), modifierFlags: mods, timestamp: hora(), windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: tipo == .mouseMoved ? 0 : 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
-    switch tipo { case .mouseMoved: web.mouseMoved(with: e); case .leftMouseDown: web.mouseDown(with: e); default: web.mouseUp(with: e) }
+    switch tipo {
+    // El puntero lo oye quien cuida el área de seguimiento (en macOS nuevos ya no es la vista): sin eso no hay `:hover` ni `pointermove`.
+    case .mouseMoved: for a in web.trackingAreas where a.options.contains(.mouseMoved) { _ = (a.owner as? NSObject)?.perform(#selector(NSResponder.mouseMoved(with:)), with: e) }
+    case .leftMouseDown: web.mouseDown(with: e)
+    default: web.mouseUp(with: e)
+    }
     contesta(id, nil)
   case "foto":
     let c = WKSnapshotConfiguration()

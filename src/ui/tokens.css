@@ -324,6 +324,7 @@
 
   --note-bg: rgba(66, 63, 94, 0.95);
   --note-err: rgba(126, 30, 62, 0.95);
+  --note-btn-hover: rgba(255, 255, 255, 0.22);
   --tip-bg: #474463;
   --label-bg: rgba(12, 12, 24, 0.8);
 
@@ -543,8 +544,18 @@ body,
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  :is(.filo, .filo > i, .st-icon, .badge .ic, .sw::after, .bank-slot > i::before, .dopt .radio, .dopt .radio::after, .plan-dots > i) {
+  :is(.filo, .filo > i, .st-icon, .badge .ic, .dopt .radio, .plan-dots > i),
+  .bank-slot > i::before {
     forced-color-adjust: none;
+  }
+  /* La perilla y el punto de lo elegido son puro fondo. Con `:root`: le ganan a su pieza (components.css va después). */
+  :root :is(.sw, .dopt .radio)::after,
+  :root input[type="radio"]::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  :root input[type="radio"]:checked::before {
+    background: Highlight;
   }
 }
 

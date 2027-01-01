@@ -30,15 +30,17 @@ function correo(escribe, mata) {
 
 // ───────────── Teclas ─────────────
 // nombre: [código de Mac, letra de Mac, `key`, código de Windows]. Las que se escriben, su código de Mac es su lugar en LETRAS.
-const NOMBRADAS = { Tab: [48, "\t", "Tab", 9], Enter: [36, "\r", "Enter", 13], Esc: [53, "\x1b", "Escape", 27], Borrar: [51, "\x7f", "Backspace", 8], Izq: [123, "\uF702", "ArrowLeft", 37], Der: [124, "\uF703", "ArrowRight", 39], Abajo: [125, "\uF701", "ArrowDown", 40], Arriba: [126, "\uF700", "ArrowUp", 38] };
+const NOMBRADAS = { Tab: [48, "\t", "Tab", 9], Enter: [36, "\r", "Enter", 13], Esc: [53, "\x1b", "Escape", 27], Borrar: [51, "\x7f", "Backspace", 8], Izq: [123, "\uF702", "ArrowLeft", 37], Der: [124, "\uF703", "ArrowRight", 39], Abajo: [125, "\uF701", "ArrowDown", 40], Arriba: [126, "\uF700", "ArrowUp", 38], Supr: [117, "\uF728", "Delete", 46], RePag: [116, "\uF72C", "PageUp", 33], AvPag: [121, "\uF72D", "PageDown", 34] };
 const LETRAS = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\0 ";
 const SIGNOS = { " ": ["Space", 32], "/": ["Slash", 191], ",": ["Comma", 188], ".": ["Period", 190], "-": ["Minus", 189], "=": ["Equal", 187], "[": ["BracketLeft", 219], "]": ["BracketRight", 221] };
 const MODS = { may: [1 << 17, 8], ctrl: [1 << 18, 2], opt: [1 << 19, 1], cmd: [1 << 20, 4] }; // [WebKit, Chrome]
-/** «mod+k» → qué tecla es y con qué va. `mod`: ⌘ en Mac y Ctrl en Windows. */
+/** Lo que va apretado, «mod+may» → [WebKit, Chrome]. `mod`: ⌘ en Mac y Ctrl en Windows. */
+const apretados = (partes, mod) => partes.map((p) => MODS[p === "mod" ? mod : p]).reduce(([a, b], [m, c]) => [a | m, b | c], [0, 0]);
+/** «mod+k» → qué tecla es y con qué va. */
 function tecla(combo, mod) {
-  const partes = combo === " " ? [" "] : combo.split("+"), k = partes.pop(), n = NOMBRADAS[k], cuales = partes.map((p) => MODS[p === "mod" ? mod : p]);
+  const partes = combo === " " ? [" "] : combo.split("+"), k = partes.pop(), n = NOMBRADAS[k], [mac, cdp] = apretados(partes, mod);
   const [code, vk] = n ? [n[2], n[3]] : SIGNOS[k] ?? [/\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`, k.toUpperCase().charCodeAt(0)];
-  return { codigo: n ? n[0] : Math.max(0, LETRAS.indexOf(k.toLowerCase())), letra: n ? (k === "Tab" && partes.includes("may") ? "\x19" : n[1]) : k, key: n ? n[2] : k, code, vk, texto: n ? (k === "Enter" ? "\r" : "") : k, mac: cuales.reduce((a, [m]) => a | m, n?.[0] > 100 ? (1 << 21) | (1 << 23) : 0), cdp: cuales.reduce((a, [, m]) => a | m, 0) };
+  return { codigo: n ? n[0] : Math.max(0, LETRAS.indexOf(k.toLowerCase())), letra: n ? (k === "Tab" && partes.includes("may") ? "\x19" : n[1]) : k, key: n ? n[2] : k, code, vk, texto: n ? (k === "Enter" ? "\r" : "") : k, mac: mac | (n?.[0] > 100 ? (1 << 21) | (1 << 23) : 0), cdp };
 }
 
 // ───────────── Chrome ─────────────
@@ -100,7 +102,7 @@ async function motorChrome() {
       const text = t.cdp & ~8 ? "" : t.texto; // con Ctrl o Alt no se escribe nada
       await manda("Input.dispatchKeyEvent", baja ? { type: text ? "keyDown" : "rawKeyDown", ...o, ...(text && { text, unmodifiedText: text }) } : { type: "keyUp", ...o });
     },
-    raton: (tipo, x, y) => manda("Input.dispatchMouseEvent", { type: { llega: "mouseMoved", baja: "mousePressed", sube: "mouseReleased" }[tipo], x, y, ...(tipo !== "llega" && { button: "left", clickCount: 1 }) }),
+    raton: (tipo, x, y, [, modifiers] = [0, 0]) => manda("Input.dispatchMouseEvent", { type: { llega: "mouseMoved", baja: "mousePressed", sube: "mouseReleased" }[tipo], x, y, modifiers, ...(tipo !== "llega" && { button: "left", clickCount: 1 }) }),
     foto: async () => Buffer.from((await manda("Page.captureScreenshot", { format: "png", optimizeForSpeed: true })).data, "base64"),
     cierra: () => void cdp("Target.disposeBrowserContext", { browserContextId }).catch(() => {}),
   };
@@ -131,7 +133,7 @@ async function motorWebkit() {
     tamano: (ancho, alto) => manda("tamano", { ancho, alto }),
     js: (js) => manda("js", { js }),
     tecla: (t, baja) => manda("tecla", { codigo: t.codigo, letra: t.letra, mods: t.mac, baja }),
-    raton: (tipo, x, y) => manda("raton", { tipo, x, y }),
+    raton: (tipo, x, y, [mods] = [0]) => manda("raton", { tipo, x, y, mods }),
     foto: async () => Buffer.from(await manda("foto"), "base64"),
     cierra: () => p.stdin.end(),
   };
@@ -150,7 +152,7 @@ export async function ventana(url, motor = "chrome") {
   const pulsa = async (combo) => { const t = tecla(combo, m.mod); await m.tecla(t, true); await m.tecla(t, false); };
   const donde = (sel, re, n) => js((sel, re, n) => { const e = halla(sel, re, n); e.scrollIntoView({ block: "nearest" }); const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }, sel, re, n);
   const v = {
-    motor, js, foto: m.foto, cierra: m.cierra,
+    motor, js, foto: m.foto, tamano: m.tamano, cierra: m.cierra,
     /** Abre la interfaz desde cero en una pantalla (`nav.ts › Route`). `datos`: «muchas» o «simulador» (datos.js). */
     async abre(ruta, { ancho = 1280, alto = 820, datos = "", ...aspecto } = {}) {
       const q = `?${new URLSearchParams({ n: ++visita, ...aspecto, ...(datos && { [datos]: "" }) })}`;
@@ -170,7 +172,8 @@ export async function ventana(url, motor = "chrome") {
     async teclea(texto) { for (const c of texto) { await pulsa(c); await pausa(20); } await pausa(120); },
     /** El puntero llega antes de apretar, como con la mano: sin eso no hay `:hover`. */
     async sobre(sel, re, n) { const p = await donde(sel, re, n); await m.raton("llega", ...p); await pausa(150); return p; },
-    async clic(sel, re, n, luego = 300) { const p = await v.sobre(sel, re, n); await m.raton("baja", ...p); await m.raton("sube", ...p); await pausa(luego); },
+    /** `con`: lo que va apretado mientras, «mod». */
+    async clic(sel, re, n, luego = 300, con) { const p = await v.sobre(sel, re, n), mods = apretados(con?.split("+") ?? [], m.mod); await m.raton("baja", ...p, mods); await m.raton("sube", ...p, mods); await pausa(luego); },
     /** Quién tiene el foco. */
     foco: () => js(() => { const e = document.activeElement; return !e || e === document.body ? "nada" : `${e.tagName.toLowerCase()}.${[...e.classList].slice(0, 2).join(".")} «${(e.getAttribute("aria-label") || e.textContent || e.placeholder || "").trim().replace(/\s+/g, " ").slice(0, 60)}»${e.matches(":focus-visible") ? "" : " sin anillo"}`; }),
   };

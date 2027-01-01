@@ -9,7 +9,7 @@
 import { errText } from "./localFormat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { cantRead, Empty, Button, Inline, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, useFlip, ViewPanel, ViewTabs, type StateTone, DateField, glide } from "../ui";
+import { cantRead, Empty, Button, Inline, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, useFlip, useRetry, ViewPanel, ViewTabs, type StateTone, DateField, glide } from "../ui";
 import { fmtAgo, fmtSince, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {
@@ -44,6 +44,7 @@ import {
   type MemSuggestion,
   type MemTend,
 } from "../work/memory";
+import { drafts, useDraft } from "../work/drafts";
 import { BringPanel, CarryPanel } from "./MemoryCarry";
 import { claudeCount, claudeFolders, ClaudeList, claudeMatches, useClaudeNotes, type ClaudeState } from "./MemoryClaude";
 import { LearnedTab } from "./MemoryLearned";
@@ -279,6 +280,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, number> | null>(null);
   const [searching, setSearching] = useState(false);
+  const sense = useRetry();
   const [open, setOpen] = useState<string | null>(openId ?? null);
   /** Al cerrar una nota, el foco vuelve a su renglón. */
   const closeNote = (id: string) => {
@@ -306,22 +308,35 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
   // Búsqueda: por palabras al instante y, tras una pausa, por significado (el modelo de embeddings).
   useEffect(() => {
     const q = query.trim();
+    sense.setError(null);
     if (q.length < 3) {
       setHits(null);
+      setSearching(false);
       return;
     }
+    let alive = true;
     setSearching(true);
     const t = setTimeout(() => {
       memorySearch(q, trash).then(
         (r) => {
+          if (!alive) return;
           setHits(new Map(r.hits.map((h) => [h.id, h.score])));
           setSearching(false);
         },
-        () => setSearching(false),
+        (e) => {
+          if (!alive) return;
+          setHits(null);
+          setSearching(false);
+          sense.setError(cantRead("lo que se parece por su significado", e));
+        },
       );
     }, 350);
-    return () => clearTimeout(t);
-  }, [query, trash]);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, trash, sense.n]);
 
   const base = useMemo(() => data.notes.filter((n) => n.kind !== "episode" && inScope(n, scope)), [data, scope]);
   const tags = useMemo(() => [...new Set(base.flatMap((n) => n.tags))].sort(), [base]);
@@ -385,7 +400,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
         {!trash && <ReviewSection data={data} scope={scope} onOpen={setOpen} onMerge={setMerging} onChanged={onChanged} />}
         {showCore && <CoreSection core={data.core} onChanged={onChanged} />}
         {!showCore && !trash && <NotebookSection data={data} scope={scope} onOpen={setOpen} onChanged={onChanged} />}
-        {merging && <MergeCard data={data} ids={merging} onClose={() => setMerging(null)} onChanged={onChanged} />}
+        {merging && <MergeCard key={merging.join()} data={data} ids={merging} onClose={() => setMerging(null)} onChanged={onChanged} />}
         {carry && <CarryPanel data={data} ids={carry} onClose={() => setCarry(null)} />}
         {teaching && !trash && <TeachCard data={data} scope={scope} onClose={() => setTeaching(false)} onChanged={onChanged} onOpen={setOpen} />}
 
@@ -471,7 +486,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
               </Empty>
             )
           ) : list.length === 0 ? (
-            <p className="mm-empty">{searching ? "Buscando…" : "Nada coincide."}</p>
+            sense.error ? <Empty line error={sense.error} onRetry={sense.retry} /> : <p className="mm-empty">{searching ? "Buscando…" : "Nada coincide."}</p>
           ) : (
             <NoteList>
               {list.slice(0, limit).map((n) =>
@@ -1240,11 +1255,11 @@ function CoreText({ text }: { text: string }) {
 
 function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(core.text);
+  const [text, setText] = useDraft("siempre", core.text);
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (!editing) setText(core.text);
-  }, [core.text, editing]);
+  /** Lo que decía al abrirlo. */
+  const was = useRef(core.text);
+  const edit = () => ((was.current = core.text), setEditing(true));
   const tokens = Math.ceil(text.trim().length / 3.5);
   const over = tokens > core.cap;
   const save = async () => {
@@ -1252,9 +1267,10 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
     try {
       const before = core.text;
       await memoryCore(text);
+      drafts.delete("siempre");
       setEditing(false);
       onChanged();
-      notify("Guardado: va en todas las conversaciones nuevas", { undo: () => void memoryCore(before).then(onChanged, toastError) });
+      notify(before === was.current ? "Guardado: va en todas las conversaciones nuevas" : "Guardado. Había cambiado mientras escribías: «Deshacer» regresa esa versión.", { undo: () => void memoryCore(before).then(onChanged, toastError) });
     } catch (e) {
       toastError(e);
     } finally {
@@ -1270,7 +1286,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
         </span>
         <span className="rule" />
         {!editing && (
-          <IconButton icon="edit" label="Editar lo que siempre va" onClick={() => setEditing(true)} />
+          <IconButton icon="edit" label="Editar lo que siempre va" onClick={edit} />
         )}
       </div>
       {editing ? (
@@ -1282,10 +1298,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setEditing(false);
-                setText(core.text);
-              }
+              if (e.key === "Escape") setEditing(false);
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save();
             }}
             aria-label="Lo que siempre va"
@@ -1296,7 +1309,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
               : "Va en cada conversación: quién eres, cómo te gusta trabajar, lo que nunca cambia."}
           </p>
           <div className="mm-row-actions">
-            <Button size="sm" variant="ghost" onClick={() => (setEditing(false), setText(core.text))}>
+            <Button size="sm" variant="ghost" onClick={() => (setEditing(false), drafts.delete("siempre"))}>
               Cancelar
             </Button>
             <Button size="sm" variant="primary" kbd="Ctrl Enter" sending={saving} onClick={() => void save()}>
@@ -1309,7 +1322,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
       ) : (
         <p className="mm-empty">
           Vacío.{" "}
-          <button type="button" className="linkbtn" onClick={() => setEditing(true)}>
+          <button type="button" className="linkbtn" onClick={edit}>
             Escribe lo que Pilas debe tener siempre presente
           </button>
           .
@@ -1385,28 +1398,37 @@ function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote;
 const toDate = (ms: number | null) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "");
 const fromDate = (v: string) => (v ? new Date(`${v}T23:59:59`).getTime() : null);
 
+/** Lo que corregiste en una nota y todavía no guardas: abrir otra no lo tira. */
+const edits = new Map<string, string>();
+
 function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOverview; onClose: () => void; onChanged: () => void }) {
-  const [text, setText] = useState(n.text);
+  const [text, setText] = useState(() => edits.get(n.id) ?? n.text);
   const [events, setEvents] = useState<MemEvent[] | null>(null);
+  const story = useRetry();
   const [tagDraft, setTagDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [showBefore, setShowBefore] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const stamp = useMemoryStamp();
+  const known = useRef(n.text);
   useEffect(() => {
-    setText(n.text);
+    const before = known.current;
+    known.current = n.text;
+    setText((t) => (t.trim() === before.trim() ? n.text : t));
   }, [n.text]);
+  useEffect(() => void (text.trim() !== n.text ? edits.set(n.id, text) : edits.delete(n.id)), [text, n.id, n.text]);
   useEffect(() => {
     let alive = true;
     memoryNote(n.id).then(
-      (r) => alive && setEvents(r.events),
-      () => alive && setEvents([]),
+      (r) => alive && (setEvents(r.events), story.setError(null)),
+      (e) => alive && story.setError(cantRead("su historia", e)),
     );
     return () => {
       alive = false;
     };
-  }, [n.id, stamp]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.id, stamp, story.n]);
   useLayoutEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
     offerFocus(ref.current);
@@ -1439,11 +1461,14 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
       toastError(e);
     }
   };
+  const tags = useRef(n.tags);
+  useEffect(() => void (tags.current = n.tags), [n.tags]);
+  const setTags = (next: string[]) => void patch({ tags: (tags.current = next) });
   const addTag = () => {
     const t = tagDraft.trim();
     if (!t) return;
     setTagDraft("");
-    void patch({ tags: [...n.tags, t] });
+    setTags([...tags.current, t]);
   };
   const origin = n.origin ? ORIGIN[n.origin] : "La guardó Pilas";
   const rated = n.useful + n.notUseful;
@@ -1550,7 +1575,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
           {n.tags.map((t) => (
             <span key={t} className="mm-tag is-edit">
               #{t}
-              <button type="button" aria-label={`Quitar #${t}`} onClick={() => void patch({ tags: n.tags.filter((x) => x !== t) })}>
+              <button type="button" aria-label={`Quitar #${t}`} onClick={() => setTags(tags.current.filter((x) => x !== t))}>
                 <Icon name="x" small />
               </button>
             </span>
@@ -1619,7 +1644,9 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
       </div>
       <div className="mm-history">
         <h3>Historia</h3>
-        {events === null ? (
+        {story.error ? (
+          <Empty line error={story.error} onRetry={story.retry} />
+        ) : events === null ? (
           <p className="mm-hint">…</p>
         ) : events.length === 0 ? (
           <p className="mm-hint">Sin historia guardada (es de antes de que Memoria la llevara).</p>
@@ -1735,7 +1762,7 @@ function eventText(e: MemEvent): string {
 function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverview; scope: string; onClose: () => void; onChanged: () => void; onOpen: (id: string) => void }) {
   const dests = destinations(data);
   const start = scope === "all" || scope === "global" || scope === "trash" ? null : (dests.find((d) => d.key && normKey(d.key) === normKey(scope))?.key ?? null);
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft("ensenar");
   const [kind, setKind] = useState<MemKind>("fact");
   const [dest, setDest] = useState<string | null>(start);
   const [tags, setTags] = useState("");
@@ -1744,7 +1771,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
   const box = useRef<HTMLDivElement>(null);
   usePanel(box, onClose);
   const save = async (force = false) => {
-    if (!text.trim()) return;
+    if (!text.trim() || saving) return;
     setSaving(true);
     try {
       const r = await memoryCreate({ text, kind, scope: dest ? "project" : "global", project: dest, tags: tags.split(/[,\s]+/).filter(Boolean), force });
@@ -1753,7 +1780,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
         return;
       }
       onChanged();
-      setText("");
+      if (drafts.get("ensenar") === text) setText("");
       setSimilar(null);
       notify("Aprendido: se usa desde la próxima tarea", { undo: () => void memorySetState([r.note.id], "archived").then(onChanged, toastError) });
     } catch (e) {
@@ -1885,6 +1912,9 @@ export function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview
 
 // ─────────────────────────────── Selección ───────────────────────────────
 
+/** Regresar una nota a donde estaba. */
+const memBack = (x: MemNote) => () => memoryUpdate(x.id, x.scope === "project" ? { scope: "project", project: x.project } : { scope: "global" });
+
 function SelectionBar({
   data,
   ids,
@@ -1903,6 +1933,7 @@ function SelectionBar({
   onChanged: () => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const [sure, setSure] = useState(false);
   const [tagging, setTagging] = useState(false);
   const [tag, setTag] = useState("");
   const notes = ids.map((id) => data.notes.find((n) => n.id === id)).filter((n): n is MemNote => !!n);
@@ -1930,7 +1961,8 @@ function SelectionBar({
       for (const x of notes) await memoryUpdate(x.id, key ? { scope: "project", project: key } : { scope: "global" });
       onClear();
       onChanged();
-      notify(`${n} ${plural} ahora ${key ? `en «${name}»` : "valen para todo"}`);
+      const back = notes.map((x) => memBack(x));
+      notify(`${n} ${plural} ahora ${key ? `en «${name}»` : "valen para todo"}`, { undo: () => void Promise.all(back.map((f) => f())).then(onChanged, toastError) });
     } catch (e) {
       toastError(e);
     }
@@ -1939,11 +1971,12 @@ function SelectionBar({
     const t = tag.trim();
     if (!t) return;
     try {
-      for (const x of notes) if (!x.tags.includes(t.toLowerCase())) await memoryUpdate(x.id, { tags: [...x.tags, t] });
+      const without = notes.filter((x) => !x.tags.includes(t.toLowerCase()));
+      for (const x of without) await memoryUpdate(x.id, { tags: [...x.tags, t] });
       setTag("");
       setTagging(false);
       onChanged();
-      notify(`#${t.toLowerCase().replace(/\s+/g, "-")} en ${n} ${plural}`);
+      notify(`#${t.toLowerCase().replace(/\s+/g, "-")} en ${n} ${plural}`, { undo: () => void Promise.all(without.map((x) => memoryUpdate(x.id, { tags: x.tags }))).then(onChanged, toastError) });
     } catch (e) {
       toastError(e);
     }
@@ -1968,9 +2001,21 @@ function SelectionBar({
           <Button size="sm" icon="undo" onClick={() => void state("active", `${n} de vuelta`)}>
             Restaurar
           </Button>
-          <Button size="sm" variant="danger" onClick={() => void forgetNow()}>
-            Borrar para siempre
-          </Button>
+          {sure ? (
+            <>
+              <span>¿Seguro?</span>
+              <Button size="sm" variant="danger" onClick={() => void forgetNow()}>
+                Sí, borrar
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSure(false)}>
+                No
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="danger" onClick={() => setSure(true)}>
+              Borrar para siempre
+            </Button>
+          )}
         </>
       ) : tagging ? (
         <>

@@ -9,11 +9,11 @@ import { adoptStarted } from "../pi/runViews";
 import { GENERAL, listTasks, permissionsGlobal, quickStart, searchConversations, type Task } from "../work/api";
 import { seesImages } from "../work/attachments";
 import { useModels } from "../work/catalog";
-import { drafts } from "../work/drafts";
+import { drafts, useDraft } from "../work/drafts";
 import { useWho } from "../work/models";
 import { sayFirst } from "../work/sent";
 import { createTaskNoted, noteRun, useWork } from "../work/store";
-import { Button, Icon, notify, Select, refuse } from "../ui";
+import { Button, Icon, notify, Select, refuse, useTall } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { focusHere } from "../ui/focus";
 import { launchFrom } from "../ui/motion";
@@ -25,6 +25,9 @@ import { toastError } from "./ui";
 import "./StartBox.css";
 
 type Hit = { id: string; title: string; hint: string };
+
+/** El último ejemplo puesto en la caja: el siguiente toma su lugar; lo que escribiste tú se queda abajo. */
+let example = "";
 
 export function StartBox({
   projectId: fixed,
@@ -42,7 +45,9 @@ export function StartBox({
 }) {
   const projects = useWork((s) => s.projects);
   const catalog = useModels();
-  const [text, setText] = useState("");
+  /** Lo escrito y lo adjunto sobreviven al cambiar de vista; en un proyecto, los mismos de su «Nueva tarea». */
+  const slot = fixed ? `nueva:${fixed}` : "inicio";
+  const [text, setText] = useDraft(slot);
   const [chosen, setChosen] = useState<string | null>(null);
   const [perm, setPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode>("seguro");
@@ -51,20 +56,19 @@ export function StartBox({
   const busy = going !== null;
   const [hits, setHits] = useState<Hit[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
-  const att = useAttachments();
+  const att = useAttachments(slot);
   const shown = going ?? text, q = shown.trim();
-  const rest = useRef(text);
-  rest.current = text;
   const suggested = useMemo(() => (fixed ? null : suggestProject(shown, projects)), [fixed, shown, projects]);
   const projectId = fixed ?? chosen ?? suggested?.id ?? GENERAL;
   const project = projects.find((p) => p.id === projectId);
   const who = useWho(project, projectId);
   const ready = !!q || att.items.length > 0;
   const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
+  useTall(box, text);
 
   useEffect(() => {
     void permissionsGlobal()
-      .then((m) => setGlobalPerm(m as PermMode))
+      .then(setGlobalPerm)
       .catch(() => undefined);
     if (autoFocus) focusHere(box.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,7 +76,8 @@ export function StartBox({
 
   useEffect(() => {
     if (!seed) return;
-    setText(seed.text);
+    setText([seed.text, text === example ? "" : text.trim()].filter(Boolean).join("\n\n"));
+    example = seed.text;
     const f = requestAnimationFrame(() => {
       const gap = /\[[^\]]*\]/.exec(seed.text);
       const from = gap?.index ?? seed.text.length;
@@ -112,7 +117,8 @@ export function StartBox({
     try {
       await run(await att.take());
     } catch (e) {
-      setText(rest.current.trim() ? `${text}\n\n${rest.current}` : text);
+      const more = drafts.get(slot)?.trim();
+      setText(more ? `${text}\n\n${more}` : text);
       toastError(e);
     } finally {
       setGoing(null);
@@ -124,8 +130,10 @@ export function StartBox({
       adoptStarted(r.run);
       noteRun(r.run, r.task);
       sayFirst(r.task.id, q);
-      launchFrom(box.current?.closest(".start-box"));
-      drafts.set(r.task.id, rest.current);
+      if (!box.current) return void sent(); // te fuiste a otra pantalla: no te saca de ahí
+      launchFrom(box.current.closest(".start-box"));
+      drafts.set(r.task.id, drafts.get(slot) ?? "");
+      setText("");
       sent(r.task.id);
       navigate({ kind: "task", id: r.task.id });
     });

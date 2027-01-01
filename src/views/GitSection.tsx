@@ -4,12 +4,13 @@
  * usuario (src-tauri/src/git.rs). No mergea: eso se hace en GitHub.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { gitCommit, gitGithub, gitPrCreate, gitPush, gitState } from "../work/api";
 import { ciLine, fixCi, repoLine, shared, slugBranch, steps, type Github, type Repo, type Step } from "../work/git";
+import { drafts, useDraft } from "../work/drafts";
 import { useWork } from "../work/store";
 import { Button, Icon, IconButton, Segmented, Select } from "../ui";
 import { usePanel } from "../ui/focus";
+import { openLink } from "../ui/link";
 import "./GitSection.css";
 
 /** Con algo corriendo, cada cuánto se vuelve a preguntar; y cuánto se espera a que aparezca tras subir. */
@@ -83,6 +84,7 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
     setErr(null);
     try {
       await run();
+      for (const box of step === "commit" ? ["commit"] : step === "pr" ? ["pr", "pr-dice"] : []) drafts.delete(`${box}:${r.root}`);
       if (step !== "commit") until.current = Date.now() + APPEAR;
       // La forma se cierra cuando el renglón ya dice cómo quedó: un cambio, no dos.
       await reload();
@@ -133,7 +135,7 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
       {(pr || ci) && (
         <div className="git-row is-hub">
           {pr && (
-            <button type="button" className="linkbtn" onClick={() => void openUrl(pr.url)} title="Abrir en GitHub">
+            <button type="button" className="linkbtn" onClick={() => openLink(pr.url)} title="Abrir en GitHub">
               PR #{pr.number}
             </button>
           )}
@@ -151,7 +153,7 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
               </Button>
             )}
             {ci && ciUrl && (
-              <Button size="sm" variant="ghost" onClick={() => void openUrl(ciUrl)}>
+              <Button size="sm" variant="ghost" onClick={() => openLink(ciUrl)}>
                 Ver CI
               </Button>
             )}
@@ -183,7 +185,7 @@ function PushAsk({ r, busy, onCancel, onDone }: { r: Repo; busy: boolean; onCanc
 }
 
 function CommitForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: string; busy: boolean; onCancel: () => void; onDone: (message: string, all: boolean, branch: string | null) => void }) {
-  const [message, setMessage] = useState(title);
+  const [message, setMessage] = useDraft(`commit:${r.root}`, title);
   const [all, setAll] = useState(r.mine === 0);
   const [fresh, setFresh] = useState(!r.branch);
   const [branch, setBranch] = useState(() => slugBranch(title));
@@ -252,8 +254,8 @@ function CommitForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: stri
 }
 
 function PrForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: string; busy: boolean; onCancel: () => void; onDone: (pr: { title: string; body: string; base: string; draft: boolean }) => void }) {
-  const [name, setName] = useState(r.commits.length === 1 ? r.commits[0] : title);
-  const [body, setBody] = useState(() => (r.commits.length > 1 ? [...r.commits].reverse().map((c) => `- ${c}`).join("\n") : ""));
+  const [name, setName] = useDraft(`pr:${r.root}`, r.commits.length === 1 ? r.commits[0] : title);
+  const [body, setBody] = useDraft(`pr-dice:${r.root}`, r.commits.length > 1 ? [...r.commits].reverse().map((c) => `- ${c}`).join("\n") : "");
   const [base, setBase] = useState(r.bases.includes("develop") ? "develop" : r.bases[0]);
   const [draft, setDraft] = useState(false);
   const box = useRef<HTMLFormElement>(null);

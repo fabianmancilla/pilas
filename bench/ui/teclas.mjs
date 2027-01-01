@@ -32,6 +32,16 @@ const manos = (v) => {
     /** Lo que mandas no acaba de llegar hasta que `suelta`. */
     detiene: () => v.js(() => void (rust.espera = new Promise((ok) => (rust.suelta = ok)))),
     suelta: async () => { await v.js(() => { rust.suelta(); rust.espera = null; }); await pausa(900); },
+    /** Llega un permiso en esa conversación. */
+    pide: (runId, mas) => v.js((runId, mas) => {
+      const { taskId } = rust.run(runId), title = "Codex quiere correr:", request = { type: "extension_ui_request", id: `pide-${runId}`, method: "select", title: `🔐 ${title}\nnpm publish`, options: ["Permitir una vez", "Permitir en esta sesión", "Rechazar"], ...mas };
+      rust.inbox.unshift({ id: `i-${runId}`, kind: "permission", runId, taskId, projectId: rust.task(taskId).projectId, title, body: "npm publish", createdAt: Date.now(), resolvedAt: null, resolution: null, payload: JSON.stringify({ dialogId: request.id, method: "select", request }) });
+      rust.emit({ kind: "runEvent", runId, data: request });
+      rust.emit({ kind: "inboxChanged", item: { ...rust.inbox[0] } });
+      return pausa(500);
+    }, runId, mas),
+    /** Nada tiene el foco, como al picar en lo vacío. */
+    suelto: () => v.js(() => void document.activeElement?.blur()),
     menu: async (sel, ...opciones) => { await v.clic(sel, "Más|acciones|Mover a"); for (const o of opciones) await v.clic(".pop-menu button", o, 0, 400); },
   };
 };
@@ -108,6 +118,32 @@ const GUIONES = {
     es("Inicio lo recibe", await v.caja(), "sin mariscos");
     await v.suelta();
     es("sigue en la nueva", [(await v.ruta()).kind, await v.caja(), await v.enCaja()], ["task", "sin mariscos", true]);
+  },
+  async "si la nueva no logra arrancar, lo que escribiste regresa a su caja"(v, es) {
+    await v.abre(casa);
+    await v.js(() => void (rust.sordo = true));
+    await v.manda("Arma la lista del súper");
+    await pausa(1500);
+    es("en la caja, y ya no como dicho", [await v.caja(), await v.textos(".conv-scroll .me")], ["Arma la lista del súper", []]);
+    es("dice por qué", (await v.textos(".conv-scroll", "falló: Hoy no arranca")).length, 1);
+    await v.js(() => void (rust.sordo = false));
+    await v.clic(".sline button", "Reintentar", 0, 700);
+    es("«Reintentar» lo manda otra vez", [(await v.mandado()).at(-1), await v.caja(), (await v.textos(".conv-scroll .me")).length], ["run_prompt · Arma la lista del súper · prompt", "", 1]);
+  },
+  async "«Reintentar» en Inicio manda lo que no le llegó; si le llegó todo, que siga"(v, es) {
+    await v.abre(casa);
+    await v.clic(".card-acts button", "Reintentar", 0, 700);
+    es("que siga", await v.mandado(), ["run_prompt · El intento anterior falló. Inténtalo de nuevo desde donde te quedaste. · prompt"]);
+    await v.abre(T("t4"));
+    await v.js(() => void (rust.sordo = true));
+    await v.manda("Usa la librería de antes");
+    await pausa(900);
+    await v.ve(casa);
+    await v.js(() => void (rust.sordo = false));
+    await v.clic(".card-acts button", "Reintentar", 0, 700);
+    es("lo tuyo", (await v.mandado()).at(-1), "run_prompt · Usa la librería de antes · prompt");
+    await v.ve(T("t4"));
+    es("y su caja queda libre", await v.caja(), "");
   },
   ...Object.fromEntries([["Inicio", casa], ["«Nueva tarea»", nueva]].map(([n, ruta]) => [`la imagen que pegas en ${n} mientras empieza pasa a la nueva`, async (v, es) => {
     await v.abre(ruta);
@@ -187,6 +223,20 @@ const GUIONES = {
     es("con una sola orden", (await v.mandado()).slice(2), ["run_stop · y sigue"]);
     es("lo recibe junto", (await v.textos(".conv-scroll .me")).at(-1)?.slice(-7), "uno dos");
     es("no queda nada esperando ni en la caja", [await v.cola(), await v.caja()], [[], ""]);
+    es("lo que cortaste no dice que entregó", await v.textos(".deliver .lbl"), ["Hizo"]);
+  },
+  async "al volver a abrirla, el turno que detuviste tampoco dice que entregó"(v, es) {
+    await v.abre();
+    await v.js(() => void (rust.cambia = (c, r) => (c === "session_read" && r.messages.length ? { ...r, messages: [...r.messages, { role: "stopped", timestamp: Date.now() }, ...r.messages, ...r.messages] } : r)));
+    await v.ve(T("t2"));
+    await v.clic(".acta");
+    es("el detenido, el que acabó y el que pregunta", await v.textos(".deliver .lbl"), ["Hizo", "Entregó", "Hizo"]);
+  },
+  async "recién instalada, los permisos dicen con qué va a trabajar"(v, es) {
+    for (const [donde, ruta] of [["Inicio", casa], ["«Nueva tarea»", nueva]]) {
+      await v.abre(ruta);
+      es(donde, await v.textos(".perm-mode"), ["seguro"]);
+    }
   },
   async "si la detienes desde «En marcha», lo que no leyó regresa a su caja"(v, es) {
     await v.abre(T("t1"));
@@ -342,14 +392,446 @@ const GUIONES = {
       }), [true, true]);
     }
   },
+  async "un permiso que vence a la vista no tumba la conversación"(v, es) {
+    await v.abre(T("t1"));
+    await v.clic(CAJA);
+    await v.pide("r1", { timeout: 1200 });
+    es("se ve", await v.permiso(), true);
+    await pausa(1500);
+    // Rust lo cierra un momento después del tope.
+    await v.js(() => { rust.inbox[0].resolvedAt = Date.now(); rust.emit({ kind: "inboxChanged", item: null }); return pausa(400); });
+    es("se quita solo, sin contestar", [await v.permiso(), await v.mandado()], [false, []]);
+    await v.clic(CAJA);
+    await v.teclea("sigue");
+    es("la caja sigue ahí", await v.caja(), "sigue");
+  },
+  async "si la abres cuando ya está respondiendo, la respuesta se ve"(v, es) {
+    const dice = "El reporte ya está: diciembre cerró en 184,220.";
+    await v.abre(casa);
+    await v.js(() => {
+      Object.assign(rust.run("r3"), { state: "working", endedAt: null });
+      rust.emit({ kind: "runChanged", run: { ...rust.run("r3") } });
+      // El archivo crece cuando un mensaje termina; la lectura trae lo que había cuando empezó.
+      window.escrito = [];
+      rust.cambia = async (c, r) => { if (c !== "session_read") return r; const ya = [...escrito]; await pausa(600); return { ...r, messages: [...r.messages, ...ya] }; };
+      __banco.nav.navigate({ kind: "task", id: "t3" });
+      return pausa(250);
+    });
+    await v.js((dice) => {
+      const message = { role: "assistant", content: [{ type: "text", text: dice }], stopReason: "stop", usage: { input: 10, output: 10 } };
+      escrito.push({ ...message, timestamp: Date.now() });
+      for (const data of [{ type: "message_start", message: { ...message, content: [] } }, { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "El reporte " } }, { type: "message_end", message }]) rust.emit({ kind: "runEvent", runId: "r3", data });
+      return pausa(2000);
+    }, dice);
+    es("una vez", await v.js((d) => document.querySelector(".conv-scroll").innerText.split(d).length - 1, dice), 1);
+  },
+  async "al unir otro par de notas, el texto es el de ese par"(v, es) {
+    const marca = (...cuales) => v.js((cuales) => { for (const n of cuales) halla(".mm-list .mm-check", "", n).click(); return pausa(250); }, cuales);
+    const une = async () => { await v.clic(".mm-selbar button", "Unir", 0, 500); return v.js(() => halla(".mm-merge textarea").value); };
+    await v.abre({ kind: "memory" }, { alto: 1000 });
+    await marca(0, 1);
+    const uno = await une();
+    await marca(0, 1, 2, 3);
+    es("cambia con el par", (await une()) === uno, false);
+  },
+  async "una rutina que cambió por fuera se ve como quedó"(v, es) {
+    await v.abre({ kind: "routines", id: "ro1" });
+    await v.js(() => { rust.cambia = (c, r) => (c === "routines_list" && Object.assign(r.routines.find((x) => x.id === "ro1"), { prompt: "Lo que le puso una conversación", updatedAt: Date.now() + 5 }), r); rust.emit({ kind: "routinesChanged", paused: false }); return pausa(500); });
+    await v.clic(".rt-row", "Gastos", 0, 400);
+    await v.clic(".rt-row", "Resumen", 0, 400);
+    es("no la tocaste: es la nueva", await v.js(() => halla(".rt-area").value), "Lo que le puso una conversación");
+  },
+  async "un título que cambió por fuera no se pisa, y el que no se guardó no se pierde"(v, es) {
+    const titulo = () => v.js(() => halla(".cab-name .editable").innerText);
+    await v.abre(T("t3"));
+    await v.clic(".cab-name .editable");
+    await v.js(() => { rust.emit({ kind: "taskChanged", task: { ...Object.assign(rust.task("t3"), { title: "El que puso Pilas", updatedAt: Date.now() }) } }); return pausa(200); });
+    await v.clic(CAJA, "", 0, 400);
+    es("sales sin tocarlo", [await titulo(), await v.mandado()], ["El que puso Pilas", []]);
+    await v.js(() => void (rust.rompe = (c) => c === "task_update"));
+    await v.clic(".cab-name .editable");
+    await v.js(() => halla(".editable-input").select());
+    await v.teclea("mi título");
+    await v.tecla("Enter");
+    await pausa(300);
+    await v.js(() => void (rust.rompe = null));
+    await v.clic(".toast button", "Reintentar", 0, 500);
+    es("con «Reintentar» se guarda", await titulo(), "mi título");
+  },
+  async "lo que escribes en Inicio, en un proyecto nuevo y al enseñar te espera"(v, es) {
+    const dice = (sel) => v.js((s) => halla(s).value, sel);
+    await v.abre(casa);
+    await v.clic(CAJA);
+    await v.teclea("comprar boletos");
+    await v.ve({ kind: "new-project", focus: "new" });
+    await v.clic("#np-name");
+    await v.teclea("Taller");
+    await v.ve({ kind: "memory", teach: true });
+    await v.clic(".mm-teach textarea, .mm-textarea");
+    await v.teclea("precios en pesos");
+    await v.tecla("Esc");
+    await v.ve(casa);
+    es("Inicio", await v.caja(), "comprar boletos");
+    await v.ve({ kind: "new-project", focus: "new" });
+    es("proyecto nuevo", await dice("#np-name"), "Taller");
+    await v.ve({ kind: "memory", teach: true });
+    es("enseñar", await dice(".mm-teach textarea, .mm-textarea"), "precios en pesos");
+  },
+  async "con un diálogo abierto, los atajos no te sacan de ahí"(v, es) {
+    await v.abre(T("t3"));
+    await v.menu(".sline [aria-haspopup=menu]", "Otro intento");
+    await v.clic("[role=dialog] textarea");
+    await v.teclea("con barras apiladas");
+    await v.tecla("mod+j");
+    await v.tecla("mod+[");
+    es("sigues ahí", [(await v.ruta()).id, await v.js(() => halla("[role=dialog] textarea").value)], ["t3", "con barras apiladas"]);
+    await v.tecla("mod+k");
+    await pausa(300);
+    await v.tecla("Esc");
+    es("⌘K sí, encima", await v.js(() => halla("[role=dialog] textarea").value), "con barras apiladas");
+  },
+  async "con dos al lado, si una se elimina la otra sigue"(v, es) {
+    const abiertas = () => v.textos(".pane h1, .pane .void b");
+    await v.abre(T("t3"), { ancho: 1600, alto: 900 });
+    await v.js(() => { rust.cambia = (c, r, a) => (c === "task_delete" ? { id: a.id, title: "x", projectId: "tienda", changedFiles: 0 } : r); __banco.nav.openBeside("t2"); return pausa(1000); });
+    await v.js(() => { rust.emit({ kind: "taskDeleted", taskId: "t2", projectId: "tienda" }); return pausa(400); });
+    es("la eliminó un agente: se dice", await abiertas(), ["Reporte de ventas de diciembre", "Esta conversación ya no está"]);
+    await v.clic(".pane .void button", "Quitarla", 0, 500);
+    es("y se quita", await abiertas(), ["Reporte de ventas de diciembre"]);
+    await v.js(() => { __banco.nav.openBeside("t1"); return pausa(900); });
+    await v.menu(".pane:first-child .cab [aria-haspopup=menu]", "Eliminar");
+    await pausa(700);
+    es("la eliminas tú: queda la otra", [await abiertas(), (await v.ruta()).id], [["Que el pago con tarjeta no se quede cargando en Safari"], "t1"]);
+  },
+  async "si «Deshacer» no pudo regresarlo a la fila, regresa a la caja"(v, es) {
+    await v.abre(T("t1"));
+    await v.manda("y en Chrome");
+    await v.clic(".waits [aria-label^=Quitarlo]", "", 0, 500);
+    await v.js(() => void (rust.rompe = (c) => c === "run_prompt"));
+    await v.clic(".toast button", "Deshacer", 0, 600);
+    es("en la caja", [await v.cola(), await v.caja()], [[], "y en Chrome"]);
+  },
+  async "dos clics seguidos mandan una sola vez"(v, es) {
+    const cuenta = (cual) => v.js((cual) => { window.van = 0; rust.cambia = async (c, r, a) => { if (`${c} ${a?.op ?? ""}`.trim() !== cual) return r; van++; await pausa(500); return r; }; }, cual);
+    const dos = async (sel, re) => { await v.js(async (s, re) => { const b = halla(s, re); b.focus(); b.click(); await pausa(120); (b.isConnected ? b : busca(s, re))?.click(); await pausa(800); }, sel, re); return v.js(() => van); };
+    await v.abre({ kind: "skills", tab: "review" });
+    await cuenta("skills apply");
+    es("crear un skill", await dos(".sk-card .btn--primary", "Crear"), 1);
+    await v.ve(casa);
+    await v.js(() => { const i = rust.inbox.find((x) => x.id === "i7"); i.payload = JSON.stringify({ options: [{ label: "Clase de pan", hint: "$1,380" }, { label: "Caja de moles", hint: "$890" }] }); rust.emit({ kind: "inboxChanged", item: { ...i } }); return pausa(400); });
+    await cuenta("run_prompt");
+    es("contestar desde Inicio", await dos(".card-choice"), 1);
+  },
+  async "al reabrirla, el renglón dice dónde quedó"(v, es) {
+    await v.abre(T("t3"));
+    await v.clic(".sline .iconbtn, .sline button", "Cerrar", 0, 600);
+    es("cerrada", (await v.textos(".sline .lbl"))[0], "Cerrada");
+    await v.clic(".sline .iconbtn, .sline button", "Reabrir", 0, 600);
+    es("reabierta", (await v.textos(".sline .lbl"))[0], "Siguiente");
+  },
+  async "etiquetar varias notas se puede deshacer"(v, es) {
+    await v.abre({ kind: "memory" }, { alto: 1000 });
+    await v.js(() => { window.pide = []; rust.cambia = (c, r, a) => (c === "memory" && a.op === "update" && pide.push(a.args.patch?.tags ?? a.args.tags), r); for (const n of [0, 1]) halla(".mm-list .mm-check", "", n).click(); return pausa(250); });
+    await v.clic(".mm-selbar button", "Etiquetar", 0, 300);
+    await v.teclea("Fin de año");
+    await v.tecla("Enter");
+    await pausa(300);
+    const ida = await v.js(() => pide.splice(0));
+    await v.clic(".toast button", "Deshacer", 0, 400);
+    const vuelta = await v.js(() => pide.splice(0));
+    es("se la pone y se la quita", [ida.map((t) => t.at(-1)), vuelta], [["Fin de año", "Fin de año"], ida.map((t) => t.slice(0, -1))]);
+  },
 };
 
+/** Atrás con la primera de cada par y adelante con la otra. */
+const irYVenir = (...pares) => async (v, es) => {
+  await v.ve(tienda);
+  await v.ve(T("t3"));
+  for (const [atras, adelante] of pares) {
+    await v.tecla(atras);
+    const alla = (await v.ruta()).kind;
+    await v.tecla(adelante);
+    es([atras, alla, (await v.ruta()).kind], [atras, "project", "task"]);
+  }
+};
+/** Cada renglón de la hoja de ⌘/ (src/ui/shortcuts.ts) y qué tiene que pasar. El que se agregue allá sin su prueba aquí, falla. */
+const ATAJOS = {
+  "En todas partes": {
+    async "Nueva tarea o buscar"(v, es) {
+      await v.tecla("mod+k");
+      await pausa(300);
+      es(await v.hay(".palette-overlay"), true);
+      await v.tecla("Esc");
+      await pausa(300);
+    },
+    async "Ir a la siguiente que te espera"(v, es) {
+      await v.ve(casa);
+      await v.tecla("mod+j");
+      await pausa(500);
+      es((await v.ruta()).kind, "task");
+    },
+    async "Menú completo o solo íconos"(v, es) {
+      const ancho = async () => (await pausa(700), v.js(() => Math.round(halla(".nav-panel").getBoundingClientRect().width))), antes = await ancho();
+      await v.tecla("mod+b");
+      es((await ancho()) < antes / 2, true);
+      await v.tecla("mod+b");
+      es(await ancho(), antes);
+    },
+    "Atrás y adelante (también ⌘[ y ⌘])": irYVenir(["mod+opt+Izq", "mod+opt+Der"], ["mod+[", "mod+]"]),
+    "Atrás y adelante (también Ctrl+[ y Ctrl+])": irYVenir(["opt+Izq", "opt+Der"], ["mod+[", "mod+]"]),
+    async "Lo mismo, si no estás escribiendo"(v, es) {
+      await v.ve(tienda);
+      await v.ve(T("t3"));
+      await v.clic(CAJA);
+      await v.tecla("opt+Izq");
+      es((await v.ruta()).kind, "task");
+      await v.suelto();
+      await v.tecla("opt+Izq");
+      es((await v.ruta()).kind, "project");
+      await v.suelto();
+      await v.tecla("opt+Der");
+      es((await v.ruta()).kind, "task");
+    },
+    async "De campo en campo, sin pasar por los botones"(v, es) {
+      await v.ve({ kind: "new-project", focus: "new" });
+      await v.clic("#np-name");
+      await v.tecla("opt+Tab");
+      es(await v.js(() => [document.activeElement.matches("input, textarea"), document.activeElement.id !== "np-name"]), [true, true]);
+    },
+    async "Ir a la caja de escribir"(v, es) {
+      await v.ve(T("t3"));
+      await v.suelto();
+      await v.tecla("mod+1");
+      es(await v.enCaja(), true);
+    },
+    async "Deshacer lo del último aviso"(v, es) {
+      await v.js(() => __banco.toast.notify("Prueba", { undo: () => (window.deshizo = true) }));
+      await v.tecla("mod+z");
+      es(await v.js(() => !!window.deshizo), true);
+    },
+    async "Esta hoja"(v, es) {
+      await v.tecla("mod+/");
+      const abierta = await v.hay(".keys-sheet");
+      await v.tecla("mod+/");
+      await pausa(300);
+      es([abierta, await v.hay(".keys-sheet")], [true, false]);
+    },
+  },
+  "En una conversación": {
+    async "Buscar en ella y ver sus turnos"(v, es) {
+      await v.ve(T("t1"));
+      await v.tecla("mod+f");
+      es(await v.hay(".find"), true);
+      await v.tecla("Esc");
+    },
+    async "Subir y bajar, con la caja vacía"(v, es) {
+      const y = async () => (await pausa(600), v.js(() => Math.round(halla(".conv-scroll").scrollTop)));
+      await v.ve(T("t2"));
+      await v.clic(CAJA);
+      const abajo = await y();
+      await v.tecla("RePag");
+      const arriba = await y();
+      await v.tecla("AvPag");
+      es([arriba < abajo, await y()], [true, abajo]);
+    },
+    async "Abrir o guardar la Ficha"(v, es) {
+      const abierta = async () => (await pausa(500), v.hay("#now-panel:not([inert])")), antes = await abierta();
+      await v.tecla("mod+opt+b");
+      const luego = await abierta();
+      await v.tecla("mod+opt+b");
+      es([luego, await abierta()], [!antes, antes]);
+    },
+    async "Cerrarla (queda en Cerradas)"(v, es) {
+      await v.ve(T("f1"));
+      await v.tecla("mod+may+Enter");
+      await pausa(500);
+      es(await v.js(() => rust.task("f1").status), "done");
+    },
+    async "En la caja, elegir una respuesta (Enter la manda)"(v, es) {
+      await v.ve(T("g2"));
+      await v.clic(CAJA);
+      await v.teclea("2");
+      await v.tecla("Enter");
+      es((await v.mandado()).at(-1), "run_prompt · Cuchillo con su nombre grabado · prompt");
+    },
+    async "Permitir una vez o no permitir, con la caja vacía"(v, es) {
+      await v.ve(T("t10"));
+      await v.clic(CAJA);
+      await v.tecla("mod+Enter");
+      es((await v.mandado()).at(-1), "run_dialog_reply · Permitir una vez");
+      await v.pide("r10");
+      await pausa(500);
+      await v.tecla("Esc");
+      es((await v.mandado()).at(-1), RECHAZO);
+    },
+    async "En Cambios, en el archivo que tocaste: visto, y al que sigue"(v, es) {
+      await v.ve(T("t4"));
+      await v.clic(".cab-btn", "^ ?Cambios", 0, 900);
+      await v.clic("[data-file] .file-toggle");
+      await v.tecla("v");
+      await pausa(400);
+      await v.tecla("v");
+      es(await v.js(() => document.querySelectorAll("[aria-label^=Visto][aria-pressed=true]").length), 2);
+    },
+    async "En el menú: abrirla al lado"(v, es) {
+      await v.ve(T("t3"));
+      // En Mac, Chrome toma Ctrl+clic como el derecho y no llega ningún clic: ahí no hay qué probar.
+      if (MAC && v.motor === "chrome") return v.js(() => (__banco.nav.openBeside("t1"), pausa(1100)));
+      await v.clic('.nav-panel [data-conv="t1"]', "", 0, 1100, "mod");
+      es(await v.textos(".pane h1"), ["Reporte de ventas de diciembre", "Que el pago con tarjeta no se quede cargando en Safari"]);
+    },
+    async "Con dos al lado: ir a la de la derecha"(v, es) {
+      const cual = () => v.js(() => todos(".pane").indexOf(document.activeElement.closest(".pane")));
+      await v.tecla("mod+2");
+      const derecha = await cual();
+      await v.tecla("mod+1");
+      es([derecha, await cual()], [1, 0]);
+    },
+  },
+  "Al escribir": {
+    async "Mandar"(v, es) {
+      await v.ve(T("t3"));
+      await v.manda("gracias");
+      es(await v.mandado(), ["run_prompt · gracias · prompt"]);
+    },
+    async "Otro renglón"(v, es) {
+      await v.ve(T("g1"));
+      await v.clic(CAJA);
+      await v.teclea("uno");
+      await v.tecla("may+Enter");
+      await v.teclea("dos");
+      es(await v.caja(), "uno\ndos");
+    },
+    async "Mencionar un archivo"(v, es) {
+      await v.ve(T("t4"));
+      await v.clic(CAJA);
+      await v.teclea("@pago");
+      await pausa(300);
+      es(await v.hay(".at-menu [role=option]"), true);
+      await v.tecla("Esc");
+    },
+    async "Dictar"(v, es) {
+      await v.tecla("mod+may+m");
+      es(await v.js(() => halla(".compose .dictado").dataset.fase === "inactivo"), false); // sin micrófono: se queda pidiéndolo o dice que no hay
+      await v.tecla("Esc");
+    },
+    async "En Inicio, guardarla para después; en un formulario, guardar"(v, es) {
+      await v.ve(casa);
+      await v.clic(CAJA);
+      await v.teclea("comprar boletos");
+      await v.tecla("mod+Enter");
+      await pausa(400);
+      es([await v.caja(), (await v.textos(".toast"))[0]], ["", "Guardada en el backlog de General."]);
+      await v.ve({ kind: "memory" });
+      await v.clic("button", "Editar lo que siempre va");
+      await v.clic(".mm-core-edit textarea");
+      await v.teclea("algo ");
+      await v.tecla("mod+Enter");
+      await pausa(400);
+      es(await v.hay(".mm-core-edit"), false);
+    },
+  },
+  "Avisos de Inicio": {
+    async "Moverte entre avisos"(v, es) {
+      const cual = () => v.js(() => todos(".att-box").indexOf(document.activeElement.closest(".att-box")));
+      await v.ve(casa);
+      await v.clic(CAJA);
+      await v.tecla("Abajo", 2);
+      const segundo = await cual();
+      await v.tecla("Arriba");
+      es([segundo, await cual()], [1, 0]);
+    },
+    async "Abrir"(v, es) {
+      await v.tecla("Enter");
+      await pausa(400);
+      es((await v.ruta()).kind, "task");
+    },
+    async "Quitar de Inicio"(v, es) {
+      await v.ve(casa);
+      await v.clic(CAJA);
+      await v.tecla("Abajo", 3);
+      const cual = await v.js(() => document.activeElement.closest(".att-box").dataset.card);
+      await v.tecla("Supr");
+      await pausa(1200); // antes de irse dice qué le pasó
+      es(await v.hay(`.att-box[data-card="${cual}"]`), false);
+    },
+  },
+  "Tareas de un proyecto": {
+    async "Moverte entre tareas"(v, es) {
+      const cual = () => v.js(() => todos(".pj-open").indexOf(document.activeElement));
+      await v.ve(tienda);
+      await v.js(() => halla(".pj-open").focus());
+      await v.tecla("Abajo", 2);
+      const tercera = await cual();
+      await v.tecla("Arriba");
+      es([tercera, await cual()], [2, 1]);
+    },
+    async "Abrir"(v, es) {
+      const cual = await v.js(() => document.activeElement.textContent.trim());
+      await v.tecla("Enter");
+      await pausa(500);
+      es(await v.textos(".pane h1"), [cual]);
+    },
+    async "Cerrarla"(v, es) {
+      await v.ve(tienda);
+      await v.js(() => halla(".pj-open", "Reporte de ventas").focus());
+      await v.tecla("e");
+      await pausa(500);
+      es(await v.js(() => rust.task("t3").status), "done");
+    },
+    async "Elegir varias"(v, es) {
+      await v.js(() => halla(".pj-open").focus());
+      await v.tecla("x");
+      await v.tecla("Abajo");
+      await v.tecla("x");
+      es(await v.js(() => todos(".pj-row.is-selected").length), 2);
+    },
+  },
+  "Rutinas": {
+    async "Mover la hora 15 min (con Mayús, 5)"(v, es) {
+      const hora = () => v.js(() => halla(".wk-run[tabindex='0']").getAttribute("aria-valuetext"));
+      await v.ve({ kind: "routines", id: "ro1" });
+      await v.js(() => halla(".wk-run[tabindex='0']").focus());
+      await v.tecla("Der");
+      const luego = await hora();
+      await v.tecla("may+Izq");
+      es([luego, await hora()], ["8:15", "8:10"]);
+    },
+    async "Quitar la hora"(v, es) {
+      const horas = () => v.js(() => todos(".wk-run[tabindex='0']").length);
+      await v.clic(".wk-row.is-on .wk-track");
+      const antes = await horas();
+      await v.js(() => halla(".wk-run[tabindex='0']").focus());
+      await v.tecla("Supr");
+      es([antes, await horas()], [2, 1]);
+    },
+  },
+};
+const HOJA = Object.fromEntries(Object.entries(ATAJOS).map(([grupo, suyos]) => [
+  `la hoja de atajos: «${grupo}» hace lo que dice`,
+  async (v, es) => {
+    await v.abre(casa, { ancho: 1600, alto: 900 });
+    await v.tecla("mod+/");
+    const hoja = await v.js(() => todos(".keys-sheet section").map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("dt")].map((d) => d.textContent)]));
+    await v.tecla("Esc");
+    await pausa(300);
+    es("los grupos", hoja.map(([g]) => g), Object.keys(ATAJOS));
+    for (const cual of hoja.find(([g]) => g === grupo)?.[1] ?? []) {
+      const dice = (vale, espera) => es(cual, vale, espera);
+      if (!suyos[cual]) dice("no tiene su prueba en ATAJOS", "");
+      else await suyos[cual](v, dice).catch((e) => { if (e instanceof Atorado) throw e; dice(e.message, ""); });
+    }
+  },
+]));
+/** Los más largos primero: al final alargaban la espera. */
+const TODOS = { ...HOJA, ...GUIONES };
+
 export async function teclas({ raiz, limite, solo }) {
-  const url = await sirve(raiz), casos = Object.keys(GUIONES).filter((n) => n.includes(solo)), motores = MAC ? ["webkit", "chrome"] : ["chrome"];
+  const url = await sirve(raiz), casos = Object.keys(TODOS).filter((n) => n.includes(solo)), motores = MAC ? ["webkit", "chrome"] : ["chrome"];
   const R = (await Promise.all(motores.map(async (motor) => (await reparte(url, motor, 6, casos, async (v, n) => {
     const mal = [], es = (que, vale, espera) => { if (JSON.stringify(vale) !== JSON.stringify(espera)) mal.push(`${que}: ${JSON.stringify(vale)} y debía ser ${JSON.stringify(espera)}`); };
     // Lo que ya no se pudo picar también es una respuesta.
-    try { await GUIONES[n](manos(v), es); } catch (e) { if (e instanceof Atorado) throw e; mal.push(e.message); }
+    try { await TODOS[n](manos(v), es); } catch (e) { if (e instanceof Atorado) throw e; mal.push(e.message); }
     return { mal };
   })).map((r, i) => ({ n: casos[i], motor, mal: r.mal ?? [r.falla] }))))).flat();
   const fallan = R.filter((r) => r.mal.length);

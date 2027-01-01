@@ -14,12 +14,24 @@ const KEY = "pilas:rescate";
 const FRESH = 30_000;
 const RETRY = 400;
 
-type Saved = { at: number; nav: NavState; drafts: Array<[string, string]>; stopped: string[] };
+type Saved = { at: number; /** La recargaste tú: al volver no hay nada que avisar. */ asked: boolean; nav: NavState; drafts: Array<[string, string]>; stopped: string[] };
 
 /** Los prototipos que dejaron la ventana sin ratón: al volver aparecen detenidos, para que no la traben otra vez. */
 const stopped = new Set<string>();
 export const isStopped = (url: string) => stopped.has(url);
 export const letRun = (url: string) => void stopped.delete(url);
+
+function keep(asked: boolean) {
+  const saved: Saved = { at: Date.now(), asked, nav: navState(), drafts: [...drafts], stopped: [...stopped] };
+  sessionStorage.setItem(KEY, JSON.stringify(saved));
+}
+
+/** «Reintentar» cuando no llegó un archivo de la app (components/ErrorBoundary.tsx): carga otra vez la ventana, donde estabas y con lo
+ *  que escribías. En Mac, con un proceso nuevo: el de antes recuerda lo que falló y a veces ni recargando lo vuelve a pedir. */
+export async function reload() {
+  keep(true);
+  if (!(await previewRescue().catch(() => false))) window.location.reload();
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let checking = false;
@@ -43,8 +55,7 @@ export async function checkMouse(culprit?: string, still: () => boolean = () => 
       await sleep(RETRY);
     }
     if (culprit) stopped.add(culprit);
-    const saved: Saved = { at: Date.now(), nav: navState(), drafts: [...drafts], stopped: [...stopped] };
-    sessionStorage.setItem(KEY, JSON.stringify(saved));
+    keep(false);
     await previewRescue();
   } catch {
     // Sin dónde guardar o sin quién recargue: se queda como estaba.
@@ -56,7 +67,7 @@ export async function checkMouse(culprit?: string, still: () => boolean = () => 
   }
 }
 
-/** Al abrir la ventana, antes de pintarla: si viene de un rescate, todo como estaba. Devuelve si fue así. */
+/** Al abrir la ventana, antes de pintarla: si se recargó, todo como estaba. Devuelve si fue un rescate: ése se avisa. */
 export function comeBack(): boolean {
   try {
     const raw = sessionStorage.getItem(KEY);
@@ -67,7 +78,7 @@ export function comeBack(): boolean {
     s.drafts.forEach(([id, text]) => drafts.set(id, text));
     s.stopped.forEach((url) => stopped.add(url));
     restoreNav(s.nav);
-    return true;
+    return !s.asked;
   } catch {
     return false;
   }

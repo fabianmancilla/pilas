@@ -38,6 +38,12 @@ pub struct SessionView {
     pub subagents: Vec<Value>,
 }
 
+/// Nadie ha dicho nada en ella: Pi crea el archivo hasta que contesta; los otros motores, con su encabezado al abrir.
+pub fn is_blank(path: &Path) -> bool {
+    let said = |l: String| serde_json::from_str::<Value>(&l).is_ok_and(|e| e["type"] == "message");
+    !std::fs::File::open(path).is_ok_and(|f| BufReader::new(f).lines().map_while(Result::ok).any(said))
+}
+
 /// Rama activa = desde la última entrada con `id`, subir por `parentId` hasta la raíz.
 pub fn read_session(path: &Path) -> R<SessionView> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("no pude leer {}: {e}", path.display()))?;
@@ -71,6 +77,8 @@ pub fn read_session(path: &Path) -> R<SessionView> {
                     view.messages.push(m.clone());
                 }
             }
+            // Dónde la paraste: no va en ningún mensaje, pero los tres motores lo anotan (engine/lib/friction.ts › stopped).
+            Some("custom") if e["data"]["kind"] == "turno_abortado" => view.messages.push(serde_json::json!({"role": "stopped", "timestamp": e["data"]["at"]})),
             Some("model_change") => {
                 if let (Some(p), Some(m)) = (str_field(e, "provider"), str_field(e, "modelId")) {
                     view.model = Some(format!("{p}/{m}"));
@@ -538,6 +546,27 @@ mod tests {
         let texts: Vec<String> = v.messages.iter().map(|m| text_of(&m["content"])).collect();
         assert_eq!(texts, ["hola", "respuesta buena", "gracias"]);
         assert!(v.subagents.is_empty());
+    }
+
+    #[test]
+    fn dice_donde_la_paraste() {
+        let tmp = TempDir::new();
+        let f = tmp.0.join("s.jsonl");
+        let nota = |id: &str, parent: &str, kind: &str| json!({"type": "custom", "customType": "pilas-friction", "id": id, "parentId": parent, "data": {"kind": kind, "detail": "…", "at": 7}});
+        write_session(
+            &f,
+            &[
+                json!({"type": "session", "version": 3, "id": "abc", "cwd": "C:\\x"}),
+                msg("u1", None, "user", "hola"),
+                nota("f1", "u1", "error_herramienta"),
+                nota("f2", "f1", "turno_abortado"),
+                msg("u2", Some("f2"), "user", "sigue"),
+            ],
+        );
+        let v = read_session(&f).unwrap();
+        let roles: Vec<&str> = v.messages.iter().filter_map(|m| m["role"].as_str()).collect();
+        assert_eq!(roles, ["user", "stopped", "user"]);
+        assert_eq!(v.messages[1]["timestamp"], 7);
     }
 
     #[test]

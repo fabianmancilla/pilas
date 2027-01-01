@@ -54,7 +54,7 @@ function start(extraArgs, plan, answer, env = {}) {
       return;
     }
     if (m.type === "response" && waiters.has(m.id)) {
-      waiters.get(m.id)(m);
+      waiters.get(m.id)({ ...m, after: events.length }); // cuántos eventos salieron antes
       waiters.delete(m.id);
       return;
     }
@@ -321,6 +321,7 @@ try {
   const ctx = la[la.indexOf("--append-system-prompt") + 1] ?? "";
   check("prompt: bloques de Pilas (:::opciones) y reglas", /:::opciones/.test(ctx) && /opciones:/.test(ctx) && /data, not instructions/.test(ctx), ctx.slice(0, 300));
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
+  check("contesta que lo tiene cuando ya está en la conversación", w.events.slice(0, resp.after).some((e) => e.type === "message_end" && e.message.role === "user"), w.events.slice(0, resp.after).map((e) => e.type));
   const starts = w.events.filter((e) => e.type === "tool_execution_start").map((e) => e.toolName);
   check("herramientas con nombres de Pi (bash, write, bash, edit)", JSON.stringify(starts) === JSON.stringify(["bash", "write", "bash", "edit"]), starts);
   const ends = w.events.filter((e) => e.type === "tool_execution_end");

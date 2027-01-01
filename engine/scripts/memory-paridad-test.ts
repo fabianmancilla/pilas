@@ -254,6 +254,19 @@ try {
   await m.turn(ASK);
   check(m.launched().length === 2 && m.got().at(-1) === ASK && !/Supabase/.test(prompt(m.launched().at(-1))), "apagarla mientras trabaja vale desde el siguiente mensaje", { procesos: m.launched().length, recibio: m.got().at(-1) });
   await m.stop();
+  // Con algo corriendo de fondo (un servidor) sigue el mismo proceso, que ya la traía: lo dice, y se apaga cuando eso acaba.
+  const s = claude(["--session-id", "r-5"], [{ tool: "Bash", command: "npm run dev", background: true, once: true, ms: 30_000 }], { FAKE_CLAUDE_TMP: dir });
+  await s.turn("levanta el servidor");
+  await s.req({ type: "prompt", message: "/pilas-memory off" });
+  await s.turn(ASK);
+  const same = s.launched().length;
+  const server = JSON.parse(s.events.filter((e) => e.widgetKey === "pilas:subagents").at(-1).widgetLines[0]).agents[0].id;
+  await s.req({ type: "prompt", message: `/pilas-stop ${server}` });
+  await s.turn(ASK);
+  check(same === 1 && s.launched().length === 2 && s.launched()[1].autoMemoryOff === "1", "con algo corriendo de fondo, se apaga en cuanto acaba", { same, procesos: s.launched() });
+  const told = [t, m, s].map((x) => x.events.filter((e) => e.method === "notify" && /^La memoria se apaga cuando/.test(e.message)).length);
+  check(told.join() === "0,1,1", "y lo dice, una vez; si no corre nada, ya está apagada y no dice nada", told);
+  await s.stop();
 } catch (e) {
   check(false, `excepción: ${e instanceof Error ? e.stack : e}`);
 } finally {

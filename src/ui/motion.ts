@@ -569,6 +569,8 @@ const FADES = ".nav-brand, .newtask > :is(span, kbd), .nav > .nav-link > :not(.i
 /** Lo que se mueve en una pieza aunque adentro traiga más. */
 const WHOLE = "textarea, input, select, img, svg, canvas, video, iframe, table, pre, hr";
 let docked: { at: Map<Element, DOMRect>; menu: DOMRect; portrait: () => HTMLElement } | null = null;
+/** Con «Reducido» nada viaja, pero el renglón se cuida igual. */
+let jumps = false;
 let trip: Ride | null = null;
 const navPanel = () => document.querySelector<HTMLElement>(".app > .nav-panel");
 const nowPanel = () => document.querySelector<HTMLElement>(".app > .now-panel");
@@ -594,7 +596,8 @@ function portrait(nav: HTMLElement): () => HTMLElement {
 /** Justo antes de abrir o recoger un panel (panels.ts): dónde se ve cada cosa. */
 export function markPanels() {
   const nav = navPanel();
-  if (docked || !nav || reducedMotion()) return;
+  if (reducedMotion()) return void (jumps = true);
+  if (docked || !nav) return;
   const at = new Map<Element, DOMRect>();
   const note = (el: Element) => {
     const box = drawn(el);
@@ -648,6 +651,8 @@ export function glidePanels() {
   const was = docked;
   docked = null;
   const nav = navPanel();
+  if (jumps) document.dispatchEvent(new CustomEvent(REFLOWS));
+  jumps = false;
   if (!was || !nav) return;
   // Lo que venía en camino ya se midió donde se veía: aquí todo está en su lugar. Quien llevaba algo en camino se revisa por
   // dentro: ya tiene su ancho final, pero lo suyo se veía en otra parte.
@@ -837,17 +842,19 @@ export function glidePanels() {
         undo.push(() => back.remove());
         styled(sheet, { position: "relative" });
       }
-      for (const el of hides) styled(el, { overflow: "visible" });
-      for (const el of rolls) {
-        const on = (e: HTMLElement | null): number => (e ? (net.get(e)?.[0] ?? on(e.parentElement)) : 0);
+      const on = (e: HTMLElement | null): number => (e ? (net.get(e)?.[0] ?? on(e.parentElement)) : 0);
+      // Se miden todos antes de cambiar ninguno: cada cambio obliga a calcular otra vez los estilos.
+      const roll = rolls.map((el): [HTMLElement, Record<string, string>] => {
         const own = on(el);
         let l = 0, r = 0;
         for (const [k, [x]] of net) if (k !== el && el.contains(k)) [l, r] = [Math.max(l, own - x), Math.max(r, x - own)];
         const s = getComputedStyle(el);
         // La barra de una tabla ancha se queda: sin ella todo lo de abajo subiría un momento.
         const bar = el.offsetHeight - el.clientHeight - parseFloat(s.borderTopWidth) - parseFloat(s.borderBottomWidth) > 1;
-        styled(el, { "scrollbar-color": "transparent transparent", ...(bar && { "overflow-x": "scroll" }), ...(l + r > 1 && { "margin-inline": `${-l}px ${-r}px`, "padding-inline": `${parseFloat(s.paddingLeft) + l}px ${parseFloat(s.paddingRight) + r}px` }) });
-      }
+        return [el, { "scrollbar-color": "transparent transparent", ...(bar && { "overflow-x": "scroll" }), ...(l + r > 1 && { "margin-inline": `${-l}px ${-r}px`, "padding-inline": `${parseFloat(s.paddingLeft) + l}px ${parseFloat(s.paddingRight) + r}px` }) }];
+      });
+      for (const el of hides) styled(el, { overflow: "visible" });
+      for (const [el, css] of roll) styled(el, css);
     }
   }
 
@@ -1053,11 +1060,14 @@ let launch: { rect: DOMRect; at: number; last: Element | null; from: ParentNode 
 /** Tu mensaje va en camino: mientras, la conversación no se desliza (cambiaría el lugar al que llega). */
 export const launching = () => !!launch && performance.now() - launch.at < 1200;
 const lastMine = (from: ParentNode) => [...from.querySelectorAll(".conv-col .me")].pop() ?? null;
+/** Mandaste: la conversación te lleva a tu mensaje aunque leyeras arriba o hubieras abierto algo (chat.tsx). */
+export const SENDS = "pilas:manda";
 /** Al mandar: de dónde sale. */
 export function launchFrom(box: Element | null | undefined) {
   if (!box) return;
   const from = box.closest(".pane") ?? document;
   launch = { rect: box.getBoundingClientRect(), at: performance.now(), last: lastMine(from), from };
+  from.querySelector(".conv-scroll")?.dispatchEvent(new CustomEvent(SENDS));
 }
 /** Tras acomodar la conversación: si ya está tu mensaje, llega desde la caja. */
 export function landMessage() {

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
 import { Button, Icon, notify, Select, StateBadge, Tag } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
+import { openLink } from "../ui/link";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   claudeStatus,
@@ -25,7 +26,6 @@ import { isConnected, onboardingGroups, providerName } from "../work/providers";
 import { claudeRow, cliNote, codexRow, dismissOnboarding, footState, hasPiModel, localRow, type FoundRow } from "../work/onboarding";
 import { CLI_PROVIDERS, modelName } from "../work/workers";
 import { navigate } from "../nav";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { errText } from "./localFormat";
 import "./Team.css";
 import "./Welcome.css";
@@ -55,7 +55,7 @@ function FoundAction({ row }: { row: FoundRow }) {
       return <Tag>No disponible aquí</Tag>;
     case "missing":
       return row.link ? (
-        <Button size="sm" onClick={() => void openUrl(row.link!.url)}>
+        <Button size="sm" onClick={() => openLink(row.link!.url)}>
           {row.link.label}
         </Button>
       ) : null;

@@ -699,6 +699,8 @@ const bg = new Map<string, BgTask>();
 /** tool_use_id de la llamada que la lanzó → id de la tarea. */
 const bgByToolUse = new Map<string, string>();
 const liveBg = () => [...bg.values()].filter((t) => ACTIVE_BG.has(t.status));
+/** Algo corre de fondo, y moriría con el proceso. */
+const behind = () => liveBg().length + subs.live().length > 0;
 const clipText = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -1436,7 +1438,6 @@ function endTurn(error?: string) {
   openTools.clear();
   toolArgs.clear();
   if (t.aborted) friction(stopped());
-  if (unread.length) custom("pilas-unread", { last: unread.length });
   subProgress.clear();
   t.abort.abort();
   // La foto de lo de fondo, antes del fin del turno: Rust cuenta con ella al asentarlo (runs.rs).
@@ -1460,6 +1461,12 @@ function recordUser(text: string, images: PiImage[] = []) {
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
   return user;
+}
+
+/** Ya está en la conversación y Claude todavía no lo recibe: se anota ya, por si Pilas se cierra antes. */
+function waits(user: any) {
+  unread.push(user);
+  custom("pilas-unread", { last: unread.length });
 }
 
 /** Claude leyó este mensaje. Si esperaba en la fila, sale de ella y entra a la conversación, en su lugar (los demás ya están). */
@@ -1508,9 +1515,9 @@ function startTurn(text: string, images: PiImage[] = []) {
   const t: Turn = { abort: new AbortController(), asks: new AbortController(), waiting: new Set(), interrupts: 0, aborted: false, start, closed: Promise.withResolvers() };
   turn = t;
   // Cambiaste con o sin memoria: otro proceso, salvo que este tenga algo trabajando en segundo plano.
-  if (proc && proc.noMemory !== memoryOff() && !liveBg().length && !subs.live().length) releaseProc();
+  if (proc && proc.noMemory !== memoryOff() && !behind()) releaseProc();
   send({ type: "agent_start" });
-  unread.push(recordUser(text, images));
+  waits(recordUser(text, images));
   start();
 }
 
@@ -1561,9 +1568,12 @@ async function slash(message: string): Promise<string | undefined> {
   }
   if (cmd === "pilas-memory") {
     // Con o sin memoria. El proceso que corre ya la recibió en su prompt: el siguiente mensaje arranca otro
-    // (startTurn); mientras tanto, las herramientas no hacen nada.
+    // (startTurn); mientras tanto, las herramientas de Pilas no hacen nada, pero Claude Code conserva la suya.
     const how = memoryCommand(rest[0], custom);
     if (how) return void notify(how);
+    if (memoryOff() && proc && !proc.noMemory && (turn || behind())) {
+      notify("La memoria se apaga cuando termine, o detengas, lo que Claude Code tiene corriendo; hasta entonces sigue con la que ya traía.", "warning");
+    }
     recall = undefined;
     publishMemory();
     return;
@@ -1644,13 +1654,12 @@ async function onCommand(c: any) {
       stoppedByUser = false;
       const images = imagesOf(c);
       if (!turn) {
-        respond(id, type, { disposition: "started" });
-        startTurn(message, images);
-        return;
+        startTurn(message, images); // ya en la conversación cuando dice que lo tiene: si se cae ahí, Pilas se lo vuelve a dar
+        return respond(id, type, { disposition: "started" });
       }
       // Trabajando: «steer» corrige ya (interrumpe y sigue con esto); si no, a la fila: entra a la conversación cuando lo lea.
       if (c.streamingBehavior === "steer") {
-        unread.push(recordUser(message, images));
+        waits(recordUser(message, images));
         friction(correction(message));
         interrupt(turn);
         void push(turn, message, images);

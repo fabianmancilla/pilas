@@ -23,7 +23,7 @@ export function PermissionsControl({
   perm: PermissionsSnapshot | null;
   disabled: boolean;
   onChange: (m: PermMode) => void;
-  /** Olvidar lo que permitiste «en esta conversación». */
+  /** Olvidar lo que permitiste «en esta tarea». */
   onForget?: () => void;
 }) {
   const allows = onForget ? (perm?.allows ?? []) : [];
@@ -36,14 +36,14 @@ export function PermissionsControl({
         ariaLabel="Permisos"
         value={mode}
         disabled={disabled}
-        title={`Permisos · ${PERM_HELP[mode]}${perm?.codex ? `\n${perm.codex}` : ""}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
+        title={`Permisos · ${PERM_HELP[mode]}${perm?.codex ? `\n${perm.codex}` : ""}${perm?.allows.length ? `\nPermitido en esta tarea: ${perm.allows.join(", ")}` : ""}`}
         onChange={(v) => (v === "olvidar" ? onForget?.() : onChange(v))}
         options={[
           { value: "seguro", label: "seguro", icon: "lock" },
           { value: "estricto", label: "estricto", icon: "shield" },
           { value: "auto", label: "auto", icon: "agent" },
           { value: "mirar", label: "solo mirar", icon: "eye" },
-          ...(allows.length ? [{ value: "olvidar" as const, label: "Olvidar", hint: allows.join(", "), group: "Ya permitido en esta conversación" }] : []),
+          ...(allows.length ? [{ value: "olvidar" as const, label: "Olvidar", hint: allows.join(", "), group: "Ya permitido en esta tarea" }] : []),
         ]}
       />
       {perm?.codex && (

@@ -40,7 +40,7 @@ use crate::{
     attachments::{self, Attachment, Outgoing},
     db::{now_ms, Db, InboxItem, Project, Run, TgChat, GENERAL},
     model::RunState,
-    pool::{AppEvent, Pool, PromptMode},
+    pool::{AppEvent, Pool, PromptMode, RETRY},
     runs::clip,
     telegram_api::{ApiErr, Bot},
     telegram_render::{self as render},
@@ -55,8 +55,6 @@ pub const AWAY_ONLY_KEY: &str = "telegram.away_only";
 const AWAY: Duration = Duration::from_secs(120);
 /// Cada cuánto se revisa si ya te fuiste (solo con avisos esperando).
 const AWAY_CHECK: Duration = Duration::from_secs(15);
-/// Lo que dice «Reintentar»: lo mismo que la ventana (src/work/api.ts › RETRY_MESSAGE).
-const RETRY: &str = "El intento anterior falló. Inténtalo de nuevo desde donde te quedaste.";
 /// Al final de lo que escribes desde Telegram: así el modelo sabe que lees en el celular (engine/extensions/rules.ts).
 pub const FROM_PHONE: &str = "(Desde Telegram)";
 /// Topes de la Bot API para mandar: un archivo, y una foto que se ve en el chat.
@@ -1017,6 +1015,12 @@ impl Telegram {
             }
             AppEvent::InboxChanged { item: None } => self.sweep(&bot).await,
             AppEvent::RunChanged { run } => self.on_run(&bot, run).await,
+            // Falló con algo tuyo sin leer: también se dice aquí (al detenerla ya lo dice la respuesta).
+            AppEvent::Unread { run_id, texts, .. } if self.db.run_get(&run_id).ok().flatten().is_some_and(|r| r.state == RunState::Failed) => {
+                for c in self.chats_for_run(&run_id) {
+                    self.say(&bot, c.chat_id, &render::escape(missed(&texts).trim())).await;
+                }
+            }
             _ => {}
         }
     }
@@ -2310,6 +2314,44 @@ mod tests {
         f.tg.on_event(AppEvent::RunChanged { run: run.clone() }).await;
         assert_eq!(f.fake.last_text(), "<b>🔁 Terminó</b> · Prueba\n\nYa quedó.");
         assert!(f.tg.lock().watch.is_empty());
+    }
+
+    /// Le escribes desde el celular y falla sin leerlo: se dice ahí, sea lo primero de la tarea o lo que esperaba en la fila.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn lo_que_no_alcanzo_a_leer_se_dice_en_el_celular() {
+        let mut f = fixture().await;
+        // El pool con el motor falso de pool_test.rs, que no acepta lo primero, y sus eventos llegando aquí como en la app.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let agent = f.dir.0.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let mut cfg = PoolConfig::new(crate::pool_test::fake_engine(&f.dir.0), agent);
+        cfg.shared_embeddings = false;
+        cfg.extra_env = vec![("PILAS_CODEX_BIN".into(), "falso".into()), ("FALSO_RECHAZA".into(), "1".into())];
+        let pool = Pool::new(f.db.clone(), cfg, Arc::new(move |e| drop(tx.send(e))));
+        Arc::get_mut(&mut f.tg).unwrap().pool = pool.clone();
+        let tg = f.tg.clone();
+        tokio::spawn(async move {
+            while let Some(e) = rx.recv().await {
+                tg.on_event(e).await;
+            }
+        });
+        f.db.project_update(GENERAL, &crate::db::ProjectPatch { default_model: Some(crate::pool_test::FAKE_MODEL.into()), ..Default::default() }).unwrap();
+        paired(&f, 10);
+        let told = |text: &str| f.fake.sent("sendMessage").iter().any(|m| m["text"] == format!("No alcanzó a leer: «{text}»."));
+
+        let first = "Arregla el menú: los enlaces se enciman y el de contacto no abre";
+        f.tg.on_update(&f.bot, &msg(1, 10, 7, first)).await;
+        until("que lo diga", || told(first)).await;
+        // «Reintentar» se lo da completo, aunque su título sea solo el principio.
+        let id = f.db.telegram_chat_get(10).unwrap().unwrap().run_id.unwrap();
+        let read = || std::fs::read_to_string(f.db.run_get(&id).unwrap().unwrap().session_file.unwrap()).unwrap_or_default();
+        f.tg.on_update(&f.bot, &cb(2, 10, 7, &format!("r:{id}"))).await;
+        until("que lo lea", || read().contains(&format!("\"leyo\":\"{first}\""))).await;
+
+        f.tg.on_update(&f.bot, &msg(3, 10, 7, "y pon el botón verde")).await;
+        let _ = pool.rpc(&id, json!({"type": "prueba", "haz": "falla"}), Duration::from_secs(5)).await;
+        until("que lo diga", || told("y pon el botón verde")).await;
+        pool.shutdown();
     }
 
     #[tokio::test]

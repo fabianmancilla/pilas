@@ -46,7 +46,7 @@ import { DEFAULTS, phraseOf } from "../work/schedule";
 import { fmtWhen } from "../ui/work/time";
 import { MiniWhen, WhenEditor } from "./RoutineWhen";
 import { focusHere } from "../ui/focus";
-import { TRAY } from "../ui/keys";
+import { modKey, TRAY } from "../ui/keys";
 
 // ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
 
@@ -145,7 +145,7 @@ function useSchedulePreview(text: string): SchedulePreview | null {
     const t = setTimeout(() => {
       void routinePreview(text)
         .then((r) => alive && setP(r))
-        .catch(() => undefined);
+        .catch((e) => alive && setP({ cron: null, text: null, hint: null, error: cantRead("el horario", e), next: [] }));
     }, 180);
     return () => {
       alive = false;
@@ -365,6 +365,13 @@ function RoutineEditor({
   const [form, setForm] = useState<Form>(() => drafts.get(slot) ?? initial());
   const catalog = useModels();
   const saved = useMemo(initial, [routine?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Cambió por fuera (una conversación, otra ventana): si no la tocaste, se ve la nueva; lo que acabas de guardar quedó como Rust lo dejó.
+  const [base, setBase] = useState(saved);
+  const [sent, setSent] = useState<Form | null>(null);
+  if (base !== saved) {
+    setBase(saved);
+    if (form === sent || JSON.stringify(form) === JSON.stringify(base)) setForm(saved);
+  }
   const dirty = !routine || JSON.stringify(form) !== JSON.stringify(saved);
   const touched = JSON.stringify(form) !== JSON.stringify(saved);
   useEffect(() => {
@@ -410,6 +417,7 @@ function RoutineEditor({
   const save = () =>
     act(async () => {
       const r = await saveRoutine(input(routine ? undefined : true));
+      setSent(form);
       drafts.delete(slot);
       bumpRoutines();
       toast(r.enabled && r.next[0] ? `«${r.title}» guardada · próxima: ${fmtWhen(r.next[0])}` : `«${r.title}» guardada`);
@@ -422,7 +430,9 @@ function RoutineEditor({
       let id = routine?.id;
       if (!routine || dirty) {
         const r = await saveRoutine(input(routine ? undefined : false));
+        setSent(form);
         drafts.delete(slot);
+        bumpRoutines(); // ya existe, aunque la prueba no arranque
         id = r.id;
         if (!routine) onSaved(r);
       }
@@ -449,7 +459,7 @@ function RoutineEditor({
     });
 
   return (
-    <div className="surface rt-editor">
+    <div className="surface rt-editor" onKeyDown={(e) => modKey(e) && e.key === "Enter" && dirty && canSave && (e.preventDefault(), void save())}>
       <div className="rt-editor-head">
         <input className="rt-name" value={form.title} aria-label="Nombre" placeholder={defaultTitle(form.prompt) || "Nueva rutina"} onChange={(e) => set("title", e.target.value)} />
         {routine && (routine.running ? <StateBadge tone="run">corriendo</StateBadge> : <StateBadge tone={routine.enabled ? "ok" : "queued"}>{routine.enabled ? "Activa" : "En pausa"}</StateBadge>)}
@@ -550,7 +560,7 @@ function RoutineEditor({
                 Descartar cambios
               </Button>
             )}
-            <Button size="sm" variant="primary" disabled={!dirty || !canSave} onClick={() => void save()}>
+            <Button size="sm" variant="primary" disabled={!dirty || !canSave} kbd="Ctrl Enter" onClick={() => void save()}>
               Guardar cambios
             </Button>
           </>
@@ -560,7 +570,7 @@ function RoutineEditor({
             <Button size="sm" icon="play" disabled={!canSave} onClick={() => void tryNow()} title="La guarda en pausa y la corre ya: ves el resultado antes de activarla">
               Probar ahora
             </Button>
-            <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
+            <Button size="sm" variant="primary" disabled={!canSave} kbd="Ctrl Enter" onClick={() => void save()}>
               Guardar
             </Button>
           </>

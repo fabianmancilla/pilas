@@ -50,14 +50,14 @@ impl TaskStatus {
         Self::ALL.into_iter().find(|t| t.as_str() == s)
     }
 
-    /// Nombre para mensajes al usuario.
+    /// Nombre para mensajes al usuario: los de la ventana (`TASK_STATUS_LABEL`).
     pub fn label(self) -> &'static str {
         match self {
             TaskStatus::Backlog => "backlog",
             TaskStatus::Next => "siguiente",
             TaskStatus::Doing => "en curso",
-            TaskStatus::Review => "revisión",
-            TaskStatus::Done => "hecha",
+            TaskStatus::Review => "entregada",
+            TaskStatus::Done => "cerrada",
             TaskStatus::Archived => "archivada",
         }
     }
@@ -90,13 +90,13 @@ impl fmt::Display for TaskEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TaskEvent::MoveTo(t) => write!(f, "mover a «{}»", t.label()),
-            TaskEvent::Accept => f.write_str("aceptar"),
+            TaskEvent::Accept => f.write_str("cerrar"),
             TaskEvent::RequestChanges => f.write_str("pedir cambios"),
             TaskEvent::NewAttempt => f.write_str("lanzar otro intento"),
             TaskEvent::Discard => f.write_str("descartar"),
-            TaskEvent::Reopen { .. } => f.write_str("deshacer «hecha»"),
+            TaskEvent::Reopen { .. } => f.write_str("reabrir"),
             TaskEvent::RunStarted => f.write_str("ejecutar"),
-            TaskEvent::RunReachedReview => f.write_str("pasar a revisión"),
+            TaskEvent::RunReachedReview => f.write_str("entregar"),
         }
     }
 }
@@ -245,8 +245,8 @@ impl RunState {
             RunState::Starting => "arrancando",
             RunState::Working => "trabajando",
             RunState::Waiting => "esperando turno",
-            RunState::NeedsYou => "te necesita",
-            RunState::Review => "en revisión",
+            RunState::NeedsYou => "tu turno",
+            RunState::Review => "entregada",
             RunState::Failed => "falló",
             RunState::Stopped => "detenida",
             RunState::Closed => "cerrada",
@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn mensajes_en_espanol() {
         let err = task_transition(TaskStatus::Backlog, TaskEvent::Accept, TaskCtx::default()).unwrap_err();
-        assert_eq!(err.to_string(), "no se puede aceptar cuando está en «backlog»");
+        assert_eq!(err.to_string(), "no se puede cerrar cuando está en «backlog»");
         let err = run_transition(RunState::Closed, RunEvent::Continue).unwrap_err();
         assert_eq!(err.to_string(), "no se puede continuar cuando está en «cerrada»");
     }

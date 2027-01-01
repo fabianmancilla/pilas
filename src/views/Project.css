@@ -109,10 +109,11 @@
   background: var(--pick);
   box-shadow: none;
 }
-/* La casilla ocupa el lugar del estado mientras pasas el cursor o eliges varias. */
+/* La casilla ocupa el lugar del estado mientras pasas el cursor o eliges varias. Opaca: su gota de vidrio se dibuja detrás. */
 .pj-check {
   position: absolute;
   left: 11px;
+  background: var(--lienzo-bg);
   opacity: 0;
 }
 /* El estado ocupa lo mismo que la casilla que lo releva: el título no se corre. */
@@ -194,6 +195,12 @@
   white-space: nowrap;
   transition: opacity var(--t-quick) var(--ease-out);
 }
+/* Un nombre larguísimo no le quita su lugar a los títulos de toda la lista. */
+.pj-who {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .pj-when {
   min-width: 52px;
   text-align: right;
@@ -246,7 +253,7 @@
   .pj-list > .vsec > :not(.pj-rows) {
     grid-column: 1 / -1;
   }
-  .pj-list .pj-row > * {
+  .pj-list .pj-row > :not(.pj-check) {
     grid-row: 1;
   }
   .pj-list .pj-row > :is(.filo, .st-icon) {

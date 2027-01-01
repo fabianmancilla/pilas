@@ -20,10 +20,10 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & {
   sending?: boolean;
 };
 
-export function Button({ variant = "secondary", size = "md", icon, kbd, sending, className, children, ...rest }: ButtonProps) {
+export function Button({ variant = "secondary", size = "md", icon, kbd, sending, className, children, onClick, ...rest }: ButtonProps) {
   const cls = ["btn", variant !== "secondary" && `btn--${variant}`, size === "sm" && "btn--sm", sending && "is-sending", className].filter(Boolean).join(" ");
   return (
-    <button type="button" className={cls} data-kbd={kbd} aria-busy={sending || undefined} {...rest}>
+    <button type="button" className={cls} data-kbd={kbd} aria-busy={sending || undefined} {...rest} onClick={sending ? undefined : onClick}>
       {sending ? <span className={`spin${variant === "primary" ? " light" : ""}`} /> : icon && <Icon name={icon} small />}
       {children}
     </button>
@@ -86,7 +86,12 @@ export function PopMenu({ options, onClose, below, empty, listbox, many, align =
   const back = () => ref.current?.parentElement?.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
   useLeave(ref);
   useLayoutEffect(() => {
-    if (ref.current) place(ref.current, !!below);
+    const el = ref.current;
+    if (!el) return;
+    place(el, !!below);
+    // Se llama como el botón que lo abrió.
+    const by = el.parentElement?.querySelector("[aria-expanded]");
+    el.setAttribute("aria-label", by?.getAttribute("aria-label") || by?.textContent || "Opciones");
   }, [below]);
   useEffect(() => {
     // En una lista, el foco empieza en la opción elegida (si la hay) para no perderla de vista. Con el ratón, en ninguna: la
@@ -108,7 +113,6 @@ export function PopMenu({ options, onClose, below, empty, listbox, many, align =
       tabIndex={-1}
       className={`pop-menu${below ? " below" : ""}${listbox ? " is-list" : ""}${align === "start" ? " is-start" : ""}`}
       role={listbox ? "listbox" : "menu"}
-      aria-label={listbox ? "Opciones" : undefined}
       aria-multiselectable={many || undefined}
       data-by={mouse ? "mouse" : undefined}
       onPointerMove={(e) => {

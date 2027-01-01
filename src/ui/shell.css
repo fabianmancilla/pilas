@@ -413,6 +413,9 @@
   overflow-x: hidden;
   padding: 10px 0 20px;
   scrollbar-width: none;
+  /* El navegador también la acomoda si algo cambia arriba y, con las filas en camino (useFlip), lo calcula mal: la lista brincaba
+     al entrar el ratón y el clic caía en otra conversación. */
+  overflow-anchor: none;
 }
 .nav-scroll.has-more {
   --fade-bottom: 14px;
@@ -899,8 +902,12 @@
 .conv-row:focus-visible,
 .conv-more:focus-visible,
 .nav-tool:focus-visible,
-.bank :is(.bank-slot, .bank-warn):focus-visible {
+.bank .bank-warn:focus-visible {
   outline-offset: -2px;
+}
+/* Por fuera: adentro sería lila sobre lila. */
+.bank .bank-slot:focus-visible {
+  outline-offset: 1px;
 }
 .conv-row.is-beside {
   background: var(--pick);

@@ -1,8 +1,8 @@
 import { Icon } from "../ui/icons";
+import { openLink } from "../ui/link";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { navigate, routeOf } from "../nav";
 import { languageOf, useColored } from "./highlight";
 import { Mermaid } from "./Mermaid";
@@ -75,7 +75,7 @@ const link: Components["a"] = ({ href, children }) => {
         e.preventDefault();
         if (own) navigate(own);
         else if (file) visor!.openMention(file);
-        else if (href && /^(https?:|mailto:)/i.test(href)) void openUrl(href);
+        else if (href && /^(https?:|mailto:)/i.test(href)) openLink(href);
       }}
     >
       {children}
@@ -134,7 +134,7 @@ const components: Components = {
         href={typeof src === "string" ? src : undefined}
         onClick={(e) => {
           e.preventDefault();
-          if (typeof src === "string" && /^https?:/i.test(src)) void openUrl(src);
+          if (typeof src === "string" && /^https?:/i.test(src)) openLink(src);
         }}
       >
         <Icon name="preview" small /> {alt || "imagen"}

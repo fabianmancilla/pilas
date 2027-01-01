@@ -26,6 +26,7 @@ import {
   type Run,
   type Task,
 } from "../work/api";
+import { useDraft } from "../work/drafts";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
 import { useAsks } from "../work/needs";
@@ -519,15 +520,16 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
 }
 
 function NewMilestone({ projectId, horizon }: { projectId: string; horizon: Horizon }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`hito:${projectId}:${horizon}`);
   async function add() {
     const title = text.trim();
     if (!title) return;
+    setText(""); // ya va: otro Enter no crea dos
     try {
       await milestoneCreate({ projectId, title, horizon });
-      setText("");
       bumpRoadmap();
     } catch (e) {
+      setText(title);
       toastError(e);
     }
   }
@@ -591,7 +593,7 @@ function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, o
         />
         {open ? (
           <span className="rm-title" onClick={(e) => e.stopPropagation()}>
-            <EditableText value={m.title} placeholder="Título del hito" title="Clic para cambiar el nombre" onSave={(v) => (v.trim() ? changeMilestone(m.id, { title: v }) : undefined)} />
+            <EditableText value={m.title} placeholder="Título del hito" title="Clic para cambiar el nombre" onSave={(v) => (v ? milestoneUpdate(m.id, { title: v }).then(bumpRoadmap) : undefined)} />
           </span>
         ) : (
           <span className="rm-title">{m.title}</span>
@@ -685,7 +687,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps, onStep }: { m: Miles
           <DateField className="rm-date" value={m.targetDate ?? ""} label="Para cuándo" placeholder="para cuándo…" onChange={(d) => void changeMilestone(m.id, { targetDate: d })} />
           <Select variant="quiet" ariaLabel="Qué tan seguro estás" className="rm-conf" value={m.confidence ?? ""} onChange={(v) => void changeMilestone(m.id, { confidence: v as Confidence | "" })} options={[{ value: "", label: "confianza…" }, { value: "alta", label: "alta" }, { value: "media", label: "media" }, { value: "baja", label: "baja" }]} />
         </div>
-        <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => changeMilestone(m.id, { notes: v })} />
+        <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => milestoneUpdate(m.id, { notes: v }).then(bumpRoadmap)} />
       </div>
       <div className="rm-actions">
         {confirm ? (

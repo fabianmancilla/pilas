@@ -13,6 +13,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { errText } from "../views/localFormat";
 import "./ProviderConnect.css";
 import { focusHere } from "../ui/focus";
+import { openLink } from "../ui/link";
 import { QUIT_FROM } from "../ui/keys";
 
 /** Inicio de sesión en curso en una fila de «Conectar». */
@@ -232,7 +233,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
             {!sign.error && sign.url && (
               <>
                 {" "}
-                <button type="button" className="linkbtn" onClick={() => void openUrl(sign.url!)}>
+                <button type="button" className="linkbtn" onClick={() => openLink(sign.url!)}>
                   Abrir la página otra vez
                 </button>
               </>
@@ -294,7 +295,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
             {!joinError && keysUrl && (
               <>
                 {" "}
-                <button type="button" className="linkbtn" onClick={() => void openUrl(keysUrl)}>
+                <button type="button" className="linkbtn" onClick={() => openLink(keysUrl)}>
                   ¿Dónde consigo la llave?
                 </button>
               </>

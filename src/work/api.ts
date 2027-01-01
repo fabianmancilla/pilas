@@ -444,8 +444,8 @@ export type AppEvent =
   | { kind: "inboxChanged"; item: InboxItem | null }
   | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
-  /** Lo que escribiste y ya nadie va a leer: la detuviste desde otro lado, falló o se cayó. Regresa a su caja. */
-  | { kind: "unread"; runId: string; taskId: string; texts: string[] }
+  /** Lo que escribiste y ya nadie va a leer: la detuviste desde otro lado, falló o se cayó. Regresa a su caja. `resend`: ni empezó con ello. */
+  | { kind: "unread"; runId: string; taskId: string; texts: string[]; resend: boolean }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number }
   /** Clic en un aviso de Windows (o abrir Pilas después de uno): Inicio, con ese aviso marcado. */
@@ -625,8 +625,8 @@ export const runDetach = (runId: string) => invoke<void>("run_detach", { runId }
 export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string; thinking?: string }) =>
   invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, thinking: opts.thinking ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
-/** Deshacer «Cerrar» (Inicio): la ejecución y su tarea vuelven a revisión, con su aviso. */
-export const runReopen = (runId: string) => invoke<RunAndTask>("run_reopen", { runId });
+/** Deshacer «Cerrar»: la conversación vuelve a como estaba, con sus avisos. `position`: el lugar que tenía su tarea en su columna. */
+export const runReopen = (runId: string, position?: number) => invoke<RunAndTask>("run_reopen", { runId, position: position ?? null });
 /** Descartar; con `undo`, antes deshace los cambios en archivos de todos los intentos de la tarea. */
 export const runDiscard = (runId: string, undo = false) => invoke<RunAndTask>("run_discard", { runId, undo });
 /** Otro intento: conversación nueva con el contexto de la tarea (+ instrucciones opcionales). Con
@@ -672,8 +672,8 @@ export const runFork = (runId: string, nth: number, said: string, message: strin
 /** ▶ Ejecutar una tarea existente (su contexto va en el primer mensaje) o continuar su conversación. */
 export const taskRun = (input: TaskRunInput) => invoke<RunAndTask>("task_run", { input });
 export const openProjectFolder = (id: string) => invoke<void>("project_open_folder", { id });
-/** Modo de permisos global que guarda el guardián. */
-export const permissionsGlobal = () => invoke<"seguro" | "estricto" | "auto" | null>("permissions_global");
+/** Modo de permisos global. Mientras nadie lo cambie no hay archivo y el guardián usa «seguro» (guard-runtime.ts). */
+export const permissionsGlobal = async () => (await invoke<"seguro" | "estricto" | "auto" | "mirar" | null>("permissions_global")) ?? "seguro";
 export const runsOfTask = (taskId: string) => invoke<Run[]>("runs_list", { taskId });
 export const getRun = (runId: string) => invoke<Run | null>("run_get", { runId });
 

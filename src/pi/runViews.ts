@@ -22,6 +22,8 @@ class RunView {
   fresh = false;
   /** Cuántas vistas la muestran ahora. */
   open = 0;
+  /** Cuántos mensajes y pasos han terminado mientras está adjunta. */
+  heard = 0;
   runState: RunState | null = null;
   cwd = "";
 
@@ -75,10 +77,13 @@ function view(id: string): RunView {
 }
 
 /** Lee del disco lo que ya se dijo. */
-const pull = (v: RunView, file: string) =>
+const pull = (v: RunView, file: string, tries = 3) => {
+  const heard = v.heard;
   void readSession(file)
-    .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
+    // Terminó algo mientras se leía: lo leído ya es viejo y lo borraría. Se lee otra vez.
+    .then((s) => (v.heard !== heard && tries ? pull(v, file, tries - 1) : v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents })))
     .catch((e) => v.dispatch({ type: "lost", error: String(e) }));
+};
 /** «Reintentar», cuando no se pudo. */
 export const reread = (run: Run) => run.sessionFile && pull(view(run.id), run.sessionFile);
 
@@ -113,6 +118,7 @@ export function routeRunEvent(ev: AppEvent) {
         v.fresh = true;
         v.dispatch({ type: "read" });
       }
+      if (ev.data.type === "message_end" || ev.data.type === "tool_execution_end") v.heard++;
       v.dispatch({ type: "bridge", ev: { kind: "event", data: ev.data } });
       return;
     }

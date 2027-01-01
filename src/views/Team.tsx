@@ -3,7 +3,7 @@
  * Pestaña Modelos: cuáles aparecen en los selectores (`enabledModels`), el predeterminado y el barato,
  * cuánto se usó cada uno y «Conectar» otros proveedores. Pestaña Agentes: views/TeamAgents.tsx.
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { filterModels } from "../pi/bridge";
 import { Button, cantRead, Empty, Icon, Inline, notify, type IconName, Select, ViewBody, ViewPanel, ViewTabs, Tag } from "../ui";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
@@ -122,11 +122,13 @@ function ModelsTab() {
       .then(setUsage)
       .catch((e) => {
         if (needsRestart(e)) setOld(true);
-        setUsage([]);
+        else notify(cantRead("cuánto se usó cada modelo", e), { tone: "error" });
       });
   }, []);
 
   const shown = useMemo(() => new Set((c ? filterModels(c.models, c.enabledPatterns) : []).map(key)), [c]);
+  const latest = useRef(shown), queue = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => void (latest.current = shown), [shown]);
   const groups = useMemo(() => {
     const g = new Map<string, ModelInfo[]>();
     for (const m of c?.models ?? []) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
@@ -158,6 +160,15 @@ function ModelsTab() {
   const hiddenCount = c.models.filter((m) => !shown.has(key(m))).length;
   const connected = new Set(c.models.map((m) => m.provider));
 
+  const all = c.models.map(key);
+  /** Uno tras otro y a partir de lo que quedó: dos seguidos no se pisan. */
+  const change = (to: (now: Set<string>) => string[]) =>
+    (queue.current = queue.current.catch(() => undefined).then(async () => {
+      const next = to(latest.current);
+      await setEnabledModels(next);
+      latest.current = new Set(next);
+      await reloadModels();
+    }));
   async function toggle(m: ModelInfo) {
     const k = key(m);
     const on = !shown.has(k);
@@ -165,24 +176,20 @@ function ModelsTab() {
       notify(`${modelName(key(m))} es el modelo ${k === c!.defaultModel ? "para tareas nuevas" : "barato"}: elige otro arriba antes de ocultarlo.`);
       return;
     }
-    const next = c!.models.map(key).filter((x) => (x === k ? on : shown.has(x)));
     try {
-      await setEnabledModels(next);
+      await change((now) => all.filter((x) => (x === k ? on : now.has(x))));
       setTouched((t) => new Set(t).add(k));
-      await reloadModels();
       notify(on ? `${modelName(key(m))} vuelve a los selectores` : `${modelName(key(m))} ya no aparece en los selectores (ni para los subagentes)`, {
-        undo: () => void setEnabledModels([...shown]).then(() => reloadModels()),
+        undo: () => void change((now) => all.filter((x) => (x === k ? !on : now.has(x)))).catch((e) => notify(errText(e), { tone: "error" })),
       });
     } catch (e) {
       notify(needsRestart(e) ? "Reinicia Pilas para poder ocultar modelos" : errText(e), { tone: "error" });
     }
   }
   async function hideAll(keys: string[], label: string) {
-    const next = c!.models.map(key).filter((x) => shown.has(x) && !keys.includes(x));
     try {
-      await setEnabledModels(next);
-      await reloadModels();
-      notify(`${keys.length} ${label} ${keys.length === 1 ? "oculto" : "ocultos"}`, { undo: () => void setEnabledModels([...shown]).then(() => reloadModels()) });
+      await change((now) => all.filter((x) => now.has(x) && !keys.includes(x)));
+      notify(`${keys.length} ${label} ${keys.length === 1 ? "oculto" : "ocultos"}`, { undo: () => void change((now) => all.filter((x) => now.has(x) || keys.includes(x))).catch((e) => notify(errText(e), { tone: "error" })) });
     } catch (e) {
       notify(errText(e), { tone: "error" });
     }

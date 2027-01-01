@@ -19,6 +19,7 @@ import {
   type NewFolder,
   type Project,
 } from "../work/api";
+import { drafts, useDraft } from "../work/drafts";
 import { refreshProjects } from "../work/store";
 import { onFolderDrop } from "../work/drop";
 import { FolderChooser, FolderDropZone, FolderFacts, folderLeaf as leaf } from "../components/FolderChooser";
@@ -48,11 +49,12 @@ async function undoCreate(p: Project, made: boolean) {
 export function NewProjectView({ focus, chosen: dropped, name: initialName }: { focus?: "open" | "new"; chosen?: string; name?: string }) {
   // Izquierda: la carpeta elegida (o soltada) y cómo se llamará el proyecto.
   const [chosen, setChosen] = useState<FolderInfo | null>(null);
-  const [openName, setOpenName] = useState("");
-  const [openGoal, setOpenGoal] = useState("");
+  const at = chosen?.path ?? "";
+  const [openName, setOpenName] = useDraft(`carpeta:${at}`, chosen?.name);
+  const [openGoal, setOpenGoal] = useDraft(`carpeta-meta:${at}`);
   // Derecha: el proyecto desde cero y dónde se hace su carpeta (`null` = en ~/Pilas).
-  const [name, setName] = useState(initialName ?? "");
-  const [goal, setGoal] = useState("");
+  const [name, setName] = useDraft("proyecto");
+  const [goal, setGoal] = useDraft("proyecto-meta");
   const [parent, setParent] = useState<string | null>(null);
   const [pickParent, setPickParent] = useState(false);
   const [preview, setPreview] = useState<NewFolder | null>(null);
@@ -67,14 +69,18 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
     try {
       const info = await folderInfo(path);
       setChosen(info);
-      setOpenName(info.name);
-      setOpenGoal("");
       requestAnimationFrame(() => openNameField.current?.select());
     } catch (e) {
       if (needsRestart(e)) setRestart(true);
       else toastError(e);
     }
   }
+
+  // Con nombre desde ⌘K: ese, aunque hubiera otro a medias.
+  useLayoutEffect(() => {
+    if (initialName) setName(initialName);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialName]);
 
   // Una carpeta soltada sobre la ventana: si la vista no estaba abierta llega por la ruta (App); si ya lo
   // estaba, directo aquí. Solo archivos: que App diga que hace falta una carpeta.
@@ -129,6 +135,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
     setBusy("new");
     try {
       const p = await createProject(n, goal.trim() || undefined, undefined, parent);
+      ["proyecto", "proyecto-meta"].forEach((k) => drafts.delete(k));
       await refreshProjects();
       navigate({ kind: "project", id: p.id });
       notify(`Proyecto «${p.name}» creado, con su carpeta.`, { undo: () => void undoCreate(p, true) });
@@ -143,6 +150,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
     setBusy("open");
     try {
       const p = await createProject(openName.trim() || chosen.name, openGoal.trim() || undefined, chosen.path);
+      [`carpeta:${at}`, `carpeta-meta:${at}`].forEach((k) => drafts.delete(k));
       await refreshProjects();
       navigate({ kind: "project", id: p.id });
       notify(`«${p.name}» ya es un proyecto.`, { undo: () => void undoCreate(p, false) });

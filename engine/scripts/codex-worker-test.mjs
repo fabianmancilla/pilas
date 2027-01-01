@@ -83,7 +83,7 @@ function start(extraArgs, plan, answer, env = {}) {
       return;
     }
     if (m.type === "response" && waiters.has(m.id)) {
-      waiters.get(m.id)(m);
+      waiters.get(m.id)({ ...m, after: events.length }); // cuántos eventos salieron antes
       waiters.delete(m.id);
       return;
     }
@@ -360,6 +360,7 @@ try {
   check("get_state: modelo codex-cli/gpt-prueba y archivo de sesión", st.success && st.data.model.provider === "codex-cli" && st.data.model.id === "gpt-prueba" && existsSync(st.data.sessionFile), st);
   const { resp, end } = await w.turn("Arregla a.txt");
   check("prompt responde y el turno termina (agent_settled)", resp.success && end.type === "agent_settled" && end.aborted === false, end);
+  check("contesta que lo tiene cuando ya está en la conversación", w.events.slice(0, resp.after).some((e) => e.type === "message_end" && e.message.role === "user"), w.events.slice(0, resp.after).map((e) => e.type));
   const a1 = lastArgs();
   check("lanzó `codex exec --json … -m gpt-prueba -` (mensaje por stdin)", a1[0] === "exec" && a1[1] !== "resume" && a1.includes("--json") && a1[a1.indexOf("-m") + 1] === "gpt-prueba" && a1[a1.length - 1] === "-", a1);
   check("modo seguro → workspace-write con red", a1.includes('sandbox_mode="workspace-write"') && a1.includes("sandbox_workspace_write.network_access=true"), a1);

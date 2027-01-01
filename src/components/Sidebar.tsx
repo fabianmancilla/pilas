@@ -9,10 +9,10 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { navigate, openBeside, useActiveTask, useBeside, useRoute } from "../nav";
 import { GENERAL, listProjects, type Project } from "../work/api";
 import { ACTIVE_STATES } from "../pi/runViews";
-import { unarchiveProjectNoted, useWork } from "../work/store";
+import { bumpTasks, unarchiveProjectNoted, useWork } from "../work/store";
 import type { Conversations } from "../work/conversations";
 import { steady, visibleConvs, type Conv, type ConvState, type MenuGroup } from "../work/menu";
-import { closeOverlay, Counter, EdgeHandle, Filo, Icon, IconButton, notify, ThemeButton, useFlip, useMarker, type FiloState, type IconName } from "../ui";
+import { closeOverlay, Counter, EdgeHandle, Empty, Filo, Icon, IconButton, notify, ThemeButton, useFlip, useMarker, type FiloState, type IconName } from "../ui";
 import { BrandMark, BrandWord } from "../ui/Brand";
 import { kbd, modKey } from "../ui/keys";
 import { useMemoryReview } from "../work/memory";
@@ -47,10 +47,10 @@ function ArchivedProjects({ projects }: { projects: Project[] }) {
             key={p.id}
             type="button"
             className="proj-archived-row"
-            title={`Reabrir «${p.name}»: vuelve a Proyectos con sus tareas`}
+            title={`Reabrir «${p.name}»: vuelve al menú con sus tareas`}
             onClick={() =>
               void unarchiveProjectNoted(p.id)
-                .then(() => notify(`«${p.name}» volvió a Proyectos.`))
+                .then(() => notify(`«${p.name}» volvió al menú.`))
                 .catch((e) => notify(String(e), { tone: "error" }))
             }
           >
@@ -290,6 +290,11 @@ export function Sidebar({
             </button>
           )}
         </nav>
+        {convs.failed && (
+          <div className="proj-empty">
+            <Empty line error={convs.failed} onRetry={bumpTasks} />
+          </div>
+        )}
         <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
           {groups.map((g) => (
             <Fragment key={g.project.id}>

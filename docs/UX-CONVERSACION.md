@@ -14,8 +14,11 @@ encolado… no hacen falta tantas instrucciones»).
 - **Lo que falta que lea va sobre la caja** (`Waits.tsx`), un renglón por mensaje: «lo lee en su
   siguiente pausa». Con Claude Code la pausa es el fin del paso; con Codex, GLM y los locales, el del
   turno. Ahí mismo se corrige, se quita o se adelanta («Que lo lea ya»: deja lo que hace, lo lee y
-  sigue). Si la detienes desde «En marcha» o Telegram, o si falla, lo que no leyó regresa a su caja
-  (evento `unread`): lo que escribiste no se pierde.
+  sigue). Detenerla desde aquí corta y sigue con eso; otro Detener mientras corta la deja detenida. Si la
+  detienes desde «En marcha» o Telegram, si falla o si Pilas se cierra (entonces, al abrir esa conversación),
+  lo que no leyó regresa a su caja (evento `unread`): lo que escribiste no se pierde. Tampoco el primero de
+  una tarea nueva, si la detienes en la fila o no logra arrancar; ahí «Reintentar» lo manda otra vez, con los
+  datos de la tarea.
 - **El estado baja**, bajo el selector de modelo y permisos: una línea discreta (el filo de su estado,
   etiqueta, qué hace, reloj del turno) sin fondo ni pastilla. Sus acciones son íconos con ayuda a la
   derecha: ✓ Cerrar (en tinta), Revisar cambios, Reintentar o Seguir donde se quedó, Reabrir, Ver la

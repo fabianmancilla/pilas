@@ -4,7 +4,7 @@ import { planOf, RUN_STATE_LABEL, type Run, type Task } from "../work/api";
 import { progressOf } from "../work/menu";
 import { Filo, FILO_OF, notify, StateIcon, ViewSection, type TaskState } from "../ui";
 import { modKey } from "../ui/keys";
-import { dayShort } from "../ui/work/time";
+import { dayShort, sameDay } from "../ui/work/time";
 import { plain } from "../ui/work/describe";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "starting", "working", "waiting", "needs_you"]);
@@ -29,7 +29,8 @@ export function runLine(run: Run, asks = false): string {
 
 // ─────────────────────── Texto editable en línea ───────────────────────
 
-/** Se ve como texto; al hacer clic se edita. Enter (o salir) guarda; Esc cancela. */
+/** Se ve como texto; al hacer clic se edita. Enter (o salir) guarda; Esc cancela. Si no se pudo guardar, lo dice con «Reintentar» y
+ *  al abrirlo otra vez ahí sigue lo que escribiste. */
 export function EditableText({
   value,
   placeholder,
@@ -41,6 +42,7 @@ export function EditableText({
 }: {
   value: string;
   placeholder: string;
+  /** Que truene si no se guardó: aquí se avisa. */
   onSave: (v: string) => void | Promise<unknown>;
   multiline?: boolean;
   className?: string;
@@ -50,15 +52,22 @@ export function EditableText({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  /** Lo que decía al abrirlo: si no lo tocaste y cambió por fuera, salir no escribe encima. */
+  const opened = useRef(value);
   useEffect(() => {
-    if (!editing) setText(value);
+    if (!editing) setText((opened.current = value));
   }, [value, editing]);
   useEffect(() => {
     if (editing) ref.current?.focus();
   }, [editing]);
+  const save = (v: string) =>
+    void Promise.resolve(onSave(v)).catch((e) => {
+      setText(v);
+      toast(String(e), "error", { label: "Reintentar", run: () => save(v) });
+    });
   const commit = () => {
     setEditing(false);
-    if (text.trim() !== value.trim()) void onSave(text.trim());
+    if (text.trim() !== opened.current.trim() && text.trim() !== value.trim()) save(text.trim());
   };
   if (!editing) {
     return (
@@ -109,6 +118,18 @@ export function toast(text: string, tone: "info" | "error" = "info", action?: { 
 
 export const toastError = (e: unknown) => toast(String(e), "error");
 
+const going = new Set<string>();
+/** Una a la vez: un segundo clic mientras la primera va en camino no la repite. */
+export async function once(key: string, run: () => Promise<unknown>) {
+  if (going.has(key)) return;
+  going.add(key);
+  try {
+    await run();
+  } finally {
+    going.delete(key);
+  }
+}
+
 // ─────────────────────── Estado de tareas y ejecuciones ───────────────────────
 
 /** El estado de una tarea en el vocabulario del sistema (StateIcon): su ejecución, si tiene, o su estado. `asks`: entregó preguntando
@@ -125,7 +146,7 @@ export function taskState(task: Task, run: Run | null, asks = false): { st: Task
       case "working":
         return { st: "working", label: "trabajando" };
       case "review":
-        return asks ? { st: "need", label: "tu turno" } : { st: "review", label: "entregó: para revisar" };
+        return asks ? { st: "need", label: "tu turno" } : { st: "review", label: "entregada" };
       case "failed":
         return { st: "fail", label: "falló" };
       case "stopped":
@@ -140,7 +161,7 @@ export function taskState(task: Task, run: Run | null, asks = false): { st: Task
     case "archived":
       return { st: "archived", label: "archivada" };
     case "review":
-      return { st: "review", label: "para revisar" };
+      return { st: "review", label: "entregada" };
     case "doing":
       return { st: "doing", label: "en curso" };
     case "next":
@@ -165,7 +186,7 @@ export function fmtAgo(ms: number | null | undefined): string {
   if (s < 60) return "ahora";
   if (s < 3600) return `${Math.floor(s / 60)} min`;
   if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  if (s < 2 * 86400) return "ayer";
+  if (sameDay(ms, Date.now() - 86_400_000)) return "ayer";
   return dayShort(ms);
 }
 
@@ -185,12 +206,12 @@ export function fmtElapsed(ms: number | null | undefined): string {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-/** "AAAA-MM-DD" → "lun 15 dic"; y si ya venció. */
+/** "AAAA-MM-DD" → "lun 15 dic" (con su año si es lejano); y si ya venció. */
 export function fmtDue(date: string, today: string): { text: string; late: boolean; isToday: boolean } {
   const [y, m, d] = date.split("-").map(Number);
   const dt = new Date(y, (m ?? 1) - 1, d ?? 1);
   return {
-    text: dt.toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" }),
+    text: `${dt.toLocaleDateString("es-MX", { weekday: "short" })} ${dayShort(+dt)}`,
     late: date < today,
     isToday: date === today,
   };

@@ -9,7 +9,10 @@
    Su ancho se mide contra el área de la conversación (container `conv`), no contra la ventana: crece y
    encoge sola al abrir o cerrar el menú y el Contexto (docs/UX-CONVERSACION.md §15). */
 .conv { position: relative; container: conv / inline-size; }
-.stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; padding: 18px 20px 28px; }
+.stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; padding: 18px 20px 28px; }
+/* También en la columna: al mover un panel la barra se esconde (motion.ts), y si lo de adentro la heredara habría que calcular
+   otra vez los estilos de toda la conversación. */
+.conv-scroll, .conv-col { scrollbar-color: var(--border-strong) transparent; }
 .conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
 .me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in var(--t-move) var(--ease-out) both; }
 
@@ -92,11 +95,14 @@
 .conv-dock { position: relative; padding: 10px 20px 14px; border-top: 1px solid var(--hairline); }
 .conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
 .plan-dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: 1px; }
-.plan-peek { margin: 0 -4px; padding: 2px 4px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; cursor: pointer; }
+/* Sin margen negativo a la derecha: al tocarlo, el renglón se recorría esos 4 px y le cortaba la primera letra. */
+.plan-peek { margin: 0 0 0 -4px; padding: 2px 4px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; cursor: pointer; }
 .plan-peek:is(:hover, :has(+ :popover-open)) { background: var(--hover); color: var(--text); }
 .plan-peek:focus-visible { outline-offset: -2px; }
-.plan-pop { position: fixed; inset: auto auto anchor(top) anchor(left); margin: 0 0 8px; width: min(340px, 90vw); max-height: 50vh; overflow: auto; padding: 14px 12px 10px; border: 0; border-radius: var(--r-m); background: var(--pop); box-shadow: var(--sh-md); color: var(--text); white-space: normal; transform-origin: 0 100%; opacity: 0; transform: translateY(4px) scale(0.985); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in), display var(--t-out) allow-discrete; }
+/* Sin anclas (macOS anterior a 26), al centro y abajo, cerca de su botón. */
+.plan-pop { position: fixed; inset: auto 0 110px; margin: 0 auto; width: min(340px, 90vw); max-height: 50vh; overflow: auto; padding: 14px 12px 10px; border: 0; border-radius: var(--r-m); background: var(--pop); box-shadow: var(--sh-md); color: var(--text); white-space: normal; transform-origin: 0 100%; opacity: 0; transform: translateY(4px) scale(0.985); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in), display var(--t-out) allow-discrete; }
 .plan-pop:popover-open { opacity: 1; transform: none; transition: opacity var(--t-quick) var(--ease-out), transform var(--t-quick) var(--ease-out), display var(--t-quick) allow-discrete; }
+@supports (top: anchor(top)) { .plan-pop { inset: auto auto anchor(top) anchor(left); margin: 0 0 8px; } }
 @starting-style { .plan-pop:popover-open { opacity: 0; transform: translateY(6px) scale(0.97); } }
 .plan-pop h3 { display: flex; justify-content: space-between; margin: 0 6px 10px; font: var(--w-title) var(--fs-ui)/1.3 var(--font); }
 .plan-pop h3 span { color: var(--muted); font-weight: var(--w-read); font-variant-numeric: tabular-nums; }
@@ -274,7 +280,9 @@
 .say .md { line-height: inherit; overflow-wrap: break-word; }
 /* Ligas y rutas largas (sin espacios) se parten donde sea: si no, empujan la columna o se cortan. */
 .say .md :is(a, :not(pre) > code) { overflow-wrap: anywhere; }
-.say .md p { margin: 0 0 0.75em; text-wrap: pretty; }
+/* Sin `text-wrap: pretty`: WebKit parte otra vez el párrafo entero con cada palabra que llega (lo que ya leías cambia de renglón) y
+   triplica lo que tarda en acomodar una conversación larga. */
+.say .md p { margin: 0 0 0.75em; }
 .say .md :is(h1, h2, h3, h4) { margin: 1.5em 0 0.5em; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); }
 .say .md h1 { font-size: 1.35em; font-weight: var(--w-title); }
 .say .md h2 { font-size: 1.25em; font-weight: var(--w-title); }

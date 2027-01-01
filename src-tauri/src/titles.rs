@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use crate::{
     db::{Db, TaskPatch},
-    helpers, pi,
-    pool::AppEvent,
+    helpers,
+    pool::{AppEvent, HelperCtx},
     runs::clip,
     work::Subscribers,
 };
@@ -116,14 +116,10 @@ pub fn apply(db: &Db, task_id: &str, provisional: &str, title: &str) -> Result<O
 /// 30 s y a los 3 min. Si tampoco, se queda el provisional.
 const TITLE_TRIES: [u64; 3] = [0, 30, 180];
 
-/// En segundo plano: pide el título y, si llega y nadie lo tocó, lo cambia y avisa a la UI.
-pub fn spawn(db: Arc<Db>, subs: Subscribers, task_id: String, provisional: String, text: String) {
+/// En segundo plano: pide el título y, si llega y nadie lo tocó, lo cambia y avisa a la UI. `ctx`: el motor y la carpeta del
+/// pool (en las pruebas, los de mentira: los de verdad gastarían del modelo de quien las corre).
+pub fn spawn(db: Arc<Db>, ctx: HelperCtx, subs: Subscribers, task_id: String, provisional: String, text: String) {
     tauri::async_runtime::spawn(async move {
-        let engine = pi::engine_dir();
-        let agent = match pi::agent_dir() {
-            Ok(a) => a,
-            Err(e) => return eprintln!("[títulos] {e}"),
-        };
         let mut title = None;
         for (attempt, wait) in TITLE_TRIES.into_iter().enumerate() {
             if wait > 0 {
@@ -134,7 +130,7 @@ pub fn spawn(db: Arc<Db>, subs: Subscribers, task_id: String, provisional: Strin
                 }
             }
             let input = json!({ "text": clip(text.trim(), 4000), "model": cheap_model(&db) });
-            match helpers::run(&engine, &agent, "title", &input, Duration::from_secs(45)).await {
+            match helpers::run(&ctx.engine, &ctx.agent_dir, "title", &input, Duration::from_secs(45)).await {
                 Ok(v) => title = v.get("title").and_then(Value::as_str).and_then(clean),
                 Err(e) => eprintln!("[títulos] {task_id} (intento {}): {e}", attempt + 1),
             }

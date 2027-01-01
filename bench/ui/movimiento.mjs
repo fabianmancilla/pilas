@@ -1,6 +1,6 @@
 // Lo que se mueve. En WebKit, que es donde corre Pilas en la Mac y donde los cuadros se comportan distinto que en Chrome: el trabajo
-// de cada cuadro de un panel, lo que brinca al abrir y cerrar, el renglón que estabas leyendo y el empujón del texto que llega. En
-// Chrome: qué se anima que no sea transform u opacity, y qué se sigue moviendo con «Reducido».
+// de cada cuadro de un panel, lo que brinca al abrir y cerrar, el renglón que estabas leyendo (al mover un panel y mientras haces otra
+// cosa) y el empujón del texto que llega. En Chrome: qué se anima que no sea transform u opacity, y qué se sigue moviendo con «Reducido».
 import { loadavg } from "node:os";
 import { pausa, sirve } from "./banco.mjs";
 import { MAC, reparte } from "./ventana.mjs";
@@ -32,11 +32,10 @@ const panel = async (cual, veces) => {
 };
 
 // ───────────── Abrir y cerrar ─────────────
-const TURNO = "conversación: abrir un turno";
 /** [a dónde ir, lo que se pica antes…, lo que se mide]: selector, texto, cuál. `muchas`: con listas largas. Con algo debajo: si no hay
- *  qué empujar, siempre da cero. */
+ *  qué empujar, siempre da cero. El límite de cada una: limites.mjs. */
 const PLIEGUES = {
-  "conversación: grupo de pasos": [T("t1"), [".steps-head", "", -1]], "conversación: un paso": [T("t1"), [".steps-head", "", -1], [".step.is-click", "", 1]], [TURNO]: [T("t1"), [".turn-cap"], [".acta"]],
+  "conversación: grupo de pasos": [T("t1"), [".steps-head", "", -1]], "conversación: un paso": [T("t1"), [".steps-head", "", -1], [".step.is-click", "", 1]], "conversación: abrir un turno": [T("t1"), [".turn-cap"], [".acta"]],
   "Ficha: un renglón": [T("t1"), [".cab-btn", "Ficha"], [".fold-h[aria-expanded]"]], "Cambios: un archivo": [T("t4"), [".cab-btn", "^ ?Cambios"], [".file-toggle", "", 1]],
   "menú: N más": [casa, "muchas", [".conv-more"]], "proyecto: N más": [P(), "muchas", [".pj-more[aria-expanded]"]], "proyecto: cerrar una": [P(), [".pj-act.is-done"]], "proyecto: nueva tarea": [P(), [".main button", "^ ?Nueva tarea"]], "ruta: un hito": [P("route"), [".rm-toggle"]],
   "tablero: mover": [P(), [".segmented button, .segmented label", "", 1], [".lane-card .iconbtn, .lane-card [aria-haspopup]"], [".pop-menu button, .pop-menu [role=menuitem]", "Mover a"]],
@@ -76,22 +75,11 @@ const brinca = async (...g) => {
  *  última): [altura, lo más que se fue, lo que quedó, en cuántos cuadros se movió]. Las alturas sin letra justo ahí no cuentan. */
 const renglon = async (gesto, alturas) => {
   const S = busca(".conv-scroll"), sale = [];
-  const letra = (altos) => {
-    const { left } = S.querySelector(".conv-col").getBoundingClientRect();
-    for (const alto of altos) for (const x of [60, 110, 160, 240, 320]) {
-      const r = document.caretRangeFromPoint(left + x, alto), n = r?.startContainer;
-      if (!(n instanceof Text) || !S.contains(n) || n.data.trim().length < 2) continue;
-      r.setStart(n, Math.min(r.startOffset, n.length - 1));
-      r.setEnd(n, r.startOffset + 1);
-      const c = r.getBoundingClientRect(); // WebKit contesta con el texto más cercano aunque ahí no haya ninguno
-      if (c.height && c.top < alto + 10 && c.bottom > alto - 10) return () => r.getBoundingClientRect().top;
-    }
-  };
   for (const q of alturas) {
     if (q < 1) S.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true, cancelable: true })); // con la mano: así deja de seguir el final
     S.scrollTop = (S.scrollHeight - S.clientHeight) * q;
     await pausa(400);
-    const v = S.getBoundingClientRect(), y = letra(q === 1 ? Array.from({ length: 40 }, (_, i) => v.bottom - 14 * i) : [v.top + v.height / 3]);
+    const v = S.getBoundingClientRect(), y = letra(S, q === 1 ? Array.from({ length: 40 }, (_, i) => v.bottom - 14 * i) : [v.top + v.height / 3]);
     if (!y) continue;
     const y0 = y();
     for (let vez = 0; vez < (gesto === "segunda" ? 1 : 2); vez++) {
@@ -141,6 +129,135 @@ const empuja = async (ms) => {
   return peor;
 };
 
+// ───────────── Lo que lees, mientras haces otra cosa ─────────────
+/** Un párrafo que llega en `n` pedazos, sin acabarse; sin `espera`, de un golpe. */
+const llega = async (n, espera = 45) => {
+  const ev = (data) => rust.emit({ kind: "runEvent", runId: "r1", data });
+  window.empezo ??= (ev({ type: "message_start", message: { role: "assistant", content: [], model: "claude-opus-5-6", timestamp: Date.now() } }), true);
+  for (let i = 0; i < n; i++) { ev({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ["otro pedazo del texto ", "que va llegando poco a poco ", "mientras lees "][i % 3] } }); if (espera) await pausa(espera); }
+};
+/** Te deja a `hueco` px del final, bajando (sin él, donde estés), y desde ahí vigila la letra a un tercio de la vista, o lo que le digas.
+ *  `seFue()` dice lo más que se movió. */
+const vigila = async (hueco, cual = 0, ...eso) => {
+  const S = busca(".conv-scroll", "", cual);
+  if (hueco != null) for (const [px, deltaY] of [[hueco + 900, -600], [hueco, 60]]) {
+    S.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }));
+    S.scrollTop = S.scrollHeight - S.clientHeight - px;
+    await pausa(350);
+  }
+  const v = S.getBoundingClientRect(), e = eso.length && halla(...eso), y = e ? () => e.getBoundingClientRect().top : letra(S, [0, 24, -24, 48, -48].map((d) => v.top + v.height / 3 + d));
+  if (!y) throw new Error("no encontré qué letra seguir");
+  const y0 = y();
+  let px = 0, sigue = true;
+  window.seFue = () => { sigue = false; return px; };
+  (async () => { while (sigue) { await pintado(); px = Math.max(px, Math.abs(y() - y0)); } })();
+};
+/** Cuánto falta para ver lo último. */
+const falta = () => { const S = busca(".conv-scroll"); return Math.max(0, S.scrollHeight - S.scrollTop - S.clientHeight); };
+const seFue = (v) => v.js(() => seFue()), ficha = (v) => v.js(() => { __banco.panels.togglePanel("now"); return pausa(700); });
+const CAJA = ".pane:first-child .compose textarea, .compose textarea", PASO = [".conv-scroll .step.is-click", "", -1];
+const abrePaso = (abre) => async (v) => {
+  await v.abre(T("t1"));
+  await v.clic(".steps-head", "", -1, 500);
+  await v.js(vigila, 0, 0, ...PASO);
+  await abre(v);
+  await v.js(llega, 40);
+  await pausa(500);
+  return seFue(v);
+};
+/** De cada cosa, cuántos px se fue lo que leías o, si te tenía que llevar al final, cuántos faltaron. */
+const MIENTRAS = {
+  "abres un paso con el ratón y llega texto": abrePaso((v) => v.clic(...PASO)),
+  "abres un paso con el teclado y llega texto": abrePaso(async (v) => { await v.js((...q) => halla(...q).focus({ preventScroll: true }), ...PASO); await v.tecla("Enter"); }),
+  "mueves la Ficha y abres una segunda, cerca del final y con «Reducido»": async (v) => {
+    await v.abre(T("t2"), { mov: "reduced", alto: 560 });
+    await v.js(vigila, 60);
+    await ficha(v);
+    await ficha(v);
+    await v.js(() => { __banco.nav.openBeside("o1"); return pausa(900); });
+    return seFue(v);
+  },
+  "se escribe ese mismo párrafo y mueves la Ficha": async (v) => {
+    await v.abre(T("t1"));
+    await v.js(llega, 200, 0);
+    await pausa(3000);
+    await v.js(vigila, 200);
+    await Promise.all([v.js(llega, 60), pausa(900).then(() => ficha(v)).then(() => ficha(v))]);
+    return seFue(v);
+  },
+  "escribes cerca del final": async (v) => {
+    await v.abre(T("t2"), { alto: 560 });
+    await v.js(vigila, 90);
+    await v.clic(CAJA);
+    await v.teclea("ya");
+    await pausa(300);
+    return seFue(v);
+  },
+  "mandas con un paso abierto": async (v) => {
+    await v.abre(T("t2"), { alto: 560 });
+    await v.clic(...PASO);
+    await v.clic(CAJA);
+    await v.teclea("de la tienda");
+    await v.tecla("Enter");
+    await pausa(1500);
+    return v.js(falta);
+  },
+  "mandas en una y lees la de al lado": async (v) => {
+    await v.abre(T("t2"), { ancho: 1600, alto: 560 });
+    await v.js(() => { __banco.nav.openBeside("t1"); return pausa(1000); });
+    await v.js(vigila, 300, 1);
+    await v.clic(CAJA);
+    await v.teclea("de la tienda");
+    await v.tecla("Enter");
+    await pausa(1500);
+    return Math.max(await v.js(falta), await seFue(v));
+  },
+  "algo llega tarde arriba": async (v) => {
+    await v.abre(T("t2"), { alto: 560 });
+    await v.js(vigila, 300);
+    await v.js(async () => { await new Promise(requestAnimationFrame); halla(".conv-col p").style.paddingTop = "189px"; await pausa(400); });
+    return seFue(v);
+  },
+  "achicas la ventana en el final": async (v) => {
+    await v.abre(T("t1"));
+    await v.tamano(1280, 620);
+    await pausa(600);
+    return v.js(falta);
+  },
+  "subes con RePág y llega texto": async (v) => {
+    await v.abre(T("t1"), { alto: 560 });
+    await Promise.all([v.js(llega, 80), (async () => {
+      await v.clic(CAJA);
+      for (let i = 0; i < 2; i++) { await v.tecla("RePag"); await pausa(450); }
+      if ((await v.js(falta)) < 560) throw new Error("RePág no sube");
+      await v.js(vigila);
+    })()]);
+    return seFue(v);
+  },
+  "usas la otra y entras al menú": async (v) => {
+    const FILA = [".nav-panel .conv-row", "Publicar la versión"], donde = () => v.js((...f) => { if (!halla(".nav-scroll").scrollTop) throw new Error("el menú no quedó recorrido"); return halla(...f).getBoundingClientRect().top; }, ...FILA);
+    let px = 0;
+    for (const espera of [500, 900, 500]) { // brincaba 6 de cada 10 veces
+      await v.abre(T("t3"), { ancho: 1600, alto: 900 });
+      await v.js(() => { __banco.nav.openBeside("t2"); return pausa(900); });
+      await v.clic(CAJA, "", 0, espera);
+      const antes = await donde();
+      await v.sobre(...FILA);
+      await pausa(300);
+      px = Math.max(px, Math.abs((await donde()) - antes));
+    }
+    return px;
+  },
+  "vuelves a abrir la que va saliendo": async (v) => {
+    await v.abre(T("t1"), { ancho: 1500 });
+    await v.js(async () => { __banco.nav.openBeside("o1"); await pausa(900); __banco.nav.closeBeside(); await pausa(60); __banco.nav.navigate({ kind: "task", id: "o1" }); });
+    await pausa(500);
+    const quedan = await Promise.race([v.js(() => document.querySelectorAll(".pane").length), pausa(4000)]);
+    if (quedan !== 1) throw new Error(quedan ? `quedaron ${quedan}` : "la ventana se congeló");
+    return 0;
+  },
+};
+
 // ───────────── Las animaciones ─────────────
 /** [dónde, cuánto se mira, lo que pasa]. */
 const PASA = {
@@ -152,6 +269,7 @@ const PASA = {
   "termina una tarea": [T("t1"), 1200, (v) => v.js(() => { const run = Object.assign(rust.run("r1"), { state: "review", endedAt: Date.now(), planJson: null, activity: null, summary: "El pago termina en 2.4 segundos en Safari." }), task = Object.assign(rust.task("t1"), { status: "review", updatedAt: Date.now() }); rust.emit({ kind: "runChanged", run: { ...run } }); rust.emit({ kind: "taskChanged", task: { ...task } }); })],
   "el tema": [T("t1"), 2600, async (v) => { await v.clic(".theme-btn"); await pausa(1200); await v.clic(".theme-btn"); }],
   "la paleta": [T("t1"), 1400, async (v) => { await v.tecla("mod+k"); await pausa(500); await v.tecla("Esc"); }],
+  "unos pasos": [T("t1"), 3600, async (v) => { await v.clic(".steps-head", "", -1, 500); await v.clic(...PASO, 500); for (let i = 0; i < 2; i++) { await v.tecla("Enter"); await pausa(400); } }],
   "el plan": [T("t1"), 900, (v) => v.clic(".plan-peek")],
   "un menú": [T("t1"), 1400, async (v) => { await v.clic(".cab [aria-haspopup=menu]"); await pausa(400); await v.tecla("Esc"); }],
   "un aviso abajo": [casa, 1200, (v) => v.js(() => __banco.toast.notify("«Reporte de ventas de diciembre» está en Cerradas.", { undo: () => {} }))],
@@ -197,10 +315,9 @@ export async function movimiento({ raiz, limite, solo }) {
       for (const p of pasos) await v.js((...p) => { halla(...p).click(); return pausa(700); }, ...p);
       return { nombre, ...(await v.js(brinca, ...que)) };
     });
-    // El turno va aparte: empuja más de mil píxeles, y con él el límite de los demás no diría nada.
-    const [turno, otros] = [true, false].map((si) => R.filter((r) => (r.nombre === TURNO) === si).map((r) => r.px));
-    cifras.push(["lo que brinca al abrir o cerrar algo", [medio(otros), mayor(otros)], limite.brinco, "px"], ["y al abrir un turno largo", mayor(turno), limite.turno, "px"]);
-    detalle.push(...R.map((r) => `brinca ${String(Math.round(r.px)).padStart(4)} px: ${r.nombre}${r.quien ? ` «${r.quien}»` : ""}`));
+    const px = R.map((r) => r.px), pasa = (r) => r.px > (limite.brincos[r.nombre] ?? 0);
+    cifras.push(["lo que brinca al abrir o cerrar algo", [medio(px), mayor(px)], null, "px"], ["y cuántas brincan más que su límite", R.filter(pasa).length, limite.pasados]);
+    detalle.push(...R.map((r) => `brinca ${String(Math.round(r.px)).padStart(4)} px: ${r.nombre}${r.quien ? ` «${r.quien}»` : ""} · límite ${limite.brincos[r.nombre] ?? "sin poner en limites.mjs"}${pasa(r) ? "  ← SE PASÓ" : ""}`));
   }
   // Ni esto ni el renglón dependen de cuánto tarda un cuadro: van a la vez.
   const animaciones = pide("animaciones") && mide("chrome", 8, ["full", "reduced"].flatMap((mov) => Object.keys(PASA).map((n) => [mov, n])), async (v, [mov, nombre]) => {
@@ -218,6 +335,11 @@ export async function movimiento({ raiz, limite, solo }) {
       cifras.push([`lo que se va el renglón al abrir ${nombre}`, [medio(px), mayor(px)], tope, "px"]);
     }
     detalle.push(...R.map((r) => `renglón, ${r.nombre} (${r.gesto}, a ${r.ancho} px)\n${r.x.map(([q, peor, queda, pasos]) => `    ${q}: se va ${peor.toFixed(0)} px y queda a ${queda.toFixed(0)}, en ${pasos} cuadros`).join("\n")}`));
+  }
+  if (MAC && pide("mientras")) {
+    const R = await mide("webkit", 5, Object.keys(MIENTRAS), async (v, nombre) => ({ nombre, px: await MIENTRAS[nombre](v) }));
+    cifras.push(["lo que se va lo que lees mientras haces otra cosa", mayor(R.map((r) => r.px)), limite.mientras, "px"]);
+    detalle.push(...R.map((r) => `mientras ${r.nombre}: ${r.px.toFixed(1)} px`));
   }
   await animaciones;
   if (MAC && pide("empujón")) {

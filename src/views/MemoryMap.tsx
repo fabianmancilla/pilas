@@ -284,6 +284,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
         {carry && <CarryPanel data={data} ids={carry.ids} title={carry.title} onClose={() => setCarry(null)} />}
         {merging && (
           <MergeCard
+            key={merging.join()}
             data={data}
             ids={merging}
             onClose={() => setMerging(null)}

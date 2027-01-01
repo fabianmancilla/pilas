@@ -5,11 +5,11 @@
 import { Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
+import { openLink } from "../link";
 import { Filo, Tag, type FiloState } from "../Badge";
 import { coverUp } from "../focus";
 import { Icon, type IconName } from "../icons";
 import { Inline } from "../Inline";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { describeTool, draftText, groupParts, groupSummary, plain, plural, stepLink, type GroupPart } from "./describe";
 import { creationKind } from "./creations";
 import { navigate, routeOf, settingsIn } from "../../nav";
@@ -174,7 +174,7 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
         </span>
         {(!running || t?.pending) && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
         {link && (
-          <button type="button" className="linkbtn" title={opens ? undefined : link} onClick={(e) => (e.stopPropagation(), opens ? navigate(opens) : void openUrl(link))}>
+          <button type="button" className="linkbtn" title={opens ? undefined : link} onClick={(e) => (e.stopPropagation(), opens ? navigate(opens) : openLink(link))}>
             Abrir
           </button>
         )}
@@ -489,7 +489,7 @@ export function PermissionCard({ title, options, left, onReply }: { title: strin
       onPick={onReply}
       options={[
         { label: PERM_ONCE, rec: true, why: "solo esta vez; lo mismo vuelve a preguntar" },
-        { label: PERM_SESSION, why: "lo mismo no vuelve a preguntar en esta conversación" },
+        { label: PERM_SESSION, why: "lo mismo no vuelve a preguntar en esta tarea" },
         { label: PERM_DENY, why: "no se ejecuta; se lo digo y sigue con otra vía" },
       ]}
     >

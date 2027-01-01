@@ -178,7 +178,7 @@ CREATE TABLE milestones (
 | `review` | terminó el turno y espera tu revisión (el proceso puede estar apagado) | `starting`/`working` (pedir cambios), `closed` |
 | `failed` | error del proveedor tras reintentos, o 3 caídas en 2 min | `starting` (reintentar), `closed` |
 | `stopped` | la detuviste | `starting` (continuar), `closed` |
-| `closed` | la tarea se aceptó o se descartó | como estaba: `review`, `failed` o `stopped` (*Deshacer* de «Cerrar», solo el último intento; F5.2). Lo guarda `runs.closed_from` (migración 12); lo cerrado antes de ella vuelve a `review` |
+| `closed` | la tarea se aceptó o se descartó | como estaba: `review`, `failed` o `stopped` (*Deshacer* de «Cerrar», solo el último intento; F5.2). Lo guarda `runs.closed_from` (migración 12); lo cerrado antes de ella vuelve a `review`. La misma migración guarda en `runs.unread` lo que nadie había leído si Pilas se cierra |
 
 La vida del proceso va aparte: `vivo` / `apagado`. Solo se apaga uno en `review`, `failed` o `stopped`, sin diálogos pendientes y tras 10 min sin uso. Una caída se recupera con el mismo `--session-id`; es lo que hoy hace `App.tsx`, ahora en Rust.
 
@@ -279,7 +279,7 @@ Puntos de control:
   - 900×560 (mínimo): Inicio en una columna, tablero con desplazamiento horizontal, Tarea sin panel lateral.
   - Rust: `runs_open`, `task_run` (contexto en el primer mensaje; continuar la última conversación), `run_new_attempt` con contexto, `task_move` cierra las ejecuciones terminadas al cambiar de columna (a Hecha = aceptar; a Siguiente = descartar), `TaskFilter.recent`, `project_open_folder`, `PILAS_SESSIONS_DIR`; `chat_boot` (temporal de B) se fue. 35 pruebas + `pool_con_pi_real` (ahora también «otro intento» emite el cierre del anterior).
 - **D** (F1.11–F1.14): bandeja, títulos, paneles y verificación. ✅ 8 dic, en una instancia aislada (`scripts/ui/lanzar-prueba.mjs`, ahora con carpeta del agente propia y marcada PRUEBA):
-  - Bandeja: cerrar con la X oculta la ventana y la tarea sigue (node 1, cua-driver 1). Abrir Pilas otra vez muestra la misma ventana (una sola instancia; las de prueba tienen identificador propio). *Salir* con trabajo activo pregunta antes. «Salir y detener» no deja `node`, `cua-driver` ni WebView2. Al volver a abrir, la ejecución queda *detenida* con el aviso «Se interrumpió porque Pilas se cerró».
+  - Bandeja: cerrar con la X oculta la ventana y la tarea sigue (node 1, cua-driver 1). Abrir Pilas otra vez muestra la misma ventana (una sola instancia; las de prueba tienen identificador propio). *Salir* con trabajo activo pregunta antes. «Salir y detener» no deja `node`, `cua-driver` ni WebView2. Al volver a abrir, la ejecución queda *detenida* con el aviso «Se interrumpió porque Pilas se cerró», que dice si lo que no leyó está en su caja.
   - Títulos: Ctrl+K con un texto largo dio «Crear archivo hoteles.md con tres hoteles». Lo pone el modelo barato fuera del agente (0 tokens en el prompt); la tarea arranca al instante con un título provisional.
   - Notas y skills / Ajustes: se leen del disco sin proceso de Pi (`knowledge.rs`):
     - memoria del proyecto y global, y el núcleo;

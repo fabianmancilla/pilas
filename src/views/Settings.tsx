@@ -157,6 +157,7 @@ function WindowsSection() {
             onKeyDown={(e) => {
               if (e.key === "Tab") return;
               e.preventDefault();
+              e.stopPropagation(); // lo que grabas no abre la paleta ni navega
               if (e.key === "Escape") return (e.target as HTMLInputElement).blur();
               const c = comboOf(e);
               setRecording(c.text);
@@ -321,7 +322,7 @@ async function readSaved(): Promise<Saved> {
   } catch {
     /* un valor dañado: como si no hubiera límite */
   }
-  return { perm: perm ?? "seguro", caps, maxActive: Number(max) || 4, notify: notify !== "0", quietDays: readDays(days) };
+  return { perm, caps, maxActive: Number(max) || 4, notify: notify !== "0", quietDays: readDays(days) };
 }
 
 /** Una sección a la vez, con su índice a la izquierda. `section`: cuál (p. ej. «pi», desde el aviso de versión
@@ -337,11 +338,16 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
   const zaiCap: number | undefined = caps["zai/*"];
   // Lo que ha aprendido de cada modelo en uso: «glm-5.4, hasta 8».
   const zaiNow = useWork((s) => s.pool.turns.filter((t) => t.auto && t.resource.startsWith("model:zai/")).map((t) => `${t.label}, hasta ${t.cap}`).join(" · "));
+  /** Ya cambiaste algo: lo que se está leyendo es de antes. */
+  const touched = useRef(false);
   useEffect(() => {
-    void readSaved().then(setSaved, (e) => setError(cantRead("tus ajustes", e)));
+    void readSaved().then((s) => touched.current || setSaved(s), (e) => setError(cantRead("tus ajustes", e)));
   }, [n, setError]);
   useEffect(() => void (lastSaved = saved), [saved]);
-  const put = (patch: Partial<Saved>) => setSaved((s) => s && { ...s, ...patch });
+  const put = (patch: Partial<Saved>) => {
+    touched.current = true;
+    setSaved((s) => s && { ...s, ...patch });
+  };
   /** Se ve al momento; si no se pudo guardar, regresa a como estaba. */
   const keep = (patch: Partial<Saved>, save: Promise<unknown>) => {
     const before = saved;

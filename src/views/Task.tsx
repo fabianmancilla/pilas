@@ -22,6 +22,7 @@ import {
   runSetOptions,
   runStop,
   runsOfTask,
+  TASK_STATUS_LABEL,
   taskRun,
   visorFile,
   type VisorFile,
@@ -51,7 +52,7 @@ import { EditableText, toast, toastError } from "../components/ui";
 import { useAsks } from "../work/needs";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, onFile, Results, appliedCount, useRunChanges } from "./Results";
-import { cantRead, Empty, Button, Icon, IconButton, notify, replay, type MenuOption, Select, Tag, useRetry, refuse } from "../ui";
+import { cantRead, Empty, Button, Icon, IconButton, notify, replay, type MenuOption, Select, Tag, useRetry, refuse, useTall } from "../ui";
 import { MAC, modKey } from "../ui/keys";
 import { PopMenu } from "../ui/Button";
 import { busyLayer, byMouse, give, isField, offerFocus } from "../ui/focus";
@@ -78,7 +79,7 @@ import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { trailingQuestion } from "../ui/blocks/spec";
 import { fromMenu, useActions, type Action } from "../work/actions";
-import { drafts, useDraft } from "../work/drafts";
+import { drafts, giveBack, toResend, useDraft } from "../work/drafts";
 import { offPhone, saidOf } from "../work/said";
 import { useSent } from "../work/sent";
 import { leaf } from "../ui/work/describe";
@@ -195,6 +196,10 @@ function BesidePick({ id, others, pair }: { id: string; others: Conv[]; pair: bo
   );
 }
 
+/** «Otro camino» a medias, por conversación: el mensaje que se rehace y lo que había en la caja. */
+type Fork = { nth: number; said: string; tail: string; before: string };
+const forks = new Map<string, Fork>();
+
 export function TaskView({ id, focus, pane, on, others }: {
   id: string;
   focus?: "proposals" | "need" | "delivery";
@@ -274,6 +279,9 @@ export function TaskView({ id, focus, pane, on, others }: {
   /** Conversación o Resultados (F2.7). */
   const [tab, setTab] = useState<"chat" | "results">("chat");
   const [attemptOpen, setAttemptOpen] = useState(false);
+  /** Lo que había en la caja al abrir «Otro intento». */
+  const asked0 = useRef("");
+  const replying = useRef(new Set<string>());
   /** Descartar con cambios en la carpeta: cuántos archivos (abre el diálogo). */
   const [discardApplied, setDiscardApplied] = useState<number | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -307,12 +315,18 @@ export function TaskView({ id, focus, pane, on, others }: {
       .catch((e) => fail.setError(cantRead("esta conversación", e)));
     void reloadRuns();
     void permissionsGlobal()
-      .then((m) => setGlobalPerm(m))
+      .then(setGlobalPerm)
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, fail.n]);
+  const had = useRef(false);
+  /** La estás eliminando desde aquí: ya te vas a otra pantalla. */
+  const leaving = useRef(false);
   useEffect(() => {
     if (cached) setTask(cached);
+    // Se eliminó por otro lado (un agente, Telegram, su proyecto): si vuelve con «Deshacer», aquí sigue.
+    if (cached || (had.current && !leaving.current)) setMissing(!cached);
+    had.current = !!cached;
   }, [cached]);
 
   // Cambios de las ejecuciones abiertas (estado, actividad, costo) sin volver a consultar.
@@ -367,6 +381,7 @@ export function TaskView({ id, focus, pane, on, others }: {
   const cwd = shown?.cwd ?? project?.folder;
   const touched = useMemo(() => (files && cwd ? files.map((f) => relTo(f.path, cwd)).filter((p): p is string => !!p) : undefined), [files, cwd]);
   const atFiles = useAtFiles({ box: composerRef, value: draft, onChange: setDraft, cwd, recent: touched });
+  useTall(composerRef, draft);
   const inbox = useWork((s) => s.inbox);
   // Lo que pidió antes de abrir la tarea (sin adjuntar no llegan sus eventos) está en Inicio con el mismo
   // id de diálogo: también va al final de la conversación, donde se contesta igual.
@@ -482,8 +497,19 @@ export function TaskView({ id, focus, pane, on, others }: {
   useEffect(() => (on ? onShowNeed(showNeed) : undefined), [on]);
   // Otro camino desde un mensaje tuyo: su texto vuelve a la caja y al mandarlo sigue ahí un intento nuevo, con
   // una copia de la conversación hasta ese punto. `tail`: las rutas de lo que adjuntaste entonces, que van igual.
-  const [fork, setFork] = useState<{ nth: number; said: string; tail: string; before: string } | null>(null);
-  useEffect(() => setFork(null), [id, shown?.id]);
+  const [fork, putFork] = useState<Fork | null>(() => forks.get(id) ?? null);
+  const setFork = useCallback((to: Fork | null | ((f: Fork | null) => Fork | null)) => putFork((was) => {
+    const next = typeof to === "function" ? to(was) : to;
+    if (next) forks.set(id, next);
+    else forks.delete(id);
+    return next;
+  }), [id]);
+  // Otro intento a la vista: el camino era de aquel.
+  const forkOf = useRef(shown?.id);
+  useEffect(() => {
+    if (forkOf.current && shown?.id && forkOf.current !== shown.id) setFork(null);
+    forkOf.current = shown?.id ?? forkOf.current;
+  }, [shown?.id, setFork]);
   // Al seguir una conversación cerrada nace otro intento: mientras lee lo de antes, se queda a la vista lo que ya estaba.
   const [carry, setCarry] = useState<{ run: string; items: Item[] } | null>(null);
   const mine = useSent(id, (carry && carry.run === shown?.id && !view?.read ? carry.items : view?.items) ?? NO_ITEMS);
@@ -611,11 +637,12 @@ export function TaskView({ id, focus, pane, on, others }: {
   }, [newest?.toolId]);
   const askFix = useCallback(
     (text: string) => {
-      setDraft(text);
+      setDraft(appendTo(drafts.get(id) ?? "", text));
       setTab("chat");
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [setDraft],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id],
   );
   // Comentar una línea de un cambio (Results.tsx): se suma a tu mensaje sin sacarte de los cambios.
   const comments = useMemo(
@@ -662,8 +689,8 @@ export function TaskView({ id, focus, pane, on, others }: {
   if (missing)
     return (
       <div className="task lienzo">
-        <Empty icon="ask" title="Esta conversación ya no está" action={<Button onClick={() => navigate({ kind: "home" })}>Ir a Inicio</Button>}>
-          Puede que se haya borrado junto con su proyecto.
+        <Empty icon="ask" title="Esta conversación ya no está" action={<Button onClick={() => leaveTask(pane)}>{document.querySelector(".panes.is-pair") ? "Quitarla de la vista" : "Ir a Inicio"}</Button>}>
+          Se eliminó, sola o junto con su proyecto.
         </Empty>
       </div>
     );
@@ -819,12 +846,12 @@ export function TaskView({ id, focus, pane, on, others }: {
       if (n > 0) setDiscardApplied(n);
       else await doDiscard(false);
     });
-  const newAttempt = () => setAttemptOpen(true);
+  const newAttempt = () => ((asked0.current = draft), setAttemptOpen(true));
   async function attemptStarted(run: Run, used = true) {
     adoptStarted(run);
     const t = await getTask(id);
     if (t) noteRun(run, t);
-    if (used) setDraft(""); // sus instrucciones salieron de la caja
+    if (used && drafts.get(id) === asked0.current) setDraft(""); // sus instrucciones salieron de la caja
     setPicked(null);
     setAttemptOpen(false);
     setTab("chat");
@@ -860,10 +887,15 @@ export function TaskView({ id, focus, pane, on, others }: {
       .catch(toastError);
   }
 
+  /** Lo que ya contestaste y Rust todavía no recibe: un segundo clic no lo manda otra vez. */
   const replyDialog = (dialogId: string, reply: Record<string, unknown> | null) => {
     if (!shown) return;
     if (reply) composerRef.current?.focus({ preventScroll: true });
-    if (reply) void runDialogReply(shown.id, dialogId, reply).catch(toastError);
+    // El renglón de lo que contestaste sale cuando de verdad llegó: si truena, el permiso sigue ahí y no dice lo contrario.
+    let line = () => undefined as void;
+    if (reply && replying.current.has(dialogId)) return;
+    if (reply) replying.current.add(dialogId);
+    if (reply) void runDialogReply(shown.id, dialogId, reply).then(() => line(), toastError).finally(() => replying.current.delete(dialogId));
     // Un permiso respondido deja su línea de registro donde ocurrió (§8: «después queda una línea»).
     const d = dialogs.find((x) => x.id === dialogId);
     if (reply && d?.title?.startsWith("🔐")) {
@@ -875,7 +907,7 @@ export function TaskView({ id, focus, pane, on, others }: {
         : reply.value === PERM_ONCE ? "Permitido una vez" : reply.value === PERM_SESSION ? "Permitido en esta tarea" : "No lo permitiste";
       const first = asked || detail.split("\n")[0] || what;
       const short = /^[A-Za-z]:[\\/]|^\//.test(first) && !/\s/.test(first) ? leaf(first) : first.slice(0, 90);
-      dispatchTo(shown.id, { type: "notice", text: `${how} · ${short}`, tone: reply.value === PERM_DENY ? "warn" : "info", beforeWaiting: true });
+      line = () => dispatchTo(shown.id, { type: "notice", text: `${how} · ${short}`, tone: reply.value === PERM_DENY ? "warn" : "info", beforeWaiting: true });
     }
     dispatchTo(shown.id, { type: "dialogDone", id: dialogId });
   };
@@ -889,7 +921,10 @@ export function TaskView({ id, focus, pane, on, others }: {
   const askDialog = isLast ? dialogs.find((d) => !d.title?.startsWith("🔐")) : undefined;
   /** Lo primero que te pregunta en la conversación: de él es el número que escribas solo en la caja. */
   const asked = isLast ? dialogs.find((d) => !permits.includes(d)) : undefined;
-  const retry = () => act(async () => runPrompt(last!.id, RETRY_MESSAGE));
+  const retry = () => {
+    launchFrom(composerRef.current?.closest(".compose")); // mandar te lleva a tu mensaje, también desde aquí
+    return toResend(id) ? send("prompt") : act(async () => runPrompt(last!.id, RETRY_MESSAGE));
+  };
   const moreActions: MenuOption[] = [
     { key: "attempt", label: "Otro intento", hint: "conversación nueva: otro modelo o Claude Code", onSelect: () => newAttempt() },
     { key: "discard", label: "Descartar", hint: "cierra este intento; la tarea vuelve a Siguiente", onSelect: () => void discard() },
@@ -1034,8 +1069,8 @@ export function TaskView({ id, focus, pane, on, others }: {
   } else {
     sl = {
       tone: "idle",
-      label: "Cerrada",
-      what: canContinue ? "Escribe abajo para seguir esta conversación." : "Este intento terminó.",
+      label: TASK_STATUS_LABEL[task.status],
+      what: canContinue ? "Escribe arriba para seguir esta conversación." : "Este intento terminó.",
       actions: <IconButton icon="play" label="Ejecutar de nuevo: conversación nueva con el contexto de la tarea (para seguir la anterior, escribe arriba)" onClick={() => void execute()} disabled={busy} />,
     };
   }
@@ -1045,7 +1080,11 @@ export function TaskView({ id, focus, pane, on, others }: {
   const archive = () => act(() => putAway([task], "archived", reloadRuns));
   const remove = () =>
     act(async () => {
-      if ((await deleteTasksNoted([{ id, title: task.title }])) > 0) navigate({ kind: "project", id: task.projectId });
+      const alone = !document.querySelector(".panes.is-pair");
+      leaving.current = true;
+      if (!(await deleteTasksNoted([{ id, title: task.title }]))) return void (leaving.current = false);
+      if (alone) navigate({ kind: "project", id: task.projectId });
+      else leaveTask(pane);
     });
   // Seguir en una conversación nueva: primero se pide aquí el resumen, a la vista; con él listo, otro intento
   // de la misma tarea lo recibe (mismos modelo, permisos y carpeta; esta queda en la Ficha).
@@ -1159,7 +1198,7 @@ export function TaskView({ id, focus, pane, on, others }: {
           /
         </span>
         <h1>
-          <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => { if (v) void updateTaskNoted(id, { title: v }).catch(toastError); }} />
+          <EditableText value={task.title} placeholder="Título" title={`${task.title} (clic para editar)`} onSave={(v) => (v ? updateTaskNoted(id, { title: v }) : undefined)} />
         </h1>
         {vencida}
       </div>
@@ -1296,7 +1335,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                 disabled={busy}
                 onNow={(i) => void unqueue(i, (t) => runPrompt(last!.id, t, "steer"))}
                 onEdit={(i) => void unqueue(i, (t) => (setDraft([t, drafts.get(id)?.trim()].filter(Boolean).join("\n\n")), composerRef.current?.focus()))}
-                onDrop={(i) => void unqueue(i, (t) => notify("Quitado de lo que falta que lea", { undo: () => void runPrompt(last!.id, t, "follow_up") }))}
+                onDrop={(i) => void unqueue(i, (t) => notify("Quitado de lo que falta que lea", { undo: () => void runPrompt(last!.id, t, "follow_up").catch((e) => (giveBack(id, [t], false), toastError(e))) }))}
               />
               {permits[0] && <Permit key={permits[0].id} d={permits[0]} of={permits.length} keys={on && !draft.trim() && !att.items.length} onReply={replyDialog} />}
               {isLast && (

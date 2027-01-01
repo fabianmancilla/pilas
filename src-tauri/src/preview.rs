@@ -840,7 +840,7 @@ pub async fn preview_mouse(window: tauri::WebviewWindow) -> crate::platform::Mou
 /// Vuelve a cargar la ventana para devolverle el ratón. Lo que hay que conservar ya lo guardó ella (rescue.ts).
 #[tauri::command]
 pub fn preview_rescue(window: tauri::WebviewWindow) -> bool {
-    eprintln!("[pilas] la ventana «{}» no atendía al ratón: se vuelve a cargar", window.label());
+    eprintln!("[pilas] la ventana «{}» se vuelve a cargar: no atendía al ratón o le faltó un archivo", window.label());
     crate::platform::vista::rescue(&window)
 }
 
