@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Icon, IconButton, notify, Segmented, Select, StateBadge } from "../ui";
+import { usePanel } from "../ui/focus";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {
@@ -25,8 +26,8 @@ import {
   type MemOverview,
 } from "../work/memory";
 import { destinations, GLOBAL_NAME, inScope, normKey, scopeName } from "./Memory";
+import { errText } from "./localFormat";
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 const FORMATS: Array<{ value: ExportFormat; label: string; hint: string }> = [
   { value: "pilas", label: "Otra Pilas", hint: "Todo: tipos, etiquetas, alcances y cuánto ayudó cada nota. Se trae con «Traer…»." },
@@ -48,6 +49,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  usePanel(ref, onClose);
   // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
   useEffect(() => {
     void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -84,7 +86,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   const fmt = FORMATS.find((f) => f.value === format)!;
 
   return (
-    <div className="mm-card mm-carry" ref={ref} role="region" aria-label="Llevar memoria">
+    <div className="mm-card mm-carry" data-flip="carry" ref={ref} tabIndex={-1} role="region" aria-label="Llevar memoria">
       <div className="mm-card-head">
         <Icon name="upload" small />
         <h3>
@@ -97,7 +99,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
       <div className="mm-carry-grid">
         <label className="mm-field">
           <span>Nombre</span>
-          <input className="well" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Nombre del archivo" />
+          <input className="well" data-first value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Nombre del archivo" />
         </label>
         <div className="mm-field">
           <span>Para</span>
@@ -212,6 +214,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
   const [drag, setDrag] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLDivElement>(null);
+  usePanel(ref, onClose);
   // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
   useEffect(() => {
     void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -278,6 +281,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
     <div
       className={`mm-card mm-bring${drag ? " is-drag" : ""}`}
       ref={ref}
+      tabIndex={-1}
       role="region"
       aria-label="Traer memoria"
       onDragOver={(e) => {
@@ -364,6 +368,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
           </div>
           <textarea
             className="well mm-textarea"
+            data-first
             rows={4}
             value={paste}
             onChange={(e) => setPaste(e.target.value)}

@@ -1,7 +1,7 @@
 /**
  * Inicio (docs/UX-INICIO-Y-NAVEGACION.md) contesta tres preguntas: qué está en tu turno, qué trabaja y qué
  * entregó mientras no estabas. «Tu turno» se atiende ahí mismo: la tarjeta confirma el resultado en su lugar,
- * se cierra y las vecinas se acomodan; quitarla (×) y «Marcar hecha» se pueden deshacer (5 s o Ctrl+Z). Lo de
+ * se cierra y las vecinas se acomodan; quitarla (×) y «Cerrar» se pueden deshacer (5 s o Ctrl+Z). Lo de
  * la derecha sale de las mismas conversaciones que el menú (work/conversations.ts): dan la misma cuenta.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
@@ -41,6 +41,8 @@ import type { Conv } from "../work/menu";
 import { minutes } from "../work/running";
 import { markSeen } from "../work/seen";
 import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone } from "../ui";
+import { busyLayer } from "../ui/focus";
+import { allowOptions } from "../ui/work/Permit";
 import { useModels } from "../work/catalog";
 import { StartBox } from "../components/StartBox";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -69,7 +71,7 @@ const OUTCOME = {
   "allow-task": ["ok", "check", "Permitido en esta tarea"],
   deny: ["neutral", "x", "No permitido"],
   answer: ["ok", "check", "Respondido"],
-  done: ["ok", "check", "Marcada como hecha"],
+  done: ["ok", "check", "Cerrada"],
   retry: ["info", "loop", "Reintentando"],
   "allow-retry": ["ok", "check", "Permitido · la repito"],
   repeat: ["info", "loop", "Repitiendo"],
@@ -243,10 +245,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
           <SplitButton
             label="Permitir"
             onClick={allowOnce}
-            options={[
-              { key: "once", label: "Una vez", hint: "Solo este comando", onSelect: allowOnce },
-              { key: "task", label: "En esta tarea", hint: "Ya no pregunta en esta conversación", onSelect: allowTask },
-            ]}
+            options={allowOptions(allowOnce, allowTask)}
           />
         </>
       );
@@ -295,7 +294,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
                     noteRun(r.run, r.task);
                   },
                   {
-                    text: `«${model.title}» está en Hechas.`,
+                    text: `«${model.title}» está en Cerradas.`,
                     undo: async () => {
                       const r = await runReopen(runId);
                       noteRun(r.run, r.task);
@@ -304,7 +303,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
                 )
               }
             >
-              Marcar hecha
+              Cerrar
             </Button>
           )}
         </>
@@ -440,11 +439,6 @@ function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
-  const grow = (el: HTMLTextAreaElement | null) => {
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 32), 132)}px`;
-  };
   const send = async () => {
     if (sending) return;
     if (!text.trim()) {
@@ -462,10 +456,7 @@ function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend
         rows={1}
         placeholder={placeholder}
         value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          grow(e.target);
-        }}
+        onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -476,10 +467,7 @@ function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend
       <DictadoBoton
         target={ta}
         value={text}
-        onChange={(v) => {
-          setText(v);
-          requestAnimationFrame(() => grow(ta.current));
-        }}
+        onChange={setText}
         disabled={sending}
       />
       {onOpen && (
@@ -664,20 +652,37 @@ function NoProviderNotice() {
 
 function ImportNotice() {
   const [report, setReport] = useState<ImportReportView | null>(null);
+  const [which, setWhich] = useState(false);
   useEffect(() => {
-    void getSetting("import:last")
-      .then((v) => {
+    void Promise.all([getSetting("import:last"), getSetting("import:told")])
+      .then(([v, told]) => {
         const r = v ? (JSON.parse(v) as ImportReportView) : null;
-        if (r && r.imported > 0) setReport(r);
+        // Rust lo intenta de nuevo en cada arranque: si no se pudo con las mismas, ya lo sabes.
+        if (r && (r.imported > 0 || (r.errors?.length && r.errors.join("\n") !== told))) setReport(r);
       })
       .catch(() => undefined);
   }, []);
   if (!report) return null;
+  const bad = report.errors ?? [];
   return (
     <div className="att-notice">
       <span>
-        Importé {report.imported} conversaciones anteriores como tareas hechas
-        {report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes abrirlas y continuarlas.
+        {report.imported > 0 && `Importé ${report.imported === 1 ? "1 conversación anterior como tarea hecha" : `${report.imported} conversaciones anteriores como tareas hechas`}${report.projectsCreated.length ? ` (proyecto nuevo: ${report.projectsCreated.join(", ")})` : ""}. Puedes ${report.imported === 1 ? "abrirla y continuarla" : "abrirlas y continuarlas"}. `}
+        {bad.length > 0 && (
+          <>
+            {bad.length === 1 ? "Una conversación anterior no se pudo leer." : `${bad.length} conversaciones anteriores no se pudieron leer.`}{" "}
+            <button type="button" className="linkbtn" aria-expanded={which} onClick={() => setWhich((v) => !v)}>
+              {which ? "Ocultar" : bad.length === 1 ? "Ver cuál" : "Ver cuáles"}
+            </button>
+          </>
+        )}
+        {which && (
+          <span className="att-list">
+            {bad.map((e, i) => (
+              <span key={i}>{e}</span>
+            ))}
+          </span>
+        )}
       </span>
       <Button
         variant="ghost"
@@ -685,6 +690,7 @@ function ImportNotice() {
         onClick={() => {
           setReport(null);
           void setSetting("import:last", "");
+          void setSetting("import:told", bad.join("\n"));
         }}
       >
         Entendido
@@ -912,6 +918,12 @@ export function HomeView({ convs }: { convs: Conversations }) {
     const d = r.top < sc.top + 12 ? r.top - sc.top - 12 : r.bottom > sc.bottom - 12 ? r.bottom - sc.bottom + 12 : 0;
     if (d) scroll.current!.scrollBy({ top: d, behavior: reducedMotion() ? "auto" : "smooth" });
   }, []);
+  /** A cuál le toca el foco cuando se vaya la que atendiste: con la lista ya sin ella, para medir dónde queda. */
+  const upNext = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    focusCard(upNext.current);
+    upNext.current = null;
+  }, [displayed, focusCard]);
 
   const resolve: Resolve = useCallback(
     async (item, key, perform, opts = {}) => {
@@ -959,8 +971,8 @@ export function HomeView({ convs }: { convs: Conversations }) {
           window.setTimeout(
             () => {
               if (!live()) return;
+              if (hadFocus) upNext.current = next;
               setFx(item.id, { ...fxs.current.get(item.id)!, phase: "hidden" });
-              if (hadFocus) requestAnimationFrame(() => focusCard(next));
               // Por si Rust nunca lo quita (no debería): vuelve a mostrarse en 10 s.
               window.setTimeout(() => live() && setFx(item.id, null), 10_000);
             },
@@ -1002,10 +1014,12 @@ export function HomeView({ convs }: { convs: Conversations }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (inField(document.activeElement) || document.querySelector(".palette-overlay, .pop-menu")) return;
+      const active = document.activeElement as HTMLElement | null;
+      // Con la caja vacía, ↓ baja a los avisos (y ↑ desde el primero regresa a ella).
+      const start = scroll.current?.querySelector<HTMLTextAreaElement>(".start-box textarea");
+      if ((inField(active) && !(active === start && !start?.value && e.key === "ArrowDown")) || busyLayer()) return;
       const ids = order();
       if (!ids.length) return;
-      const active = document.activeElement as HTMLElement | null;
       const onCard = active?.dataset?.card;
       const within = active?.closest?.<HTMLElement>(".att-box")?.dataset.card;
       const cur = within ? ids.indexOf(within) : -1;
@@ -1015,7 +1029,8 @@ export function HomeView({ convs }: { convs: Conversations }) {
         focusCard(cur < 0 ? ids[0] : ids[Math.min(ids.length - 1, cur + 1)]);
       } else if (k === "ArrowUp" || k === "k") {
         e.preventDefault();
-        focusCard(cur < 0 ? ids[0] : ids[Math.max(0, cur - 1)]);
+        if (k === "ArrowUp" && cur === 0 && start) start.focus();
+        else focusCard(cur < 0 ? ids[0] : ids[Math.max(0, cur - 1)]);
       } else if (onCard && k === "Enter") {
         e.preventDefault();
         const item = displayedRef.current.find((i) => i.id === onCard);

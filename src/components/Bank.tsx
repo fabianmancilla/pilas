@@ -5,8 +5,9 @@
 import type { CSSProperties } from "react";
 import { navigate } from "../nav";
 import { useQuietCount } from "../ui/work/Running";
-import { clock, useTick } from "../ui/work/Work";
 import { kbd } from "../ui/keys";
+import { useTick } from "../ui/work/tick";
+import { clock } from "../ui/work/time";
 import { turnsTitle, useWork, waitingTurns } from "../work/store";
 import type { Conv } from "../work/menu";
 

@@ -112,6 +112,10 @@ export type PermissionsSnapshot = {
 
 export type State = {
   status: Status;
+  /** Ya se leyó lo que había (o nació aquí). Antes de eso, sin mensajes no quiere decir que esté vacía. */
+  read: boolean;
+  /** No se pudo leer lo que había en el disco (lo que se ve puede ser solo una parte). */
+  lost: string | null;
   items: Item[];
   usage: Usage;
   /** Cuánto lleva la conversación (work/load.ts); `null` = aún no se sabe. */
@@ -136,7 +140,11 @@ export type Action =
   | { type: "bridge"; ev: BridgeEvent }
   /** `beforeWaiting`: va antes de la herramienta que esperaba (p. ej. «Permitido una vez» antes del paso que lo pidió). */
   | { type: "notice"; text: string; tone?: "info" | "warn" | "error"; beforeWaiting?: boolean }
-  | { type: "clear" }
+  /** `keep`: lo que ya se veía se queda mientras se vuelve a leer del disco. */
+  | { type: "clear"; keep?: boolean }
+  /** No hay nada que leer del disco: lo que se ve es todo. */
+  | { type: "read" }
+  | { type: "lost"; error: string }
   | { type: "dialogDone"; id: string }
   | { type: "recovering"; attempt: number }
   | { type: "stopped" }
@@ -146,6 +154,8 @@ export type Action =
 
 export const initialState: State = {
   status: "idle",
+  read: false,
+  lost: null,
   items: [],
   usage: { input: 0, output: 0, cacheRead: 0, cost: 0, toolCost: 0 },
   load: null,
@@ -618,7 +628,7 @@ export function reducer(state: State, action: Action): State {
     case "hydrate": {
       const records: Record<string, SubagentRecord> = { ...state.records };
       for (const r of action.subagents ?? []) if (r?.id) records[r.id] = r;
-      return { ...state, items: itemsFromMessages(action.messages), load: loadFrom(action.messages), records };
+      return { ...state, read: true, lost: null, items: itemsFromMessages(action.messages), load: loadFrom(action.messages), records };
     }
     case "notice": {
       let at = -1;
@@ -629,7 +639,11 @@ export function reducer(state: State, action: Action): State {
       return { ...state, items };
     }
     case "clear":
-      return { ...state, items: [], usage: initialState.usage, load: null, subagents: null, records: {}, queue: initialState.queue };
+      return { ...state, lost: null, items: action.keep ? state.items : [], usage: initialState.usage, load: null, subagents: null, records: {}, queue: initialState.queue };
+    case "read":
+      return state.read ? state : { ...state, read: true };
+    case "lost":
+      return { ...state, read: true, lost: action.error };
     case "dialogDone": {
       const dialogs = state.dialogs.filter((d) => d.id !== action.id);
       return { ...state, dialogs, items: dialogs.length ? state.items : endWaiting(state.items) };

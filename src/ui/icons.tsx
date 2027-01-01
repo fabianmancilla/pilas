@@ -371,6 +371,12 @@ const PATHS = {
     </>
   ),
   merge: <path d="M7 4.5v5.5l5 4 5-4V4.5M12 14v5.5" />,
+  retry: (
+    <>
+      <path d="M19 12a7 7 0 1 1-2.1-5" />
+      <path d="M17.5 3.5V7H14" />
+    </>
+  ),
   undo: (
     <>
       <path d="M9 7 5 11l4 4" />

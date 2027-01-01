@@ -12,7 +12,7 @@
  * «alto» en vez de «razonamiento alto») y `icon` del control, que dice QUÉ se elige (el de la opción, si
  * trae uno, gana).
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { PopMenu } from "./Button";
 import { useBump } from "./motion";
@@ -58,7 +58,6 @@ export function Select<V extends string>({
   icon?: IconName;
 }) {
   const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
   const current = options.find((o) => o.value === value);
   // La etiqueta brinca cuando el valor cambia: se nota qué se eligió sin leer la lista.
   const label = useBump<HTMLSpanElement>(value);
@@ -66,12 +65,11 @@ export function Select<V extends string>({
   return (
     <span className={cls}>
       <button
-        ref={btn}
         type="button"
         className={variant === "quiet" ? "select-btn" : `btn select-btn${size === "sm" ? " btn--sm" : ""}`}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel && [ariaLabel, [current?.short, current?.label].find((x) => typeof x === "string")].filter(Boolean).join(": ")}
         title={title}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
@@ -88,10 +86,7 @@ export function Select<V extends string>({
           below={below}
           align={align}
           options={options.map((o) => ({ key: o.value, label: o.label, hint: o.hint, icon: o.icon, group: o.group, selected: o.value === value, onSelect: () => onChange(o.value) }))}
-          onClose={(refocus) => {
-            setOpen(false);
-            if (refocus) btn.current?.focus();
-          }}
+          onClose={() => setOpen(false)}
         />
       )}
     </span>
@@ -112,11 +107,10 @@ export function SelectMany({ label, options, onToggle, disabled, title, ariaLabe
   icon?: IconName;
 }) {
   const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
   const text = useBump<HTMLSpanElement>(label);
   return (
     <span className="select select--quiet">
-      <button ref={btn} type="button" className="select-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel && `${ariaLabel}: ${label}`} title={title} disabled={disabled} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="select-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel && `${ariaLabel}: ${label}`} title={title} disabled={disabled} onClick={() => setOpen((v) => !v)}>
         {icon && <Icon name={icon} small />}
         <span ref={text} className="select-label">
           {label}
@@ -130,10 +124,7 @@ export function SelectMany({ label, options, onToggle, disabled, title, ariaLabe
           below={below}
           align={align}
           options={options.map((o) => ({ key: o.value, label: o.label, hint: o.hint, icon: o.icon, group: o.group, selected: o.selected, onSelect: () => onToggle(o.value) }))}
-          onClose={(refocus) => {
-            setOpen(false);
-            if (refocus) btn.current?.focus();
-          }}
+          onClose={() => setOpen(false)}
         />
       )}
     </span>

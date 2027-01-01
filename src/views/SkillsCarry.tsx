@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { Button, IconButton, notify } from "../ui";
+import { usePanel } from "../ui/focus";
 import { Icon } from "../ui/icons";
 import { memoryReveal } from "../work/memory";
 import { skillsExport, skillsImport, type PackResult } from "../work/skills";
@@ -17,6 +18,8 @@ export function TakeSkills({ title, project, onClose }: { title: string; project
   const [check, setCheck] = useState<PackResult | null>(null);
   const [saved, setSaved] = useState<PackResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  usePanel(box, onClose);
   useEffect(() => {
     skillsExport(title, project, true).then(setCheck, (e) => {
       toastError(e);
@@ -37,7 +40,7 @@ export function TakeSkills({ title, project, onClose }: { title: string; project
   };
   const n = check?.names.length ?? 0;
   return (
-    <div className="sk-carry" role="region" aria-label={`Llevar los skills: ${title}`}>
+    <div className="sk-carry" ref={box} tabIndex={-1} role="region" aria-label={`Llevar los skills: ${title}`}>
       <div className="sk-carry-head">
         <p>{!check ? "Revisando qué llevan…" : n ? `${n === 1 ? "Va un skill" : `Van ${n} skills`} en un archivo. Las rutas de tu usuario se cambian por ~.` : "Ninguno se puede llevar."}</p>
         <IconButton icon="x" label="Cerrar" onClick={onClose} />

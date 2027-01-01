@@ -2,7 +2,7 @@
  * Cuánto lleva la conversación (work/load.ts), junto a los controles de la caja de escribir. Es un dato, no una
  * alarma: gris, y su arco pasa a durazno cerca del tope. Un clic dice qué significa y ofrece seguir en otra.
  */
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { tokensText, type Load } from "../../work/load";
 import { PopMenu, type MenuOption } from "../Button";
 
@@ -11,14 +11,12 @@ const AROUND = 2 * Math.PI * R;
 
 export function LoadMeter({ load, full, options }: { load: Load; /** Desde qué parte pasa a durazno (`fullAt`). */ full: number; options: MenuOption[] }) {
   const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
   const k = load.window ? Math.min(1, load.tokens / load.window) : null;
   const n = tokensText(load.tokens);
   const said = `${n}${n.includes("mill") ? " de" : ""} tokens${load.window ? ` de ${tokensText(load.window)}` : ""}`;
   return (
     <span className="load">
       <button
-        ref={button}
         type="button"
         className={`load-btn${k !== null && k >= full ? " is-full" : ""}`}
         aria-haspopup="menu"
@@ -38,10 +36,7 @@ export function LoadMeter({ load, full, options }: { load: Load; /** Desde qué 
       {open && (
         <PopMenu
           options={options.map((o) => ({ ...o, group: `Lleva ${said}` }))}
-          onClose={(refocus) => {
-            setOpen(false);
-            if (refocus) button.current?.focus();
-          }}
+          onClose={() => setOpen(false)}
         />
       )}
     </span>

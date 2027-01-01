@@ -402,6 +402,11 @@
   mask-image: linear-gradient(transparent var(--fade-top), #000 calc(var(--fade-top) + 14px), #000 calc(100% - var(--fade-bottom) - 26px), transparent calc(100% - var(--fade-bottom)));
 }
 
+/* Lo que se trae a la vista (con el teclado, o la conversación abierta en el menú) libra ese desvanecido. */
+.scroll {
+  scroll-padding-block: calc(var(--fade-top) + 16px) calc(var(--fade-bottom) + 30px);
+}
+
 /* Lo que el navegador pone en 700. */
 :where(b, strong, th, h1, h2, h3, h4, h5, h6) {
   font-weight: var(--w-name);
@@ -534,6 +539,11 @@ body,
 }
 :root[data-motion="reduced"] .filo.is-open > i {
   height: 100%;
+}
+/* El foco del teclado, igual en todo lo que se toca. Sin peso: una pieza puede moverlo (`outline-offset`) o quitarlo. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* El tema se abre como una luz desde el botón (look.ts › setLook). */
 ::view-transition-old(root),

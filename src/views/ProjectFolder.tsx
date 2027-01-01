@@ -9,7 +9,7 @@ import { folderInfo, GENERAL, openProjectFolder, updateProject, type FolderInfo,
 import { refreshProjects, useWork } from "../work/store";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { onFolderDrop } from "../work/drop";
-import { MAC } from "../ui/keys";
+import { MAC, TRAY } from "../ui/keys";
 import { FolderChooser, folderLeaf, sameFolder } from "../components/FolderChooser";
 import { toastError } from "../components/ui";
 import { Button, getPanels, Icon, notify, replay } from "../ui";
@@ -49,7 +49,7 @@ export function ProjectFolder({ project }: { project: Project }) {
       const p = await updateProject(project.id, { folder: path });
       // Una Pilas de antes (sin reiniciar) no conoce el cambio de carpeta y lo ignora.
       if (!sameFolder(p.folder, path)) {
-        notify("Para cambiar la carpeta, reinicia Pilas: en la bandeja, Salir, y ábrela otra vez.", { tone: "error" });
+        notify(`Para cambiar la carpeta, reinicia Pilas: en ${TRAY}, Salir, y ábrela otra vez.`, { tone: "error" });
         return;
       }
       await refreshProjects();

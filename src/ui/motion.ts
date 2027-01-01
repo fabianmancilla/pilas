@@ -22,6 +22,9 @@ export function replay(el: Element | null | undefined, cls: string) {
   el.classList.add(cls);
 }
 
+/** Cómo se desplaza una vista que Pilas mueve: con «Reducido», de una vez. */
+export const glide = (): ScrollBehavior => (reducedMotion() ? "auto" : "smooth");
+
 /** Un contador que cambia da un brinco corto para que se note (no al aparecer). */
 export function useBump<T extends HTMLElement>(value: unknown): RefObject<T | null> {
   const ref = useRef<T>(null);
@@ -196,6 +199,15 @@ export function useGrow(ref: RefObject<HTMLElement | null>, when = true) {
   }, []);
 }
 
+/** Pilas te lleva a algo de la conversación (la pregunta, el permiso, lo que entregó): ahí se queda hasta que tú la muevas (chat.tsx). */
+export const BRINGS = "pilas:lleva";
+export function bring(el: Element, block: ScrollLogicalPosition = "center") {
+  el.dispatchEvent(new CustomEvent(BRINGS, { bubbles: true }));
+  // Lo que no cabe entero arriba de la caja se enseña desde su inicio.
+  const view = el.closest(".conv-scroll"), s = view && getComputedStyle(view);
+  const room = view && s ? view.clientHeight - parseFloat(s.scrollPaddingTop) - parseFloat(s.scrollPaddingBottom) : Infinity;
+  el.scrollIntoView({ block: el.getBoundingClientRect().height > room ? "start" : block, behavior: glide() });
+}
 // ── Irse empañándose, como el vidrio ──────────────────────────────────────────
 
 /** Al desmontarse deja una copia que se empaña y se apaga (130 ms). La copia no recibe clics. */

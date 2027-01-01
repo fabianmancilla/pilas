@@ -371,6 +371,17 @@
     },
     visor_file: (a) => { const p = String(a.mention), name = p.split("/").pop(); if (!/\.(md|html|png|xlsx)$/i.test(p)) throw new Error("No es un archivo que se pueda ver"); return { rel: p.replace(`${TIENDA}/`, ""), path: p, name, kind: /\.md$/i.test(p) ? "doc" : /\.png$/i.test(p) ? "image" : /\.xlsx$/i.test(p) ? "office" : "page", bytes: 4200, inside: true }; },
     run_prompt: (a) => (a.mode === "follow_up" ? ((COLA[a.runId] ??= []).push(a.message), cola(a.runId)) : recibe(allRuns().find((x) => x.id === a.runId), a.message)),
+    /** Lo que no alcanzó a leer: con `resume` sigue de una vez con eso; sin él, regresa a su caja. */
+    run_stop: (a) => {
+      const r = allRuns().find((x) => x.id === a.runId), texts = (COLA[r.id] ?? []).splice(0);
+      ponRun(r, { state: "stopped", activity: null, endedAt: Date.now() });
+      if (texts.length) {
+        cola(r.id);
+        if (a.resume) recibe(r, texts.join("\n\n"));
+        else emit({ kind: "unread", runId: r.id, taskId: r.taskId, texts });
+      }
+      return { ...r };
+    },
     run_rpc: (a) => {
       if (a.command?.type !== "clear_queue") return base("run_rpc", a);
       const followUp = (COLA[a.runId] ?? []).splice(0);
@@ -389,11 +400,11 @@
     run_reopen: (a) => { const r = allRuns().find((x) => x.id === a.runId); if (byId(r.taskId).status !== "done") noSePuede("deshacer «hecha»", byId(r.taskId)); const { antes } = r; r.state = antes?.run ?? "review"; Object.assign(byId(r.taskId), { status: antes?.task ?? "review", updatedAt: Date.now(), doneAt: null }); return { run: { ...r }, task: { ...byId(r.taskId) } }; },
   };
   /** Para las medidas: lo que la interfaz mandó y cómo hacer que Rust falle, conteste otra cosa o no acabe de recibir un mensaje. */
-  const MANDA = /^(run_prompt|run_dialog_reply|run_rpc|task_quick_start|task_run|inbox_resolve|run_accept|task_move|task_update|run_reopen|memory_update)$/;
+  const MANDA = /^(run_prompt|run_stop|run_dialog_reply|run_rpc|task_quick_start|task_run|inbox_resolve|run_accept|task_move|task_update|run_reopen|memory_update)$/;
   const rust = (window.rust = { emit, run: (id) => allRuns().find((r) => r.id === id), task: byId, inbox: INBOX, mandado: [], espera: null, rompe: null, cambia: null });
   window.__TAURI_INTERNALS__.invoke = async (cmd, a = {}) => {
     const adjuntos = (a.attachments ?? a.input?.attachments)?.length;
-    if (MANDA.test(cmd)) rust.mandado.push([cmd, a.command?.type ?? a.message ?? a.input?.message ?? a.reply?.value ?? (a.patch ? JSON.stringify(a.patch) : a.to), a.mode, adjuntos && `+${adjuntos}`].filter(Boolean).join(" · "));
+    if (MANDA.test(cmd)) rust.mandado.push([cmd, (a.resume && "y sigue") ?? a.command?.type ?? a.message ?? a.input?.message ?? a.reply?.value ?? (a.patch ? JSON.stringify(a.patch) : a.to), a.mode, adjuntos && `+${adjuntos}`].filter(Boolean).join(" · "));
     if (rust.rompe?.(cmd, a)) throw "el motor no contestó";
     if (/^(run_prompt|task_quick_start)$/.test(cmd)) await rust.espera;
     const r = await (D[cmd] ? D[cmd](a) : base(cmd, a));

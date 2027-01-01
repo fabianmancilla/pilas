@@ -9,6 +9,7 @@ import { gitCommit, gitGithub, gitPrCreate, gitPush, gitState } from "../work/ap
 import { ciLine, fixCi, repoLine, shared, slugBranch, steps, type Github, type Repo, type Step } from "../work/git";
 import { useWork } from "../work/store";
 import { Button, Icon, IconButton, Segmented, Select } from "../ui";
+import { usePanel } from "../ui/focus";
 import "./GitSection.css";
 
 /** Con algo corriendo, cada cuánto se vuelve a preguntar; y cuánto se espera a que aparezca tras subir. */
@@ -87,9 +88,10 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
     setErr(null);
     try {
       await run();
-      setForm(null);
       if (step !== "commit") until.current = Date.now() + APPEAR;
+      // La forma se cierra cuando el renglón ya dice cómo quedó: un cambio, no dos.
       await reload();
+      setForm(null);
       again();
     } catch (e) {
       setErr(String(e));
@@ -126,19 +128,7 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
         </span>
       </div>
       {form === "commit" && can.includes("commit") && <CommitForm r={r} title={title} busy={busy === "commit"} onCancel={() => setForm(null)} onDone={(message, all, branch) => void act("commit", () => gitCommit(runId, r.root, message, all, branch))} />}
-      {form === "push" && can.includes("push") && (
-        <div className="git-form is-ask">
-          <span>
-            {r.ahead === 1 ? "Un commit irá" : `${r.ahead} commits irán`} directo a <span className="mono">{r.branch}</span>, sin PR.
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => setForm(null)}>
-            Cancelar
-          </Button>
-          <Button size="sm" sending={busy === "push"} onClick={() => void push()}>
-            Sí, subir
-          </Button>
-        </div>
-      )}
+      {form === "push" && can.includes("push") && <PushAsk r={r} busy={busy === "push"} onCancel={() => setForm(null)} onDone={() => void push()} />}
       {form === "pr" && can.includes("pr") && <PrForm r={r} title={title} busy={busy === "pr"} onCancel={() => setForm(null)} onDone={(x) => void act("pr", () => gitPrCreate(runId, r.root, x))} />}
       {err && (
         <pre ref={errBox} className="git-err" role="alert">
@@ -178,33 +168,43 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
   );
 }
 
+/** Subir a la rama que comparte el equipo se confirma aquí mismo. */
+function PushAsk({ r, busy, onCancel, onDone }: { r: Repo; busy: boolean; onCancel: () => void; onDone: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  usePanel(box, onCancel);
+  return (
+    <div ref={box} className="git-form is-ask">
+      <span>
+        {r.ahead === 1 ? "Un commit irá" : `${r.ahead} commits irán`} directo a <span className="mono">{r.branch}</span>, sin PR.
+      </span>
+      <Button size="sm" variant="ghost" data-first onClick={onCancel}>
+        Cancelar
+      </Button>
+      <Button size="sm" sending={busy} onClick={onDone}>
+        Sí, subir
+      </Button>
+    </div>
+  );
+}
+
 function CommitForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: string; busy: boolean; onCancel: () => void; onDone: (message: string, all: boolean, branch: string | null) => void }) {
   const [message, setMessage] = useState(title);
   const [all, setAll] = useState(r.mine === 0);
   const [fresh, setFresh] = useState(!r.branch);
   const [branch, setBranch] = useState(() => slugBranch(title));
-  const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    box.current?.focus({ preventScroll: true });
-    box.current?.select();
-  }, []);
+  const box = useRef<HTMLFormElement>(null);
+  usePanel(box, onCancel);
+  useEffect(() => box.current?.querySelector("textarea")?.select(), []);
   const some = r.mine > 0 && r.mine < r.dirtyTotal;
   const files = all ? r.dirty : r.dirty.filter((d) => d.mine);
   const total = all ? r.dirtyTotal : r.mine;
   const ready = !!message.trim() && (!fresh || !!branch.trim());
   const done = () => ready && !busy && onDone(message.trim(), all, fresh ? branch.trim() : null);
   return (
-    <form
-      className="git-form"
-      onSubmit={(e) => (e.preventDefault(), done())}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") (e.stopPropagation(), onCancel());
-        else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), done());
-      }}
-    >
-      <label className="field">
+    <form ref={box} className="git-form" onSubmit={(e) => (e.preventDefault(), done())} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && (e.preventDefault(), done())}>
+      <label className="form-field">
         <span>Mensaje</span>
-        <textarea ref={box} rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <textarea className="well" data-first rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
       </label>
       <div className="git-opts">
         {some && (
@@ -231,7 +231,7 @@ function CommitForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: stri
             ]}
           />
         )}
-        {fresh && <input className="mono" value={branch} aria-label="Nombre de la rama nueva" onChange={(e) => setBranch(e.target.value.replace(/\s/g, "-"))} />}
+        {fresh && <input className="well mono" value={branch} aria-label="Nombre de la rama nueva" onChange={(e) => setBranch(e.target.value.replace(/\s/g, "-"))} />}
       </div>
       {!all && r.mine === 0 ? null : (
         <p className="git-files">
@@ -261,17 +261,17 @@ function PrForm({ r, title, busy, onCancel, onDone }: { r: Repo; title: string; 
   const [body, setBody] = useState(() => (r.commits.length > 1 ? [...r.commits].reverse().map((c) => `- ${c}`).join("\n") : ""));
   const [base, setBase] = useState(r.bases.includes("develop") ? "develop" : r.bases[0]);
   const [draft, setDraft] = useState(false);
-  const box = useRef<HTMLInputElement>(null);
-  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  const box = useRef<HTMLFormElement>(null);
+  usePanel(box, onCancel);
   return (
-    <form className="git-form" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}>
-      <label className="field">
+    <form ref={box} className="git-form" onSubmit={(e) => e.preventDefault()}>
+      <label className="form-field">
         <span>Título</span>
-        <input ref={box} value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="well" data-first value={name} onChange={(e) => setName(e.target.value)} />
       </label>
-      <label className="field">
+      <label className="form-field">
         <span>Descripción</span>
-        <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} />
+        <textarea className="well" rows={4} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
       <div className="git-opts">
         <Select ariaLabel="Hacia qué rama" title="Hacia qué rama" value={base} onChange={setBase} options={r.bases.map((b) => ({ value: b, label: `Hacia ${b}` }))} />

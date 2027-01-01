@@ -373,12 +373,6 @@
 }
 .newtask kbd {
   margin-left: auto;
-  padding: 1px 5px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: var(--kp-kbd);
-  color: inherit;
-  font: var(--fs-micro) var(--mono);
 }
 .nav-scroll {
   overflow-x: hidden;
@@ -1061,4 +1055,27 @@
 .app.rail .nav-tool > :is(.live, .ic.sm) {
   top: 4px;
   left: calc(50% + 8px);
+}
+/* Primera parada de Tab: brinca el menú. Se ve solo cuando tiene el foco. */
+.skip {
+  position: fixed;
+  z-index: 60;
+  top: calc(var(--gap) + 6px);
+  left: calc(var(--gap) + 6px);
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--pop);
+  box-shadow: var(--sh-float);
+  color: var(--text);
+  font: var(--w-name) var(--fs-ui)/1 var(--font);
+}
+.skip:not(:focus-visible) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+/* Lo que rodea recibe el foco para que el teclado siga desde ahí, pero no es un control: sin contorno. */
+:is(.main, [role="region"], [role="dialog"], [role="alertdialog"])[tabindex="-1"]:focus {
+  outline: none;
 }

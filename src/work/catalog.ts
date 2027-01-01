@@ -8,6 +8,7 @@ import { setClaudeNames } from "./workers";
 
 let catalog: ModelCatalog | null = null;
 let loading: Promise<void> | null = null;
+let failed: string | null = null;
 const listeners = new Set<() => void>();
 
 /** Vuelve a leer el catálogo (p. ej. tras cambiar el modelo predeterminado, o al llegar `modelsChanged`).
@@ -23,25 +24,28 @@ function load(refresh = false) {
     .then((c) => {
       setClaudeNames(c.claudeNames);
       catalog = c;
+      failed = null;
       listeners.forEach((l) => l());
     })
-    .catch(() => {
+    .catch((e) => {
       loading = null; // se reintenta en el siguiente uso
+      failed = String(e);
+      listeners.forEach((l) => l());
     });
   return loading;
 }
 
+const onCatalog = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
 export function useModels(): ModelCatalog | null {
   useEffect(() => {
     if (!catalog) void load();
   }, []);
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => {
-        listeners.delete(l);
-      };
-    },
-    () => catalog,
-  );
+  return useSyncExternalStore(onCatalog, () => catalog);
 }
+/** Por qué no hay catálogo todavía. */
+export const useModelsError = () => useSyncExternalStore(onCatalog, () => failed);

@@ -5,8 +5,9 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { listFolders, needsRestart, suggestedFolders, type FolderEntry, type FolderListing } from "../work/api";
-import { Button, Icon, Tag } from "../ui";
+import { Button, Empty, Icon, Tag, useRetry } from "../ui";
 import "./FolderChooser.css";
+import { TRAY } from "../ui/keys";
 
 /** Lo que sirve para decidir: de qué proyecto ya es (o si es la de este) y si es un repositorio. */
 export function FolderFacts({ f, here }: { f: Pick<FolderEntry, "git" | "project">; here?: string }) {
@@ -37,7 +38,7 @@ export function FolderDropZone({ children }: { children: ReactNode }) {
   );
 }
 
-const RESTART = "Para elegir carpetas, reinicia Pilas: en la bandeja, Salir, y ábrela otra vez.";
+const RESTART = `Para elegir carpetas, reinicia Pilas: en ${TRAY}, Salir, y ábrela otra vez.`;
 
 /** El último tramo de una ruta: «C:\Users\usuario\dev» → «dev». */
 export const folderLeaf = (path: string) => last(path.split(/[\\/]/).filter(Boolean)) ?? path;
@@ -73,7 +74,7 @@ export function FolderChooser({
   const [view, setView] = useState<View>(exploreOnly ? { kind: "dir", path: from } : { kind: "suggested" });
   const [suggested, setSuggested] = useState<FolderEntry[] | null>(null);
   const [listing, setListing] = useState<FolderListing | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, n, retry } = useRetry();
   const [loading, setLoading] = useState(false);
   const dirs = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -86,14 +87,13 @@ export function FolderChooser({
     suggestedFolders()
       .then((s) => !off && setSuggested(s))
       .catch((e) => {
-        if (off) return;
-        setSuggested([]);
-        setError(needsRestart(e) ? RESTART : String(e));
+        if (!off) setError(needsRestart(e) ? RESTART : `No pude ver dónde trabajaste: ${String(e).replace(/^Error: /, "")}`);
       });
     return () => {
       off = true;
     };
-  }, [view, suggested]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, suggested, n]);
 
   useEffect(() => {
     if (view.kind !== "dir") return;
@@ -110,12 +110,13 @@ export function FolderChooser({
           requestAnimationFrame(() => (dirs.current?.querySelector<HTMLElement>(".fc-dir") ?? root.current?.querySelector<HTMLElement>(".fc-acts .btn"))?.focus({ preventScroll: true }));
         }
       })
-      .catch((e) => !off && setError(needsRestart(e) ? RESTART : String(e).replace(/^Error: /, "")))
+      .catch((e) => !off && setError(needsRestart(e) ? RESTART : `No pude abrir la carpeta: ${String(e).replace(/^Error: /, "")}`))
       .finally(() => !off && setLoading(false));
     return () => {
       off = true;
     };
-  }, [view]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, n]);
 
   const go = (path: string | null) => {
     keepFocus.current = !!root.current?.contains(document.activeElement);
@@ -125,7 +126,9 @@ export function FolderChooser({
   if (view.kind === "suggested") {
     return (
       <div ref={root} className="fc">
-        {suggested === null ? (
+        {error ? (
+          <Empty line error={error} onRetry={retry} />
+        ) : suggested === null ? (
           <p className="fc-empty">Buscando dónde trabajaste hace poco…</p>
         ) : suggested.length > 0 ? (
           <div className="fc-sugs" role="group" aria-label="Carpetas sugeridas">
@@ -142,9 +145,8 @@ export function FolderChooser({
             ))}
           </div>
         ) : (
-          !error && <p className="fc-empty">Aún no tengo sugerencias: busca la carpeta en tu equipo.</p>
+          <p className="fc-empty">Aún no tengo sugerencias: busca la carpeta en tu equipo.</p>
         )}
-        {error && <p className="fc-note">{error}</p>}
         <div className="fc-acts left">
           <Button size="sm" icon="folder" onClick={() => go("~")}>
             Elegir otra carpeta…
@@ -185,7 +187,7 @@ export function FolderChooser({
           </span>
         ))}
       </nav>
-      {error && <p className="fc-note">{error}</p>}
+      {error && <Empty line error={error} onRetry={retry} />}
       <div ref={dirs} className="fc-dirs" role="group" aria-label={current ? `Carpetas en ${current.name}` : "Este equipo"} onKeyDown={onKey}>
         {listing?.folders.map((f) => (
           <button key={f.path} type="button" className="fc-dir" onClick={() => go(f.path)}>
@@ -201,7 +203,7 @@ export function FolderChooser({
           </button>
         ))}
         {listing && !listing.folders.length && <p className="fc-empty">No tiene más carpetas adentro.</p>}
-        {!!listing?.more && <p className="fc-empty">Y {listing.more} carpetas más que no caben aquí.</p>}
+        {!!listing?.more && <p className="fc-empty">Y {listing.more === 1 ? "una carpeta más que no cabe" : `${listing.more} carpetas más que no caben`} aquí.</p>}
       </div>
       <div className="fc-acts">
         {!exploreOnly && (

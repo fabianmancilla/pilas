@@ -3,7 +3,7 @@
  * conversación, vacía y con el cursor puesto. Enter la crea y la empieza ahí mismo. Hasta entonces no existe en la base:
  * si te vas sin escribir, no queda una tarea vacía. Lo que escribiste se conserva mientras Pilas siga abierta.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { PermissionsControl, type PermMode } from "../components/chat";
 import { toastError } from "../components/ui";
@@ -12,25 +12,27 @@ import { adoptStarted } from "../pi/runViews";
 import { IconButton, replay } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { launchFrom } from "../ui/motion";
+import { sayFirst } from "../work/sent";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { GENERAL, permissionsGlobal, quickStart } from "../work/api";
 import { seesImages } from "../work/attachments";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor } from "../work/models";
 import { noteRun, useWork } from "../work/store";
-import { useDraft } from "./Task";
+import { drafts, useDraft } from "../work/drafts";
 
 export function NewTaskView({ projectId }: { projectId: string }) {
   const project = useWork((s) => s.projects.find((p) => p.id === projectId));
   const catalog = useModels();
-  const [text, setText] = useDraft(`nueva:${projectId}`);
+  const slot = `nueva:${projectId}`;
+  const [text, setText] = useDraft(slot);
   const [model, setModel] = useState("");
   const [thinking, setThinking] = useState<string | null>(null);
   const [perm, setPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode>("seguro");
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const att = useAttachments();
+  const att = useAttachments(slot);
   const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
   const name = !project || project.id === GENERAL ? "General" : project.name;
   // Igual que en una conversación (Task.tsx): el nivel del proyecto vale para su modelo.
@@ -43,12 +45,6 @@ export function NewTaskView({ projectId }: { projectId: string }) {
       .catch(() => undefined);
     box.current?.focus({ preventScroll: true });
   }, []);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`;
-  }, [text]);
 
   async function start() {
     if (busy) return;
@@ -59,16 +55,21 @@ export function NewTaskView({ projectId }: { projectId: string }) {
       return;
     }
     setBusy(true);
+    setText("");
     try {
-      const files = await att.payload();
+      const { files, sent } = await att.take();
       const r = await quickStart({ message, projectId, model: model || undefined, thinking: thinking ?? undefined, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
       launchFrom(box.current?.closest(".compose"));
       adoptStarted(r.run);
       noteRun(r.run, r.task);
+      sayFirst(r.task.id, message);
+      drafts.set(r.task.id, drafts.get(slot) ?? "");
       setText("");
-      att.clear();
+      sent(r.task.id);
       navigate({ kind: "task", id: r.task.id }, true);
     } catch (e) {
+      const more = drafts.get(slot)?.trim();
+      setText(more ? `${message}\n\n${more}` : message);
       toastError(e);
       setBusy(false);
     }
@@ -102,9 +103,8 @@ export function NewTaskView({ projectId }: { projectId: string }) {
                       ref={box}
                       rows={1}
                       aria-label={`Qué hacer en ${name}`}
-                      placeholder="Escribe qué hacer…"
+                      placeholder={busy ? "Empezando…" : "Escribe qué hacer…"}
                       value={text}
-                      disabled={busy}
                       onChange={(e) => setText(e.target.value)}
                       onPaste={att.onPaste}
                       {...at.boxProps}

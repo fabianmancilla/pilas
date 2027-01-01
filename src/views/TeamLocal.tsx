@@ -5,7 +5,7 @@
  * modelo abre su página con lo medido y de dónde vienen sus archivos.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Icon, StateBadge } from "../ui";
+import { Button, cantRead, Empty, Icon, StateBadge, useRetry } from "../ui";
 import { notify } from "../ui/toast";
 import { MoreMenu } from "../ui/work/Work";
 import { navigate } from "../nav";
@@ -57,13 +57,16 @@ export function useLocal() {
   const [data, setData] = useState<LocalModels | null>(null);
   const [live, setLive] = useState<LocalLive | null>(null);
   const [old, setOld] = useState(false);
+  const { error, setError } = useRetry();
   const reload = useCallback(async () => {
     try {
       setData(await localModels());
+      setError(null);
     } catch (e) {
       if (needsRestart(e)) setOld(true);
+      setError(cantRead("los modelos de esta computadora", e));
     }
-  }, []);
+  }, [setError]);
   const poll = useCallback(async () => {
     try {
       setLive(await localLive());
@@ -77,7 +80,7 @@ export function useLocal() {
     const t = window.setInterval(() => void poll(), 3000);
     return () => window.clearInterval(t);
   }, [reload, poll]);
-  return { data, live, old, reload, poll };
+  return { data, live, old, error, reload, poll };
 }
 
 /** Un modelo que ya puede correr y que los selectores no conocen (acaba de llegar su motor): se vuelve a leer el
@@ -644,7 +647,12 @@ export function LocalModelPage({ id }: { id: string }) {
   const { data, live } = local;
   const [editing, setEditing] = useState(false);
   const v = data?.models.find((m) => m.id === id);
-  if (!data) return <p className="team-loading">Leyendo el modelo…</p>;
+  if (!data)
+    return (
+      <Empty loading error={local.error} onRetry={() => void local.reload()}>
+        Leyendo el modelo…
+      </Empty>
+    );
   if (!v)
     return (
       <div className="lm-page">
@@ -1034,10 +1042,11 @@ export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boo
 /** Dar de alta (o medir otra vez): los cinco pasos y «Queda así». Equipo › Modelos › @alta. */
 export function EnrollPage() {
   const [job, setJob] = useState<EnrollJob | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let alive = true;
-    const poll = () => void localEnrollStatus().then((j) => alive && setJob(j), () => alive && setJob(null));
+    const poll = () => void localEnrollStatus().then((j) => alive && (setJob(j), setError(null)), (e) => alive && setError(cantRead("la medición", e)));
     poll();
     const t = window.setInterval(poll, 700);
     return () => {
@@ -1045,7 +1054,7 @@ export function EnrollPage() {
       window.clearInterval(t);
     };
   }, []);
-  if (job === undefined) return <p className="team-loading">Leyendo…</p>;
+  if (job === undefined) return <Empty loading error={error} />;
   if (!job)
     return (
       <div className="lm-page">

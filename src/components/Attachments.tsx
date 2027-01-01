@@ -6,9 +6,9 @@
  * `ComposeTools` es la barra de acciones de cada caja (hoy, el clip): lo que se agregue a las cajas (p. ej.
  * dictar) va ahí, una sola vez para todas.
  */
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import { attachmentOpen, attachmentPreview } from "../work/api";
-import { addDrafts, draggingFiles, pastedFiles, sizeLabel, toPayload, type AttachmentPayload, type Draft, type SentFile } from "../work/attachments";
+import { addDrafts, draggingFiles, pastedFiles, sizeLabel, toPayload, type Draft, type SentFile } from "../work/attachments";
 import { onFolderDrop } from "../work/drop";
 import { Icon, IconButton } from "../ui";
 import { useVisor } from "../ui/work/Visor";
@@ -54,38 +54,43 @@ function droppedFiles(dt: DataTransfer): { files: File[]; folders: number } {
   return { files, folders };
 }
 
-/** Estado de los adjuntos de una caja. */
-export function useAttachments() {
-  const [items, setItems] = useState<Draft[]>([]);
+/** Lo que adjuntaste en cada caja y todavía no mandas: sobrevive al cambiar de pantalla, como su texto (work/drafts.ts). Vive
+ *  solo aquí: lo que ya salió se quita aunque su caja no esté en pantalla. */
+const kept = new Map<string, Draft[]>();
+const NONE: Draft[] = [];
+const boxes = new Set<() => void>();
+const watch = (f: () => void) => (boxes.add(f), () => void boxes.delete(f));
+function change(box: string, to: (now: Draft[]) => Draft[]) {
+  const next = to(kept.get(box) ?? NONE);
+  if (next.length) kept.set(box, next);
+  else kept.delete(box);
+  boxes.forEach((f) => f());
+}
+const free = (d: Draft) => d.url && URL.revokeObjectURL(d.url);
+
+/** Estado de los adjuntos de una caja. `slot`: de cuál, para conservarlos si te vas. */
+export function useAttachments(slot?: string) {
+  const own = useId(), key = slot ?? own;
+  const items = useSyncExternalStore(watch, () => kept.get(key) ?? NONE);
   const [dragging, setDragging] = useState(false);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
   /** Último `dragover` sobre la caja: en macOS Rust también avisa lo que se suelta (folderDropped), y
    *  aquí se toma para que no diga «suelta una carpeta para abrirla como proyecto». */
   const overAt = useRef(0);
 
-  const add = useCallback((files: File[]) => {
-    if (!files.length) return;
-    setItems((prev) => {
-      const { list, error } = addDrafts(prev, files, (f) => URL.createObjectURL(f));
-      if (error) queueMicrotask(() => toast(error, "error"));
-      return list;
-    });
-  }, []);
-  const remove = useCallback((id: string) => {
-    setItems((prev) => {
-      const gone = prev.find((d) => d.id === id);
-      if (gone?.url) URL.revokeObjectURL(gone.url);
-      return prev.filter((d) => d.id !== id);
-    });
-  }, []);
-  const clear = useCallback(() => {
-    setItems((prev) => {
-      prev.forEach((d) => d.url && URL.revokeObjectURL(d.url));
-      return [];
-    });
-  }, []);
-  useEffect(() => () => itemsRef.current.forEach((d) => d.url && URL.revokeObjectURL(d.url)), []);
+  const add = useCallback(
+    (files: File[]) => {
+      if (!files.length) return;
+      change(key, (now) => {
+        const { list, error } = addDrafts(now, files, (f) => URL.createObjectURL(f));
+        if (error) toast(error, "error");
+        return list;
+      });
+    },
+    [key],
+  );
+  const drop = useCallback((gone: (d: Draft) => boolean) => change(key, (now) => (now.filter(gone).forEach(free), now.filter((d) => !gone(d)))), [key]);
+  const remove = useCallback((id: string) => drop((d) => d.id === id), [drop]);
+  useEffect(() => () => void (slot || drop(() => true)), [slot, drop]);
   useEffect(
     () =>
       onFolderDrop(() => {
@@ -137,12 +142,23 @@ export function useAttachments() {
     items,
     add,
     remove,
-    clear,
     dragging,
     onPaste,
     dropProps,
-    /** Para mandarlos (base64); vacío si no hay. */
-    payload: (): Promise<AttachmentPayload[]> => toPayload(itemsRef.current),
+    /** Para mandarlos: lo que llevan (base64; vacío si no hay) y cómo quitarlos cuando ya salieron. Solo esos: mientras salen
+     *  puedes pegar otro. Con `next`, lo que quedó pasa a la caja de la conversación que acaba de nacer. */
+    take: async () => {
+      const out = kept.get(key) ?? NONE;
+      const files = await toPayload(out);
+      const sent = (next?: string) => {
+        drop((d) => out.includes(d));
+        const rest = next && kept.get(key);
+        if (!rest) return;
+        change(key, () => NONE);
+        change(next, (now) => [...now, ...rest]);
+      };
+      return { files, sent };
+    },
   };
 }
 

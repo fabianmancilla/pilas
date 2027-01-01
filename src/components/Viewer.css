@@ -2,7 +2,7 @@
 .viewer-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 50; /* el de los diálogos: el último que abre queda encima */
   display: flex;
   align-items: center;
   justify-content: center;

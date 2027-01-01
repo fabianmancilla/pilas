@@ -27,6 +27,6 @@ check("abrirla hace poco cuenta", ids([conv("a", 60)], 7, { a: now - 2 * DAY }),
 check("la que tienes a la vista no se cierra", ids([conv("a", 60)], 7, {}, ["a"]), []);
 check("«Nunca»", ids([conv("a", 600)], 0), []);
 check("el ajuste: sin elegir, 7; «0» es nunca; algo raro, 7", [readDays(null), readDays("0"), readDays("30"), readDays("x")], [7, 0, 30, 7]);
-check("el aviso", [closedText(["Arreglar typo"], 7), closedText(["a", "b"], 14)], ["Cerré «Arreglar typo»: 7 días sin moverse.", "Cerré 2 conversaciones con más de 14 días sin moverse. Siguen en Hechas."]);
+check("el aviso", [closedText(["Arreglar typo"], 7), closedText(["a", "b"], 14)], ["Cerré «Arreglar typo»: 7 días sin moverse.", "Cerré 2 conversaciones con más de 14 días sin moverse. Siguen en Cerradas."]);
 
 if (bad) process.exit(1);

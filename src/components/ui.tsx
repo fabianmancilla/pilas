@@ -161,7 +161,7 @@ export function taskState(task: Task, run: Run | null): { st: TaskState; label: 
   }
   switch (task.status) {
     case "done":
-      return { st: "done", label: "hecha" };
+      return { st: "done", label: "cerrada" };
     case "archived":
       return { st: "archived", label: "archivada" };
     case "review":

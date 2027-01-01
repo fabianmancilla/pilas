@@ -3,6 +3,7 @@
  * retrospectiva: qué se pidió, qué se logró y qué quedó pendiente) con su tarea y lo que Pilas
  * aprendió de ella. Pilas lo escribe solo al terminar cada ejecución, una a la vez (retro.rs).
  */
+import { cantRead, Empty, useRetry } from "../ui";
 import { Icon } from "../ui/icons";
 import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../nav";
@@ -83,24 +84,19 @@ export function ProjectHistory({ project }: { project: Project }) {
   const jobs = useWork((s) => s.retro.jobs);
   const tasks = useWork((s) => s.tasks);
   const [h, setH] = useState<History | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, n, retry: again } = useRetry();
 
   useEffect(() => {
     let alive = true;
     projectHistory(project.id).then(
       (v) => alive && (setH(v), setError(null)),
-      (e) =>
-        alive &&
-        setError(
-          /not found/i.test(String(e))
-            ? "Para ver el historial, cierra Pilas desde la bandeja (Salir) y vuelve a abrirla: esta ventana corre con una versión anterior."
-            : String(e),
-        ),
+      (e) => alive && setError(cantRead("el historial", e)),
     );
     return () => {
       alive = false;
     };
-  }, [project.id, rev]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id, rev, n]);
 
   const pending = Object.entries(jobs).filter(([, j]) => j.projectId === project.id);
   const pendingTasks = pending.map(([, j]) => j.taskId).join(",");
@@ -128,9 +124,9 @@ export function ProjectHistory({ project }: { project: Project }) {
           ))}
         </div>
       )}
-      {(error || h?.memoryError) && <div className="notice-error small"><Icon name="alert" small /> {error ?? h?.memoryError}</div>}
-      {h === null && !error ? (
-        <p className="empty-note">Cargando…</p>
+      {h?.memoryError && <div className="notice-error small"><Icon name="alert" small /> {h.memoryError}</div>}
+      {h === null ? (
+        <Empty loading error={error} onRetry={again} />
       ) : days.length === 0 ? (
         <p className="empty-note">Todavía no hay historial en este proyecto: aparece al terminar su primera tarea.</p>
       ) : (

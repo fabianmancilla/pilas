@@ -9,10 +9,13 @@ import { adoptStarted } from "../pi/runViews";
 import { GENERAL, listTasks, permissionsGlobal, quickStart, searchConversations, type Task } from "../work/api";
 import { seesImages } from "../work/attachments";
 import { useModels } from "../work/catalog";
+import { drafts } from "../work/drafts";
 import { ModelSelect } from "../work/models";
+import { sayFirst } from "../work/sent";
 import { createTaskNoted, noteRun, useWork } from "../work/store";
 import { Button, Icon, notify, replay, Select } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
+import { focusHere } from "../ui/focus";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { AttachChips, ComposeTools, useAttachments } from "./Attachments";
 import { PermissionsControl, type PermMode } from "./chat";
@@ -30,12 +33,16 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
   const [model, setModel] = useState("");
   const [perm, setPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode>("seguro");
-  const [busy, setBusy] = useState(false);
+  /** Lo que va saliendo: la caja ya está libre para seguir escribiendo. */
+  const [going, setGoing] = useState<string | null>(null);
+  const busy = going !== null;
   const [hits, setHits] = useState<Hit[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
   const att = useAttachments();
-  const q = text.trim();
-  const suggested = useMemo(() => (fixed ? null : suggestProject(text, projects)), [fixed, text, projects]);
+  const shown = going ?? text, q = shown.trim();
+  const rest = useRef(text);
+  rest.current = text;
+  const suggested = useMemo(() => (fixed ? null : suggestProject(shown, projects)), [fixed, shown, projects]);
   const projectId = fixed ?? chosen ?? suggested?.id ?? GENERAL;
   const project = projects.find((p) => p.id === projectId);
   const ready = !!q || att.items.length > 0;
@@ -45,15 +52,9 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
     void permissionsGlobal()
       .then((m) => setGlobalPerm(m as PermMode))
       .catch(() => undefined);
-    if (autoFocus) box.current?.focus();
+    if (autoFocus) focusHere(box.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
 
   // Por si ya la tenías: por título o notas, y por lo que se dijo adentro.
   useEffect(() => {
@@ -73,35 +74,38 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
     };
   }, [q, fixed, projects]);
 
-  async function go(run: (files: Awaited<ReturnType<typeof att.payload>>) => Promise<void>) {
+  async function go(run: (out: Awaited<ReturnType<typeof att.take>>) => Promise<void>) {
     if (busy) return;
     if (!ready) {
       replay(box.current, "shake");
       box.current?.focus();
       return;
     }
-    setBusy(true);
+    setGoing(text);
+    setText("");
     try {
-      await run(await att.payload());
+      await run(await att.take());
     } catch (e) {
+      setText(rest.current.trim() ? `${text}\n\n${rest.current}` : text);
       toastError(e);
     } finally {
-      setBusy(false);
+      setGoing(null);
     }
   }
   const start = () =>
-    go(async (files) => {
+    go(async ({ files, sent }) => {
       const r = await quickStart({ message: q, projectId, model: model || undefined, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
       adoptStarted(r.run);
       noteRun(r.run, r.task);
-      att.clear();
+      sayFirst(r.task.id, q);
+      drafts.set(r.task.id, rest.current);
+      sent(r.task.id);
       navigate({ kind: "task", id: r.task.id });
     });
   const keep = () =>
-    go(async (files) => {
+    go(async ({ files, sent }) => {
       await createTaskNoted({ projectId, title: q || att.items.map((d) => d.name).join(", "), status: "backlog", source: "quick" }, files.length ? files : undefined);
-      setText("");
-      att.clear();
+      sent();
       notify(`Guardada en el backlog de ${project?.name ?? "General"}.`);
       onDone?.();
     });
@@ -114,9 +118,8 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
           ref={box}
           rows={1}
           aria-label="Qué hacer"
-          placeholder={fixed ? "Escribe qué hacer" : "Escribe qué hacer, o busca una conversación"}
+          placeholder={busy ? "Empezando…" : fixed ? "Escribe qué hacer" : "Escribe qué hacer, o busca una conversación"}
           value={text}
-          disabled={busy}
           onChange={(e) => setText(e.target.value)}
           onPaste={att.onPaste}
           {...at.boxProps}

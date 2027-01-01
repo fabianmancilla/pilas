@@ -5,11 +5,10 @@
  * nuevos y las capturas— y se decide: deshacer o volver a aplicar (todo o por archivo) y con qué
  * intento quedarse. También los diálogos de *Otro intento* y *Descartar*.
  */
+import { cantRead, Dialog, Empty, useRetry } from "../ui";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons";
-import { useFogOut } from "../ui/motion";
-import { Over } from "../ui/Over";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
@@ -74,9 +73,10 @@ export function useRunChanges(runId: string | null): FileChange[] | null {
   return got && got.runId === runId ? got.files : null;
 }
 
-/** Cuántos archivos tienen hoy cambios de algún intento de la tarea (aplicados, aunque sea en parte). */
+/** Cuántos archivos tienen hoy cambios de algún intento de la tarea (aplicados, aunque sea en parte). Si no se pudo saber, falla: quien
+ *  descarta o empieza de nuevo decide con este número. */
 export async function appliedCount(runs: Run[]): Promise<number> {
-  const lists = await Promise.all(runs.map((r) => runChanges(r.id).catch(() => [] as FileChange[])));
+  const lists = await Promise.all(runs.map((r) => runChanges(r.id)));
   return new Set(lists.flat().filter((f) => f.state === "applied" || f.state === "partial").map((f) => f.key)).size;
 }
 
@@ -109,6 +109,11 @@ export function ChangesSummary({ files, onOpen }: { files: FileChange[] | null; 
     </div>
   );
 }
+
+/** El archivo que tocaste o que tiene el foco: de ese es la V. Recién llegado no hay ninguno, y una «v» es la primera letra de tu
+ *  mensaje (views/Task.tsx). */
+let touched: string | null = null;
+export const onFile = () => touched !== null;
 
 /** Comentar una línea: a dónde va (la caja de abajo) y qué lleva ya. */
 type Comments = { draft: string; add: (text: string) => void; remove: (text: string) => void };
@@ -481,25 +486,6 @@ export function Results({ run, title, runs, files, items, onShowChat, comments }
   );
 }
 
-function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
-  const veil = useRef<HTMLDivElement>(null);
-  useFogOut(veil);
-  return (
-    <Over>
-      <div ref={veil} className="palette-overlay" onMouseDown={onClose}>
-        <div className="dialog" role="dialog" aria-label={label} onMouseDown={(e) => e.stopPropagation()}>
-          {children}
-        </div>
-      </div>
-    </Over>
-  );
-}
-
 /** *Otro intento*: quién lo hace (un modelo o Claude Code), desde cero o encima, e instrucciones. */
 export function AttemptDialog({
   task,
@@ -532,14 +518,15 @@ export function AttemptDialog({
   const [thinking, setThinking] = useState(last?.thinking ?? "");
   const [applied, setApplied] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const fail = useRetry();
   useEffect(() => {
     let alive = true;
-    void appliedCount(runs).then((n) => alive && setApplied(n));
+    void appliedCount(runs).then((n) => alive && setApplied(n), (e) => alive && fail.setError(cantRead("los cambios de los intentos anteriores", e)));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [fail.n]);
 
   async function start() {
     if (busy) return;
@@ -562,7 +549,7 @@ export function AttemptDialog({
   }
 
   return (
-    <Modal label="Otro intento" onClose={onClose}>
+    <Dialog label="Otro intento" onClose={onClose}>
       <h2>Otro intento (el {next})</h2>
       <div className="dlg-field">
         <span className="field-label">Quién lo hace</span>
@@ -570,14 +557,16 @@ export function AttemptDialog({
         <ThinkingSelect model={model || project?.defaultModel || catalog?.defaultModel} value={thinking} onChange={setThinking} below />
       </div>
       {applied === null ? (
-        <p className="muted small">Revisando los cambios de los intentos anteriores…</p>
+        <Empty line loading error={fail.error} onRetry={fail.retry}>
+          Revisando los cambios de los intentos anteriores…
+        </Empty>
       ) : applied > 0 ? (
         <div className="dlg-field col">
           <span className="field-label">
             Cambios de los intentos anteriores ({applied === 1 ? "1 archivo" : `${applied} archivos`})
           </span>
           <label className="radio">
-            <input type="radio" checked={scratch} onChange={() => setScratch(true)} /> Empezar desde cero: los deshago antes (los puedes volver a aplicar desde Resultados)
+            <input type="radio" checked={scratch} onChange={() => setScratch(true)} /> Empezar desde cero: los deshago antes (los puedes volver a aplicar desde Cambios)
           </label>
           <label className="radio">
             <input type="radio" checked={!scratch} onChange={() => setScratch(false)} /> Seguir encima de ellos
@@ -586,37 +575,37 @@ export function AttemptDialog({
       ) : null}
       <textarea className="dlg-text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Qué hacer distinto esta vez (opcional)" rows={3} />
       <div className="dialog-actions">
-        <button className="ghost" onClick={onClose} disabled={busy}>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
           Cancelar
-        </button>
-        <button className="primary" onClick={() => void start()} disabled={busy || applied === null}>
-          {busy ? "Empezando…" : `▶ Empezar el intento ${next}`}
-        </button>
+        </Button>
+        <Button variant="primary" icon="play" sending={busy} onClick={() => void start()} disabled={busy || applied === null}>
+          {busy ? "Empezando…" : `Empezar el intento ${next}`}
+        </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
 /** *Descartar* cuando hay cambios en la carpeta: deshacerlos o conservarlos. */
 export function DiscardDialog({ applied, busy, onClose, onDiscard }: { applied: number; busy: boolean; onClose: () => void; onDiscard: (undo: boolean) => void }) {
   return (
-    <Modal label="Descartar" onClose={onClose}>
+    <Dialog label="Descartar" onClose={onClose}>
       <h2>Descartar el intento</h2>
       <p>
         Los intentos de esta tarea cambiaron {applied === 1 ? "1 archivo que sigue" : `${applied} archivos que siguen`} en la carpeta. La tarea vuelve a Siguiente.
       </p>
       <p className="muted small">Deshacerlos no toca lo que otra tarea o tú cambiaron después en otras partes de esos archivos.</p>
       <div className="dialog-actions">
-        <button className="ghost" onClick={onClose} disabled={busy}>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
           Cancelar
-        </button>
-        <button onClick={() => onDiscard(false)} disabled={busy}>
+        </Button>
+        <Button onClick={() => onDiscard(false)} disabled={busy}>
           Descartar y conservar los cambios
-        </button>
-        <button className="primary" autoFocus onClick={() => onDiscard(true)} disabled={busy}>
+        </Button>
+        <Button variant="primary" onClick={() => onDiscard(true)} disabled={busy}>
           Deshacer los cambios y descartar
-        </button>
+        </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

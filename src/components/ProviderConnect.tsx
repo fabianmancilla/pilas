@@ -10,6 +10,8 @@ import { reloadModels } from "../work/catalog";
 import { HIGHSPEED, ZAI_REGIONS, type Connectable, type ZaiRegion } from "../work/providers";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "./ProviderConnect.css";
+import { focusHere } from "../ui/focus";
+import { QUIT_FROM } from "../ui/keys";
 
 /** Inicio de sesión en curso en una fila de «Conectar». */
 type Signing = { id: string; name: string; url?: string; code?: string; manual?: boolean; paste?: boolean; finishing?: boolean; error?: string };
@@ -63,7 +65,7 @@ export function useProviderConnect() {
           : `Sesión iniciada en ${name}${who}: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`,
       );
     } catch (e) {
-      const msg = needsRestart(e) ? "Reinicia Pilas (bandeja › Salir) para iniciar sesión desde aquí." : errText(e);
+      const msg = needsRestart(e) ? `Reinicia Pilas (${QUIT_FROM}) para iniciar sesión desde aquí.` : errText(e);
       // Cancelar (botón o Esc) no es un error que mostrar.
       if (/^Se canceló/.test(msg)) setSigning((s) => (s?.id === id ? null : s));
       else patch({ error: msg, finishing: false });
@@ -100,7 +102,7 @@ export function useProviderConnect() {
         r.warning ? { tone: "error" } : {},
       );
     } catch (e) {
-      setJoinError(needsRestart(e) ? "Reinicia Pilas (bandeja › Salir) para conectar proveedores desde aquí." : errText(e));
+      setJoinError(needsRestart(e) ? `Reinicia Pilas (${QUIT_FROM}) para conectar proveedores desde aquí.` : errText(e));
     } finally {
       setTesting(false);
     }
@@ -177,7 +179,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
             <input
               className="well"
               readOnly
-              autoFocus
+              ref={focusHere}
               aria-label={`Código para ${x.name}`}
               value={sign.code}
               onFocus={(e) => e.currentTarget.select()}
@@ -185,7 +187,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
           ) : sign.paste && !sign.finishing && !sign.error ? (
             <input
               className="well"
-              autoFocus
+              ref={focusHere}
               autoComplete="off"
               spellCheck={false}
               aria-label="Dirección final del navegador"
@@ -261,7 +263,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
           <input
             className="well"
             type="password"
-            autoFocus
+            ref={focusHere}
             autoComplete="off"
             spellCheck={false}
             aria-label={`Llave de API de ${x.name}`}

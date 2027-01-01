@@ -22,12 +22,13 @@ import { notify } from "../toast";
 import { claudeCall } from "./claudeCall";
 import { describeTool, plain } from "./describe";
 import type { Step, ToolItem } from "./group";
-import { agoShort, hm, hms, span, whenAt, whenRange } from "./time";
+import { agoShort, clock, hm, hms, span, whenAt, whenRange } from "./time";
 
 /** «13:43–13:58 · 15 min», o «13:43 · 24 s» si fue en el mismo minuto. */
 export const fromTo = (a: number, b: number) => `${whenRange(a, b)} · ${span(b - a)}`;
 import { useSubagentSteps } from "./subagentSteps";
-import { clock, Inline, plainPreview, StepRow, useTick } from "./Work";
+import { useTick } from "./tick";
+import { Inline, plainPreview, StepRow } from "./Work";
 
 /** `wait`: espera lugar para empezar (en cola). `stop`: lo detuviste tú (no es una falla). */
 export type AgentState = "run" | "wait" | "done" | "fail" | "stop";

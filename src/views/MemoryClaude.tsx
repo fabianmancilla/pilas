@@ -4,29 +4,31 @@
  * memoria es de Claude Code y también se usa fuera de Pilas.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Icon, IconButton, Select } from "../ui";
+import { Button, cantRead, Empty, Icon, IconButton, Select, useRetry } from "../ui";
 import { fmtAgo } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { memoryClaude, memoryClaudeNote, memoryClaudeSearch, useMemoryStamp, type ClaudeFolder, type ClaudeNote, type MemClaude, type MemOverview } from "../work/memory";
 import { normKey, plain } from "./memoryText";
 
-export type ClaudeState = { data: MemClaude | null; error: string | null };
+export type ClaudeState = { data: MemClaude | null; error: string | null; retry: () => void };
 
 /** Lo de Claude Code, aparte de la memoria de Pilas: si falla, lo demás se sigue viendo. */
 export function useClaudeNotes(): ClaudeState {
   const stamp = useMemoryStamp();
-  const [state, setState] = useState<ClaudeState>({ data: null, error: null });
+  const [data, setData] = useState<MemClaude | null>(null);
+  const { error, setError, n, retry } = useRetry();
   useEffect(() => {
     let alive = true;
     memoryClaude().then(
-      (data) => alive && setState({ data, error: null }),
-      (e) => alive && setState((s) => ({ ...s, error: String(e).replace(/^Error: /, "") })),
+      (d) => alive && (setData(d), setError(null)),
+      (e) => alive && setError(cantRead("las notas de Claude Code", e)),
     );
     return () => {
       alive = false;
     };
-  }, [stamp]);
-  return state;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp, n]);
+  return { data, error, retry };
 }
 
 /** Las carpetas de Claude Code que tocan a un alcance: todas, las de un proyecto, o ninguna. */
@@ -50,7 +52,7 @@ export function claudeMatches(folders: ClaudeFolder[], query: string): ClaudeNot
 
 type Sort = "recent" | "name";
 
-export function ClaudeList({ folders, error, query, onQuery, onFound, openId }: { folders: ClaudeFolder[]; error: string | null; query: string; onQuery: (q: string) => void; /** Cuántas quedaron a la vista, con las que se parecen. */ onFound: (n: number) => void; openId?: string }) {
+export function ClaudeList({ folders, error, onRetry, query, onQuery, onFound, openId }: { folders: ClaudeFolder[]; error: string | null; onRetry: () => void; query: string; onQuery: (q: string) => void; /** Cuántas quedaron a la vista, con las que se parecen. */ onFound: (n: number) => void; openId?: string }) {
   const [from, setFrom] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const [open, setOpen] = useState<string | null>(openId ?? null);
@@ -100,11 +102,7 @@ export function ClaudeList({ folders, error, query, onQuery, onFound, openId }: 
         Lo que Claude Code apuntó por su cuenta en tus carpetas. Todos los modelos lo consultan al contestar; aquí solo se lee.
         {hidden > 0 && ` ${hidden === 1 ? "Una nota no se muestra porque parece" : `${hidden} notas no se muestran porque parecen`} traer una contraseña o una llave.`}
       </p>
-      {error && (
-        <p className="mm-error">
-          <Icon name="alert" small /> No pude leer las notas de Claude Code: {error}
-        </p>
-      )}
+      {error && <Empty line error={error} onRetry={onRetry} />}
       <div className="mm-tools">
         <div className="mm-search">
           <Icon name="search" small />
@@ -167,18 +165,19 @@ function ClaudeRow({ n, showFrom, onOpen }: { n: ClaudeNote; showFrom: boolean; 
 
 function ClaudeCard({ n, onClose }: { n: ClaudeNote; onClose: () => void }) {
   const [body, setBody] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, n: again, retry } = useRetry();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true;
     memoryClaudeNote(n.path).then(
       (r) => alive && setBody(r.note.body),
-      (e) => alive && setError(String(e).replace(/^Error: /, "")),
+      (e) => alive && setError(cantRead("la nota", e)),
     );
     return () => {
       alive = false;
     };
-  }, [n.path, n.updatedAt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.path, n.updatedAt, again]);
   useLayoutEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
@@ -191,9 +190,7 @@ function ClaudeCard({ n, onClose }: { n: ClaudeNote; onClose: () => void }) {
       </div>
       <p className="mm-cc-lead">{n.text}</p>
       {error ? (
-        <p className="mm-error">
-          <Icon name="alert" small /> {error}
-        </p>
+        <Empty line error={error} onRetry={retry} />
       ) : body === null ? (
         <p className="mm-hint">Abriendo…</p>
       ) : (

@@ -21,7 +21,7 @@ import { closeNewProject, NewProjectView } from "./views/NewProject";
 import { NewTaskView } from "./views/NewTask";
 import { WelcomeView } from "./views/Welcome";
 import { folderLeaf } from "./components/FolderChooser";
-import { activeTask, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, useBeside, useRoute, type Pane, type Route } from "./nav";
+import { activeTask, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, showNeedHere, useBeside, useRoute, type Pane, type Route } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
@@ -33,9 +33,10 @@ import { nextWaiting, type Conv } from "./work/menu";
 import { useAutoClose } from "./work/useAutoClose";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
-import { closeOverlay, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { Button, cantRead, closeOverlay, Dialog, Empty, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
+import { isField, keepFocus, park } from "./ui/focus";
 import { GlassCanvas } from "./ui/GlassCanvas";
-import { MAC } from "./ui/keys";
+import { MAC, TRAY } from "./ui/keys";
 import { ShortcutHost } from "./ui/ShortcutSheet";
 import { setPair } from "./ui/panels";
 import "./App.css";
@@ -44,32 +45,23 @@ type Palette = { mode: "now" | "backlog" } | null;
 
 /** «¿Salir de Pilas?» cuando algo trabaja (lo pide Rust: bandeja › Salir o `pilas --salir`). */
 function QuitDialog({ active }: { active: number }) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    cancel.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && answerQuit(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   const tareas = active === 1 ? "1 tarea está trabajando" : `${active} tareas están trabajando`;
   return (
-    <div className="palette-overlay" onMouseDown={() => answerQuit(false)}>
-      <div className="dialog" role="alertdialog" aria-labelledby="quit-title" onMouseDown={(e) => e.stopPropagation()}>
-        <h2 id="quit-title">¿Salir de Pilas?</h2>
-        <p>
-          {tareas}. Si sales se detiene{active === 1 ? "" : "n"}; podrás continuar después escribiéndole{active === 1 ? "" : "s"}.
-        </p>
-        <p className="muted small">Para que terminen, solo cierra la ventana: Pilas sigue en la bandeja, junto al reloj.</p>
-        <div className="dialog-actions">
-          <button ref={cancel} onClick={() => answerQuit(false)}>
-            Seguir trabajando
-          </button>
-          <button className="danger" onClick={() => answerQuit(true)}>
-            Salir y detener
-          </button>
-        </div>
+    <Dialog alert label="¿Salir de Pilas?" onClose={() => answerQuit(false)}>
+      <h2>¿Salir de Pilas?</h2>
+      <p>
+        {tareas}. Si sales se detiene{active === 1 ? "" : "n"}; podrás continuar después escribiéndole{active === 1 ? "" : "s"}.
+      </p>
+      <p className="muted small">Para que terminen, solo cierra la ventana: Pilas sigue en {TRAY}, junto al reloj.</p>
+      <div className="dialog-actions">
+        <Button autoFocus onClick={() => answerQuit(false)}>
+          Seguir trabajando
+        </Button>
+        <Button variant="danger" onClick={() => answerQuit(true)}>
+          Salir y detener
+        </Button>
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -146,6 +138,7 @@ export default function App() {
 
   useEffect(() => {
     void startWork();
+    const offFocus = keepFocus();
     void appInfo()
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
@@ -165,6 +158,7 @@ export default function App() {
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
     return () => {
       off();
+      offFocus();
       offDrop();
       offDefault();
       cancelAnimationFrame(raf);
@@ -185,7 +179,8 @@ export default function App() {
     if (returned) void markBack(returned.since);
   }, [returned]);
 
-  const routeKey = "id" in route ? `${route.kind}:${route.id}` : route.kind;
+  // Elegir una rutina es navegar, pero la vista es la misma: volver a montarla perdía el lugar de la lista.
+  const routeKey = "id" in route && route.kind !== "routines" ? `${route.kind}:${route.id}` : route.kind;
   // Ventana angosta: elegir otra vista recoge el panel que salió encima.
   useEffect(() => {
     closeOverlay();
@@ -197,7 +192,8 @@ export default function App() {
   goNext.current = () => {
     const next = nextWaiting(convs.groups, activeTask());
     if (next) navigate({ kind: "task", id: next.task.id, focus: next.st === "fail" ? "delivery" : "need" });
-    else notify(convs.all.some((c) => c.st === "turn" || c.st === "fail") ? "Es la única que te espera." : "Nada te espera.");
+    else if (convs.all.some((c) => c.st === "turn" || c.st === "fail")) showNeedHere();
+    else notify("Nada te espera.");
   };
   const onNext = useCallback(() => goNext.current(), []);
   // Sin proyecto, «Nueva tarea o buscar» (⌘K). El «+» de un proyecto abre ahí una conversación nueva.
@@ -212,8 +208,18 @@ export default function App() {
   const paletteOpen = !!palette;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
+      // En Mac, Control y ⌥← son del texto (final del renglón, la palabra de antes): mientras escribes, los atajos van con ⌘.
+      const typing = MAC && isField(e.target);
+      const mod = e.metaKey || (e.ctrlKey && !typing);
+      // ⌘[ y ⌘] por lo que escriben; por su lugar, solo si ahí no están «+» ni «−», que son del tamaño. En un teclado sin
+      // corchetes a la mano, ⌥⌘← y ⌥⌘→.
+      const bracket = { "[": -1, "]": 1 }[e.key] ?? (/^[-+=_]$/.test(e.key) ? 0 : { BracketLeft: -1, BracketRight: 1 }[e.code]);
+      const way = e.shiftKey ? 0 : mod && !e.altKey ? bracket : e.altKey && (MAC && e.metaKey ? !e.ctrlKey : !mod && !typing) ? { ArrowLeft: -1, ArrowRight: 1 }[e.key] : 0;
+      if (way) {
+        e.preventDefault();
+        if (way < 0) goBack();
+        else goForward();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => (p ? null : { mode: "now" }));
       } else if (mod && !e.shiftKey && (e.key.toLowerCase() === "b" || (MAC && e.code === "KeyB"))) {
@@ -226,21 +232,17 @@ export default function App() {
         // Ctrl+J: la siguiente que te espera (otra vez: la que sigue).
         e.preventDefault();
         goNext.current();
-      } else if (mod && !e.shiftKey && !e.altKey && (e.key === "1" || e.key === "2") && document.querySelector(".panes.is-pair")) {
-        // Ctrl+1 y Ctrl+2: a la caja de la izquierda o de la derecha.
+      } else if (mod && !e.shiftKey && !e.altKey && (e.key === "1" || e.key === "2")) {
+        // Ctrl+1: a la caja. Con dos conversaciones al lado, Ctrl+1 y Ctrl+2 van a la de la izquierda y a la de la derecha.
+        const box = [...document.querySelectorAll<HTMLElement>(".compose textarea, .start-box textarea")][Number(e.key) - 1];
+        if (!box) return;
         e.preventDefault();
-        document.querySelectorAll<HTMLElement>(".panes > .pane")[Number(e.key) - 1]?.querySelector<HTMLElement>(".compose textarea")?.focus({ preventScroll: true });
+        box.focus({ preventScroll: true });
       } else if (e.key === "Escape" && !paletteOpen) {
         const p = closeOverlay();
-        if (p) document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
+        if (p) e.preventDefault(), document.getElementById(`handle-${p}`)?.focus({ preventScroll: true });
         // «Nuevo proyecto» es una vista, no un diálogo, pero Esc la cierra igual (fuera de los campos).
         else if (!e.defaultPrevented && currentRoute().kind === "new-project" && !(e.target as Element | null)?.closest?.("input, textarea, select")) closeNewProject();
-      } else if (e.altKey && e.key === "ArrowLeft") {
-        e.preventDefault();
-        goBack();
-      } else if (e.altKey && e.key === "ArrowRight") {
-        e.preventDefault();
-        goForward();
       }
     };
     // Botones laterales del ratón: atrás / adelante.
@@ -280,20 +282,34 @@ export default function App() {
       style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 4 * var(--gap) - 350px))` } as CSSProperties) : undefined}
     >
       <GlassCanvas />
+      <button type="button" className="skip" onClick={() => {
+          const first = main.current?.querySelector<HTMLElement>("[data-first]");
+          if (first) first.focus();
+          else park(main.current);
+        }}
+      >
+        Saltar al contenido
+      </button>
       {/* La orilla de arriba también arrastra la ventana. */}
       <div className="drag-edge" data-tauri-drag-region aria-hidden="true" />
       <Sidebar convs={convs} testInstance={testInstance} sideOpen={sideOpen} onNewTask={newTask} running={marcha} onRunning={() => setMarcha((v) => !v)} onNext={onNext} />
 
       <main className="main" ref={main}>
-        {error && <div className="panel-error">No pude cargar el trabajo: {error}</div>}
-        {ready && route.kind === "task" && (
+        {/* La hoja está desde el primer cuadro: lo que llega es lo de adentro. */}
+        {!ready && <div className="task lienzo" aria-busy="true" />}
+        {error && (
+          <div className="task lienzo">
+            <Empty error={cantRead("tus proyectos y tareas", error)} onRetry={() => void startWork(true)} />
+          </div>
+        )}
+        {ready && !error && route.kind === "task" && (
           <div className={`panes${pair ? " is-pair" : ""}`}>
             {left && <ConvPane key={route.id} pane="main" on={!right || beside.on === "main"} id={route.id} focus={route.focus} others={convs.all} />}
             {right && <ConvPane key={second} pane="beside" on={!left || beside.on === "beside"} id={second!} focus={beside.focus} others={convs.all} />}
           </div>
         )}
-        {ready && route.kind !== "task" && (
-          <ErrorBoundary key={routeKey} name="vista">
+        {ready && !error && route.kind !== "task" && (
+          <ErrorBoundary key={routeKey} name="vista" sheet>
             {route.kind === "home" && <HomeView convs={convs} />}
             {route.kind === "project" && <ProjectView id={route.id} tab={route.tab ?? "tasks"} />}
             {route.kind === "settings" && <SettingsView section={route.section} />}

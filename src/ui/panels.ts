@@ -48,7 +48,11 @@ function load(): Dock {
 let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, scrimOut: false, nowW: null, art: false, yielded: false, pair: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PanelState>) {
+  const was = state;
   state = { ...state, ...patch };
+  // El panel de la derecha tarda en irse y se llevaría el foco: antes, regresa al botón que lo abrió.
+  if (((was.art && !state.art) || (isPanelOpen("now", was) && !isPanelOpen("now"))) && document.activeElement?.closest(".now-panel"))
+    document.querySelector<HTMLElement>('.pane.is-on .cab-btn[data-edge="now"][aria-pressed="true"]')?.focus({ preventScroll: true });
   listeners.forEach((l) => l());
 }
 // Al cambiar el tamaño de la ventana los paneles se acomodan sin oscurecer nada.

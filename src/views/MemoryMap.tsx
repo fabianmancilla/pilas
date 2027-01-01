@@ -5,7 +5,7 @@
  * etiqueta. Al elegir un punto, la nota con sus vecinas.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
-import { Button, Icon, IconButton, notify, Segmented, StateBadge } from "../ui";
+import { Button, cantRead, Empty, IconButton, notify, Segmented, StateBadge, useRetry } from "../ui";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { memoryGraph, memoryUpdate, SIMILAR_AT, useMemoryStamp, type MemGraph, type MemNote, type MemOverview } from "../work/memory";
@@ -103,7 +103,7 @@ function layout(ids: string[], group: Map<string, number>, edges: Array<{ a: str
 export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: string; onChanged: () => void }) {
   const stamp = useMemoryStamp();
   const [graph, setGraph] = useState<MemGraph | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, n: again, retry } = useRetry();
   const [colorBy, setColorBy] = useState<ColorBy>("topic");
   const [topic, setTopic] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -124,12 +124,13 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
         setGraph(g);
         setError(null);
       },
-      (e) => alive && setError(String(e).replace(/^Error: /, "")),
+      (e) => alive && setError(cantRead("el mapa", e)),
     );
     return () => {
       alive = false;
     };
-  }, [stamp]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp, again]);
   useEffect(() => {
     setTopic(null);
     setSelected(null);
@@ -214,7 +215,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
     }
   };
 
-  if (error) return <div className="mm-scroll scroll"><div className="mm-inner"><p className="mm-error"><Icon name="alert" small /> {error}</p></div></div>;
+  if (error) return <Empty error={error} onRetry={retry} />;
   if (!graph) return <div className="mm-scroll scroll"><div className="mm-inner"><p className="mm-loading">Acomodando el mapa…</p></div></div>;
 
   const sel = selected ? byId.get(selected) : undefined;

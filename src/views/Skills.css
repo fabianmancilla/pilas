@@ -18,7 +18,6 @@
   line-height: 1.5;
   color: var(--muted);
 }
-.sk-error,
 .sk-stale {
   display: flex;
   align-items: flex-start;
@@ -27,7 +26,6 @@
   font-size: var(--fs-ui);
   color: var(--text-2);
 }
-.sk-error .ic,
 .sk-stale .ic {
   flex: none;
   margin-top: 2px;

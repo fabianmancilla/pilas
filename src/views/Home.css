@@ -138,6 +138,16 @@
   flex: 1;
   min-width: 0;
 }
+.att-list {
+  display: grid;
+  gap: 2px;
+  max-height: 160px;
+  margin-top: 6px;
+  overflow: auto;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .att-notice .muted {
   color: var(--muted);
 }

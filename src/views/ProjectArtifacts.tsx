@@ -8,25 +8,27 @@ import { SafeFrame } from "../components/SafeFrame";
 import { Viewer } from "../components/Viewer";
 import { fmtAgo } from "../components/ui";
 import { navigate } from "../nav";
-import { Icon, ViewSection } from "../ui";
+import { cantRead, Empty, Icon, useRetry, ViewSection } from "../ui";
 import { previewUrl } from "../ui/work/creations";
 import { projectArtifacts, type Artifact } from "../work/api";
 import { queueAsk } from "../work/vistaAsk";
 import "./ProjectArtifacts.css";
 
-/** Lo de este proyecto (`null` = cargando). `fresh`: cambia cuando conviene volver a preguntar. */
-export function useProjectArtifacts(projectId: string, fresh: unknown): Artifact[] | null {
+/** Lo de este proyecto (`list: null` = cargando). `fresh`: cambia cuando conviene volver a preguntar. */
+export function useProjectArtifacts(projectId: string, fresh: unknown): { list: Artifact[] | null; error: string | null; retry: () => void } {
   const [st, setSt] = useState<{ id: string; list: Artifact[] } | null>(null);
+  const { error, setError, n, retry } = useRetry();
   useEffect(() => {
     let alive = true;
     projectArtifacts(projectId)
-      .then((list) => alive && setSt({ id: projectId, list }))
-      .catch(() => alive && setSt({ id: projectId, list: [] })); // backend de antes: hasta reiniciar Pilas
+      .then((list) => alive && (setError(null), setSt({ id: projectId, list })))
+      .catch((e) => alive && setError(cantRead("lo que hay para ver", e)));
     return () => {
       alive = false;
     };
-  }, [projectId, fresh]);
-  return st?.id === projectId ? st.list : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, fresh, n]);
+  return { list: st?.id === projectId ? st.list : null, error, retry };
 }
 
 const GROUPS: Array<[string, Artifact["kind"][]]> = [
@@ -114,10 +116,15 @@ function Group({ title, items, onOpen }: { title: string; items: Artifact[]; onO
   );
 }
 
-export function ProjectArtifacts({ list }: { list: Artifact[] | null }) {
+export function ProjectArtifacts({ list, error, retry }: ReturnType<typeof useProjectArtifacts>) {
   const [open, setOpen] = useState<Artifact | null>(null);
-  if (!list) return <p className="pj-empty">Cargando…</p>;
-  if (!list.length) return <p className="pj-empty">Aquí se juntan las páginas, imágenes y documentos que dejen sus conversaciones en la carpeta del proyecto.</p>;
+  if (!list) return <Empty loading error={error} onRetry={retry} />;
+  if (!list.length)
+    return (
+      <Empty icon="preview" title="Todavía no hay nada que ver">
+        Aquí se juntan las páginas, imágenes y documentos que dejen sus conversaciones en la carpeta del proyecto.
+      </Empty>
+    );
   // Lo que pidas desde el visor va a tu mensaje en la conversación que lo hizo.
   const ask = (text: string) => {
     if (!open) return;

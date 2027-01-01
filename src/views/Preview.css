@@ -30,7 +30,6 @@
 .pv-tab[aria-selected="true"] { color: var(--text); font-weight: var(--w-name); }
 .pv-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
 .pv-tabs > .pv-pick-wrap { flex: none; margin-left: auto; padding-top: 7px; font-size: var(--fs-ui); }
-.pv-tabs > .pv-pick-wrap > .pv-menu { left: auto; right: 0; max-width: min(440px, calc(var(--now-w) - 32px)); }
 .pv--side .pv-bar { flex-wrap: wrap; row-gap: 4px; }
 .pv-pick-wrap { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
 .pv-pick { display: inline-flex; align-items: center; gap: 7px; min-width: 0; height: 32px; padding: 0 8px 0 6px; margin-left: -6px; border: 0; border-radius: var(--r-m); background: none; color: var(--text-2); cursor: pointer; }
@@ -43,11 +42,6 @@
 .pv .fpath { display: inline-flex; min-width: 0; overflow: hidden; white-space: nowrap; font: var(--fs-ui) var(--mono); }
 .pv .fdir { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .pv .fpath b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--w-name); color: var(--text); }
-.pop-menu.pv-menu { left: -6px; top: calc(100% + 4px); min-width: 320px; max-width: 460px; gap: 2px; }
-.pop-menu > .pv-mi { grid-template-columns: 74px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; height: 34px; padding: 0 10px; }
-.pop-menu > .pv-mi.is-on { background: var(--pick); }
-.pv-mi-k { font-size: var(--fs-meta); color: var(--muted); }
-.pv-mi-t { font: var(--fs-meta) var(--mono); color: var(--faint); }
 
 /* Segmentos (Vista | Código; anchos del lienzo) */
 
@@ -63,6 +57,10 @@
 .pv-frame.is-device[data-k=""]::after { display: none; }
 .pv-stage.is-flow { overflow: auto; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .pv-img { display: block; max-width: 100%; height: auto; border-radius: var(--r-m); background: var(--page); box-shadow: var(--sh-page); }
+/* «Ajustar» en el visor: entera, de ancho y de alto. */
+.viewer:not(.is-zoomed) .pv-stage:has(> .pv-img) { grid-template-rows: minmax(0, 1fr); }
+.viewer:not(.is-zoomed) .pv-stage > .pv-img { max-height: 100%; width: auto; align-self: center; }
+.viewer.is-zoomed .pv-stage:has(> .pv-img) { grid-template-rows: minmax(100%, auto); }
 .pv-doc { justify-self: center; min-width: 0; width: 100%; max-width: 760px; padding: 22px 26px; border-radius: var(--r-m); background: var(--pop); --fs: 15px; --prose: 100%; }
 .pv-stage.is-code { overflow: auto; display: block; padding: 10px 0; background: var(--code-bg); }
 .pv-code { margin: 0; font: var(--fs-ui)/1.7 var(--mono); color: var(--text-2); white-space: pre; }

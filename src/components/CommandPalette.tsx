@@ -16,6 +16,9 @@ import { toast, toastError } from "./ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { Select } from "../ui/Select";
 import { memorySearch, type MemHit } from "../work/memory";
+import { Over } from "../ui/Over";
+import { useModal } from "../ui/Dialog";
+import { sayFirst } from "../work/sent";
 
 const norm = (s: string) =>
   s
@@ -71,7 +74,10 @@ function contextProject(): string | null {
 export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | "backlog"; onClose: () => void }) {
   const projects = useWork((s) => s.projects);
   const veil = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   useFogOut(veil);
+  // Esc cierra desde cualquier parte de adentro, Tab no se sale y el foco vuelve a donde estaba.
+  useModal(box, onClose);
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null); // proyecto elegido a mano
   const [found, setFound] = useState<Task[]>([]);
@@ -127,6 +133,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
       const r = await quickStart({ message: q, projectId });
       adoptStarted(r.run);
       noteRun(r.run, r.task);
+      sayFirst(r.task.id, q);
       onClose();
       navigate({ kind: "task", id: r.task.id });
     } catch (e) {
@@ -183,18 +190,13 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
     );
 
   return (
+    <Over>
     <div ref={veil} className="palette-overlay" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Captura rápida" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={box} className="palette" role="dialog" aria-modal="true" aria-label="Captura rápida" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
         <Command
           shouldFilter={false}
           loop
           label="Captura rápida"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            }
-          }}
         >
           <Command.Input
             ref={input}
@@ -205,7 +207,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
           />
           <div className="palette-project">
             <span className="muted">Proyecto</span>
-            <span className="palette-proj" onKeyDown={(e) => e.stopPropagation()}>
+            <span className="palette-proj" onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}>
               <Select variant="quiet" ariaLabel="Dónde se crea la tarea" title="Dónde se crea la tarea" value={projectId} onChange={(v) => setChosen(v)} options={projects.map((p) => ({ value: p.id, label: p.name }))} />
             </span>
             {!chosen && suggested && suggested.id === projectId && <span className="muted small">sugerido por el texto</span>}
@@ -298,5 +300,6 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
         </Command>
       </div>
     </div>
+    </Over>
   );
 }

@@ -182,7 +182,7 @@ export function Segmented<V extends string>({
             type="button"
             role={item}
             {...(role === "tablist" ? { "aria-selected": on } : { "aria-checked": on })}
-            tabIndex={tabStop(on)}
+            tabIndex={tabStop(on || (o === options[0] && !options.some((x) => x.value === value)))}
             className={[on && "is-on", o.label === undefined && "is-icon"].filter(Boolean).join(" ") || undefined}
             title={o.title ?? (o.label === undefined ? o.ariaLabel : undefined)}
             aria-label={o.ariaLabel}
@@ -209,7 +209,7 @@ export function ViewSection({
   id,
 }: {
   title: ReactNode;
-  count?: number;
+  count?: number | string;
   end?: ReactNode;
   children: ReactNode;
   className?: string;

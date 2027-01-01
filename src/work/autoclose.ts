@@ -1,6 +1,6 @@
 /**
  * Cerrar solas las conversaciones quietas (Ajustes › Trabajo y avisos): las que ya viste, no te piden nada y
- * llevan días sin moverse. Cerrar es lo mismo que el botón: siguen en Hechas y se retoman escribiéndoles. Lo hace
+ * llevan días sin moverse. Cerrar es lo mismo que el botón: siguen en Cerradas y se retoman escribiéndoles. Lo hace
  * la ventana, y solo con Pilas al frente, para que lo veas y lo puedas deshacer.
  * `quietOnes` es puro: se prueba con `node scripts/ui/autoclose-test.ts`.
  */
@@ -23,5 +23,5 @@ export function quietOnes(convs: Conv[], days: number, now: number, seenAt: (id:
 /** El aviso, con «Deshacer». */
 export function closedText(titles: string[], days: number): string {
   const since = days === 1 ? "un día" : `${days} días`;
-  return titles.length === 1 ? `Cerré «${titles[0]}»: ${since} sin moverse.` : `Cerré ${titles.length} conversaciones con más de ${since} sin moverse. Siguen en Hechas.`;
+  return titles.length === 1 ? `Cerré «${titles[0]}»: ${since} sin moverse.` : `Cerré ${titles.length} conversaciones con más de ${since} sin moverse. Siguen en Cerradas.`;
 }

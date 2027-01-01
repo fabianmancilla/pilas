@@ -6,6 +6,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type Re
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
 import { Filo, Tag, type FiloState } from "../Badge";
+import { coverUp } from "../focus";
 import { Icon, type IconName } from "../icons";
 import { describeTool, draftText, groupSummary, operateLink, plain } from "./describe";
 import { creationKind } from "./creations";
@@ -15,7 +16,9 @@ import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { SeekContext } from "./mark";
 import { growing, useBump } from "../motion";
-import { hms, span } from "./time";
+import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "./permission";
+import { useTick } from "./tick";
+import { clock, hms, span } from "./time";
 import "./work.css";
 
 /** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
@@ -45,25 +48,6 @@ export function plainPreview(md: string): string {
     .join("\n");
 }
 
-const beats = new Set<() => void>();
-let beat: ReturnType<typeof setInterval> | undefined;
-/** Vuelve a pintar cada segundo mientras `on` (relojes de lo que corre). Un solo latido para todos: cambian juntos. */
-export function useTick(on: boolean) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!on) return;
-    const f = () => tick((n) => n + 1);
-    beats.add(f);
-    beat ??= setInterval(() => beats.forEach((b) => b()), 1000);
-    return () => {
-      beats.delete(f);
-      if (beats.size) return;
-      clearInterval(beat);
-      beat = undefined;
-    };
-  }, [on]);
-}
-
 export function fmtDur(ms: number | undefined): string {
   // 0 = no se sabe (conversaciones viejas leídas del archivo sin hora de cada resultado).
   if (ms === undefined || ms <= 0) return "";
@@ -72,15 +56,6 @@ export function fmtDur(ms: number | undefined): string {
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
 }
-/** Reloj de la línea de estado: 0:42, 12:05, 1:02:10. */
-export function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const mm = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
-}
-
 const toolMs = (t: ToolItem) => t.durationMs ?? Date.now() - t.startedAt - (t.waitedMs ?? 0);
 const OUT_LINES = 12;
 const LIVE_LINES = 6;
@@ -465,10 +440,6 @@ export function ThoughtFoot({ text }: { text: string }) {
   );
 }
 
-/** Las opciones que manda el guardián (engine/extensions/permissions.ts › OPTIONS). */
-export const PERM_ONCE = "Permitir una vez";
-export const PERM_SESSION = "Permitir en esta sesión";
-export const PERM_DENY = "Rechazar";
 const CONFIRM_YES = "Sí, hazlo";
 const CONFIRM_NO = "No";
 /** «El agente principal quiere crear la rutina «X»» → «Crear la rutina «X»» (quién lo pide no importa: es tu chat). */
@@ -476,12 +447,6 @@ const CONFIRM_ASKS = (what: string) => {
   const s = what.replace(/^.*? quiere /, "");
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
-
-/** «🔐 Pilas quiere publicar en origin:\ngit push origin main» → quién, qué y el detalle. */
-export function parsePermission(title: string): { what: string; detail: string } {
-  const [head, ...rest] = title.replace(/^🔐\s*/, "").split("\n");
-  return { what: head.replace(/:\s*$/, ""), detail: rest.join("\n").trim() };
-}
 
 /** Un permiso: donde ocurrió, en ámbar, como una decisión (renglones: permitir una vez, en esta tarea, no). Sin «en
  *  esta sesión» (`options`) es el sí a algo en particular, como una rutina nueva: se confirma leyendo lo que hará. */
@@ -537,7 +502,7 @@ const STATUS: Record<StatusTone, [FiloState, string]> = {
   need: ["turn", "Te necesita"],
   review: ["done", "Entregó"],
   fail: ["fail", "Falló"],
-  ok: ["done", "Hecha"],
+  ok: ["done", "Cerrada"],
   queued: ["queue", "En cola"],
   idle: ["queue", "Lista"],
 };
@@ -583,6 +548,18 @@ export function PlanDots({ total, done }: { total: number; done: number }) {
 
 /** Toda la salida de un paso, encima de la conversación (sin barras dentro de barras). Esc cierra. */
 export function OutputViewer({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const out = useRef<HTMLPreElement>(null);
+  // Las flechas lo recorren desde que abre; al cerrar, sigues donde estabas.
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    const free = coverUp(box.current, ".task");
+    out.current?.focus({ preventScroll: true });
+    return () => {
+      free();
+      if (from?.isConnected) from.focus({ preventScroll: true });
+    };
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -594,7 +571,7 @@ export function OutputViewer({ title, text, onClose }: { title: string; text: st
     return () => window.removeEventListener("keydown", key, true);
   }, [onClose]);
   return (
-    <div className="outview" role="dialog" aria-label={title}>
+    <div className="outview" ref={box} role="dialog" aria-label={title}>
       <div className="outview-head">
         <b>{title}</b>
         <Button size="sm" onClick={() => void navigator.clipboard?.writeText(text)}>
@@ -604,7 +581,9 @@ export function OutputViewer({ title, text, onClose }: { title: string; text: st
           Cerrar
         </Button>
       </div>
-      <pre className="out">{text}</pre>
+      <pre className="out" ref={out} tabIndex={0}>
+        {text}
+      </pre>
     </div>
   );
 }
@@ -617,7 +596,7 @@ export function MoreMenu({ options, disabled, label = "Más acciones", below }: 
     // En una fila que se abre con un clic, elegir una acción no abre la fila.
     <span className="more-menu" onClick={(e) => e.stopPropagation()}>
       <IconButton icon="dots" label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)} />
-      {open && <PopMenu below={below} options={options.map((o) => ({ ...o, onSelect: () => (setOpen(false), o.onSelect()) }))} onClose={() => setOpen(false)} />}
+      {open && <PopMenu below={below} options={options} onClose={() => setOpen(false)} />}
     </span>
   );
 }

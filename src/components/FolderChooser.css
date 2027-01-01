@@ -28,14 +28,8 @@
   justify-content: flex-start;
 }
 .fc-empty {
-  margin: 6px 8px;
+  margin: 6px 0;
   font-size: var(--fs-ui);
-  color: var(--muted);
-}
-.fc-note {
-  margin: 0;
-  font-size: var(--fs-ui);
-  line-height: 1.45;
   color: var(--muted);
 }
 

@@ -39,8 +39,12 @@
 .mr-head b span { display: inline-block; }
 .mr-sum { min-width: 0; overflow-wrap: anywhere; }
 .mr-body { max-height: min(44vh, 372px); overflow: auto; padding-bottom: 4px; scrollbar-width: thin; }
-/* La conversación baja lo que ocupa la bandeja (`--tray-h`, medida en RunningTray): el final nunca queda detrás. */
-.task .stream.conv-scroll { padding-bottom: calc(190px + var(--tray-h, 0px)); }
+/* La conversación y Cambios bajan lo que ocupa la caja (`--dock-h`, con su bandeja, su permiso o un borrador largo): ni el final
+   ni lo que recibe el foco quedan detrás. */
+.task .stream:is(.conv-scroll, .results-stream) {
+  padding-bottom: max(190px + var(--tray-h, 0px), var(--dock-h, 156px) + 34px);
+  scroll-padding-block: calc(var(--cab-pad, 0px) + 12px) calc(var(--dock-h, 120px) + 24px);
+}
 /* En Contexto va alineada con los demás renglones del panel. */
 .ctx-running { padding: 0 6px; }
 .ctx-running .mr-force, .ctx-running .mr-detail { margin-left: 0; }

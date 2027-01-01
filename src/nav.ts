@@ -81,6 +81,20 @@ export const useBeside = () => useSyncExternalStore(subscribe, () => beside);
 const activeId = () => (current.kind !== "task" ? null : beside.shown && beside.on === "beside" ? beside.id : current.id);
 export const activeTask = activeId;
 export const useActiveTask = () => useSyncExternalStore(subscribe, activeId);
+/** ¿La tienes a la vista, sola o al lado? */
+export const onScreen = (id: string) => current.kind === "task" && (current.id === id || (beside.shown && beside.id === id));
+
+/** Las secciones de Ajustes, en el orden de su índice. */
+export const SETTINGS_SECTIONS: Array<[SettingsSection, string]> = [
+  ["general", "General"],
+  ["permissions", "Permisos"],
+  ["models", "Modelos y gasto"],
+  ["connectors", "Conectores"],
+  ["telegram", "Telegram"],
+  ["blocks", "Bloques"],
+  ["desktop", "Escritorio"],
+  ["pi", "Motor"],
+];
 
 /** Los enlaces que escriben las herramientas de Pilas (src-tauri/src/operate.rs): `pilas://rutina/rt-…`. */
 export function routeOf(href: string | undefined): Route | null {
@@ -125,6 +139,14 @@ export function goForward() {
   current = r;
   emit();
 }
+
+let showNeed: (() => void) | null = null;
+/** La conversación que usas enseña lo que te pide aunque ya estés en ella (⌘J). */
+export function onShowNeed(f: () => void) {
+  showNeed = f;
+  return () => void (showNeed === f && (showNeed = null));
+}
+export const showNeedHere = () => showNeed?.();
 
 /** Ruta actual fuera de React (p. ej. para sugerir el proyecto en Ctrl+K). */
 export const currentRoute = () => current;

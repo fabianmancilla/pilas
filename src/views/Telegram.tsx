@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Section, toastError } from "../components/ui";
-import { Button, notify } from "../ui";
+import { Button, notify, SettingRow, Switch } from "../ui";
 import {
   setSetting,
   telegramClearToken,
@@ -278,15 +278,24 @@ export function TelegramSection() {
         ) : (
           <p className="con-none">Todavía ningún chat. Empareja el tuyo para empezar.</p>
         )}
-        <label className="setting-row tg-alerts">
-          <span>También llegan a Telegram los permisos y preguntas que detienen una tarea arrancada en la Mac (con botones para responder), y sus fallas.</span>
-          <input type="checkbox" checked={status.alerts} disabled={!!busy} onChange={(e) => void toggle("alerts", TELEGRAM_ALERTS_KEY, e.target.checked)} />
-        </label>
+      </Section>
+
+      <Section title="Avisos por Telegram">
+        <SettingRow
+          label="Avisar de las tareas de la Mac"
+          htmlFor="tg-alerts"
+          help="Los permisos y preguntas que detienen una tarea arrancada en la Mac llegan con botones para responder. También sus fallas."
+        >
+          <Switch id="tg-alerts" checked={status.alerts} disabled={!!busy} onChange={(on) => void toggle("alerts", TELEGRAM_ALERTS_KEY, on)} />
+        </SettingRow>
         {status.alerts && (
-          <label className="setting-row tg-alerts">
-            <span>Solo cuando no estoy en la computadora: esperan mientras la uses y llegan si pasas 2 minutos sin tocarla y nadie los atendió. Lo de tus conversaciones de Telegram llega siempre.</span>
-            <input type="checkbox" checked={status.awayOnly} disabled={!!busy} onChange={(e) => void toggle("awayOnly", TELEGRAM_AWAY_KEY, e.target.checked)} />
-          </label>
+          <SettingRow
+            label="Solo cuando no estoy en la computadora"
+            htmlFor="tg-away"
+            help="Esperan mientras la uses y llegan si pasas 2 minutos sin tocarla y nadie los atendió. Lo de tus conversaciones de Telegram llega siempre."
+          >
+            <Switch id="tg-away" checked={status.awayOnly} disabled={!!busy} onChange={(on) => void toggle("awayOnly", TELEGRAM_AWAY_KEY, on)} />
+          </SettingRow>
         )}
       </Section>
 

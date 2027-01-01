@@ -186,42 +186,6 @@
   font-weight: var(--w-read);
 }
 
-/* Interruptor: carril tallado y perilla en relieve */
-.sw {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-m);
-  background: var(--well-bg);
-  box-shadow: var(--sh-well);
-  cursor: pointer;
-  transition: background var(--t-quick);
-}
-.sw::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--knob);
-  box-shadow: var(--sh-knob);
-  transition: transform var(--t-quick) var(--ease-out);
-}
-.sw[aria-checked="true"] {
-  background: var(--text-2);
-  box-shadow: var(--kp-edge-on);
-}
-.sw[aria-checked="true"]::after {
-  transform: translateX(14px);
-}
-.sw:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 @media (max-width: 1100px) {
   .m-row {

@@ -2,6 +2,8 @@
  * Todos los atajos, para la hoja de ⌘/ (ShortcutSheet.tsx). Se escriben como en Windows (keys.ts los traduce).
  * `node scripts/ui/hoja-atajos-test.ts` revisa que ninguna tecla que anuncia un botón falte aquí.
  */
+import { MAC } from "./keys.ts";
+
 export type Shortcut = { keys: string[]; what: string };
 export type ShortcutGroup = { title: string; items: Shortcut[] };
 
@@ -12,7 +14,14 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ["Ctrl K"], what: "Nueva tarea o buscar" },
       { keys: ["Ctrl J"], what: "Ir a la siguiente que te espera" },
       { keys: ["Ctrl B"], what: "Menú completo o solo íconos" },
-      { keys: ["Alt ←", "Alt →"], what: "Atrás y adelante" },
+      ...(MAC
+        ? [
+            { keys: ["Ctrl Alt ←", "Ctrl Alt →"], what: "Atrás y adelante (también ⌘[ y ⌘])" },
+            { keys: ["Alt ←", "Alt →"], what: "Lo mismo, si no estás escribiendo" },
+            { keys: ["Alt Tab"], what: "De campo en campo, sin pasar por los botones" },
+          ]
+        : [{ keys: ["Alt ←", "Alt →"], what: "Atrás y adelante (también Ctrl+[ y Ctrl+])" }]),
+      { keys: ["Ctrl 1"], what: "Ir a la caja de escribir" },
       { keys: ["Ctrl Z"], what: "Deshacer lo del último aviso" },
       { keys: ["Ctrl /"], what: "Esta hoja" },
     ],
@@ -22,10 +31,11 @@ export const SHORTCUTS: ShortcutGroup[] = [
     items: [
       { keys: ["Ctrl F"], what: "Buscar en ella y ver sus turnos" },
       { keys: ["Ctrl Alt B"], what: "Abrir o guardar la Ficha" },
-      { keys: ["Ctrl Shift Enter"], what: "Cerrarla (queda en Hechas)" },
-      { keys: ["1–9"], what: "Elegir una respuesta cuando te pregunta" },
+      { keys: ["Ctrl Shift Enter"], what: "Cerrarla (queda en Cerradas)" },
+      { keys: ["1–9"], what: "En la caja, elegir una respuesta (Enter la manda)" },
+      { keys: ["Ctrl Enter", "Esc"], what: "Permitir una vez o no permitir, con la caja vacía" },
       { keys: ["Ctrl clic"], what: "En el menú: abrirla al lado" },
-      { keys: ["Ctrl 1", "Ctrl 2"], what: "Con dos al lado: ir a la izquierda o a la derecha" },
+      { keys: ["Ctrl 2"], what: "Con dos al lado: ir a la de la derecha" },
     ],
   },
   {
@@ -50,7 +60,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     title: "Tareas de un proyecto",
     items: [
       { keys: ["Enter"], what: "Abrir" },
-      { keys: ["E"], what: "Marcar hecha" },
+      { keys: ["E"], what: "Cerrarla" },
       { keys: ["X"], what: "Elegir varias" },
     ],
   },

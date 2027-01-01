@@ -29,7 +29,7 @@
   flex-direction: column;
 }
 .mm-main > .mm-card,
-.mm-main > .mm-error {
+.mm-main > .void.is-line {
   margin: 12px 20px 0;
 }
 .mm-scopes {
@@ -561,9 +561,8 @@
   box-shadow: inset 0 0 0 1px var(--pick);
 }
 .mm-check {
-  margin: 3px 0 0;
-  accent-color: var(--text-2);
-  opacity: 0.35;
+  margin: 2px 0 0;
+  opacity: 0.5;
 }
 .mm-row:hover .mm-check,
 .mm-row.is-checked .mm-check,
@@ -840,11 +839,6 @@
   gap: 6px;
   font-size: var(--fs-ui);
   color: var(--text-2);
-}
-.mm-opt input,
-.mm-bring-row input,
-.mm-bring-head input {
-  accent-color: var(--text-2);
 }
 .mm-checks {
   display: grid;

@@ -5,7 +5,7 @@
  * carpeta que Pilas le hará a la vista mientras escribes el nombre. Nada se crea hasta el botón, y
  * crear se puede deshacer. No es un diálogo: es una vista más, y Esc o la × regresan a donde estabas.
  */
-import { MAC } from "../ui/keys";
+import { MAC, TRAY } from "../ui/keys";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { canGoBack, currentRoute, goBack, navigate } from "../nav";
 import {
@@ -190,7 +190,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
           <p className="np-lead">
             Cada proyecto trabaja en una carpeta: ahí Pilas lee, crea y cambia archivos. Puede ser una que ya tienes o una nueva que Pilas le hace.
           </p>
-          {restart && <p className="np-restart">Reinicia Pilas para terminar de actualizarla: en la bandeja, Salir, y ábrela otra vez.</p>}
+          {restart && <p className="np-restart">Reinicia Pilas para terminar de actualizarla: en {TRAY}, Salir, y ábrela otra vez.</p>}
           <div className="np-cards">
             <section ref={openCard} className="np-card" aria-labelledby="np-open-title">
               <h2 id="np-open-title">

@@ -88,3 +88,12 @@ export const agoShort = (ms: number) => `hace ${span(ms)}`;
 
 /** Un hueco así o más largo entre dos cosas de la conversación se marca («2 h después»). */
 export const GAP_MS = 15 * 60_000;
+
+/** Reloj de la línea de estado: 0:42, 12:05, 1:02:10. */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}

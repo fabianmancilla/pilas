@@ -63,6 +63,14 @@ function view(id: string): RunView {
   return v;
 }
 
+/** Lee del disco lo que ya se dijo. */
+const pull = (v: RunView, file: string) =>
+  void readSession(file)
+    .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
+    .catch((e) => v.dispatch({ type: "lost", error: String(e) }));
+/** «Reintentar», cuando no se pudo. */
+export const reread = (run: Run) => run.sessionFile && pull(view(run.id), run.sessionFile);
+
 /**
  * Una ejecución recién creada con `attach` (Ctrl+K, ▶ Ejecutar, otro intento): su vista nace
  * completa. Al continuar una conversación vieja, primero se carga lo anterior del disco.
@@ -74,11 +82,8 @@ export function adoptStarted(run: Run, previousSession?: string | null) {
   v.runState = run.state;
   v.cwd = run.cwd;
   v.dispatch({ type: "runState", state: run.state });
-  if (previousSession) {
-    void readSession(previousSession)
-      .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
-      .catch(() => undefined);
-  }
+  if (previousSession) pull(v, previousSession);
+  else v.dispatch({ type: "read" });
 }
 
 /** Respuesta a un diálogo dada fuera del chat (Inicio): quitar su tarjeta. */
@@ -95,6 +100,7 @@ export function routeRunEvent(ev: AppEvent) {
       if (!v.attached) {
         v.attached = true;
         v.fresh = true;
+        v.dispatch({ type: "read" });
       }
       v.dispatch({ type: "bridge", ev: { kind: "event", data: ev.data } });
       return;
@@ -151,13 +157,11 @@ export function useRunView(run: Run | null): State | null {
     }
     if (!v.fresh) {
       v.fresh = true;
-      v.dispatch({ type: "clear" });
+      // Al volver a una conversación, lo que ya se veía se queda mientras se lee otra vez: vaciarla un instante parecía recarga.
+      v.dispatch({ type: "clear", keep: !!sessionFile });
       v.dispatch({ type: "runState", state: run.state });
-      if (sessionFile) {
-        void readSession(sessionFile)
-          .then((s) => v.dispatch({ type: "hydrate", messages: s.messages, subagents: s.subagents }))
-          .catch((e) => v.dispatch({ type: "notice", text: `No pude abrir la conversación: ${e}`, tone: "error" }));
-      }
+      if (sessionFile) pull(v, sessionFile);
+      else v.dispatch({ type: "read" });
     }
     return () => {
       v.open--;

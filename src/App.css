@@ -50,13 +50,11 @@ kbd {
 .tool-waiting .tool-time { color: var(--warn); font-family: inherit; font-weight: var(--w-read); }
 @keyframes pulse { 50% { opacity: 0.3; } }
 
-.chat, .side {
+/* Sin fondo propio: el vidrio se dibuja detrás del HTML y una capa aquí apagaría todo lo de la conversación. */
+.chat {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--r-l);
 }
 
 .stream { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }

@@ -4,16 +4,17 @@
  * Skills (memoria, skills y retrospectivas) e Historial; Ruta (F4.2), Artifacts y Rutinas aparecen cuando las usas.
  */
 import { StartBox } from "../components/StartBox";
-import { Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
+import { cantRead, Empty, useRetry, Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
 import { workerLabel } from "../work/workers";
+import { busyLayer, useRows } from "../ui/focus";
 import { combo } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
 import { ProjectArtifacts, useProjectArtifacts } from "./ProjectArtifacts";
-import { NowProgress, RoadmapView, useMilestones } from "./Roadmap";
+import { NowProgress, RoadmapView, useMilestonesRead } from "./Roadmap";
 import {
   costsByProject,
   fmtUsd,
@@ -23,7 +24,6 @@ import {
   ownCost,
   localDate,
   permissionsGlobal,
-  runAccept,
   taskRun,
   updateProject,
   GENERAL,
@@ -40,7 +40,7 @@ import { ProjectSkills } from "./Skills";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
-import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, putAway, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, toast, toastError } from "../components/ui";
 
 type Mode = "list" | "board";
@@ -48,7 +48,7 @@ type Mode = "list" | "board";
 const MOVE_TARGETS: Array<[TaskStatus, string]> = [
   ["backlog", "Backlog"],
   ["next", "Siguiente"],
-  ["done", "Hecha"],
+  ["done", "Cerrar"],
   ["archived", "Archivar"],
 ];
 
@@ -59,7 +59,9 @@ function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
     <MoreMenu
       label={`Más acciones de «${task.title}»`}
       disabled={busy}
-      options={MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: s === "archived" ? label : s === "done" ? "Marcar hecha" : `Mover a ${label.toLowerCase()}`, onSelect: () => void moveTaskNoted(task.id, s).catch(toastError) }))}
+      options={[
+        ...MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: s === "archived" || s === "done" ? label : `Mover a ${label.toLowerCase()}`, onSelect: () => void (s === "archived" || s === "done" ? putAway([task], s) : moveTaskNoted(task.id, s)).catch(toastError) })),
+      ]}
     />
   );
 }
@@ -88,25 +90,20 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
   const when = fmtAgo(task.status === "done" ? task.doneAt : (run?.endedAt ?? task.updatedAt));
   // Cerrar sin ceremonia: en una conversación entregada, la marca de hecha aparece al pasar el ratón (o con E).
   const canDone = task.status !== "done" && task.status !== "archived" && (!run || run.state === "review" || run.state === "stopped" || run.state === "failed");
-  const done = () => {
-    if (run && run.state === "review") void runAccept(run.id).then((r) => noteRun(r.run, r.task)).then(() => toast("Conversación hecha.")).catch(toastError);
-    else void moveTaskNoted(task.id, "done").then(() => toast("Tarea hecha.")).catch(toastError);
-  };
+  const done = () => void putAway([task], "done");
   return (
-    <div
+    <li
       className={`pj-row${sel?.selected ? " is-selected" : ""}${sel?.selecting ? " is-selecting" : ""}`}
-      role="button"
-      tabIndex={0}
-      aria-selected={sel ? sel.selected : undefined}
+      data-row
+      data-flip={task.id}
       onClick={(e) => (sel?.selecting && (e.ctrlKey || e.metaKey || e.shiftKey) ? sel.onSelect(e.shiftKey) : navigate({ kind: "task", id: task.id }))}
       onKeyDown={(e) => {
-        // Enter en uno de sus botones es de ese botón.
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter") navigate({ kind: "task", id: task.id });
-        else if (e.key === "e" && e.target === e.currentTarget && canDone) {
+        // Las teclas del renglón son de su título; en sus botones, de cada botón.
+        if (!(e.target as HTMLElement).matches(".pj-open") || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === "e" && canDone) {
           e.preventDefault();
-          done();
-        } else if (sel && (e.key === "x" || e.key === " ") && e.target === e.currentTarget) {
+          if (!e.repeat) done(); // dejarla apretada cerraba una tras otra
+        } else if (sel && (e.key.toLowerCase() === "x" || e.key === " ")) {
           e.preventDefault();
           sel.onSelect(e.shiftKey);
         }
@@ -128,7 +125,9 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
       )}
       <Glyph task={task} run={run} />
       <span className="pj-main">
-        <span className="pj-title">{task.title}</span>
+        <button type="button" className="pj-title pj-open" data-first aria-keyshortcuts={[canDone && "E", sel && "X"].filter(Boolean).join(" ") || undefined}>
+          {task.title}
+        </button>
         {sub && <span className="pj-sub">{sub}</span>}
       </span>
       {milestone && (
@@ -155,7 +154,8 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
           <IconButton
             className="pj-act is-done"
             icon="check"
-            label="Marcar hecha"
+            label="Cerrar"
+            aria-label={`Cerrar «${task.title}»`}
             kbd="E"
             onClick={(e) => {
               e.stopPropagation();
@@ -167,6 +167,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
           className={`pj-act is-sun${task.today ? " is-on" : ""}`}
           icon="sun"
           label={task.today ? "Quitar de Hoy" : "Para hoy"}
+          aria-label={`Para hoy: «${task.title}»`}
           aria-pressed={task.today}
           onClick={(e) => {
             e.stopPropagation();
@@ -178,6 +179,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
             className="pj-act is-run"
             icon="play"
             label="Ejecutar ahora (su contexto va en el primer mensaje)"
+            aria-label={`Ejecutar «${task.title}»`}
             onClick={(e) => {
               e.stopPropagation();
               void runTask(task);
@@ -186,7 +188,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
         )}
         <MoveMenu task={task} run={run} />
       </span>
-    </div>
+    </li>
   );
 }
 
@@ -230,7 +232,7 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
         variant="primary"
         icon="play"
         disabled={busy || runnable.length === 0}
-        title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están hechas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
+        title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están cerradas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
         onClick={() => void runAll()}
       >
         {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
@@ -242,7 +244,9 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
         {bulkOpen && (
           <PopMenu
             below
-            options={MOVE_TARGETS.map(([s, label]) => ({ key: s, label, onSelect: () => void each(movable, (t) => moveTaskNoted(t.id, s)).then(clear) }))}
+            options={[
+              ...MOVE_TARGETS.map(([s, label]) => ({ key: s, label, onSelect: () => void (s === "archived" || s === "done" ? putAway(movable, s) : each(movable, (t) => moveTaskNoted(t.id, s))).then(clear) })),
+            ]}
             onClose={() => setBulkOpen(false)}
           />
         )}
@@ -286,7 +290,7 @@ function useSelection(order: string[]) {
   }, [order.join(",")]);
   useEffect(() => {
     if (!sel.size) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSel(new Set());
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busyLayer() && setSel(new Set());
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [sel.size]);
@@ -303,13 +307,24 @@ function useSelection(order: string[]) {
     });
     anchor.current = id;
   };
-  return { sel, toggle, clear: () => setSel(new Set()) };
+  const clear = () => {
+    setSel(new Set());
+    // La barra se va con el foco adentro: sigues en el renglón donde ibas.
+    if (document.activeElement?.closest(".pj-selbar")) (document.querySelector<HTMLElement>(`[data-flip="${anchor.current}"] .pj-open`) ?? document.querySelector<HTMLElement>(".pj-row .pj-open"))?.focus({ preventScroll: true });
+  };
+  return { sel, toggle, clear };
 }
 
 type MsName = (t: Task) => string | undefined;
 
-function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
-  const [allDone, setAllDone] = useState(false);
+/** Hasta cuántas cerradas o archivadas se piden: una de más dice si hay más. */
+const PAGE = 40;
+/** Cuántas cerradas caben en el tablero antes de mandar a la lista. */
+const LANE = 15;
+
+function ListView({ tasks, done, archived, runFor, today, msName, whole, onMore }: { tasks: Task[]; done: Task[]; archived: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName; /** Llegaste a ver todas las cerradas. */ whole?: boolean; /** Pedir más cerradas. */ onMore?: () => void }) {
+  const [allDone, setAllDone] = useState(!!whole);
+  const [gone, setGone] = useState(false);
   // Por momento: lo que se mueve o te espera, lo entregado, lo que sigue y lo cerrado.
   const asks = (t: Task) => ["needs_you", "failed"].includes(runFor(t)?.state ?? "");
   const running = (t: Task) => !!runFor(t) && isActive(runFor(t)!);
@@ -317,34 +332,55 @@ function ListView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done:
   const now = [...by(asks), ...by((t) => !asks(t) && running(t))];
   const open = (t: Task) => !now.includes(t);
   const closed = allDone ? done : done.slice(0, 5);
-  const groups: Array<[string, Task[], number]> = [
+  const groups: Array<[string, Task[], number | string]> = [
     ["Ahora", now, now.length],
     ["Entregadas", by((t) => open(t) && (t.status === "doing" || t.status === "review")), 0],
     ["Siguiente", by((t) => open(t) && t.status === "next"), 0],
     ["Backlog", by((t) => open(t) && t.status === "backlog"), 0],
-    ["Cerradas", closed, done.length],
+    ["Cerradas", closed, onMore ? `${done.length}+` : done.length],
   ];
   const order = groups.flatMap(([, items]) => items).map((t) => t.id);
   const { sel, toggle, clear } = useSelection(order);
   const selectable = (t: Task): Selectable => ({ selected: sel.has(t.id), selecting: sel.size > 0, onSelect: (range) => toggle(t.id, range) });
   const picked = [...tasks, ...done].filter((t) => sel.has(t.id));
+  const box = useRef<HTMLDivElement>(null);
+  const onRowKey = useRows(box, ".pj-open");
   return (
-    <div className="pj-list">
+    <div className="pj-list" ref={box} onKeyDown={onRowKey}>
       {groups.map(([label, items, count]) =>
         items.length === 0 ? null : (
           <ViewSection key={label} title={label} count={count || items.length}>
-            <div className="pj-rows">
+            <ul className="pj-rows">
               {items.map((t) => (
                 <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
               ))}
-            </div>
+            </ul>
             {label === "Cerradas" && done.length > 5 && (
-              <button type="button" className="linkbtn pj-more" aria-expanded={allDone} onClick={() => setAllDone((v) => !v)}>
-                {allDone ? "Ver menos" : `${done.length - 5} más`}
+              <button type="button" className="linkbtn pj-more" data-flip="mas" aria-expanded={allDone} onClick={() => setAllDone((v) => !v)}>
+                {allDone ? "Ver menos" : onMore ? "Ver más" : `${done.length - 5} más`}
+              </button>
+            )}
+            {label === "Cerradas" && allDone && onMore && (
+              <button type="button" className="linkbtn pj-more" onClick={onMore}>
+                Traer más
               </button>
             )}
           </ViewSection>
         ),
+      )}
+      {archived.length > 0 && (
+        <ViewSection title="Archivadas" count={archived.length > PAGE ? `${PAGE}+` : archived.length}>
+          {gone && (
+            <ul className="pj-rows">
+              {archived.slice(0, PAGE).map((t) => (
+                <TaskRow key={t.id} task={t} run={runFor(t)} today={today} milestone={msName(t)} />
+              ))}
+            </ul>
+          )}
+          <button type="button" className="linkbtn pj-more" data-flip="archivadas" aria-expanded={gone} onClick={() => setGone((v) => !v)}>
+            {gone ? "Ocultar" : "Ver"}
+          </button>
+        </ViewSection>
       )}
       {picked.length > 0 && <SelectionBar tasks={picked} runFor={runFor} clear={clear} />}
     </div>
@@ -360,9 +396,11 @@ const BOARD: Array<[TaskStatus, string, boolean]> = [
 ];
 
 /** Tablero: arrastrar entre Backlog, Siguiente y Cerradas (En curso y Entregadas los pone el sistema). */
-function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done: Task[]; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
+function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task[]; done: Task[]; /** Hay más cerradas que las que caben aquí. */ onMore?: () => void; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [drag, setDrag] = useState<Task | null>(null);
   const [over, setOver] = useState<{ status: TaskStatus; before: string | null } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const onRowKey = useRows(box, ".pj-open");
   const cols = useMemo(() => {
     const m: Record<string, Task[]> = {};
     for (const [s] of BOARD) m[s] = s === "done" ? done : tasks.filter((t) => t.status === s);
@@ -390,7 +428,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
   }
 
   return (
-    <div className="lanes pj-board">
+    <div className="lanes pj-board" ref={box} onKeyDown={onRowKey}>
       {BOARD.map(([status, label, droppable]) => {
         const items = cols[status];
         const canDrop = droppable && !!drag;
@@ -410,7 +448,7 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
             }}
           >
             <div className="lane-head">
-              {label} <span className="vsec-count">{items.length}</span>
+              {label} <span className="vsec-count">{status === "done" && onMore ? `más de ${items.length}` : items.length}</span>
             </div>
             {items.map((t) => {
               const run = runFor(t);
@@ -420,6 +458,8 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               return (
                 <div
                   key={t.id}
+                  data-row
+                  data-flip={t.id}
                   className={`lane-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
                   draggable={!locked}
                   title={locked ? "Trabajando: no se puede mover" : undefined}
@@ -447,7 +487,9 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
                 >
                   <div className="pj-card-top">
                     <Glyph task={t} run={run} />
-                    <span className="pj-card-title">{t.title}</span>
+                    <button type="button" className="pj-open" data-first>
+                      <span className="pj-card-title">{t.title}</span>
+                    </button>
                   </div>
                   {(run || due || t.today || ms) && (
                     <div className="pj-card-meta">
@@ -473,6 +515,11 @@ function BoardView({ tasks, done, runFor, today, msName }: { tasks: Task[]; done
               );
             })}
             {items.length === 0 && <div className="lane-empty">{droppable ? "Suelta aquí" : "Nada aquí"}</div>}
+            {status === "done" && onMore && (
+              <button type="button" className="linkbtn lane-more" onClick={onMore}>
+                Ver todas en la lista
+              </button>
+            )}
           </div>
         );
       })}
@@ -571,21 +618,23 @@ function ProjectFicha({ project }: { project: Project }) {
   );
 }
 
-/** Cuántas rutinas tiene (`null` = cargando): sin ninguna, su pestaña no se ve. */
-function useRoutineCount(projectId: string): number | null {
+/** Cuántas rutinas tiene (`null` = cargando, o no se pudo): sin ninguna, su pestaña no se ve. */
+function useRoutineCount(projectId: string): { n: number | null; failed: boolean } {
   const rev = useWork((s) => s.routines.rev);
   const [n, setN] = useState<number | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
     setN(null);
+    setFailed(false);
     void listRoutines(projectId)
       .then((r) => alive && setN(r.routines.length))
-      .catch(() => alive && setN(0));
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
   }, [projectId, rev]);
-  return n;
+  return { n, failed };
 }
 
 /** Lo que el proyecto todavía no usa: se agrega cuando hace falta. */
@@ -627,12 +676,18 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
   const version = useWork((s) => s.tasksVersion);
   const runs = useWork((s) => s.runs);
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const fail = useRetry();
   const [done, setDone] = useState<Task[]>([]);
+  const [archived, setArchived] = useState<Task[]>([]);
+  const [want, setWant] = useState(PAGE);
   const [mode, setModeState] = useState<Mode>(() => (localStorage.getItem(`pilas:vista:${id}`) as Mode) || "list");
+  const [whole, setWhole] = useState(false);
   const [ficha, setFicha] = useState(false);
   const [adding, setAdding] = useState(false);
   const routines = useRoutineCount(id);
   const artifacts = useProjectArtifacts(id, version);
+  // Las pestañas que tenía la última vez se pintan desde el primer cuadro: si esperan a su cuenta, se corren bajo el ratón.
+  const had = useMemo(() => (localStorage.getItem(`pilas:pestanas:${id}`) ?? "").split(","), [id]);
   const today = localDate();
   const loadedFor = useRef(id);
 
@@ -641,6 +696,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     if (loadedFor.current !== id) {
       loadedFor.current = id;
       setTasks(null);
+      setWant(PAGE);
       setFicha(false);
       setAdding(false);
     }
@@ -649,42 +705,58 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
     let alive = true;
     void Promise.all([
       listTasks({ projectId: id, statuses: ["doing", "review", "next", "backlog"] }),
-      listTasks({ projectId: id, statuses: ["done"], recent: true, limit: 40 }),
+      listTasks({ projectId: id, statuses: ["done"], recent: true, limit: want + 1 }),
+      listTasks({ projectId: id, statuses: ["archived"], recent: true, limit: PAGE + 1 }),
     ])
-      .then(([open, d]) => {
+      .then(([open, d, gone]) => {
         if (!alive) return;
         setTasks(open);
         setDone(d);
+        setArchived(gone);
+        fail.setError(null);
       })
-      .catch(toastError);
+      .catch((e) => alive && fail.setError(cantRead("las conversaciones", e)));
     return () => {
       alive = false;
     };
-  }, [id, version]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, version, fail.n, want]);
 
   const setMode = (m: Mode) => {
     setModeState(m);
+    setWhole(false);
     localStorage.setItem(`pilas:vista:${id}`, m);
   };
   const runFor = (t: Task) => openRunOfTask(runs, t.id);
-  const milestones = useMilestones(id);
+  const route = useMilestonesRead(id);
+  const milestones = route.list;
   const msTitles = useMemo(() => new Map((milestones ?? []).map((m) => [m.id, m.title])), [milestones]);
   const msName: MsName = (t) => (t.milestoneId ? msTitles.get(t.milestoneId) : undefined);
+  /** Lo que ya usa (`null` = aún no se sabe). */
+  const inUse: Partial<Record<ProjectTab, boolean | null>> = { route: milestones && milestones.length > 0, artifacts: artifacts.list && artifacts.list.length > 0, routines: routines.n === null ? null : routines.n > 0 };
+  /** Lo que no se pudo leer también lleva su pestaña: ahí se dice y se reintenta. */
+  const unread: Partial<Record<ProjectTab, boolean>> = { route: !!route.error, artifacts: !!artifacts.error, routines: routines.failed };
+  const seen = Object.values(inUse).includes(null) ? null : Object.keys(inUse).filter((t) => inUse[t as ProjectTab]).join(",");
+  useEffect(() => {
+    if (seen !== null) localStorage.setItem(`pilas:pestanas:${id}`, seen);
+  }, [id, seen]);
 
   if (!project)
     return (
       <ViewPanel id="project" title="Proyecto">
         <ViewBody>
-          <p className="pj-empty">Este proyecto no existe o está cerrado.</p>
+          <Empty icon="folder" title="Este proyecto ya no está" action={<Button onClick={() => navigate({ kind: "home" })}>Ir a Inicio</Button>}>
+            Se cerró o se borró. Los que cierras quedan en «Cerrados», al final del menú.
+          </Empty>
         </ViewBody>
       </ViewPanel>
     );
   const isGeneral = id === GENERAL;
   const save = saveProject(id);
   const go = (t: ProjectTab) => navigate({ kind: "project", id, tab: t });
-  const uses = (t: ProjectTab) => (t === "route" ? !isGeneral && (tab === "route" || !!milestones?.length) : t === "routines" ? tab === "routines" || !!routines : t === "artifacts" ? tab === "artifacts" || !!artifacts?.length : true);
-  const missing = (["route", "routines"] as ProjectTab[]).filter((t) => !uses(t) && !(t === "route" && (isGeneral || !milestones)) && !(t === "routines" && routines === null));
-  const empty = tasks !== null && !tasks.length && !done.length;
+  const uses = (t: ProjectTab) => !(t in inUse) || (!(t === "route" && isGeneral) && (tab === t || unread[t] || (inUse[t] ?? had.includes(t))));
+  const missing = (["route", "routines"] as ProjectTab[]).filter((t) => !uses(t) && !(t === "route" && (isGeneral || !milestones)) && !(t === "routines" && routines.n === null));
+  const empty = tasks !== null && !tasks.length && !done.length && !archived.length;
   return (
     <ViewPanel
       id="project"
@@ -749,7 +821,7 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
         </ViewBody>
       ) : tab === "artifacts" ? (
         <ViewBody>
-          <ProjectArtifacts list={artifacts} />
+          <ProjectArtifacts {...artifacts} />
         </ViewBody>
       ) : tab === "history" ? (
         <ViewBody>
@@ -763,13 +835,13 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
         <ViewBody wide={mode === "board"}>
           {(adding || empty) && <StartBox key={id} projectId={id} autoFocus={adding} onDone={() => setAdding(false)} />}
           {tasks === null ? (
-            <p className="pj-empty">Cargando…</p>
+            <Empty loading error={fail.error} onRetry={fail.retry} />
           ) : empty ? (
-            <p className="pj-empty">Aquí van a quedar las conversaciones de este proyecto.</p>
+            <Empty line>Aquí van a quedar sus conversaciones: lo que está en marcha arriba y lo hecho al final.</Empty>
           ) : mode === "list" ? (
-            <ListView tasks={tasks} done={done} runFor={runFor} today={today} msName={msName} />
+            <ListView tasks={tasks} done={done.slice(0, want)} archived={archived} runFor={runFor} today={today} msName={msName} whole={whole} onMore={done.length > want ? () => setWant((n) => n + PAGE) : undefined} />
           ) : (
-            <BoardView tasks={tasks} done={done.slice(0, 15)} runFor={runFor} today={today} msName={msName} />
+            <BoardView tasks={tasks} done={done.slice(0, LANE)} onMore={done.length > LANE ? () => (setWhole(true), setModeState("list")) : undefined} runFor={runFor} today={today} msName={msName} />
           )}
         </ViewBody>
       )}

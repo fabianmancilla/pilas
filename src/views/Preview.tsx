@@ -6,9 +6,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Button, IconButton } from "../ui/Button";
+import { Button, IconButton, PopMenu } from "../ui/Button";
 import { Segmented, type SegmentedOption } from "../ui/View";
 import { Icon, type IconName } from "../ui/icons";
+import { rovingKeys, tabStop } from "../ui/roving";
 import { notify } from "../ui/toast";
 import { Markdown } from "../components/Markdown";
 import { previewOffice, previewOpen, previewProbe, previewReveal, previewStat, previewVersions, previewWindow, type PreviewVersion } from "../work/api";
@@ -342,6 +343,16 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   useEffect(() => setNoted(0), [cur?.rel]);
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ pilasSenalar: picking }, "*");
+    if (!picking) return;
+    // Esc deja de señalar aunque el foco siga en la barra: antes cerraba Artifacts.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPicking(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [picking]);
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -446,17 +457,21 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
     onSelect(c.rel === creations[0].rel ? null : c.rel);
     setMenu(false);
   };
-  const menuItems = (list: Creation[]) => (
-    <div className="pop-menu below pv-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setMenu(false))}>
-      {list.map((c) => (
-        <button key={c.rel} type="button" role="menuitem" className={`pv-mi${c.rel === cur.rel ? " is-on" : ""}`} onClick={() => pick(c)}>
-          <span className="pv-mi-k">{labelOf(c)}</span>
-          <FilePath rel={shownPath(c)} />
-          {c.live !== undefined ? <i className="pv-dot" /> : <span />}
-          <span className="pv-mi-t">{hm(c.at)}</span>
-        </button>
-      ))}
-    </div>
+  const menuItems = (list: Creation[], align: "start" | "end") => (
+    <PopMenu
+      below
+      listbox
+      align={align}
+      onClose={() => setMenu(false)}
+      options={list.map((c) => ({
+        key: c.rel,
+        icon: KIND_ICON[c.kind],
+        label: leafOf(c.rel) || "archivo nuevo",
+        hint: [labelOf(c), c.live !== undefined ? "escribiéndose" : hm(c.at)].filter(Boolean).join(" · "),
+        selected: c.rel === cur.rel,
+        onSelect: () => pick(c),
+      }))}
+    />
   );
   // Al lado de la conversación, una pestaña por archivo.
   const tabs = modal || !cur ? [] : fitTabs(creations, cur, box.w);
@@ -469,7 +484,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
         <FilePath rel={shownPath(cur)} />
         {creations.length > 1 && <Icon name="chev" small className="chev" />}
       </button>
-      {menu && menuItems(creations)}
+      {menu && menuItems(creations, "start")}
     </span>
   );
 
@@ -542,10 +557,10 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
             <IconButton icon="x" label="Cerrar Artifacts (Esc)" onClick={onClose} />
           </div>
           <div className="pv-tabs">
-            <div ref={tabBox} className="pv-tablist" role="tablist" aria-label="Archivos de la conversación">
+            <div ref={tabBox} className="pv-tablist" role="tablist" aria-label="Archivos de la conversación" onKeyDown={rovingKeys}>
               <i className="ind" aria-hidden="true" />
               {tabs.map((c) => (
-                <button key={c.rel || c.toolId} type="button" role="tab" className="pv-tab" aria-selected={c === cur} title={`${labelOf(c)} · ${shownPath(c) || "archivo nuevo"}`} onClick={() => pick(c)}>
+                <button key={c.rel || c.toolId} type="button" role="tab" className="pv-tab" aria-selected={c === cur} tabIndex={tabStop(c === cur)} title={`${labelOf(c)} · ${shownPath(c) || "archivo nuevo"}`} onClick={() => pick(c)}>
                   {leafOf(c.rel) || "archivo nuevo"}
                   {c.live !== undefined && <i className="pv-dot" />}
                 </button>
@@ -556,14 +571,14 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
                 <button type="button" className="linkbtn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
                   {rest.length} más
                 </button>
-                {menu && menuItems(rest)}
+                {menu && menuItems(rest, "end")}
               </span>
             )}
           </div>
         </>
       )}
       <div className="pv-bar">
-        {modal && picker}
+        {modal && creations.length > 1 && picker}
         {segView}
         {sized ? (
           <Segmented size="sm" label="Ancho del lienzo" value={dev} onChange={setDev} options={DEVS.map(([d, label, icon]) => ({ value: d, icon, ariaLabel: label }))} />
@@ -677,7 +692,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
               <iframe title={`Vista de macOS de ${cur.rel}`} sandbox="allow-scripts" src={previewUrl(runId, office.html)} />
             </div>
           ) : office.pages ? (
-            <div className="pv-pages" style={zoom ? { width: `${Math.max(1, zoom) * 100}%`, margin: "0 auto" } : undefined}>
+            <div className="pv-pages" style={zoom ? { width: `calc(var(--fit) * ${zoom})`, margin: "0 auto" } : undefined}>
               {office.note && <p className="pv-ql-note">{office.note}</p>}
               {office.pages.map((p, i) => (
                 <figure key={p} className="pv-page" style={zoom ? { maxWidth: "none" } : undefined}>
@@ -695,7 +710,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
           live !== undefined && /\.svg$/i.test(cur.rel) ? (
             <img className="pv-img" alt={cur.rel} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(live)}`} />
           ) : (
-            <img className="pv-img" alt={cur.rel} src={url} style={zoom === null ? undefined : zoom === 0 ? { maxWidth: "none", width: "auto", margin: "0 auto" } : { maxWidth: "none", width: `${zoom * 100}%`, margin: "0 auto" }} />
+            <img className="pv-img" alt={cur.rel} src={url} style={zoom ? { maxWidth: "none", width: `calc(var(--fit) * ${zoom})`, margin: "auto" } : undefined} />
           )
         ) : (
           <div className="pv-doc say">

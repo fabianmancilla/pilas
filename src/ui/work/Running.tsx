@@ -22,7 +22,9 @@ import { collapse, useBump, useFlip, useFogOut } from "../motion";
 import { notify } from "../toast";
 import { stepsOf } from "./Agents";
 import { useSubagentSteps } from "./subagentSteps";
-import { clock, StepRow, useTick } from "./Work";
+import { useTick } from "./tick";
+import { clock } from "./time";
+import { StepRow } from "./Work";
 import "./running.css";
 
 const NONE: BackgroundItem[] = [];

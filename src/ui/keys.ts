@@ -6,6 +6,10 @@
  */
 export const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
 
+/** Dónde queda Pilas con la ventana cerrada, y cómo salir de verdad. */
+export const TRAY = MAC ? "la barra de menús" : "la bandeja";
+export const QUIT_FROM = `${MAC ? "barra de menús" : "bandeja"} › Salir`;
+
 const SYMBOL: Record<string, string> = { Ctrl: "⌘", Alt: "⌥", "Mayús": "⇧", Shift: "⇧" };
 /** El orden de los modificadores en Mac: ⌃ ⌥ ⇧ ⌘. */
 const ORDER = ["⌥", "⇧", "⌘"];

@@ -12,10 +12,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PERM_HELP, type PermMode } from "../components/chat";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
-import { Button, Segmented, useMarker, ViewBody, ViewPanel } from "../ui";
+import { cantRead, Choices, Empty, Button, Icon, Segmented, SettingRow, Switch, useMarker, useRetry, ViewBody, ViewPanel } from "../ui";
 import { setLook, useLook, type Look } from "../ui/look";
 import { showShortcuts } from "../ui/ShortcutSheet";
-import { navigate, type SettingsSection } from "../nav";
+import { navigate, SETTINGS_SECTIONS, type SettingsSection } from "../nav";
 import {
   getSetting,
   setAutostart,
@@ -44,16 +44,15 @@ import {
 import { desktopGuide, type DesktopPermissions } from "../work/desktop-perms";
 import { usePrices } from "../work/billing";
 import { useModels } from "../work/catalog";
-import { AUTOCLOSE_DAYS, AUTOCLOSE_DEFAULT, AUTOCLOSE_KEY, readDays } from "../work/autoclose";
+import { AUTOCLOSE_DAYS, AUTOCLOSE_KEY, readDays } from "../work/autoclose";
 import { useWork } from "../work/store";
+import { MAC, TRAY } from "../ui/keys";
 
 /** Con cuántas arranca z.ai (broker.rs › AUTO_START): el punto de partida si prefieres un número fijo. */
 const ZAI_START = 5;
 
 /** Ajustes › Pilas habla del sistema donde corre (system.rs hace lo mismo en macOS con un LaunchAgent). */
-const MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
 const SYSTEM = MAC ? "macOS" : "Windows";
-const TRAY = MAC ? "la barra de menús" : "la bandeja";
 /** Cómo se llaman las teclas: en Mac, Control, Opción y Cmd. */
 const KEY_NAMES: Record<string, string> = MAC
   ? { ctrl: "Control", alt: "Opción", "mayús": "Mayús", win: "Cmd" }
@@ -85,13 +84,12 @@ function comboOf(e: React.KeyboardEvent): { text: string; done: boolean } {
 /** Ajustes › Pilas en Windows (F3.5, F3.6): arrancar con Windows y el atajo de la captura rápida. En macOS, lo mismo. */
 function WindowsSection() {
   const [s, setS] = useState<SystemSettings | null>(null);
-  const [missing, setMissing] = useState(false);
+  const fail = useRetry();
   const [recording, setRecording] = useState<string | null>(null);
   useEffect(() => {
-    void systemSettings()
-      .then(setS)
-      .catch(() => setMissing(true)); // ventana nueva con el backend de antes: hasta reiniciar Pilas
-  }, []);
+    void systemSettings().then(setS, (e) => fail.setError(cantRead("estos ajustes", e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fail.n]);
   async function saveShortcut(text: string) {
     try {
       const r = await setShortcut(text);
@@ -102,22 +100,31 @@ function WindowsSection() {
       toastError(e);
     }
   }
-  if (missing)
+  if (fail.error)
     return (
       <Section title={`Pilas en ${SYSTEM}`}>
-        <p className="muted small">Disponible al reiniciar Pilas ({MAC ? "barra de menús" : "bandeja"} › Salir y ábrela otra vez).</p>
+        <Empty line error={fail.error} onRetry={fail.retry} />
       </Section>
     );
   if (!s) return null;
   return (
     <Section title={`Pilas en ${SYSTEM}`}>
-      <label className="setting-row">
-        <span>Arrancar con {SYSTEM}</span>
-        <input
-          type="checkbox"
+      <SettingRow
+        label={`Arrancar con ${SYSTEM}`}
+        htmlFor="set-autostart"
+        help={
+          <>
+            Arranca oculta en {TRAY} al iniciar sesión, para que las rutinas corran a su hora sin que la abras. Al abrirla, «Mientras no estabas» cuenta lo que
+            hicieron.
+            {s.devBuild && " Esta es la Pilas de desarrollo: su ventana necesita Vite (npm run dev); las rutinas corren aunque no esté."}
+          </>
+        }
+      >
+        <Switch
+          id="set-autostart"
           checked={s.autostart}
-          onChange={(e) =>
-            void setAutostart(e.target.checked)
+          onChange={(on) =>
+            void setAutostart(on)
               .then((r) => {
                 setS(r);
                 toast(r.autostart ? `Pilas arrancará con ${SYSTEM}, oculta en ${TRAY}` : `Pilas ya no arranca con ${SYSTEM}`);
@@ -125,16 +132,23 @@ function WindowsSection() {
               .catch(toastError)
           }
         />
-      </label>
-      <p className="muted small">
-        Arranca oculta en {TRAY} al iniciar sesión, para que las rutinas corran a su hora sin que la abras. Al abrirla, «Mientras no estabas» cuenta lo
-        que hicieron.
-        {s.devBuild && " Esta es la Pilas de desarrollo: su ventana necesita Vite (npm run dev); las rutinas corren aunque no esté."}
-      </p>
-      <div className="setting-row">
-        <span>Atajo de la captura rápida</span>
+      </SettingRow>
+      <SettingRow
+        label="Atajo de la captura rápida"
+        htmlFor="set-shortcut"
+        help={
+          s.shortcutError ? (
+            <span className="err-text">{s.shortcutError}</span>
+          ) : (
+            <>
+              Abre la captura rápida desde cualquier app, aunque Pilas esté oculta en {TRAY}. Dentro de Pilas sigue siendo {MAC ? "Cmd+K" : "Ctrl+K"}.
+            </>
+          )
+        }
+      >
         <span className="shortcut-edit">
           <input
+            id="set-shortcut"
             className={`well shortcut-input${recording !== null ? " rec" : ""}`}
             readOnly
             value={recording !== null ? showShortcut(recording) || "Presiona el atajo…" : showShortcut(s.shortcut) || "sin atajo"}
@@ -163,12 +177,7 @@ function WindowsSection() {
             </button>
           )}
         </span>
-      </div>
-      {s.shortcutError ? (
-        <p className="small err-text">{s.shortcutError}</p>
-      ) : (
-        <p className="muted small">Abre la captura rápida desde cualquier app, aunque Pilas esté oculta en {TRAY}. Dentro de Pilas sigue siendo {MAC ? "Cmd+K" : "Ctrl+K"}.</p>
-      )}
+      </SettingRow>
     </Section>
   );
 }
@@ -178,9 +187,11 @@ function WindowsSection() {
 function SpendSection() {
   const prices = usePrices();
   const [rows, setRows] = useState<ProjectCost[] | null>(null);
+  const fail = useRetry();
   useEffect(() => {
-    if (prices.any) void costsByProject(monthStart()).then(setRows).catch(toastError);
-  }, [prices.any]);
+    if (prices.any) void costsByProject(monthStart()).then(setRows, (e) => fail.setError(cantRead("el gasto", e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prices.any, fail.n]);
   if (!prices.any) return null;
   const month = rows?.reduce((a, r) => a + r.since, 0) ?? 0;
   const total = rows?.reduce((a, r) => a + r.total, 0) ?? 0;
@@ -188,9 +199,9 @@ function SpendSection() {
   return (
     <Section title="Gasto" extra={rows && rows.length > 0 && <span className="muted small">{fmtUsd(month)} en {monthName} · {fmtUsd(total)} en total</span>}>
       {!rows ? (
-        <p className="muted small">Cargando…</p>
+        <Empty line loading error={fail.error} onRetry={fail.retry} />
       ) : rows.length === 0 ? (
-        <p className="empty-note">Todavía no hay ejecuciones con costo.</p>
+        <Empty line>Todavía no hay ejecuciones con costo.</Empty>
       ) : (
         <table className="spend-table">
           <thead>
@@ -228,13 +239,15 @@ function SpendSection() {
  *  leídos sin diálogos, con el panel exacto de Ajustes del Sistema. En Windows no aparece. */
 function DesktopSection() {
   const [p, setP] = useState<DesktopPermissions | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const check = (manual = false) =>
     desktopPermissions().then(
       (r) => {
         setP(r);
+        setError(null);
         if (manual) toast(desktopGuide(r).ready ? "Los dos permisos están activados" : "Todavía falta un permiso");
       },
-      () => setP(null), // backend de antes: hasta reiniciar Pilas
+      (e) => setError(cantRead("los permisos del escritorio", e)),
     );
   useEffect(() => {
     void check();
@@ -244,23 +257,29 @@ function DesktopSection() {
     return () => window.removeEventListener("focus", onFocus);
   }, []);
   const g = desktopGuide(p);
+  if (!p && error && MAC)
+    return (
+      <Section title="Control del escritorio">
+        <Empty error={error} onRetry={() => void check()} />
+      </Section>
+    );
   if (!g.show) return null;
   return (
     <Section title="Control del escritorio" extra={<span className="muted small">{g.ready ? "listo" : "faltan permisos"}</span>}>
       <p className="muted small">{g.lines[0]}</p>
       {g.rows.map((r) => (
-        <div className="setting-row" key={r.key} data-perm={r.key} data-ok={r.ok}>
-          <span>
-            {r.ok ? "✓" : "✗"} {r.label} <span className="muted small">· {r.what}</span>
-          </span>
+        <SettingRow key={r.key} label={r.label} help={r.what}>
           {r.ok ? (
-            <span className="muted small">activado</span>
+            <span className="set-ok" data-perm={r.key} data-ok>
+              <Icon name="check" small />
+              Activado
+            </span>
           ) : (
-            <button type="button" className="linkbtn is-attn" onClick={() => void desktopOpenSettings(r.key).catch(toastError)}>
+            <Button size="sm" data-perm={r.key} onClick={() => void desktopOpenSettings(r.key).catch(toastError)}>
               Abrir Ajustes del Sistema
-            </button>
+            </Button>
           )}
-        </div>
+        </SettingRow>
       ))}
       {g.lines.slice(1).map((l) => (
         <p className="muted small" key={l}>
@@ -290,63 +309,52 @@ function PlatformLine() {
   );
 }
 
-/** Las secciones, en el orden del índice. */
-const SECTIONS: Array<[SettingsSection, string]> = [
-  ["general", "General"],
-  ["permissions", "Permisos"],
-  ["models", "Modelos y gasto"],
-  ["connectors", "Conectores"],
-  ["telegram", "Telegram"],
-  ["blocks", "Bloques"],
-  ["desktop", "Escritorio"],
-  ["pi", "Motor"],
-];
+/** Lo guardado, leído de una vez. Hasta tenerlo no se enseña ningún valor: el de fábrica se leería como el tuyo. */
+type Saved = { perm: PermMode; caps: Record<string, number>; maxActive: number; notify: boolean; quietDays: number };
+/** Lo último que se leyó: al volver a Ajustes sale desde el primer cuadro. */
+let lastSaved: Saved | null = null;
+async function readSaved(): Promise<Saved> {
+  const [days, notify, max, turns, perm] = await Promise.all([getSetting(AUTOCLOSE_KEY), getSetting(NOTIFY_KEY), getSetting(MAX_ACTIVE_KEY), getSetting(TURN_CAPS_KEY), permissionsGlobal()]);
+  let caps: Saved["caps"] = {};
+  try {
+    caps = turns ? JSON.parse(turns) : {};
+  } catch {
+    /* un valor dañado: como si no hubiera límite */
+  }
+  return { perm: perm ?? "seguro", caps, maxActive: Number(max) || 4, notify: notify !== "0", quietDays: readDays(days) };
+}
 
 /** Una sección a la vez, con su índice a la izquierda. `section`: cuál (p. ej. «pi», desde el aviso de versión
  *  nueva en Inicio); cambiar de sección es navegar: Alt+← vuelve. */
 export function SettingsView({ section = "general" }: { section?: SettingsSection } = {}) {
   const index = useRef<HTMLElement>(null);
   useMarker(index, "[aria-current]");
-  const [perm, setPerm] = useState<PermMode>("seguro");
-  const [caps, setCaps] = useState<Record<string, number>>({});
+  const [saved, setSaved] = useState(lastSaved);
+  const { error, setError, n, retry } = useRetry();
+  const caps = saved?.caps ?? {};
   // El cupo de z.ai solo tiene sentido con z.ai conectado.
   const hasZai = !!useModels()?.models.some((m) => m.provider === "zai");
   const zaiCap: number | undefined = caps["zai/*"];
   // Lo que ha aprendido de cada modelo en uso: «glm-5.4, hasta 8».
   const zaiNow = useWork((s) => s.pool.turns.filter((t) => t.auto && t.resource.startsWith("model:zai/")).map((t) => `${t.label}, hasta ${t.cap}`).join(" · "));
-  const [maxActive, setMaxActiveState] = useState(4);
-  const [notify, setNotify] = useState(true);
-  const [quietDays, setQuietDays] = useState(AUTOCLOSE_DEFAULT);
-
   useEffect(() => {
-    void getSetting(AUTOCLOSE_KEY)
-      .then((v) => setQuietDays(readDays(v)))
-      .catch(() => undefined);
-    void getSetting(NOTIFY_KEY)
-      .then((v) => setNotify(v !== "0"))
-      .catch(() => undefined);
-    void getSetting(MAX_ACTIVE_KEY)
-      .then((v) => v && setMaxActiveState(Number(v) || 4))
-      .catch(() => undefined);
-    void getSetting(TURN_CAPS_KEY)
-      .then((v) => {
-        try {
-          setCaps(v ? JSON.parse(v) : {});
-        } catch {
-          setCaps({});
-        }
-      })
-      .catch(() => undefined);
-    void permissionsGlobal()
-      .then((m) => m && setPerm(m))
-      .catch(() => undefined);
-  }, []);
+    void readSaved().then(setSaved, (e) => setError(cantRead("tus ajustes", e)));
+  }, [n, setError]);
+  useEffect(() => void (lastSaved = saved), [saved]);
+  const put = (patch: Partial<Saved>) => setSaved((s) => s && { ...s, ...patch });
+  /** Se ve al momento; si no se pudo guardar, regresa a como estaba. */
+  const keep = (patch: Partial<Saved>, save: Promise<unknown>) => {
+    const before = saved;
+    put(patch);
+    save.catch((e) => (setSaved(before), toastError(e)));
+  };
+  const unread = <Empty line loading error={error} onRetry={retry} />;
 
   async function pickMaxActive(n: number) {
     if (!Number.isInteger(n) || n < 1 || n > 8) return;
     try {
       await setMaxActive(n);
-      setMaxActiveState(n);
+      put({ maxActive: n });
       toast(`Hasta ${n} ${n === 1 ? "tarea" : "tareas"} trabajando a la vez`);
     } catch (e) {
       toastError(e);
@@ -359,7 +367,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
     const next: Record<string, number> = n === null ? rest : { ...rest, "zai/*": n };
     try {
       await setTurnCaps(next);
-      setCaps(next);
+      put({ caps: next });
       toast(n === null ? "z.ai: el límite se ajusta solo" : `z.ai: ${n} a la vez por modelo`);
     } catch (e) {
       toastError(e);
@@ -368,7 +376,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
   async function pickPerm(m: PermMode) {
     try {
       await setGlobalPermissions(m);
-      setPerm(m);
+      put({ perm: m });
       toast(`Permisos para conversaciones nuevas: ${m}`);
     } catch (e) {
       toastError(e);
@@ -380,87 +388,92 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
       <>
       <LookSection />
       <Section title="Trabajo y avisos">
-        <label className="setting-row">
-          <span>Tareas trabajando a la vez</span>
-          <input
-            className="well cap-input"
-            type="number"
-            min={1}
-            max={8}
-            value={maxActive}
-            onChange={(e) => void pickMaxActive(Number(e.target.value))}
-            title="Las demás esperan en cola (y dicen por qué)"
-          />
-        </label>
-        <p className="muted small">
-          Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por
-          qué.
-        </p>
-        <div className="setting-row">
-          <span>Cerrar solas las conversaciones quietas</span>
-          <Select
-            ariaLabel="Cerrar solas las conversaciones quietas"
-            value={String(quietDays)}
-            onChange={(v) => {
-              setQuietDays(Number(v));
-              void setSetting(AUTOCLOSE_KEY, v).catch(toastError);
-            }}
-            options={AUTOCLOSE_DAYS.map((d) => ({ value: String(d), label: d ? `A los ${d} días` : "Nunca" }))}
-          />
-        </div>
-        <p className="muted small">Solo las que ya viste y no te piden nada. Te avisa al hacerlo, con Deshacer; quedan en Hechas y las retomas escribiéndoles.</p>
-        <div className="setting-row">
-          <span>Atajos de teclado</span>
+        {!saved ? (
+          unread
+        ) : (
+          <>
+            <SettingRow
+              label="Tareas trabajando a la vez"
+              htmlFor="set-active"
+              help="Cada una usa ~0.15 GB de RAM mientras trabaja (más ~0.65 GB del modelo de embeddings, uno solo para todas). Las demás esperan en cola y dicen por qué."
+            >
+              <input
+                id="set-active"
+                className="well cap-input"
+                type="number"
+                min={1}
+                max={8}
+                value={saved.maxActive}
+                onChange={(e) => void pickMaxActive(Number(e.target.value))}
+                title="Las demás esperan en cola (y dicen por qué)"
+              />
+            </SettingRow>
+            <SettingRow
+              label="Cerrar solas las conversaciones quietas"
+              help="Solo las que ya viste y no te piden nada. Te avisa al hacerlo, con Deshacer; quedan en Cerradas y las retomas escribiéndoles."
+            >
+              <Select
+                ariaLabel="Cerrar solas las conversaciones quietas"
+                value={String(saved.quietDays)}
+                onChange={(v) => keep({ quietDays: Number(v) }, setSetting(AUTOCLOSE_KEY, v))}
+                options={AUTOCLOSE_DAYS.map((d) => ({ value: String(d), label: d ? `A los ${d} días` : "Nunca" }))}
+              />
+            </SettingRow>
+            <SettingRow
+              label={`Avisos de ${SYSTEM}`}
+              htmlFor="set-notify"
+              help={
+                <>
+                  Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no
+                  mientras tienes Pilas al frente. Un clic en el aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
+                  <button type="button" className="linkbtn" disabled={!saved.notify} onClick={() => void notifyTest().catch(toastError)}>
+                    Probar
+                  </button>
+                </>
+              }
+            >
+              <Switch
+                id="set-notify"
+                checked={saved.notify}
+                onChange={(on) => keep({ notify: on }, setSetting(NOTIFY_KEY, on ? "1" : "0"))}
+              />
+            </SettingRow>
+          </>
+        )}
+        <SettingRow label="Atajos de teclado">
           <Button size="sm" kbd="Ctrl /" onClick={showShortcuts}>
             Ver todos
           </Button>
-        </div>
-        <label className="setting-row">
-          <span>Avisos de {SYSTEM}</span>
-          <input
-            type="checkbox"
-            checked={notify}
-            onChange={(e) => {
-              const on = e.target.checked;
-              setNotify(on);
-              void setSetting(NOTIFY_KEY, on ? "1" : "0").catch(toastError);
-            }}
-          />
-        </label>
-        <p className="muted small">
-          Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no mientras tienes Pilas al frente. Un clic en el
-          aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
-          <button type="button" className="linkbtn" disabled={!notify} onClick={() => void notifyTest().catch(toastError)}>
-            Probar
-          </button>
-        </p>
-        <p className="muted small">Cerrar la ventana no sale: Pilas sigue en {MAC ? TRAY : "la bandeja de Windows (junto al reloj)"} para terminar lo que esté haciendo.</p>
-        <div>
+        </SettingRow>
+        <SettingRow
+          label="Salir de Pilas"
+          help={`Cerrar la ventana no sale: Pilas sigue en ${MAC ? TRAY : "la bandeja de Windows (junto al reloj)"} para terminar lo que esté haciendo.`}
+        >
           <Button size="sm" variant="danger" onClick={() => void quitApp(false).catch(toastError)}>
-            Salir de Pilas
+            Salir
           </Button>
-        </div>
+        </SettingRow>
       </Section>
       </>
     ),
     permissions: () => (
       <Section title="Permisos">
-        <label className="setting-row">
-          <span>Para conversaciones nuevas</span>
-          <Select
-            variant="quiet"
-            ariaLabel="Permisos para conversaciones nuevas"
-            value={perm}
-            onChange={(v) => void pickPerm(v as PermMode)}
+        <p className="muted small">Para conversaciones nuevas. En cada una lo cambias junto a la caja donde escribes.</p>
+        {!saved ? (
+          unread
+        ) : (
+          <Choices<PermMode>
+            label="Permisos para conversaciones nuevas"
+            value={saved.perm}
+            onChange={(v) => void pickPerm(v)}
             options={[
-              { value: "seguro", label: "seguro", icon: "lock" },
-              { value: "estricto", label: "estricto", icon: "shield" },
-              { value: "auto", label: "auto", icon: "agent" },
-              { value: "mirar", label: "solo mirar", icon: "eye" },
+              { value: "seguro", label: "seguro", help: PERM_HELP.seguro },
+              { value: "estricto", label: "estricto", help: PERM_HELP.estricto },
+              { value: "auto", label: "auto", help: PERM_HELP.auto },
+              { value: "mirar", label: "solo mirar", help: PERM_HELP.mirar },
             ]}
           />
-        </label>
-        <p className="muted small">{PERM_HELP[perm]}</p>
+        )}
       </Section>
     ),
     models: () => (
@@ -473,11 +486,19 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
             </button>
             .
           </p>
-          {hasZai && (
-            <>
-              <div className="setting-row">
-                <span id="zai-cap">Llamadas a la vez a z.ai, por modelo</span>
-                <span className="cap-pick">
+          {hasZai && !saved && unread}
+          {hasZai && saved && (
+            <SettingRow
+              id="zai-cap"
+              label="Llamadas a la vez a z.ai, por modelo"
+              help={
+                zaiCap !== undefined
+                  ? "Las tareas y subagentes que pasen de este número esperan su turno."
+                  : zaiNow
+                    ? `Sube mientras z.ai acepte y baja cuando la rechaza. Ahora: ${zaiNow}.`
+                    : `Empieza en ${ZAI_START}, sube mientras z.ai acepte y baja cuando la rechaza.`
+              }
+            >
                   {zaiCap !== undefined && (
                     <input className="well cap-input" type="number" min={1} max={20} value={zaiCap} aria-label="Cuántas a la vez" onChange={(e) => void pickZaiCap(Number(e.target.value))} />
                   )}
@@ -491,16 +512,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
                       { value: "fixed", label: "Fijo" },
                     ]}
                   />
-                </span>
-              </div>
-              <p className="muted small">
-                {zaiCap !== undefined
-                  ? "Las tareas y subagentes que pasen de este número esperan su turno."
-                  : zaiNow
-                    ? `Sube mientras z.ai acepte y baja cuando la rechaza. Ahora: ${zaiNow}.`
-                    : `Empieza en ${ZAI_START}, sube mientras z.ai acepte y baja cuando la rechaza.`}
-              </p>
-            </>
+            </SettingRow>
           )}
         </Section>
         <SpendSection />
@@ -527,13 +539,12 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
       id="settings"
       title="Ajustes"
       sub="Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su Ficha)."
-      meta={<PlatformLine />}
     >
       <ViewBody wide>
         <div className="set-cols">
           <nav ref={index} className="set-index" aria-label="Secciones de Ajustes">
             <i className="ind" aria-hidden="true" />
-            {SECTIONS.map(([key, label]) => (
+            {SETTINGS_SECTIONS.map(([key, label]) => (
               <button key={key} type="button" aria-current={key === section ? "page" : undefined} onClick={() => navigate({ kind: "settings", section: key })}>
                 {label}
               </button>
@@ -541,6 +552,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
           </nav>
           <div className="set-page" key={section}>
             {page[section]()}
+            <PlatformLine />
           </div>
         </div>
       </ViewBody>
@@ -555,8 +567,7 @@ function LookSection() {
   const pick = (patch: Partial<Look>) => setLook(patch, document.activeElement);
   return (
     <Section title="Aspecto">
-      <div className="setting-row">
-        <span id="look-theme">Tema</span>
+      <SettingRow id="look-theme" label="Tema" help={`«Sistema» sigue a ${SYSTEM}.`}>
         <Segmented
           size="sm"
           labelledBy="look-theme"
@@ -568,9 +579,8 @@ function LookSection() {
             { value: "night", label: "Noche" },
           ]}
         />
-      </div>
-      <div className="setting-row">
-        <span id="look-glass">Vidrio</span>
+      </SettingRow>
+      <SettingRow id="look-glass" label="Vidrio" help="«Sólido» no deja ver a través: más ligero para el equipo.">
         <Segmented
           size="sm"
           labelledBy="look-glass"
@@ -578,12 +588,11 @@ function LookSection() {
           onChange={(glass) => pick({ glass })}
           options={[
             { value: "frost", label: "Esmerilado" },
-            { value: "solid", label: "Sólido", title: "Sin ver a través: más ligero para el equipo" },
+            { value: "solid", label: "Sólido" },
           ]}
         />
-      </div>
-      <div className="setting-row">
-        <span id="look-motion">Movimiento</span>
+      </SettingRow>
+      <SettingRow id="look-motion" label="Movimiento" help="«Reducido» quita los desplazamientos y deja solo los cambios de luz.">
         <Segmented
           size="sm"
           labelledBy="look-motion"
@@ -594,7 +603,7 @@ function LookSection() {
             { value: "reduced", label: "Reducido" },
           ]}
         />
-      </div>
+      </SettingRow>
     </Section>
   );
 }

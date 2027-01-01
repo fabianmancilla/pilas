@@ -304,6 +304,10 @@
   text-transform: none;
   font-size: var(--fs-meta);
 }
+.lane-more {
+  justify-self: start;
+  margin: 4px 6px 2px;
+}
 .lane-empty {
   padding: 18px 0;
   font-size: var(--fs-meta);

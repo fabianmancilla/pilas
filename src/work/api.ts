@@ -19,7 +19,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   next: "Siguiente",
   doing: "En curso",
   review: "Revisión",
-  done: "Hecha",
+  done: "Cerrada",
   archived: "Archivada",
 };
 
@@ -443,6 +443,8 @@ export type AppEvent =
   | { kind: "inboxChanged"; item: InboxItem | null }
   | { kind: "changesChanged"; runId: string }
   | { kind: "poolChanged"; active: number; queued: number; live: number; maxActive: number; turns: TurnUse[] }
+  /** Lo que escribiste y ya nadie va a leer: la detuviste desde otro lado, falló o se cayó. Regresa a su caja. */
+  | { kind: "unread"; runId: string; taskId: string; texts: string[] }
   /** *Salir* (bandeja, `pilas --salir`) con tareas trabajando: la ventana pregunta antes. */
   | { kind: "quitRequested"; active: number }
   /** Clic en un aviso de Windows (o abrir Pilas después de uno): Inicio, con ese aviso marcado. */
@@ -553,7 +555,8 @@ export const runPrompt = (runId: string, message: string, mode: PromptMode = "pr
 export const attachmentPreview = (path: string) => invoke<string | null>("attachment_preview", { path });
 /** Abre un adjunto que ya se mandó con su programa (Vista previa, Excel…). */
 export const attachmentOpen = (path: string) => invoke<void>("attachment_open", { path });
-export const runStop = (runId: string) => invoke<Run>("run_stop", { runId });
+/** `resume`: corta y sigue con lo que no había leído (así se corrige el rumbo); si no, eso regresa a la caja (evento `unread`). */
+export const runStop = (runId: string, resume = false) => invoke<Run>("run_stop", { runId, resume });
 /** «Forzar»: cierra solo el proceso de esa tarea (con lo que lanzó). La conversación se conserva. */
 export const runForce = (runId: string) => invoke<Run>("run_force", { runId });
 /** Subagentes y comandos vivos por ejecución («En marcha»). */
@@ -621,7 +624,7 @@ export const runDetach = (runId: string) => invoke<void>("run_detach", { runId }
 export const runSetOptions = (runId: string, opts: { model?: string; permissionMode?: string; thinking?: string }) =>
   invoke<Run>("run_set_options", { runId, model: opts.model ?? null, permissionMode: opts.permissionMode ?? null, thinking: opts.thinking ?? null });
 export const runAccept = (runId: string) => invoke<RunAndTask>("run_accept", { runId });
-/** Deshacer «Marcar hecha» (Inicio): la ejecución y su tarea vuelven a revisión, con su aviso. */
+/** Deshacer «Cerrar» (Inicio): la ejecución y su tarea vuelven a revisión, con su aviso. */
 export const runReopen = (runId: string) => invoke<RunAndTask>("run_reopen", { runId });
 /** Descartar; con `undo`, antes deshace los cambios en archivos de todos los intentos de la tarea. */
 export const runDiscard = (runId: string, undo = false) => invoke<RunAndTask>("run_discard", { runId, undo });

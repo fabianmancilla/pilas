@@ -47,7 +47,7 @@ function ArchivedProjects({ projects }: { projects: Project[] }) {
             key={p.id}
             type="button"
             className="proj-archived-row"
-            title={`Desarchivar «${p.name}»: vuelve a Proyectos con sus tareas`}
+            title={`Reabrir «${p.name}»: vuelve a Proyectos con sus tareas`}
             onClick={() =>
               void unarchiveProjectNoted(p.id)
                 .then(() => notify(`«${p.name}» volvió a Proyectos.`))
@@ -56,7 +56,7 @@ function ArchivedProjects({ projects }: { projects: Project[] }) {
           >
             <Icon name="folder" small />
             <span className="label">{p.name}</span>
-            <span className="act">Desarchivar</span>
+            <span className="act">Reabrir</span>
           </button>
         ))}
     </div>
@@ -186,6 +186,8 @@ export function Sidebar({
   /** Ir a la siguiente que te espera. */
   onNext: () => void;
 }) {
+  const ready = useWork((s) => s.ready);
+  const error = useWork((s) => s.error);
   const route = useRoute();
   const projects = useWork((s) => s.projects);
   const runs = useWork((s) => s.runs);
@@ -288,7 +290,7 @@ export function Sidebar({
             </Fragment>
           ))}
         </div>
-        {projects.length <= 1 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
+        {ready && !error && projects.length <= 1 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
         <ArchivedProjects projects={projects} />
       </div>
 

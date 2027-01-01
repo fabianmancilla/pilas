@@ -6,11 +6,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Section, toastError } from "../components/ui";
-import { Button, Icon, notify, Segmented, SelectMany, type MenuOption } from "../ui";
+import { cantRead, Empty, Button, Icon, notify, Segmented, SelectMany, useRetry, type MenuOption } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import { addConnector, bringConnectors, cancelConnectorLogin, checkConnectors, enableConnector, foundConnectors, listConnectors, loginConnector, logoutConnector, removeConnector, scopeConnector, GENERAL } from "../work/api";
 import { connectorLabel, projectAt, readEnv, toggleWhere, whereLabel, whereNames, type Connector, type ConnectorCheck, type FoundConnector } from "../work/connectors";
 import { useWork } from "../work/store";
+import { usePanel } from "../ui/focus";
 import "./Connectors.css";
 
 const ALL = "*";
@@ -37,6 +38,7 @@ const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 export function ConnectorsSection() {
   const [list, setList] = useState<Connector[] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const fail = useRetry();
   const [checks, setChecks] = useState<Record<string, ConnectorCheck | undefined>>({});
   const [found, setFound] = useState<FoundConnector[]>([]);
   const [adding, setAdding] = useState(false);
@@ -65,12 +67,13 @@ export function ConnectorsSection() {
   }, []);
   useEffect(() => {
     alive.current = true;
-    load().then(() => check(), (e) => (setList([]), setErrors([errText(e)])));
+    load().then(() => check(), (e) => alive.current && fail.setError(cantRead("los conectores", e)));
     return () => {
       alive.current = false;
       void cancelConnectorLogin().catch(() => undefined);
     };
-  }, [load, check]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, check, fail.n]);
 
   const act = (run: () => Promise<unknown>, name?: string) => async () => {
     try {
@@ -110,11 +113,21 @@ export function ConnectorsSection() {
       brought.forEach((n) => void check(n));
     })();
 
-  if (!list) return null;
+  if (!list)
+    return (
+      <Section title="Conectores">
+        <Empty line loading error={fail.error} onRetry={fail.retry} />
+      </Section>
+    );
   const usable = found.filter((f) => !f.why);
   return (
     <>
-      <Section title="Conectores" extra={!adding && <Button size="sm" onClick={() => setAdding(true)}>Agregar</Button>}>
+      <Section title="Conectores" extra={
+          <Button size="sm" aria-expanded={adding} className={adding ? "is-pressed" : undefined} onClick={() => setAdding((v) => !v)}>
+            Agregar
+          </Button>
+        }
+      >
         <p className="muted small">Herramientas de otros servicios para tus tareas, iguales con cualquier modelo. Tú eliges en qué proyectos se puede usar cada uno.</p>
         {adding && (
           <AddForm
@@ -151,7 +164,7 @@ export function ConnectorsSection() {
             ))}
           </div>
         )}
-        {!list.length && !adding && !errors.length && <p className="con-none">Aún no hay ninguno.</p>}
+        {!list.length && !adding && !errors.length && <Empty line>Aún no hay ninguno.</Empty>}
       </Section>
       {found.length > 0 && (
         <Section title="Los que ya tienes en otros programas" extra={usable.length > 1 && <Button size="sm" variant="ghost" onClick={() => bring(usable)}>Traer todos</Button>}>
@@ -250,7 +263,7 @@ function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onScope, o
             </span>
           )}
           {st === "auth" && (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={onSignIn}>
+            <Button size="sm" variant="secondary" disabled={busy} aria-label={`Iniciar sesión en ${c.name}`} onClick={onSignIn}>
               Iniciar sesión
             </Button>
           )}
@@ -289,8 +302,8 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
   const [projects, setProjects] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.focus({ preventScroll: true }), []);
+  const box = useRef<HTMLFormElement>(null);
+  usePanel(box, onCancel);
   const ready = !!name.trim() && !!(kind === "web" ? url : command).trim();
   async function submit() {
     if (busy || !ready) return;
@@ -306,14 +319,7 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
     }
   }
   return (
-    <form
-      className="con-form"
-      onSubmit={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") (e.stopPropagation(), onCancel());
-        else if (e.key === "Enter" && e.target instanceof HTMLInputElement) (e.preventDefault(), void submit());
-      }}
-    >
+    <form ref={box} className="con-form" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && (e.preventDefault(), void submit())}>
       <Segmented
         size="sm"
         label="Qué tipo de conector"
@@ -324,34 +330,34 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
           { value: "local", label: "Un programa en esta computadora" },
         ]}
       />
-      <label className="field">
+      <label className="form-field">
         <span>Nombre</span>
-        <input ref={first} value={name} placeholder="Linear" onChange={(e) => setName(e.target.value)} />
+        <input className="well" data-first value={name} placeholder="Linear" onChange={(e) => setName(e.target.value)} />
       </label>
       {kind === "web" ? (
         <>
-          <label className="field">
+          <label className="form-field">
             <span>Dirección</span>
-            <input className="mono" value={url} placeholder="https://mcp.linear.app/mcp" onChange={(e) => setUrl(e.target.value)} />
+            <input className="well mono" value={url} placeholder="https://mcp.linear.app/mcp" onChange={(e) => setUrl(e.target.value)} />
           </label>
-          <label className="field">
+          <label className="form-field">
             <span>Llave, si no usa inicio de sesión</span>
-            <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            <input className="well" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
           </label>
         </>
       ) : (
         <>
-          <label className="field">
+          <label className="form-field">
             <span>Comando que lo arranca</span>
-            <input className="mono" value={command} placeholder="npx -y @modelcontextprotocol/server-postgres" onChange={(e) => setCommand(e.target.value)} />
+            <input className="well mono" value={command} placeholder="npx -y @modelcontextprotocol/server-postgres" onChange={(e) => setCommand(e.target.value)} />
           </label>
-          <label className="field">
+          <label className="form-field">
             <span>Variables, si pide (NOMBRE=valor, una por renglón)</span>
-            <textarea className="mono" rows={2} value={vars} onChange={(e) => setVars(e.target.value)} />
+            <textarea className="well mono" rows={2} value={vars} onChange={(e) => setVars(e.target.value)} />
           </label>
         </>
       )}
-      <div className="field">
+      <div className="form-field">
         <span>Dónde se puede usar</span>
         <Where align="start" projects={projects} onChange={setProjects} />
       </div>

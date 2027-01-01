@@ -4,11 +4,12 @@
  *
  *   <DictadoBoton target={ref} value={text} onChange={setText} />
  *
- * Clic (o Ctrl+Mayús+M; en Mac ⇧⌘M) empieza; otro clic para y transcribe; Esc tira lo grabado. El texto
+ * Clic (o Ctrl+Mayús+M; en Mac ⇧⌘M) empieza; otro clic para y transcribe; Esc tira lo grabado o cierra su aviso. El texto
  * entra donde estaba el cursor, sin borrar lo escrito, y no se envía: lo revisas tú.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./Button";
+import { usePanel } from "./focus";
 import { Icon } from "./icons";
 import { MAC } from "./keys";
 import {
@@ -32,7 +33,7 @@ import "./dictado.css";
 type Box = HTMLTextAreaElement | HTMLInputElement;
 
 // Los micrófonos montados (para el atajo): uno solo escucha el teclado por toda la ventana.
-const mics = new Map<number, Mic & { toggle: () => void; cancel: () => void }>();
+const mics = new Map<number, Mic & { toggle: () => void; cancel: () => void; /** Su aviso está abierto y nada lo tapa. */ told: () => boolean }>();
 let nextId = 1;
 let keysOn = false;
 function installKeys() {
@@ -44,7 +45,7 @@ function installKeys() {
     (e) => {
       const list = [...mics.values()];
       if (e.key === "Escape") {
-        const busy = list.find((m) => m.busy());
+        const busy = list.find((m) => m.busy() || m.told());
         if (busy) {
           e.preventDefault();
           e.stopPropagation();
@@ -63,6 +64,17 @@ function installKeys() {
   );
 }
 
+/** El aviso que pregunta algo toma el foco; al cerrarse, regresa a la caja. */
+function Ask({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  usePanel(box, onClose);
+  return (
+    <div ref={box} className="dictado-pop" role="dialog" aria-label="Dictado local" tabIndex={-1}>
+      {children}
+    </div>
+  );
+}
+
 export function DictadoBoton({ target, value, onChange, disabled, className }: { target: RefObject<Box | null>; value: string; onChange: (v: string) => void; disabled?: boolean; className?: string }) {
   const [vista, setVista] = useState<Vista>(INICIAL);
   const [estado, setEstado] = useState<DictadoEstado | null>(null);
@@ -71,6 +83,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
   latest.current = { value, onChange };
   const focusedAt = useRef(0);
   const touched = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
 
   const insert = (texto: string) => {
     const el = target.current;
@@ -122,6 +135,8 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
 
   const toggleRef = useRef(toggle);
   toggleRef.current = toggle;
+  const told = useRef(false);
+  told.current = aviso || vista.fase === "error";
 
   // Registro para el atajo, y la caja: cuándo tuvo el foco.
   useEffect(() => {
@@ -133,7 +148,11 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
       busy: () => ["preparando", "grabando", "transcribiendo"].includes(dictador.current!.fase),
       lastFocus: () => focusedAt.current,
       toggle: () => void toggleRef.current(),
-      cancel: () => dictador.current!.cancel(),
+      told: () => told.current && (document.activeElement === document.body || document.activeElement === target.current || !!root.current?.contains(document.activeElement)),
+      cancel: () => {
+        dictador.current!.cancel();
+        setAviso(false);
+      },
     });
     const el = target.current;
     const onFocus = () => {
@@ -163,7 +182,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
   const label = on ? "Parar y escribir lo dictado" : f === "transcribiendo" ? "Transcribiendo…" : "Dictar";
   const d = estado?.descarga;
   return (
-    <div className={["dictado", className].filter(Boolean).join(" ")} data-fase={f}>
+    <div ref={root} className={["dictado", className].filter(Boolean).join(" ")} data-fase={f}>
       {on && (
         <span className="dictado-rec" aria-live="polite">
           <span className="dictado-nivel" style={{ transform: `scaleX(${0.08 + vista.nivel * 0.92})` }} />
@@ -200,7 +219,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
         </div>
       )}
       {aviso && f !== "error" && (
-        <div className="dictado-pop" role="dialog" aria-label="Dictado local">
+        <Ask onClose={() => setAviso(false)}>
           {!estado ? (
             <p>Revisando el dictado…</p>
           ) : !estado.disponible ? (
@@ -250,7 +269,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
               </div>
             </>
           )}
-        </div>
+        </Ask>
       )}
     </div>
   );

@@ -1,21 +1,22 @@
 /**
  * Visor (fase 4, docs/DESIGN.md › Visor): lo que creó la tarea o lo que mencionó, a lo grande. Un modal,
  * a todo lo grande; «Al lado» lo pasa al panel junto a la conversación (views/Task.tsx). Documentos con miniaturas al costado (clic = ir a la hoja,
- * ←/→ pasan hoja) y zoom (− · ajustar · 100 % · +, o ⌘/Ctrl + rueda); imágenes con zoom y paneo (arrastrar).
+ * ←/→ pasan hoja) y zoom (− · ajustar · +, o ⌘/Ctrl + rueda); imágenes con zoom y paneo (arrastrar).
  * Esc cierra. Lo que se ve sigue siendo `Preview` (páginas en vivo, PDF, Office, imágenes, código).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Preview, useOfficePages } from "../views/Preview";
 import { previewUrl, type Creation } from "../ui/work/creations";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/icons";
 import { kbd } from "../ui/keys";
-import { reducedMotion, useFogOut, useGrow } from "../ui/motion";
+import { useFogOut, useGrow, glide } from "../ui/motion";
 import { Over } from "../ui/Over";
 import "./Viewer.css";
+import { onTop, useModal } from "../ui/Dialog";
 
 const STEPS = [1, 1.25, 1.5, 2, 3, 4];
-const fitLabel = (z: number | null) => (z === null ? "Ajustar" : z === 0 ? "100 %" : `${Math.round(z * 100)} %`);
+const fitLabel = (z: number | null) => (z === null ? "Ajustar" : `${Math.round(z * 100)} %`);
 
 export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, onAppend, onSide, onClose }: {
   runId: string;
@@ -34,10 +35,16 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   const cur = useMemo(() => creations.find((c) => c.rel === selected) ?? creations[0], [creations, selected]);
   const office = useOfficePages(runId, cur);
   const pages = cur?.kind === "office" ? (office.pages ?? null) : null;
-  // null = ajustar · 0 = tamaño real · >1 = relativo a «ajustar»
+  // null = ajustar · >1 = tantas veces como se ve ajustada
   const [zoom, setZoom] = useState<number | null>(null);
   const [page, setPage] = useState(1);
+  const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const stage = () => frame.current?.querySelector<HTMLElement>(".pv-stage") ?? null;
+  /** Qué tan ancha sale ajustada: de ahí parte el zoom. Del ancho del visor, una foto alta brincaba cinco veces. */
+  const [fit, setFit] = useState(0);
+  /** El punto que se queda quieto al acercar o alejar: el del ratón (con la rueda) o el centro de lo que ves. */
+  const still = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const zoomable = cur?.kind === "image" || !!pages;
 
   useEffect(() => {
@@ -46,17 +53,14 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   }, [cur?.rel]);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (!cur || !onTop(box)) return; // con ⌘K encima, un «+» es de lo que escribes ahí
+      if ((e.metaKey || e.ctrlKey) && (e.key === "+" || e.key === "=" || e.key === "-")) {
         e.preventDefault();
-        onClose();
-      } else if (!cur) return;
-      else if ((e.metaKey || e.ctrlKey) && (e.key === "+" || e.key === "=" || e.key === "-")) {
-        e.preventDefault();
-        setZoom((z) => nudge(z, e.key === "-"));
+        zoomBy(e.key === "-");
       } else if (e.key === "+" || e.key === "=" || e.key === "-") {
         if (!zoomable) return;
         e.preventDefault();
-        setZoom((z) => nudge(z, e.key === "-"));
+        zoomBy(e.key === "-");
       } else if (e.key === "0" && zoomable) {
         e.preventDefault();
         setZoom(null);
@@ -69,7 +73,7 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.rel, page, pages?.length, zoomable, onClose]);
+  }, [cur?.rel, page, pages?.length, zoomable]);
 
   function nudge(z: number | null, down: boolean): number | null {
     const curStep = z === null ? 1 : z;
@@ -78,10 +82,24 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
     const next = STEPS[Math.max(0, Math.min(STEPS.length - 1, at + (down ? -1 : 1)))];
     return next <= 1 ? null : next;
   }
+  function zoomBy(down: boolean, at?: { clientX: number; clientY: number }) {
+    const s = stage();
+    if (!s) return;
+    if (!s.closest(".is-zoomed")) setFit(s.querySelector<HTMLElement>(".pv-img, .pv-page")?.offsetWidth ?? 0);
+    const b = s.getBoundingClientRect();
+    const px = at ? at.clientX - b.left : b.width / 2, py = at ? at.clientY - b.top : b.height / 2;
+    still.current ??= { x: (s.scrollLeft + px) / s.scrollWidth, y: (s.scrollTop + py) / s.scrollHeight, px, py };
+    setZoom((z) => nudge(z, down));
+  }
+  useLayoutEffect(() => {
+    const s = stage(), at = still.current;
+    still.current = null;
+    if (s && at) s.scrollTo({ left: at.x * s.scrollWidth - at.px, top: at.y * s.scrollHeight - at.py, behavior: "instant" });
+  }, [zoom]);
   function go(n: number) {
     if (!pages) return;
     const el = frame.current?.querySelectorAll<HTMLElement>(".pv-page")[n - 1];
-    el?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    el?.scrollIntoView({ block: "start", behavior: glide() });
     setPage(n);
   }
   // La hoja a la vista manda (al desplazarse con la rueda).
@@ -92,7 +110,7 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
     const io = new IntersectionObserver((entries) => {
       const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
       if (vis) setPage(els.indexOf(vis.target as HTMLElement) + 1);
-    }, { root: frame.current?.querySelector(".pv-stage") ?? null, threshold: 0.55 });
+    }, { root: stage(), threshold: 0.55 });
     els.forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, [pages, cur?.rel]);
@@ -101,17 +119,17 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   const drag = useRef<{ x: number; y: number; l: number; t: number } | null>(null);
   const onDown = (e: React.PointerEvent) => {
     if (zoom === null) return;
-    const stage = frame.current?.querySelector<HTMLElement>(".pv-stage");
-    if (!stage) return;
-    drag.current = { x: e.clientX, y: e.clientY, l: stage.scrollLeft, t: stage.scrollTop };
+    const s = stage();
+    if (!s) return;
+    drag.current = { x: e.clientX, y: e.clientY, l: s.scrollLeft, t: s.scrollTop };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
-    const stage = frame.current?.querySelector<HTMLElement>(".pv-stage");
-    if (!stage) return;
-    stage.scrollLeft = drag.current.l - (e.clientX - drag.current.x);
-    stage.scrollTop = drag.current.t - (e.clientY - drag.current.y);
+    const s = stage();
+    if (!s) return;
+    s.scrollLeft = drag.current.l - (e.clientX - drag.current.x);
+    s.scrollTop = drag.current.t - (e.clientY - drag.current.y);
   };
   const onUp = () => (drag.current = null);
   // ⌘/Ctrl + rueda también acerca o aleja (la rueda sola desplaza).
@@ -121,7 +139,7 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      setZoom((z) => nudge(z, e.deltaY > 0));
+      zoomBy(e.deltaY > 0, e);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -129,16 +147,16 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   }, [zoomable, cur?.rel]);
 
   // Nace en la miniatura (o el botón) que tocaste y se va empañándose.
-  const box = useRef<HTMLDivElement>(null);
   const veil = useRef<HTMLDivElement>(null);
   useGrow(box);
   useFogOut(veil);
+  useModal(box, onClose);
 
   if (!cur) return null;
   return (
     <Over>
     <div ref={veil} className="viewer-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className={`viewer${zoom !== null ? " is-zoomed" : ""}${zoom !== null && zoom > 0 ? " is-real" : ""}`} role="dialog" aria-modal="true" aria-label={`Visor de ${cur.rel}`} style={{ "--vz": zoom === null ? 1 : zoom || 1 } as React.CSSProperties}>
+      <div ref={box} className={`viewer${zoom !== null ? " is-zoomed" : ""}`} role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Visor de ${cur.rel}`} style={{ "--fit": fit ? `${fit}px` : "100%" } as React.CSSProperties}>
         <div className="viewer-bar">
           <span className="viewer-title" title={cur.path ?? cur.rel}>
             <Icon name={cur.kind === "image" ? "file" : cur.kind === "video" ? "play" : cur.kind === "app" ? "browser" : "doc"} small />
@@ -154,11 +172,11 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
           )}
           {zoomable && (
             <span className="viewer-zoom" role="group" aria-label="Zoom">
-              <IconButton icon="minus" label="Alejar (−)" onClick={() => setZoom((z) => nudge(z, true))} disabled={zoom === null} />
+              <IconButton icon="minus" label="Alejar (−)" onClick={() => zoomBy(true)} disabled={zoom === null} />
               <button type="button" className="viewer-zoom-v" title="Ajustar (0)" onClick={() => setZoom(null)}>
                 {fitLabel(zoom)}
               </button>
-              <IconButton icon="plus" label="Acercar (+)" onClick={() => setZoom((z) => nudge(z, false))} />
+              <IconButton icon="plus" label="Acercar (+)" onClick={() => zoomBy(false)} />
             </span>
           )}
           {onSide && (
@@ -188,7 +206,7 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
           {pages && <span><kbd>←</kbd><kbd>→</kbd> hoja</span>}
           {zoomable && <span><kbd>+</kbd><kbd>−</kbd> zoom · <kbd>0</kbd> ajustar · arrastra para moverte</span>}
           <span className="grow" />
-          <span className="muted">{kbd("Ctrl")} + rueda también acerca</span>
+          {zoomable && <span className="muted">{kbd("Ctrl")} + rueda también acerca</span>}
         </div>
       </div>
     </div>

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { Section, toast, toastError } from "../components/ui";
-import { Button } from "../ui";
+import { Button, cantRead, Empty, SettingRow, useRetry } from "../ui";
 import { piCheck, piNewer, piStatus, piTry, piUse, type PiCheck, type PiStatus, type PiTest } from "../work/api";
 
 const STEPS: [string, string][] = [
@@ -60,18 +60,13 @@ function promptLine(t: PiTest) {
 
 export function PiSection() {
   const [s, setS] = useState<PiStatus | null>(null);
-  const [missing, setMissing] = useState(false);
+  const fail = useRetry();
   const [checking, setChecking] = useState(false);
-  const reload = useCallback(
-    () =>
-      piStatus()
-        .then(setS)
-        .catch(() => setMissing(true)), // ventana nueva con el backend de antes
-    [],
-  );
+  const { setError } = fail;
+  const reload = useCallback(() => piStatus().then(setS, (e) => setError(cantRead("el motor", e))), [setError]);
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, fail.n]);
   // Mientras prueba, seguir los pasos.
   useEffect(() => {
     if (!s?.busy) return;
@@ -79,13 +74,12 @@ export function PiSection() {
     return () => clearInterval(t);
   }, [s?.busy, reload]);
 
-  if (missing)
-    return (
+  if (!s)
+    return fail.error ? (
       <Section title="Pi">
-        <p className="muted small">Disponible al reiniciar Pilas (bandeja › Salir y ábrela otra vez).</p>
+        <Empty line error={fail.error} onRetry={fail.retry} />
       </Section>
-    );
-  if (!s) return null;
+    ) : null;
 
   const check = () => {
     setChecking(true);
@@ -133,8 +127,8 @@ export function PiSection() {
         </span>
       }
     >
-      <div id="ajustes-pi" className="setting-row">
-        <span>Versión en uso</span>
+      <div id="ajustes-pi">
+      <SettingRow label="Versión en uso">
         <span>
           <b>{current}</b>
           {s.current === s.bundled ? <span className="muted"> (la que trae Pilas)</span> : null}
@@ -147,6 +141,7 @@ export function PiSection() {
             </>
           )}
         </span>
+      </SettingRow>
       </div>
 
       {candidate ? (

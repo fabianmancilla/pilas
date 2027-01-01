@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, Icon, notify, type IconName, Select, ViewPanel, ViewTabs } from "../ui";
+import { Button, cantRead, Empty, Icon, notify, type IconName, Select, ViewPanel, ViewTabs } from "../ui";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
@@ -24,7 +24,7 @@ import {
   type ModelUsage,
 } from "../work/api";
 import { navigate } from "../nav";
-import { reloadModels, useModels } from "../work/catalog";
+import { reloadModels, useModels, useModelsError } from "../work/catalog";
 import { thinkingLabel } from "../work/models";
 import { claudeModelName, CLI_PROVIDERS } from "../work/workers";
 import { runClaudeUpdate, useClaudeUpdate } from "../work/claude-update";
@@ -83,6 +83,7 @@ export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "m
 
 function ModelsTab() {
   const c = useModels();
+  const failed = useModelsError();
   const [cheap, setCheap] = useState("");
   const [usage, setUsage] = useState<ModelUsage[] | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -135,7 +136,12 @@ function ModelsTab() {
     return map;
   }, [usage, c?.defaultModel]);
 
-  if (!c) return <p className="team-loading">Leyendo los modelos…</p>;
+  if (!c)
+    return (
+      <Empty loading error={failed && cantRead("los modelos", failed)} onRetry={() => void reloadModels()}>
+        Leyendo los modelos…
+      </Empty>
+    );
   // Sin ajuste, el barato es el predeterminado (titles.rs › cheap_model).
   const cheapModel = cheap || c.defaultModel || "";
   const hiddenCount = c.models.filter((m) => !shown.has(key(m))).length;

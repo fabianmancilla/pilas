@@ -19,6 +19,8 @@ import {
   quitApp,
   restoreTask,
   retroJobs,
+  runAccept,
+  runReopen,
   runsOpen,
   subscribe,
   updateTask,
@@ -35,9 +37,10 @@ import {
   type TurnUse,
 } from "./api";
 import { ACTIVE_STATES, routeRunEvent } from "../pi/runViews";
-import { currentRoute, navigate } from "../nav";
+import { currentRoute, navigate, onScreen } from "../nav";
 import { runningName, type BackgroundItem } from "./running";
 import { reloadModels } from "./catalog";
+import { giveBack } from "./drafts";
 import { folderDropped } from "./drop";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
 // ayuda no vuelve a ejecutar esta tienda en caliente.
@@ -145,13 +148,16 @@ export function useWork<T>(select: (s: WorkState) => T): T {
 export const getWork = () => state;
 
 let started = false;
+let subscribed = false;
 
-/** Una vez por ventana: suscribirse a los eventos y cargar lo inicial. */
-export async function startWork() {
-  if (started) return;
+/** Una vez por ventana: suscribirse a los eventos y cargar lo inicial. `again`: volver a intentarlo, si falló. */
+export async function startWork(again = false) {
+  if (started && !again) return;
   started = true;
+  if (again) set({ error: null, ready: false });
   try {
-    await subscribe(onEvent);
+    if (!subscribed) await subscribe(onEvent);
+    subscribed = true;
     await Promise.all([refreshProjects(), refreshRuns(), loadInbox(), loadRetroJobs(), loadBackground()]);
     set({ ready: true });
     // Rutinas en pausa (bandeja): la barra lateral lo muestra.
@@ -170,6 +176,7 @@ async function loadRetroJobs() {
   set((s) => ({ retro: { ...s.retro, jobs } }));
 }
 
+const short = (t: string) => (t.length > 50 ? `${t.slice(0, 49)}…` : t);
 const NOTICE: Record<string, string> = { permission: "pide permiso", question: "te pregunta algo", failure: "falló" };
 
 /**
@@ -181,10 +188,7 @@ function noticeInApp(items: InboxItem[]) {
   if (route.kind === "home") return;
   const fresh = items.filter((i) => NOTICE[i.kind] && !i.resolvedAt && !(route.kind === "task" && route.id === i.taskId));
   if (!fresh.length) return;
-  const name = (i: InboxItem) => {
-    const t = (i.taskId && state.tasks[i.taskId]?.title) || i.title;
-    return `«${t.length > 50 ? `${t.slice(0, 49)}…` : t}»`;
-  };
+  const name = (i: InboxItem) => `«${short((i.taskId && state.tasks[i.taskId]?.title) || i.title)}»`;
   const first = fresh[0];
   const text =
     fresh.length === 1
@@ -333,6 +337,53 @@ export async function moveTaskNoted(id: string, to: TaskStatus, position?: numbe
   return task;
 }
 
+/** Una tras otra; lo que no se pudo se dice junto, al final. */
+function oneByOne() {
+  const failed: string[] = [];
+  return {
+    async each<T extends { task: Task }>(all: T[], f: (x: T) => Promise<unknown>) {
+      for (const x of all) await f(x).catch((e) => failed.push(`«${x.task.title}»: ${String(e).replace(/^Error: /, "")}`));
+    },
+    tell() {
+      if (failed.length) notify(`No se pudo con ${failed.length === 1 ? failed[0] : `${failed.length}: ${failed.join(" · ")}`}`, { tone: "error" });
+      failed.length = 0;
+    },
+  };
+}
+const nameThem = (list: { task: Task }[]) => (list.length === 1 ? `«${list[0].task.title}»` : `${list.length} tareas`);
+
+/**
+ * Cerrar o archivar (una o varias): sin confirmar, lo dice y se puede deshacer (también Ctrl+Z). Al deshacer,
+ * la que tenía su conversación abierta la recupera: Rust solo reabre desde Hecha (`run_reopen`) y nunca deja
+ * «mover a revisión», así que la archivada pasa antes por Hecha.
+ */
+export async function putAway(list: Task[], to: "done" | "archived", after?: () => unknown): Promise<number> {
+  const moved: { task: Task; run: Run | null }[] = [];
+  const batch = oneByOne(), { tell } = batch;
+  const each: typeof batch.each = async (all, f) => {
+    await batch.each(all, f);
+    await after?.();
+  };
+  await each(
+    list.map((task) => ({ task, run: openRunOfTask(state.runs, task.id) })),
+    async (x) => {
+      if (to === "done" && x.run?.state === "review") await runAccept(x.run.id).then((r) => noteRun(r.run, r.task));
+      else await moveTaskNoted(x.task.id, to);
+      moved.push(x);
+    },
+  );
+  const one = moved.length === 1, what = nameThem(moved);
+  const undo = () =>
+    void each(moved, async ({ task, run }) => {
+      if (!run) return moveTaskNoted(task.id, task.status);
+      if (to === "archived") await moveTask(task.id, "done");
+      await runReopen(run.id).then((r) => noteRun(r.run, r.task));
+    }).then(tell);
+  if (moved.length) notify(to === "done" ? `Cerraste ${what}.` : `Archivaste ${what}. ${one ? "Sale de las listas; su conversación se conserva." : "Salen de las listas; sus conversaciones se conservan."}`, { undo });
+  tell();
+  return moved.length;
+}
+
 /** La tarea ya no existe (la eliminaste aquí o llegó `taskDeleted`): fuera de las listas y de lo abierto. */
 function forgetTask(id: string) {
   const tasks = { ...state.tasks };
@@ -379,7 +430,7 @@ export async function deleteTasksNoted(list: { id: string; title: string }[]): P
 
 /**
  * Archivar un proyecto (desde su Ficha): sin confirmar, con «Deshacer». Sale del menú y queda en
- * «Archivados»; si lo estabas viendo, vas a Inicio. No se puede con tareas trabajando (Rust lo dice).
+ * «Cerrados»; si lo estabas viendo, vas a Inicio. No se puede con tareas trabajando (Rust lo dice).
  */
 export async function archiveProjectNoted(p: { id: string; name: string }): Promise<boolean> {
   try {
@@ -391,14 +442,14 @@ export async function archiveProjectNoted(p: { id: string; name: string }): Prom
   await refreshProjects();
   const r = currentRoute();
   if (((r.kind === "project" || r.kind === "new-task") && r.id === p.id) || (r.kind === "task" && state.tasks[r.id]?.projectId === p.id)) navigate({ kind: "home" });
-  notify(`Archivaste «${p.name}». Sus tareas y conversaciones se conservan.`, {
+  notify(`Cerraste «${p.name}». Sus tareas y conversaciones se conservan.`, {
     ms: 8000,
     undo: () => void unarchiveProjectNoted(p.id).catch((e) => notify(String(e), { tone: "error" })),
   });
   return true;
 }
 
-/** Sacar un proyecto de «Archivados»: vuelve al menú y se abre. */
+/** Sacar un proyecto de «Cerrados»: vuelve al menú y se abre. */
 export async function unarchiveProjectNoted(id: string) {
   await archiveProject(id, false);
   await refreshProjects();
@@ -482,6 +533,11 @@ function onEvent(ev: AppEvent) {
       return;
     case "notice":
       noticeInApp(ev.items);
+      return;
+    case "unread":
+      giveBack(ev.taskId, ev.texts);
+      if (onScreen(ev.taskId)) notify("Lo que no alcanzó a leer regresó a la caja.");
+      else notify(`«${short(state.tasks[ev.taskId]?.title ?? "Una conversación")}» no alcanzó a leer lo último que le escribiste: está en su caja.`, { action: { label: "Abrir", run: () => navigate({ kind: "task", id: ev.taskId }) } });
       return;
     case "routinesChanged":
       set({ routines: { rev: state.routines.rev + 1, paused: ev.paused } });

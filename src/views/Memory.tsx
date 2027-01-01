@@ -7,10 +7,10 @@
  * propone al cuidarla (Por revisar › Pilas propone): nada de eso cambia sin ti.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, ViewPanel, ViewTabs, type StateTone } from "../ui";
+import { flushSync } from "react-dom";
+import { cantRead, Empty, Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, ViewPanel, ViewTabs, type StateTone, glide } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { needsRestart } from "../work/api";
 import {
   memoryBackfill,
   memoryCore,
@@ -49,6 +49,7 @@ import { LearnedTab } from "./MemoryLearned";
 import { MapTab } from "./MemoryMap";
 import { normKey, plain } from "./memoryText";
 import "./Memory.css";
+import { focusHere, give, offerFocus, usePanel, useRows } from "../ui/focus";
 
 export { normKey };
 export type MemTab = "know" | "map" | "learned";
@@ -85,7 +86,7 @@ export function useOverview() {
           setData(d);
           setError(null);
         },
-        (e) => setError(needsRestart(e) ? "Reinicia Pilas para usar Memoria (Salir desde la bandeja y abrirla otra vez)." : errText(e)),
+        (e) => setError(cantRead("la memoria", e)),
       ),
     [],
   );
@@ -181,7 +182,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
         <div className="mm-body">
           <Scopes data={data} claude={claude} scope={scope} onPick={(s) => go({ scope: s })} />
           <div className="mm-main">
-            {error && <div className="mm-error"><Icon name="alert" small /> {error}</div>}
+            {error && <Empty line={!!data} error={error} onRetry={() => void reload()} />}
             {bringOpen && (
               <BringPanel
                 data={data}
@@ -193,7 +194,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
                 onDone={done}
               />
             )}
-            {!data && !error && <p className="mm-loading">Cargando la memoria…</p>}
+            {!data && !error && <Empty loading />}
             {data && tab === "know" && <KnowTab data={data} claude={claude} scope={scope} openId={note} teach={!!teach} onChanged={done} />}
             {data && tab === "map" && <MapTab data={data} scope={scope} onChanged={done} />}
             {data && tab === "learned" && <LearnedTab data={data} scope={scope} onChanged={done} />}
@@ -219,6 +220,8 @@ function Scopes({ data, claude, scope, onPick }: { data: MemOverview | null; cla
     .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   const split = (own: number, cc: number) => (cc ? `${own} de Pilas y ${cc} de Claude Code` : undefined);
   const allCc = ofClaude("all");
+  // Mientras carga no hay número: un cero diría que está vacía.
+  const say = (n: number) => (data ? n : null);
   const items: Array<{ key: string; name: string; n: number; icon: "mem" | "tray" | "folder" | "trash"; muted?: boolean; tip?: string }> = [
     { key: "all", name: "Todas", n: count("all") + allCc, icon: "mem", tip: split(count("all"), allCc) },
     { key: "global", name: GLOBAL_NAME, n: count("global"), icon: "tray" },
@@ -230,7 +233,7 @@ function Scopes({ data, claude, scope, onPick }: { data: MemOverview | null; cla
     <button key={it.key} type="button" className={`mm-scope${it.muted ? " is-muted" : ""}`} aria-current={on(it.key) ? "true" : undefined} onClick={() => onPick(it.key)} title={`${it.name}${it.muted ? " (ya no es un proyecto abierto en Pilas)" : ""}${it.tip ? `: ${it.tip}` : ""}`}>
       <Icon name={it.icon} small />
       <span className="mm-scope-name">{it.name}</span>
-      <span className="mm-scope-n">{it.n}</span>
+      <span className="mm-scope-n">{say(it.n)}</span>
     </button>
   );
   return (
@@ -249,7 +252,7 @@ function Scopes({ data, claude, scope, onPick }: { data: MemOverview | null; cla
           onChange={onPick}
           below
           align="start"
-          options={[...items.map((i) => ({ value: i.key, label: `${i.name} · ${i.n}` })), { value: "trash", label: `Papelera · ${trash}` }]}
+          options={[...items, { key: "trash", name: "Papelera", n: trash }].map((i) => ({ value: i.key, label: [i.name, say(i.n)].filter((x) => x !== null).join(" · ") }))}
         />
       </div>
     </nav>
@@ -276,6 +279,11 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
   const [hits, setHits] = useState<Map<string, number> | null>(null);
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState<string | null>(openId ?? null);
+  /** Al cerrar una nota, el foco vuelve a su renglón. */
+  const closeNote = (id: string) => {
+    flushSync(() => setOpen(null));
+    document.querySelector<HTMLElement>(`.mm-list [data-note="${CSS.escape(id)}"] .mm-row-main`)?.focus({ preventScroll: true });
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [teaching, setTeaching] = useState(teach);
   const [carry, setCarry] = useState<string[] | null>(null);
@@ -404,7 +412,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
             )}
           </div>
           {trash && <p className="mm-hint">Lo archivado espera aquí 30 días: no se usa en ninguna tarea y se puede regresar. Después se borra solo.</p>}
-          {source === "claude" && <ClaudeList folders={folders} error={claude.error} query={query} onQuery={setQuery} onFound={setFound} openId={openId?.startsWith("cc:") ? openId : undefined} />}
+          {source === "claude" && <ClaudeList folders={folders} error={claude.error} onRetry={claude.retry} query={query} onQuery={setQuery} onFound={setFound} openId={openId?.startsWith("cc:") ? openId : undefined} />}
           {source === "pilas" && (
             <div className="mm-tools">
               <div className="mm-search">
@@ -447,10 +455,10 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
                   : "Aquí aparece lo que Pilas aprende en tus tareas, lo que le enseñes y lo que traigas de otro lado."}
             </p>
           ) : (
-            <div className="mm-list">
+            <NoteList>
               {list.slice(0, limit).map((n) =>
                 open === n.id ? (
-                  <NoteCard key={n.id} n={n} data={data} onClose={() => setOpen(null)} onChanged={onChanged} />
+                  <NoteCard key={n.id} n={n} data={data} onClose={() => closeNote(n.id)} onChanged={onChanged} />
                 ) : (
                   <NoteRow key={n.id} n={n} data={data} showScope={scope === "all" || trash} checked={selected.has(n.id)} onCheck={() => toggle(n.id)} onOpen={() => setOpen(n.id)} />
                 ),
@@ -460,7 +468,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
                   ver {Math.min(200, list.length - limit)} más de {list.length}
                 </button>
               )}
-            </div>
+            </NoteList>
           )}
         </section>
       </div>
@@ -1028,7 +1036,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
         {editing ? (
           <textarea
             className="well mm-textarea"
-            autoFocus
+            ref={focusHere}
             rows={Math.max(2, Math.ceil(text.length / 95))}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -1238,7 +1246,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
         <div className="mm-core-edit">
           <textarea
             className="well mm-textarea"
-            autoFocus
+            ref={focusHere}
             rows={Math.max(3, text.split("\n").length + 1)}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -1282,12 +1290,35 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
 
 // ─────────────────────────────── Una nota ───────────────────────────────
 
+/** Las notas, con una sola parada de Tab: ↑/↓ van de una a otra, Enter la abre y X o Espacio la elige. */
+function NoteList({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const keys = useRows(box, ".mm-row-main");
+  return (
+    <div className="mm-list" ref={box} onKeyDown={keys}>
+      {children}
+    </div>
+  );
+}
+
 function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote; data: MemOverview; showScope: boolean; checked: boolean; onCheck: () => void; onOpen: () => void }) {
   const badge = expired(n) ? (["routine", "Venció"] as [StateTone, string]) : STATE_BADGE[n.state];
   return (
-    <div className={`mm-row${checked ? " is-checked" : ""}`} data-note={n.id}>
-      <input type="checkbox" className="mm-check" checked={checked} onChange={onCheck} aria-label="Elegir" />
-      <button type="button" className="mm-row-main" onClick={onOpen}>
+    <div className={`mm-row${checked ? " is-checked" : ""}`} data-note={n.id} data-row data-flip={n.id}>
+      <input type="checkbox" className="mm-check" checked={checked} onChange={onCheck} aria-label={`Elegir «${n.text.slice(0, 60)}»`} />
+      <button
+        type="button"
+        className="mm-row-main"
+        data-first
+        aria-expanded={false}
+        aria-keyshortcuts="x"
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if ((e.key !== "x" && e.key !== " ") || e.metaKey || e.ctrlKey || e.altKey) return;
+          e.preventDefault();
+          onCheck();
+        }}
+      >
         <span className="mm-row-text">{n.text}</span>
         <span className="mm-row-meta">
           {badge && <StateBadge tone={badge[0]}>{badge[1]}</StateBadge>}
@@ -1330,6 +1361,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
   const [saving, setSaving] = useState(false);
   const [showBefore, setShowBefore] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const stamp = useMemoryStamp();
   useEffect(() => {
     setText(n.text);
@@ -1345,7 +1377,8 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
     };
   }, [n.id, stamp]);
   useLayoutEffect(() => {
-    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
+    offerFocus(ref.current);
   }, []);
   const dests = destinations(data);
   const dirty = text.trim() !== n.text;
@@ -1386,7 +1419,21 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
   const trash = n.state === "archived";
 
   return (
-    <div className="mm-card" ref={ref} data-note={n.id}>
+    <div
+      className="mm-card"
+      ref={ref}
+      data-note={n.id}
+      data-flip={n.id}
+      role="group"
+      aria-label="Nota abierta"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        // Con cambios sin guardar no se cierra: vuelve al texto, y ahí Esc lo deja como estaba.
+        if (dirty) give(field.current);
+        else onClose();
+      }}
+    >
       <div className="mm-card-head">
         <Select
           size="sm"
@@ -1428,17 +1475,18 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
         ) : (
           <IconButton icon="trash" label="Archivar (a la Papelera, 30 días)" onClick={() => void setState("archived", "A la Papelera")} />
         )}
-        <IconButton icon="x" label="Cerrar" onClick={onClose} />
+        <IconButton icon="x" label="Cerrar" aria-expanded onClick={onClose} />
       </div>
       <textarea
+        ref={field}
         className="well mm-textarea"
         value={text}
         rows={Math.max(2, Math.ceil(text.length / 90))}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            if (dirty) setText(n.text);
-            else onClose();
+          if (e.key === "Escape" && dirty) {
+            e.preventDefault();
+            setText(n.text);
           }
           if (e.key === "Enter" && !e.shiftKey && dirty) {
             e.preventDefault();
@@ -1485,6 +1533,9 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
               if (e.key === "Enter" || e.key === ",") {
                 e.preventDefault();
                 addTag();
+              } else if (e.key === "Escape" && tagDraft) {
+                e.preventDefault();
+                setTagDraft("");
               }
             }}
             onBlur={addTag}
@@ -1659,6 +1710,8 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
   const [tags, setTags] = useState("");
   const [saving, setSaving] = useState(false);
   const [similar, setSimilar] = useState<MemNote | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  usePanel(box, onClose);
   const save = async (force = false) => {
     if (!text.trim()) return;
     setSaving(true);
@@ -1679,7 +1732,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
     }
   };
   return (
-    <div className="mm-card mm-teach">
+    <div className="mm-card mm-teach" data-flip="teach" ref={box}>
       <div className="mm-card-head">
         <h3>Enseñar a Pilas</h3>
         <span className="rule" />
@@ -1687,7 +1740,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
       </div>
       <textarea
         className="well mm-textarea"
-        autoFocus
+        ref={focusHere}
         rows={3}
         value={text}
         placeholder="Una sola idea, completa: «El tono de Acme es cercano y sin tecnicismos», «En este repo las pruebas corren con npm test»."
@@ -1696,7 +1749,6 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
           setSimilar(null);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             void save();

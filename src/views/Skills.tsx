@@ -8,7 +8,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { Button, IconButton, notify, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
+import { Button, cantRead, Empty, IconButton, notify, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
 import { Icon } from "../ui/icons";
 import { GENERAL, type Project } from "../work/api";
 import { useWork } from "../work/store";
@@ -89,12 +89,7 @@ export function SkillsView({ tab = "review" }: { tab?: SkillsTab }) {
     >
       {/* Otra pestaña es otra lista: empieza arriba. */}
       <ViewBody key={tab}>
-        {error && (
-          <p className="sk-error">
-            <Icon name="alert" small /> {error}
-          </p>
-        )}
-        {!data && !error && <p className="sk-hint">Leyendo los skills…</p>}
+        {(error || !data) && <Empty line={!!data} loading error={error && cantRead("los skills", error)} onRetry={() => void reload()} />}
         {data && tab === "review" && <Review data={data} reload={reload} />}
         {data && tab === "have" && <Have data={data} reload={reload} />}
         {data && tab === "decided" && <Decided data={data} reload={reload} />}
@@ -450,8 +445,7 @@ function GoneRow({ g, reload }: { g: GoneSkill; reload: () => Promise<void> }) {
 
 export function ProjectSkills({ project }: { project: Project }) {
   const { data, error, reload } = useSkills();
-  if (error) return <p className="sk-error">{error}</p>;
-  if (!data) return <p className="sk-hint">Leyendo los skills…</p>;
+  if (!data) return <Empty loading error={error && cantRead("los skills", error)} onRetry={() => void reload()} />;
   const mine = data.skills.filter((s) => s.project?.id === project.id);
   const drafts = data.drafts.filter((d) => d.scope === "project" && d.place?.id === project.id);
   const general = data.skills.filter((s) => s.scope === "global").length + data.shipped.length;

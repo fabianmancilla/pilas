@@ -72,6 +72,9 @@
   min-width: 0;
 }
 .pj-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -94,14 +97,26 @@
   cursor: pointer;
   transition: background var(--t-quick), box-shadow var(--t-quick);
 }
-.pj-row:hover,
-.pj-row:focus-visible {
+.pj-row:is(:hover, :has(.pj-open:focus-visible)) {
   background: var(--card);
   box-shadow: var(--sh-card);
 }
-.pj-row:focus-visible {
+/* El título es lo que abre: el foco se ve en todo su renglón. */
+:is(.pj-row, .lane-card):has(.pj-open:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.pj-open {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pj-open:focus-visible {
+  outline: none;
 }
 .pj-row.is-selected,
 .pj-row.is-selected:hover {
@@ -112,11 +127,6 @@
 .pj-check {
   position: absolute;
   left: 11px;
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--text-2);
-  cursor: pointer;
   opacity: 0;
 }
 /* El estado ocupa lo mismo que la casilla que lo releva: el título no se corre. */
@@ -129,6 +139,7 @@
 }
 .pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check ~ .filo {
   opacity: 0;
+  pointer-events: none; /* está encima de la casilla: aunque no se vea, le quitaba el clic */
 }
 .pj-main {
   flex: 1;

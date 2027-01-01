@@ -28,32 +28,36 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
-import { Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
+import { cantRead, Empty, useRetry, Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
 import "./Roadmap.css";
+import { focusHere } from "../ui/focus";
 import { combo, modKey } from "../ui/keys";
 import { adoptStarted } from "../pi/runViews";
 import { ProposalCard, useProposals } from "./Proposal";
 import { fmtWhen } from "../ui/work/time";
 import { enableReview, useReview } from "./Routines";
 
-/** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando. */
-export function useMilestones(projectId: string | null | undefined): Milestone[] | null {
+/** Los hitos de un proyecto; se vuelven a pedir cuando cambian tareas o hitos. `null` = cargando (o no se pudo: `error`). */
+export const useMilestones = (projectId: string | null | undefined) => useMilestonesRead(projectId).list;
+export function useMilestonesRead(projectId: string | null | undefined): { list: Milestone[] | null; error: string | null; retry: () => void } {
   const tasksVersion = useWork((s) => s.tasksVersion);
   const rev = useWork((s) => s.roadmapRev);
   const [state, setState] = useState<{ for: string; list: Milestone[] } | null>(null);
+  const { error, setError, n, retry } = useRetry();
   useEffect(() => {
     if (!projectId) return;
     let alive = true;
     void milestonesList(projectId)
-      .then((list) => alive && setState({ for: projectId, list }))
-      .catch(() => alive && setState({ for: projectId, list: [] }));
+      .then((list) => alive && (setError(null), setState({ for: projectId, list })))
+      .catch((e) => alive && setError(cantRead("la ruta", e)));
     return () => {
       alive = false;
     };
-  }, [projectId, tasksVersion, rev]);
-  if (!projectId) return [];
-  return state?.for === projectId ? state.list : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, tasksVersion, rev, n]);
+  return { list: !projectId ? NONE : state?.for === projectId ? state.list : null, error, retry };
 }
+const NONE: Milestone[] = [];
 
 export const pct = (done: number, total: number) => (total > 0 ? Math.round((done * 100) / total) : 0);
 
@@ -135,7 +139,8 @@ async function changeMilestone(id: string, patch: Parameters<typeof milestoneUpd
 }
 
 export function RoadmapView({ project }: { project: Project }) {
-  const ms = useMilestones(project.id);
+  const hitos = useMilestonesRead(project.id);
+  const ms = hitos.list;
   const version = useWork((s) => s.tasksVersion);
   const runs = useWork((s) => s.runs);
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -148,6 +153,7 @@ export function RoadmapView({ project }: { project: Project }) {
   const [planning, setPlanning] = useState(false);
   const proposals = useProposals(project.id, undefined, true);
   const [review, reloadReview] = useReview();
+  const fail = useRetry();
   const today = localDate();
 
   useEffect(() => {
@@ -156,12 +162,13 @@ export function RoadmapView({ project }: { project: Project }) {
       listTasks({ projectId: project.id, statuses: ["doing", "review", "next", "backlog"] }),
       listTasks({ projectId: project.id, statuses: ["done"], inMilestones: true }),
     ])
-      .then(([pending, done]) => alive && setTasks([...pending, ...done]))
-      .catch(toastError);
+      .then(([pending, done]) => alive && (setTasks([...pending, ...done]), fail.setError(null)))
+      .catch((e) => alive && fail.setError(cantRead("la ruta", e)));
     return () => {
       alive = false;
     };
-  }, [project.id, version]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id, version, fail.n]);
 
   const byMilestone = useMemo(() => {
     const map: Record<string, Task[]> = {};
@@ -228,7 +235,7 @@ export function RoadmapView({ project }: { project: Project }) {
     }
   }
 
-  if (ms === null || tasks === null) return <p className="rm-note">Cargando…</p>;
+  if (ms === null || tasks === null) return <Empty loading error={hitos.error ?? fail.error} onRetry={() => (hitos.retry(), fail.retry())} />;
   const empty = ms.length === 0;
   const planningTasks = tasks.filter((t) => t.kind === "planning");
   const taskTitle = (id: string) => tasks.find((t) => t.id === id)?.title ?? "la revisión semanal";
@@ -472,7 +479,7 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
       <textarea
         className="well rm-plan-text"
         rows={3}
-        autoFocus={!!onClose}
+        ref={onClose && focusHere}
         value={text}
         placeholder={combo("Ideas sueltas: qué quieres lograr, para cuándo, qué ya sabes… (Ctrl+Enter empieza)")}
         onChange={(e) => setText(e.target.value)}

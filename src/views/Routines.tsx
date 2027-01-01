@@ -6,7 +6,7 @@
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
 import { Icon, type IconName } from "../ui/icons";
-import { Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
+import { cantRead, Empty, useRetry, Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
 import "./Routines.css";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { navigate } from "../nav";
@@ -45,6 +45,8 @@ import { fmtAgo, toast, toastError, useTick } from "../components/ui";
 import { DEFAULTS, phraseOf } from "../work/schedule";
 import { fmtWhen } from "../ui/work/time";
 import { MiniWhen, WhenEditor } from "./RoutineWhen";
+import { focusHere } from "../ui/focus";
+import { TRAY } from "../ui/keys";
 
 // ─────────────────────────── Revisión semanal (F4.4) ───────────────────────────
 
@@ -172,7 +174,7 @@ export function RoutinesView({ id, prompt, projectId }: { id?: string; prompt?: 
               .then(() => bumpRoutines(!paused))
               .catch(toastError)
           }
-          title={paused ? "Vuelven a correr a su hora (las que se perdieron en la pausa no se ponen al día)" : "Ninguna corre a su hora hasta que las reanudes (también desde la bandeja)"}
+          title={paused ? "Vuelven a correr a su hora (las que se perdieron en la pausa no se ponen al día)" : `Ninguna corre a su hora hasta que las reanudes (también desde ${TRAY})`}
         >
           {paused ? "Reanudar todas" : "Pausar todas"}
         </Button>
@@ -203,6 +205,7 @@ export function RoutinesPane({
   const rev = useWork((s) => s.routines.rev);
   const projects = useWork((s) => s.projects);
   const [list, setList] = useState<RoutineView[] | null>(null);
+  const fail = useRetry();
   const [paused, setPaused] = useState(false);
   const [starter, setStarter] = useState<(typeof STARTERS)[number] | undefined>();
   useTick(30_000);
@@ -213,15 +216,17 @@ export function RoutinesPane({
         if (!alive) return;
         setList(r.routines);
         setPaused(r.paused);
+        fail.setError(null);
       })
-      .catch(toastError);
+      .catch((e) => alive && fail.setError(cantRead("las rutinas", e)));
     return () => {
       alive = false;
     };
-  }, [projectId, rev]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, rev, fail.n]);
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
 
-  if (!list) return <p className="rt-empty">Cargando…</p>;
+  if (!list) return <Empty loading error={fail.error} onRetry={fail.retry} />;
   const current = selected && selected !== "new" ? list.find((r) => r.id === selected) : !selected ? list[0] : undefined;
   const creating = selected === "new" || list.length === 0 || !current;
 
@@ -290,7 +295,7 @@ function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; 
       <span className="rt-title">{r.title}</span>
       <MiniWhen cron={r.schedule} text={r.scheduleText || r.schedule} />
       <span className="rt-sub">
-        {status && <span className={bad ? `o-${o.cls}` : undefined}>{status}</span>}
+        {drafts.has(r.id) && !on ? <span className="rt-unsaved">sin guardar</span> : status && <span className={bad ? `o-${o.cls}` : undefined}>{status}</span>}
         {r.kind === "review" ? <span>todos los proyectos</span> : project && project !== "General" && <span>{project}</span>}
       </span>
       {r.running && <span className="live" title="corriendo" />}
@@ -312,6 +317,9 @@ type Form = {
   /** Razonamiento de su modelo; "" = el del modelo. */
   thinking: string;
 };
+
+/** Lo escrito sin guardar, por rutina: cambiar de rutina o de sección no lo tira (como en Equipo › Agentes). */
+const drafts = new Map<string, Form>();
 
 function RoutineEditor({
   routine,
@@ -340,10 +348,16 @@ function RoutineEditor({
     model: routine?.model ?? "",
     thinking: routine?.thinking ?? "",
   });
-  const [form, setForm] = useState<Form>(initial);
+  const slot = routine?.id ?? `nueva:${projectId ?? ""}:${starter?.title ?? prompt ?? ""}`;
+  const [form, setForm] = useState<Form>(() => drafts.get(slot) ?? initial());
   const catalog = useModels();
   const saved = useMemo(initial, [routine?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !routine || JSON.stringify(form) !== JSON.stringify(saved);
+  const touched = JSON.stringify(form) !== JSON.stringify(saved);
+  useEffect(() => {
+    if (touched) drafts.set(slot, form);
+    else drafts.delete(slot);
+  }, [slot, form, touched]);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const preview = useSchedulePreview(form.when);
@@ -383,6 +397,7 @@ function RoutineEditor({
   const save = () =>
     act(async () => {
       const r = await saveRoutine(input(routine ? undefined : true));
+      drafts.delete(slot);
       bumpRoutines();
       toast(r.enabled && r.next[0] ? `«${r.title}» guardada · próxima: ${fmtWhen(r.next[0])}` : `«${r.title}» guardada`);
       onSaved(r);
@@ -394,6 +409,7 @@ function RoutineEditor({
       let id = routine?.id;
       if (!routine || dirty) {
         const r = await saveRoutine(input(routine ? undefined : false));
+        drafts.delete(slot);
         id = r.id;
         if (!routine) onSaved(r);
       }
@@ -413,6 +429,7 @@ function RoutineEditor({
   const remove = () =>
     act(async () => {
       await deleteRoutine(routine!.id);
+      drafts.delete(slot);
       bumpRoutines();
       toast(`Eliminé «${routine!.title}» (sus corridas siguen en Inicio y en sus tareas).`);
       onDeleted?.();
@@ -427,7 +444,7 @@ function RoutineEditor({
 
       <label className="rt-field">
         <span>Qué hace</span>
-        <textarea className="well rt-area" rows={3} value={form.prompt} placeholder="Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar." onChange={(e) => set("prompt", e.target.value)} autoFocus={!routine && !form.prompt} />
+        <textarea className="well rt-area" rows={3} value={form.prompt} placeholder="Revisa las dependencias con vulnerabilidades y dime cuáles conviene actualizar." onChange={(e) => set("prompt", e.target.value)} ref={!routine && !form.prompt ? focusHere : undefined} />
       </label>
 
       <div className="rt-field">

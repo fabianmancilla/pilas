@@ -2,7 +2,9 @@
  * Avisos de abajo (docs/UX-INICIO-Y-NAVEGACION.md §4.7): un texto breve, a veces con una acción o con
  * «Deshacer» (5 s, también Ctrl+Z). Una línea abajo muestra cuánto queda; con el ratón encima se pausa.
  */
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { followBack, isField } from "./focus";
+import { Over } from "./Over";
 
 export type ToastTone = "info" | "error";
 export type ToastAction = { label: string; run: () => void };
@@ -57,6 +59,7 @@ export function undoLast(): boolean {
   if (!t) return false;
   dismissToast(t.id);
   t.undo!();
+  if (document.activeElement === document.body || document.activeElement?.closest("[data-row]")) followBack(document.activeElement);
   return true;
 }
 
@@ -74,7 +77,56 @@ function pause(id: number, on: boolean) {
   emit();
 }
 
-const inField = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+/** Escribes ahí: ⌘Z es de tu texto. En una caja vacía, donde empieza el cursor, no hay qué deshacer. */
+const writing = (el: EventTarget | null) => isField(el) && (el as HTMLInputElement).value !== "";
+
+/** Lo que tenía el foco antes de pasar a los avisos. */
+let entered: Element | null = null;
+
+/** Un aviso: llega desde su orilla y, al irse, se apaga ahí mismo mientras los demás ocupan su lugar. */
+function Toast({ t }: { t: Item }) {
+  return (
+    <div
+      data-flip={t.id}
+      className={`toast toast--${t.tone}${t.paused ? " paused" : ""}`}
+      style={{ "--toast-ms": `${t.ms}ms` } as React.CSSProperties}
+      onPointerEnter={() => pause(t.id, true)}
+      onPointerLeave={() => pause(t.id, false)}
+      onFocus={() => pause(t.id, true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && pause(t.id, false)}
+    >
+      <span>{t.text}</span>
+      {t.undo && (
+        <button
+          type="button"
+          className="toast-act"
+          data-kbd="Ctrl Z"
+          title="Deshacer"
+          onClick={(e) => {
+            const keyed = !e.detail;
+            dismissToast(t.id);
+            t.undo!();
+            if (keyed) followBack(entered);
+          }}
+        >
+          Deshacer
+        </button>
+      )}
+      {t.action && (
+        <button
+          type="button"
+          className="toast-act"
+          onClick={() => {
+            dismissToast(t.id);
+            t.action!.run();
+          }}
+        >
+          {t.action.label}
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function ToastHost() {
   const list = useSyncExternalStore(
@@ -88,51 +140,20 @@ export function ToastHost() {
   );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !inField(e.target) && undoLast()) e.preventDefault();
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !writing(e.target) && undoLast()) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  if (!list.length) return null;
+  const box = useRef<HTMLDivElement>(null);
+  // La región está siempre, aunque vacía: un lector de pantalla solo avisa de lo que llega a una que ya existía.
   return (
-    <div className="toasts" role="status" aria-live="polite">
-      {list.map((t) => (
-        <div
-          key={t.id}
-          className={`toast toast--${t.tone}${t.paused ? " paused" : ""}`}
-          style={{ "--toast-ms": `${t.ms}ms` } as React.CSSProperties}
-          onPointerEnter={() => pause(t.id, true)}
-          onPointerLeave={() => pause(t.id, false)}
-        >
-          <span>{t.text}</span>
-          {t.undo && (
-            <button
-              type="button"
-              className="toast-act"
-              data-kbd="Ctrl Z"
-              title="Deshacer"
-              onClick={() => {
-                dismissToast(t.id);
-                t.undo!();
-              }}
-            >
-              Deshacer
-            </button>
-          )}
-          {t.action && (
-            <button
-              type="button"
-              className="toast-act"
-              onClick={() => {
-                dismissToast(t.id);
-                t.action!.run();
-              }}
-            >
-              {t.action.label}
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
+    <Over>
+      <div ref={box} className="toasts" role="status" aria-live="polite" onFocus={(e) => !e.currentTarget.contains(e.relatedTarget) && (entered = e.relatedTarget)}>
+        {list.map((t) => (
+          <Toast key={t.id} t={t} />
+        ))}
+      </div>
+    </Over>
   );
 }

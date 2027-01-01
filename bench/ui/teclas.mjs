@@ -180,6 +180,29 @@ const GUIONES = {
     await v.js(() => { rust.cambia = (c, r) => (c === "run_rpc" && r?.data?.followUp ? { data: { steering: [], followUp: r.data.followUp.filter((x) => x !== "uno") } } : r); document.querySelectorAll(".waits li")[0].querySelector("[aria-label^=Quitarlo]").click(); return pausa(600); });
     es("quedan los otros y lo dice", [await v.cola(), (await v.textos(".toast"))[0]], [["dos", "tres"], "Ese ya lo leyó."]);
   },
+  async "detener sigue de una vez con lo que no alcanzó a leer"(v, es) {
+    await v.abre(T("t1"));
+    for (const t of ["uno", "dos"]) await v.manda(t);
+    await v.clic(".compose button", "Detener y seguir", 0, 900);
+    es("con una sola orden", (await v.mandado()).slice(2), ["run_stop · y sigue"]);
+    es("lo recibe junto", (await v.textos(".conv-scroll .me")).at(-1)?.slice(-7), "uno dos");
+    es("no queda nada esperando ni en la caja", [await v.cola(), await v.caja()], [[], ""]);
+  },
+  async "si la detienes desde «En marcha», lo que no leyó regresa a su caja"(v, es) {
+    await v.abre(T("t1"));
+    for (const t of ["uno", "dos"]) await v.manda(t);
+    await v.clic(".nav-panel .pool-meter", "", 0, 700);
+    await v.js(() => { todos(".mr-task").find((e) => /tarjeta/.test(e.textContent)).querySelector(".mr-thead .danger").click(); return pausa(900); });
+    es("se detuvo y nada más", (await v.mandado()).slice(2), ["run_stop"]);
+    es("está en la caja, y lo dice", [await v.caja(), await v.cola(), (await v.textos(".toast"))[0]], ["uno\n\ndos", [], "Lo que no alcanzó a leer regresó a la caja."]);
+  },
+  async "abrir «En marcha» no tapa lo último ni deja un hueco"(v, es) {
+    const aire = () => v.js(() => halla(".conv-dock-in").getBoundingClientRect().top - todos(".conv-scroll :is(p, li, .step, .steps-head)").at(-1).getBoundingClientRect().bottom);
+    await v.abre(T("t1"));
+    const antes = await aire();
+    await v.clic(".mr-tray .mr-head", "", 0, 900);
+    es("lo último queda igual de cerca de la caja", Math.abs((await aire()) - antes) <= 2, true);
+  },
   async "⌘Z con la caja vacía deshace lo del aviso"(v, es) {
     await v.abre(T("t4"));
     await v.clic(".cab-btn", "cerrar", 0, 700);
