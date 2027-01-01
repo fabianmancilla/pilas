@@ -10,15 +10,6 @@
   font-size: var(--fs-ui);
   animation: rise-in var(--t-move) var(--ease-out);
 }
-/* El encabezado y la lista comparten columna: los títulos quedan bajo el nombre del proyecto. */
-.project :is(.vp-head, .vp-tabs-row) {
-  width: 100%;
-  max-width: 1160px;
-  margin-inline: auto;
-}
-.project .vp-body:not(.is-wide) > .vp-inner {
-  max-width: 1120px;
-}
 .pj-ficha-end {
   display: flex;
   flex-wrap: wrap;
@@ -68,7 +59,7 @@
 /* ----- Lista: grupos con rótulo y filas que se iluminan al pasar ----- */
 .pj-list {
   display: grid;
-  gap: 22px;
+  row-gap: 22px;
   min-width: 0;
 }
 .pj-rows {
@@ -76,15 +67,11 @@
   padding: 0;
   list-style: none;
   display: grid;
+  grid-auto-rows: minmax(min-content, auto);
   gap: 2px;
   min-width: 0;
 }
-.pj-empty {
-  margin: 0;
-  padding: 2px;
-  font-size: var(--fs-ui);
-  color: var(--muted);
-}
+
 .pj-row {
   position: relative;
   display: flex;
@@ -212,6 +199,10 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.pj-due {
+  flex: none;
+  display: flex;
+}
 .pj-today {
   flex: none;
   display: grid;
@@ -235,6 +226,54 @@
 }
 .pj-row:is(:hover, :focus-within) > :is(.pj-who, .pj-when) {
   opacity: 0;
+}
+/* Con lugar, las columnas (estado, título, hito, fecha, hoy, quién, cuándo) son de la lista entera: los grupos y las filas
+   las heredan, así cada dato cae en su lugar aunque la fila no traiga los demás. Una que nadie usa no ocupa nada. Con menos
+   de 941 px, las columnas le quitarían lugar al nombre: ahí cada fila acomoda lo suyo. */
+@container vp (min-width: 941px) {
+  .pj-list {
+    grid-template-columns: auto minmax(0, 1fr) repeat(4, auto) minmax(52px, auto);
+  }
+  .pj-list > .vsec,
+  .pj-list .pj-rows,
+  .pj-list .pj-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: 0;
+  }
+  .pj-list > :not(.vsec),
+  .pj-list > .vsec > :not(.pj-rows) {
+    grid-column: 1 / -1;
+  }
+  .pj-list .pj-row > * {
+    grid-row: 1;
+  }
+  .pj-list .pj-row > :is(.filo, .st-icon) {
+    grid-column: 1;
+  }
+  .pj-list .pj-main {
+    grid-column: 2;
+    margin-left: 10px;
+  }
+  .pj-list .pj-ms {
+    grid-column: 3;
+  }
+  .pj-list .pj-due {
+    grid-column: 4;
+  }
+  .pj-list .pj-today {
+    grid-column: 5;
+  }
+  .pj-list .pj-who {
+    grid-column: 6;
+  }
+  .pj-list .pj-when {
+    grid-column: 7;
+  }
+  .pj-list .pj-row > :is(.pj-ms, .pj-due, .pj-today, .pj-who, .pj-when) {
+    margin-left: 16px;
+  }
 }
 @container vp (max-width: 760px) {
   .pj-who {
@@ -282,17 +321,38 @@
 /* ----- Tablero: los carriles del sistema (ui/view.css › .lanes), cinco columnas ----- */
 .pj-board {
   --lanes: 5;
-  --lane-min: 168px;
+  --lane-min: 160px;
 }
 .pj-card-top {
   display: flex;
   align-items: flex-start;
   gap: 8px;
 }
+/* Lo que aún no empieza no lleva marca: tampoco su hueco. */
+.pj-card-top > .filo.is-seen {
+  display: none;
+}
 .pj-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   font-size: var(--fs-ui);
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+.pj-card-acts {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  border-radius: var(--r-s);
+  background: var(--pop);
+  opacity: 0;
+  transition: opacity var(--t-quick) var(--ease-out);
+}
+.lane-card:is(:hover, :focus-within) > .pj-card-acts,
+.pj-card-acts:has([aria-expanded="true"]) {
+  opacity: 1;
 }
 .pj-card-meta {
   display: flex;
@@ -301,6 +361,9 @@
   padding-left: 24px;
   font-size: var(--fs-meta);
   color: var(--muted);
+}
+.pj-card-top:has(> .filo.is-seen) ~ .pj-card-meta {
+  padding-left: 0;
 }
 .pj-card-run {
   min-width: 0;

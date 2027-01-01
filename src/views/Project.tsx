@@ -27,6 +27,7 @@ import {
   taskRun,
   updateProject,
   GENERAL,
+  listConnectors,
   type Project,
   type ProjectCost,
   type ProjectPatch,
@@ -35,13 +36,15 @@ import {
   type TaskStatus,
 } from "../work/api";
 import { byLastTouched } from "../work/order";
+import { connectorLabel, type Connector } from "../work/connectors";
 import { ModelSelect, ThinkingSelect } from "../work/models";
 import { ProjectSkills } from "./Skills";
 import { ProjectHistory } from "./History";
 import { ProjectFolder } from "./ProjectFolder";
 import { ACTIVE_STATES, adoptStarted } from "../pi/runViews";
-import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, noteRun, openRunOfTask, putAway, refreshProjects, updateTaskNoted, useWork } from "../work/store";
+import { archiveProjectNoted, deleteTasksNoted, isActive, moveTaskNoted, moveToProject, noteRun, openRunOfTask, putAway, refreshProjects, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtAgo, fmtDue, Glyph, runLine, toast, toastError } from "../components/ui";
+import { useAsks } from "../work/needs";
 
 type Mode = "list" | "board";
 
@@ -54,6 +57,7 @@ const MOVE_TARGETS: Array<[TaskStatus, string]> = [
 
 /** Menú «···» de la fila: mover a otro estado (el menú del DS sobre PopMenu). */
 function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
+  const projects = useWork((s) => s.projects);
   const busy = !!run && ACTIVE_STATES.has(run.state);
   return (
     <MoreMenu
@@ -61,6 +65,7 @@ function MoveMenu({ task, run }: { task: Task; run: Run | null }) {
       disabled={busy}
       options={[
         ...MOVE_TARGETS.filter(([s]) => s !== task.status).map(([s, label]) => ({ key: s, label: s === "archived" || s === "done" ? label : `Mover a ${label.toLowerCase()}`, onSelect: () => void (s === "archived" || s === "done" ? putAway([task], s) : moveTaskNoted(task.id, s)).catch(toastError) })),
+        ...[moveToProject([task], projects)].filter((o) => o !== null),
       ]}
     />
   );
@@ -81,12 +86,12 @@ const canRunTask = (task: Task, run: Run | null) => (task.status === "backlog" |
 
 type Selectable = { selected: boolean; selecting: boolean; onSelect: (range: boolean) => void };
 
-function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | null; today: string; sel?: Selectable; milestone?: string }) {
+function TaskRow({ task, run, asks, today, sel, milestone }: { task: Task; run: Run | null; asks?: boolean; today: string; sel?: Selectable; milestone?: string }) {
   const due = task.dueDate ? fmtDue(task.dueDate, today) : null;
   const canRun = canRunTask(task, run);
   // Qué pasa ahora (o qué falta); quién la hace y cuándo se movió van en su columna.
   const who = run?.model ? workerLabel(run.model, null, true) : null;
-  const sub = run && (isActive(run) || run.state === "failed" || run.state === "stopped") ? runLine(run) : !run && task.status !== "done" && task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
+  const sub = run && (asks || isActive(run) || run.state === "failed" || run.state === "stopped") ? runLine(run, asks) : !run && task.status !== "done" && task.doneWhen ? `hecho cuando: ${task.doneWhen}` : "";
   const when = fmtAgo(task.status === "done" ? task.doneAt : (run?.endedAt ?? task.updatedAt));
   // Cerrar sin ceremonia: en una conversación entregada, la marca de hecha aparece al pasar el ratón (o con E).
   const canDone = task.status !== "done" && task.status !== "archived" && (!run || run.state === "review" || run.state === "stopped" || run.state === "failed");
@@ -123,7 +128,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
           onChange={() => undefined}
         />
       )}
-      <Glyph task={task} run={run} />
+      <Glyph task={task} run={run} asks={asks} />
       <span className="pj-main">
         <button type="button" className="pj-title pj-open" data-first aria-keyshortcuts={[canDone && "E", sel && "X"].filter(Boolean).join(" ") || undefined}>
           {task.title}
@@ -138,9 +143,11 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
         </span>
       )}
       {due && (
-        <Tag small tone={due.late && task.status !== "done" ? "warn" : undefined}>
-          {due.isToday ? "hoy" : due.text}
-        </Tag>
+        <span className="pj-due">
+          <Tag small tone={due.late && task.status !== "done" ? "warn" : undefined}>
+            {due.isToday ? "hoy" : due.text}
+          </Tag>
+        </span>
       )}
       {task.today && (
         <span className="pj-today" title="Para hoy">
@@ -194,6 +201,7 @@ function TaskRow({ task, run, today, sel, milestone }: { task: Task; run: Run | 
 
 /** Barra de la selección múltiple (F2.9): ejecutar en paralelo, mover y «para hoy» a la vez. */
 function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Task) => Run | null; clear: () => void }) {
+  const projects = useWork((s) => s.projects);
   const [busy, setBusy] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const runnable = tasks.filter((t) => canRunTask(t, runFor(t)));
@@ -235,7 +243,7 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
         title={skipped ? `${skipped} no: ya trabajan, esperan revisión o están cerradas` : "Cada una en su propio proceso, con su contexto en el primer mensaje"}
         onClick={() => void runAll()}
       >
-        {runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
+        {runnable.length < 2 && n > 1 ? (runnable.length ? "Ejecutar 1" : "Ejecutar") : runnable.length === n ? (n === 1 ? "Ejecutar" : "Ejecutar en paralelo") : `Ejecutar ${runnable.length} en paralelo`}
       </Button>
       <span className="pj-selbar-menu">
         <Button size="sm" aria-haspopup="menu" aria-expanded={bulkOpen} disabled={busy || movable.length === 0} title={movable.length < n ? `${n - movable.length} trabajando: se quedan donde están` : "Mover todas a…"} onClick={() => setBulkOpen((v) => !v)}>
@@ -246,6 +254,7 @@ function SelectionBar({ tasks, runFor, clear }: { tasks: Task[]; runFor: (t: Tas
             below
             options={[
               ...MOVE_TARGETS.map(([s, label]) => ({ key: s, label, onSelect: () => void (s === "archived" || s === "done" ? putAway(movable, s) : each(movable, (t) => moveTaskNoted(t.id, s))).then(clear) })),
+              ...[moveToProject(movable, projects, clear)].filter((o) => o !== null),
             ]}
             onClose={() => setBulkOpen(false)}
           />
@@ -326,7 +335,8 @@ function ListView({ tasks, done, archived, runFor, today, msName, whole, onMore 
   const [allDone, setAllDone] = useState(!!whole);
   const [gone, setGone] = useState(false);
   // Por momento: lo que se mueve o te espera, lo entregado, lo que sigue y lo cerrado.
-  const asks = (t: Task) => ["needs_you", "failed"].includes(runFor(t)?.state ?? "");
+  const asked = useAsks();
+  const asks = (t: Task) => ["needs_you", "failed"].includes(runFor(t)?.state ?? "") || asked(runFor(t));
   const running = (t: Task) => !!runFor(t) && isActive(runFor(t)!);
   const by = (f: (t: Task) => boolean) => byLastTouched(tasks.filter(f), runFor);
   const now = [...by(asks), ...by((t) => !asks(t) && running(t))];
@@ -353,7 +363,7 @@ function ListView({ tasks, done, archived, runFor, today, msName, whole, onMore 
           <ViewSection key={label} title={label} count={count || items.length}>
             <ul className="pj-rows">
               {items.map((t) => (
-                <TaskRow key={t.id} task={t} run={runFor(t)} today={today} sel={selectable(t)} milestone={msName(t)} />
+                <TaskRow key={t.id} task={t} run={runFor(t)} asks={asked(runFor(t))} today={today} sel={selectable(t)} milestone={msName(t)} />
               ))}
             </ul>
             {label === "Cerradas" && done.length > 5 && (
@@ -400,6 +410,7 @@ const BOARD: Array<[TaskStatus, string, boolean]> = [
 function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task[]; done: Task[]; /** Hay más cerradas que las que caben aquí. */ onMore?: () => void; runFor: (t: Task) => Run | null; today: string; msName: MsName }) {
   const [drag, setDrag] = useState<Task | null>(null);
   const [over, setOver] = useState<{ status: TaskStatus; before: string | null } | null>(null);
+  const asked = useAsks();
   const box = useRef<HTMLDivElement>(null);
   const onRowKey = useRows(box, ".pj-open");
   const cols = useMemo(() => {
@@ -464,7 +475,7 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
                   key={t.id}
                   data-row
                   data-flip={t.id}
-                  className={`lane-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
+                  className={`surface lane-card${drag?.id === t.id ? " is-dragging" : ""}${over?.before === t.id ? " drop-before" : ""}`}
                   draggable={!locked}
                   title={locked ? "Trabajando: no se puede mover" : undefined}
                   onDragStart={(e) => {
@@ -490,14 +501,18 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
                   onClick={() => navigate({ kind: "task", id: t.id })}
                 >
                   <div className="pj-card-top">
-                    <Glyph task={t} run={run} />
+                    <Glyph task={t} run={run} asks={asked(run)} />
                     <button type="button" className="pj-open" data-first>
                       <span className="pj-card-title">{t.title}</span>
                     </button>
                   </div>
+                  {/* Lo mismo que arrastrar, con el teclado. */}
+                  <span className="pj-card-acts" onClick={(e) => e.stopPropagation()}>
+                    <MoveMenu task={t} run={run} />
+                  </span>
                   {(run || due || t.today || ms) && (
                     <div className="pj-card-meta">
-                      {run && <span className="pj-card-run">{runLine(run)}</span>}
+                      {run && <span className="pj-card-run">{runLine(run, asked(run))}</span>}
                       {ms && (
                         <Tag small icon="flag" tone="accent">
                           {ms}
@@ -588,7 +603,7 @@ function ProjectSpend({ projectId }: { projectId: string }) {
   }, [projectId, live]);
   if (!c || c.total <= 0) return null;
   return (
-    <button type="button" className="linkbtn pj-spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ejecuciones. Por proyecto en Ajustes › Modelos y gasto.`} onClick={() => navigate({ kind: "settings", section: "models" })}>
+    <button type="button" className="linkbtn pj-spend" title={`En total: ${fmtUsd(c.total)} en ${c.runs} ${c.runs === 1 ? "ejecución" : "ejecuciones"}. Por proyecto en Ajustes › Modelos y gasto.`} onClick={() => navigate({ kind: "settings", section: "models" })}>
       {fmtUsd(c.since)} este mes
     </button>
   );
@@ -599,6 +614,19 @@ const saveProject = (id: string) => (patch: ProjectPatch) =>
   void updateProject(id, patch)
     .then(refreshProjects)
     .catch(toastError);
+
+/** Los conectores que puede usar este proyecto (del archivo, sin salir a la red). */
+function ProjectConnectors({ projectId }: { projectId: string }) {
+  const [all, setAll] = useState<Connector[]>([]);
+  useEffect(() => void listConnectors().then((r) => setAll(r.servers), () => undefined), []);
+  const mine = all.filter((c) => c.enabled && (!c.projects || c.projects.includes(projectId)));
+  if (!all.length) return null;
+  return (
+    <button type="button" className="linkbtn" title="Se agregan y se quitan en Ajustes › Conectores" onClick={() => navigate({ kind: "settings", section: "connectors" })}>
+      {mine.length ? `Conectores: ${mine.map((c) => connectorLabel(c.name)).join(", ")}` : "Sin conectores"}
+    </button>
+  );
+}
 
 /** «Ficha del proyecto»: qué quiere lograr, dónde trabaja, con qué, cuánto lleva y cerrarlo. */
 function ProjectFicha({ project }: { project: Project }) {
@@ -612,6 +640,7 @@ function ProjectFicha({ project }: { project: Project }) {
       <div className="pj-ficha-end">
         {!general && <NowProgress projectId={project.id} />}
         <ProjectSpend projectId={project.id} />
+        <ProjectConnectors projectId={project.id} />
         {!general && (
           <Button variant="ghost" size="sm" title="Sus tareas y conversaciones se conservan; vuelve desde «Cerrados» en el menú" onClick={() => void archiveProjectNoted(project)}>
             Cerrar proyecto
@@ -816,11 +845,11 @@ export function ProjectView({ id, tab }: { id: string; tab: ProjectTab }) {
       }
     >
       {tab === "notes" ? (
-        <ViewBody wide>
+        <ViewBody>
           <ProjectSkills project={project} />
         </ViewBody>
       ) : tab === "routines" ? (
-        <ViewBody wide>
+        <ViewBody>
           <ProjectRoutines projectId={id} />
         </ViewBody>
       ) : tab === "artifacts" ? (

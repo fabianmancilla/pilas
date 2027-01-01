@@ -420,7 +420,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
     const panel = (e.currentTarget as HTMLElement).closest(".now-panel") as HTMLElement | null;
     drag.current = { x: e.clientX, w: panel?.offsetWidth ?? autoWidth() };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    document.querySelector(".app")?.classList.add("no-anim", "pv-dragging");
+    document.querySelector(".app")?.classList.add("pv-dragging");
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
@@ -429,7 +429,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
   const onUp = () => {
     if (!drag.current) return;
     drag.current = null;
-    document.querySelector(".app")?.classList.remove("no-anim", "pv-dragging");
+    document.querySelector(".app")?.classList.remove("pv-dragging");
     const w = (document.querySelector(".now-panel") as HTMLElement | null)?.offsetWidth;
     if (w) localStorage.setItem(WIDTH_KEY, String(w));
   };
@@ -592,7 +592,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
                   : office.pages
                     ? `${labelOf(cur)} · ${office.pages.length} ${app?.unit[office.pages.length === 1 ? 0 : 1] ?? "páginas"}`
                     : labelOf(cur)
-                : `${lines.length} líneas · ${kb(text.length)}`}
+                : `${lines.length} ${lines.length === 1 ? "línea" : "líneas"} · ${kb(text.length)}`}
           </span>
         )}
         <span className="grow" />
@@ -747,7 +747,7 @@ export function Preview({ runId, creations, selected, onSelect, onAsk, onAppend,
         ) : live !== undefined ? (
           <span className="pv-state is-live">
             <i className="pv-dot" />
-            Escribiendo… {lines.length} líneas · {kb(live.length)}
+            Escribiendo… {lines.length} {lines.length === 1 ? "línea" : "líneas"} · {kb(live.length)}
           </span>
         ) : cur.kind === "app" ? (
           <span className={`pv-state${up === false ? " is-err" : up ? "" : " is-live"}`}>

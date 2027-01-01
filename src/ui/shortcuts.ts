@@ -35,6 +35,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ["Ctrl Shift Enter"], what: "Cerrarla (queda en Cerradas)" },
       { keys: ["1–9"], what: "En la caja, elegir una respuesta (Enter la manda)" },
       { keys: ["Ctrl Enter", "Esc"], what: "Permitir una vez o no permitir, con la caja vacía" },
+      { keys: ["V"], what: "En Cambios, en el archivo que tocaste: visto, y al que sigue" },
       { keys: ["Ctrl clic"], what: "En el menú: abrirla al lado" },
       { keys: ["Ctrl 2"], what: "Con dos al lado: ir a la de la derecha" },
     ],
@@ -60,6 +61,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     title: "Tareas de un proyecto",
     items: [
+      { keys: ["↑", "↓"], what: "Moverte entre tareas" },
       { keys: ["Enter"], what: "Abrir" },
       { keys: ["E"], what: "Cerrarla" },
       { keys: ["X"], what: "Elegir varias" },

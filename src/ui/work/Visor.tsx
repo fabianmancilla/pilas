@@ -73,7 +73,7 @@ const FileCard = memo(function FileCard({ mention, ready }: { mention: string; r
   if (!v || !f) return null;
   const kind = f.kind as VisibleKind;
   return (
-    <button type="button" className={`vf-card${kind === "image" ? " is-image" : ""}`} title={`Abrir en el visor · ${f.path}`} onClick={() => v.open(f)}>
+    <button type="button" className={`surface vf-card${kind === "image" ? " is-image" : ""}`} title={`Abrir en el visor · ${f.path}`} onClick={() => v.open(f)}>
       <span className="vf-thumb" aria-hidden="true">
         {kind === "image" ? <img alt="" src={previewUrl(v.runId, f.rel)} loading="lazy" /> : <Icon name={KIND_ICON[kind]} />}
       </span>

@@ -10,9 +10,6 @@
   margin: 8px 0 4px;
   padding: 12px 14px;
   border: 1px solid var(--hairline);
-  border-radius: var(--r-m);
-  background: var(--card);
-  box-shadow: var(--sh-card);
 }
 .pf-main {
   display: grid;

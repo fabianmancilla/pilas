@@ -128,7 +128,6 @@
   --note-ink: #f7f4fc;
   --note-btn: rgba(255, 255, 255, 0.16);
   --note-btn-hover: rgba(255, 255, 255, 0.28);
-  --log-bg: #1d1f30;
   --tip-bg: #2b2844;
   --label-bg: rgba(29, 27, 45, 0.78);
 
@@ -325,7 +324,6 @@
 
   --note-bg: rgba(66, 63, 94, 0.95);
   --note-err: rgba(126, 30, 62, 0.95);
-  --log-bg: #171929;
   --tip-bg: #474463;
   --label-bg: rgba(12, 12, 24, 0.8);
 
@@ -537,7 +535,7 @@ body,
 /* Temas de contraste de Windows: el sistema quita sombras y fondos, así que el filo de cada pieza se dibuja, lo elegido lleva
    el color de selección y las marcas de estado conservan el suyo. */
 @media (forced-colors: active) {
-  :is(.btn:not(.btn--ghost, .split-btn *), .split-btn, .newtask, .iconbtn.cbtn--send, .segmented, .sw, .bank-slot, .dopt, .well, .compose, .start-box, .reply-box textarea, .pop-menu, .cal, .dialog, .palette, .toast, .tip, .plan-pop, .dec, .waits, .att-box, .wcard, .me-b, .out, .team-card, .sk-card, .file-card, .con-card, .git-card, .mm-card, .lane-card, .rm-card, .proposal, .nav-panel, .now-panel, .lienzo, .vp):not(:focus-visible) {
+  :is(.btn:not(.btn--ghost, .split-btn *), .split-btn, .newtask, .iconbtn.cbtn--send, .segmented, .sw, .bank-slot, .dopt, .well, .compose, .start-box, .reply-box textarea, .pop-menu, .cal, .dialog, .palette, .toast, .tip, .plan-pop, .surface, .waits, .me-b, .out, .file-card, .nav-panel, .now-panel, .lienzo, .vp):not(:focus-visible) {
     outline: 1px solid ButtonText;
     outline-offset: -1px;
   }

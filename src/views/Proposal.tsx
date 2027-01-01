@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { navigate } from "../nav";
+import { Button } from "../ui";
 import {
   HORIZONS,
   proposalApply,
@@ -17,7 +18,7 @@ import {
   type ProposedTask,
 } from "../work/api";
 import { bumpRoadmap, bumpTasks, useWork } from "../work/store";
-import { fmtAgo, toast, toastError } from "../components/ui";
+import { fmtAgo, fmtSince, toast, toastError } from "../components/ui";
 
 /** Las propuestas de un proyecto o de una conversación; se recargan con la ruta. `null` = cargando. */
 export function useProposals(projectId?: string, taskId?: string, openOnly = false): Proposal[] | null {
@@ -116,6 +117,7 @@ export function reportText(r: ApplyReport): string {
   n(r.tasksCreated, "tarea nueva", "tareas nuevas");
   n(r.tasksUpdated, "tarea movida", "tareas movidas");
   n(r.archived.length, "archivada", "archivadas");
+  n(r.declined?.length ?? 0, "que no aceptaste", "que no aceptaste");
   return parts.length ? parts.join(", ") : "sin cambios";
 }
 
@@ -163,7 +165,7 @@ export function ProposalCard({
       const r = await proposalApply(p.id, [...picked]);
       bumpRoadmap();
       bumpTasks();
-      const skipped = r.report.skipped.length ? ` (${r.report.skipped.length} no se pudieron: ${r.report.skipped.join("; ")})` : "";
+      const skipped = r.report.skipped.length ? ` (${r.report.skipped.length} ${r.report.skipped.length === 1 ? "no se pudo" : "no se pudieron"}: ${r.report.skipped.join("; ")})` : "";
       toast(`Listo: ${reportText(r.report)}${skipped}`, "info", onOpenRoute ? { label: "Ver la ruta", run: onOpenRoute } : undefined);
     } catch (e) {
       toastError(e);
@@ -186,15 +188,15 @@ export function ProposalCard({
 
   const stateLine =
     p.state === "applied"
-      ? `✓ Aplicada ${fmtAgo(p.resolvedAt)}${p.result ? ` · ${reportText(p.result)}` : ""}`
+      ? `Aplicada ${fmtSince(p.resolvedAt)}${p.result ? ` · ${reportText(p.result)}` : ""}`
       : p.state === "replaced"
         ? "Reemplazada por una más nueva"
         : p.state === "dismissed"
-          ? `Descartada ${fmtAgo(p.resolvedAt)}`
+          ? `Descartada ${fmtSince(p.resolvedAt)}`
           : `Propuesta de Pilas · ${fmtAgo(p.createdAt)}`;
 
   return (
-    <div className={`proposal is-${p.state}`}>
+    <div className={`surface surface--line proposal is-${p.state}`}>
       <div className="proposal-head">
         {project ? (
           <>
@@ -205,13 +207,13 @@ export function ProposalCard({
           <span className="proposal-state">{stateLine}</span>
         )}
         {project && onOpenRoute && (
-          <button className="link" onClick={onOpenRoute} title="Abrir la ruta de este proyecto">
-            ver la ruta →
+          <button type="button" className="linkbtn" onClick={onOpenRoute} title="Abrir la ruta de este proyecto">
+            ver la ruta
           </button>
         )}
         {source && (
-          <button className="link" onClick={() => navigate({ kind: "task", id: p.taskId })} title="Abrir la conversación que la propuso">
-            de «{source}» →
+          <button type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: p.taskId })} title="Abrir la conversación que la propuso">
+            de «{source}»
           </button>
         )}
         <div className="spacer" />
@@ -220,12 +222,12 @@ export function ProposalCard({
       {p.body.summary && <p className="proposal-summary">{p.body.summary}</p>}
       {isOpen && !open && (
         <div className="proposal-actions">
-          <button className="primary" onClick={() => setOpen(true)}>
+          <Button variant="primary" onClick={() => setOpen(true)}>
             Revisar y aplicar
-          </button>
-          <button className="ghost" disabled={busy} onClick={() => void dismiss()}>
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void dismiss()}>
             Descartar
-          </button>
+          </Button>
         </div>
       )}
       {open && (isOpen || p.state === "applied") && (
@@ -253,19 +255,19 @@ export function ProposalCard({
           ))}
           {isOpen && (
             <div className="proposal-actions">
-              <button className="primary" disabled={busy || picked.size === 0} onClick={() => void apply()}>
+              <Button variant="primary" disabled={busy || picked.size === 0} onClick={() => void apply()}>
                 {picked.size === enabled.length ? "Aplicar a la ruta" : `Aplicar lo marcado (${picked.size})`}
-              </button>
-              <button className="ghost" disabled={busy} onClick={() => void dismiss()}>
+              </Button>
+              <Button variant="ghost" disabled={busy} onClick={() => void dismiss()}>
                 Descartar
-              </button>
+              </Button>
               <span className="muted small">Nada cambia hasta que la apliques; después puedes mover todo a mano.</span>
             </div>
           )}
         </div>
       )}
       {!isOpen && p.state === "applied" && (
-        <button className="link" onClick={() => setOpen((v) => !v)}>
+        <button type="button" className="linkbtn" onClick={() => setOpen((v) => !v)}>
           {open ? "ocultar el detalle" : "ver el detalle"}
         </button>
       )}
@@ -299,7 +301,7 @@ export function TaskProposals({ taskId, planning, review = false }: { taskId: st
               <ProposalCard key={p.id} p={p} project={name(p.projectId)} collapsed={open.length > 1} onOpenRoute={route(p.projectId)} />
             ))}
             {done.length > 0 && (
-              <button className="link" onClick={() => setShowOld((v) => !v)}>
+              <button type="button" className="linkbtn" onClick={() => setShowOld((v) => !v)}>
                 {showOld ? "ocultar las revisadas" : `${done.length} ${done.length === 1 ? "revisada" : "revisadas"}`}
               </button>
             )}
@@ -323,8 +325,8 @@ export function TaskProposals({ taskId, planning, review = false }: { taskId: st
         <div className="proposals">
           <ProposalCard p={latest} onOpenRoute={() => navigate({ kind: "project", id: latest.projectId, tab: "route" })} />
           {older.length > 0 && (
-            <button className="link" onClick={() => setShowOld((v) => !v)}>
-              {showOld ? "ocultar las anteriores" : `${older.length} anteriores`}
+            <button type="button" className="linkbtn" onClick={() => setShowOld((v) => !v)}>
+              {older.length === 1 ? (showOld ? "ocultar la anterior" : "1 anterior") : showOld ? "ocultar las anteriores" : `${older.length} anteriores`}
             </button>
           )}
           {showOld && older.map((p) => <ProposalCard key={p.id} p={p} collapsed />)}

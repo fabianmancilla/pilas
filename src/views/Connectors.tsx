@@ -3,6 +3,7 @@
  * una sola sesión (engine/lib/conectores.ts). Cada renglón dice si funciona y en qué proyectos vale; al tocarlo, qué
  * herramientas trae.
  */
+import { errText } from "./localFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Section, toastError } from "../components/ui";
@@ -33,7 +34,6 @@ function Where({ projects, onChange, of, align }: { projects?: string[]; onChang
   );
 }
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 export function ConnectorsSection() {
   const [list, setList] = useState<Connector[] | null>(null);
@@ -147,7 +147,7 @@ export function ConnectorsSection() {
           </p>
         ))}
         {list.length > 0 && (
-          <div className="con-card">
+          <div className="surface surface--line">
             {list.map((c) => (
               <Row
                 key={c.name}
@@ -171,7 +171,7 @@ export function ConnectorsSection() {
       {found.length > 0 && (
         <Section title="Los que ya tienes en otros programas" extra={usable.length > 1 && <Button size="sm" variant="ghost" onClick={() => bring(usable)}>Traer todos</Button>}>
           <p className="muted small">Se copian a Pilas con sus llaves; allá no cambia nada. El que allá es de un solo proyecto, aquí también. La sesión se inicia otra vez aquí.</p>
-          <div className="con-card">
+          <div className="surface surface--line">
             {found.map((f) => (
               <div key={f.name} className="con-row is-found" data-flip={`f:${f.name}`}>
                 <span className="con-what">
@@ -321,7 +321,7 @@ function AddForm({ onCancel, onDone }: { onCancel: () => void; onDone: (name: st
     }
   }
   return (
-    <form ref={box} className="con-form" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && (e.preventDefault(), void submit())}>
+    <form ref={box} className="surface surface--line con-form" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && (e.preventDefault(), void submit())}>
       <Segmented
         size="sm"
         label="Qué tipo de conector"

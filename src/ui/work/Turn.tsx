@@ -5,7 +5,7 @@
  * línea o en el renglón pasa de uno a otro.
  */
 import { memo, type ReactNode } from "react";
-import { shortWithAttachments } from "../../work/attachments";
+import { saidShort } from "../../work/said";
 import { Icon } from "../icons";
 import { span, whenAt, whenRange } from "./time";
 
@@ -21,6 +21,8 @@ export function Turn({
   end,
   steps,
   files,
+  proof,
+  delivered,
   onOpenResults,
   onFold,
   children,
@@ -32,6 +34,8 @@ export function Turn({
   end: number | null;
   steps: number;
   files: string[];
+  proof: Proof;
+  delivered: boolean;
   onOpenResults?: () => void;
   onFold: (id: string, open: boolean) => void;
   children: ReactNode;
@@ -56,10 +60,19 @@ export function Turn({
       </button>
       <div className="turn-body">
         {children}
-        {done && (steps > 0 || files.length > 0) && <Delivery steps={steps} files={files} onOpenResults={onOpenResults} />}
+        {done && (steps > 0 || files.length > 0) && <Delivery steps={steps} files={files} proof={proof} delivered={delivered} onOpenResults={onOpenResults} />}
       </div>
     </section>
   );
+}
+
+/** Qué se sabe de las pruebas al entregar: si corrieron después del último cambio y cómo salieron. Sale de los pasos, nunca de
+ *  lo que dice el modelo. `null`: no cambió archivos, o los cambió alguien más (un subagente) y no se sabe. */
+export type Proof = { ok: boolean; passed: number; failed: number } | "untested" | null;
+function proofText(p: Exclude<Proof, null>): string {
+  if (p === "untested") return "Sin probar desde el último cambio";
+  if (!p.ok) return p.failed ? `Después del último cambio ${p.failed === 1 ? "falló 1 prueba" : `fallaron ${p.failed} pruebas`}` : "La última prueba falló";
+  return `Probado después del último cambio${p.passed ? `: ${p.passed === 1 ? "1 prueba pasó" : `${p.passed} pruebas pasaron`}` : ""}`;
 }
 
 /** Un turno pasado, en un renglón: su número, lo que pediste, cuándo y cuánto tardó. */
@@ -67,7 +80,7 @@ export const TurnLine = memo(function TurnLine({ id, n, text, at, ms, onFold }: 
   return (
     <button type="button" className="acta" data-turn={id} aria-expanded="false" aria-label={`Turno ${n}: ${text}`} onClick={() => onFold(id, true)}>
       <span className="acta-n">{n}</span>
-      <span className="acta-t">{shortWithAttachments(text)}</span>
+      <span className="acta-t">{saidShort(text)}</span>
       <span className="acta-d">
         {at > 0 && whenAt(at)}
         {ms > 0 && <i>{span(ms)}</i>}
@@ -76,12 +89,13 @@ export const TurnLine = memo(function TurnLine({ id, n, text, at, ms, onFold }: 
   );
 });
 
-/** La entrega: cierra un turno terminado con lo que quedó. Plana: una línea, no otra tarjeta. */
-function Delivery({ steps, files, onOpenResults }: { steps: number; files: string[]; onOpenResults?: () => void }) {
+/** La entrega: cierra un turno terminado con lo que quedó. Plana: una línea, no otra tarjeta. Si terminó preguntando, falló o la
+ *  paraste, no entregó: dice lo que alcanzó a hacer. */
+function Delivery({ steps, files, proof, delivered, onOpenResults }: { steps: number; files: string[]; proof: Proof; delivered: boolean; onOpenResults?: () => void }) {
   return (
-    <div className="deliver" role="group" aria-label="Entrega">
-      <Icon name="check" small className="ok" />
-      <span className="lbl">Entregó</span>
+    <div className="deliver" role="group" aria-label={delivered ? "Entrega" : "Lo que hizo"}>
+      {delivered && <Icon name="check" small className="ok" />}
+      <span className="lbl">{delivered ? "Entregó" : "Hizo"}</span>
       <span className="sum">{steps > 0 ? (steps === 1 ? "1 paso" : `${steps} pasos`) : ""}</span>
       {files.slice(0, 4).map((f) => (
         <code key={f} title={f}>
@@ -94,6 +108,7 @@ function Delivery({ steps, files, onOpenResults }: { steps: number; files: strin
           Ver cambios
         </button>
       )}
+      {proof && <p className={`proof${proof !== "untested" && !proof.ok ? " is-fail" : ""}`}>{proofText(proof)}</p>}
     </div>
   );
 }

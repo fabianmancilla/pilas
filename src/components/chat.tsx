@@ -6,15 +6,16 @@
 import { SentAttachments } from "./Attachments";
 import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
-import { splitAttachments } from "../work/attachments";
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type WheelEvent as Wheel } from "react";
+import { saidOf, type Facts } from "../work/said";
+import { createContext, Fragment, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type WheelEvent as Wheel } from "react";
 import { Button, glide, Icon, IconButton, reducedMotion, replay, StateBadge } from "../ui";
 import { BrandMark } from "../ui/Brand";
 import { isField } from "../ui/focus";
 import { BRINGS, GROWS, landMessage, launching, MEASURED, REFLOWS } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
-import { Turn, TurnLine } from "../ui/work/Turn";
+import { Turn, TurnLine, type Proof } from "../ui/work/Turn";
+import { testRun } from "../ui/work/describe";
 import { usePaced } from "../ui/work/pace";
 import { ConvFind } from "../ui/work/ConvFind";
 import type { Hit } from "../ui/work/find";
@@ -65,7 +66,7 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
     );
   }
   return (
-    <div className="wcard is-need" data-need="ask">
+    <div className="surface wcard is-need" data-need="ask">
       <div className="wcard-head">
         <StateBadge tone="need" icon="ask">
           Pregunta
@@ -168,6 +169,57 @@ function CommandFiles({ steps }: { steps: Extract<Part, { kind: "steps" }>["step
   return <FileCards mentions={mentions} ready />;
 }
 
+/** De la tarea abierta: sus notas y su proyecto van en el primer mensaje, y así se sabe dónde acaban (work/said.ts). */
+export const TaskFacts = createContext<Facts>({});
+/** De aquí en adelante, tu mensaje se recorta: se lee completo cuando lo pides. */
+const LONG = { lines: 14, chars: 1200 };
+
+/** Lo que dijiste. Lo que adjuntaste va como fichas, y lo que Pilas le agregó al primero, en un renglón que se abre. */
+function Mine({ text: raw, fork }: { text: string; fork?: () => void }) {
+  const facts = useContext(TaskFacts);
+  const { text, files, lead, phone } = useMemo(() => saidOf(raw, facts), [raw, facts]);
+  const [open, setOpen] = useState(false);
+  const [whole, setWhole] = useState(false);
+  const lines = text.split("\n").length;
+  const long = lines > LONG.lines || text.length > LONG.chars;
+  return (
+    <div className="me">
+      <span className="who">Tú</span>
+      {text && (
+        <div className={`me-b${long && !whole ? " is-cut" : ""}`}>
+          <p>{text}</p>
+          {long && (
+            <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((v) => !v)}>
+              {whole ? "Ver menos" : lines > LONG.lines ? `Ver los ${lines} renglones` : "Ver completo"}
+            </button>
+          )}
+        </div>
+      )}
+      <SentAttachments files={files} />
+      {phone && <small className="me-from">Desde Telegram</small>}
+      {lead.length > 0 && (
+        <button type="button" className="me-with" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {lead.length === 1 ? `Con ${{ Proyecto: "el objetivo del proyecto", "Hecho cuando": "lo que la da por hecha" }[lead[0][0]] ?? lead[0][0].replace(/^(La|Lo)/, (s) => s.toLowerCase())}` : "Con los datos de la tarea"}
+          <Icon name="chev" small />
+        </button>
+      )}
+      {open && (
+        <div className="me-lead">
+          <dl>
+            {lead.map(([k, v]) => (
+              <Fragment key={k}>
+                {lead.length > 1 && <dt>{k}</dt>}
+                <dd>{v}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </div>
+      )}
+      {fork && <IconButton icon="branch" className="me-fork" label="Otro camino desde aquí: cambia este mensaje y sigue por ahí" onClick={fork} />}
+    </div>
+  );
+}
+
 /**
  * Una parte de la conversación (F5.3a, docs/UX-CONVERSACION.md §8). `memo`: mientras el asistente
  * escribe solo cambia su parte (store.ts conserva los demás objetos).
@@ -198,18 +250,8 @@ const ChatPart = memo(function ChatPart({
   records: Record<string, SubagentRecord>;
 }) {
   switch (part.kind) {
-    case "user": {
-      // Lo que adjuntaste va al final del mensaje como rutas (src/work/attachments.ts): se ve como chips.
-      const { text, files } = splitAttachments(part.text);
-      return (
-        <div className="me">
-          <span className="who">Tú</span>
-          {text && <div>{text}</div>}
-          <SentAttachments files={files} />
-          {onFork && <IconButton icon="branch" className="me-fork" label="Otro camino desde aquí: cambia este mensaje y sigue por ahí" onClick={() => onFork(part.id)} />}
-        </div>
-      );
-    }
+    case "user":
+      return <Mine text={part.text} fork={onFork && (() => onFork(part.id))} />;
     case "say":
       return (
         <>
@@ -241,11 +283,12 @@ const ChatPart = memo(function ChatPart({
  * mensajes son los mismos objetos (store.ts conserva los que no cambiaron). Así solo se vuelve a pintar
  * la parte que creció (medido con bench/chat/largo.js).
  */
-type PartProps = { part: Part; tip?: boolean; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; onPreview?: unknown; live: unknown; records: unknown };
+type PartProps = { part: Part; tip?: boolean; onView: unknown; onOpenResults?: unknown; onChoose?: unknown; onPreview?: unknown; onFork?: unknown; live: unknown; records: unknown };
 function samePart(a: PartProps, b: PartProps): boolean {
   if (a.tip !== b.tip || a.onView !== b.onView || a.onOpenResults !== b.onOpenResults || a.onChoose !== b.onChoose || a.onPreview !== b.onPreview) return false;
   const x = a.part;
   const y = b.part;
+  if (x.kind === "user" && a.onFork !== b.onFork) return false; // «Otro camino desde aquí» solo se ofrece cuando no trabaja
   if (x === y) return true;
   if (x.kind !== y.kind || x.id !== y.id) return false;
   switch (x.kind) {
@@ -309,12 +352,15 @@ export function ChatWindow({
   endedAt = null,
   finding = 0,
   working,
+  delivered = true,
   onFindClose,
   onFork,
 }: {
   items: Item[];
   /** El turno sigue: lo último de la conversación está vivo. */
   working?: boolean;
+  /** El último turno entregó: ni terminó preguntando, ni falló, ni lo paraste. */
+  delivered?: boolean;
   resetKey: string;
   /** Buscar aquí (Ctrl+F): 0 = cerrado; cambia cada vez que se pide. */
   finding?: number;
@@ -806,8 +852,8 @@ export function ChatWindow({
   const olderButton = (n: number) =>
     n > 0 && (
       <div className="chat-more">
-        <button className="link" onClick={more}>
-          Mostrar {Math.min(CHAT_PAGE, n)} mensajes anteriores
+        <button type="button" className="linkbtn" onClick={more}>
+          {n === 1 ? "Mostrar el mensaje anterior" : `Mostrar ${Math.min(CHAT_PAGE, n)} mensajes anteriores`}
         </button>
         <span className="muted">· {n} sin mostrar</span>
       </div>
@@ -838,14 +884,13 @@ export function ChatWindow({
     const st = turnStats(own);
     // Entre un paso y el siguiente nada corre, pero el turno sigue: todavía no entrega.
     const open = st.open || (!!working && t === turns[turns.length - 1]);
+    // El día y los huecos van sueltos, con la misma llave plegado y abierto: al plegar un turno no parpadean.
     body.push(
-      <Fragment key={t.id}>
-        {pre}
-        <Turn id={t.id} n={t.n} start={t.at || st.start} end={open ? null : st.end} steps={st.steps} files={st.files} onOpenResults={onOpenResults} onFold={onFold}>
-          {cutHere && !byHand && olderButton(hidden - t.from)}
-          {rows}
-        </Turn>
-      </Fragment>,
+      ...pre,
+      <Turn key={t.id} id={t.id} n={t.n} start={t.at || st.start} end={open ? null : st.end} steps={st.steps} files={st.files} proof={st.proof} delivered={delivered || t !== turns[turns.length - 1]} onOpenResults={onOpenResults} onFold={onFold}>
+        {cutHere && !byHand && olderButton(hidden - t.from)}
+        {rows}
+      </Turn>,
     );
   }
 
@@ -907,6 +952,8 @@ function turnStats(ps: Part[]) {
   let start = 0;
   let end = 0;
   let open = false;
+  let proof: Proof = null;
+  let edited = false;
   for (const p of ps) {
     if (p.at && (!start || p.at < start)) start = p.at;
     // El fin es lo último que se sabe: el fin de un paso o, si no lo trae (una respuesta, los subagentes),
@@ -916,19 +963,23 @@ function turnStats(ps: Part[]) {
     if (p.kind === "steps") {
       steps += p.steps.length;
       if (p.steps.some((s) => (s.kind === "tool" ? s.item.status === "running" : s.streaming))) open = true;
+      for (const s of p.steps) if (edited && s.kind === "tool") proof = testRun(s.item) ?? proof;
     }
     if (p.kind === "say" && p.item.streaming) open = true;
     if (p.kind === "edit") {
       steps++;
       const path = (p.item.args as { path?: unknown } | undefined)?.path;
       if (typeof path === "string") files.add(path);
+      proof = "untested";
+      edited = true;
     }
     if (p.kind === "agents") {
       steps += p.tools.length;
+      if (proof === "untested") proof = null; // pudo probarlo el subagente: no se afirma nada
       if (p.tools.some((t) => t.status === "running")) open = true;
     }
   }
-  return { start, end, open, steps, files: [...files] };
+  return { start, end, open, steps, files: [...files], proof: files.size ? proof : null };
 }
 
 /** Lo que pasó en un mismo minuto, con su hora al lado: se queda a la vista mientras lo recorres. */

@@ -49,14 +49,24 @@
   gap: 6px 8px;
   margin-left: 2px;
 }
+@container start (min-width: 560px) {
+  .start-foot {
+    flex-wrap: nowrap;
+  }
+}
 .start-foot .select {
+  min-width: 0;
   max-width: 300px;
 }
+/* Van juntos: si no caben, bajan todos y se quedan a la derecha. */
 .start-tools {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+.start-tools > .btn {
+  margin-left: 4px;
 }
 .start-hits {
   display: grid;

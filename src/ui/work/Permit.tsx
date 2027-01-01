@@ -74,7 +74,7 @@ export function Permit({ d, of, keys, onReply }: { d: Dialog; /** Cuántos hay p
     };
   }, [keys]);
   return (
-    <section ref={root} className="dec permit" data-need="perm" role="group" aria-label="Permiso">
+    <section ref={root} className="surface dec permit" data-need="perm" role="group" aria-label="Permiso">
       <Icon name="lock" small />
       <h3>
         {what.charAt(0).toUpperCase() + what.slice(1)}

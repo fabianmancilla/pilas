@@ -22,7 +22,10 @@ export const DEFAULTS: { [K in Plan["kind"]]: Extract<Plan, { kind: K }> } = {
   month: { kind: "month", days: [1], times: [540] },
 };
 
+/** «8:00», como se dice en la frase (Rust la escribe igual). */
 export const clockOf = (min: number) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+/** «08:00»: la hora sola, con dos cifras como en el resto de Pilas. */
+export const hourOf = (min: number) => clockOf(min).padStart(5, "0");
 
 /** «9», «9:30», «930», «9pm», «21 h» → minutos; `null` si no es una hora. */
 export function parseTime(text: string): number | null {

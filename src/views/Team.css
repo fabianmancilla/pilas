@@ -1,19 +1,4 @@
 /* Equipo (views/Team.tsx): tokens y piezas de src/ui; maqueta `pilas-diseno\Equipo v1.html`. */
-.team-scroll {
-  padding: 16px 20px 48px;
-  scrollbar-gutter: stable both-edges;
-}
-.team-inner {
-  max-width: 940px;
-  margin-inline: auto;
-  display: grid;
-  gap: 18px;
-}
-.team-loading {
-  padding: 24px;
-  color: var(--muted);
-  font-size: var(--fs-ui);
-}
 .team-restart {
   margin: 0;
   padding: 8px 12px;
@@ -24,9 +9,6 @@
 }
 .team-card {
   position: relative;
-  background: var(--card);
-  border-radius: var(--r-m);
-  box-shadow: var(--sh-card);
 }
 .team-note {
   padding: 10px 14px;
@@ -44,11 +26,14 @@
   display: grid;
   gap: 8px;
 }
+/* Si el nombre y su dato no caben juntos, el dato baja completo, al paño del nombre. */
 .team-ghead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   min-width: 0;
+  padding-inline-start: 24px;
   font: var(--w-name) var(--fs-ui) var(--font);
   color: var(--text);
 }
@@ -61,6 +46,9 @@
 }
 .team-ghead .ic {
   color: var(--text-2);
+}
+.team-ghead > .ic:first-child {
+  margin-inline-start: -24px;
 }
 .team-ghead .rule {
   flex: 1;
@@ -86,14 +74,7 @@
   align-items: end;
   padding: 14px;
 }
-.team-select {
-  appearance: none;
-  padding-right: 30px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235b6680' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  cursor: pointer;
-}
+
 .team-count {
   display: flex;
   align-items: center;
@@ -166,26 +147,6 @@
 .m-row.off .m-think {
   display: none;
 }
-.m-role,
-.m-fact {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: var(--r-m);
-  font: var(--w-read) var(--fs-micro) var(--font);
-  white-space: nowrap;
-}
-.m-role {
-  background: var(--pick);
-  color: var(--text);
-}
-.m-fact {
-  background: var(--sunken);
-  color: var(--text-2);
-  font-weight: var(--w-read);
-}
-
 
 @media (max-width: 1100px) {
   .m-row {
@@ -213,8 +174,6 @@
 .lm-chev { display: inline-flex; justify-self: end; color: var(--faint); }
 .lm-row:hover .lm-chev { color: var(--text); }
 .m-num.speed b { font-weight: var(--w-name); color: var(--text); }
-.m-fact.acc { background: var(--pick); color: var(--text); font-weight: var(--w-name); }
-.m-fact.warn { background: var(--warn-soft); color: var(--warn-ink); font-weight: var(--w-name); }
 .live.lm-live { width: 7px; height: 7px; flex: none; }
 .lm-err, .lm-row .m-name small.lm-err { color: var(--err); }
 .sep { color: var(--faint); padding: 0 4px; }

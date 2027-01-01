@@ -81,9 +81,7 @@
   font-size: var(--fs-ui);
   color: var(--muted);
 }
-.welcome-default .team-select {
-  max-width: 260px;
-}
+
 @media (max-width: 860px) {
   .welcome-foot {
     flex-wrap: wrap;

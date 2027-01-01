@@ -106,7 +106,7 @@ export function ProjectFolder({ project }: { project: Project }) {
   const here = folderLeaf(project.folder);
 
   return (
-    <section ref={box} className="pf" aria-label="Carpeta del proyecto">
+    <section ref={box} className="surface pf" aria-label="Carpeta del proyecto">
       <div className="pf-main">
         <Icon name="folderOpen" />
         <div className="pf-text">

@@ -72,7 +72,7 @@ export function convOf(task: Task, run: Run | null, ctx: ConvContext): Conv {
   const say = (st: ConvState, word: string | null, adds = false): Conv => ({ task, run, st, what: [word, extra].filter(Boolean).join(" · ") || null, note: [adds && word, extra].filter(Boolean).join(" · ") || null, extra: extra || null, quiet: n.quiet > 0, k: st === "work" ? progressOf(run) : null, at });
   if (need === "failure" || run?.state === "failed") return say("fail", "falló");
   if (asking || need) return say("turn", "tu turno");
-  if (run?.state === "queued") return say("queue", "en cola");
+  if (run?.state === "queued" || run?.state === "waiting") return say("queue", "en cola");
   if (run && ACTIVE.has(run.state)) return say("work", steps(run), !!plan(run));
   if (n.alive) return say("work", null);
   if (run?.state === "review" && (run.endedAt ?? 0) > ctx.seenAt(task.id)) return say("new", "entregó");

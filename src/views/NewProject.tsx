@@ -157,7 +157,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
       await archiveProject(id, false);
       await refreshProjects();
       navigate({ kind: "project", id });
-      notify(`«${projectName}» volvió de los archivados.`);
+      notify(`Reabriste «${projectName}».`);
     } catch (e) {
       toastError(e);
     }
@@ -186,7 +186,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
           </p>
           {restart && <p className="np-restart">Reinicia Pilas para terminar de actualizarla: en {TRAY}, Salir, y ábrela otra vez.</p>}
           <div className="np-cards">
-            <section ref={openCard} className="np-card" aria-labelledby="np-open-title">
+            <section ref={openCard} className="surface np-card" aria-labelledby="np-open-title">
               <h2 id="np-open-title">
                 <Icon name="folderOpen" />
                 Abrir una carpeta que ya tienes
@@ -209,7 +209,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
                     <>
                       <p className="np-note">
                         {owner.archived
-                          ? `Esa carpeta es del proyecto «${owner.name}», que está archivado: sácalo de archivados para seguir ahí.`
+                          ? `Esa carpeta es del proyecto «${owner.name}», que está cerrado: reábrelo para seguir ahí.`
                           : `Esa carpeta ya es el proyecto «${owner.name}»: ábrelo ahí.`}
                       </p>
                       <div className="np-acts">
@@ -218,7 +218,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
                         </Button>
                         {owner.archived ? (
                           <Button variant="primary" onClick={() => void restore(owner.id, owner.name)}>
-                            Sacar «{owner.name}» de archivados
+                            Reabrir «{owner.name}»
                           </Button>
                         ) : (
                           <Button variant="primary" onClick={() => navigate({ kind: "project", id: owner.id })}>
@@ -278,7 +278,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
               )}
             </section>
 
-            <section ref={newCard} className="np-card" aria-labelledby="np-new-title">
+            <section ref={newCard} className="surface np-card" aria-labelledby="np-new-title">
               <h2 id="np-new-title">
                 <Icon name="folderPlus" />
                 Empezar desde cero

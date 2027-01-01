@@ -7,9 +7,9 @@ import { useBeside, useRoute } from "../nav";
 import { ACTIVE_STATES } from "../pi/runViews";
 import { useTick } from "../components/ui";
 import { GENERAL, listTasks, type Task } from "./api";
-import { convOf, freshest, isOpen, menuGroups, type Conv, type MenuGroup } from "./menu";
+import { convOf, freshest, isOpen, menuGroups, type Conv, type ConvState, type MenuGroup } from "./menu";
 import { useNeeds } from "./needs";
-import { seenAt, useSeenVersion } from "./seen";
+import { leftUnseen, seenAt, useSeenVersion } from "./seen";
 import { useWork, type RunEntry } from "./store";
 
 export type Conversations = { groups: MenuGroup[]; all: Conv[]; ready: boolean };
@@ -59,7 +59,7 @@ export function useConversations(): Conversations {
     for (const e of last.values()) if (ACTIVE_STATES.has(e.run.state) && !tasks.has(e.task.id)) tasks.set(e.task.id, e.task);
     const ctx = {
       needs: new Map(needs.map((n) => [n.taskId, n.kind])),
-      seenAt: (id: string) => (id === openId || id === besideId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
+      seenAt: (id: string) => (leftUnseen(id) ? seenAt(id) : id === openId || id === besideId ? Infinity : Math.max(seenAt(id), visited.current.get(id) ?? 0)),
       background,
       now: Date.now(),
     };
@@ -68,4 +68,24 @@ export function useConversations(): Conversations {
     return { groups, all: groups.flatMap((g) => g.convs), ready: open !== null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, known, last, needs, background, projects, openId, seen, minute]);
+}
+
+/** Lo que un lector de pantalla oye de tus conversaciones: que una terminó, falló o te necesita. Lo demás es ruido. */
+export function useNews({ all, ready }: Conversations): string {
+  const before = useRef<Map<string, ConvState> | null>(null);
+  const [news, setNews] = useState("");
+  useEffect(() => {
+    if (!ready) return;
+    const had = before.current;
+    before.current = new Map(all.map((c) => [c.task.id, c.st]));
+    const said = all.flatMap((c) => {
+      const was = had?.get(c.task.id);
+      if (!was || was === c.st) return [];
+      return c.st === "turn" ? [`Tu turno: ${c.task.title}`] : c.st === "fail" ? [`Falló: ${c.task.title}`] : was === "work" && c.st !== "queue" ? [`Terminó: ${c.task.title}`] : [];
+    });
+    // La misma noticia dos veces seguidas se vuelve a oír solo si el texto cambia.
+    const text = said.join(". ");
+    if (text) setNews((was) => (was === text ? `${text}\u00A0` : text));
+  }, [all, ready]);
+  return news;
 }

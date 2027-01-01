@@ -4,6 +4,7 @@
  * tarjeta, §12) y los avisos. Cada parte sabe cuándo empezó y, si ya terminó, cuándo terminó. Puro.
  */
 import type { Item } from "../../pi/store";
+import { modelName } from "../../work/workers";
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
 export type AssistantItem = Extract<Item, { kind: "assistant" }>;
@@ -57,6 +58,7 @@ function stepsSpan(steps: Step[]): Timed {
 export function groupItems(items: Item[]): Part[] {
   const out: Part[] = [];
   let steps: Step[] = [];
+  let by: string | undefined; // quién contesta: si cambias de modelo a media conversación, se dice dónde
   const flush = () => {
     if (steps.length) out.push({ kind: "steps", id: `g:${steps[0].id}`, steps, ...stepsSpan(steps) });
     steps = [];
@@ -91,6 +93,13 @@ export function groupItems(items: Item[]): Part[] {
         }
         break;
       case "assistant":
+        if (it.model && /^\w/.test(it.model)) {
+          if (by && by !== it.model) {
+            flush();
+            out.push({ kind: "notice", id: `m:${it.id}`, text: `Desde aquí contesta ${modelName(it.model)}`, tone: "info", at: it.at });
+          }
+          by = it.model;
+        }
         // Lo que razonó antes de decir algo va con eso que dijo (discreto, se abre ahí). Si solo razonó
         // y pasó a herramientas, es un paso tenue del grupo que no cuenta como trabajo.
         if (it.text.trim()) {

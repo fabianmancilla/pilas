@@ -13,6 +13,12 @@ export function toMs(t: unknown): number {
   return 0;
 }
 
+/** 1190 → «1,190». Dinero, líneas y conteos, siempre igual. */
+export const num = (n: number, decimals = 0) => {
+  const [int, dec] = n.toFixed(decimals).split(".");
+  return int.replace(/\B(?=(\d{3})+$)/g, ",") + (dec ? `.${dec}` : "");
+};
+
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** 14:05 */
@@ -35,19 +41,22 @@ export const sameDay = (a: number, b: number) => new Date(a).toDateString() === 
 const DAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-/** «Hoy · jueves 11 de diciembre», «Ayer · …», «lunes 8 de diciembre» (y el año si no es este). */
+/** El año solo cuando el día se podría confundir: en otro año y a más de medio año de hoy («2 ene», no «2 ene 2027», el 30 de diciembre). */
+const yearOf = (d: Date, now: number) => (d.getFullYear() !== new Date(now).getFullYear() && Math.abs(d.getTime() - now) > 183 * 86_400_000 ? d.getFullYear() : 0);
+
+/** «Hoy · jueves 11 de diciembre», «Ayer · …», «lunes 8 de diciembre». */
 export function dayLabel(ms: number, now = Date.now()): string {
   const d = new Date(ms);
-  const base = `${DAYS[d.getDay()]} ${d.getDate()} de ${MONTHS[d.getMonth()]}${d.getFullYear() !== new Date(now).getFullYear() ? ` de ${d.getFullYear()}` : ""}`;
+  const base = `${DAYS[d.getDay()]} ${d.getDate()} de ${MONTHS[d.getMonth()]}${yearOf(d, now) ? ` de ${d.getFullYear()}` : ""}`;
   if (sameDay(ms, now)) return `Hoy · ${base}`;
   if (sameDay(ms, now - 86_400_000)) return `Ayer · ${base}`;
   return base[0].toUpperCase() + base.slice(1);
 }
 
-/** «16 dic» (y el año si no es este). */
+/** «16 dic». */
 export function dayShort(ms: number, now = Date.now()): string {
   const d = new Date(ms);
-  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}${d.getFullYear() !== new Date(now).getFullYear() ? ` ${d.getFullYear()}` : ""}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}${yearOf(d, now) ? ` ${d.getFullYear()}` : ""}`;
 }
 
 /** La hora; si no es de hoy, con su fecha: «14:05», «16 dic, 14:05». */

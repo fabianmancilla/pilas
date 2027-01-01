@@ -2,15 +2,17 @@
  * Piezas de la conversación (F5.3a, docs/UX-CONVERSACION.md §8): pasos del trabajo plegables, tarjetas
  * de cambios y de permisos, la línea de estado y el visor de una salida larga. Todo con `src/ui`.
  */
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, IconButton, PopMenu, type MenuOption } from "../Button";
 import { Decision } from "./Decision";
 import { Filo, Tag, type FiloState } from "../Badge";
 import { coverUp } from "../focus";
 import { Icon, type IconName } from "../icons";
-import { describeTool, draftText, groupSummary, operateLink, plain } from "./describe";
+import { Inline } from "../Inline";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { describeTool, draftText, groupParts, groupSummary, plain, plural, stepLink, type GroupPart } from "./describe";
 import { creationKind } from "./creations";
-import { navigate, routeOf } from "../../nav";
+import { navigate, routeOf, settingsIn } from "../../nav";
 import { useVisor, type Visor } from "./Visor";
 import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
@@ -18,23 +20,10 @@ import { SeekContext } from "./mark";
 import { growing, ms, reflow, useBump, useLeave } from "../motion";
 import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "./permission";
 import { useTick } from "./tick";
-import { clock, hms, span } from "./time";
+import { clock, hms, span, num } from "./time";
+import type { Plan } from "../../work/api";
 
-/** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
-export function Inline({ text }: { text: string }) {
-  const out: ReactNode[] = [];
-  const re = /`([^`]+)`|\*\*([^*]+)\*\*/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    // Lo resaltado puede traer código adentro («**No hay `package.json`**»).
-    out.push(m[1] !== undefined ? <code key={m.index}>{m[1]}</code> : <b key={m.index}>{m[2].includes("`") ? <Inline text={m[2]} /> : m[2]}</b>);
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return <>{out}</>;
-}
+export { Inline };
 
 /** Markdown para una vista previa de pocas líneas (lo que entregó un subagente): sin «#» de títulos, las
  *  listas con «•», sin citas ni líneas vacías (cada línea cuenta cuando se ven tres). Lo demás, con Inline. */
@@ -73,17 +62,19 @@ function DraftTail({ text, lines }: { text: string; lines: number }) {
 
 /** La imagen de un paso. Si salió de un archivo, un clic lo abre en el visor (panel de vista previa); si
  *  no (una captura de pantalla), se agranda ahí mismo. `window.open` de un `data:` no hace nada en Tauri. */
-function ToolShot({ src, file, visor }: { src: string; file: string | null; visor: Visor | null }) {
+export function ToolShot({ src, file = null, visor = null, alt }: { src: string; file?: string | null; visor?: Visor | null; alt?: string }) {
   const [big, setBig] = useState(false);
   const toVisor = !!(file && visor);
   return (
-    <img
+    <button
+      type="button"
       className={`tool-shot${big ? " is-big" : ""}`}
-      src={src}
-      alt={file ? (file.split(/[\\/]/).pop() ?? "imagen") : "captura"}
+      aria-pressed={toVisor ? undefined : big}
       title={toVisor ? `Abrir en el visor · ${file}` : big ? "Achicar" : "Ver en grande"}
       onClick={() => (toVisor ? visor!.openMention(file!) : setBig((b) => !b))}
-    />
+    >
+      <img src={src} alt={alt ?? (file ? (file.split(/[\\/]/).pop() ?? "imagen") : "captura")} />
+    </button>
   );
 }
 
@@ -146,7 +137,8 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
   useTick(!!t && running && !waiting);
   const info = t ? describeTool(t) : null;
   const fail = t?.status === "error";
-  const opens = t && !running ? routeOf(operateLink(t)) : null;
+  const link = t && !running ? stepLink(t) : undefined;
+  const opens = routeOf(link);
   const canOpen = step.kind === "thought" ? !!step.text.trim() : !!(t && (t.output || t.image || t.name === "bash" || t.draft));
   // Mientras el modelo escribe un archivo o un cambio, sus últimas líneas se ven sin abrir el paso.
   const live = !!t?.pending && t.draft !== undefined && (t.name === "write" || t.name === "edit") ? draftText(t) : "";
@@ -181,8 +173,8 @@ export const StepRow = memo(function StepRow({ step, onView }: { step: Step; onV
           <Inline text={title} />
         </span>
         {(!running || t?.pending) && info?.tags.map((x) => <Tag key={x}>{x}</Tag>)}
-        {opens && (
-          <button type="button" className="linkbtn" onClick={(e) => (e.stopPropagation(), navigate(opens))}>
+        {link && (
+          <button type="button" className="linkbtn" title={opens ? undefined : link} onClick={(e) => (e.stopPropagation(), opens ? navigate(opens) : void openUrl(link))}>
             Abrir
           </button>
         )}
@@ -213,6 +205,23 @@ function groupClock(steps: Step[], running: boolean, total: number): { text: str
   const end = Math.max(at, ...times.map((t) => t.end ?? 0));
   const took = total || end - at;
   return { text: took >= 60_000 ? span(took) : fmtDur(took) || span(took), title: `De ${hms(at)} a ${hms(end)}` };
+}
+
+/** «· leyó **api.ts**, **menu.ts** y 3 más»: el nombre se lee; lo demás acompaña. */
+function Said({ part: { verb, names, more }, first }: { part: GroupPart; first: boolean }) {
+  return (
+    <>
+      {!first && " · "}
+      {verb}
+      {names.map((n, i) => (
+        <Fragment key={n}>
+          {i === 0 ? " " : i === names.length - 1 && !more ? " y " : ", "}
+          <b>{n}</b>
+        </Fragment>
+      ))}
+      {more > 0 && ` y ${more} más`}
+    </>
+  );
 }
 
 /** Lo mínimo que se queda un paso en el renglón vivo: los de 80 ms pasarían parpadeando. */
@@ -266,7 +275,7 @@ export function StepGroup({ steps, tip, onView }: { steps: Step[]; tip?: boolean
   }, [alive, group]);
   const count = useBump<HTMLSpanElement>(work.length);
   const done = tools.filter((s) => s.item.status === "done");
-  const sum = done.length ? groupSummary(done.map((s) => s.item)) : "";
+  const sum = done.map((s) => s.item);
   const gc = groupClock(steps, alive, tools.reduce((a, s) => a + Math.max(0, toolMs(s.item)), 0));
   return (
     <div ref={box} className={["steps", listed && "open", alive && "is-live"].filter(Boolean).join(" ")}>
@@ -276,7 +285,11 @@ export function StepGroup({ steps, tip, onView }: { steps: Step[]; tip?: boolean
           <span className="steps-n">
             <span ref={count}>{work.length}</span> {work.length === 1 ? "paso" : "pasos"}
           </span>
-          <span className="sum">{sum}</span>
+          <span className="sum" title={sum.length ? groupSummary(sum) : undefined}>
+            {groupParts(sum).map((p, i) => (
+              <Said key={i} part={p} first={!i} />
+            ))}
+          </span>
           <span className="t" title={gc.title}>
             {gc.text}
           </span>
@@ -353,8 +366,8 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen, onPrev
         <FilePath path={path} />
         {d ? (
           <span className="lines-delta">
-            <span className="plus">+{d.add}</span>
-            <span className="minus">−{d.del}</span>
+            <span className="plus">+{num(d.add)}</span>
+            <span className="minus">−{num(d.del)}</span>
           </span>
         ) : (
           <Tag small>{lines.length === 1 ? "1 línea" : `${lines.length} líneas`}</Tag>
@@ -373,7 +386,7 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen, onPrev
         ) : (
           onOpen && (
             <button type="button" className="linkbtn" onClick={onOpen}>
-              Ver en Resultados
+              Ver en Cambios
             </button>
           )
         )}
@@ -400,12 +413,12 @@ export const EditCard = memo(function EditCard({ item, fails = 0, onOpen, onPrev
       )}
       {onOpen && d && d.lines.length > DIFF_MAX && (
         <button type="button" className="wmore" onClick={onOpen}>
-          {d.lines.length - DIFF_MAX} líneas más
+          {plural(d.lines.length - DIFF_MAX, "línea", "líneas")} más
         </button>
       )}
       {onOpen && !d && !thumb && lines.length > CODE_MAX && (
         <button type="button" className="wmore" onClick={onOpen}>
-          Ver las {lines.length} líneas en Resultados
+          Ver las {lines.length} líneas en Cambios
         </button>
       )}
     </div>
@@ -485,12 +498,23 @@ export function PermissionCard({ title, options, left, onReply }: { title: strin
   );
 }
 
-/** Una línea de registro en medio de la conversación: «Permitido una vez · git push». */
+/** Una línea de registro en medio de la conversación: «Permitido una vez · git push». Si dice «Ajustes › Conectores», lleva ahí. */
 export function SysLine({ text, tone }: { text: string; tone?: "info" | "warn" | "error" }) {
+  const set = settingsIn(text);
   return (
     <div className={`sys${tone === "error" ? " is-fail" : ""}`}>
       {tone === "error" && <Icon name="alert" small />}
-      {text}
+      {set ? (
+        <span>
+          {text.slice(0, set.at)}
+          <button type="button" className="linkbtn" onClick={() => navigate(set.to)}>
+            {set.said}
+          </button>
+          {text.slice(set.at + set.said.length)}
+        </span>
+      ) : (
+        text
+      )}
     </div>
   );
 }
@@ -498,7 +522,7 @@ export function SysLine({ text, tone }: { text: string; tone?: "info" | "warn" |
 export type StatusTone = "run" | "need" | "review" | "fail" | "ok" | "queued" | "idle";
 const STATUS: Record<StatusTone, [FiloState, string]> = {
   run: ["work", "Trabajando"],
-  need: ["turn", "Te necesita"],
+  need: ["turn", "Tu turno"],
   review: ["done", "Entregó"],
   fail: ["fail", "Falló"],
   ok: ["done", "Cerrada"],
@@ -520,10 +544,11 @@ export function StatusLine({ tone, label, since, k, actions, children }: { tone:
     return () => clearTimeout(t);
   }, [tone]);
   return (
-    <div className={`sline s-${tone}${arrive ? " arrive" : ""}`} role="status">
+    // Lo que va haciendo no se anuncia paso a paso; que termine o te necesite, sí (work/conversations.ts › useNews).
+    <div className={`sline s-${tone}${arrive ? " arrive" : ""}`} role="status" aria-live={tone === "run" ? "off" : "polite"}>
       <Filo st={filo} k={k} />
       <span className="lbl">{label ?? text}</span>
-      <span className="what">{children}</span>
+      <span className="what">{typeof children === "string" ? <span className="act">{children}</span> : children}</span>
       {since ? (
         <span className="t" aria-live="off" title={`Desde las ${hms(since)}`}>
           {clock(Date.now() - since)}
@@ -535,6 +560,30 @@ export function StatusLine({ tone, label, since, k, actions, children }: { tone:
 }
 
 /** Puntos del plan junto a «paso 2 de 4». */
+/** «3 hechos de 5»: junto a «paso 4 de 5», los dos números solos parecen no cuadrar. */
+export const doneOf = (p: Plan) => `${p.done} ${p.done === 1 ? "hecho" : "hechos"} de ${p.steps.length}`;
+
+/** «paso 3 de 5», que se abre: el plan completo encima de la línea de estado. Es un `popover` del navegador, sin código para
+ *  abrirlo, cerrarlo con Esc o afuera, ni devolver el foco. */
+export function PlanPeek({ plan, children }: { plan: Plan; children: (close: () => void) => ReactNode }) {
+  const id = `plan-${useId().replace(/\W/g, "")}`;
+  const pop = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <button type="button" className="plan-peek" popoverTarget={id} style={{ anchorName: `--${id}` } as CSSProperties} title="Ver los pasos">
+        paso {plan.done + 1} de {plan.steps.length}
+        <PlanDots total={plan.steps.length} done={plan.done} />
+      </button>
+      <div ref={pop} id={id} popover="auto" className="plan-pop" style={{ positionAnchor: `--${id}` } as CSSProperties}>
+        <h3>
+          El plan <span>{doneOf(plan)}</span>
+        </h3>
+        {children(() => pop.current?.hidePopover())}
+      </div>
+    </>
+  );
+}
+
 export function PlanDots({ total, done }: { total: number; done: number }) {
   return (
     <span className="plan-dots" aria-hidden="true">

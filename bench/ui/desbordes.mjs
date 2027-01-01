@@ -1,4 +1,4 @@
-// Lo que se sale de su caja, se corta sin avisar o hace que la hoja se recorra de lado, con todo lo que se pliega ya abierto.
+// Lo que se sale de su caja, se corta sin avisar, se aprieta hasta no leerse o hace que la hoja se recorra de lado, con todo lo que se pliega ya abierto.
 import { sirve } from "./banco.mjs";
 import { MAC, reparte } from "./ventana.mjs";
 
@@ -6,7 +6,7 @@ const P = (tab) => ({ kind: "project", id: "tienda", tab }), T = (id) => ({ kind
 /** [a dónde ir, lo que se pica ([selector, texto, cuál]) o se teclea para llegar…]. */
 const ESTADOS = {
   "inicio": [casa], "atajos": [casa, "mod+/"], "ruta abierta": [P("route"), [".rm-toggle"]], "ruta, exportar": [P("route"), ["button", "^ ?Exportar"]], "ruta, eliminar": [P("route"), [".rm-toggle"], [".rm-delete"]],
-  "ficha del proyecto": [P(), ["button", "Ficha del proyecto"]], "tablero": [P(), [".segmented button, .segmented label", "", 1]], "artifacts": [P("artifacts")], "historial": [P("history")], "skills del proyecto": [P("notes")],
+  "ficha del proyecto": [P(), ["button", "Ficha del proyecto"]], "tablero": [P(), [".segmented button, .segmented label", "", 1]], "elegir varias": [P(), [".pj-row input[type=checkbox]", "", 1], [".pj-row input[type=checkbox]", "", 2]], "artifacts": [P("artifacts")], "historial": [P("history")], "skills del proyecto": [P("notes")],
   "agentes": [{ kind: "team" }], "un agente": [{ kind: "team", agent: "/Users/usuario/.pilas/agent/agents/revisor.md" }], "agente de serie": [{ kind: "team", agent: "serie:Explore" }], "agente que ya no está": [{ kind: "team", agent: "x" }], "modelos": [{ kind: "team", tab: "models" }],
   "una rutina": [{ kind: "routines", id: "ro1" }], "rutina nueva": [{ kind: "routines", id: "new" }],
   "los skills que hay": [{ kind: "skills", tab: "have" }], "los pasos de un skill": [{ kind: "skills" }, [".linkbtn", "Ver los pasos"]],
@@ -20,7 +20,10 @@ const mira = () => {
   const di = (e) => `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).trim().split(/\s+/).slice(0, 2).join(".")}`.slice(0, 46), sale = [];
   for (const e of document.querySelectorAll(".app *, [data-over] *, .palette-overlay *")) {
     const p = e.parentElement, c = getComputedStyle(e), r = e.getBoundingClientRect(), q = p.getBoundingClientRect(), t = (e.textContent || e.placeholder || "").trim().slice(0, 30);
-    if (e.closest("svg,canvas,.sr,[hidden],[inert]") || c.visibility === "hidden" || /absolute|fixed/.test(c.position) || c.opacity === "0" || !r.width || !r.height) continue;
+    if (e.closest("svg,canvas,.sr,[hidden],[inert]") || c.visibility === "hidden" || /absolute|fixed/.test(c.position) || c.opacity === "0" || !r.height) continue;
+    // Sin ancho, el texto se parte letra por letra: no se sale de nada, pero nadie lo lee.
+    if (t.length > 9 && r.width < 34 && r.height > 90 && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) sale.push(`se aprieta en ${Math.round(r.width)} px: ${di(e)} «${t}»`);
+    if (!r.width) continue;
     const cp = getComputedStyle(p);
     if (cp.overflowX === "visible" && cp.display !== "contents" && r.right > q.right + 14 && q.width > 8) sale.push(`se sale ${Math.round(r.right - q.right)} px: ${di(p)} > ${di(e)} «${t}»`);
     if (c.overflowX === "hidden" && c.textOverflow !== "ellipsis" && e.scrollWidth > e.clientWidth + 2 && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) sale.push(`se corta ${e.scrollWidth - e.clientWidth} px: ${di(e)} «${t}»`);

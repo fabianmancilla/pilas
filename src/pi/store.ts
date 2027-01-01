@@ -398,11 +398,14 @@ function onPiEvent(state: State, e: PiEvent): State {
     case "compaction_start":
       return notice(state, COMPACTING, "info");
     case "compaction_end": {
-      if (e.aborted || !e.result) return { ...state, items: state.items.filter((it) => it.kind !== "notice" || it.text !== COMPACTING) };
-      const { tokensBefore: was, tokensAfter: is } = e.result as { tokensBefore?: number; tokensAfter?: number };
-      const how = was ? ` (iba en ${tokensText(was)}${is ? `, quedó en ${tokensText(is)}` : ""})` : "";
-      const next = { ...state, load: is ? { tokens: is, window: state.load?.window ?? null } : null, items: state.items.filter((it) => it.kind !== "notice" || it.text !== COMPACTING) };
-      return notice(next, `Se llenó: resumió lo anterior para seguir${how}.`, "info");
+      const calm = { ...state, items: state.items.filter((it) => it.kind !== "notice" || it.text !== COMPACTING) };
+      if (e.aborted) return calm;
+      if (!e.result) return notice(calm, `No pudo resumir lo anterior${e.errorMessage ? `: ${e.errorMessage}` : ""}.`, "warn");
+      // Cuánto quedó: Claude Code lo sabe; Pi manda su cálculo.
+      const r = e.result as { tokensBefore?: number; tokensAfter?: number; estimatedTokensAfter?: number };
+      const was = r.tokensBefore, is = r.tokensAfter ?? r.estimatedTokensAfter;
+      const how = was ? ` (iba en ${tokensText(was)}${is ? `, quedó en ${r.tokensAfter ? "" : "unos "}${tokensText(is)}` : ""})` : "";
+      return notice({ ...calm, load: is ? { tokens: is, window: state.load?.window ?? null } : null }, `Se llenó: resumió lo anterior para seguir${how}.`, "info");
     }
     case "auto_retry_start":
       // Por ritmo no es una falla: la línea de estado dice que espera su lugar (runs.rs › retry_text).

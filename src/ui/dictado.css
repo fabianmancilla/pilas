@@ -111,8 +111,3 @@
   top: calc(100% + 8px);
   bottom: auto;
 }
-/* Nueva tarea rápida (Proyecto): de la altura de la caja y sus botones. */
-.quick-add-box .dictado-btn.iconbtn {
-  width: 40px;
-  height: 40px;
-}

@@ -16,7 +16,7 @@ import { appInfo } from "./work/api";
 import { listen } from "@tauri-apps/api/event";
 import { queueAsk } from "./work/vistaAsk";
 import { useModels } from "./work/catalog";
-import { useConversations } from "./work/conversations";
+import { useConversations, useNews } from "./work/conversations";
 import { nextWaiting, type Conv } from "./work/menu";
 import { useAutoClose } from "./work/useAutoClose";
 import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAutoOpen } from "./work/onboarding";
@@ -31,7 +31,7 @@ import { setPair } from "./ui/panels";
 import { leafOf } from "./ui/work/mentions";
 import "./App.css";
 
-type Palette = { mode: "now" | "backlog" } | null;
+type Palette = { byKey?: boolean } | null;
 
 /** «¿Salir de Pilas?» cuando algo trabaja (lo pide Rust: bandeja › Salir o `pilas --salir`). */
 function QuitDialog({ active }: { active: number }) {
@@ -85,8 +85,6 @@ export default function App() {
   /** «En marcha»: lo que corre en todas las tareas (se abre en el pie del menú). */
   const [marcha, setMarcha] = useState(false);
   const [testInstance, setTestInstance] = useState(false);
-  // Sin animar al abrir: los paneles aparecen ya en su lugar.
-  const [settled, setSettled] = useState(false);
   // La orilla derecha solo existe en una conversación (su Ficha o «Artifacts»): la llena la tarea con un portal.
   const ctx = route.kind === "task";
   // Dos conversaciones al lado (nav.ts): si no caben, se ve la que usas y la otra espera a que haya lugar.
@@ -125,7 +123,7 @@ export default function App() {
   // Atajo global (Ajustes › Pilas): Rust ya trajo la ventana al frente; abre la captura rápida.
   const capture = useWork((s) => s.capture);
   useEffect(() => {
-    if (capture > 0) setPalette((p) => p ?? { mode: "now" });
+    if (capture > 0) setPalette((p) => p ?? {});
   }, [capture]);
 
   // Lo que pides desde una «ventana aparte» de la vista previa va a tu mensaje en esa tarea (work/vistaAsk.ts).
@@ -162,7 +160,6 @@ export default function App() {
       closeOverlay();
       navigate({ kind: "new-project", focus: "open", chosen: folders[0] });
     });
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
     // Las demás vistas: al acercarte al menú, o un momento después de abrir.
     const soon = setTimeout(() => void bringViews(), 1200);
     const near = (e: PointerEvent) => (e.target as Element | null)?.closest?.(".nav-panel") && void bringViews();
@@ -175,7 +172,6 @@ export default function App() {
       offFocus();
       offDrop();
       offDefault();
-      cancelAnimationFrame(raf);
     };
   }, []);
 
@@ -201,6 +197,7 @@ export default function App() {
   }, [routeKey]);
 
   const convs = useConversations();
+  const news = useNews(convs);
   useAutoClose(convs.all, ready && convs.ready, [route.kind === "task" ? route.id : null, beside.id]);
   const goNext = useRef(() => undefined as void);
   goNext.current = () => {
@@ -212,7 +209,7 @@ export default function App() {
   const onNext = useCallback(() => goNext.current(), []);
   // Sin proyecto, «Nueva tarea o buscar» (⌘K). El «+» de un proyecto abre ahí una conversación nueva.
   const newTask = useCallback((projectId?: string) => {
-    if (!projectId) return setPalette({ mode: "now" });
+    if (!projectId) return setPalette({});
     closeOverlay();
     navigate({ kind: "new-task", id: projectId });
     // Si ya estabas en ella, el cursor vuelve a su caja.
@@ -235,7 +232,7 @@ export default function App() {
         else goForward();
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPalette((p) => (p ? null : { mode: "now" }));
+        setPalette((p) => (p ? null : { byKey: true }));
       } else if (mod && !e.shiftKey && (e.key.toLowerCase() === "b" || (MAC && e.code === "KeyB"))) {
         // Ctrl+B: el menú (completo o solo íconos); Ctrl+Alt+B: la Ficha (en una conversación). En Mac, Opción cambia
         // la letra (⌥B = «∫»): ahí cuenta la tecla.
@@ -292,11 +289,14 @@ export default function App() {
 
   return (
     <div
-      className={`app ${ctx ? "has-now" : ""} ${panelClasses(panels, ctx)} ${settled ? "" : "no-anim"}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
+      className={`app ${ctx ? "has-now" : ""} ${panelClasses(panels, ctx)}${dropping ? " is-dropping" : ""}${ctx && panels.nowW ? " has-preview" : ""}${MAC ? " is-mac" : ""}`}
       style={ctx && panels.nowW ? ({ "--now-w": `min(${panels.nowW}px, calc(100vw - var(--side-cur, var(--rail, 56px)) - 4 * var(--gap) - 350px))` } as CSSProperties) : undefined}
     >
       <GlassCanvas />
-      <button type="button" className="skip" onClick={() => {
+      <button
+        type="button"
+        className="skip"
+        onClick={() => {
           const first = main.current?.querySelector<HTMLElement>("[data-first]");
           if (first) first.focus();
           else park(main.current);
@@ -346,7 +346,7 @@ export default function App() {
         </aside>
       )}
 
-      {palette && <CommandPalette initialMode={palette.mode} onClose={() => setPalette(null)} />}
+      {palette && <CommandPalette byKey={palette.byKey} onClose={() => setPalette(null)} />}
       {marcha && (
         <ErrorBoundary name="En marcha">
           <RunningPanel onClose={() => setMarcha(false)} />
@@ -354,6 +354,9 @@ export default function App() {
       )}
       {quitAsk && <QuitDialog active={quitAsk.active} />}
       <ShortcutHost />
+      <p className="sr" role="status">
+        {news}
+      </p>
       <ToastHost />
     </div>
   );

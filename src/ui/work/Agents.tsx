@@ -17,8 +17,11 @@ import { useSmoothHeight, refuse } from "../motion";
 import { focusHere } from "../focus";
 import { steerSubagent, stopSubagent, type SubagentView } from "../../pi/bridge";
 import type { Item, SubagentRecord } from "../../pi/store";
+import { fmtUsd } from "../../work/api";
 import { agentFace, type Figure } from "../../work/figures";
-import { useAgentList } from "../../work/workers";
+import { tokensText } from "../../work/load";
+import { usePrices, type Prices } from "../../work/billing";
+import { modelName, useAgentList } from "../../work/workers";
 import { notify } from "../toast";
 import { claudeCall } from "./claudeCall";
 import { describeTool, plain } from "./describe";
@@ -57,6 +60,8 @@ export type AgentInfo = {
   /** Claude Code lanzado por otro modelo: su avance llega con la llamada, no en un archivo. */
   lines?: string[];
   turns?: number;
+  /** Lo que va gastando: «48 mil tokens · $0.12». */
+  spent?: string;
 };
 
 const STOPPED = new Set(["stopped", "aborted"]);
@@ -64,7 +69,7 @@ const STOPPED = new Set(["stopped", "aborted"]);
 /** «Agent completed in 6.2s (1 tool uses, 311 token).\n\n<resultado>» → el resultado. */
 const resultOf = (output: string) => output.replace(/^Agent [^\n]*\n+/, "").trim();
 
-export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Record<string, SubagentRecord>): AgentInfo[] {
+export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Record<string, SubagentRecord>, pays?: Prices["pays"]): AgentInfo[] {
   const claimed = new Set<string>();
   return tools.map((t) => {
     if (t.name === "claude_code") {
@@ -123,6 +128,7 @@ export function agentInfos(tools: ToolItem[], live: SubagentView[], records: Rec
       state,
       start,
       end,
+      spent: [v?.tokens?.total && `${tokensText(v.tokens.total)} tokens`, v?.costUsd && v.model && pays?.(v.model) && fmtUsd(v.costUsd)].filter(Boolean).join(" · ") || undefined,
       model: v?.model ?? (typeof t.details?.modelName === "string" ? (t.details.modelName as string) : undefined),
       result: v?.result ?? rec?.result ?? (t.status === "done" && t.output ? resultOf(t.output) : undefined),
       error: v?.error ?? (t.status === "error" ? t.output : undefined),
@@ -264,7 +270,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
     <div ref={box} className={`sa sa-${a.state}${first !== a.state ? " is-fresh" : ""}`} id={a.id ? `sa-${a.id}` : undefined} data-agent={a.id ?? undefined} data-item={a.key}>
       <AgentFigure figure={figure} size={30} asleep={a.state === "wait"} corner={corner} />
       <div className="sa-head">
-        <b className="sa-name" title={a.model ? `${name} · ${a.model}` : undefined}>
+        <b className="sa-name" title={a.model ? `${name} · ${modelName(a.model)}` : undefined}>
           {name}
         </b>
         <span className="sr">{WORD[a.state]}</span>
@@ -338,7 +344,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
       {steering && <Steer name={name} send={(text) => steerSubagent(a.id!, text)} onDone={() => setSteering(false)} />}
       {open && (
         <div className="sa-steps">
-          {(a.model || a.end) && <div className="sa-meta">{[a.model, a.end ? fromTo(a.start, a.end) : `empezó a las ${hm(a.start)}`].filter(Boolean).join(" · ")}</div>}
+          {(a.model || a.end) && <div className="sa-meta">{[a.model && modelName(a.model), a.end ? fromTo(a.start, a.end) : `empezó a las ${hm(a.start)}`, a.spent].filter(Boolean).join(" · ")}</div>}
           {live && a.lines?.map((l, i) => <div key={i} className="sa-said">{l}</div>)}
           {steps.map((s) => (
             <StepRow key={s.id} step={s} onView={onView} />
@@ -352,7 +358,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
 
 /** Los subagentes que el modelo lanzó juntos: encabezado si son varios, y una tarjeta por cada uno. */
 export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]; live: SubagentView[]; records: Record<string, SubagentRecord>; onView: (title: string, text: string) => void }) {
-  const infos = agentInfos(tools, live, records);
+  const infos = agentInfos(tools, live, records, usePrices().pays);
   const n = (s: AgentState) => infos.filter((a) => a.state === s).length;
   const [running, waiting, done, failed, stopped] = [n("run"), n("wait"), n("done"), n("fail"), n("stop")];
   const over = [done && `${done} ${done === 1 ? "listo" : "listos"}`, failed && `${failed} ${failed === 1 ? "falló" : "fallaron"}`, stopped && `${stopped} ${stopped === 1 ? "detenido" : "detenidos"}`];
@@ -366,7 +372,7 @@ export function AgentsPart({ tools, live, records, onView }: { tools: ToolItem[]
   useSmoothHeight(box, String(infos.length), fresh);
   const word = infos.every((a) => a.command) ? "comandos de fondo" : infos.some((a) => a.command) ? "tareas de fondo" : "agentes";
   return (
-    <div ref={box} className={`sa-group${many ? "" : " is-one"}${fresh ? " is-new" : ""}`}>
+    <div ref={box} className={`surface sa-group${many ? "" : " is-one"}${fresh ? " is-new" : ""}`}>
       {many && (
         <div className="sa-ghead">
           <Icon name="agent" />

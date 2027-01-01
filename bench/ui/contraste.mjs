@@ -109,20 +109,19 @@ export async function contraste({ raiz, limite, solo }) {
   });
   const vistos = R.flatMap((r) => r.suyos ?? []), fallas = R.filter((r) => r.falla);
   // Lo apagado no cuenta: WCAG no le pide contraste.
-  const vivos = vistos.filter((t) => !t.apagado), bajos = vivos.filter((t) => t.medio < t.pide);
-  const grupos = Map.groupBy(bajos, (t) => t.quien);
+  const vivos = vistos.filter((t) => !t.apagado), bajos = vivos.filter((t) => t.medio < t.pide), justos = vivos.filter((t) => t.decima < t.pide);
+  const porPieza = (que, ts, cual) => ["", que, ...[...Map.groupBy(ts, (t) => t.quien)].sort((a, b) => b[1].length - a[1].length).map(([q, ts]) => { const p = ts.reduce((a, b) => (b[cual] < a[cual] ? b : a)); return `  ${String(ts.length).padStart(4)}  de ${p[cual].toFixed(2)} (pide ${p.pide})  ${q}  «${p.texto}»  ${p.letra} px  ${p.donde}`; })];
   return {
     cifras: [
       ["textos bajo el mínimo de WCAG", bajos.length, limite.bajos],
-      ["textos bajo el mínimo en su peor décima", vivos.filter((t) => t.decima < t.pide).length, limite.decima],
+      ["textos bajo el mínimo en su peor décima", justos.length, limite.decima],
       ["ventanas que no se pudieron medir", fallas.length, 0],
       ["textos medidos", vistos.length],
     ],
     detalle: [
       ...fallas.map((f) => `NO SE MIDIÓ: ${f.falla}`),
       ...ASPECTOS.map(([t, g]) => { const s = vistos.filter((x) => x.donde.endsWith(`, ${t} ${g}`)).map((x) => x.medio).sort((a, b) => a - b); return `${t} ${g}: ${s.length} textos, el de en medio ${s[s.length >> 1]?.toFixed(2)}, el peor 5 % ${s[Math.floor(s.length * 0.05)]?.toFixed(2)}`; }),
-      "", "Bajo el mínimo, por pieza",
-      ...[...grupos].sort((a, b) => b[1].length - a[1].length).map(([q, ts]) => { const p = ts.reduce((a, b) => (b.medio < a.medio ? b : a)); return `  ${String(ts.length).padStart(4)}  de ${p.medio.toFixed(2)} (pide ${p.pide})  ${q}  «${p.texto}»  ${p.letra} px  ${p.donde}`; }),
+      ...porPieza("Bajo el mínimo, por pieza", bajos, "medio"), ...porPieza("Bajo el mínimo en su peor décima, por pieza", justos, "decima"),
     ],
   };
 }

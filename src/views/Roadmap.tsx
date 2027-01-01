@@ -28,7 +28,8 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
-import { cantRead, Empty, landFrom, useFlip, useRetry, Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
+import { useAsks } from "../work/needs";
+import { cantRead, Empty, landFrom, useFlip, useRetry, Button, Icon, IconButton, PopMenu, Select, Tag, DateField } from "../ui";
 import "./Roadmap.css";
 import { focusHere } from "../ui/focus";
 import { combo, modKey } from "../ui/keys";
@@ -179,6 +180,7 @@ export function RoadmapView({ project }: { project: Project }) {
   const openMs = (ms ?? []).filter((m) => !m.doneAt);
   const closed = (ms ?? []).filter((m) => m.doneAt).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
   const runFor = (t: Task): Run | null => openRunOfTask(runs, t.id);
+  const asked = useAsks();
 
   const endDrag = () => {
     setDrag(null);
@@ -341,6 +343,11 @@ export function RoadmapView({ project }: { project: Project }) {
                   today={today}
                   runFor={runFor}
                   taskDragProps={taskDragProps}
+                  onStep={(way) => {
+                    const i = column.indexOf(m);
+                    if (!column[i + way]) return undefined;
+                    return () => void changeMilestone(m.id, { position: positionIn(column, m.id, column[way < 0 ? i - 1 : i + 2]?.id ?? null) });
+                  }}
                   dragging={drag?.kind === "milestone" && drag.m.id === m.id}
                   dropBefore={over?.kind === "col" && over.before === m.id}
                   taskOver={over?.kind === "ms" && over.id === m.id}
@@ -405,7 +412,7 @@ export function RoadmapView({ project }: { project: Project }) {
                 onClick={() => navigate({ kind: "task", id: t.id })}
                 {...taskDragProps(t)}
               >
-                <Glyph task={t} run={runFor(t)} plan />
+                <Glyph task={t} run={runFor(t)} asks={asked(runFor(t))} plan />
                 <span className="rm-chip-title">{t.title}</span>
               </button>
             ))}
@@ -465,7 +472,7 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
     }
   }
   return (
-    <div className="rm-plan">
+    <div className="surface rm-plan">
       <div className="rm-plan-head">
         <b>
           <Icon name="flag" small /> Planifica conmigo
@@ -477,7 +484,7 @@ function PlanStart({ project, existing, onClose }: { project: Project; existing:
           Ya tienes {existing.length === 1 ? "una conversación" : `${existing.length} conversaciones`} de planeación:
           {existing.map((t) => (
             <button key={t.id} type="button" className="linkbtn" onClick={() => navigate({ kind: "task", id: t.id })}>
-              «{t.title}» →
+              «{t.title}»
             </button>
           ))}
         </div>
@@ -549,6 +556,8 @@ type CardProps = {
   today: string;
   runFor: (t: Task) => Run | null;
   taskDragProps: (t: Task) => TaskDrag;
+  /** Un lugar arriba (-1) o abajo (1); nada si ya está en la orilla. */
+  onStep: (way: -1 | 1) => (() => void) | undefined;
   dragging: boolean;
   dropBefore: boolean;
   taskOver: boolean;
@@ -558,13 +567,13 @@ type CardProps = {
   onDrop: (e: DragEvent) => void;
 };
 
-function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, dragging, dropBefore, taskOver, ...dnd }: CardProps) {
+function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, onStep, dragging, dropBefore, taskOver, ...dnd }: CardProps) {
   const complete = m.total > 0 && m.done === m.total;
   const due = m.targetDate ? fmtDue(m.targetDate, today) : null;
   return (
     <div
       data-flip={m.id}
-      className={`lane-card rm-card${complete ? " is-complete" : ""}${dragging ? " is-dragging" : ""}${dropBefore ? " drop-before" : ""}${taskOver ? " is-task-over" : ""}${open ? " is-open" : ""}`}
+      className={`surface lane-card rm-card${complete ? " is-complete" : ""}${dragging ? " is-dragging" : ""}${dropBefore ? " drop-before" : ""}${taskOver ? " is-task-over" : ""}${open ? " is-open" : ""}`}
       draggable={!open}
       title={open ? undefined : "Arrastra para moverlo · clic: sus tareas y datos"}
       {...dnd}
@@ -587,13 +596,10 @@ function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, d
         ) : (
           <span className="rm-title">{m.title}</span>
         )}
-        <span className="rm-count" title={`${m.done} hechas de ${m.total}`}>
-          {m.total > 0 ? `${m.done}/${m.total}` : "0"}
-        </span>
       </div>
       <div className="rm-progress">
         <Bar done={m.done} total={m.total} />
-        <span className="rm-pct">{m.total > 0 ? `${pct(m.done, m.total)} %` : "sin tareas"}</span>
+        <span className="rm-pct">{m.total > 0 ? `${m.done} de ${m.total}` : "sin tareas"}</span>
       </div>
       {(due || m.confidence || complete) && (
         <div className="rm-meta">
@@ -618,14 +624,15 @@ function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, d
           )}
         </div>
       )}
-      {open && <MilestoneDetail m={m} tasks={tasks} runFor={runFor} taskDragProps={taskDragProps} />}
+      {open && <MilestoneDetail m={m} tasks={tasks} runFor={runFor} taskDragProps={taskDragProps} onStep={onStep} />}
     </div>
   );
 }
 
-function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; tasks: Task[]; runFor: (t: Task) => Run | null; taskDragProps: (t: Task) => TaskDrag }) {
+function MilestoneDetail({ m, tasks, runFor, taskDragProps, onStep }: { m: Milestone; tasks: Task[]; runFor: (t: Task) => Run | null; taskDragProps: (t: Task) => TaskDrag; onStep: CardProps["onStep"] }) {
   const [text, setText] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const asked = useAsks();
   async function addTask() {
     const title = text.trim();
     if (!title) return;
@@ -640,7 +647,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
     try {
       const freed = await milestoneDelete(m.id);
       bumpRoadmap();
-      toast(freed.length ? `Eliminé «${m.title}»; sus ${freed.length} tareas quedaron sin hito` : `Eliminé «${m.title}»`);
+      toast(freed.length ? `Eliminé «${m.title}»; ${freed.length === 1 ? "su tarea quedó" : `sus ${freed.length} tareas quedaron`} sin hito` : `Eliminé «${m.title}»`);
     } catch (e) {
       toastError(e);
     }
@@ -650,9 +657,11 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
       {tasks.length > 0 && (
         <ul className="rm-tasks">
           {tasks.map((t) => (
-            <li key={t.id} className={t.status === "done" ? "is-done" : ""} title="Clic: abrir · arrastra a otro hito" onClick={() => navigate({ kind: "task", id: t.id })} {...taskDragProps(t)}>
-              <Glyph task={t} run={runFor(t)} plan />
-              <span className="rm-task-title">{t.title}</span>
+            <li key={t.id} data-flip={t.id} className={t.status === "done" ? "is-done" : ""} {...taskDragProps(t)}>
+              <button type="button" className="rm-task" title="Abrir · arrástrala a otro hito" onClick={() => navigate({ kind: "task", id: t.id })}>
+                <Glyph task={t} run={runFor(t)} asks={asked(runFor(t))} plan />
+                <span className="rm-task-title">{t.title}</span>
+              </button>
             </li>
           ))}
         </ul>
@@ -673,7 +682,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
       <div className="rm-fields">
         <div className="rm-field-row">
           <Select variant="quiet" ariaLabel="Mover a otra columna" className="rm-horizon" value={m.horizon} onChange={(v) => void changeMilestone(m.id, { horizon: v as Horizon })} options={HORIZONS.map(([h, label]) => ({ value: h, label }))} />
-          <input type="date" className="well rm-date" value={m.targetDate ?? ""} aria-label="Para cuándo (opcional)" title="Para cuándo (opcional)" onChange={(e) => void changeMilestone(m.id, { targetDate: e.target.value })} />
+          <DateField className="rm-date" value={m.targetDate ?? ""} label="Para cuándo" placeholder="para cuándo…" onChange={(d) => void changeMilestone(m.id, { targetDate: d })} />
           <Select variant="quiet" ariaLabel="Qué tan seguro estás" className="rm-conf" value={m.confidence ?? ""} onChange={(v) => void changeMilestone(m.id, { confidence: v as Confidence | "" })} options={[{ value: "", label: "confianza…" }, { value: "alta", label: "alta" }, { value: "media", label: "media" }, { value: "baja", label: "baja" }]} />
         </div>
         <EditableText multiline value={m.notes} placeholder={combo("Notas: qué significa terminarlo, enlaces… (Ctrl+Enter guarda)")} onSave={(v) => changeMilestone(m.id, { notes: v })} />
@@ -681,7 +690,7 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
       <div className="rm-actions">
         {confirm ? (
           <span className="rm-confirm">
-            <span>{tasks.length ? `Sus ${tasks.length} tareas se quedan, sin hito.` : "¿Seguro?"}</span>
+            <span>{tasks.length ? (tasks.length === 1 ? "Su tarea se queda, sin hito." : `Sus ${tasks.length} tareas se quedan, sin hito.`) : "¿Seguro?"}</span>
             <Button size="sm" variant="danger" onClick={() => void remove()}>
               Sí, eliminar
             </Button>
@@ -694,6 +703,11 @@ function MilestoneDetail({ m, tasks, runFor, taskDragProps }: { m: Milestone; ta
             Eliminar
           </button>
         )}
+        {/* Lo mismo que arrastrarlo dentro de su columna, con un clic o el teclado. */}
+        <span className="rm-order">
+          <IconButton icon="arrowDown" className="is-up" label="Subirlo en su columna" aria-disabled={!onStep(-1)} onClick={() => onStep(-1)?.()} />
+          <IconButton icon="arrowDown" label="Bajarlo en su columna" aria-disabled={!onStep(1)} onClick={() => onStep(1)?.()} />
+        </span>
         <Button size="sm" variant="secondary" icon="check" onClick={() => void changeMilestone(m.id, { done: true })}>
           Cerrar hito
         </Button>

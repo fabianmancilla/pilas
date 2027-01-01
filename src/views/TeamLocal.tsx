@@ -5,7 +5,7 @@
  * modelo abre su página con lo medido y de dónde vienen sus archivos.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, cantRead, Empty, Icon, StateBadge, useRetry } from "../ui";
+import { Button, cantRead, Empty, Icon, StateBadge, ViewBody, Tag, useRetry } from "../ui";
 import { notify } from "../ui/toast";
 import { MoreMenu } from "../ui/work/Work";
 import { navigate } from "../nav";
@@ -48,6 +48,7 @@ import { reloadModels } from "../work/catalog";
 
 import { ctxLabel, engineBuild, engineOrg, errText, gb, ownEngine, size, tps } from "./localFormat";
 import { AdjustCard, saved } from "./TeamLocalAdjust";
+import { dayShort } from "../ui/work/time";
 
 export { ctxLabel };
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -136,6 +137,19 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
     );
   // Solo Splash guarda lo que ya leyó; llama.cpp, dormido, vuelve a empezar.
   const paused = live.models.find((x) => x.status === "sleeping" && views.find((v) => v.id === x.id)?.motor === "splash");
+  const broken = live.models.find((x) => x.failed);
+  if (!cur && broken)
+    return (
+      <div className="lm-now">
+        <Icon name="alert" small />
+        <span className="txt">
+          <b>{name(broken.id)} no pudo cargar</b> la última vez. Puedes medirlo otra vez o ajustarlo a mano.
+        </span>
+        <Button size="sm" onClick={() => navigate({ kind: "team", tab: "models", model: broken.id })}>
+          Ver
+        </Button>
+      </div>
+    );
   if (!cur)
     return (
       <div className="lm-now quiet">
@@ -208,9 +222,9 @@ function NowStrip({ live, views, onChanged }: { live: LocalLive | null; views: L
 
 function personal(p: LocalPublisher | undefined) {
   return p?.tipo === "cuenta" ? (
-    <span className="m-fact warn" title={`Cuenta personal de Hugging Face${p.desde ? ` desde ${p.desde}` : ""}${p.modelos ? `, ${p.modelos} modelos publicados` : ""}: no hay una organización que responda por sus archivos`}>
+    <Tag small tone="attn" title={`Cuenta personal de Hugging Face${p.desde ? ` desde ${p.desde}` : ""}${p.modelos ? `, ${p.modelos} ${p.modelos === 1 ? "modelo publicado" : "modelos publicados"}` : ""}: no hay una organización que responda por sus archivos`}>
       cuenta personal
-    </span>
+    </Tag>
   ) : null;
 }
 
@@ -315,15 +329,30 @@ function checkEngines() {
   return enginesChecked;
 }
 
+/** «Volver a la versión de antes»: mientras siga instalada, también cuando ya actualizaste (que es cuando hace falta). */
+function EngineBack({ grupo, said, disabled, onDone }: { grupo: LocalNuevo["grupo"]; said: string; disabled?: boolean; onDone: () => void }) {
+  const [sending, setSending] = useState(false);
+  const go = () => {
+    setSending(true);
+    void localEngineRollback(grupo)
+      .then(() => (notify(said), onDone()), (e) => notify(errText(e), { tone: "error" }))
+      .finally(() => setSending(false));
+  };
+  return (
+    <Button size="sm" variant="secondary" sending={sending} disabled={disabled || sending} onClick={go}>
+      Volver a la versión de antes
+    </Button>
+  );
+}
+
 /** «Hay motor nuevo»: de dónde sale y «Actualizar» (el clic es el permiso); avance hasta «listo». Si la versión de
  * antes sigue instalada, se puede volver a ella. */
 function EngineUpdateRow({ nuevo, puedeVolver, onDone }: { nuevo: LocalNuevo; puedeVolver: boolean; onDone: () => void }) {
   const [dl, setDl] = useState<EngineDownload | null>(null);
-  const [volviendo, setVolviendo] = useState(false);
-  // Al llegar: si ya se estaba actualizando (se salió y se volvió), se retoma el avance.
+  // Al llegar: si ya se estaba actualizando (se salió y se volvió), se retoma el avance; si falló, lo dice.
   useEffect(() => {
     void localEngineStatus().then((d) => {
-      if (d && (d.estado === "bajando" || d.estado === "verificando")) setDl(d);
+      if (d && d.estado !== "listo") setDl(d);
     });
   }, []);
   useEffect(() => {
@@ -348,33 +377,16 @@ function EngineUpdateRow({ nuevo, puedeVolver, onDone }: { nuevo: LocalNuevo; pu
       notify(errText(e), { tone: "error" });
     }
   }
-  async function back() {
-    setVolviendo(true);
-    try {
-      await localEngineRollback(nuevo.grupo);
-      notify(`${nuevo.actual} otra vez en uso.`);
-      setDl(null);
-      onDone();
-    } catch (e) {
-      notify(errText(e), { tone: "error" });
-    } finally {
-      setVolviendo(false);
-    }
-  }
   return (
     <div className="lm-engine lm-new" role="status">
-      {busy || volviendo ? <span className="spin" aria-hidden="true" /> : <Icon name="info" />}
+      {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="info" />}
       <b>
         Hay motor nuevo: {nuevo.nombre}
         {nuevo.masNueva ? "" : " (otra versión)"}
       </b>
       <span className="lm-acts">
-        {puedeVolver ? (
-          <Button size="sm" variant="secondary" sending={volviendo} disabled={busy || volviendo} onClick={() => void back()}>
-            Volver a la versión de antes
-          </Button>
-        ) : null}
-        <Button size="sm" variant="primary" icon="arrowDown" disabled={busy || volviendo} onClick={() => void start()}>
+        {puedeVolver && <EngineBack grupo={nuevo.grupo} said={`${nuevo.actual} otra vez en uso.`} disabled={busy} onDone={() => (setDl(null), onDone())} />}
+        <Button size="sm" variant="primary" icon="arrowDown" disabled={busy} onClick={() => void start()}>
           {dl?.estado === "error" ? "Intentar otra vez" : "Actualizar"}
         </Button>
       </span>
@@ -459,7 +471,7 @@ function RecommendedRow({ rec, engineReady, wait, load }: { rec: LocalRecommende
       {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="chip" />}
       <b>
         {rec.nombre}
-        <span className="m-fact">recomendado para este equipo</span>
+        <Tag small>recomendado para este equipo</Tag>
       </b>
       {rec.descargado ? (
         <Button size="sm" variant="primary" disabled={!engineReady} title={engineReady ? undefined : "Primero el motor"} onClick={() => void run(async () => { await localEnroll(rec.ruta); navigate({ kind: "team", tab: "models", model: "@alta" }); })}>
@@ -495,16 +507,16 @@ function facts(v: LocalModelView, pubs?: Record<string, LocalPublisher>) {
   const own = ownEngine(v.motor);
   return (
     <>
-      {v.imagenes && <span className="m-fact">imágenes</span>}
+      {v.imagenes && <Tag small>imágenes</Tag>}
       {v.aceleracion && (
-        <span className="m-fact acc" title={own ? `La aceleración de ${own}` : "Aceleración que no cambia lo que escribe (medida)"}>
+        <Tag small tone="on" title={own ? `La aceleración de ${own}` : "Aceleración que no cambia lo que escribe (medida)"}>
           {v.aceleracion}
-        </span>
+        </Tag>
       )}
       {v.adaptador && (
-        <span className="m-fact acc" title="Adaptador (LoRA) cargado encima del modelo">
+        <Tag small tone="on" title="Adaptador (LoRA) cargado encima del modelo">
           adaptador
-        </span>
+        </Tag>
       )}
       {v.publicador && personal(pubs?.[v.publicador])}
     </>
@@ -554,12 +566,25 @@ export function LocalGroup({
         <span className="rule" />
         <span className={`team-side${status.estado === "listo" ? "" : " lm-err"}`}>{side}</span>
       </div>
-      <div className="team-card">
+      <div className="surface team-card">
         {ready && <NowStrip live={live} views={data.models} onChanged={() => void poll()} />}
         {ready &&
           (data.overview.nuevos ?? []).map((n) => (
             <EngineUpdateRow key={n.grupo} nuevo={n} puedeVolver={(data.overview.anteriores ?? []).includes(n.grupo)} onDone={reload} />
           ))}
+        {ready &&
+          (data.overview.anteriores ?? [])
+            .filter((g) => !(data.overview.nuevos ?? []).some((n) => n.grupo === g))
+            .map((g) => (
+              <div key={g} className="lm-engine">
+                <Icon name="check" />
+                <b>Motor al día</b>
+                <span className="lm-acts">
+                  <EngineBack grupo={g} said="La versión de antes está otra vez en uso." onDone={reload} />
+                </span>
+                <small>{g === "splash" ? `Splash ${splash}` : g === "strata" ? `Strata ${strata}` : `llama.cpp ${engineBuild(data.overview.engine) ?? ""}`}. La de antes sigue instalada por si esta te da problemas.</small>
+              </div>
+            ))}
         {status.estado !== "listo" && <EngineRow overview={data.overview} waiting={waiting} onReady={reload} />}
         <RecommendedRows engineReady={ready} onPaths={setRecommended} />
         {data.models.map((v) => {
@@ -723,132 +748,134 @@ export function LocalModelPage({ id }: { id: string }) {
           </>
         }
       />
-      <div className="scroll team-scroll">
-        <div className="team-inner">
-          {v.problema && <p className="team-restart">No se puede usar: {v.problema}</p>}
-          {editing && (
-            <AdjustCard
-              name={v.nombre}
-              id={v.id}
-              contexto={v.contexto}
-              ed={ed}
-              own={own}
-              onClose={async (changed) => {
-                if (changed) await local.reload();
-                setEditing(false);
-              }}
-            />
-          )}
+      <ViewBody>
+        {v.problema ? (
+          <p className="team-restart">No se puede usar: {v.problema}</p>
+        ) : (
+          !loaded && live?.models.some((x) => x.id === v.id && x.failed) && <p className="team-restart">No pudo cargar la última vez. Mídelo otra vez o ajústalo a mano.</p>
+        )}
+        {editing && (
+          <AdjustCard
+            name={v.nombre}
+            id={v.id}
+            contexto={v.contexto}
+            ed={ed}
+            own={own}
+            onClose={async (changed) => {
+              if (changed) await local.reload();
+              setEditing(false);
+            }}
+          />
+        )}
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="data" />
+            <h2 className="team-gtitle">Queda así</h2>
+            <span className="rule" />
+            <span className="team-side">
+              {ed.ajustado ? (
+                <>
+                  ajustado a mano el {fmtDate(ed.ajustado)} <span className="sep">·</span>
+                  <button type="button" className="linkbtn" onClick={() => void backToMeasured()} title={ed.medidoCon ? `Lo medido: ${ed.medidoCon}` : undefined}>
+                    Volver a lo medido
+                  </button>
+                </>
+              ) : me ? (
+                `medido el ${fmtDate(me.fecha)} con ${me.motor.replace(/^llama\.cpp /, "llama.cpp ")}`
+              ) : (
+                "sin medición"
+              )}
+            </span>
+          </div>
+          <div className="surface team-card lm-sum">
+            <div className="lm-facts">
+              <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
+              <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
+              <Fact value={v.memoriaMb ? gb(v.memoriaMb) : "—"} label={live?.totalMb ? `de ${gb(live.totalMb)} de la GPU` : "de memoria de la GPU"} />
+              <Fact value={ctxLabel(v.contexto)} label="de contexto" />
+            </div>
+            {(me?.resumen || v.medido) && (
+              <p>
+                {v.aceleracion && <b>Aceleración: {v.aceleracion}. </b>}
+                {me?.resumen ?? v.medido}
+              </p>
+            )}
+            {ed.ajustado && ed.medidoCon && <p className="lm-hint">Las cifras son de lo medido ({ed.medidoCon}); con el ajuste a mano pueden cambiar.</p>}
+            {!v.memoriaMb && <p className="lm-hint">La memoria aparece la primera vez que el modelo se carga.</p>}
+          </div>
+        </div>
+
+        {me && me.pruebas.length > 0 && (
           <div className="team-group">
             <div className="team-ghead">
-              <Icon name="data" />
-              <h2 className="team-gtitle">Queda así</h2>
+              <Icon name="table" />
+              <h2 className="team-gtitle">Lo que se midió</h2>
               <span className="rule" />
-              <span className="team-side">
-                {ed.ajustado ? (
-                  <>
-                    ajustado a mano el {fmtDate(ed.ajustado)} <span className="sep">·</span>
-                    <button type="button" className="linkbtn" onClick={() => void backToMeasured()} title={ed.medidoCon ? `Lo medido: ${ed.medidoCon}` : undefined}>
-                      Volver a lo medido
-                    </button>
-                  </>
-                ) : me ? (
-                  `medido el ${fmtDate(me.fecha)} con ${me.motor.replace(/^llama\.cpp /, "llama.cpp ")}`
-                ) : (
-                  "sin medición"
-                )}
-              </span>
+              <span className="team-side">{own ? `tal como corre en ${own}` : "el texto se compara con el de «sin acelerar»"}</span>
             </div>
-            <div className="team-card lm-sum">
-              <div className="lm-facts">
-                <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
-                <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
-                <Fact value={v.memoriaMb ? gb(v.memoriaMb) : "—"} label={live?.totalMb ? `de ${gb(live.totalMb)} de la GPU` : "de memoria de la GPU"} />
-                <Fact value={ctxLabel(v.contexto)} label="de contexto" />
-              </div>
-              {(me?.resumen || v.medido) && (
-                <p>
-                  {v.aceleracion && <b>Aceleración: {v.aceleracion}. </b>}
-                  {me?.resumen ?? v.medido}
-                </p>
-              )}
-              {ed.ajustado && ed.medidoCon && <p className="lm-hint">Las cifras son de lo medido ({ed.medidoCon}); con el ajuste a mano pueden cambiar.</p>}
-              {!v.memoriaMb && <p className="lm-hint">La memoria aparece la primera vez que el modelo se carga.</p>}
+            <div className="surface team-card">
+              <TrialsTable pruebas={me.pruebas} />
             </div>
           </div>
+        )}
 
-          {me && me.pruebas.length > 0 && (
-            <div className="team-group">
-              <div className="team-ghead">
-                <Icon name="table" />
-                <h2 className="team-gtitle">Lo que se midió</h2>
-                <span className="rule" />
-                <span className="team-side">{own ? `tal como corre en ${own}` : "el texto se compara con el de «sin acelerar»"}</span>
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="file" />
+            <h2 className="team-gtitle">Archivos y de dónde vienen</h2>
+            <span className="rule" />
+          </div>
+          <div className="surface team-card">
+            {v.archivos.map((f) => (
+              <div className="lm-file" key={f.ruta}>
+                <Icon name={f.rol === "imagenes" ? "eye" : "file"} />
+                <b>{ROLE[f.rol] ?? f.rol}</b>
+                <button type="button" className="linkbtn" onClick={() => void localReveal(f.ruta).catch((e) => notify(errText(e), { tone: "error" }))}>
+                  Abrir carpeta
+                </button>
+                <small>
+                  <span>
+                    {f.publicador ? `${f.publicador}${f.repo ? ` / ${f.repo}` : ""}` : "origen sin anotar"} · {size(f.bytes)}
+                  </span>
+                  <code>{fileName(f.ruta)}</code>
+                </small>
               </div>
-              <div className="team-card">
-                <TrialsTable pruebas={me.pruebas} />
-              </div>
-            </div>
-          )}
+            ))}
+          </div>
+        </div>
 
-          <div className="team-group">
-            <div className="team-ghead">
-              <Icon name="file" />
-              <h2 className="team-gtitle">Archivos y de dónde vienen</h2>
-              <span className="rule" />
-            </div>
-            <div className="team-card">
-              {v.archivos.map((f) => (
-                <div className="lm-file" key={f.ruta}>
-                  <Icon name={f.rol === "imagenes" ? "eye" : "file"} />
-                  <b>{ROLE[f.rol] ?? f.rol}</b>
-                  <button type="button" className="linkbtn" onClick={() => void localReveal(f.ruta).catch((e) => notify(errText(e), { tone: "error" }))}>
-                    Abrir carpeta
-                  </button>
-                  <small>
-                    <span>
-                      {f.publicador ? `${f.publicador}${f.repo ? ` / ${f.repo}` : ""}` : "origen sin anotar"} · {size(f.bytes)}
-                    </span>
-                    <code>{fileName(f.ruta)}</code>
-                  </small>
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="gear" />
+            <h2 className="team-gtitle">Cómo lo usa</h2>
+            <span className="rule" />
+          </div>
+          <div className="surface team-card">
+            <div className="lm-kv">
+              {v.muestreo.map(([k, val]) => (
+                <div key={k}>
+                  <span>{k}</span>
+                  <b>{val}</b>
                 </div>
               ))}
-            </div>
-          </div>
-
-          <div className="team-group">
-            <div className="team-ghead">
-              <Icon name="gear" />
-              <h2 className="team-gtitle">Cómo lo usa</h2>
-              <span className="rule" />
-            </div>
-            <div className="team-card">
-              <div className="lm-kv">
-                {v.muestreo.map(([k, val]) => (
-                  <div key={k}>
-                    <span>{k}</span>
-                    <b>{val}</b>
-                  </div>
-                ))}
-                <div>
-                  <span>Razonamiento</span>
-                  <b>{v.siempreRazona ? "siempre; la tarea elige cuánto" : v.razona ? "lo pide la tarea" : "no razona aparte"}</b>
-                </div>
-                <div>
-                  <span>Imágenes</span>
-                  <b>{v.imagenes ? "las lee" : "no"}</b>
-                </div>
-                <div>
-                  <span>En los selectores</span>
-                  <b>
-                    <code>local/{v.id}</code>
-                  </b>
-                </div>
+              <div>
+                <span>Razonamiento</span>
+                <b>{v.siempreRazona ? "siempre; la tarea elige cuánto" : v.razona ? "lo pide la tarea" : "no razona aparte"}</b>
+              </div>
+              <div>
+                <span>Imágenes</span>
+                <b>{v.imagenes ? "las lee" : "no"}</b>
+              </div>
+              <div>
+                <span>En los selectores</span>
+                <b>
+                  <code>local/{v.id}</code>
+                </b>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </ViewBody>
     </div>
   );
 }
@@ -880,12 +907,8 @@ function Fact({ value, label }: { value: string; label: string }) {
   );
 }
 
-const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-function fmtDate(d: string) {
-  const [y, m, day] = d.split("-").map(Number);
-  if (!y || !m || !day) return d;
-  return `${day} ${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ` ${y}` : ""}`;
-}
+/** «2026-12-16», sin hora: el mediodía, para que ningún huso lo cambie de día. */
+const fmtDate = (d: string) => dayShort(Date.parse(`${d}T12:00`));
 
 function TrialsTable({ pruebas }: { pruebas: LocalTrial[] }) {
   return (
@@ -967,7 +990,7 @@ export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boo
       <div className="team-ghead">
         <Icon name="search" />
         <h2 className="team-gtitle">En tu disco, sin dar de alta</h2>
-        {models.length > 0 && <span className="m-fact">{models.length}</span>}
+        {models.length > 0 && <Tag small>{models.length}</Tag>}
         <span className="rule" />
         <span className="team-side">
           <button type="button" className="linkbtn" disabled={scanning} onClick={() => void scan()}>
@@ -975,7 +998,7 @@ export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boo
           </button>
         </span>
       </div>
-      <div className="team-card">
+      <div className="surface team-card">
         {models.map((f) => {
           const mine = job && job.ruta.replace(/\//g, "\\").toLowerCase() === f.ruta.replace(/\//g, "\\").toLowerCase() && !job.remide ? job : null;
           const pub = f.publicador ? list.publishers[f.publicador] : undefined;
@@ -985,11 +1008,11 @@ export function FoundGroup({ engineReady, onEnrolled, hide }: { engineReady: boo
               <span className="m-name">
                 <b>
                   <span>{f.nombre}</span>
-                  {f.proyector && <span className="m-fact">imágenes</span>}
+                  {f.proyector && <Tag small>imágenes</Tag>}
                   {f.mtp && (
-                    <span className="m-fact" title="Trae capas MTP: se puede acelerar sin borrador">
+                    <Tag small title="Trae capas MTP: se puede acelerar sin borrador">
                       MTP
-                    </span>
+                    </Tag>
                   )}
                   {personal(pub)}
                 </b>
@@ -1106,84 +1129,82 @@ export function EnrollPage() {
           ) : null
         }
       />
-      <div className="scroll team-scroll">
-        <div className="team-inner">
+      <ViewBody>
+        <div className="team-group">
+          <div className="team-ghead">
+            <Icon name="list" />
+            <h2 className="team-gtitle">{re ? "Medirlo otra vez" : "Darlo de alta"}</h2>
+            <span className="rule" />
+            <span className="team-side">{running ? "puedes salir de aquí: sigue solo" : ""}</span>
+          </div>
+          <div className="surface team-card">
+            {job.pasos.map((s, i) => (
+              <div className={`lm-step ${s.estado}`} key={s.titulo}>
+                <span className="st">
+                  {s.estado === "corriendo" ? (
+                    <span className="spin" aria-hidden="true" />
+                  ) : s.estado === "ok" ? (
+                    <Icon name="check" />
+                  ) : s.estado === "error" ? (
+                    <Icon name="fail" />
+                  ) : s.estado === "aviso" || s.estado === "pregunta" ? (
+                    <Icon name="alert" />
+                  ) : (
+                    <Icon name="circle" small />
+                  )}
+                </span>
+                <b>{s.titulo}</b>
+                {(s.detalle || (i === 3 && job.pruebas.length > 0)) && (
+                  <div className="d">
+                    {s.estado === "pregunta" ? (
+                      <div className="lm-ask">
+                        <span>{s.detalle}</span>
+                        <div className="acts">
+                          <Button size="sm" onClick={() => void localEnrollAnswer(true)}>
+                            Seguir de todos modos
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => void localEnrollAnswer(false)}>
+                            Mejor no
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      s.detalle
+                    )}
+                    {i === 3 && job.pruebas.length > 0 && <TrialsTable pruebas={job.pruebas} />}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        {job.estado === "listo" && p && (
           <div className="team-group">
             <div className="team-ghead">
-              <Icon name="list" />
-              <h2 className="team-gtitle">{re ? "Medirlo otra vez" : "Darlo de alta"}</h2>
+              <Icon name="data" />
+              <h2 className="team-gtitle">Queda así</h2>
               <span className="rule" />
-              <span className="team-side">{running ? "puedes salir de aquí: sigue solo" : ""}</span>
             </div>
-            <div className="team-card">
-              {job.pasos.map((s, i) => (
-                <div className={`lm-step ${s.estado}`} key={s.titulo}>
-                  <span className="st">
-                    {s.estado === "corriendo" ? (
-                      <span className="spin" aria-hidden="true" />
-                    ) : s.estado === "ok" ? (
-                      <Icon name="check" />
-                    ) : s.estado === "error" ? (
-                      <Icon name="fail" />
-                    ) : s.estado === "aviso" || s.estado === "pregunta" ? (
-                      <Icon name="alert" />
-                    ) : (
-                      <Icon name="circle" small />
-                    )}
-                  </span>
-                  <b>{s.titulo}</b>
-                  {(s.detalle || (i === 3 && job.pruebas.length > 0)) && (
-                    <div className="d">
-                      {s.estado === "pregunta" ? (
-                        <div className="lm-ask">
-                          <span>{s.detalle}</span>
-                          <div className="acts">
-                            <Button size="sm" onClick={() => void localEnrollAnswer(true)}>
-                              Seguir de todos modos
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => void localEnrollAnswer(false)}>
-                              Mejor no
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        s.detalle
-                      )}
-                      {i === 3 && job.pruebas.length > 0 && <TrialsTable pruebas={job.pruebas} />}
-                    </div>
-                  )}
-                </div>
-              ))}
+            <div className="surface team-card lm-sum">
+              <div className="lm-facts">
+                <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
+                <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
+                <Fact value={me?.memoriaMb ? gb(me.memoriaMb) : "—"} label="de memoria de la GPU" />
+                <Fact value={ctxLabel(p.contexto)} label="de contexto" />
+              </div>
+              {me?.resumen && <p>{me.resumen}</p>}
+              <div className="acts">
+                <Button variant="ghost" onClick={() => void stop()}>
+                  Descartar
+                </Button>
+                <Button variant="primary" sending={saving} onClick={() => void accept()}>
+                  {re ? "Guardar la medición" : "Dar de alta"}
+                </Button>
+              </div>
             </div>
           </div>
-          {job.estado === "listo" && p && (
-            <div className="team-group">
-              <div className="team-ghead">
-                <Icon name="data" />
-                <h2 className="team-gtitle">Queda así</h2>
-                <span className="rule" />
-              </div>
-              <div className="team-card lm-sum">
-                <div className="lm-facts">
-                  <Fact value={tps(me?.escribe) ?? "—"} label="escribe" />
-                  <Fact value={tps(me?.lee) ?? "—"} label="lee lo que le mandas" />
-                  <Fact value={me?.memoriaMb ? gb(me.memoriaMb) : "—"} label="de memoria de la GPU" />
-                  <Fact value={ctxLabel(p.contexto)} label="de contexto" />
-                </div>
-                {me?.resumen && <p>{me.resumen}</p>}
-                <div className="acts">
-                  <Button variant="ghost" onClick={() => void stop()}>
-                    Descartar
-                  </Button>
-                  <Button variant="primary" sending={saving} onClick={() => void accept()}>
-                    {re ? "Guardar la medición" : "Dar de alta"}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+        )}
+      </ViewBody>
     </div>
   );
 }

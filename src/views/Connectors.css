@@ -1,9 +1,4 @@
 /* Conectores (Connectors.tsx): un renglón por conector; su estado y lo que sigue, a la derecha. */
-.con-card {
-  border: 1px solid var(--border);
-  border-radius: var(--r-m);
-  background: var(--card);
-}
 .con-row {
   display: flex;
   flex-wrap: wrap;
@@ -127,9 +122,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-m);
-  background: var(--card);
   animation: rise-in var(--t-move) var(--ease-out);
 }
 .con-form > :first-child {

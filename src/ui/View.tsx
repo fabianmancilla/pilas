@@ -10,7 +10,7 @@
  * `scrollAll`: el encabezado se desplaza con el contenido (encabezados altos, como el del proyecto con su
  * carpeta); sin él, el encabezado y las pestañas se quedan y solo el cuerpo se desplaza.
  */
-import { createContext, useContext, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useRef, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Counter } from "./Badge";
 import { Icon, type IconName } from "./icons";
 import { useMarker } from "./motion";
@@ -79,9 +79,9 @@ export function ViewPanel({
 
 /** El cuerpo de la vista: se desplaza solo (salvo con `scrollAll`) y centra una columna de lectura. `wide`
  *  la deja ocupar todo el ancho (tableros, columnas). */
-export function ViewBody({ children, wide, className }: { children: ReactNode; wide?: boolean; className?: string }) {
+export function ViewBody({ children, wide, className, ref }: { children: ReactNode; wide?: boolean; className?: string; ref?: Ref<HTMLDivElement> }) {
   const all = useContext(ScrollAll);
-  const inner = <div className={["vp-inner", wide ? "is-wide" : "", className].filter(Boolean).join(" ")}>{children}</div>;
+  const inner = <div ref={ref} className={["vp-inner", wide ? "is-wide" : "", className].filter(Boolean).join(" ")}>{children}</div>;
   return all ? <div className="vp-body">{inner}</div> : <div className="scroll vp-scroll vp-body">{inner}</div>;
 }
 

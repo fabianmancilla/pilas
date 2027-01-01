@@ -8,6 +8,23 @@
   align-items: start;
   min-width: 0;
 }
+/* Con muchas, la lista se desplaza por su lado: al tocar la última, su editor empieza a la vista. */
+@container vp (min-width: 780.02px) {
+  .rt-list {
+    position: sticky;
+    top: 0;
+    max-height: max(240px, calc(100vh - 180px));
+    margin: -4px -8px;
+    padding: 4px 8px 26px;
+    overflow-y: auto;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
+    scrollbar-width: none;
+  }
+  .rt-list::-webkit-scrollbar {
+    display: none;
+  }
+}
 @container vp (max-width: 780px) {
   .rt {
     grid-template-columns: minmax(0, 1fr);
@@ -179,9 +196,6 @@
   gap: 14px;
   min-width: 0;
   padding: 18px 20px 20px;
-  border-radius: var(--r-l);
-  background: var(--card);
-  box-shadow: var(--sh-card);
 }
 .rt-editor-head {
   display: flex;
@@ -273,7 +287,7 @@
 }
 .well.wh-clock {
   width: 64px;
-  height: 30px;
+  height: 32px;
   padding: 0 8px;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -687,12 +701,6 @@
   font: var(--fs-meta) var(--mono);
   overflow-wrap: anywhere;
   opacity: 0.85;
-}
-.rt-older > summary {
-  cursor: pointer;
-  font: var(--w-read) var(--fs-ui) var(--font);
-  color: var(--muted);
-  padding: 4px 2px;
 }
 .rt-run {
   display: grid;

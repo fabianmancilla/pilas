@@ -4,7 +4,8 @@ import { Icon, type IconName } from "./icons";
 import { useBump } from "./motion";
 
 /** De quién es el turno (docs/DESIGN.md › Estado). `work`: trabaja Pilas, una gota con líquido; `queue`: la gota vacía;
- *  `turn`: te toca, un punto; `done`: entregó y no lo has visto, una palomita; `seen`: nada pendiente (guarda el lugar). */
+ *  `turn`: te toca, un punto; `fail`: falló, una equis (el color solo no basta); `done`: entregó y no lo has visto, una
+ *  palomita; `seen`: nada pendiente (guarda el lugar). */
 export type FiloState = "work" | "turn" | "fail" | "queue" | "done" | "seen";
 
 /**
@@ -25,7 +26,7 @@ export function Filo({ st, k, at, label, className }: { st: FiloState; k?: numbe
       role={label ? "img" : undefined}
       aria-hidden={label ? undefined : true}
     >
-      {st === "done" ? <Icon name="check" small /> : <i />}
+      {st === "done" || st === "fail" ? <Icon name={st === "done" ? "check" : "x"} small /> : <i />}
     </span>
   );
 }
@@ -44,7 +45,8 @@ export function StateBadge({ tone, icon, children }: { tone: StateTone; icon?: I
 
 /**
  * Dato que sirve para decidir («2 archivos», un comando en mono, «git»). Se corta con «…» si no cabe.
- * `accent`: dice a qué pertenece («ya es «Pilas»»); `warn`: una advertencia que puedes aceptar (vencida);
+ * Sin caja — `accent`: dice a qué pertenece («ya es «Pilas»»); `warn`: una advertencia que puedes aceptar (vencida).
+ * Con caja — `on`: lo vigente; `ok`, `err`: cómo salió; `attn`: revísalo antes de seguir. Con `onClick`, es un botón.
  * `small`: en filas densas (listas de carpetas, filas de tareas).
  */
 export function Tag({
@@ -53,20 +55,31 @@ export function Tag({
   icon,
   tone,
   small,
+  onClick,
   children,
 }: {
   code?: boolean;
   title?: string;
   icon?: IconName;
-  tone?: "accent" | "warn";
+  tone?: "accent" | "warn" | "on" | "ok" | "err" | "attn";
   small?: boolean;
+  onClick?: () => void;
   children: ReactNode;
 }) {
   const cls = ["tag", code && "tag--code", tone && `tag--${tone}`, small && "tag--sm"].filter(Boolean).join(" ");
-  return (
-    <span className={cls} title={title}>
+  const inside = (
+    <>
       {icon && <Icon name={icon} small />}
       <span className="tag-text">{children}</span>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className={cls} title={title} onClick={onClick}>
+      {inside}
+    </button>
+  ) : (
+    <span className={cls} title={title}>
+      {inside}
     </span>
   );
 }

@@ -18,7 +18,7 @@ const ACTIVE = new Set(["queued", "starting", "working", "waiting", "needs_you"]
 
 export function mainNow(items: Item[], state: string | null | undefined): MainNow[] {
   if (!state || !ACTIVE.has(state)) return [];
-  if (state === "needs_you") return [{ text: "Te necesita: espera tu respuesta", since: 0, running: false }];
+  if (state === "needs_you") return [{ text: "Tu turno: espera tu respuesta", since: 0, running: false }];
   if (state === "queued" || state === "waiting") return [{ text: "En cola, espera su turno", since: 0, running: false }];
   if (state === "starting") return [{ text: "Arrancando", since: 0, running: true }];
   const open = items.filter((it): it is ToolItem => it.kind === "tool" && it.status === "running" && !isAgentCall(it));

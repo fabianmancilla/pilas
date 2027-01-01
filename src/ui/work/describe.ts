@@ -8,7 +8,7 @@
  */
 import { connectorTool } from "../../work/connectors";
 
-export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "list" | "folder" | "loop" | "doc" | "open" | "clock" | "steps" | "folderPlus";
+export type StepIcon = "term" | "test" | "branch" | "file" | "search" | "edit" | "filePlus" | "agent" | "code" | "mem" | "desk" | "web" | "list" | "folder" | "loop" | "doc" | "open" | "clock" | "steps" | "folderPlus";
 
 export type StepInfo = {
   icon: StepIcon;
@@ -95,7 +95,7 @@ export function leaf(path: string): string {
   if (!parts.length) return path || ".";
   return parts.slice(-2).join("/");
 }
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const code = (s: string) => `\`${s.replace(/`/g, "'")}\``;
 
 // ── bash: un resumidor por programa ──
@@ -150,7 +150,8 @@ function mainCommand(command: string): string {
   c = c.replace(/^(?:npx|call|&)\s+/i, "");
   return c;
 }
-const CD = /^(?:cd|Set-Location|pushd|popd)\b/i;
+/** Lo que solo prepara el terreno: cambiar de carpeta o darle nombre a algo (`W="$TEMP/x"`). */
+const SETUP = /^(?:(?:cd|Set-Location|pushd|popd)\b|(?:export\s+)?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)$)/i;
 const words = (c: string) => c.match(/"[^"]*"|'[^']*'|\S+/g)?.map((w) => w.replace(/^["']|["']$/g, "")) ?? [];
 
 type Counts = { passed: number; failed: number } | null;
@@ -242,13 +243,21 @@ function describeGit(w: string[], out: string, running: boolean): StepInfo {
   }
 }
 
-const TEST = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|vitest\b|jest\b|cargo\s+test\b|pytest\b|python\s+-m\s+pytest\b|node\s+--test\b|go\s+test\b|dotnet\s+test\b)/i;
+const TEST = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test\b|[\w:-]*(?:test|prueba)s?\b)|vitest\b|jest\b|cargo\s+test\b|pytest\b|python\s+-m\s+pytest\b|node\s+--test\b|go\s+test\b|dotnet\s+test\b)/i;
 const BUILD = /^(?:(?:npm|pnpm|yarn|bun)\s+run\s+build\b|cargo\s+(?:build|check)\b|tsc\b|vite\s+build\b|go\s+build\b|dotnet\s+build\b|make\b)/i;
 const INSTALL = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|ci)\b|cargo\s+add\b|pip3?\s+install\b|uv\s+(?:add|pip\s+install|sync)\b)/i;
 
+/** Si este paso corrió pruebas, cómo salieron; `null` si fue otra cosa. */
+export function testRun(t: { name: string; args: Record<string, unknown>; output?: string; status: string }): { ok: boolean; passed: number; failed: number } | null {
+  if (t.name !== "bash" && t.name !== "powershell") return null;
+  if (!commandsOf(String(t.args.command ?? "")).some((c) => TEST.test(mainCommand(c)))) return null;
+  const n = testCounts(t.output ?? "");
+  return { ok: t.status === "done" && !n?.failed, passed: n?.passed ?? 0, failed: n?.failed ?? 0 };
+}
+
 export function describeCommand(command: string, out: string, running: boolean): StepInfo {
   // De `cd x && npm test && git status` se describe el primero que no es `cd`; los demás, como etiqueta.
-  const cmds = commandsOf(command).filter((x) => !CD.test(x));
+  const cmds = commandsOf(command).filter((x) => !SETUP.test(x));
   const info = describeOne(mainCommand(cmds[0] ?? command), out, running);
   if (cmds.length > 1) info.tags = [...info.tags, cmds.length === 2 ? "y 1 comando más" : `y ${cmds.length - 1} comandos más`];
   return info;
@@ -262,7 +271,7 @@ function describeOne(c: string, out: string, running: boolean): StepInfo {
   if (TEST.test(c)) {
     const n = testCounts(out);
     const title = !n ? "Corrió las pruebas" : n.failed ? `${plural(n.failed, "prueba falló", "pruebas fallaron")}` : `${plural(n.passed, "prueba pasó", "pruebas pasaron")}`;
-    return { icon: "test", act: `Corre las pruebas (${cut(c, 40)})`, title, tags: n && n.failed ? [`${n.passed} pasaron`] : [] };
+    return { icon: "test", act: `Corre las pruebas (${cut(c, 40)})`, title, tags: n && n.failed ? [plural(n.passed, "pasó", "pasaron")] : [] };
   }
   if (BUILD.test(c)) {
     const errs = /Found (\d+) errors?/.exec(out)?.[1] ?? (out.match(/^error(?:\[E\d+\])?:/gm) ?? []).length;
@@ -341,7 +350,16 @@ function folderStep(path: string, out: string, running: boolean): StepInfo {
   return { icon: "folder", act: `Revisa qué hay en ${where}`, title: `Revisó qué hay en ${where}`, tags: n ? [plural(n, "elemento", "elementos")] : [] };
 }
 
-/** Qué hizo un grupo de pasos, por clase: «Buscó «x» · leyó 3 archivos · corrió 2 comandos». */
+/** Un grupo de pasos, por clase. Las que tienen nombre los dicen: ver qué leyó es lo que avisa si va por mal camino. */
+const NAMED: Partial<Record<StepIcon, RegExp>> = {
+  term: /^(Corrió) (.+)$/,
+  file: /^(Leyó) (.+)$/,
+  folder: /^(Revisó) qué hay en (.+)$/,
+  search: /^(Buscó) (.+)$/,
+  edit: /^(Cambió) (.+)$/,
+  filePlus: /^(Escribió) (.+)$/,
+  web: /^(Leyó) (.+)$/,
+};
 const KINDS: Partial<Record<StepIcon, (n: number) => string>> = {
   term: (n) => `corrió ${plural(n, "comando", "comandos")}`,
   file: (n) => `leyó ${plural(n, "archivo", "archivos")}`,
@@ -353,8 +371,13 @@ const KINDS: Partial<Record<StepIcon, (n: number) => string>> = {
   code: (n) => `compiló ${plural(n, "vez", "veces")}`,
   mem: (n) => `usó la memoria ${plural(n, "vez", "veces")}`,
   desk: (n) => `${plural(n, "acción", "acciones")} en el escritorio`,
+  web: (n) => `leyó ${plural(n, "página", "páginas")}`,
 };
-export function groupSummary(tools: ToolLike[]): string {
+export type GroupPart = { verb: string; names: string[]; more: number };
+/** De un archivo, su nombre; de un comando largo, su principio. */
+const nameIn = (icon: StepIcon, said: string) => (icon === "file" || icon === "edit" || icon === "filePlus" ? said.split("/").pop()! : /«/.test(said) ? said.replace(/«([^»]*)»/, (_, q: string) => `«${cut(q, 26)}»`) : cut(said, 34));
+/** Hasta tres nombres por clase; de más, dos y cuántos faltan: «Leyó api.ts, menu.ts y 3 más · corrió npm test». */
+export function groupParts(tools: ToolLike[]): GroupPart[] {
   const order: string[] = [];
   const by = new Map<string, ToolLike[]>();
   for (const t of tools) {
@@ -366,13 +389,27 @@ export function groupSummary(tools: ToolLike[]): string {
     }
     by.get(k)!.push(t);
   }
-  const parts = order.map((k) => {
+  return order.map((k, i) => {
+    const icon = k as StepIcon;
     const ts = by.get(k)!;
-    const f = KINDS[k as StepIcon];
-    return ts.length === 1 || !f ? ts.map((t) => plain(describeTool(t).title)).join(" · ") : f(ts.length);
+    const titles = ts.map((t) => plain(describeTool(t).title));
+    const said = NAMED[icon] ? titles.map((s) => NAMED[icon]!.exec(s)) : [];
+    const names = [...new Set(said.filter((m) => m !== null).map((m) => nameIn(icon, m[2])))];
+    const others = said.filter((m) => !m).length;
+    const first = (s: string) => (i ? s.charAt(0).toLowerCase() : s.charAt(0).toUpperCase()) + s.slice(1);
+    // Junto a otras cosas, lo citado (una nota de la memoria) va corto: lo que sigue también se tiene que leer.
+    const short = (s: string) => (order.length > 1 ? s.replace(/«([^»]*)»/g, (_, q: string) => `«${cut(q, 40)}»`) : s);
+    if (!names.length) return { verb: first(ts.length === 1 || !KINDS[icon] ? titles.map(short).join(" · ") : KINDS[icon]!(ts.length)), names: [], more: 0 };
+    const show = names.length + others > 3 ? 2 : names.length;
+    return { verb: first(said.find((m) => m !== null)![1]), names: names.slice(0, show), more: names.length - show + others };
   });
-  return parts.map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s.charAt(0).toUpperCase() + s.slice(1))).join(" · ");
 }
+/** Lo mismo, en texto. */
+export const groupSummary = (tools: ToolLike[]): string =>
+  groupParts(tools)
+    .map((p) => [p.verb, p.names.length && listed(p)].filter(Boolean).join(" "))
+    .join(" · ");
+const listed = ({ names, more }: GroupPart) => (more ? `${names.join(", ")} y ${more} más` : names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}` : names[0]);
 
 // ── El registro: una entrada por herramienta ──
 
@@ -395,9 +432,26 @@ const OPERATE_WHAT: Record<string, { icon: StepIcon; one: string; many: string; 
   task_manage: { icon: "steps", one: "la tarea", many: "las tareas", arg: "task" },
   project_manage: { icon: "folderPlus", one: "el proyecto", many: "los proyectos", arg: "project" },
 };
-/** Lo que se abre desde el paso: el primer enlace de Pilas de lo que contestó (no en una lista). */
-export const operateLink = (t: ToolLike): string | undefined =>
-  OPERATE_WHAT[t.name] && t.status !== "error" && t.args?.action !== "list" ? /\]\((pilas:\/\/[^)\s]+)\)/.exec(t.output ?? "")?.[1] : undefined;
+/** Lo que se abre desde el paso: lo que creó en Pilas (el primer enlace de lo que contestó, no en una lista), la nota que guardó
+ *  o la página que leyó. */
+export function stepLink(t: ToolLike): string | undefined {
+  if (t.status === "error") return;
+  if (OPERATE_WHAT[t.name]) return t.args?.action === "list" ? undefined : /\]\((pilas:\/\/[^)\s]+)\)/.exec(t.output ?? "")?.[1];
+  if (t.name === "memory_save") return savedNote(t.output) && `pilas://nota/${savedNote(t.output)}`;
+  if (WEB_READ.has(t.name)) return /^https?:\/\//i.test(str(t.args?.url)) ? str(t.args.url) : undefined;
+}
+const WEB_READ = new Set(["WebFetch", "web_fetch"]);
+const savedNote = (out: string) => /^(?:Guardada|Actualizada) \[([\w-]+)\]/.exec(out ?? "")?.[1];
+/** Herramientas que llegan con su nombre en inglés: qué hacen, en curso y hecho. */
+const SAID: Record<string, [StepIcon, string, string]> = {
+  TaskOutput: ["list", "Revisa lo que corre en segundo plano", "Revisó lo que corre en segundo plano"],
+  TaskStop: ["list", "Detiene algo en segundo plano", "Detuvo algo en segundo plano"],
+  Monitor: ["clock", "Espera a que algo pase", "Esperó a que algo pasara"],
+  ExitPlanMode: ["list", "Presenta su plan", "Presentó su plan"],
+  SubagentWorkflow: ["agent", "Coordina a varios agentes", "Coordinó a varios agentes"],
+  get_subagent_result: ["agent", "Recoge lo que entregó un subagente", "Recogió lo que entregó un subagente"],
+  steer_subagent: ["agent", "Corrige a un subagente", "Corrigió a un subagente"],
+};
 function describeOperate(t: ToolLike): StepInfo {
   const { icon, one, many, arg } = OPERATE_WHAT[t.name];
   const a = t.args ?? {};
@@ -425,6 +479,8 @@ const DESK: Record<string, [string, string]> = {
   scroll: ["Desplaza", "Desplazó"],
   set_value: ["Llena un campo", "Llenó un campo"],
   drag: ["Arrastra", "Arrastró"],
+  browser_navigate: ["Abre una página", "Abrió una página"],
+  invoke_menu: ["Usa un menú", "Usó un menú"],
 };
 
 export function describeTool(t: ToolLike): StepInfo {
@@ -460,6 +516,7 @@ function describeRun(t: ToolLike): StepInfo {
   const path = str(a.path ?? a.file_path);
   switch (t.name) {
     case "bash":
+    case "powershell":
       return describeCommand(str(a.command), t.output ?? "", running);
     case "read": {
       // Abrir un SKILL.md es cargar ese skill, con cualquier motor (Claude Code lo pide con su herramienta Skill).
@@ -498,8 +555,12 @@ function describeRun(t: ToolLike): StepInfo {
     }
     case "memory_search":
       return { icon: "mem", act: "Busca en la memoria", title: `Buscó en la memoria «${cut(str(a.query), 40)}»`, tags: [] };
-    case "memory_save":
-      return { icon: "mem", act: "Guarda una nota", title: "Guardó una nota en la memoria", tags: [] };
+    case "memory_save": {
+      const note = `«${cut(str(a.text), 90)}»`;
+      if (running || savedNote(t.output)) return { icon: "mem", act: `Guarda en la memoria: ${note}`, title: `Guardó en la memoria: ${note}`, tags: /espera el visto bueno/.test(t.output) ? ["espera tu visto bueno"] : [] };
+      // No siempre la guarda: si ya sabía algo parecido (o le faltó el texto), se dice.
+      return { icon: "mem", act: "Guarda una nota", title: /se parece/.test(t.output) ? `No la guardó, ya sabía algo parecido: ${note}` : "No guardó la nota", tags: [] };
+    }
     case "memory_forget":
       return { icon: "mem", act: "Olvida una nota", title: "Olvidó una nota de la memoria", tags: [] };
     case "routine_manage":
@@ -524,6 +585,13 @@ function describeRun(t: ToolLike): StepInfo {
     const app = str(a.name ?? a.app ?? a.text);
     return { icon: "desk", act, title, tags: app && op !== "type_text" ? [cut(app, 28)] : [] };
   }
+  if (t.name === "WebSearch" || t.name === "web_search") return { icon: "search", act: `Busca en la web «${cut(str(a.query), 60)}»`, title: `Buscó en la web «${cut(str(a.query), 60)}»`, tags: [] };
+  if (WEB_READ.has(t.name)) {
+    const site = URL.canParse(str(a.url)) ? new URL(str(a.url)).hostname.replace(/^www\./, "") : "una página";
+    return { icon: "web", act: `Lee ${site}`, title: `Leyó ${site}`, tags: [] };
+  }
+  const say = SAID[t.name];
+  if (say) return { icon: say[0], act: say[1], title: say[2], tags: [], quiet: say[0] === "list" };
   // Buscar una herramienta antes de usarla: así llegan los conectores, con Pi y con Claude Code.
   if (t.name === "tool_search" || t.name === "ToolSearch") return { icon: "search", act: "Busca la herramienta que necesita", title: "Buscó una herramienta", tags: [], quiet: true };
   const ext = connectorTool(t.name);

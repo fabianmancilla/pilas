@@ -2,9 +2,10 @@
  * Ajustes › Telegram: escribirle a Pilas desde el celular. Aquí se conecta el bot (su token no se vuelve a mostrar), se
  * empareja tu cuenta con un código y se ve qué chats tienen acceso. Quien lee los mensajes es src-tauri/src/telegram.rs.
  */
+import { Icon } from "../ui/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Section, toastError } from "../components/ui";
-import { Button, notify, SettingRow, Switch, useFlip } from "../ui";
+import { Empty, Button, notify, SettingRow, Switch, Tag, useFlip } from "../ui";
 import {
   setSetting,
   telegramClearToken,
@@ -19,18 +20,17 @@ import {
   type TelegramStatus,
 } from "../work/api";
 import { errText } from "./localFormat";
+import { dayShort, hm } from "../ui/work/time";
 import "./Connectors.css";
 import "./Telegram.css";
 
 /** Cada cuánto se pregunta si ya mandaste el código. */
 const POLL_MS = 3000;
 const STATE = {
-  polling: { label: "Leyendo mensajes", pill: "st-done" },
-  error: { label: "Sin conexión", pill: "run-failed" },
-  off: { label: "Sin configurar", pill: "" },
-};
-const timeOf = (ms: number) => new Date(ms).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
-const dateOf = (ms: number) => new Date(ms).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" });
+  polling: { label: "Leyendo mensajes", tone: "ok" },
+  error: { label: "Sin conexión", tone: "err" },
+  off: { label: "Sin configurar", tone: undefined },
+} as const;
 /** El mismo chat emparejado otra vez cuenta como nuevo. */
 const chatKey = (c: TelegramChat) => `${c.chatId}:${c.createdAt}`;
 
@@ -169,12 +169,12 @@ export function TelegramSection() {
   const st = STATE[status.configured ? status.state : "off"];
   return (
     <div className="set-group" ref={box}>
-      <Section title="Telegram" extra={<span className={`pill ${st.pill}`}>{st.label}</span>}>
+      <Section title="Telegram" extra={<Tag tone={st.tone}>{st.label}</Tag>}>
         <p className="muted small">
           Escríbele a Pilas desde Telegram: pides algo, respondes preguntas y das permisos sin abrir la Mac. Cada chat tiene un proyecto y una conversación, igual que en la ventana.
         </p>
         {status.configured ? (
-          <div className="con-card">
+          <div className="surface surface--line">
             <div className="con-row">
               <span className="con-what">
                 <b>{status.bot ? `Conectado como ${status.bot}` : "Bot guardado"}</b>
@@ -232,20 +232,20 @@ export function TelegramSection() {
       {status.configured && (
         <Section title="Emparejar">
           {pairing ? (
-            <div className="tg-pair">
+            <div className="surface surface--line tg-pair">
               <span className="tg-code">{pairing.code}</span>
               <p>
                 Mándale esto al bot: <code>/start {pairing.code}</code>
               </p>
               <p className="muted small" role="status">
-                Vale hasta {timeOf(pairing.expiresAt)} · Esperando…
+                Vale hasta {hm(pairing.expiresAt)} · Esperando…
               </p>
             </div>
           ) : (
             <>
               {outcome && (
                 <p className={outcome === "paired" ? "tg-paired" : "con-none"} role="status">
-                  {outcome === "paired" ? "Emparejado ✓" : "Ese código ya no vale. Pide otro."}
+                  {outcome === "paired" ? <><Icon name="check" small /> Emparejado</> : "Ese código ya no vale. Pide otro."}
                 </p>
               )}
               <div>
@@ -260,13 +260,13 @@ export function TelegramSection() {
 
       <Section title="Chats con acceso">
         {status.chats.length ? (
-          <div className="con-card">
+          <div className="surface surface--line">
             {status.chats.map((c) => (
               <div key={c.chatId} className="con-row" data-flip={String(c.chatId)}>
                 <span className="con-what">
                   <b>{c.firstName}</b>
                   <small>
-                    Proyecto: {c.projectName} · desde el {dateOf(c.createdAt)}
+                    Proyecto: {c.projectName} · desde el {dayShort(c.createdAt)}
                   </small>
                 </span>
                 <span className="con-end">
@@ -278,7 +278,7 @@ export function TelegramSection() {
             ))}
           </div>
         ) : (
-          <p className="con-none">Todavía ningún chat. Empareja el tuyo para empezar.</p>
+          <Empty line>Todavía ningún chat. Empareja el tuyo para empezar.</Empty>
         )}
       </Section>
 

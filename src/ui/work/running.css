@@ -34,7 +34,7 @@
 .mr-tray { min-width: 0; padding: 0 14px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-xs); animation: rise-in var(--t-move) var(--ease-out); }
 .mr-tray header { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .mr-head { flex: 1 1 auto; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 0; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-ui); text-align: left; cursor: pointer; }
-.mr-head .mr-dot { flex: none; }
+
 .mr-head b { flex: none; font-weight: var(--w-name); color: var(--text); }
 .mr-head b span { display: inline-block; }
 .mr-sum { min-width: 0; overflow-wrap: anywhere; }

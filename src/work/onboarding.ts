@@ -95,6 +95,7 @@ export function codexRow(s: CodexStatus | null | undefined): FoundRow {
 }
 
 const modelos = (n: number) => `${n} modelo${n === 1 ? "" : "s"}`;
+const deAlta = (n: number) => `${modelos(n)} ${n === 1 ? "dado" : "dados"} de alta`;
 
 /**
  * Modelos en esta computadora: los dados de alta (`localModels`) y los GGUF del disco sin dar de alta.
@@ -109,10 +110,10 @@ export function localRow(data: LocalModels | null, found: number): FoundRow | nu
   if (enrolled > 0) {
     const status = data!.overview.status.estado;
     // Si solo falta el motor de unos cuantos, los demás ya sirven.
-    if (status === "listo" || data!.overview.waiting?.length) return { ...base, sub: `${modelos(enrolled)} dados de alta, con el motor de Pilas`, state: "ready" };
+    if (status === "listo" || data!.overview.waiting?.length) return { ...base, sub: `${deAlta(enrolled)}, con el motor de Pilas`, state: "ready" };
     return {
       ...base,
-      sub: `${modelos(enrolled)} dados de alta · ${status === "falta" ? "falta el motor" : "el motor no es el esperado"}`,
+      sub: `${deAlta(enrolled)} · ${status === "falta" ? "falta el motor" : "el motor no es el esperado"}`,
       state: "engine",
       hint: "El motor se descarga en Equipo › Modelos, con su huella verificada.",
     };

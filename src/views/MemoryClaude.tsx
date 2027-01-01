@@ -4,11 +4,12 @@
  * memoria es de Claude Code y también se usa fuera de Pilas.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, cantRead, Empty, Icon, IconButton, Select, useRetry, glide } from "../ui";
+import { Button, cantRead, Empty, Inline, Icon, IconButton, Select, useRetry, glide } from "../ui";
 import { fmtAgo } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { memoryClaude, memoryClaudeNote, memoryClaudeSearch, useMemoryStamp, type ClaudeFolder, type ClaudeNote, type MemClaude, type MemOverview } from "../work/memory";
 import { normKey, plain } from "./memoryText";
+import { dayShort, whenAt } from "../ui/work/time";
 
 export type ClaudeState = { data: MemClaude | null; error: string | null; retry: () => void };
 
@@ -153,10 +154,10 @@ function ClaudeRow({ n, showFrom, onOpen }: { n: ClaudeNote; showFrom: boolean; 
   return (
     <div className="mm-row" data-note={n.id}>
       <button type="button" className="mm-row-main" onClick={onOpen}>
-        <span className="mm-row-text">{n.text}</span>
+        <span className="mm-row-text"><Inline text={n.text} /></span>
         {showFrom && <span className="mm-row-meta">{n.from}</span>}
       </button>
-      <span className="mm-row-when" title={new Date(n.updatedAt).toLocaleString("es-MX")}>
+      <span className="mm-row-when" title={whenAt(n.updatedAt)}>
         {fmtAgo(n.updatedAt)}
       </span>
     </div>
@@ -182,13 +183,13 @@ function ClaudeCard({ n, onClose }: { n: ClaudeNote; onClose: () => void }) {
     ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
   }, []);
   return (
-    <div className="mm-card" ref={ref} data-note={n.id}>
+    <div className="surface mm-card" ref={ref} data-note={n.id}>
       <div className="mm-card-head">
         <h3 className="mm-cc-title">{n.title}</h3>
         <span className="rule" />
         <IconButton icon="x" label="Cerrar" onClick={onClose} />
       </div>
-      <p className="mm-cc-lead">{n.text}</p>
+      <p className="mm-cc-lead"><Inline text={n.text} /></p>
       {error ? (
         <Empty line error={error} onRetry={retry} />
       ) : body === null ? (
@@ -202,7 +203,7 @@ function ClaudeCard({ n, onClose }: { n: ClaudeNote; onClose: () => void }) {
       )}
       <div className="mm-facts">
         <p className="mm-fact">
-          De Claude Code · {n.from} · {new Date(n.updatedAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}
+          De Claude Code · {n.from} · {dayShort(n.updatedAt)}
         </p>
         <p className="mm-fact">
           <code className="mm-evid mm-cc-path">{n.path}</code>

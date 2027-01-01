@@ -3,9 +3,9 @@
  * como se ve, más lo que lee el modelo. Sale del mismo catálogo (`ui/blocks/spec.ts`), así que siempre
  * está al día: es la página para revisar el sistema de diseño junto con los modelos.
  */
-import { useState } from "react";
+import { Fold } from "../ui";
 import { Block } from "../ui/blocks/Blocks";
-import { BLOCK_TYPES, CATALOG, promptText, splitBlocks, type BlockType } from "../ui/blocks/spec";
+import { BLOCK_TYPES, CATALOG, promptText, splitBlocks } from "../ui/blocks/spec";
 
 function Rendered({ src }: { src: string }) {
   return (
@@ -16,17 +16,12 @@ function Rendered({ src }: { src: string }) {
 }
 
 export function BlockCatalog() {
-  const [open, setOpen] = useState<BlockType | null>(null);
-  const [showPrompt, setShowPrompt] = useState(false);
   return (
-    <div className="block-catalog">
+    <>
       <p className="muted small">El modelo dice qué es; Pilas decide cómo se ve. Lo que viene mal escrito se ve como texto normal.</p>
-      {BLOCK_TYPES.map((t) => (
-        <div key={t} className="cat-item">
-          <button type="button" className="linkbtn" aria-expanded={open === t} onClick={() => setOpen(open === t ? null : t)}>
-            {CATALOG[t].label} <span className="mono muted">:::{t}</span>
-          </button>
-          {open === t && (
+      <div className="block-catalog">
+        {BLOCK_TYPES.map((t) => (
+          <Fold key={t} label={CATALOG[t].label} value={<span className="mono">:::{t}</span>}>
             <div className="cat-body">
               <pre className="out">{CATALOG[t].example}</pre>
               <Rendered src={CATALOG[t].example} />
@@ -34,13 +29,12 @@ export function BlockCatalog() {
               <pre className="out">{CATALOG[t].bad}</pre>
               <Rendered src={CATALOG[t].bad} />
             </div>
-          )}
-        </div>
-      ))}
-      <button type="button" className="linkbtn" onClick={() => setShowPrompt((v) => !v)}>
-        {showPrompt ? "Ocultar" : "Ver"} lo que lee el modelo
-      </button>
-      {showPrompt && <pre className="out">{promptText()}</pre>}
-    </div>
+          </Fold>
+        ))}
+        <Fold label="Lo que lee el modelo" value="sus instrucciones">
+          <pre className="out">{promptText()}</pre>
+        </Fold>
+      </div>
+    </>
   );
 }

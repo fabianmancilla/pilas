@@ -16,7 +16,7 @@ export function FolderFacts({ f, here }: { f: Pick<FolderEntry, "git" | "project
     <>
       {p && (
         <Tag small tone="accent" title={p.id === here ? "Este proyecto ya trabaja aquí" : `La usa el proyecto «${p.name}»`}>
-          {p.id === here ? "la de ahora" : `ya es «${p.name}»${p.archived ? " (archivado)" : ""}`}
+          {p.id === here ? "la de ahora" : `ya es «${p.name}»${p.archived ? " (cerrado)" : ""}`}
         </Tag>
       )}
       {f.git && (

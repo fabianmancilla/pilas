@@ -4,6 +4,7 @@ export { Button, IconButton, PopMenu, SplitButton, type ButtonVariant, type Menu
 export { Select, SelectMany, type SelectOption } from "./Select";
 export { Empty, cantRead, useRetry } from "./Empty";
 export { Choices, SettingRow, Switch } from "./Setting";
+export { Inline } from "./Inline";
 export { DateField } from "./DateField";
 export { Fold } from "./Fold";
 export { Dialog, useModal } from "./Dialog";

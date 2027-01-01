@@ -72,11 +72,12 @@ export function initials(name: string): string {
 }
 
 /** Una vista del sistema (Equipo, Memoria, Rutinas, Ajustes): ícono y nombre. */
-function Tool({ icon, label, tip, current, onClick, extra }: { icon: IconName; label: string; tip: string; current: boolean; onClick: () => void; extra?: React.ReactNode }) {
+function Tool({ icon, label, tip, current, onClick, waits = 0, extra, says }: { icon: IconName; label: string; tip: string; current: boolean; onClick: () => void; /** Cuántas cosas esperan que decidas ahí. */ waits?: number; /** Un ícono de cómo va, y lo que quiere decir. */ extra?: React.ReactNode; says?: string }) {
   return (
-    <button type="button" className="nav-tool" aria-current={current ? "page" : undefined} title={tip} aria-label={label} onClick={() => (closeOverlay(), onClick())}>
+    <button type="button" className="nav-tool" aria-current={current ? "page" : undefined} title={tip} aria-label={waits ? `${label}: ${waits} por revisar` : says ? `${label}: ${says}` : label} onClick={() => (closeOverlay(), onClick())}>
       <Icon name={icon} />
       <span className="label">{label}</span>
+      {waits > 0 && <Counter value={waits} tone="calm" title="Esperan que decidas" />}
       {extra}
     </button>
   );
@@ -213,6 +214,14 @@ export function Sidebar({
   const skillsReview = useSkillsReview();
   useFlip(list, [groups.map((g) => `${g.project.id}:${g.convs.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`)}`).join(), hold], { ready: convs.ready });
 
+  // Si la lista sigue abajo, lo dice una flecha: la orilla puede caer entre dos filas y parecer que ahí acaba.
+  const end = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const io = new IntersectionObserver((es) => scroll.current?.classList.toggle("has-more", !es[es.length - 1].isIntersecting), { root: scroll.current });
+    io.observe(end.current!);
+    return () => io.disconnect();
+  }, []);
+
   // Un solo marcador viaja a lo elegido.
   useMarker(scroll, '.nav-link[aria-current="page"], .conv-row[aria-current="page"]');
 
@@ -269,13 +278,17 @@ export function Sidebar({
           <button type="button" className="nav-link" aria-current={route.kind === "home" ? "page" : undefined} title="Inicio" onClick={() => (closeOverlay(), navigate({ kind: "home" }))}>
             <Icon name="home" />
             <span className="label">Inicio</span>
-            {waiting > 0 && <span className="nav-ask">{waiting} en tu turno</span>}
             {waiting > 0 && (
               <span className="counter rail-badge" aria-hidden="true">
                 {waiting}
               </span>
             )}
           </button>
+          {waiting > 0 && (
+            <button type="button" className="nav-ask" title="Ir a la siguiente que te espera" data-kbd="Ctrl J" onClick={() => (closeOverlay(), onNext())}>
+              {waiting} en tu turno
+            </button>
+          )}
         </nav>
         <div ref={list} className="pj-groups" role="navigation" aria-label="Conversaciones por proyecto">
           {groups.map((g) => (
@@ -292,9 +305,13 @@ export function Sidebar({
         </div>
         {ready && !error && projects.length <= 1 && <p className="proj-empty">Cada proyecto trabaja en una carpeta: abre una que ya tengas o empieza uno nuevo.</p>}
         <ArchivedProjects projects={projects} />
+        <i ref={end} className="nav-end" />
       </div>
+      <i className="nav-more" aria-hidden="true">
+        <Icon name="chev" small />
+      </i>
 
-      <Bank convs={convs.all} open={running} onOpen={onRunning} onNext={onNext} />
+      <Bank convs={convs.all} open={running} onOpen={onRunning} />
       <nav className="nav-tools" aria-label="Sistema">
         <Tool icon="agent" label="Equipo" tip="Equipo: los agentes y los modelos que hacen el trabajo" current={route.kind === "team"} onClick={() => navigate({ kind: "team" })} />
         <Tool
@@ -303,7 +320,7 @@ export function Sidebar({
           tip={memoryReview > 0 ? `Memoria: ${memoryReview} ${memoryReview === 1 ? "nota espera" : "notas esperan"} que decidas` : "Memoria: lo que Pilas sabe, de dónde lo sacó; corregir, enseñar, llevar y traer"}
           current={route.kind === "memory"}
           onClick={() => navigate({ kind: "memory" })}
-          extra={memoryReview > 0 ? <Counter value={memoryReview} tone="calm" title="Esperan que decidas" /> : undefined}
+          waits={memoryReview}
         />
         <Tool
           icon="steps"
@@ -311,7 +328,7 @@ export function Sidebar({
           tip={skillsReview > 0 ? `Skills: ${skillsReview} ${skillsReview === 1 ? "propuesta espera" : "propuestas esperan"} que decidas` : "Skills: los procedimientos que Pilas sigue paso a paso"}
           current={route.kind === "skills"}
           onClick={() => navigate({ kind: "skills" })}
-          extra={skillsReview > 0 ? <Counter value={skillsReview} tone="calm" title="Esperan que decidas" /> : undefined}
+          waits={skillsReview}
         />
         <Tool
           icon="loop"
@@ -320,6 +337,7 @@ export function Sidebar({
           current={route.kind === "routines"}
           onClick={() => navigate({ kind: "routines" })}
           extra={routinesPaused ? <Icon name="clock" small /> : routineRunning ? <span className="live" /> : undefined}
+          says={routinesPaused ? "en pausa" : routineRunning ? "corre una" : undefined}
         />
         <Tool icon="gear" label="Ajustes" tip="Ajustes: permisos, avisos y gasto" current={route.kind === "settings"} onClick={() => navigate({ kind: "settings" })} />
       </nav>

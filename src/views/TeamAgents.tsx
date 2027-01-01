@@ -5,12 +5,14 @@
  * Los agentes son los `.md` de pi-subagents (src-tauri/src/agents.rs); probar corre el agente en una
  * copia con hasta 3 modelos (engine/scripts/agent-test.mjs).
  */
+import { errText } from "./localFormat";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
+import { fmtSince } from "../components/ui";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { AgentFigure, Button, Icon, leaves, notify, rovingKeys, Segmented, Select, tabStop, ViewTabs } from "../ui";
+import { cantRead, Empty, AgentFigure, Button, Fold, Icon, leaves, notify, rovingKeys, Segmented, Select, tabStop, useFlip, ViewBody, ViewTabs, Tag } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -34,8 +36,10 @@ import {
 import { useModels } from "../work/catalog";
 import { BUILTIN_FACE, figureOf, figureText, freshFigure, HUE_NAME, SHAPE_NAME, SHAPES, type Figure } from "../work/figures";
 import { useWork } from "../work/store";
-import { agentsNeedRestart, CLI_PROVIDERS, reloadAgents, useAgentList } from "../work/workers";
+import { agentsNeedRestart, CLI_PROVIDERS, modelName, reloadAgents, useAgentList, useAgentsError } from "../work/workers";
+import { providerName } from "../work/providers";
 import { BUILTINS, customize, type Builtin } from "./agentBuiltins";
+import { QUIT_FROM } from "../ui/keys";
 
 const CAPS: Record<AgentCaps, [string, string]> = {
   mirar: ["Solo mirar", "Leer, buscar y comandos que no cambian nada. Lo demás se le niega sin preguntarte."],
@@ -54,14 +58,6 @@ const TOOLS: [string, string][] = [
 const CAP_TOOLS: Record<AgentCaps, string[]> = { mirar: ["read", "grep", "find", "ls", "bash"], editar: ["read", "grep", "find", "ls", "bash", "edit", "write"], todo: [] };
 const THINK = ["no", "bajo", "medio", "alto"];
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
-const ago = (ms: number) => {
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (m < 2) return "hace un momento";
-  if (m < 60) return `hace ${m} min`;
-  const h = Math.round(m / 60);
-  return h < 24 ? `hace ${h} h` : `hace ${Math.round(h / 24)} d`;
-};
 const dur = (ms: number) => {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -114,21 +110,22 @@ function openNewDraft(entry: { def: AgentDef; testTask: string }) {
 /** La lista compartida con los selectores de «quién lo hace» (work/workers.ts); al entrar, al día. */
 function useAgents() {
   const list = useAgentList();
+  const error = useAgentsError();
   useEffect(() => {
     void reloadAgents();
   }, []);
-  return { list, reload: reloadAgents, old: agentsNeedRestart() };
+  return { list, error: error && cantRead("los agentes", error), reload: reloadAgents, old: agentsNeedRestart() };
 }
 
 // ─────────────────────────── Lista ───────────────────────────
 
 export function AgentsTab({ open }: { open?: string }) {
-  const { list, reload, old } = useAgents();
-  if (open) return <AgentDetail key={open} id={open} list={list} reload={reload} />;
-  return <AgentList list={list} old={old} />;
+  const { list, error, reload, old } = useAgents();
+  if (open) return <AgentDetail key={open} id={open} list={list} error={error} reload={reload} />;
+  return <AgentList list={list} error={error} reload={reload} old={old} />;
 }
 
-function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
+function AgentList({ list, error, reload, old }: { list: AgentItem[] | null; error: string | null; reload: () => void; old: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -169,7 +166,7 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
 
   /** `state`: si ya se probó; `where`: si solo vale en un proyecto. */
   const row = (key: string, figure: Figure, label: string, desc: string, model: string, caps: AgentCaps, state: ReactNode, where: string | null, onOpen: () => void) => (
-    <button type="button" className="ag-row" key={key} onClick={onOpen}>
+    <button type="button" className="ag-row" key={key} data-flip={key} onClick={onOpen}>
       <AgentFigure figure={figure} />
       <span className="ag-main">
         <span className="ag-name">{label}</span>
@@ -192,128 +189,129 @@ function AgentList({ list, old }: { list: AgentItem[] | null; old: boolean }) {
   );
   const where = (a: AgentItem) => (a.projectId ? `solo en ${projects.find((p) => p.id === a.projectId)?.name ?? "un proyecto"}` : null);
 
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [list, pending.length], { ready: list !== null });
   return (
-    <div className="scroll team-scroll">
-      <div className="team-inner">
-        {old && <p className="team-restart">Reinicia Pilas (bandeja › Salir y ábrela otra vez) para crear y probar agentes.</p>}
-        <div className="team-card ag-new">
-          <h2>Agente nuevo</h2>
-          <p>
-            Dile en una frase qué necesitas. El modelo para tareas nuevas escribe un borrador —nombre, cuándo usarlo, instrucciones, permisos— y una tarea para
-            probarlo; lo ajustas y lo pruebas antes de guardarlo.
-          </p>
-          <div className="reply-box">
-            <textarea
-              ref={ref}
-              rows={1}
-              value={text}
-              disabled={busy}
-              placeholder="p. ej. «que revise que mis pantallas se vean bien a 1040 y 1670 px»"
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void draft();
-                }
-              }}
-            />
-            <Button variant="primary" sending={busy} onClick={() => void draft()}>
-              {busy ? "Escribiendo…" : "Escribir borrador"}
-            </Button>
-          </div>
-          <div className="ag-alt">
-            <button
-              type="button"
-              className="linkbtn"
-              onClick={() => openNewDraft({ def: withFigure(blank(), list), testTask: "" })}
-            >
-              Empezar en blanco
-            </button>
-            <span className="ag-opt">· Se guarda como archivo en la carpeta de agentes de Pilas (o en la del proyecto, si solo vale ahí).</span>
-          </div>
+    <ViewBody ref={box}>
+      {old && <p className="team-restart">Reinicia Pilas ({QUIT_FROM} y ábrela otra vez) para crear y probar agentes.</p>}
+      <div className="surface team-card ag-new">
+        <h2>Agente nuevo</h2>
+        <p>
+          Dile en una frase qué necesitas. El modelo para tareas nuevas escribe un borrador —nombre, cuándo usarlo, instrucciones, permisos— y una tarea para
+          probarlo; lo ajustas y lo pruebas antes de guardarlo.
+        </p>
+        <div className="reply-box">
+          <textarea
+            ref={ref}
+            rows={1}
+            value={text}
+            disabled={busy}
+            aria-label="Qué necesitas de este agente"
+            placeholder="p. ej. «que revise que mis pantallas se vean bien a 1040 y 1670 px»"
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void draft();
+              }
+            }}
+          />
+          <Button variant="primary" sending={busy} onClick={() => void draft()}>
+            {busy ? "Escribiendo…" : "Escribir borrador"}
+          </Button>
         </div>
-
-        <div className="team-group">
-          <div className="team-ghead">
-            <Icon name="agent" />
-            <h2 className="team-gtitle">Tuyos</h2>
-            <span className="team-n">{mine.length}</span>
-            <span className="rule" />
-            <span className="team-side ag-opt">el modelo principal los llama cuando la tarea lo pide</span>
-          </div>
-          <div className="team-card">
-            {list === null && <div className="team-note">Cargando…</div>}
-            {list !== null && mine.length === 0 && pending.length === 0 && <div className="team-note">Todavía no tienes agentes. Empieza con una frase arriba.</div>}
-            {pending.map(([pid, p]) =>
-              row(
-                pid,
-                figureOf(p.def),
-                p.def.label || "Agente nuevo",
-                p.def.description,
-                p.def.model ? p.def.model.split("/").pop()! : "el de la tarea",
-                p.def.caps,
-                "borrador sin guardar",
-                null,
-                () => navigate({ kind: "team", tab: "agents", agent: pid }),
-              ),
-            )}
-            {mine.map((a) =>
-              row(
-                a.path ?? a.name,
-                figureOf(a),
-                a.label,
-                a.description,
-                a.model ? a.model.split("/").pop()! : "el de la tarea",
-                a.caps,
-                a.lastTest ? (
-                  <>
-                    <span className={a.lastTest.ok === a.lastTest.of ? "ok" : "bad"}>
-                      <Icon name={a.lastTest.ok === a.lastTest.of ? "check" : "alert"} small />
-                    </span>
-                    probado {ago(a.lastTest.at)}
-                  </>
-                ) : (
-                  "sin probar"
-                ),
-                where(a),
-                () => navigate({ kind: "team", tab: "agents", agent: a.path ?? a.name }),
-              ),
-            )}
-          </div>
-        </div>
-
-        <div className="team-group">
-          <div className="team-ghead">
-            <Icon name="agent" />
-            <h2 className="team-gtitle">De serie</h2>
-            <span className="team-n">{BUILTINS.length}</span>
-            <span className="rule" />
-            <span className="team-side ag-opt">personalízalos para cambiar su modelo o sus instrucciones</span>
-          </div>
-          <div className="team-card">
-            {BUILTINS.map((b) =>
-              row(
-                b.type,
-                BUILTIN_FACE[b.type].figure,
-                b.label,
-                b.summary,
-                "el de la tarea",
-                b.caps,
-                overridden.has(b.type) ? "personalizado" : "de serie",
-                null,
-                () => navigate({ kind: "team", tab: "agents", agent: `serie:${b.type}` }),
-              ),
-            )}
-          </div>
+        <div className="ag-alt">
+          <button
+            type="button"
+            className="linkbtn"
+            onClick={() => openNewDraft({ def: withFigure(blank(), list), testTask: "" })}
+          >
+            Empezar en blanco
+          </button>
+          <span className="ag-opt">· Se guarda como archivo en la carpeta de agentes de Pilas (o en la del proyecto, si solo vale ahí).</span>
         </div>
       </div>
-    </div>
+
+      <div className="team-group" data-flip="tuyos">
+        <div className="team-ghead">
+          <Icon name="agent" />
+          <h2 className="team-gtitle">Tuyos</h2>
+          <span className="team-n">{mine.length}</span>
+          <span className="rule" />
+          <span className="team-side ag-opt">el modelo principal los llama cuando la tarea lo pide</span>
+        </div>
+        <div className="surface team-card">
+          {list === null && <div className="team-note"><Empty line loading error={error} onRetry={reload} /></div>}
+          {list !== null && mine.length === 0 && pending.length === 0 && <div className="team-note">Todavía no tienes agentes. Empieza con una frase arriba.</div>}
+          {pending.map(([pid, p]) =>
+            row(
+              pid,
+              figureOf(p.def),
+              p.def.label || "Agente nuevo",
+              p.def.description,
+              p.def.model ? modelName(p.def.model) : "el de la tarea",
+              p.def.caps,
+              "borrador sin guardar",
+              null,
+              () => navigate({ kind: "team", tab: "agents", agent: pid }),
+            ),
+          )}
+          {mine.map((a) =>
+            row(
+              a.path ?? a.name,
+              figureOf(a),
+              a.label,
+              a.description,
+              a.model ? modelName(a.model) : "el de la tarea",
+              a.caps,
+              a.lastTest ? (
+                <>
+                  <span className={a.lastTest.ok === a.lastTest.of ? "ok" : "bad"}>
+                    <Icon name={a.lastTest.ok === a.lastTest.of ? "check" : "alert"} small />
+                  </span>
+                  probado {fmtSince(a.lastTest.at)}
+                </>
+              ) : (
+                "sin probar"
+              ),
+              where(a),
+              () => navigate({ kind: "team", tab: "agents", agent: a.path ?? a.name }),
+            ),
+          )}
+        </div>
+      </div>
+
+      <div className="team-group" data-flip="serie">
+        <div className="team-ghead">
+          <Icon name="agent" />
+          <h2 className="team-gtitle">De serie</h2>
+          <span className="team-n">{BUILTINS.length}</span>
+          <span className="rule" />
+          <span className="team-side ag-opt">personalízalos para cambiar su modelo o sus instrucciones</span>
+        </div>
+        <div className="surface team-card">
+          {BUILTINS.map((b) =>
+            row(
+              b.type,
+              BUILTIN_FACE[b.type].figure,
+              b.label,
+              b.summary,
+              "el de la tarea",
+              b.caps,
+              overridden.has(b.type) ? "personalizado" : "de serie",
+              null,
+              () => navigate({ kind: "team", tab: "agents", agent: `serie:${b.type}` }),
+            ),
+          )}
+        </div>
+      </div>
+    </ViewBody>
   );
 }
 
 // ─────────────────────────── Un agente ───────────────────────────
 
-function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | null; reload: () => Promise<AgentItem[]> }) {
+function AgentDetail({ id, list, error, reload }: { id: string; list: AgentItem[] | null; error: string | null; reload: () => Promise<AgentItem[]> }) {
   const builtin = id.startsWith("serie:") ? BUILTINS.find((b) => `serie:${b.type}` === id) : undefined;
   const saved = useMemo(() => (builtin || isDraftId(id) ? null : (list?.find((a) => (a.path ?? a.name) === id) ?? null)), [builtin, id, list]);
   const [def, setDef] = useState<AgentDef | null>(() => drafts.get(id)?.def ?? null);
@@ -335,7 +333,11 @@ function AgentDetail({ id, list, reload }: { id: string; list: AgentItem[] | nul
   }, [def, testTask, id, saved]);
 
   if (builtin) return <BuiltinDetail b={builtin} list={list} />;
-  if (!def) return <p className="team-loading">{list === null ? "Cargando…" : "Ese agente ya no está."}</p>;
+  if (!def) return list === null ? <Empty loading error={error} onRetry={reload} /> : (
+      <Empty icon="agent" title="Ese agente ya no está" action={<Button onClick={() => navigate({ kind: "team", tab: "agents" })}>Ver los que hay</Button>}>
+        Se borró o cambió de archivo.
+      </Empty>
+    );
   const dirty = !saved || shape(def) !== shape(saved);
   const isNew = isDraftId(id);
   const set = (p: Partial<AgentDef>) => setDef((d) => (d ? { ...d, ...p } : d));
@@ -510,25 +512,23 @@ function BuiltinDetail({ b, list }: { b: Builtin; list: AgentItem[] | null }) {
         </div>
         <div className="ag-sub">De serie (pi-subagents). «Personalizar» crea tu copia con su mismo nombre: la tuya lo reemplaza.</div>
       </div>
-      <div className="scroll team-scroll">
-        <div className="team-inner ag-builtin">
-          <p>{b.summary}</p>
-          <div className="form-field">
-            <label>Qué puede hacer</label>
-            <p className="ag-hint">
-              {CAPS[b.caps][0]}: {CAPS[b.caps][1]}
-            </p>
-          </div>
-          <div className="form-field">
-            <label>Cuándo usarlo (lo que lee el modelo principal)</label>
-            <p className="ag-hint">{b.description}</p>
-          </div>
-          <div className="form-field">
-            <label>Instrucciones</label>
-            {b.instructions ? <pre className="ag-pre">{b.instructions}</pre> : <p className="ag-hint">Hereda las del modelo principal (sus reglas y las de tu proyecto).</p>}
-          </div>
+      <ViewBody className="ag-builtin">
+        <p>{b.summary}</p>
+        <div className="form-field">
+          <label>Qué puede hacer</label>
+          <p className="ag-hint">
+            {CAPS[b.caps][0]}: {CAPS[b.caps][1]}
+          </p>
         </div>
-      </div>
+        <div className="form-field">
+          <label>Cuándo usarlo (lo que lee el modelo principal)</label>
+          <p className="ag-hint">{b.description}</p>
+        </div>
+        <div className="form-field">
+          <label>Instrucciones</label>
+          {b.instructions ? <pre className="ag-pre">{b.instructions}</pre> : <p className="ag-hint">Hereda las del modelo principal (sus reglas y las de tu proyecto).</p>}
+        </div>
+      </ViewBody>
     </div>
   );
 }
@@ -569,7 +569,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
       <div className="ag-two">
         <div className="form-field">
           <label htmlFor="f-model">Modelo</label>
-          <Select variant="button" className="team-model" ariaLabel="Modelo" value={def.model ?? ""} onChange={(v) => set({ model: v || null })} options={[{ value: "", label: "El de la tarea" }, ...models.map((m) => ({ value: m, label: m.replace("/", " / ") }))]} />
+          <Select variant="button" className="team-model" ariaLabel="Modelo" value={def.model ?? ""} onChange={(v) => set({ model: v || null })} options={[{ value: "", label: "El de la tarea" }, ...models.map((m) => ({ value: m, label: modelName(m), group: providerName(m.slice(0, m.indexOf("/"))) }))]} />
         </div>
         <div className="form-field">
           <label id="f-think-lbl">Pensamiento</label>
@@ -580,7 +580,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
         <label id="f-caps">Qué puede hacer</label>
         <div className="ag-caps" role="radiogroup" aria-labelledby="f-caps" onKeyDown={rovingKeys}>
           {(Object.keys(CAPS) as AgentCaps[]).map((k) => (
-            <button key={k} type="button" className="ag-cap" role="radio" aria-checked={def.caps === k} tabIndex={tabStop(def.caps === k)} onClick={() => set({ caps: k, tools: [] })}>
+            <button key={k} type="button" className="surface ag-cap" role="radio" aria-checked={def.caps === k} tabIndex={tabStop(def.caps === k)} onClick={() => set({ caps: k, tools: [] })}>
               <span className="dot" />
               <b>{CAPS[k][0]}</b>
               <small>{CAPS[k][1]}</small>
@@ -588,8 +588,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
           ))}
         </div>
         {def.caps !== "todo" && (
-          <details className="ag-tools">
-            <summary>Elegir herramientas una por una</summary>
+          <Fold label="Elegir herramientas una por una" value={`${tools.length} de ${TOOLS.length}`}>
             <div className="ag-tool-grid">
               {TOOLS.map(([k, label]) => (
                 <label key={k}>
@@ -605,7 +604,7 @@ function Definition({ def, set }: { def: AgentDef; set: (p: Partial<AgentDef>) =
                 </label>
               ))}
             </div>
-          </details>
+          </Fold>
         )}
       </div>
       <div className="ag-two">
@@ -714,7 +713,7 @@ function Probe({
       <h2>
         Probar<span className="ag-h2-side">en una copia: tus archivos no cambian</span>
       </h2>
-      <div className="team-card ag-testbox">
+      <div className="surface team-card ag-testbox">
         <div className="form-field">
           <label htmlFor="t-task">Tarea de prueba</label>
           <textarea className="well ag-area" id="t-task" rows={3} value={testTask} placeholder="Algo concreto que este agente debería saber hacer" onChange={(e) => setTestTask(e.target.value)} />
@@ -738,7 +737,7 @@ function Probe({
                   setPicked((p) => (p.includes(m) ? p.filter((x) => x !== m) : p.length >= 3 ? (notify("Hasta 3 modelos a la vez"), p) : [...p, m]))
                 }
               >
-                {m.split("/").pop()}
+                {modelName(m)}
                 {m === own && <span className="k"> · el suyo</span>}
               </button>
             ))}
@@ -754,15 +753,14 @@ function Probe({
         <ResultCard key={r.model} r={r} own={own} onUse={onUseModel} />
       ))}
       {past.length > 0 && (
-        <details className="ag-hist">
-          <summary>Pruebas anteriores ({past.length})</summary>
-          <ul>
+        <Fold label="Pruebas anteriores" value={past.length}>
+          <ul className="ag-hist">
             {past.map((p) => (
               <li key={p.id}>
                 <span className="ag-hist-runs">
                   {p.runs.map((r) => (
                     <span key={r.model} className={r.ok ? "ok" : "bad"} title={r.error ?? r.text.slice(0, 200)}>
-                      <Icon name={r.ok ? "check" : "alert"} small /> {r.model.split("/").pop()} · {dur(r.ms)}
+                      <Icon name={r.ok ? "check" : "alert"} small /> {modelName(r.model)} · {dur(r.ms)}
                     </span>
                   ))}
                 </span>
@@ -770,13 +768,13 @@ function Probe({
                   {p.task}
                 </span>
                 <span className="when">
-                  {ago(p.at)}
+                  {fmtSince(p.at)}
                   {p.instructions !== def.instructions && " · instrucciones de antes"}
                 </span>
               </li>
             ))}
           </ul>
-        </details>
+        </Fold>
       )}
     </div>
   );
@@ -785,13 +783,13 @@ function Probe({
 function ResultCard({ r, own, onUse }: { r: ModelTestRun; own: string; onUse: (m: string) => void }) {
   const [steps, setSteps] = useState(false);
   const res: TestResult | null = r.result;
-  const name = r.model.split("/").pop()!;
+  const name = modelName(r.model);
   const tools = res?.tools ?? r.tools;
   const blocked = tools.filter((t) => t.blocked);
   if (!res) {
     const last = tools[tools.length - 1];
     return (
-      <div className="team-card ag-res">
+      <div className="surface team-card ag-res">
         <div className="ag-res-head">
           <span className="spin" />
           <b>{name}</b>
@@ -807,7 +805,7 @@ function ResultCard({ r, own, onUse }: { r: ModelTestRun; own: string; onUse: (m
   }
   const changes = res.changes ?? [];
   return (
-    <div className={`team-card ag-res${res.ok ? "" : " is-fail"}`}>
+    <div className={`surface team-card ag-res${res.ok ? "" : " is-fail"}`}>
       <div className="ag-res-head">
         <span className={res.ok ? "ok" : "bad"}>
           <Icon name={res.ok ? "check" : "fail"} />
@@ -816,15 +814,15 @@ function ResultCard({ r, own, onUse }: { r: ModelTestRun; own: string; onUse: (m
         <span className="when">{res.where}</span>
       </div>
       <div className="ag-facts">
-        <span className="m-fact">{dur(res.ms)}</span>
-        <span className="m-fact">
+        <Tag small>{dur(res.ms)}</Tag>
+        <Tag small>
           {tools.length} {tools.length === 1 ? "herramienta" : "herramientas"}
-        </span>
-        {res.tokens && <span className="m-fact">{Math.round(res.tokens.total / 1000)}K tokens</span>}
+        </Tag>
+        {res.tokens && <Tag small>{Math.round(res.tokens.total / 1000)}K tokens</Tag>}
         {changes.length > 0 && (
-          <span className="m-fact" title={changes.map((c) => `${c.status} ${c.path}`).join("\n")}>
+          <Tag small title={changes.map((c) => `${c.status} ${c.path}`).join("\n")}>
             cambió {changes.length} {changes.length === 1 ? "archivo" : "archivos"}
-          </span>
+          </Tag>
         )}
       </div>
       {res.error && <div className="ag-err">{res.error}</div>}

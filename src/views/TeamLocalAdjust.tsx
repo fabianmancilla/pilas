@@ -83,7 +83,7 @@ export function AdjustCard({ name, id, contexto, ed, own, onClose }: { name: str
         <span className="rule" />
         <span className="team-side">{ed.medidoCon ? `lo medido era ${ed.medidoCon}` : "al lado de cada opción, lo que se midió"}</span>
       </div>
-      <div className="team-card lm-adj">
+      <div className="surface team-card lm-adj">
         <div className="form-field">
           <div className="ag-lbl">
             <label>Contexto</label>
@@ -106,7 +106,7 @@ export function AdjustCard({ name, id, contexto, ed, own, onClose }: { name: str
           </div>
           <div className="ag-caps lm-accs" role="radiogroup" onKeyDown={rovingKeys} aria-label="Aceleración">
             {ed.aceleraciones.map((o) => (
-              <button key={o.clave} type="button" role="radio" className="ag-cap" aria-checked={acc === o.clave} tabIndex={tabStop(acc === o.clave)} onClick={() => setAcc(o.clave)}>
+              <button key={o.clave} type="button" role="radio" className="surface ag-cap" aria-checked={acc === o.clave} tabIndex={tabStop(acc === o.clave)} onClick={() => setAcc(o.clave)}>
                 <span className="dot" />
                 <b>
                   {o.nombre}

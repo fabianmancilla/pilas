@@ -6,7 +6,7 @@
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
 import { Icon, type IconName } from "../ui/icons";
-import { cantRead, Empty, useFlip, useRetry, Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
+import { cantRead, Empty, Fold, useFlip, useRetry, Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel, glide } from "../ui";
 import "./Routines.css";
 import { useEffect, useMemo, useState, type ReactNode, useRef } from "react";
 import { navigate } from "../nav";
@@ -180,7 +180,7 @@ export function RoutinesView({ id, prompt, projectId }: { id?: string; prompt?: 
         </Button>
       }
     >
-      <ViewBody wide>
+      <ViewBody>
         <RoutinesPane selected={id} prompt={prompt} newProjectId={projectId} onSelect={(sel) => navigate({ kind: "routines", id: sel })} />
       </ViewBody>
     </ViewPanel>
@@ -225,6 +225,16 @@ export function RoutinesPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, rev, fail.n]);
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
+  // El editor queda debajo de la lista (ventana angosta) o más arriba de lo que ves: al elegir, la vista va a donde empieza.
+  const detail = useRef<HTMLDivElement>(null);
+  const pick = (id: string) => {
+    onSelect(id);
+    requestAnimationFrame(() => {
+      const el = detail.current;
+      const top = el?.getBoundingClientRect().top;
+      if (el && (el.previousElementSibling!.getBoundingClientRect().bottom <= top! || top! < el.closest(".vp-scroll")!.getBoundingClientRect().top)) el.scrollIntoView({ block: "start", behavior: glide() });
+    });
+  };
 
   const box = useRef<HTMLDivElement>(null);
   useFlip(box, [list?.map((r) => r.id).join(), paused], { ready: !!list });
@@ -256,14 +266,14 @@ export function RoutinesPane({
           </div>
         )}
         {list.map((r) => (
-          <RoutineRow key={r.id} r={r} on={!creating && current?.id === r.id} project={projectId ? undefined : projectOf[r.projectId]?.name} onClick={() => onSelect(r.id)} />
+          <RoutineRow key={r.id} r={r} on={!creating && current?.id === r.id} project={projectId ? undefined : projectOf[r.projectId]?.name} onClick={() => pick(r.id)} />
         ))}
         {!projectId && !list.some((r) => r.kind === "review") && <ReviewSuggestion onEnabled={(r) => onSelect(r.id)} />}
         {creating && !prompt && (
           <div className="rt-starters" data-flip="empezar">
             <span className="rt-label">Para empezar</span>
             {STARTERS.map((s) => (
-              <button key={s.title} type="button" className="rt-row" aria-pressed={starter === s} onClick={() => (setStarter(s), onSelect("new"))}>
+              <button key={s.title} type="button" className="rt-row" aria-pressed={starter === s} onClick={() => (setStarter(s), pick("new"))}>
                 <span className="rt-title">{s.title}</span>
                 <MiniWhen cron={s.cron} text={s.when} />
               </button>
@@ -271,7 +281,7 @@ export function RoutinesPane({
           </div>
         )}
       </div>
-      <div className="rt-detail">
+      <div className="rt-detail" ref={detail}>
         {creating ? (
           <RoutineEditor
             key={`new:${projectId ?? newProjectId ?? ""}:${prompt ?? ""}:${starter?.title ?? ""}`}
@@ -439,7 +449,7 @@ function RoutineEditor({
     });
 
   return (
-    <div className="rt-editor">
+    <div className="surface rt-editor">
       <div className="rt-editor-head">
         <input className="rt-name" value={form.title} aria-label="Nombre" placeholder={defaultTitle(form.prompt) || "Nueva rutina"} onChange={(e) => set("title", e.target.value)} />
         {routine && (routine.running ? <StateBadge tone="run">corriendo</StateBadge> : <StateBadge tone={routine.enabled ? "ok" : "queued"}>{routine.enabled ? "Activa" : "En pausa"}</StateBadge>)}
@@ -619,12 +629,11 @@ function RoutineRuns({ routine }: { routine: RoutineView }) {
     <div className="rt-runs">
       <LastRun run={last} />
       {rest.length > 0 && (
-        <details className="rt-older">
-          <summary>Corridas anteriores ({rest.length})</summary>
+        <Fold label="Corridas anteriores" value={rest.length}>
           {rest.map((r) => (
             <RunLine key={r.id} run={r} />
           ))}
-        </details>
+        </Fold>
       )}
     </div>
   );

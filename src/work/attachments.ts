@@ -47,9 +47,12 @@ export function splitAttachments(text: string): { text: string; files: SentFile[
 /** Texto corto de un mensaje con adjuntos (mensajes en cola, resúmenes): «hola (+2 adjuntos)». */
 export function shortWithAttachments(text: string): string {
   const s = splitAttachments(text);
-  if (!s.files.length) return text;
-  const n = s.files.length === 1 ? `1 adjunto: ${s.files[0].name}` : `${s.files.length} adjuntos`;
-  return s.text ? `${s.text} (+${n})` : `(${n})`;
+  return s.files.length ? withCount(s.text, s.files) : text;
+}
+export function withCount(text: string, files: SentFile[]): string {
+  if (!files.length) return text;
+  const n = files.length === 1 ? `1 adjunto: ${files[0].name}` : `${files.length} adjuntos`;
+  return text ? `${text} (+${n})` : `(${n})`;
 }
 
 /** Archivos del portapapeles. Si trae texto (copiar de Word o de una celda de Excel también trae una

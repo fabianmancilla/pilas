@@ -407,11 +407,42 @@
 .newtask kbd {
   margin-left: auto;
 }
+/* Sin barra: le quitaba su lugar a las filas y corría los nombres. Si hay más abajo, se desvanece antes de la orilla y ahí,
+   sin letras detrás, una flecha lo dice (Sidebar.tsx). */
 .nav-scroll {
   overflow-x: hidden;
   padding: 10px 0 20px;
+  scrollbar-width: none;
+}
+.nav-scroll.has-more {
+  --fade-bottom: 14px;
+}
+.nav-end {
+  display: block;
+  height: 1px;
+}
+.nav-more {
+  display: grid;
+  place-content: end center;
+  height: 0;
+  color: var(--text-2);
+  opacity: 0;
+  transition: opacity var(--t-quick) var(--ease-out);
+  pointer-events: none;
+}
+.has-more + .nav-more {
+  opacity: 1;
+}
+.nav-more > .ic {
+  margin-bottom: 4px;
 }
 /* El marcador que viaja a lo elegido (src/ui/motion.ts › useMarker). */
+.nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+.app.rail .nav-scroll > .ind {
+  visibility: hidden;
+}
 .nav-scroll > .ind {
   border-radius: var(--r-m);
   background: var(--sel-bg);
@@ -422,6 +453,7 @@
   z-index: 1;
 }
 .nav {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
@@ -532,7 +564,8 @@
 }
 /* Sin proyectos todavía: qué es un proyecto, en una línea. */
 .proj-empty {
-  margin: 2px 6px 8px 4px;
+  margin: 2px 14px 8px 21px;
+  text-wrap: pretty;
   font-size: var(--fs-ui);
   line-height: 1.45;
   color: var(--muted);
@@ -590,6 +623,11 @@
     --side-w: 252px;
     --now-w: 276px;
   }
+  /* «Ctrl K» mide más que «⌘K»: así cabe entero. */
+  .app:not(.is-mac, .rail) .newtask {
+    gap: 6px;
+    padding-inline: 11px 6px;
+  }
 }
 @media (min-width: 1700px) {
   .app {
@@ -606,6 +644,9 @@
 /* Ventana angosta: el menú se queda en sus íconos y, al abrirlo, sale encima de la lista; «Ahora» sale
    de la orilla también encima. Elegir algo, un clic afuera o Esc los recogen. */
 @media (max-width: 899px) {
+  .kb-hint {
+    display: none;
+  }
   .app {
     --side-w: 276px;
     --now-w: min(320px, 86vw);
@@ -668,9 +709,6 @@
   }
   .app.now-open > .nav-panel {
     z-index: 27;
-  }
-  .kb-hint {
-    display: none;
   }
 }
 
@@ -749,11 +787,25 @@
 }
 
 /* ----- Conversaciones por proyecto (docs/DESIGN.md › Menú) ----- */
+/* La cuenta de lo que te espera: aquí y solo aquí. Lleva a la siguiente. */
 .nav-ask {
-  flex: none;
-  font-size: var(--fs-meta);
-  font-weight: var(--w-name);
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  bottom: 8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  font: var(--w-name) var(--fs-meta) var(--font);
   color: var(--warn-ink);
+  cursor: pointer;
+}
+.nav-ask:hover {
+  background: var(--hover);
+}
+.nav-ask:focus-visible {
+  outline-offset: -2px;
 }
 .pj-groups {
   display: grid;
@@ -1026,13 +1078,6 @@
 .app.rail :is(.bank-slots, .bank-warn, .bank .pool-meter .full) {
   display: none;
 }
-/* Recogido no hay lugar para la barra: empujaba los íconos debajo de sus globos. Se desplaza igual. */
-.app.rail > .nav-panel .scroll {
-  scrollbar-width: none;
-}
-.app.rail > .nav-panel .scroll::-webkit-scrollbar {
-  display: none;
-}
 .app.rail .bank {
   padding: 8px 4px 4px;
 }
@@ -1050,13 +1095,13 @@
 /* ----- Las vistas del sistema: ícono y nombre, todas del mismo ancho, con lo que te espera sobre el ícono;
    en el riel, solo el ícono ----- */
 .nav-tools {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
   padding: 0 8px 8px;
 }
+/* Lo que sobra se reparte parejo: entre palabras largas y cortas queda el mismo aire. */
 .nav-tool {
   position: relative;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1093,10 +1138,11 @@
   font-weight: var(--w-name);
 }
 .app.rail .nav-tools {
-  grid-auto-flow: row;
+  flex-direction: column;
   gap: 1px;
 }
 .app.rail .nav-tool {
+  flex: none;
   justify-content: center;
   height: 34px;
 }

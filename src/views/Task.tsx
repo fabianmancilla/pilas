@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { closeBeside, justArrived, navigate, onShowNeed, openBeside, type Pane } from "../nav";
+import { closeBeside, justArrived, leaveTask, navigate, onShowNeed, openBeside, type Pane } from "../nav";
 import { RoutineRunBanner } from "./Routines";
 import {
   getTask,
@@ -36,14 +36,15 @@ import {
 import type { Dialog, Item } from "../pi/store";
 import { setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, reread, useRunView } from "../pi/runViews";
-import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, putAway, updateTaskNoted, useWork, getWork, type RunEntry } from "../work/store";
+import { cacheTask, deleteTasksNoted, moveTaskNoted, moveToProject, noteRun, putAway, updateTaskNoted, useWork, getWork, type RunEntry } from "../work/store";
 import { progressOf, type Conv } from "../work/menu";
 import { silenceText, useRunSilence } from "../work/presence";
 import { useModels } from "../work/catalog";
-import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
+import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel, visibleModels } from "../work/models";
+import { isCodex, workerLabel } from "../work/workers";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { seesImages, splitAttachments } from "../work/attachments";
-import { ChatWindow, DialogCard } from "../components/chat";
+import { seesImages } from "../work/attachments";
+import { ChatWindow, DialogCard, TaskFacts } from "../components/chat";
 import { PermissionsControl, type PermMode } from "../components/permissions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toast, toastError } from "../components/ui";
@@ -60,14 +61,14 @@ import { fullAt, HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../w
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
 import { Preview } from "./Preview";
 import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "../ui/work/permission";
-import { Inline, MoreMenu, PlanDots, StatusLine, type StatusTone } from "../ui/work/Work";
+import { Inline, MoreMenu, PlanPeek, StatusLine, type StatusTone } from "../ui/work/Work";
 import { NO_PICK, PickFromBox, type BoxPick } from "../ui/work/Decision";
 import { Permit } from "../ui/work/Permit";
 import { Waits } from "../ui/work/Waits";
-import { Ficha } from "./Ficha";
+import { Ficha, Steps } from "./Ficha";
 import "./Task.css";
 import { TaskProposals } from "./Proposal";
-import { lastSeen, markSeen } from "../work/seen";
+import { lastSeen, leftIt, markUnseen, opened } from "../work/seen";
 import { RunningTray } from "../ui/work/Running";
 import { Viewer } from "../components/Viewer";
 import { creationKind, creationsOf, relTo, type Creation, type CreationKind } from "../ui/work/creations";
@@ -76,10 +77,12 @@ import { takeOut } from "../work/at";
 import { appendTo, onAsk as onVistaAsk, takeAsks } from "../work/vistaAsk";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { trailingQuestion } from "../ui/blocks/spec";
+import { fromMenu, useActions, type Action } from "../work/actions";
 import { drafts, useDraft } from "../work/drafts";
+import { offPhone, saidOf } from "../work/said";
 import { useSent } from "../work/sent";
 import { leaf } from "../ui/work/describe";
-import { atTime, whenAt } from "../ui/work/time";
+import { atTime, whenAt, num } from "../ui/work/time";
 
 /** Al abrir una tarea a media marcha: el primer paso después de tu último mensaje (si ya hubo uno). */
 function turnStartOf(items: Item[]): { user: string; at: number } | null {
@@ -129,7 +132,8 @@ function useAwaySince(taskId: string): number | null {
   useEffect(() => {
     const v = lastSeen(taskId);
     setSince(v && Date.now() - v >= AWAY_MS ? v : null);
-    const save = () => markSeen(taskId);
+    opened(taskId);
+    const save = () => leftIt(taskId);
     window.addEventListener("beforeunload", save);
     return () => {
       // Un instante después: en desarrollo React desmonta y vuelve a montar al abrir, y guardar ya
@@ -449,6 +453,7 @@ export function TaskView({ id, focus, pane, on, others }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [openFind, on]);
   const panels = usePanels();
+  const actions = useActions(on);
   // La orilla es de la que usas; en la otra, sus botones no salen encendidos.
   const artOpen = on && panels.art && !panels.overlay;
   const fichaOpen = on && isPanelOpen("now", panels) && !panels.art;
@@ -484,14 +489,17 @@ export function TaskView({ id, focus, pane, on, others }: {
   const mine = useSent(id, (carry && carry.run === shown?.id && !view?.read ? carry.items : view?.items) ?? NO_ITEMS);
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = mine.items;
+  const facts = useMemo(() => ({ notes: task?.notes, name: project?.name, goal: project?.goal }), [task?.notes, project?.name, project?.goal]);
+  const factsRef = useRef(facts);
+  factsRef.current = facts;
   const startFork = useCallback(
     (itemId: string) => {
-      const mine = itemsRef.current.filter((x): x is Extract<Item, { kind: "user" }> => x.kind === "user" && !!x.text.trim() && !x.text.startsWith("/pilas-"));
-      const nth = mine.findIndex((x) => x.id === itemId);
+      const yours = itemsRef.current.filter((x): x is Extract<Item, { kind: "user" }> => x.kind === "user" && !!x.text.trim() && !x.text.startsWith("/pilas-"));
+      const nth = yours.findIndex((x) => x.id === itemId);
       if (nth < 0) return;
-      const said = mine[nth].text;
-      const { text } = splitAttachments(said);
-      setFork((f) => ({ nth, said, tail: said.slice(said.indexOf(text) + text.length), before: f ? f.before : (drafts.get(id) ?? "") }));
+      const said = yours[nth].text, plain = offPhone(said);
+      const { text } = saidOf(plain, factsRef.current);
+      setFork((f) => ({ nth, said, tail: plain.slice(plain.indexOf(text) + text.length), before: f ? f.before : (drafts.get(id) ?? "") }));
       setDraft(text);
       requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
     },
@@ -763,8 +771,7 @@ export function TaskView({ id, focus, pane, on, others }: {
 
   /** Detener: corta el turno. Si hay mensajes encolados, sigue de inmediato con ellos (así se corrige el
    *  rumbo: escribes, se encola y detienes). */
-  const stop = () =>
-    act(async () => last && runStop(last.id, true));
+  const stop = () => act(async () => last && runStop(last.id, true));
   /** Saca un mensaje de los que faltan que lea y hace algo con él. El motor los devuelve todos juntos: los demás vuelven a su
    *  lugar, y lo que no logre salir regresa a la caja. */
   const unqueue = (i: number, then: (text: string) => unknown) =>
@@ -786,6 +793,16 @@ export function TaskView({ id, focus, pane, on, others }: {
         throw e;
       }
     });
+  /** Tocaste un paso del plan: la caja queda lista para decirle algo de él. */
+  const writeAbout = (n: number, step: string) => {
+    const lead = `Sobre el paso ${n} («${step}»): `;
+    if (!draft.startsWith(lead)) setDraft(lead + draft);
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
   const accept = () => act(() => putAway([task!], "done", reloadRuns));
   async function doDiscard(undo: boolean) {
     const r = await runDiscard(last!.id, undo);
@@ -901,16 +918,18 @@ export function TaskView({ id, focus, pane, on, others }: {
       what: read && `Al ejecutarla, Pilas recibe el título${task.doneWhen ? ", «hecho cuando»" : ""}${task.notes ? ", las notas" : ""}${project && project.id !== GENERAL && project.goal ? " y el objetivo del proyecto" : ""}.`,
     };
   } else if (last.state === "queued" || last.state === "waiting") {
-    sl = { tone: "queued", what: queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : "Esperando turno del modelo." };
+    sl = { tone: "queued", what: queuedWhy ? `${queuedWhy[0].toUpperCase()}${queuedWhy.slice(1)}. Empieza sola en cuanto haya lugar.` : last.activity ? `${last.activity[0].toUpperCase()}${last.activity.slice(1)}.` : "Esperando turno del modelo." };
   } else if (last.state === "starting") {
     sl = { tone: "queued", label: "Arrancando", what: "Pilas prepara la conversación…" };
-  } else if (question && (last.state === "review" || (last.state === "needs_you" && !dialogs.length))) {
+  } else if (asks || (question && (last.state === "review" || (last.state === "needs_you" && !dialogs.length)))) {
     sl = {
       tone: "need",
-      what: (
+      what: question ? (
         <>
           Pregunta: <b>{question.q}</b>
         </>
+      ) : (
+        "Terminó con una pregunta. Contéstala en la caja y sigue."
       ),
       actions: (
         <>
@@ -944,17 +963,18 @@ export function TaskView({ id, focus, pane, on, others }: {
       what: (
         <>
           <span className="act">
-            <b>{last.activity ? <Inline text={`${last.activity[0].toUpperCase()}${last.activity.slice(1)}`} /> : "Trabajando"}</b>
+            <b>{last.activity ? <Inline text={`${last.activity[0].toUpperCase()}${last.activity.slice(1)}`} /> : "Empezando…"}</b>
             {plan && plan.done < plan.steps.length && (
               <>
                 {" "}
-                · paso {plan.done + 1} de {plan.steps.length}
-                <PlanDots total={plan.steps.length} done={plan.done} />
+                <span className="act-plan">
+                  · <PlanPeek plan={plan}>{(close) => <Steps run={last} onPick={(n, step) => (close(), writeAbout(n, step))} />}</PlanPeek>
+                </span>
               </>
             )}
           </span>
           {silence && (
-            <span className={`quiet${silence.hard ? " hard" : ""}`} title="Su proceso no manda nada desde hace ese rato. Si se colgó, reintenta; el vigilante la da por fallida a los 5 min.">
+            <span className={`quiet${silence.hard ? " hard" : ""}`} title={`Su proceso no manda nada desde hace ese rato. Si se colgó, reintenta; el vigilante la da por fallida a los ${silence.local ? 15 : 5} min.`}>
               {" "}
               · {silence.hard ? "¿se colgó? · " : ""}
               {silenceText(silence.ms)}
@@ -975,8 +995,11 @@ export function TaskView({ id, focus, pane, on, others }: {
       tone: "review",
       what: files?.length ? (
         <>
-          {last.endedAt ? `Terminó ${atTime(last.endedAt)} · ` : ""}
-          <b>{files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}</b> · +{added} −{removed}
+          <b>{files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}</b>
+          <span className="give">
+            +{num(added)} −{num(removed)}
+          </span>
+          {last.endedAt && <span className="give">· terminó {atTime(last.endedAt)}</span>}
         </>
       ) : (
         <b>{last.endedAt ? `Terminó ${atTime(last.endedAt)}.` : "Terminó."} ¿Quedó como querías?</b>
@@ -1045,10 +1068,28 @@ export function TaskView({ id, focus, pane, on, others }: {
 
   const taskMenu: MenuOption[] = [
     ...(canMove && !summary ? [moveOption] : []),
+    ...(last?.state === "review" && last.endedAt
+      ? [{ key: "unseen", label: "Marcar como no vista", hint: "sale de aquí y vuelve a verse como nueva en Inicio y en el menú", onSelect: () => (markUnseen(id, last.endedAt!), leaveTask(pane)) }]
+      : []),
+    ...[moveToProject([task], projects)].filter((o) => o !== null),
     task.status === "archived"
       ? { key: "unarchive", label: "Desarchivar", hint: "vuelve a Backlog", onSelect: () => void act(() => moveTaskNoted(id, "backlog")) }
       : { key: "archive", label: "Archivar", hint: anyActive ? "está trabajando: detenla primero" : "sale de las listas; su conversación se conserva", onSelect: () => void archive() },
     { key: "delete", label: "Eliminar", hint: anyActive ? "está trabajando: detenla primero" : "con sus intentos y conversaciones (se puede deshacer)", onSelect: () => void remove() },
+  ];
+
+  // Lo mismo, desde ⌘K.
+  const say = (key: string, label: string, icon: Action["icon"], run: () => void, more: Partial<Action> = {}): Action => ({ key, label, icon, run, ...more });
+  actions.current = [
+    // Primero lo que no cambia nada: es lo que queda elegido al abrir ⌘K.
+    ...(files?.length ? [say("changes", tab === "results" ? "Volver a la conversación" : "Ver los cambios", "edit", () => setTab(tab === "results" ? "chat" : "results"), { hint: tab === "results" ? undefined : `${files.length} ${files.length === 1 ? "archivo" : "archivos"}`, also: "archivos diferencia" })] : []),
+    say("ficha", fichaOpen ? "Guardar la Ficha" : "Abrir la Ficha", "list", () => togglePanel("now"), { keys: "Ctrl Alt B", also: "plan detalles tarea" }),
+    ...(view?.items.length ? [say("find", "Buscar en esta conversación", "search", () => openFind(), { keys: "Ctrl F" })] : []),
+    ...(working ? [say("stop", "Detener", "stopFull", () => void stop(), { also: "parar pausar" })] : []),
+    ...(canAcceptKey ? [say("done", "Cerrar esta conversación", "check", () => void accept(), { keys: "Ctrl Shift Enter", hint: "queda en Cerradas", also: "marcar hecha terminar" })] : []),
+    ...(last ? fromMenu(moreActions, { attempt: "branch", discard: "x" }) : []),
+    ...fromMenu(taskMenu, { "move-on": "arrowDown", unseen: "circle", project: "folder", archive: "tray", unarchive: "tray", delete: "trash" }),
+    ...visibleModels(catalog).map((m) => say(`modelo-${m.provider}/${m.id}`, `Que siga con ${workerLabel(`${m.provider}/${m.id}`)}`, "chip", () => void pickModel(`${m.provider}/${m.id}`), { deep: true, also: "modelo cambiar" })),
   ];
 
   /** La caja se apaga solo donde no se puede escribir; mientras arranca o manda algo, sigues escribiendo y lo que espera es el envío. */
@@ -1068,6 +1109,8 @@ export function TaskView({ id, focus, pane, on, others }: {
             ? "Arrancando…"
             : question
               ? "Elige arriba o escribe otra respuesta…"
+              : asks
+              ? "Escribe tu respuesta…"
               : last.state === "review"
               ? "¿Algo que cambiar?"
               : last.state === "failed"
@@ -1178,11 +1221,13 @@ export function TaskView({ id, focus, pane, on, others }: {
             </div>
           ) : (
             <VisorContext.Provider value={visor}>
+            <TaskFacts.Provider value={facts}>
             <PickFromBox.Provider value={asked ? NO_PICK : boxPick}>
             <ChatWindow
               items={mine.items}
               resetKey={shown?.id ?? task.id}
               working={isLast && sl.tone === "run"}
+              delivered={isLast ? sl.tone !== "need" && sl.tone !== "fail" : shown?.state !== "failed" && shown?.state !== "stopped"}
               onOpenResults={openResults}
               onNeedVisible={setNeedVisible}
               onChoose={choose}
@@ -1202,7 +1247,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                       <TaskProposals taskId={task.id} planning={task.kind === "planning"} review={task.kind === "review"} />
                     </ErrorBoundary>
                     {summary && (
-                      <div className="handoff">
+                      <div className="surface handoff">
                         <p>La nueva empieza con este resumen y te espera. Si le falta algo, díselo allá.</p>
                         <Button onClick={() => void moveOn()} disabled={busy}>
                           Seguir en una nueva
@@ -1229,6 +1274,7 @@ export function TaskView({ id, focus, pane, on, others }: {
               {last && view?.read && !view.lost && mine.items.length === 0 && <div className="empty muted">{starting ? "Arrancando…" : queuedWhy ? "En cola." : "Sin mensajes todavía."}</div>}
             </ChatWindow>
             </PickFromBox.Provider>
+            </TaskFacts.Provider>
             </VisorContext.Provider>
           )}
 
@@ -1312,7 +1358,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                   <div className="compose-foot">
                     <ModelSelect quiet value={modelValue} onChange={(v) => void pickModel(v)} fallback={project?.defaultModel} disabled={busy || starting} projectId={project?.id} />
                     <ThinkingSelect quiet compact model={effectiveModel} value={thinkingValue} onChange={(v) => void pickThinking(v)} disabled={busy || starting} />
-                    <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} />
+                    <PermissionsControl mode={permMode} perm={view?.permissions ?? null} disabled={busy || starting} onChange={(m) => void pickPerm(m)} onForget={last ? () => void runRpc(last.id, { type: "prompt", message: "/pilas-permissions-reset" }).then(() => notify("Olvidé lo permitido: la próxima vez vuelve a preguntar."), toastError) : undefined} />
                     <Select<"on" | "off">
                       variant="quiet"
                       align="start"
@@ -1323,7 +1369,9 @@ export function TaskView({ id, focus, pane, on, others }: {
                       title={
                         task.memoryOff
                           ? "Sin memoria: no usa ni guarda notas y esta conversación no deja nada aprendido. Siempre presente sí aplica."
-                          : "Con memoria: usa lo que sabe de ti y de este proyecto, y aprende de esta conversación."
+                          : isCodex(effectiveModel)
+                            ? "Codex no recibe las notas de Pilas, pero al terminar se aprende de esta conversación."
+                            : "Con memoria: usa lo que sabe de ti y de este proyecto, y aprende de esta conversación."
                       }
                       onChange={(v) =>
                         void updateTaskNoted(id, { memoryOff: v === "off" }).then(
@@ -1336,7 +1384,7 @@ export function TaskView({ id, focus, pane, on, others }: {
                         )
                       }
                       options={[
-                        { value: "on", label: "con memoria", icon: "mem" },
+                        { value: "on", label: isCodex(effectiveModel) ? "aprende de esta" : "con memoria", icon: "mem" },
                         { value: "off", label: "sin memoria", icon: "minus" },
                       ]}
                     />

@@ -62,6 +62,12 @@ export function openBeside(id: string, focus?: TaskFocus) {
   if (current.id !== id) setBeside({ id, focus, on: "beside" });
 }
 export const closeBeside = () => setBeside({ ...ALONE, focus: undefined });
+/** Salir de una conversación: la que tenías al lado se queda; si no hay, a Inicio. */
+export function leaveTask(pane: Pane) {
+  const other = beside.shown ? beside.id : null;
+  closeBeside();
+  if (pane === "main") navigate(other ? { kind: "task", id: other } : { kind: "home" });
+}
 export const focusPane = (on: Pane) => void (beside.id && setBeside({ on }));
 /** El último toque del ratón fue en la que no usabas (la volvió la que usas). */
 let arrived = false;
@@ -95,12 +101,19 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string]> = [
   ["desktop", "Escritorio"],
   ["pi", "Motor"],
 ];
+/** «Ajustes › Conectores» dentro de un aviso del motor: dónde lo dice y a qué sección lleva. */
+export function settingsIn(text: string): { at: number; said: string; to: Route } | null {
+  const m = /Ajustes › (?:Control del )?(\p{L}+)/u.exec(text);
+  const section = m && SETTINGS_SECTIONS.find(([, label]) => label.toLowerCase().startsWith(m[1].toLowerCase()))?.[0];
+  return m && section ? { at: m.index, said: m[0], to: { kind: "settings", section } } : null;
+}
 
 /** Los enlaces que escriben las herramientas de Pilas (src-tauri/src/operate.rs): `pilas://rutina/rt-…`. */
 export function routeOf(href: string | undefined): Route | null {
-  const m = /^pilas:\/\/(rutina|tarea|proyecto)\/([\w-]+)$/.exec(href ?? "");
+  const m = /^pilas:\/\/(rutina|tarea|proyecto|nota)\/([\w-]+)$/.exec(href ?? "");
   if (!m) return null;
-  return m[1] === "rutina" ? { kind: "routines", id: m[2] } : m[1] === "tarea" ? { kind: "task", id: m[2] } : { kind: "project", id: m[2] };
+  const id = m[2];
+  return m[1] === "rutina" ? { kind: "routines", id } : m[1] === "tarea" ? { kind: "task", id } : m[1] === "nota" ? { kind: "memory", note: id } : { kind: "project", id };
 }
 
 /** `replace`: la vista de la que sales no queda en el historial (la conversación nueva se volvió esta tarea). */

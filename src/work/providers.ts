@@ -35,6 +35,9 @@ export const CONNECTABLE: Connectable[] = [
   { id: "groq", name: "Groq", keys: "https://console.groq.com/keys" },
 ];
 
+/** El nombre de un proveedor para la persona; uno que no está en la lista (los modelos de este equipo) dice el suyo. */
+export const providerName = (id: string) => CONNECTABLE.find((c) => c.id === id)?.name ?? (id === "local" ? "En este equipo" : id);
+
 /** z.ai: el mismo Coding Plan con dos endpoints; el de China es otro proveedor de Pi. */
 export const ZAI_REGIONS = [
   { id: "zai", label: "Internacional · z.ai", keys: "https://z.ai/manage-apikey/apikey-list" },

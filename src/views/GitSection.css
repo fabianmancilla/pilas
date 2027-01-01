@@ -1,9 +1,6 @@
 /* Git en Cambios (GitSection.tsx): un renglón por repo; lo que sigue, a la derecha. */
 .git-card {
   container: git / inline-size;
-  border: 1px solid var(--border);
-  border-radius: var(--r-m);
-  background: var(--card);
 }
 .git-repo + .git-repo {
   border-top: 1px solid var(--border);

@@ -33,15 +33,10 @@ export function GitSection({ runId, title, active, onAsk }: { runId: string; tit
   }, [load, rev, active]);
   if (!repos?.length) return null;
   return (
-    <section className="results-sec git-sec">
-      <div className="results-sec-head">
-        <h3>Git</h3>
-      </div>
-      <div className="git-card">
-        {repos.map((r) => (
-          <RepoRow key={r.root} r={r} many={repos.length > 1} runId={runId} title={title} active={active} reload={load} onAsk={onAsk} />
-        ))}
-      </div>
+    <section className="surface surface--line git-card" aria-label="Git">
+      {repos.map((r) => (
+        <RepoRow key={r.root} r={r} many={repos.length > 1} runId={runId} title={title} active={active} reload={load} onAsk={onAsk} />
+      ))}
     </section>
   );
 }
@@ -138,7 +133,7 @@ function RepoRow({ r, many, runId, title, active, reload, onAsk }: { r: Repo; ma
       {(pr || ci) && (
         <div className="git-row is-hub">
           {pr && (
-            <button type="button" className="link" onClick={() => void openUrl(pr.url)} title="Abrir en GitHub">
+            <button type="button" className="linkbtn" onClick={() => void openUrl(pr.url)} title="Abrir en GitHub">
               PR #{pr.number}
             </button>
           )}

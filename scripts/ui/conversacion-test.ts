@@ -10,7 +10,7 @@ import { resolveTs } from "./ts-resolve.mjs";
 
 // store.ts y describe.ts importan sin extensión (como Vite): se resuelve con «.ts» solo para esta prueba.
 registerHooks({ resolve: resolveTs });
-const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, operateLink, partialArgs, testCounts } = await import("../../src/ui/work/describe.ts");
+const { commandsOf, describeCommand, describeTool, draftText, groupSummary, leaf, stepLink, partialArgs, testCounts } = await import("../../src/ui/work/describe.ts");
 const { routeOf } = await import("../../src/nav.ts");
 const { editDiff, groupItems } = await import("../../src/ui/work/group.ts");
 const { itemsFromMessages, reducer, initialState } = await import("../../src/pi/store.ts");
@@ -41,13 +41,13 @@ caso("rutinas, tareas y proyectos: qué hizo y qué se abre", () => {
   const made = "Rutina creada: [Precios](pilas://rutina/rt-1) · todos los días a las 8:00";
   const t = tool("routine_manage", { action: "create", title: "Precios" }, made);
   assert.equal(describeTool(t).title, "Creó la rutina «Precios»");
-  assert.equal(operateLink(t), "pilas://rutina/rt-1");
+  assert.equal(stepLink(t), "pilas://rutina/rt-1");
   assert.equal(describeTool(tool("routine_manage", { action: "create", title: "Precios" }, "", "running")).act, "Crea la rutina «Precios»");
   const no = tool("task_manage", { action: "delete", task: "t-0my3vb2agtc1pmiec" }, "El usuario dijo que no a eliminar la tarea «Fotos»", "error");
   assert.equal(describeTool(no).title, "No se hizo: eliminar la tarea", "un id no se enseña");
-  assert.equal(operateLink(no), undefined);
+  assert.equal(stepLink(no), undefined);
   const list = tool("task_manage", { action: "list" }, "Tienda:\n- [Fotos](pilas://tarea/t-1)");
-  assert.deepEqual([describeTool(list).title, operateLink(list)], ["Revisó las tareas", undefined]);
+  assert.deepEqual([describeTool(list).title, stepLink(list)], ["Revisó las tareas", undefined]);
   assert.deepEqual(routeOf("pilas://tarea/t-1"), { kind: "task", id: "t-1" });
   for (const bad of ["pilas://otra/1", "pilas://tarea/../x", "https://a.b/pilas://tarea/t-1", undefined]) assert.equal(routeOf(bad), null);
 });
@@ -387,8 +387,37 @@ caso("carpetas: dice cuál y cuántas cosas hay (sin «Miró»)", () => {
 caso("el resumen de un grupo cuenta por clase; lo que pasa una vez se dice tal cual", () => {
   const t = (name: string, args: Record<string, unknown>) => ({ name, args, output: "", status: "done" as const });
   const s = groupSummary([t("bash", { command: 'W="$TEMP/x"; msedge --headless a.html' }), t("bash", { command: 'W="$TEMP/x"; msedge --headless b.html' }), t("read", { path: "C:/x/v2.png" })]);
-  assert.equal(s, "Corrió 2 comandos · leyó x/v2.png");
-  assert.equal(groupSummary([t("grep", { pattern: "Hitos" }), t("read", { path: "a.html" }), t("read", { path: "b.html" })]), "Buscó «Hitos» sin resultados".replace(" sin resultados", "") + " · leyó 2 archivos");
+  assert.equal(s, "Corrió msedge --headless a.html y msedge --headless b.html · leyó v2.png");
+  assert.equal(groupSummary([t("grep", { pattern: "Hitos" }), t("read", { path: "a.html" }), t("read", { path: "b.html" })]), "Buscó «Hitos» · leyó a.html y b.html");
+  // De más de tres, dos y cuántos faltan; el mismo archivo no se cuenta dos veces.
+  assert.equal(groupSummary(["a", "b", "c", "d", "a"].map((x) => t("read", { path: `src/${x}.ts` }))), "Leyó a.ts, b.ts y 2 más");
+  // Lo que no trae nombre se sigue contando.
+  assert.equal(groupSummary([t("mcp__escritorio__click", {}), t("mcp__escritorio__scroll", {})]), "2 acciones en el escritorio");
+});
+
+caso("la web dice qué buscó y qué página leyó, con su enlace", () => {
+  const t = (name: string, args: Record<string, unknown>) => ({ name, args, output: "", status: "done" as const });
+  assert.equal(describeTool(t("WebSearch", { query: "hoteles" })).title, "Buscó en la web «hoteles»");
+  assert.equal(describeTool(t("web_search", { query: "hoteles" })).title, "Buscó en la web «hoteles»");
+  const page = t("WebFetch", { url: "https://www.hostinger.mx/precios" });
+  assert.deepEqual([describeTool(page).title, stepLink(page)], ["Leyó hostinger.mx", "https://www.hostinger.mx/precios"]);
+  assert.equal(stepLink(t("WebFetch", { url: "javascript:alert(1)" })), undefined, "solo páginas");
+  assert.equal(groupSummary([page, t("WebFetch", { url: "https://akky.mx" })]), "Leyó hostinger.mx y akky.mx");
+});
+
+caso("guardar en la memoria dice qué guardó, y si no guardó", () => {
+  const save = (output: string) => ({ name: "memory_save", args: { text: "El margen mínimo es 15 %" }, output, status: "done" as const });
+  const ok = save("Guardada [n-42] (lesson, project); espera el visto bueno del usuario antes de usarse.");
+  assert.deepEqual([describeTool(ok).title, describeTool(ok).tags, stepLink(ok)], ["Guardó en la memoria: «El margen mínimo es 15 %»", ["espera tu visto bueno"], "pilas://nota/n-42"]);
+  assert.deepEqual(routeOf("pilas://nota/n-42"), { kind: "memory", note: "n-42" });
+  const same = save("No guardé: se parece (0.91) a [n-7] El margen es 15 %");
+  assert.deepEqual([describeTool(same).title, stepLink(same)], ["No la guardó, ya sabía algo parecido: «El margen mínimo es 15 %»", undefined]);
+});
+
+caso("si cambias de modelo a media conversación, se dice dónde", () => {
+  const say = (id: string, model: string): Item => ({ kind: "assistant", id, at: 1, text: "x", thinking: "", streaming: false, model });
+  const notes = groupItems([say("1", "glm-5.4"), say("2", "glm-5.4"), say("3", "claude-opus-5-6"), say("4", "<synthetic>")]).filter((p) => p.kind === "notice");
+  assert.deepEqual(notes.map((n) => n.kind === "notice" && n.text), ["Desde aquí contesta Opus 5.6"]);
 });
 
 caso("un cambio que no se aplicó y se rehízo no es un paso en rojo: la tarjeta dice el intento", () => {

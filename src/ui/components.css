@@ -3,6 +3,19 @@
  * va adelgazando pantalla por pantalla.
  */
 
+/* ----- Tarjeta: su redondeo, su fondo y su sombra. Quien lleva la clase ya es de vidrio (glass.ts) y tiene filo en los temas
+   de contraste de Windows (tokens.css); cada una pone solo lo suyo. ----- */
+.surface {
+  border-radius: var(--r-m);
+  background: var(--card);
+  box-shadow: var(--sh-card);
+}
+/* Con borde en vez de sombra. */
+.surface--line {
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
 /* ----- Estado: de quién es el turno (src/ui/Badge.tsx › Filo). Una gota con líquido, un punto o una palomita, siempre en
    la misma casilla (`--s`). Con lienzo, la gota la dibuja glass.ts; esto es su respaldo. ----- */
 .filo {
@@ -22,7 +35,7 @@
   height: 8px;
   border-radius: 50%;
 }
-.filo:is(.is-turn, .is-fail) > i {
+.filo.is-turn > i {
   background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
 }
@@ -50,7 +63,7 @@
 .filo.is-done {
   color: var(--ok);
 }
-.filo.is-done > .ic {
+.filo:is(.is-done, .is-fail) > .ic {
   stroke-width: 2.6;
 }
 .filo:is(.is-queue, .is-seen) > i {
@@ -686,6 +699,29 @@
 .tag--warn {
   color: var(--warn-ink);
 }
+.tag--on {
+  background: var(--pick);
+  color: var(--text);
+}
+.tag--ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.tag--err {
+  background: var(--err-soft);
+  color: var(--err-ink);
+}
+.tag--attn {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+button.tag {
+  border: 0;
+  cursor: pointer;
+}
+button.tag:hover {
+  text-decoration: underline;
+}
 .tag--sm {
   gap: 4px;
   height: 20px;
@@ -800,6 +836,11 @@
   align-items: flex-end;
   gap: 14px;
 }
+.reply-box textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .reply-box textarea {
   flex: 1;
   min-width: 0;
@@ -860,8 +901,14 @@
   font-weight: var(--w-read);
   color: var(--muted);
 }
-/* Se sabe que se toca por su subrayado, no por el color. */
+/* Se sabe que se toca por su subrayado, no por el color. Responde un poco más allá de su letra. */
+.linkbtn::after {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
+}
 .linkbtn {
+  position: relative;
   padding: 0;
   border: 0;
   border-radius: var(--r-xs);
@@ -1052,6 +1099,16 @@
   top: calc(var(--gap) + var(--cab-h) + 12px);
   bottom: auto;
 }
+/* Con poco ancho, al centro de la hoja y no de la ventana (la mitad de lo que ocupa el menú): así no lo tapa. */
+@media (min-width: 900px) and (max-width: 1240px) {
+  #root:has(.app:not(.side-closed)) ~ .toasts {
+    left: calc(50% + 140px);
+    width: max-content;
+  }
+  #root:has(.app:not(.side-closed)) ~ .toasts > .toast {
+    max-width: min(640px, 100vw - 324px);
+  }
+}
 .toast {
   position: relative;
   overflow: hidden;
@@ -1124,7 +1181,10 @@
 /* La paleta al DS: mismo papel, velo y sombra que el conmutador y el visor; los títulos de grupo se quedan. */
 .palette-overlay { background: var(--scrim); -webkit-backdrop-filter: var(--blur-scrim); backdrop-filter: var(--blur-scrim); animation: fade-in var(--t-quick) var(--ease-out); }
 .palette { border: 0; box-shadow: var(--sh-float); animation: rise-in var(--t-move) var(--ease-out); }
-.palette [cmdk-list] { scroll-padding-top: 6px; }
+/* Con ⌘K se abre muchas veces al día: está desde el primer cuadro. */
+.palette-overlay.by-key, .by-key > .palette { animation: none; }
+/* `stable`: al salir la barra, WebKit no reacomoda los renglones y quedaban debajo de ella. */
+.palette [cmdk-list] { scroll-padding-top: 6px; scrollbar-width: thin; }
 .palette [cmdk-group-heading] { position: sticky; top: 0; z-index: 1; background: var(--pop); }
 
 /* ===== v1 · Barrido (fase 5): iconos donde había glifos de texto ===== */
@@ -1132,10 +1192,8 @@
 .sys.is-fail > .ic { flex: none; margin-top: 2px; color: var(--err); }
 .cmd-icon { display: inline-grid; place-items: center; width: 18px; color: var(--muted); }
 .cmd-icon .ic { width: 14px; height: 14px; }
-.routine-icon { display: inline-grid; place-items: center; }
-.routine-icon .ic { width: 14px; height: 14px; }
-.chip .ic { width: 11px; height: 11px; vertical-align: -1px; }
-.chip.shared, .notice-error { display: inline-flex; align-items: center; gap: 4px; }
+
+.notice-error { display: inline-flex; align-items: center; gap: 4px; }
 .panel-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .panel-error > .ic { width: 16px; height: 16px; color: var(--err); }
 .pj-selbar-menu { position: relative; display: inline-flex; }

@@ -86,7 +86,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   const fmt = FORMATS.find((f) => f.value === format)!;
 
   return (
-    <div className="mm-card mm-carry" data-flip="carry" ref={ref} tabIndex={-1} role="region" aria-label="Llevar memoria">
+    <div className="surface mm-card mm-carry" data-flip="carry" ref={ref} tabIndex={-1} role="region" aria-label="Llevar memoria">
       <div className="mm-card-head">
         <Icon name="upload" small />
         <h3>
@@ -279,7 +279,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
 
   return (
     <div
-      className={`mm-card mm-bring${drag ? " is-drag" : ""}`}
+      className={`surface mm-card mm-bring${drag ? " is-drag" : ""}`}
       ref={ref}
       tabIndex={-1}
       role="region"
@@ -403,7 +403,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
           <p className="mm-summary">
             {preview.counts.total} {preview.counts.total === 1 ? "nota" : "notas"}: {preview.counts.new} {preview.counts.new === 1 ? "nueva" : "nuevas"}
             {preview.counts.known > 0 && ` · ${preview.counts.known} ya las sabe`}
-            {preview.counts.similar > 0 && ` · ${preview.counts.similar} se parecen a otras`}
+            {preview.counts.similar > 0 && ` · ${preview.counts.similar} ${preview.counts.similar === 1 ? "se parece a otra" : "se parecen a otras"}`}
             {preview.counts.risky > 0 && ` · ${preview.counts.risky} ${preview.counts.risky === 1 ? "esperará" : "esperarán"} tu visto bueno`}
             {preview.errors.includes("max") && " · solo las primeras 2000"}
             {preview.errors.includes("version") && " · viene de una Pilas más nueva"}
@@ -475,6 +475,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
                             <q>{clip(c.match.text, 90)}</q>
                           </span>
                         )}
+                        {c.truncated && <span className="mm-bring-match">Es muy larga: se guarda hasta aquí.</span>}
                         {c.flags.length > 0 && (
                           <span className="mm-bring-flag">
                             <Icon name="alert" small /> {c.flags.map((f) => f.label).join(", ")}: esperará tu visto bueno

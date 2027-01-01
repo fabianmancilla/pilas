@@ -11,21 +11,23 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { navigate } from "../../nav";
-import { runForce, runStop, type Run } from "../../work/api";
+import { runForce, runRpc, runStop, type Run } from "../../work/api";
 import { ACTIVE_STATES } from "../../pi/runViews";
+import { workingSince } from "../../work/since";
 import { countRunning, countText, isCommand, minutes, runningName, runningNow, runningState, runningWhen, steadyOrder, type BackgroundItem } from "../../work/running";
 import { stopBackground, useWork, waitBackground, type RunEntry } from "../../work/store";
 import { Filo, type FiloState } from "../Badge";
 import { Button, IconButton } from "../Button";
 import { Icon } from "../icons";
-import { useBump, useFlip, useLeave } from "../motion";
+import { reflow, useBump, useFlip, useLeave } from "../motion";
 import { notify } from "../toast";
-import { stepsOf } from "./Agents";
+import { stepsOf, Steer } from "./Agents";
 import { useSubagentSteps } from "./subagentSteps";
 import { useTick } from "./tick";
 import { clock } from "./time";
 import { StepRow } from "./Work";
 import "./running.css";
+import { Inline } from "../Inline";
 
 const NONE: BackgroundItem[] = [];
 const errorText = (e: unknown) => String((e as { message?: string })?.message ?? e);
@@ -60,6 +62,7 @@ function Detail({ it }: { it: BackgroundItem }) {
 
 export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run: Run; title: string; asking: boolean }) {
   const [open, setOpen] = useState(false);
+  const [steering, setSteering] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const stop = useWork((s) => s.stopping[`${run.id}/${it.id}`]);
   const [forcing, setForcing] = useState(false);
@@ -84,12 +87,20 @@ export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run
           {st === "ended" ? null : stop === "asking" ? (
             <span className="mr-wait">Deteniendo…</span>
           ) : (
-            <button type="button" className="linkbtn danger" aria-label={`Detener: ${name}`} onClick={() => void stopBackground(run.id, it)}>
-              Detener
-            </button>
+            <>
+              {it.canSteer !== false && !isCommand(it) && !steering && (
+                <button type="button" className="linkbtn" aria-label={`Corregir: ${name}`} onClick={() => reflow(row.current, () => setSteering(true))}>
+                  Corregir
+                </button>
+              )}
+              <button type="button" className="linkbtn danger" aria-label={`Detener: ${name}`} onClick={() => void stopBackground(run.id, it)}>
+                Detener
+              </button>
+            </>
           )}
         </span>
       </div>
+      {steering && st !== "ended" && <Steer name={name} send={(text) => runRpc(run.id, { type: "prompt", message: `/pilas-steer ${it.id} ${text}` })} onDone={() => reflow(row.current, () => setSteering(false))} />}
       {stop === "stuck" && st !== "ended" && (
         <div className="mr-force" role="alert">
           <span>
@@ -223,7 +234,7 @@ export function useRunningTasks(): { entry: RunEntry; items: BackgroundItem[] }[
       .sort(
         (a, b) =>
           Number(countRunning(b.items, now, b.entry.run.state === "needs_you").quiet > 0) - Number(countRunning(a.items, now, a.entry.run.state === "needs_you").quiet > 0) ||
-          (a.entry.run.startedAt ?? 0) - (b.entry.run.startedAt ?? 0),
+          workingSince(a.entry.run) - workingSince(b.entry.run),
       );
   }, [runs, background]);
 }
@@ -248,14 +259,14 @@ function TaskBlock({ entry, items, onClose }: { entry: RunEntry; items: Backgrou
         <button type="button" className="mr-title" onClick={() => (onClose(), navigate({ kind: "task", id: task.id }))}>
           {task.title}
         </button>
-        <span className="mr-when">{active ? clock(Date.now() - (run.startedAt ?? run.createdAt)) : "Ya contestó"}</span>
+        <span className="mr-when">{active ? clock(Date.now() - workingSince(run)) : "Ya contestó"}</span>
         {active && (
           <button type="button" className="linkbtn danger" disabled={stopping} onClick={() => void stop()}>
             {stopping ? "Deteniendo…" : "Detener tarea"}
           </button>
         )}
       </div>
-      {active && run.activity && <p className="mr-doing">{run.activity}</p>}
+      {active && run.activity && <p className="mr-doing"><Inline text={run.activity} /></p>}
       {items.length > 0 && <RunningList run={run} title={task.title} />}
     </section>
   );

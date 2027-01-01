@@ -11,13 +11,20 @@
 .conv { position: relative; container: conv / inline-size; }
 .stream.conv-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; padding: 18px 20px 28px; }
 .conv-col { --col: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); --rail: 58px; --prose: min(var(--col) - var(--rail), clamp(700px, 72cqi, 860px)); --fs: clamp(14px, 12.9px + 0.16cqi, 15.5px); max-width: var(--col); margin-inline: auto; display: grid; gap: 14px; font-size: var(--fs); }
-.me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in 240ms var(--ease-out) both; }
-.me > div { padding: 10px 15px; border-radius: var(--r-m); background: var(--pick); color: var(--text); font-size: var(--fs, 14px); line-height: 1.5; overflow-wrap: anywhere; }
-.me > small { font-size: var(--fs-meta); color: var(--faint); }
-.me.is-choice > div::before { content: "Elegiste: "; color: var(--text); font-weight: var(--w-name); }
+.me { justify-self: end; max-width: min(82%, 560px); display: grid; justify-items: end; gap: 3px; animation: rise-in var(--t-move) var(--ease-out) both; }
+
 .say { font-size: var(--fs, 14px); line-height: 1.65; color: var(--text); overflow-wrap: break-word; }
-:is(.say, .blk, .step) :not(pre) > code { padding: 0.1em 0.4em; border: 0; border-radius: var(--r-s); background: var(--hover); box-shadow: none; font: 0.86em var(--mono); color: var(--text-2); }
-.cv-caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; border-radius: 2px; background: var(--accent); animation: blink 1s steps(2) infinite; }
+/* El cursor va junto a la última palabra y no ocupa lugar: en su propio renglón, al terminar desaparecía y todo se movía. */
+.cv-caret, .say.is-live :is(
+  .md > :is(p, h1, h2, h3, h4):last-child,
+  .md > blockquote:last-child > p:last-child,
+  .md > :is(ul, ol):last-child > li:last-child:not(:has(> :is(p, ul, ol))),
+  .md > :is(ul, ol):last-child > li:last-child > p:last-child,
+  .md > :is(ul, ol):last-child > li:last-child > :is(ul, ol):last-child > li:last-child:not(:has(> :is(p, ul, ol))),
+  .md > .md-code:last-child code
+)::after { content: ""; display: inline-block; width: 7px; height: 15px; margin: 0 -9px 0 2px; vertical-align: -2px; border-radius: 2px; background: var(--accent); animation: blink var(--loop-caret) steps(2) infinite; }
+/* Aparte, solo si todavía no hay texto o lo último es una tabla o una raya. */
+.md:has(> :is(p, h1, h2, h3, h4, blockquote, ul, ol, .md-code):last-child) + .cv-caret { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
 .steps { display: grid; grid-auto-rows: minmax(min-content, auto); gap: 2px; min-width: 0; }
 .steps-head { width: calc(100% + 16px); min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: var(--r-m); background: none; color: var(--muted); font: var(--fs-body)/1.3 var(--font); text-align: left; cursor: pointer; }
@@ -57,7 +64,7 @@
 .out .cmd { display: block; margin-bottom: 4px; color: var(--text); }
 .out .cmd::before { content: "> "; color: var(--faint); }
 .out-foot { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: var(--fs-meta); color: var(--muted); }
-.wcard { display: grid; gap: 10px; min-width: 0; padding: 14px 18px 16px; border: 0; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); }
+.wcard { display: grid; gap: 10px; min-width: 0; padding: 14px 18px 16px; }
 .wcard-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-ui); color: var(--text-2); }
 .wcard-head > .ic { color: var(--muted); }
 .wcard-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-name); color: var(--text); }
@@ -73,23 +80,27 @@
 .wdiff > .d-add::before { content: "+"; }
 .wdiff > .d-del::before { content: "−"; }
 .wdiff > .d-ctx::before { content: " "; }
-.prev { margin: 0; padding: 8px 10px; border-radius: var(--r-m); background: var(--sunken); box-shadow: var(--sh-well); font-size: var(--fs-ui); line-height: 1.5; color: var(--text-2); }
 
 .wcard.is-fail .wcard-head > .ic { color: var(--err); }
 .wcard-acts { display: flex; justify-content: flex-end; align-items: center; gap: 14px; flex-wrap: wrap; }
-.wcard-acts .note { margin-right: auto; font-size: var(--fs-meta); color: var(--muted); }
+
 .wcard.is-need { box-shadow: var(--sh-md); }
-.wcard.is-need .why { margin: 0; font-size: var(--fs-ui); color: var(--text-2); }
-.resolved { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: var(--fs-ui); color: var(--muted); }
-.resolved .ic { color: var(--ok); }
-.resolved.no .ic { color: var(--err); }
-.resolved .tag { height: 20px; font-size: var(--fs-meta); }
+
 .sys { display: flex; align-items: center; gap: 8px; justify-content: center; font-size: var(--fs-ui); color: var(--muted); }
 .sys::before, .sys::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--hairline); }
 .sys.is-fail { color: var(--err); }
 .conv-dock { position: relative; padding: 10px 20px 14px; border-top: 1px solid var(--hairline); }
 .conv-dock-in { max-width: min(100cqi - clamp(32px, 8cqi, 112px), 1000px); margin-inline: auto; padding-left: 58px; display: grid; gap: 10px; }
-.plan-dots { display: inline-flex; gap: 3px; margin-left: 2px; vertical-align: 1px; }
+.plan-dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: 1px; }
+.plan-peek { margin: 0 -4px; padding: 2px 4px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; cursor: pointer; }
+.plan-peek:is(:hover, :has(+ :popover-open)) { background: var(--hover); color: var(--text); }
+.plan-peek:focus-visible { outline-offset: -2px; }
+.plan-pop { position: fixed; inset: auto auto anchor(top) anchor(left); margin: 0 0 8px; width: min(340px, 90vw); max-height: 50vh; overflow: auto; padding: 14px 12px 10px; border: 0; border-radius: var(--r-m); background: var(--pop); box-shadow: var(--sh-md); color: var(--text); white-space: normal; transform-origin: 0 100%; opacity: 0; transform: translateY(4px) scale(0.985); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in), display var(--t-out) allow-discrete; }
+.plan-pop:popover-open { opacity: 1; transform: none; transition: opacity var(--t-quick) var(--ease-out), transform var(--t-quick) var(--ease-out), display var(--t-quick) allow-discrete; }
+@starting-style { .plan-pop:popover-open { opacity: 0; transform: translateY(6px) scale(0.97); } }
+.plan-pop h3 { display: flex; justify-content: space-between; margin: 0 6px 10px; font: var(--w-title) var(--fs-ui)/1.3 var(--font); }
+.plan-pop h3 span { color: var(--muted); font-weight: var(--w-read); font-variant-numeric: tabular-nums; }
+.plan-pop .ctx-plan { gap: 8px; }
 .plan-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-line); }
 .plan-dots i.is-on { background: var(--accent); }
 .plan-dots i.is-now { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-line); }
@@ -111,13 +122,7 @@
 .outview-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px 20px; border-bottom: 1px solid var(--hairline); }
 .outview-head b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-name) var(--fs-body) var(--font); }
 .outview .out { flex: 1 1 auto; margin: 14px 20px 20px; overflow: auto; box-shadow: var(--sh-well); }
-.ctx-sec .now-row { cursor: default; }
-.ctx-file { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px; font-size: var(--fs-ui); }
-.ctx-file .ctx-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-ui) var(--mono); color: var(--text-2); }
-.ctx-file > .ic { color: var(--muted); }
-.ctx-mem { padding: 4px 6px 6px; font-size: var(--fs-ui); color: var(--text-2); display: grid; gap: 6px; }
-.ctx-mem q { quotes: "«" "»"; }
-.ctx-foot { padding: 10px 6px 4px; font-size: var(--fs-meta); color: var(--muted); }
+
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .step > .rc { display: grid; place-items: center; width: 14px; color: var(--faint); }
 .step > .rc .ic { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
@@ -130,18 +135,21 @@
 .out--text { font: var(--fs-ui)/1.5 var(--font); }
 .step .t.is-wait { font: var(--w-name) var(--fs-meta) var(--font); color: var(--warn); }
 .step-detail .tool-shot { margin-top: 6px; }
-.step-detail .tool-shot.is-big { max-height: none; cursor: zoom-out; }
 .conv-col > .chat-more { justify-self: center; }
 .conv-col > .empty { text-align: center; }
 .wcard .dlg-text { width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-m); background: var(--well-bg); box-shadow: var(--sh-well); font: var(--fs-body)/1.45 var(--font); resize: vertical; }
 .say > :first-child { margin-top: 0; }
 .say > :last-child { margin-bottom: 0; }
-.conv-dock .composer-note { padding: 0; border: 0; }
+
 .more-menu { position: relative; display: inline-flex; }
 .compose textarea { overflow-y: auto; scrollbar-width: thin; }
 .compose textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compose-foot > * { flex: none; }
 .compose-foot > .model-select { flex: 0 1 auto; min-width: 0; }
+/* Sin lugar (la Ficha abierta en una ventana chica), primero se lee quién trabaja: la memoria queda en su ícono. */
+@container conv (max-width: 420px) {
+  .compose-foot > .mem-mode .select-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .conv-col, .conv-dock-in { grid-template-columns: minmax(0, 1fr); }
 
 /* ===== Horas en la conversación (docs/UX-CONVERSACION.md §12) =====
@@ -156,7 +164,7 @@
 .tp-t > span { display: block; font-family: var(--font); }
 .tp-g:hover > .tp-t { color: var(--muted); }
 .conv-scroll:has(> .away-bar) .tp-t { top: 44px; }
-.tp-b { grid-column: 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-l); }
+.tp-b { grid-column: 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(min-content, auto); border-radius: var(--r-l); }
 .day-sep { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: var(--fs-meta); font-weight: var(--w-read); color: var(--muted); }
 .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .gap-sep { display: grid; grid-template-columns: 48px auto minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; font: var(--fs-meta) var(--mono); color: var(--muted); }
@@ -175,7 +183,7 @@
 
 /* ===== Agentes en la conversación (§12): la figura con su estado; quién, qué se le encargó y cuánto lleva; lo que hace
    ahora, que al terminar se vuelve lo que entregó. El renglón de abajo mide lo mismo mientras trabaja: no brinca. ===== */
-.sa-group { display: grid; gap: 8px; padding: 12px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); }
+.sa-group { display: grid; gap: 8px; padding: 12px; }
 .sa-group.is-one { padding: 6px; }
 .sa-ghead { display: flex; align-items: center; gap: 8px; padding: 2px 4px; font-size: var(--fs-ui); color: var(--text-2); }
 .sa-ghead > .ic { color: var(--muted); }
@@ -227,7 +235,9 @@
 @container conv (max-width: 460px) {
   .sa-line { flex-wrap: wrap; }
   .sa-line > :first-child { flex-basis: 100%; }
-  .sa-acts { margin-left: auto; }
+  .sa-acts { margin-left: auto; max-width: 100%; }
+  .sa-toggle { min-width: 0; }
+  .sa-toggle:disabled { display: none; }
   .sa-steer { grid-template-columns: minmax(0, 1fr) auto; }
   .sa-steer textarea { grid-column: 1 / -1; }
   .sa-steer .btn:first-of-type { justify-self: end; }
@@ -257,7 +267,7 @@
 .tp:is(.k-edit, .k-agents) { padding: 10px 0 8px; }
 .tp.k-steps:is(.after-say, .after-user) { padding-top: 6px; }
 .day-sep { margin-left: var(--rail, 58px); }
-.tp-b > :is(.steps, .say, .say-why, .sys) { max-width: var(--prose); }
+.tp-b > :is(.steps, .say-why, .sys) { max-width: var(--prose); }
 .tp-b > .me { margin-right: max(0px, calc(100% - var(--prose))); }
 
 /* El texto del modelo: escala con intención; las palabras no se parten («Densi/dad») */
@@ -278,8 +288,8 @@
 .say .md strong { font-weight: var(--w-strong); color: var(--text); }
 .say .md blockquote { margin: 0 0 0.9em; padding: 0 0 0 14px; border-left: 2px solid var(--border); color: var(--text-2); }
 .say .md hr { margin: 1.4em 0; border-top-color: var(--hairline); }
-.say:has(.md-table, .md-code) { max-width: none; }
-.say:has(.md-table, .md-code) .md > :not(.md-table, .md-code) { max-width: var(--prose); }
+/* Las tablas y el código usan toda la columna; el texto, su medida. */
+.say .md > :not(.md-table, .md-code) { max-width: var(--prose); }
 .say .md-table { margin: 1em 0 1.1em; overflow-x: auto; }
 .say .md table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.93em; line-height: 1.5; }
 .say .md :is(th, td) { padding: 9px 14px 9px 0; border: 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; background: none; }
@@ -295,10 +305,11 @@
 
 /* Pasos: lo que tardó, tenue; la hora va en el riel */
 .steps-head .sum { color: var(--muted); }
+.steps-head .sum b { font-weight: inherit; color: var(--text-2); }
 .steps-head .t, .step .t { font-size: var(--fs-meta); color: var(--faint); }
 
 /* Visor de cambios y archivos, sin marco: el encabezado es un renglón y el código va directo */
-.wview { display: grid; gap: 6px; min-width: 0; }
+.wview { display: grid; grid-auto-rows: minmax(min-content, auto); gap: 6px; min-width: 0; }
 .wview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: 30px; font-size: var(--fs-body); color: var(--text-2); }
 .wview-head > .ic { flex: none; color: var(--muted); }
 /* Con poco ancho se corta primero la carpeta: el nombre del archivo se queda a la vista. */
@@ -372,7 +383,6 @@
 .att-chips, .att-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .att-chips { margin-bottom: 8px; }
 .att-sent { justify-content: flex-end; }
-.me > .att-sent { padding: 0; border-radius: 0; background: none; }
 .att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-xs); font: var(--fs-ui) var(--font); color: var(--text-2); }
 .att-chip.is-image { padding-left: 3px; }
 .att-chip img { width: 24px; height: 24px; flex: none; border-radius: var(--r-s); object-fit: cover; }
@@ -388,12 +398,12 @@
 .att-warn { font-size: var(--fs-meta); color: var(--warn-ink); }
 .compose-tools { display: flex; gap: 2px; }
 .compose .iconbtn.cbtn.cbtn--tool:hover { color: var(--text); }
-.compose.is-drop textarea, .quick-add-box.is-drop .quick-add { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.compose.is-drop textarea { outline: 2px dashed var(--accent); outline-offset: 2px; }
 
 /* Visor (src/ui/work/Visor.tsx): los archivos que menciona o entrega el agente, como tarjetas; un clic
    los abre en el panel de vista previa. */
 .vf-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 2px; }
-.vf-card { display: inline-flex; align-items: center; gap: 10px; max-width: 300px; min-width: 0; padding: 8px 14px 8px 8px; border: 0; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-xs); font: var(--fs-ui) var(--font); color: var(--text-2); text-align: left; cursor: pointer; }
+.vf-card { display: inline-flex; align-items: center; gap: 10px; max-width: 300px; min-width: 0; padding: 8px 14px 8px 8px; border: 0; box-shadow: var(--sh-xs); font: var(--fs-ui) var(--font); color: var(--text-2); text-align: left; cursor: pointer; }
 .vf-card:hover { color: var(--text); }
 .vf-thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); }
 .vf-card.is-image { flex-direction: column; align-items: stretch; gap: 6px; width: 200px; padding: 4px 4px 8px; }
@@ -407,7 +417,6 @@
 .md :is(a, .md-noimg) > .ic { vertical-align: -2px; }
 .md code.md-file { text-decoration: underline dotted; text-underline-offset: 3px; }
 .md code.md-file:hover { color: var(--text); }
-
 
 /* ===== v1 · El lienzo (fase 2): dos voces, traza en el riel, barra de escribir flotante ===== */
 /* La conversación más ancha (80 % del lienzo, 680–960 px); lo ancho (tablas, código) sigue en su caja. */
@@ -441,7 +450,21 @@
 }
 /* Dos voces: la tuya, un bloque de tinta a la derecha con tu etiqueta; la de Pilas, su marca sobre prosa plana. */
 .me { max-width: min(76%, 640px); gap: 5px; }
-.me > div { padding: 11px 16px 12px; border-radius: var(--r-m); box-shadow: var(--sh-xs); font-weight: var(--w-read); font-size: 1em; background: var(--me-bg); color: var(--me-ink); }
+.me-b { max-width: 100%; padding: 11px 16px 12px; border-radius: var(--r-m); box-shadow: var(--sh-xs); font-weight: var(--w-read); font-size: 1em; line-height: 1.5; background: var(--me-bg); color: var(--me-ink); }
+/* Tus renglones se quedan como los escribiste. */
+.me-b > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.me-b.is-cut > p { max-height: 10lh; overflow: hidden; -webkit-mask: linear-gradient(#000 calc(100% - 2.5lh), transparent); mask: linear-gradient(#000 calc(100% - 2.5lh), transparent); }
+.me-b > .linkbtn { margin-top: 8px; color: inherit; }
+/* Lo que Pilas le puso antes: a la mano, fuera de tu voz. */
+.me-from { padding: 2px 4px; color: var(--muted); font: var(--w-read) var(--fs-meta)/1.3 var(--font); }
+.me-with { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted); font: var(--w-read) var(--fs-meta)/1.3 var(--font); cursor: pointer; }
+.me-with:hover { color: var(--text); }
+.me-with > .ic { transition: transform var(--t-move) var(--ease-out); }
+.me-with[aria-expanded="true"] > .ic { transform: rotate(180deg); }
+.me-lead { max-width: 100%; }
+.me-lead > dl { display: grid; gap: 2px; margin: 0; padding: 2px 12px; border-right: 2px solid var(--border); font-size: var(--fs-ui); line-height: 1.5; color: var(--text-2); }
+.me-lead dt { font: var(--w-name) var(--fs-meta)/1.5 var(--font); color: var(--muted); }
+.me-lead dd { max-height: 14lh; margin: 0 0 6px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .who { display: flex; align-items: center; gap: 6px; font: var(--w-name) var(--fs-meta)/1 var(--font); color: var(--muted); }
 /* La marca de Pilas va quieta sobre la prosa, con aire arriba y abajo (no se pega al primer renglón). */
 .who.pilas { gap: 7px; margin: 6px 0; color: var(--text); }
@@ -451,8 +474,7 @@
 .tp-b { gap: 8px; }
 .tp-b > .who + * { margin-top: 0; }
 /* Barra de escribir flotante: una cápsula de vidrio sobre la conversación, que se desvanece antes de llegar a ella. */
-/* Sin el anclaje del navegador: al plegar un turno subía la vista entera (WebView2; WKWebView no lo tiene). La
-   conversación cuida su lugar sola (chat.tsx). */
+/* Sin el anclaje del navegador: al plegar un turno subía la vista entera. La conversación cuida su lugar sola (chat.tsx). */
 .stream.conv-scroll { padding-top: calc(var(--cab-pad, 0px) + 18px); padding-bottom: 190px; overflow-anchor: none; }
 .conv-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 44px 20px 10px; border-top: 0; pointer-events: none; }
 .conv-dock-in { pointer-events: auto; gap: 8px; }
@@ -484,7 +506,7 @@
 
 /* Decisión: la pregunta que te espera. Es la única tarjeta con color de la conversación, y el tamaño de la pregunta manda;
    el durazno va solo en su ícono. Las opciones, píldoras con radio y su razón. */
-.dec { display: grid; gap: 12px; min-width: 0; padding: 18px 20px 16px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
+.dec { display: grid; gap: 12px; min-width: 0; padding: 18px 20px 16px; box-shadow: var(--sh-md); animation: rise-in var(--t-move) var(--ease-out) both; }
 .dec-head { display: flex; align-items: center; gap: 8px; }
 .dec-left { display: inline-flex; align-items: center; gap: 4px; font: var(--w-name) var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; color: var(--warn-ink); }
 .dec-q { margin: 0 0 6px; font: var(--w-lead) var(--fs-lead)/1.2 var(--font); letter-spacing: var(--ls-hero); text-wrap: balance; color: var(--text); overflow-wrap: anywhere; }
@@ -526,12 +548,12 @@
 .permit-acts { display: flex; gap: 8px; }
 
 /* Turno: una línea quieta arriba (cuándo, cuánto, cuántos pasos, cuántos archivos) que pliega todo el turno. */
-.turn { display: grid; }
+.turn { display: grid; grid-template-columns: minmax(0, 1fr); }
 .turn + .turn { margin-top: 6px; }
 .turn-cap { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0; border: 0; background: none; color: var(--faint); font: var(--fs-meta)/1 var(--font); text-align: left; cursor: pointer; }
 .turn-cap:hover { color: var(--muted); }
 .turn-cap b { font-weight: var(--w-name); color: var(--muted); }
-.turn-cap > span { white-space: nowrap; }
+.turn-cap > span:not(.rule) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-cap .rule { flex: 1; height: 1px; background: var(--hairline); }
 .turn-cap .ic { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform var(--t-quick) var(--ease-out); }
 .turn.open .turn-cap .ic { transform: none; }
@@ -591,7 +613,7 @@
 .load-btn .on { stroke: var(--text-2); stroke-linecap: round; }
 .load-btn.is-full .on { stroke: var(--warn); }
 /* El resumen para seguir en otra ya está: lo último de la conversación. */
-.handoff { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 8px 0 0 58px; padding: 12px 12px 12px 18px; border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); animation: rise-in var(--t-move) var(--ease-out); }
+.handoff { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 8px 0 0 58px; padding: 12px 12px 12px 18px; animation: rise-in var(--t-move) var(--ease-out); }
 .handoff p { flex: 1 1 260px; margin: 0; font-size: var(--fs-ui); color: var(--text-2); }
 /* Buscar aquí y el índice de turnos (ConvFind.tsx): vidrio en la esquina, donde estaba la pila. */
 .find { position: absolute; top: calc(var(--cab-pad, 0px) + 10px); right: 14px; z-index: 6; display: flex; flex-direction: column; width: min(420px, calc(100% - 28px)); max-height: max(180px, calc(100% - var(--cab-pad, 0px) - 210px - var(--tray-h, 0px))); border-radius: var(--r-l); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--sh-float); transform-origin: 100% 0; animation: find-open var(--t-move) var(--ease-out); }
@@ -632,6 +654,9 @@
 .deliver .lbl { font-weight: var(--w-name); color: var(--text-2); }
 .deliver code { max-width: 280px; padding: 2px 6px; border-radius: var(--r-s); background: var(--hover); font: var(--w-read) var(--fs-meta) var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .deliver .linkbtn { margin-left: auto; }
+.deliver .proof { flex-basis: 100%; margin: -2px 0 0; font-size: var(--fs-meta); }
+.deliver > .ic ~ .proof { margin-left: 22px; }
+.deliver .proof.is-fail { color: var(--err-ink); }
 
 /* ===== v1 · Presencia (fase 3) ===== */
 /* En silencio: la línea de estado lo dice en ámbar (mono, tabular); a los 4 min, «¿se colgó?» más fuerte. */
@@ -640,3 +665,8 @@
 .sline .what { display: flex; align-items: center; gap: 6px; }
 .sline .what > :is(.act, b) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sline .quiet.hard { color: var(--err); }
+/* El paso del plan cabe entero o no sale, con todo y su punto. */
+.sline .act-plan { display: inline-block; }
+/* Sin lugar para todo se quita entero lo del final, primero la hora y luego las líneas: un número cortado se lee como otro. */
+.sline .what:has(> .give) { flex-wrap: wrap; align-content: start; height: 1lh; gap: 0 6px; overflow: hidden; }
+.sline .what > .give { flex: none; white-space: nowrap; }

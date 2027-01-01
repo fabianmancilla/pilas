@@ -6,7 +6,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
-import { fmtAgo, toastError } from "../components/ui";
+import { fmtAgo, fmtSince, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { Button, cantRead, Empty, IconButton, notify, Select, Tag, useFlip, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
 import { Icon } from "../ui/icons";
@@ -141,14 +141,18 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
     setBusy(false);
   };
   const newDescription = d.action === "improve" && d.description && d.description !== d.beforeDescription ? d.description : null;
+  const show = open ? "Ocultar" : d.action === "create" ? "Ver los pasos" : "Ver qué cambia";
   return (
-    <article className="sk-card is-calm" data-flip={d.id} aria-label={`${kind.tag}: ${d.name}`}>
+    <article className="surface sk-card is-calm" data-flip={d.id} aria-label={`${kind.tag}: ${d.name}`}>
       <header className="sk-card-head">
         <span className="sk-kind">{kind.tag}</span>
         <h3>{d.name}</h3>
         <span className="sk-place">{placeOf(d)}</span>
       </header>
-      <p className="sk-why">{d.why}</p>
+      <p className="sk-why">
+        {d.why}
+        {d.from.title && <span className="muted"> De «{d.from.title}».</span>}
+      </p>
       {d.action === "create" && d.description && <p className="sk-desc">{d.description}</p>}
       {d.flags && d.flags.length > 0 && (
         <p className="sk-stale">
@@ -195,16 +199,16 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
       )}
       <footer className="sk-card-foot">
         {d.action !== "retire" && (
-          <button type="button" className="linkbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            {open ? "Ocultar" : d.action === "create" ? "Ver los pasos" : "Ver qué cambia"}
+          <button type="button" className="linkbtn" aria-expanded={open} aria-label={`${show}: ${d.name}`} onClick={() => setOpen((v) => !v)}>
+            {show}
           </button>
         )}
         <span className="sk-gap" />
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>
+        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Descartar: ${d.name}`} onClick={() => void decide(false)}>
           Descartar
         </Button>
         {!d.stale && (
-          <Button size="sm" variant="primary" sending={busy} onClick={() => void decide(true)}>
+          <Button size="sm" variant="primary" sending={busy} aria-label={`${kind.button}: ${d.name}`} onClick={() => void decide(true)}>
             {kind.button}
           </Button>
         )}
@@ -249,7 +253,7 @@ function DiffLines({ lines }: { lines: ReturnType<typeof editLines> }) {
 
 /** Con una sola vez no hay nada que promediar. */
 const helpText = (s: Skill) => (s.judged && s.judged > 1 ? ` · ayudó en ${s.helped} de ${s.judged} conversaciones` : "");
-const usedText = (s: Skill) => (s.uses ? `${s.uses === 1 ? "usado una vez" : `usado ${s.uses} veces`}${s.lastUsed ? `, ${fmtAgo(s.lastUsed)}` : ""}` : "sin usar todavía");
+const usedText = (s: Skill) => (s.uses ? `${s.uses === 1 ? "usado una vez" : `usado ${s.uses} veces`}${s.lastUsed ? `, ${fmtSince(s.lastUsed)}` : ""}` : "sin usar todavía");
 
 export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> }) {
   const project = s.project?.id;
@@ -296,7 +300,7 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
           <Select
             size="sm"
             variant="quiet"
-            ariaLabel="Vale para"
+            ariaLabel={`Para qué vale: ${s.name}`}
             title="Para qué vale: todos tus proyectos o solo uno"
             value={project ?? "*"}
             onChange={(v) => move(v === "*" ? undefined : v)}
@@ -304,8 +308,8 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
             options={[{ value: "*", label: "Para todo (todos los proyectos)", short: "Para todo", icon: "tray" as const }, ...places.map((p) => ({ value: p.id, label: p.name, short: "Solo aquí", icon: "folder" as const }))]}
           />
         )}
-        <IconButton icon="open" label="Abrir el archivo" onClick={() => void openPath(s.file).catch(toastError)} />
-        {!s.shared && <IconButton icon="x" label="Quitar" onClick={() => void remove()} />}
+        <IconButton icon="open" label="Abrir el archivo" aria-label={`Abrir el archivo: ${s.name}`} onClick={() => void openPath(s.file).catch(toastError)} />
+        {!s.shared && <IconButton icon="x" label="Quitar" aria-label={`Quitar: ${s.name}`} onClick={() => void remove()} />}
       </div>
     </div>
   );
@@ -321,8 +325,8 @@ function Group({ title, project, skills, end, empty, reload }: { title: string; 
       end={
         <span className="sk-end">
           {end}
-          {skills.length > 0 && !take && (
-            <Button size="sm" variant="ghost" icon="upload" title="Los guarda en un archivo para otra persona u otra computadora" onClick={() => setTake(true)}>
+          {skills.length > 0 && (
+            <Button size="sm" variant="ghost" icon="upload" aria-expanded={take} className={take ? "is-pressed" : undefined} title="Los guarda en un archivo para otra persona u otra computadora" onClick={() => setTake((v) => !v)}>
               Llevar
             </Button>
           )}
@@ -335,6 +339,16 @@ function Group({ title, project, skills, end, empty, reload }: { title: string; 
         <SkillRow key={s.file} s={s} reload={reload} />
       ))}
     </ViewSection>
+  );
+}
+
+/** Lo que pesan en cada mensaje. `own`: en este proyecto, contando los que valen para todo. */
+function Cost({ n, own }: { n?: number; own?: boolean }) {
+  if (!n) return null;
+  return (
+    <span className="sk-hint" title={`Nombre y descripción de cada uno van en todos los mensajes${own ? " de este proyecto, y también los que valen para todo" : ""}; los pasos, solo cuando hacen falta`}>
+      unos {n} tokens por mensaje{own && ", con los de todo"}
+    </span>
   );
 }
 
@@ -353,15 +367,13 @@ function Have({ data, reload }: { data: SkillsOverview; reload: () => Promise<vo
         empty="Ninguno todavía. Pídele a Pilas «guarda esto como skill» cuando algo salga bien."
         end={
           <>
-            <span className="sk-hint" title="Nombre y descripción de cada uno van en todos los mensajes; los pasos, solo cuando hacen falta">
-              unos {data.tokens.general} tokens por mensaje
-            </span>
+            <Cost n={data.tokens.general} />
             <BringSkills onDone={reload} />
           </>
         }
       />
       {[...projects].sort(([a], [b]) => a.localeCompare(b)).map(([name, list]) => (
-        <Group key={name} title={name} project={list[0].project?.id} skills={list} reload={reload} />
+        <Group key={name} title={name} project={list[0].project?.id} skills={list} reload={reload} end={<Cost n={data.tokens.projects[list[0].project?.id ?? ""]} own />} />
       ))}
       <ViewSection title="Vienen con Pilas" count={data.shipped.length}>
         {data.shipped.map((s) => (
@@ -373,7 +385,7 @@ function Have({ data, reload }: { data: SkillsOverview; reload: () => Promise<vo
               <p className="sk-desc">{s.description}</p>
             </div>
             <div className="sk-row-end">
-              <IconButton icon="open" label="Abrir el archivo" onClick={() => void openPath(s.file).catch(toastError)} />
+              <IconButton icon="open" label="Abrir el archivo" aria-label={`Abrir el archivo: ${s.name}`} onClick={() => void openPath(s.file).catch(toastError)} />
             </div>
           </div>
         ))}
@@ -435,7 +447,7 @@ function GoneRow({ g, reload }: { g: GoneSkill; reload: () => Promise<void> }) {
           <span>{g.name}</span>
         </div>
         <p className="sk-meta">
-          {placeOf({ scope: g.scope, project: g.project })} · {GONE[g.why] ?? "ya no está"} {fmtAgo(g.at)}
+          {placeOf({ scope: g.scope, project: g.project })} · {GONE[g.why] ?? "ya no está"} {fmtSince(g.at)}
         </p>
       </div>
       <div className="sk-row-end">

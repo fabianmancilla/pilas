@@ -5,9 +5,11 @@
  * nuevos y las capturas— y se decide: deshacer o volver a aplicar (todo o por archivo) y con qué
  * intento quedarse. También los diálogos de *Otro intento* y *Descartar*.
  */
-import { cantRead, Dialog, Empty, useRetry } from "../ui";
+import { cantRead, Dialog, Empty, Tag, IconButton, useRetry, glide } from "../ui";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons";
+import { ViewSection } from "../ui/View";
+import { isField } from "../ui/focus";
 import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
@@ -30,7 +32,7 @@ import {
 } from "../work/api";
 import { GitSection } from "./GitSection";
 import { lineComment } from "../work/at";
-import { inReadingOrder } from "../work/reading";
+import { inReadingOrder, markRead, tierOf, useRead } from "../work/reading";
 import { useWork } from "../work/store";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect } from "../work/models";
@@ -39,6 +41,9 @@ import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { Markdown } from "../components/Markdown";
 import { toast, toastError } from "../components/ui";
+import { num } from "../ui/work/time";
+import { base } from "../ui/work/Turn";
+import { ToolShot } from "../ui/work/Work";
 
 export const shortPath = (p: string) => p.replace(/^C:\\Users\\[^\\]+/i, "~");
 
@@ -100,17 +105,17 @@ export function ChangesSummary({ files, onOpen }: { files: FileChange[] | null; 
   const c = counts(files);
   return (
     <div className="changed-files">
-      <button className="link" onClick={onOpen} title="Ver las diferencias en Resultados">
+      <button type="button" className="linkbtn" onClick={onOpen} title="Ver las diferencias en Cambios">
         {files.length === 1 ? "1 archivo cambiado" : `${files.length} archivos cambiados`}
       </button>
       <span className="delta">
-        +{added} −{removed}
+        +{num(added)} −{num(removed)}
       </span>
-      {c.applied === 0 && c.undone > 0 && <span className="chip">deshechos</span>}
+      {c.applied === 0 && c.undone > 0 && <Tag small>deshechos</Tag>}
       {shared > 0 && (
-        <span className="chip shared" title="Pilas ordenó los cambios para que no se pisaran (cada tarea leyó lo de la otra antes de cambiarlo). Revisa que juntos tengan sentido.">
-          <Icon name="alert" small /> {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
-        </span>
+        <Tag small tone="attn" icon="alert" title="Pilas ordenó los cambios para que no se pisaran (cada tarea leyó lo de la otra antes de cambiarlo). Revisa que juntos tengan sentido.">
+          {shared === 1 ? "1 archivo también lo cambió otra tarea" : `${shared} archivos también los cambió otra tarea`}
+        </Tag>
       )}
     </div>
   );
@@ -251,7 +256,7 @@ function DiffView({ review, path, comments }: { review: FileReview; path: string
       <div className="doc-view">
         <div className="doc-bar">
           <span className="muted">Archivo nuevo</span>
-          <button className="link" onClick={() => setRaw(true)}>
+          <button type="button" className="linkbtn" onClick={() => setRaw(true)}>
             ver como diferencias
           </button>
         </div>
@@ -263,7 +268,7 @@ function DiffView({ review, path, comments }: { review: FileReview; path: string
     <div className="diff-view">
       {doc && (
         <div className="doc-bar">
-          <button className="link" onClick={() => setRaw(false)}>
+          <button type="button" className="linkbtn" onClick={() => setRaw(false)}>
             ver el documento
           </button>
         </div>
@@ -280,7 +285,7 @@ function DiffView({ review, path, comments }: { review: FileReview; path: string
           )}
         </div>
       ))}
-      {review.omitted > 0 && <div className="muted small">… y {review.omitted} líneas más (muy grande para mostrarlo aquí: ábrelo en tu editor).</div>}
+      {review.omitted > 0 && <div className="muted small">… y {review.omitted} {review.omitted === 1 ? "línea" : "líneas"} más (muy grande para mostrarlo aquí: ábrelo en tu editor).</div>}
     </div>
   );
 }
@@ -294,9 +299,14 @@ function FileCard({
   busy,
   onRevert,
   comments,
+  read,
+  onRead,
 }: {
   run: Run;
   f: FileChange;
+  /** Ya lo viste como está ahora. */
+  read: boolean;
+  onRead: () => void;
   open: boolean;
   onToggle: () => void;
   canAct: boolean;
@@ -323,40 +333,46 @@ function FileCard({
   }, [open, run.id, f.key, rev, f.state]);
   const st = f.state;
   const gone = f.created && st === "undone";
+  const path = relPath(f.path, run.cwd).replace(/\\/g, "/");
+  const cut = path.lastIndexOf("/") + 1;
   return (
-    <div className={`file-card${st ? ` fs-${st}` : ""}`}>
+    <div className={`file-card${st ? ` fs-${st}` : ""}${read ? " is-read" : tierOf(path) === "auto" ? " is-auto" : ""}`} data-file={f.key}>
       <div className="file-head">
         <button className="file-toggle" aria-expanded={open} onClick={onToggle} title={f.path}>
-          {open ? "▾" : "▸"} <span className="mono">{relPath(f.path, run.cwd)}</span>
+          <Icon name="chev" small className="chev" /> <span className="mono">
+            <span>{path.slice(0, cut)}</span>
+            <b>{path.slice(cut)}</b>
+          </span>
         </button>
-        <span className="delta">{f.created ? "nuevo" : `+${f.added} −${f.removed}`}</span>
+        <span className="delta">{f.created ? `nuevo · +${num(f.added)}` : `+${num(f.added)} −${num(f.removed)}`}</span>
         {f.edits > 1 && <span className="muted">{f.edits} cambios</span>}
         {st && st !== "applied" && (
-          <span className={`chip fs-chip ${st}`} title={f.why ?? undefined}>
+          <Tag small tone={st === "undone" ? undefined : st === "partial" ? "on" : "attn"} title={f.why ?? undefined}>
             {FILE_STATE_LABEL[st]}
-          </span>
+          </Tag>
         )}
         {f.also.map((o) => (
-          <button key={o.runId} className="chip shared" title={`Ir a «${o.title}» (${RUN_STATE_LABEL[o.state] ?? o.state})`} onClick={() => navigate({ kind: "task", id: o.taskId })}>
+          <Tag key={o.runId} small tone="attn" title={`Ir a «${o.title}» (${RUN_STATE_LABEL[o.state] ?? o.state})`} onClick={() => navigate({ kind: "task", id: o.taskId })}>
             también «{o.title.length > 28 ? `${o.title.slice(0, 27)}…` : o.title}»
-          </button>
+          </Tag>
         ))}
         <span className="spacer" />
         {canAct && (st === "applied" || st === "partial") && (
-          <button className="mini" disabled={busy} onClick={() => onRevert(false)} title="Deshacer los cambios de este intento en este archivo (lo demás del archivo se queda)">
+          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Deshacer los cambios de ${base(f.path)}`} onClick={() => onRevert(false)} title="Deshacer los cambios de este intento en este archivo (lo demás del archivo se queda)">
             Deshacer
-          </button>
+          </Button>
         )}
         {canAct && (st === "undone" || st === "partial") && (
-          <button className="mini" disabled={busy} onClick={() => onRevert(true)} title="Volver a aplicar los cambios de este intento en este archivo">
+          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Volver a aplicar los cambios de ${base(f.path)}`} onClick={() => onRevert(true)} title="Volver a aplicar los cambios de este intento en este archivo">
             Volver a aplicar
-          </button>
+          </Button>
         )}
-        <button className="mini ghost" disabled={gone} title={gone ? "Ya no existe (se deshizo)" : `${f.path}\nMostrar en la carpeta`} onClick={() => void revealItemInDir(f.path).catch(toastError)}>
-          Mostrar
-        </button>
+        <IconButton icon="folder" disabled={gone} label={gone ? "Ya no existe: se deshizo" : `Ver ${base(f.path)} en su carpeta`} onClick={() => void revealItemInDir(f.path).catch(toastError)} />
+        <Button size="sm" variant="ghost" icon={read ? "check" : "circle"} aria-label={`Visto: ${base(f.path)}`} aria-pressed={read} onClick={onRead} title={read ? "Volver a dejarlo por ver" : "Ya lo vi: se cierra y sigue el que falta"} data-kbd="V">
+          Visto
+        </Button>
       </div>
-      {open && (err ? <div className="muted small file-err">{err}</div> : review ? <DiffView review={review} path={relPath(f.path, run.cwd).replace(/\\/g, "/")} comments={comments} /> : <div className="muted small file-err">Cargando…</div>)}
+      {open && (err ? <div className="muted small file-err">{err}</div> : review ? <DiffView review={review} path={path} comments={comments} /> : <div className="muted small file-err">Cargando…</div>)}
     </div>
   );
 }
@@ -368,9 +384,55 @@ export function Results({ run, title, runs, files, error, onRetry, items, commen
   const active = ACTIVE_STATES.has(run.state);
   const anyActive = runs.some((r) => ACTIVE_STATES.has(r.state));
   const c = files ? counts(files) : null;
+  const root = useRef<HTMLDivElement>(null);
+  const read = useRead(run.id);
   const list = useMemo(() => files && inReadingOrder(files, (f) => relPath(f.path, run.cwd).replace(/\\/g, "/")), [files, run.cwd]);
-  const defaultOpen = (files?.length ?? 0) <= 6;
-  const isOpen = (f: FileChange) => open[f.key] ?? defaultOpen;
+  const left = list?.filter((f) => !read(f)) ?? [];
+  // Con pocos, todos abiertos; con muchos, solo el que sigue por ver. Lo visto y lo generado, cerrados.
+  const few = (files?.length ?? 0) <= 6;
+  const isOpen = (f: FileChange) => open[f.key] ?? (!read(f) && tierOf(f.path) !== "auto" && (few || f === left[0]));
+  /** Visto: se cierra y se abre el que falta, a la vista. */
+  const see = (f: FileChange) => {
+    const on = !read(f);
+    markRead(run.id, f, on);
+    const next = on ? left.find((x) => x !== f && list!.indexOf(x) > list!.indexOf(f)) ?? left.find((x) => x !== f) : undefined;
+    setOpen((o) => ({ ...o, [f.key]: !on, ...(next && { [next.key]: true }) }));
+    if (next)
+      requestAnimationFrame(() => {
+        const card = root.current?.querySelector<HTMLElement>(`[data-file="${CSS.escape(next.key)}"]`);
+        card?.scrollIntoView({ block: "nearest", behavior: glide() });
+        card?.querySelector<HTMLElement>(".file-toggle")?.focus({ preventScroll: true });
+      });
+  };
+  const seeNow = useRef(see);
+  seeNow.current = see;
+  useEffect(() => {
+    const note = (e: Event) => {
+      const t = e.target as Element, file = t.closest?.<HTMLElement>("[data-file]")?.dataset.file ?? null;
+      if (file || e.type === "pointerdown" || isField(t)) touched = file;
+    };
+    document.addEventListener("pointerdown", note, true);
+    document.addEventListener("focusin", note);
+    return () => {
+      document.removeEventListener("pointerdown", note, true);
+      document.removeEventListener("focusin", note);
+      touched = null;
+    };
+  }, []);
+  // V: visto el archivo que tocaste, y pasa al que sigue.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "v" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, [contenteditable='true']") || !root.current || root.current.closest(".pane:not(.is-on)") || document.querySelector("[aria-modal='true'], .palette-overlay")) return;
+      const f = list?.find((x) => x.key === touched);
+      if (!f) return;
+      e.preventDefault();
+      seeNow.current(f);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [list]);
 
   async function act(fn: () => Promise<RevertReport>, verb: string) {
     if (busy) return;
@@ -392,88 +454,90 @@ export function Results({ run, title, runs, files, error, onRetry, items, commen
         ? "sus cambios están en la carpeta"
         : c.undone === files.length
           ? "sus cambios están deshechos"
-          : [c.applied && `${c.applied} aplicados`, c.undone && `${c.undone} deshechos`, c.blocked && `${c.blocked} cambiaron después`].filter(Boolean).join(" · ");
+          : [c.applied && `${c.applied} ${c.applied === 1 ? "aplicado" : "aplicados"}`, c.undone && `${c.undone} ${c.undone === 1 ? "deshecho" : "deshechos"}`, c.blocked && `${c.blocked} ${c.blocked === 1 ? "cambió" : "cambiaron"} después`].filter(Boolean).join(" · ");
 
   return (
-    <div className="results">
+    <div className="results" ref={root}>
       <div className="results-head">
         <div className="results-title">
-          <strong>
-            Intento {run.attempt}
-            {runs.length > 1 ? ` de ${runs.length}` : ""}
-          </strong>
-          <span className="muted">
-            {" "}
-            · {whoDid(run)} · {RUN_STATE_LABEL[run.state] ?? run.state}
-          </span>
-          {stateLine && <span className="chip">{stateLine}</span>}
+          <h2>
+            {!files ? "Cambios" : !files.length ? "Sin archivos cambiados" : files.length === 1 ? "1 archivo" : `${files.length} archivos`}
+            {!!files?.length && (
+              <span className="lines-delta">
+                <span className="plus">+{num(files.reduce((n, f) => n + f.added, 0))}</span>
+                <span className="minus">−{num(files.reduce((n, f) => n + f.removed, 0))}</span>
+              </span>
+            )}
+          </h2>
+          <p>{[runs.length > 1 && `Intento ${run.attempt} de ${runs.length}`, whoDid(run), stateLine].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="row-actions">
           {runs.length > 1 && !!files?.length && (
-            <button
+            <Button
               disabled={busy || anyActive}
               onClick={() => void act(() => runKeepAttempt(run.id), "Listo: la carpeta tiene los cambios de este intento. Cambié")}
               title="Deja en la carpeta los cambios de este intento: deshace los de los otros intentos (salvo aquellos sobre los que se construyó)"
             >
               Quedarme con este intento
-            </button>
+            </Button>
           )}
           {!active && !!c?.applied && (
-            <button disabled={busy} onClick={() => void act(() => runRevert(run.id), "Deshice")} title="Quita de la carpeta los cambios de este intento (lo que otros cambiaron después se queda)">
+            <Button disabled={busy} onClick={() => void act(() => runRevert(run.id), "Deshice")} title="Quita de la carpeta los cambios de este intento (lo que otros cambiaron después se queda)">
               Deshacer sus cambios
-            </button>
+            </Button>
           )}
           {!active && !!c?.undone && (
-            <button disabled={busy} onClick={() => void act(() => runRevert(run.id, { redo: true }), "Volví a aplicar")}>
+            <Button disabled={busy} onClick={() => void act(() => runRevert(run.id, { redo: true }), "Volví a aplicar")}>
               Volver a aplicarlos
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       <GitSection runId={run.id} title={title} active={anyActive} onAsk={comments?.add} />
 
-      <section className="results-sec">
-        <div className="results-sec-head">
-          <h3>Archivos{files?.length ? ` (${files.length})` : ""}</h3>
-          {active && <span className="muted small">trabajando: aparecen conforme los cambia</span>}
-        </div>
+      <ViewSection title="Archivos" end={
+          !!files?.length && (
+            <span className="muted">
+              {active ? "aparecen conforme los cambia" : left.length === 0 ? "ya los viste todos" : files.length > 1 ? <>{files.length - left.length} de {files.length} vistos<span className="only-wide"> · toca uno y V lo marca</span></> : null}
+            </span>
+          )
+        }>
         {files === null ? (
           <Empty line loading error={error} onRetry={onRetry} />
         ) : files.length === 0 ? (
           <Empty line>Este intento no cambió archivos (o cambió alguno con comandos, que no quedan en el diario).</Empty>
         ) : (
           <Draft.Provider value={draft}>
-          <div className="file-list">
-            {list!.map((f) => (
-            <FileCard
-              key={f.key}
-              run={run}
-              f={f}
-              open={isOpen(f)}
-              onToggle={() => setOpen((o) => ({ ...o, [f.key]: !isOpen(f) }))}
-              canAct={!active}
-              busy={busy}
-              comments={comments}
-              onRevert={(redo) => void act(() => runRevert(run.id, { keys: [f.key], redo }), redo ? "Volví a aplicar" : "Deshice")}
-            />
-            ))}
-          </div>
+            <div className="surface file-list">
+              {list!.map((f) => (
+                <FileCard
+                  key={f.key}
+                  run={run}
+                  f={f}
+                  open={isOpen(f)}
+                  onToggle={() => setOpen((o) => ({ ...o, [f.key]: !isOpen(f) }))}
+                  canAct={!active}
+                  busy={busy}
+                  comments={comments}
+                  read={read(f)}
+                  onRead={() => see(f)}
+                  onRevert={(redo) => void act(() => runRevert(run.id, { keys: [f.key], redo }), redo ? "Volví a aplicar" : "Deshice")}
+                />
+              ))}
+            </div>
           </Draft.Provider>
         )}
-      </section>
+      </ViewSection>
 
       {shots.length > 0 && (
-        <section className="results-sec">
-          <div className="results-sec-head">
-            <h3>Capturas ({shots.length})</h3>
-          </div>
+        <ViewSection title="Capturas" count={shots.length}>
           <div className="shots">
             {shots.map((s) => (
-              <img key={s.id} className="tool-shot" src={s.image} alt={`captura de ${s.name}`} title="Clic para abrir en grande" onClick={() => window.open(s.image, "_blank")} />
+              <ToolShot key={s.id} src={s.image!} alt={`captura de ${s.name}`} />
             ))}
           </div>
-        </section>
+        </ViewSection>
       )}
     </div>
   );

@@ -4,12 +4,12 @@
  */
 import type { CSSProperties } from "react";
 import { navigate } from "../nav";
-import { kbd } from "../ui/keys";
 import { useTick } from "../ui/work/tick";
 import { clock } from "../ui/work/time";
 import { countRunning } from "../work/running";
 import { turnsTitle, useWork, waitingTurns } from "../work/store";
 import type { Conv } from "../work/menu";
+import { workingSince } from "../work/since";
 
 const BUSY = new Set(["starting", "working", "waiting", "needs_you"]);
 
@@ -25,12 +25,10 @@ function useQuietCount(): number {
   return Object.entries(background).reduce((n, [id, items]) => n + countRunning(items, now, runs[id]?.run.state === "needs_you").quiet, 0);
 }
 
-export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En marcha» abierta. */ open: boolean; onOpen: () => void; /** Ir a la siguiente que te espera. */ onNext: () => void }) {
+export function Bank({ convs, open, onOpen }: { convs: Conv[]; /** «En marcha» abierta. */ open: boolean; onOpen: () => void }) {
   const pool = useWork((s) => s.pool);
   const quiet = useQuietCount();
-  const busy = convs.filter((c) => c.run && BUSY.has(c.run.state)).sort((a, b) => (a.run!.startedAt ?? 0) - (b.run!.startedAt ?? 0));
-  // La misma cuenta que «Tu turno» en Inicio y en el menú.
-  const waiting = useWork((s) => s.inbox.filter((i) => i.kind !== "review" && !i.resolvedAt).length);
+  const busy = convs.filter((c) => c.run && BUSY.has(c.run.state)).sort((a, b) => workingSince(a.run!) - workingSince(b.run!));
   const turns = waitingTurns(pool.turns);
   useTick(busy.length > 0);
   const now = Date.now();
@@ -43,7 +41,7 @@ export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En 
         {slots.map((c, i) => {
           // Ocupado, pero su tarea aún no llega a esta ventana (un instante al abrir).
           if (!c) return <span key={i} className={`bank-slot${i < pool.active ? " is-on is-open" : ""}`}><i aria-hidden="true" /><span>{i < pool.active ? "en uso" : "libre"}</span></span>;
-          const ms = now - (c.run!.startedAt ?? c.run!.createdAt);
+          const ms = now - workingSince(c.run!);
           const ask = c.st === "turn" || c.st === "fail";
           return (
             <button key={c.task.id} type="button" className={`bank-slot is-on${ask || c.quiet ? " is-ask" : c.k == null ? " is-open" : ""}`} style={c.k == null ? undefined : ({ "--k": Math.max(0.08, c.k) } as CSSProperties)} title={`${c.task.title}\n${c.what ?? "trabajando"} · ${clock(ms)}`} aria-label={`${c.task.title}: ${c.what ?? "trabajando"}`} onClick={() => navigate({ kind: "task", id: c.task.id })}>
@@ -59,21 +57,21 @@ export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En 
           className="pool-meter"
           aria-expanded={open}
           onClick={onOpen}
-          title={["Ver todo lo que corre y detenerlo", `Hasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`, turns > 0 && `${turns} esperando turno`, turnsTitle(pool.turns)].filter(Boolean).join("\n")}
+          title={`Ver todo lo que corre y detenerlo\nHasta ${pool.maxActive} tareas trabajando a la vez (Ajustes)`}
         >
           <span className="full">{text}</span>
           <span className="mini" aria-hidden="true">
             {pool.active}/{pool.maxActive}
           </span>
         </button>
+        {turns > 0 && (
+          <button type="button" className="bank-warn" onClick={onOpen} title={turnsTitle(pool.turns) || undefined}>
+            {turns} {turns === 1 ? "espera turno" : "esperan turno"}
+          </button>
+        )}
         {quiet > 0 && (
           <button type="button" className="bank-warn" onClick={onOpen} title={quiet === 1 ? "Un subagente lleva rato sin señales" : `${quiet} subagentes llevan rato sin señales`}>
             {quiet} sin novedad
-          </button>
-        )}
-        {waiting > 0 && (
-          <button type="button" className="bank-warn is-next" onClick={onNext} title={`Ir a la siguiente que te espera (${kbd("Ctrl J")})`}>
-            {waiting} te {waiting === 1 ? "espera" : "esperan"}
           </button>
         )}
       </div>

@@ -425,7 +425,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
               help={
                 <>
                   Solo cuando una tarea te pregunta algo, pide permiso, falla o tiene un subagente que lleva 10 min sin novedad (lo demás espera en Inicio), y no
-                  mientras tienes Pilas al frente. Un clic en el aviso abre Inicio, donde lo respondes sin abrir la tarea.{" "}
+                  mientras tienes Pilas al frente. {MAC ? "Lo respondes en Inicio, sin entrar a la tarea." : "Un clic en el aviso abre esa conversación, donde te espera."}{" "}
                   <button type="button" className="linkbtn" disabled={!saved.notify} onClick={() => void notifyTest().catch(toastError)}>
                     Probar
                   </button>
@@ -540,7 +540,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
       title="Ajustes"
       sub="Lo que vale para todos los proyectos. Cada proyecto puede usar otro modelo y otros permisos (en su Ficha)."
     >
-      <ViewBody wide>
+      <ViewBody>
         <div className="set-cols">
           <nav ref={index} className="set-index" aria-label="Secciones de Ajustes">
             <i className="ind" aria-hidden="true" />

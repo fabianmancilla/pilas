@@ -6,10 +6,11 @@
  * M6 (§20): el cuaderno de cada proyecto, la evidencia y la vigencia de cada nota, y lo que Pilas
  * propone al cuidarla (Por revisar › Pilas propone): nada de eso cambia sin ti.
  */
+import { errText } from "./localFormat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { cantRead, Empty, Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, useFlip, ViewPanel, ViewTabs, type StateTone, glide } from "../ui";
-import { fmtAgo, toastError } from "../components/ui";
+import { cantRead, Empty, Button, Inline, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, useFlip, ViewPanel, ViewTabs, type StateTone, DateField, glide } from "../ui";
+import { fmtAgo, fmtSince, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {
   memoryBackfill,
@@ -48,6 +49,7 @@ import { claudeCount, claudeFolders, ClaudeList, claudeMatches, useClaudeNotes, 
 import { LearnedTab } from "./MemoryLearned";
 import { MapTab } from "./MemoryMap";
 import { normKey, plain } from "./memoryText";
+import { dayShort, whenAt } from "../ui/work/time";
 import "./Memory.css";
 import { focusHere, give, offerFocus, usePanel, useRows } from "../ui/focus";
 
@@ -55,7 +57,6 @@ export { normKey };
 export type MemTab = "know" | "map" | "learned";
 export const GLOBAL_NAME = "Para todo";
 const DAY = 86_400_000;
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 export const KIND_NAME: Record<string, string> = { lesson: "Lección", fact: "Dato", episode: "Resumen" };
 const STATE_BADGE: Record<MemState, [StateTone, string] | null> = {
@@ -166,7 +167,7 @@ export function MemoryView({ tab = "know", scope: asked = "all", note, bring, te
       title="Memoria"
       sub="Lo que Pilas sabe de ti y de cada proyecto, de dónde lo sacó y cómo lo usa. Corrige, enseña, lleva y trae."
       actions={
-        <Button size="sm" icon="download" onClick={() => setBringOpen((v) => !v)} className={bringOpen ? "is-pressed" : undefined}>
+        <Button size="sm" icon="download" aria-expanded={bringOpen} onClick={() => setBringOpen((v) => !v)} className={bringOpen ? "is-pressed" : undefined}>
           Traer…
         </Button>
       }
@@ -354,6 +355,8 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
   const hasClaude = folders.length > 0;
   const source: Source = !hasClaude ? "pilas" : (picked ?? (base.length ? "pilas" : "claude"));
   const [found, setFound] = useState(0);
+  // Sin una sola nota no hay qué buscar ni ordenar: solo qué va aquí y cómo empezar.
+  const nothing = source === "pilas" && !base.length;
   const secRef = useRef<HTMLElement>(null);
   const showCore = scope === "all" || scope === "global";
   const kinds = useMemo(() => {
@@ -405,18 +408,18 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
               <span className="mm-count">{base.length}</span>
             )}
             <span className="rule" />
-            {!trash && !teaching && (
-              <Button size="sm" icon="plus" onClick={() => setTeaching(true)}>
+            {!trash && !nothing && (
+              <Button size="sm" icon="plus" aria-expanded={teaching} className={teaching ? "is-pressed" : undefined} onClick={() => setTeaching((v) => !v)}>
                 Enseñar
               </Button>
             )}
-            {source === "pilas" && list.length > 0 && !carry && !trash && (
-              <IconButton icon="upload" label={`Llevar estas ${list.length} notas (exportar)`} onClick={() => setCarry(list.map((n) => n.id))} />
+            {source === "pilas" && list.length > 0 && !trash && (
+              <IconButton icon="upload" label={`Llevar ${list.length === 1 ? "esta nota" : `estas ${list.length} notas`} (exportar)`} aria-pressed={!!carry} className={carry ? "is-pressed" : undefined} onClick={() => setCarry(carry ? null : list.map((n) => n.id))} />
             )}
           </div>
-          {trash && <p className="mm-hint">Lo archivado espera aquí 30 días: no se usa en ninguna tarea y se puede regresar. Después se borra solo.</p>}
+          {trash && !nothing && <p className="mm-hint">Lo archivado espera aquí 30 días: no se usa en ninguna tarea y se puede regresar. Después se borra solo.</p>}
           {source === "claude" && <ClaudeList folders={folders} error={claude.error} onRetry={claude.retry} query={query} onQuery={setQuery} onFound={setFound} openId={openId?.startsWith("cc:") ? openId : undefined} />}
-          {source === "pilas" && (
+          {source === "pilas" && !nothing && (
             <div className="mm-tools">
               <div className="mm-search">
                 <Icon name="search" small />
@@ -447,16 +450,28 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
               {query.trim().length < 2 && <Select size="sm" variant="quiet" ariaLabel="Orden" value={sort} onChange={setSort} below options={SORTS} />}
             </div>
           )}
-          {source === "claude" ? null : list.length === 0 ? (
-            <p className="mm-empty">
-              {query.trim()
-                ? searching
-                  ? "Buscando…"
-                  : "Nada coincide."
-                : trash
-                  ? "La Papelera está vacía."
-                  : "Aquí aparece lo que Pilas aprende en tus tareas, lo que le enseñes y lo que traigas de otro lado."}
-            </p>
+          {source === "claude" ? null : nothing ? (
+            trash ? (
+              <Empty icon="trash" title="La Papelera está vacía">
+                Lo que archives espera aquí 30 días y se puede regresar. Después se borra solo.
+              </Empty>
+            ) : (
+              <Empty
+                icon="mem"
+                title="Todavía no sabe nada de aquí"
+                action={
+                  !teaching && (
+                    <Button size="sm" icon="plus" onClick={() => setTeaching(true)}>
+                      Enseñarle algo
+                    </Button>
+                  )
+                }
+              >
+                Aquí aparece lo que Pilas aprende en tus tareas, lo que le enseñes y lo que traigas de otro lado.
+              </Empty>
+            )
+          ) : list.length === 0 ? (
+            <p className="mm-empty">{searching ? "Buscando…" : "Nada coincide."}</p>
           ) : (
             <NoteList>
               {list.slice(0, limit).map((n) =>
@@ -549,7 +564,7 @@ function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; 
   };
   const t = data.tend;
   const tendTip = t
-    ? `La última vez (${new Date(t.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}): ${tendSummary(t)}. Pilas la revisa sola una vez al día, cuando no hay tareas trabajando.`
+    ? `La última vez (${whenAt(t.at)}): ${tendSummary(t)}. Pilas la revisa sola una vez al día, cuando no hay tareas trabajando.`
     : "Pilas la revisa sola una vez al día, cuando no hay tareas trabajando: archivos que ya no existen, lo que dejó de ayudar, lo repetido y lo que no va donde está.";
   useEffect(() => {
     let alive = true;
@@ -562,7 +577,6 @@ function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; 
     };
   }, []);
   const missing = data.notes.filter((n) => !n.vector && n.state !== "archived" && n.kind !== "episode").length;
-  const coreTip = `Siempre presente: ${data.core.tokens} de ${data.core.cap} tokens`;
   return (
     <div className="mm-engine" role="status">
       <span className={`mm-dot ${probe === null ? "is-wait" : probe.ok ? "is-ok" : "is-bad"}`} aria-hidden="true" />
@@ -606,7 +620,7 @@ function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; 
       <span className="mm-engine-meta">
         {(data.trusted?.length ?? 0) > 0 && <TrustedMenu trusted={data.trusted!} onChanged={onChanged} />}
         <span className="mm-engine-tend" title={tendTip}>
-          {tending ? "revisándola…" : t ? `revisada ${fmtAgo(t.at)}` : "sin revisar todavía"}
+          {tending ? "revisándola…" : t ? `revisada ${fmtSince(t.at)}` : "sin revisar todavía"}
           {!tending && (
             <>
               {" · "}
@@ -615,9 +629,6 @@ function EngineLine({ data, claude, onClaude, onChanged }: { data: MemOverview; 
               </button>
             </>
           )}
-        </span>
-        <span className="mm-engine-r" title={coreTip}>
-          núcleo {data.core.tokens} de {data.core.cap} tokens
         </span>
       </span>
     </div>
@@ -652,7 +663,9 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   const proposed = (data.suggestions ?? []).filter((s) => suggestionInScope(s, data, scope));
   const inProposal = new Set(proposed.flatMap((s) => (s.kind === "merge" || s.kind === "global" ? s.notes.flatMap((a) => s.notes.map((b) => `${a}|${b}`)) : [])));
   const close = pairs.filter((p) => live.has(p.a) && live.has(p.b) && !inProposal.has(`${p.a}|${p.b}`)).slice(0, 6);
-  const total = pending.length + doubt.length + late.length + fresh.length + close.length + proposed.length;
+  /** Lo que espera tu decisión: el mismo número que la pestaña y el menú. Lo nuevo y lo parecido es para mirar. */
+  const due = pending.length + doubt.length + late.length + proposed.length;
+  const total = due + fresh.length + close.length;
   if (!total) return null;
 
   const act = async (ids: string[], state: MemState, text: string) => {
@@ -686,7 +699,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
     <section className="mm-sec mm-review" aria-labelledby="mm-review-h" data-flip="s:review">
       <div className="mm-sec-head">
         <h2 id="mm-review-h">Por revisar</h2>
-        <span className="mm-count">{total}</span>
+        {due > 0 && <span className="mm-count">{due}</span>}
         <span className="rule" />
       </div>
       {pending.map((n) => {
@@ -751,7 +764,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
           data={data}
           tone="routine"
           label="Venció"
-          why={`valía hasta el ${new Date(n.expiresAt!).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}`}
+          why={`valía hasta el ${dayShort(n.expiresAt!)}`}
           onOpen={() => onOpen(n.id)}
           actions={
             <>
@@ -766,7 +779,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         />
       ))}
       {close.map((p) => (
-        <div key={`${p.a}|${p.b}`} className="mm-rcard is-calm" data-flip={`${p.a}|${p.b}`}>
+        <div key={`${p.a}|${p.b}`} className="surface mm-rcard is-calm" data-flip={`${p.a}|${p.b}`}>
           <div className="mm-rcard-head">
             <StateBadge tone="review" icon="merge">
               Se parecen
@@ -774,8 +787,8 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
             <span className="mm-why">{Math.round(p.score * 100)} % parecidas</span>
           </div>
           <div className="mm-pair">
-            <p>{live.get(p.a)!.text}</p>
-            <p>{live.get(p.b)!.text}</p>
+            <p><Inline text={live.get(p.a)!.text} /></p>
+            <p><Inline text={live.get(p.b)!.text} /></p>
           </div>
           <div className="mm-rcard-actions">
             <Button size="sm" variant="primary" icon="merge" onClick={() => onMerge([p.a, p.b])}>
@@ -785,7 +798,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         </div>
       ))}
       {fresh.length > 0 && (
-        <div className="mm-fresh" data-flip="nuevas">
+        <div className="surface mm-fresh" data-flip="nuevas">
           <div className="mm-fresh-head">
             <StateBadge tone="review">Nuevas</StateBadge>
             <span className="mm-why">ya se usan; confírmalas o archívalas</span>
@@ -797,7 +810,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
           {shownNew.map((n) => (
             <div key={n.id} className="mm-fresh-row" data-flip={`r:${n.id}`}>
               <button type="button" className="mm-fresh-text" onClick={() => onOpen(n.id)} title="Abrir para corregir">
-                {n.text}
+                <Inline text={n.text} />
               </button>
               <span className="mm-fresh-meta">
                 {KIND_NAME[n.kind]} · {scopeName(n, data)} · {fmtAgo(n.createdAt)}
@@ -906,7 +919,7 @@ function Proposals({ list, data, onOpen, onChanged }: { list: MemSuggestion[]; d
   };
   return (
     <>
-      <div className="mm-fresh mm-props" data-flip="propone">
+      <div className="surface mm-fresh mm-props" data-flip="propone">
         <div className="mm-fresh-head">
           <StateBadge tone="review">Pilas propone</StateBadge>
           <span className="mm-why">nada cambia hasta que lo aplicas</span>
@@ -928,7 +941,7 @@ function Proposals({ list, data, onOpen, onChanged }: { list: MemSuggestion[]; d
                   {typeof s.detail?.why === "string" && s.detail.why && <span className="mm-why">{s.detail.why}</span>}
                 </span>
                 <button type="button" className="mm-move-text" onClick={() => onOpen(n.id)} title="Abrir la nota">
-                  {n.text}
+                  <Inline text={n.text} />
                 </button>
               </div>
               <IconButton icon="x" label="Dejarla para todo" onClick={() => void dismiss(s)} />
@@ -1013,7 +1026,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
     }
   };
   return (
-    <div className="mm-rcard is-calm mm-prop" data-flip={`p:${s.id}`}>
+    <div className="surface mm-rcard is-calm mm-prop" data-flip={`p:${s.id}`}>
       <div className="mm-rcard-head">
         <StateBadge tone="review" icon={meta.icon}>
           Pilas propone · {meta.label}
@@ -1029,7 +1042,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
         <div className="mm-pair">
           {notes.map((n) => (
             <button key={n.id} type="button" className="mm-pair-note" onClick={() => onOpen(n.id)} title="Abrir">
-              {n.text}
+              <Inline text={n.text} />
             </button>
           ))}
         </div>
@@ -1113,7 +1126,7 @@ function pendingWhy(n: MemNote, data: MemOverview): string {
 
 function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote; data: MemOverview; tone: StateTone; label: string; why: string; actions: ReactNode; onOpen: () => void }) {
   return (
-    <div className="mm-rcard is-calm" data-flip={`r:${n.id}`}>
+    <div className="surface mm-rcard is-calm" data-flip={`r:${n.id}`}>
       <div className="mm-rcard-head">
         <StateBadge tone={tone}>{label}</StateBadge>
         <span className="mm-why">
@@ -1121,7 +1134,7 @@ function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote
         </span>
       </div>
       <button type="button" className="mm-rcard-text" onClick={onOpen} title="Abrir">
-        {n.text}
+        <Inline text={n.text} />
       </button>
       <div className="mm-rcard-actions">{actions}</div>
     </div>
@@ -1165,7 +1178,7 @@ function NotebookSection({ data, scope, onOpen, onChanged }: { data: MemOverview
   const row = (n: MemNote, meta: string, action: ReactNode) => (
     <div key={n.id} className="mm-fresh-row">
       <button type="button" className="mm-fresh-text" onClick={() => onOpen(n.id)} title="Abrir">
-        {n.text}
+        <Inline text={n.text} />
       </button>
       <span className="mm-fresh-meta">{meta}</span>
       {action}
@@ -1180,7 +1193,7 @@ function NotebookSection({ data, scope, onOpen, onChanged }: { data: MemOverview
         </span>
         <span className="rule" />
       </div>
-      <div className="mm-fresh mm-nb">
+      <div className="surface mm-fresh mm-nb">
         <p className="mm-hint mm-nb-hint">
           Va en cada tarea de «{name}» sin buscarlo: lo que enseñaste, lo fijado y lo que ya ayudó más de lo que estorbó. Lo demás entra solo cuando viene al caso.
         </p>
@@ -1209,6 +1222,21 @@ function NotebookSection({ data, scope, onOpen, onChanged }: { data: MemOverview
 }
 
 // ─────────────────────────────── Siempre presente ───────────────────────────────
+
+/** Lo que siempre va se escribe como lista («- …»): se lee como lista. */
+function CoreText({ text }: { text: string }) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  if (!lines.every((l) => /^[-*] /.test(l))) return <pre className="mm-core">{text}</pre>;
+  return (
+    <ul className="mm-core">
+      {lines.map((l, i) => (
+        <li key={i}>
+          <Inline text={l.slice(2)} />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -1277,7 +1305,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
           </div>
         </div>
       ) : core.text.trim() ? (
-        <pre className="mm-core">{core.text.trim()}</pre>
+        <CoreText text={core.text.trim()} />
       ) : (
         <p className="mm-empty">
           Vacío.{" "}
@@ -1322,7 +1350,7 @@ function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote;
           onCheck();
         }}
       >
-        <span className="mm-row-text">{n.text}</span>
+        <span className="mm-row-text"><Inline text={n.text} /></span>
         <span className="mm-row-meta">
           {badge && <StateBadge tone={badge[0]}>{badge[1]}</StateBadge>}
           {n.pinned && (
@@ -1347,7 +1375,7 @@ function NoteRow({ n, data, showScope, checked, onCheck, onOpen }: { n: MemNote;
           ))}
         </span>
       </button>
-      <span className="mm-row-when" title={new Date(n.updatedAt).toLocaleString("es-MX")}>
+      <span className="mm-row-when" title={whenAt(n.updatedAt)}>
         {fmtAgo(n.updatedAt)}
       </span>
     </div>
@@ -1423,7 +1451,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
 
   return (
     <div
-      className="mm-card"
+      className="surface mm-card"
       ref={ref}
       data-note={n.id}
       data-flip={n.id}
@@ -1545,11 +1573,11 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
             aria-label="Agregar etiqueta"
           />
         </div>
-        <label className="mm-expires">
+        <div className="mm-expires">
           <Icon name="clock" small />
           <span>Vale hasta</span>
-          <input type="date" className="well" value={toDate(n.expiresAt)} onChange={(e) => void patch({ expiresAt: fromDate(e.target.value) }, e.target.value ? "Con fecha: al pasar deja de usarse sola" : "Ya no tiene fecha")} />
-        </label>
+          <DateField value={toDate(n.expiresAt)} label="Vale hasta" placeholder="siempre" onChange={(d) => void patch({ expiresAt: fromDate(d) }, d ? "Con fecha: al pasar deja de usarse sola" : "Ya no tiene fecha")} />
+        </div>
         <p className="mm-fact">
           {origin}
           {n.task && (
@@ -1560,11 +1588,11 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
               </button>
             </>
           )}{" "}
-          · {new Date(n.createdAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}
+          · {dayShort(n.createdAt)}
         </p>
         <p className="mm-fact">
           {rated ? `Ayudó ${n.useful} ${n.useful === 1 ? "vez" : "veces"} · no venía al caso ${n.notUseful}` : "Sin calificar"} · usada {n.uses} {n.uses === 1 ? "vez" : "veces"}
-          {n.lastUsed ? ` · última ${fmtAgo(n.lastUsed)}` : ""}
+          {n.lastUsed ? ` · la última, ${fmtSince(n.lastUsed)}` : ""}
           {!n.vector && " · sin vector: solo se encuentra por palabras"}
         </p>
         {!trash && n.scope === "project" && n.kind !== "episode" && <NotebookFact n={n} data={data} patch={patch} />}
@@ -1582,7 +1610,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
         )}
         {n.stale && !trash && (
           <p className="mm-fact">
-            Sin refuerzo desde el {new Date(n.reinforcedAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}: ya no entra sola.{" "}
+            Sin refuerzo desde el {dayShort(n.reinforcedAt)}: ya no entra sola.{" "}
             <button type="button" className="linkbtn" onClick={() => void setState("active", "Sigue vigente: otros 90 días")}>
               Sigue vigente
             </button>
@@ -1599,7 +1627,7 @@ function NoteCard({ n, data, onClose, onChanged }: { n: MemNote; data: MemOvervi
           <ol>
             {events.slice(0, 40).map((e) => (
               <li key={e.id}>
-                <span className="mm-h-when">{new Date(e.at).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}</span>
+                <span className="mm-h-when">{dayShort(e.at)}</span>
                 <span className="mm-h-what">
                   {eventText(e)}
                   {e.task && (
@@ -1694,7 +1722,7 @@ function eventText(e: MemEvent): string {
     case "pinned":
       return d.to ? "La fijaste" : "Dejó de estar fijada";
     case "expires":
-      return d.to ? `Vale hasta el ${new Date(d.to as number).toLocaleDateString("es-MX", { day: "numeric", month: "short" })}` : "Ya no tiene fecha";
+      return d.to ? `Vale hasta el ${dayShort(d.to as number)}` : "Ya no tiene fecha";
     case "merged":
       return d.into ? "Se unió a otra nota" : `Absorbió ${Array.isArray(d.from) ? d.from.length : 1} ${Array.isArray(d.from) && d.from.length > 1 ? "notas" : "nota"}`;
     default:
@@ -1735,7 +1763,7 @@ function TeachCard({ data, scope, onClose, onChanged, onOpen }: { data: MemOverv
     }
   };
   return (
-    <div className="mm-card mm-teach" data-flip="teach" ref={box}>
+    <div className="surface mm-card mm-teach" data-flip="teach" ref={box}>
       <div className="mm-card-head">
         <h3>Enseñar a Pilas</h3>
         <span className="rule" />
@@ -1829,7 +1857,7 @@ export function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview
     }
   };
   return (
-    <div className="mm-card mm-merge" data-flip="merge">
+    <div className="surface mm-card mm-merge" data-flip="merge">
       <div className="mm-card-head">
         <h3>Unir {notes.length} notas</h3>
         <span className="rule" />
@@ -1837,7 +1865,7 @@ export function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview
       </div>
       <ul className="mm-merge-list">
         {notes.map((n) => (
-          <li key={n.id}>{n.text}</li>
+          <li key={n.id}><Inline text={n.text} /></li>
         ))}
       </ul>
       {scopes.size > 1 && <p className="mm-hint is-over">Son de alcances distintos ({[...scopes].join(", ")}): la unida se queda en el de la más vieja.</p>}
@@ -1957,7 +1985,7 @@ function SelectionBar({
             Archivar
           </Button>
           <span className="mm-menu-wrap">
-            <Button size="sm" variant="ghost" icon="folder" onClick={() => setMenu((v) => !v)} className={menu ? "is-pressed" : undefined}>
+            <Button size="sm" variant="ghost" icon="folder" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} className={menu ? "is-pressed" : undefined}>
               Mover a…
             </Button>
             {menu && (

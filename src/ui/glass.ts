@@ -3,9 +3,9 @@
  * vidrio en su lugar: refracta lo que tiene atrás, refleja el haz y proyecta su sombra. El texto y los controles siguen
  * siendo HTML normal, encima.
  *
- * Qué es de vidrio lo dice UNA lista, `PIECES`: aquí se agrega una pieza nueva, sin tocar su hoja de estilo. A cada
- * elemento se le pone `data-gl` y tokens.css le quita su fondo. Sin WebGL, o con «Vidrio: Sólido», nadie lo lleva y
- * valen los fondos de los tokens.
+ * Qué es de vidrio lo dice UNA lista, `PIECES`: aquí se agrega una pieza nueva, sin tocar su hoja de estilo; una tarjeta
+ * entra sola con su clase, `.surface` (components.css). A cada elemento se le pone `data-gl` y tokens.css le quita su
+ * fondo. Sin WebGL, o con «Vidrio: Sólido», nadie lo lleva y valen los fondos de los tokens.
  *
  * Lo que flota (menús, diálogos, avisos, paneles encima en una ventana angosta) es sólido y nada de adentro es de
  * vidrio: el lienzo va detrás de todo, así que quedaría tapado.
@@ -42,11 +42,11 @@ export const PIECES: Array<[Material, string]> = [
   ["aqua", ".start-box"],
   ["aura", ".dec, .att-box.is-need, .wcard.is-need"],
   // Botones, tu mensaje y la opción elegida.
-  ["matte", ".btn:not(.btn--ghost, .split-btn *), .split-btn, .segmented > .ind, .me > div:not(.att-sent)"],
+  ["matte", ".btn:not(.btn--ghost, .split-btn *), .split-btn, .segmented > .ind, .me-b"],
   // Tarjetas y lo demás.
   [
     "clear",
-    ".att-box, .wcard, .sa-group, .dopt, .lane-card, .vf-card, .say .blk, .handoff, .mr-tray, .fork-note, .ini-side > .now-row:is(.is-work, .is-queue, .is-new, .is-turn, .is-fail), .segmented, .nav-scroll > .ind.is-set, .nav-tool[aria-current=\"page\"], .bank-slot, .sw, .team-card, .ag-cap, .sk-card, .mm-card, .mm-rcard, .mm-fresh, .mm-tl-card, .con-card, .con-form, .git-card, .pf, .np-card, .rm-plan, .rt-editor, .proposal, .history-entry, .file-list, .mm-map-note, .tg-pair",
+    ".surface, .dopt, .say .blk, .mr-tray, .fork-note, .ini-side > .now-row:is(.is-work, .is-queue, .is-new, .is-turn, .is-fail), .segmented, .nav-scroll > .ind.is-set, .nav-tool[aria-current=\"page\"], .bank-slot, .sw",
   ],
 ];
 const ALL = PIECES.map(([, s]) => s).join(", ");

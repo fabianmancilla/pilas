@@ -1,9 +1,11 @@
 /** Elegir modelo y razonamiento (el catálogo, en catalog.ts). */
+import { useState } from "react";
 import { Select, type SelectOption } from "../ui";
 import { filterModels } from "../pi/bridge";
-import type { ModelCatalog, ModelInfo, ThinkingInfo } from "./api";
+import type { ModelCatalog, ModelInfo, Project, ThinkingInfo } from "./api";
 import { useModels } from "./catalog";
-import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, useAgentList, workerLabel } from "./workers";
+import { providerName } from "./providers";
+import { AGENT_PREFIX, CLAUDE_PREFIX, CLI_PROVIDERS, CODEX_PREFIX, isAgent, isClaude, isCliWorker, isCodex, modelName, useAgentList, workerLabel } from "./workers";
 
 /** Modelos permitidos (`enabledModels`) + el actual aunque quede fuera del filtro. */
 export function visibleModels(c: ModelCatalog | null, current?: string | null): ModelInfo[] {
@@ -47,6 +49,25 @@ export function thinkingFor(c: ModelCatalog | null, model: string | null | undef
 /** Razonamiento junto al modelo: solo los niveles que cambian algo en ese modelo (los de Pi que mandan
  *  lo mismo van juntos). `value` = el elegido para esto (`""` = el del modelo). Elegir el del modelo
  *  vuelve a `""`. En Claude Code y Codex, `""` = que decida el CLI (o el guardado en Equipo › Modelos). */
+/** Con quién y cuánto razona, al empezar algo (Inicio y «Nueva tarea»). El nivel del proyecto vale para su modelo. */
+export function useWho(project: Project | undefined, projectId: string) {
+  const catalog = useModels();
+  const [model, setModel] = useState("");
+  const [thinking, setThinking] = useState<string | null>(null);
+  const effective = model || project?.defaultModel || catalog?.defaultModel || "";
+  const inherited = !model || model === project?.defaultModel ? (project?.defaultThinking ?? "") : "";
+  return {
+    effective,
+    sent: { model: model || undefined, thinking: thinking ?? undefined },
+    controls: (disabled: boolean) => (
+      <>
+        <ModelSelect quiet value={model} onChange={(v) => (setThinking(null), setModel(v))} fallback={project?.defaultModel} disabled={disabled} projectId={projectId} />
+        <ThinkingSelect quiet compact model={effective} value={thinking ?? inherited} onChange={(v) => setThinking(v === "" && inherited ? (thinkingFor(catalog, effective)?.start ?? v) : v)} disabled={disabled} />
+      </>
+    ),
+  };
+}
+
 export function ThinkingSelect({
   model,
   value,
@@ -149,8 +170,8 @@ export function ModelSelect({
   // lista carga no se sabe: se muestra sin «ya no existe».
   const missing = isAgent(value) && !mine.some((a) => AGENT_PREFIX + a.name === value);
   const options: SelectOption<string>[] = [];
-  if (!value || clearable) options.push({ value: "", label: def ? `predeterminado (${workerLabel(def, agents)})` : c ? "predeterminado" : "cargando modelos…" });
-  for (const m of models) options.push({ value: `${m.provider}/${m.id}`, label: `${m.provider} / ${m.id}`, group: "Modelos" });
+  if (!value || clearable) options.push({ value: "", label: def ? `${workerLabel(def, agents)} (predeterminado)` : c ? "predeterminado" : "cargando modelos…", short: def ? workerLabel(def, agents) : undefined });
+  for (const m of models) options.push({ value: `${m.provider}/${m.id}`, label: modelName(m.id), group: providerName(m.provider) });
   // Claude Code hace la tarea entera con su CLI (engine/workers/claude-rpc.ts).
   if (claude.length > 0 || isClaude(value)) {
     for (const m of claude) options.push({ value: CLAUDE_PREFIX + m.id, label: workerLabel(CLAUDE_PREFIX + m.id), group: "Claude Code" });
@@ -159,11 +180,11 @@ export function ModelSelect({
   // Codex CLI hace la tarea entera (engine/workers/codex-rpc.ts), dentro de su sandbox.
   if (codex.length > 0 || isCodex(value)) {
     for (const m of codex)
-      options.push({ value: CODEX_PREFIX + m.id, label: workerLabel(CODEX_PREFIX + m.id), group: "Codex (en su sandbox)", hint: "Solo escribe en la carpeta del proyecto y sin internet (salvo en «auto»)" });
+      options.push({ value: CODEX_PREFIX + m.id, label: workerLabel(CODEX_PREFIX + m.id), group: "Codex (en su sandbox)", hint: "Solo escribe en la carpeta del proyecto; con internet (salvo en «solo mirar»)" });
     if (isCodex(value) && !codex.some((m) => CODEX_PREFIX + m.id === value)) options.push({ value, label: workerLabel(value), group: "Codex (en su sandbox)" });
   }
   if (mine.length > 0 || missing) {
-    for (const a of mine) options.push({ value: AGENT_PREFIX + a.name, label: `${a.label}${a.model ? ` · ${a.model.split("/").pop()}` : ""}`, group: "Agentes" });
+    for (const a of mine) options.push({ value: AGENT_PREFIX + a.name, label: `${a.label}${a.model ? ` · ${modelName(a.model)}` : ""}`, group: "Agentes" });
     if (missing) options.push({ value, label: `${workerLabel(value, agents)}${agents === null ? "" : " · ya no existe"}`, group: "Agentes" });
   }
   return <Select variant={quiet ? "quiet" : "button"} align="start" className="model-select" ariaLabel="Quién lo hace" value={value} options={options} onChange={onChange} disabled={disabled} title={title} below={below} />;

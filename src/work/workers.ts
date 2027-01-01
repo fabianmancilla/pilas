@@ -28,37 +28,41 @@ let list: AgentItem[] | null = null;
 let loading: Promise<AgentItem[]> | null = null;
 /** La Pilas abierta tiene un Rust de antes (sin agentes). */
 let old = false;
+/** Por qué no se pudieron leer: la lista se queda como estaba, no vacía. */
+let failed: string | null = null;
 const listeners = new Set<() => void>();
 
 export function reloadAgents(): Promise<AgentItem[]> {
   loading = agentsList()
     .then((l) => {
       list = l;
+      failed = null;
       return l;
     })
     .catch((e) => {
       old = /command \S+ not found/i.test(String(e));
-      list = [];
-      return [] as AgentItem[];
+      if (old) list = [];
+      else failed = String(e);
+      loading = null; // se reintenta en el siguiente uso
+      return list ?? [];
     })
     .finally(() => listeners.forEach((l) => l()));
   return loading;
 }
 
+const onList = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
 export function useAgentList(): AgentItem[] | null {
   useEffect(() => {
     if (!list && !loading) void reloadAgents();
   }, []);
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => {
-        listeners.delete(l);
-      };
-    },
-    () => list,
-  );
+  return useSyncExternalStore(onList, () => list);
 }
+export const useAgentsError = () => useSyncExternalStore(onList, () => failed);
 
 export const agentsNeedRestart = () => old;
 
@@ -71,6 +75,18 @@ export const isCliWorker = (v: string | null | undefined) => isClaude(v) || isCo
 export const CLI_PROVIDERS = ["claude-code", "codex-cli"];
 
 
+/** «glm-5.3-flash» → «GLM 5.3 Flash», «gpt-5.3-codex» → «GPT-5.3 Codex». Los demás (los locales) se quedan con su nombre de archivo. */
+const spoken = (id: string) => {
+  const m = /^(glm|gpt)-([\d.]+)((?:-[a-z]+)*)$/i.exec(id);
+  return m ? `${m[1].toUpperCase()}${/gpt/i.test(m[1]) ? "-" : " "}${m[2]}${m[3].replace(/-([a-z])/gi, (_, c: string) => ` ${c.toUpperCase()}`)}` : id;
+};
+
+/** Un modelo del catálogo (`proveedor/id`) como se lee: «Opus 5.6», «GLM 5.4». El proveedor lo dice su grupo en la lista. */
+export function modelName(value: string): string {
+  const id = value.slice(value.lastIndexOf("/") + 1);
+  return isClaude(value) || id in claudeNames || id.startsWith("claude-") ? claudeModelName(id) : spoken(id);
+}
+
 /** Nombre para mostrar: «Revisor de cambios (agente)», «Claude Code · Sonnet» o el modelo. */
 export function workerLabel(value: string, agents: AgentItem[] | null = list, short = false): string {
   if (isClaude(value)) {
@@ -78,11 +94,11 @@ export function workerLabel(value: string, agents: AgentItem[] | null = list, sh
     const name = claudeModelName(id);
     return `Claude Code · ${name}`;
   }
-  if (isCodex(value)) return `Codex · ${value.slice(CODEX_PREFIX.length)}`;
+  if (isCodex(value)) return `Codex · ${spoken(value.slice(CODEX_PREFIX.length))}`;
   if (isAgent(value)) {
     const name = value.slice(AGENT_PREFIX.length);
     const a = agents?.find((x) => x.name === name);
     return short ? (a?.label ?? name) : `${a?.label ?? name} (agente)`;
   }
-  return short ? (value.split("/").pop() ?? value) : value;
+  return modelName(value);
 }

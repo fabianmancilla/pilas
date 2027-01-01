@@ -118,6 +118,8 @@ export type MemorySnapshot = {
   external?: number;
   /** Notas de Claude Code que esta tarea puede usar. */
   claude?: number;
+  /** El cuaderno del proyecto: notas que van en cada mensaje, sin buscarlas. */
+  notebook?: { ids: string[]; tokens: number; cap: number };
   lastRecall: { query: string; tokens: number; ms: number; notes: MemoryNoteView[] } | null;
 };
 

@@ -21,16 +21,16 @@ import {
   type LocalModels,
 } from "../work/api";
 import { reloadModels, useModels } from "../work/catalog";
-import { isConnected, onboardingGroups } from "../work/providers";
+import { isConnected, onboardingGroups, providerName } from "../work/providers";
 import { claudeRow, cliNote, codexRow, dismissOnboarding, footState, hasPiModel, localRow, type FoundRow } from "../work/onboarding";
-import { CLI_PROVIDERS } from "../work/workers";
+import { CLI_PROVIDERS, modelName } from "../work/workers";
 import { navigate } from "../nav";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { errText } from "./localFormat";
 import "./Team.css";
 import "./Welcome.css";
 
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /** Lo que va a la derecha de una fila de «Ya lo tienes…». */
 function FoundAction({ row }: { row: FoundRow }) {
@@ -163,7 +163,7 @@ export function WelcomeView() {
                   </button>
                 )}
               </div>
-              <div className="team-card">
+              <div className="surface team-card">
                 {rows.map((r) => (
                   <div key={r.id}>
                     <div className="prov-row">
@@ -186,7 +186,7 @@ export function WelcomeView() {
                 <h2 className="team-gtitle">¿Pagas alguna suscripción?</h2>
                 <span className="rule" />
               </div>
-              <div className="team-card">
+              <div className="surface team-card">
                 {groups.subs.map((x) => (
                   <ProviderRow key={x.id} x={x} pc={pc} connected={isConnected(x.id, connected)} />
                 ))}
@@ -208,7 +208,7 @@ export function WelcomeView() {
                 <h2 className="team-gtitle">¿O tienes una llave de API?</h2>
                 <span className="rule" />
               </div>
-              <div className="team-card">
+              <div className="surface team-card">
                 {groups.keys.map((x) => (
                   <ProviderRow key={x.id} x={x} pc={pc} connected={isConnected(x.id, connected)} />
                 ))}
@@ -239,8 +239,8 @@ export function WelcomeView() {
                 value={c.defaultModel ?? ""}
                 onChange={(v) => void pickDefault(v)}
                 options={[
-                  ...(!options.some((m) => key(m) === c.defaultModel) ? [{ value: c.defaultModel ?? "", label: c.defaultModel || "Elige un modelo" }] : []),
-                  ...options.map((m) => ({ value: key(m), label: `${m.provider} / ${m.id}` })),
+                  ...(!options.some((m) => key(m) === c.defaultModel) ? [{ value: c.defaultModel ?? "", label: c.defaultModel ? modelName(c.defaultModel) : "Elige un modelo" }] : []),
+                  ...options.map((m) => ({ value: key(m), label: modelName(m.id), group: providerName(m.provider) })),
                 ]}
               />
             </label>

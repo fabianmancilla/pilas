@@ -3,11 +3,14 @@
  * usarla (instalar en otra carpeta, arrancar, conversación con las extensiones de Pilas, editar un
  * archivo con permiso) y se puede volver a la anterior en un clic. Ver src-tauri/src/pi_update.rs.
  */
+import { Icon } from "../ui/icons";
 import { useCallback, useEffect, useState } from "react";
 import { Markdown } from "../components/Markdown";
-import { Section, toast, toastError } from "../components/ui";
-import { Button, cantRead, Empty, SettingRow, useRetry } from "../ui";
+import { fmtSince, Section, toast, toastError } from "../components/ui";
+import { Button, cantRead, Empty, Fold, SettingRow, useRetry } from "../ui";
 import { piCheck, piNewer, piStatus, piTry, piUse, type PiCheck, type PiStatus, type PiTest } from "../work/api";
+import { modelName } from "../work/workers";
+import { dayShort } from "../ui/work/time";
 
 const STEPS: [string, string][] = [
   ["install", "Instalar aparte"],
@@ -15,15 +18,6 @@ const STEPS: [string, string][] = [
   ["chat", "Conversación y extensiones"],
   ["tools", "Herramientas y permisos"],
 ];
-
-const fmtDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString("es-MX", { day: "numeric", month: "short" }) : "");
-function ago(ms: number) {
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (m < 2) return "hace un momento";
-  if (m < 60) return `hace ${m} min`;
-  const h = Math.round(m / 60);
-  return h < 24 ? `hace ${h} h` : `hace ${Math.round(h / 24)} d`;
-}
 
 function Checks({ checks, running }: { checks: PiCheck[]; running?: { step: string; detail: string } | null }) {
   const byKey = new Map(checks.map((c) => [c.key, c]));
@@ -38,7 +32,7 @@ function Checks({ checks, running }: { checks: PiCheck[]; running?: { step: stri
         return (
           <li key={c.key} className={`pi-check ${state}`}>
             <span className="mark" aria-hidden>
-              {state === "ok" ? "✓" : state === "fail" ? "✗" : state === "run" ? "" : "·"}
+              {state === "ok" ? <Icon name="check" small /> : state === "fail" ? <Icon name="fail" small /> : state === "run" ? null : "·"}
             </span>
             <span className="name">{c.name}</span>
             <span className="detail" title={run ? running!.detail : c.detail}>
@@ -120,7 +114,7 @@ export function PiSection() {
       title="Pi"
       extra={
         <span className="muted small">
-          {s.checkedAt ? `revisado ${ago(s.checkedAt)} · ` : ""}
+          {s.checkedAt ? `revisado ${fmtSince(s.checkedAt)} · ` : ""}
           <button type="button" className="linkbtn" disabled={checking || !!s.busy} onClick={check}>
             {checking ? "buscando…" : "buscar versión nueva"}
           </button>
@@ -148,7 +142,7 @@ export function PiSection() {
         <div className={`pi-new ${test ? (test.ok ? "passed" : "failed") : ""}`}>
           <div className="pi-new-head">
             <b>Pi {candidate}</b>
-            {latest === candidate && s.latest?.date && <span className="muted small">{fmtDate(s.latest.date)}</span>}
+            {latest === candidate && s.latest?.date && <span className="muted small">{dayShort(Date.parse(s.latest.date))}</span>}
             <div className="spacer" />
             {s.busy ? (
               <span className="muted small">Probando…</span>
@@ -168,7 +162,7 @@ export function PiSection() {
               {test && (
                 <p className="muted small">
                   {test.ok
-                    ? `Pasó todo con ${test.model}. Las tareas que estén trabajando terminan con la ${current}; puedes volver a ella cuando quieras.`
+                    ? `Pasó todo con ${modelName(test.model)}. Las tareas que estén trabajando terminan con la ${current}; puedes volver a ella cuando quieras.`
                     : `No pasó: sigue la ${current}. Puedes probar otra vez (a veces es el modelo) o esperar la siguiente versión.`}
                   {promptLine(test) && <> {promptLine(test)}.</>}
                 </p>
@@ -181,9 +175,8 @@ export function PiSection() {
             </p>
           )}
           {notes.length > 0 && (
-            <details className="pi-notes">
-              <summary>Qué cambia (notas de Pi, en inglés)</summary>
-              <div className="pi-notes-body">
+            <Fold label="Qué cambia" value="notas de Pi, en inglés">
+              <div className="pi-notes">
                 {notes.map((n) => (
                   <div key={n.version}>
                     <h4>
@@ -193,7 +186,7 @@ export function PiSection() {
                   </div>
                 ))}
               </div>
-            </details>
+            </Fold>
           )}
         </div>
       ) : (

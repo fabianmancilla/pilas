@@ -67,11 +67,14 @@
 .ctx-plan { margin: 0; padding: 0 6px 6px; list-style: none; display: grid; gap: 4px; }
 .ctx-plan li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--fs-ui); line-height: 1.4; color: var(--text-2); }
 .ctx-plan li > .ic, .ctx-plan li > .spin { margin-top: 2px; }
+.ctx-plan li > .spin { justify-self: center; }
 .ctx-plan li.is-done > .ic { color: var(--ok); }
 .ctx-plan li.is-now { color: var(--text); font-weight: var(--w-name); }
 .ctx-plan li.is-now > .filo { --s: 16px; margin-top: 1px; }
 .ctx-plan li.is-todo { color: var(--muted); }
 .ctx-plan li.is-todo > .ic { color: var(--faint); }
+.ctx-plan button { margin: -3px -6px; padding: 3px 6px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ctx-plan button:hover { background: var(--hover); }
 .ctx-log { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: var(--fs-micro); }
 .ag-list { display: grid; gap: 2px; }
 .ctx-ag { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px; border: 0; border-radius: var(--r-m); background: none; text-align: left; font: var(--fs-ui) var(--font); color: var(--text-2); cursor: pointer; }

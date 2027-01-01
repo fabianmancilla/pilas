@@ -9,7 +9,7 @@ import { leaf } from "../ui/work/describe";
 import { agentInfos, useFace, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
 import { revealItem } from "../ui/work/reveal";
-import { clock, span, whenAt, whenRange } from "../ui/work/time";
+import { clock, span, whenAt, whenRange, num, atTime } from "../ui/work/time";
 import { mainNow, type MainNow } from "../ui/work/now";
 import { RunningList } from "../ui/work/Running";
 import { useTick } from "../ui/work/tick";
@@ -17,6 +17,7 @@ import { combo } from "../ui/keys";
 import { fmtTokens } from "../components/chat";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toastError } from "../components/ui";
+import { doneOf } from "../ui/work/Work";
 import type { State as RunView } from "../pi/store";
 import { fmtUsd, GENERAL, ownCost, ownTokens, planOf, type FileChange, type Project, type Run, type Task } from "../work/api";
 import { usePrices } from "../work/billing";
@@ -80,7 +81,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 // ── Lo que corre y en qué paso va ─────────────────────────────────────────────
 
-function Steps({ run }: { run: Run | null }) {
+/** Los pasos del plan; con `onPick`, tocar uno es para decirle algo de ese paso. */
+export function Steps({ run, onPick }: { run: Run | null; onPick?: (n: number, step: string) => void }) {
   const plan = planOf(run);
   if (!plan) return null;
   const active = !!run && ACTIVE.has(run.state);
@@ -90,8 +92,14 @@ function Steps({ run }: { run: Run | null }) {
         const st = i < plan.done ? "done" : i === plan.done && active ? "now" : "todo";
         return (
           <li key={i} className={`is-${st}`}>
-            {st === "now" ? <Filo st="work" /> : <Icon name={st === "done" ? "check" : "circle"} small />}
-            <span>{s}</span>
+            {st === "now" ? onPick ? <i className="spin" aria-hidden="true" /> : <Filo st="work" /> : <Icon name={st === "done" ? "check" : "circle"} small />}
+            {onPick ? (
+              <button type="button" onClick={() => onPick(i + 1, s)}>
+                {s}
+              </button>
+            ) : (
+              <span>{s}</span>
+            )}
           </li>
         );
       })}
@@ -122,7 +130,7 @@ function Now({ run, view, title }: { run: Run | null; view: RunView | null; titl
         </Part>
       )}
       {plan && plan.done < plan.steps.length && (
-        <Part title="Plan" end={`${plan.done} de ${plan.steps.length}`}>
+        <Part title="Plan" end={doneOf(plan)}>
           <Steps run={run} />
         </Part>
       )}
@@ -225,7 +233,7 @@ function Did({ task, run, view, files, onOpenResults }: Props & { run: Run }) {
           label="Archivos"
           value={
             <>
-              <b>{files.length}</b> <span className="plus">+{added}</span> <span className="minus">−{removed}</span>
+              <b>{files.length}</b> <span className="plus">+{num(added)}</span> <span className="minus">−{num(removed)}</span>
             </>
           }
           strip={<DeltaBar added={added} removed={removed} />}
@@ -238,8 +246,8 @@ function Did({ task, run, view, files, onOpenResults }: Props & { run: Run }) {
               <div key={f.key} className="ficha-file" title={f.path}>
                 <Icon name={f.created ? "filePlus" : "edit"} small />
                 <span>{leaf(f.path)}</span>
-                <span className="plus">+{f.added}</span>
-                <span className="minus">−{f.removed}</span>
+                <span className="plus">+{num(f.added)}</span>
+                <span className="minus">−{num(f.removed)}</span>
               </div>
             )}
           </More>
@@ -268,7 +276,7 @@ function Did({ task, run, view, files, onOpenResults }: Props & { run: Run }) {
         </Fold>
       )}
       {plan && plan.done >= plan.steps.length && (
-        <Fold label="Plan" value={`completo, ${plan.steps.length} pasos`}>
+        <Fold label="Plan" value={`completo, ${plan.steps.length === 1 ? "un paso" : `${plan.steps.length} pasos`}`}>
           <Steps run={run} />
         </Fold>
       )}
@@ -311,7 +319,7 @@ function Attempt({ run, runs, view, onPickRun }: Props & { run: Run }) {
     >
       {!!start && (
         <Row label="Cuándo">
-          <span title={end ? `De ${new Date(start).toLocaleString()} a ${new Date(end).toLocaleString()}` : `Empezó ${new Date(start).toLocaleString()}`}>
+          <span title={end ? whenRange(start, end) : `Empezó ${atTime(start)}`}>
             {end ? whenRange(start, end) : `desde ${whenAt(start)}`}
             {end && <small>{span(end - start)}</small>}
           </span>

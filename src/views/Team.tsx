@@ -3,13 +3,15 @@
  * Pestaña Modelos: cuáles aparecen en los selectores (`enabledModels`), el predeterminado y el barato,
  * cuánto se usó cada uno y «Conectar» otros proveedores. Pestaña Agentes: views/TeamAgents.tsx.
  */
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { filterModels } from "../pi/bridge";
-import { Button, cantRead, Empty, Icon, notify, type IconName, Select, ViewPanel, ViewTabs } from "../ui";
+import { Button, cantRead, Empty, Icon, Inline, notify, type IconName, Select, ViewBody, ViewPanel, ViewTabs, Tag } from "../ui";
 import { ProviderRow, useProviderConnect } from "../components/ProviderConnect";
 import {
   CHEAP_MODEL_KEY,
   claudeModelsRefresh,
+  claudeStatus,
+  codexStatus,
   getSetting,
   modelsUsage,
   needsRestart,
@@ -26,14 +28,17 @@ import {
 import { navigate } from "../nav";
 import { reloadModels, useModels, useModelsError } from "../work/catalog";
 import { thinkingLabel } from "../work/models";
-import { claudeModelName, CLI_PROVIDERS } from "../work/workers";
+import { claudeRow, codexRow, type FoundRow } from "../work/onboarding";
+import { CLI_PROVIDERS, modelName } from "../work/workers";
 import { runClaudeUpdate, useClaudeUpdate } from "../work/claude-update";
 import { claudeUpdateNotice } from "../work/claude-update-text";
-import { CONNECTABLE as MORE, HIGHSPEED, isConnected } from "../work/providers";
+import { CONNECTABLE as MORE, HIGHSPEED, isConnected, providerName } from "../work/providers";
 import { AgentsTab } from "./TeamAgents";
 import { ctxLabel, EnrollPage, LocalGroup, LocalModelPage, useLocal } from "./TeamLocal";
+import { errText } from "./localFormat";
 import "./Team.css";
 import "./TeamAgents.css";
+import { QUIT_FROM } from "../ui/keys";
 
 const DAY = 86_400_000;
 
@@ -47,20 +52,17 @@ const PROVIDERS: Record<string, { title: string; icon: IconName; note?: string }
   "claude-code": {
     title: "Claude Code · tu suscripción",
     icon: "cloud",
-    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Resultados. Usa la memoria y los skills de Pilas.",
+    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Claude Code: sus herramientas, tus permisos de Pilas y sus cambios en Cambios. Usa la memoria y los skills de Pilas.",
   },
   "codex-cli": {
     title: "Codex · tu cuenta de ChatGPT",
     icon: "cloud",
-    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Codex con tus permisos de Pilas y, además, su sandbox: solo escribe dentro de la carpeta del proyecto y sin internet (en «auto» con internet); en «solo mirar» no escribe nada. No usa la memoria ni los skills de Pilas. Inicia sesión una vez con `codex login` en una terminal.",
+    note: "Elegido como quien hace una tarea, la hace entera el CLI oficial de Codex con tus permisos de Pilas y, además, su sandbox: solo escribe dentro de la carpeta del proyecto y tiene internet; en «solo mirar» no escribe ni sale a la red. No usa la memoria ni los skills de Pilas. Inicia sesión una vez con `codex login` en una terminal.",
   },
   lmstudio: { title: "LM Studio", icon: "chip", note: "Solo funcionan con LM Studio abierto." },
   ollama: { title: "Ollama", icon: "chip" },
 };
 const key = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`;
-/** Como se lee: «Opus 5.6» en Claude Code; en los demás, su id. */
-const nameOf = (m: { provider: string; id: string }) => (m.provider === "claude-code" ? claudeModelName(m.id) : m.id);
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 export function TeamView({ tab = "agents", agent, model }: { tab?: "agents" | "models"; agent?: string; model?: string }) {
   const tabs: [typeof tab, string][] = [
@@ -103,6 +105,15 @@ function ModelsTab() {
       .then((l) => setSigned(new Map(l.map((x) => [x.provider, x.account]))))
       .catch(() => undefined);
   }, [c]);
+  // Los dos CLI: si de verdad tienen sesión, con qué cuenta y qué plan (cerca de un segundo cada uno; no gasta).
+  const [cli, setCli] = useState<Record<string, FoundRow>>({ "claude-code": claudeRow(undefined), "codex-cli": codexRow(undefined) });
+  const installed = CLI_PROVIDERS.filter((p) => c?.models.some((m) => m.provider === p)).join(" ");
+  const askCli = useCallback(() => {
+    const put = (r: FoundRow) => setCli((all) => ({ ...all, [r.id]: r }));
+    if (installed.includes("claude-code")) void claudeStatus().then((s) => put(claudeRow(s)), () => put(claudeRow(null)));
+    if (installed.includes("codex-cli")) void codexStatus().then((s) => put(codexRow(s)), () => put(codexRow(null)));
+  }, [installed]);
+  useEffect(askCli, [askCli]);
   // Los de Claude, de hace menos de 10 minutos; si llegó uno nuevo, la lista se repinta sola.
   useEffect(() => void claudeModelsRefresh().catch(() => undefined), []);
   useEffect(() => {
@@ -151,7 +162,7 @@ function ModelsTab() {
     const k = key(m);
     const on = !shown.has(k);
     if (!on && (k === c!.defaultModel || k === cheapModel)) {
-      notify(`${m.id} es el modelo ${k === c!.defaultModel ? "para tareas nuevas" : "barato"}: elige otro arriba antes de ocultarlo.`);
+      notify(`${modelName(key(m))} es el modelo ${k === c!.defaultModel ? "para tareas nuevas" : "barato"}: elige otro arriba antes de ocultarlo.`);
       return;
     }
     const next = c!.models.map(key).filter((x) => (x === k ? on : shown.has(x)));
@@ -159,7 +170,7 @@ function ModelsTab() {
       await setEnabledModels(next);
       setTouched((t) => new Set(t).add(k));
       await reloadModels();
-      notify(on ? `${nameOf(m)} vuelve a los selectores` : `${nameOf(m)} ya no aparece en los selectores (ni para los subagentes)`, {
+      notify(on ? `${modelName(key(m))} vuelve a los selectores` : `${modelName(key(m))} ya no aparece en los selectores (ni para los subagentes)`, {
         undo: () => void setEnabledModels([...shown]).then(() => reloadModels()),
       });
     } catch (e) {
@@ -171,7 +182,7 @@ function ModelsTab() {
     try {
       await setEnabledModels(next);
       await reloadModels();
-      notify(`${keys.length} ${label} ocultos`, { undo: () => void setEnabledModels([...shown]).then(() => reloadModels()) });
+      notify(`${keys.length} ${label} ${keys.length === 1 ? "oculto" : "ocultos"}`, { undo: () => void setEnabledModels([...shown]).then(() => reloadModels()) });
     } catch (e) {
       notify(errText(e), { tone: "error" });
     }
@@ -184,7 +195,7 @@ function ModelsTab() {
     try {
       await setDefaultModel(v);
       await reloadModels();
-      notify(`Tareas nuevas: ${v}`);
+      notify(`Tareas nuevas: ${modelName(v)}`);
     } catch (e) {
       notify(errText(e), { tone: "error" });
     }
@@ -193,7 +204,7 @@ function ModelsTab() {
     try {
       await setSetting(CHEAP_MODEL_KEY, v);
       setCheap(v);
-      notify(`Modelo barato: ${v}`);
+      notify(`Modelo barato: ${modelName(v)}`);
     } catch (e) {
       notify(errText(e), { tone: "error" });
     }
@@ -212,8 +223,8 @@ function ModelsTab() {
       await reloadModels(true);
       notify(
         session
-          ? `Se cerró la sesión de ${name} en esta PC.`
-          : `Se quitó la llave de ${name} de esta PC (sigue válida en ${name} hasta que la borres allá).`,
+          ? `Se cerró la sesión de ${name} en esta computadora.`
+          : `Se quitó la llave de ${name} de esta computadora (sigue válida en ${name} hasta que la borres allá).`,
       );
     } catch (e) {
       notify(errText(e), { tone: "error" });
@@ -222,16 +233,16 @@ function ModelsTab() {
 
   // Predeterminado y barato son de Pi (settings.json, títulos, retrospectivas): Claude Code no entra.
   const options = c.models.filter((m) => !CLI_PROVIDERS.includes(m.provider) && (shown.has(key(m)) || key(m) === c.defaultModel || key(m) === cheapModel));
-  const select = (value: string, onChange: (v: string) => void, id: string) => (
+  const select = (value: string, onChange: (v: string) => void, name: string) => (
     <Select
       variant="button"
       className="team-model"
-      ariaLabel={id}
+      ariaLabel={name}
       value={value}
       onChange={(v) => void onChange(v)}
       options={[
-        ...(!options.some((m) => key(m) === value) ? [{ value, label: value || (options.length ? "Elige un modelo" : "Conecta un proveedor abajo") }] : []),
-        ...options.map((m) => ({ value: key(m), label: `${m.provider} / ${m.id}` })),
+        ...(!options.some((m) => key(m) === value) ? [{ value, label: value ? modelName(value) : (options.length ? "Elige un modelo" : "Conecta un proveedor abajo") }] : []),
+        ...options.map((m) => ({ value: key(m), label: modelName(key(m)), group: providerName(m.provider) })),
       ]}
     />
   );
@@ -246,7 +257,7 @@ function ModelsTab() {
             <span className="rule" />
             <span className="team-side">sin conectar</span>
           </div>
-          <div className="team-card">
+          <div className="surface team-card">
             {MORE.filter((x) => !isConnected(x.id, connected)).map((x) => (
               <ProviderRow key={x.id} x={x} pc={pc} />
             ))}
@@ -255,125 +266,138 @@ function ModelsTab() {
   );
 
   return (
-    <div className="scroll team-scroll">
-      <div className="team-inner">
-        {old && <p className="team-restart">Reinicia Pilas (bandeja › Salir y ábrela otra vez) para ocultar modelos y ver cuánto se usan.</p>}
-        <div className="team-card team-roles">
-          <div className="form-field">
-            <label htmlFor="r-def">Para tareas nuevas</label>
-            {select(c.defaultModel ?? "", pickDefault, "r-def")}
-          </div>
-          <div className="form-field">
-            <label htmlFor="r-cheap">Barato: títulos y retrospectivas</label>
-            {select(cheapModel, pickCheap, "r-cheap")}
-          </div>
-          <div className="team-count">
-            <span>{shown.size} en los selectores</span>
-            {hiddenCount > 0 && (
-              <button type="button" className="linkbtn" onClick={() => setShowHidden((v) => !v)}>
-                {showHidden ? "Esconder ocultos" : `Ver ocultos (${hiddenCount})`}
-              </button>
-            )}
-          </div>
+    <ViewBody>
+      {old && <p className="team-restart">Reinicia Pilas ({QUIT_FROM} y ábrela otra vez) para ocultar modelos y ver cuánto se usan.</p>}
+      <div className="surface team-card team-roles">
+        <div className="form-field">
+          <span className="form-l">Para tareas nuevas</span>
+          {select(c.defaultModel ?? "", pickDefault, "Modelo para tareas nuevas")}
         </div>
-
-        {!hasCloud && providersBlock}
-        {groups.map(([provider, models], gi) => {
-          if (provider === "local" && localOwn) return null;
-          const before =
-            localOwn && isChip(provider) && !groups.slice(0, gi).some(([pv]) => isChip(pv) && pv !== "local") ? (
-              <LocalGroup key="local-own" local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
-            ) : null;
-          const dups = provider === "lmstudio" ? (local.data?.lmstudioDuplicates ?? []).filter((k) => shown.has(k)) : [];
-          const p = PROVIDERS[provider] ?? { title: MORE.find((x) => x.id === provider)?.name ?? provider, icon: "cloud" as IconName };
-          const rows = models.filter((m) => showHidden || shown.has(key(m)) || touched.has(key(m)));
-          const off = models.length - models.filter((m) => shown.has(key(m))).length;
-          return (
-            <Fragment key={provider}>
-              {before}
-            <div className="team-group" key={provider}>
-              <div className="team-ghead">
-                <Icon name={p.icon} />
-                <h2 className="team-gtitle">{p.title}</h2>
-                <span className="rule" />
-                <span className="team-side">
-                  {[signed.has(provider) ? (signed.get(provider) ? `conectado como ${signed.get(provider)}` : "sesión iniciada") : "", off > 0 && !showHidden ? `${off} ocultos` : ""]
-                    .filter(Boolean)
-                    .join(" · ") || "conectado"}
-                </span>
-                {(withKey.has(provider) || signed.has(provider)) && (
-                  <button type="button" className={`linkbtn team-forget${forgetting === provider ? " is-armed" : ""}`} onClick={() => void forget(provider, p.title)} onBlur={() => setForgetting(null)}>
-                    {signed.has(provider)
-                      ? forgetting === provider
-                        ? "¿Cerrar sesión? Clic otra vez"
-                        : "Cerrar sesión"
-                      : forgetting === provider
-                        ? "¿Quitar la llave? Clic otra vez"
-                        : "Quitar llave"}
-                  </button>
-                )}
-              </div>
-              <div className="team-card">
-                {provider === "claude-code" && <ClaudeUpdateRow />}
-                {dups.length > 0 && (
-                  <div className="lm-now quiet">
-                    <Icon name="info" small />
-                    <span className="txt">
-                      {dups.length === models.length ? `Los ${dups.length} son` : `${dups.length} son`} los mismos modelos que ya corren arriba sin LM Studio; estos solo funcionan con LM Studio abierto.
-                    </span>
-                    <Button size="sm" onClick={() => void hideAll(dups, dups.length === 1 ? "repetido" : "repetidos")}>
-                      Ocultar {dups.length === 1 ? "el repetido" : `los ${dups.length}`}
-                    </Button>
-                  </div>
-                )}
-                {rows.map((m) => {
-                  const k = key(m);
-                  const on = shown.has(k);
-                  const n = tasksOf.get(k) ?? 0;
-                  const role = k === c.defaultModel ? "predeterminado" : k === cheapModel ? "barato" : null;
-                  return (
-                    <div className={`m-row${on ? "" : " off"}`} key={k}>
-                      <button
-                        type="button"
-                        className="sw"
-                        role="switch"
-                        aria-checked={on}
-                        aria-label={`Mostrar ${nameOf(m)} en los selectores`}
-                        title={on ? "Aparece en los selectores (clic: ocultar)" : "Oculto (clic: mostrar en los selectores)"}
-                        onClick={() => void toggle(m)}
-                      />
-                      <span className="m-name">
-                        <b>
-                          <span title={provider === "claude-code" ? m.id : undefined}>{nameOf(m)}</span>
-                          {role && <span className="m-role">{role}</span>}
-                          {m.images && <span className="m-fact">imágenes</span>}
-                        </b>
-                        {m.thinking && m.thinking.levels.length > 1 && <ModelThinking m={m} />}
-                      </span>
-                      <span className="m-num">
-                        {ctxLabel(m.context)}
-                        <small>contexto</small>
-                      </span>
-                      <span className={`m-use${n ? "" : " idle"}`}>{usage === null ? "" : n ? `${n} ${n === 1 ? "tarea" : "tareas"} en 30 días` : "sin uso en 30 días"}</span>
-                    </div>
-                  );
-                })}
-                {rows.length === 0 && <div className="team-note">Todos ocultos. «Ver ocultos» para encender alguno.</div>}
-                {p.note && <div className="team-note">{p.note}</div>}
-              </div>
-            </div>
-            </Fragment>
-          );
-        })}
-        {localOwn && !groups.some(([pv]) => isChip(pv) && pv !== "local") && (
-          <LocalGroup local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
-        )}
-        {hasCloud && providersBlock}
-
+        <div className="form-field">
+          <span className="form-l">Barato: títulos y retrospectivas</span>
+          {select(cheapModel, pickCheap, "Modelo barato, para títulos y retrospectivas")}
+        </div>
+        <div className="team-count">
+          <span>{shown.size} en los selectores</span>
+          {hiddenCount > 0 && (
+            <button type="button" className="linkbtn" onClick={() => setShowHidden((v) => !v)}>
+              {showHidden ? "Esconder ocultos" : `Ver ocultos (${hiddenCount})`}
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+
+      {!hasCloud && providersBlock}
+      {groups.map(([provider, models], gi) => {
+        if (provider === "local" && localOwn) return null;
+        const before =
+          localOwn && isChip(provider) && !groups.slice(0, gi).some(([pv]) => isChip(pv) && pv !== "local") ? (
+            <LocalGroup key="local-own" local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
+          ) : null;
+        const dups = provider === "lmstudio" ? (local.data?.lmstudioDuplicates ?? []).filter((k) => shown.has(k)) : [];
+        const p = PROVIDERS[provider] ?? { title: MORE.find((x) => x.id === provider)?.name ?? provider, icon: "cloud" as IconName };
+        const rows = models.filter((m) => showHidden || shown.has(key(m)) || touched.has(key(m)));
+        const off = models.length - models.filter((m) => shown.has(key(m))).length;
+        return (
+          <Fragment key={provider}>
+            {before}
+          <div className="team-group" key={provider}>
+            <div className="team-ghead">
+              <Icon name={p.icon} />
+              <h2 className="team-gtitle">{p.title}</h2>
+              <span className="rule" />
+              <span className="team-side">
+                {[
+                  cli[provider] ? cliText(cli[provider]) : signed.has(provider) ? (signed.get(provider) ? `conectado como ${signed.get(provider)}` : "sesión iniciada") : "",
+                  off > 0 && !showHidden ? `${off} ${off === 1 ? "oculto" : "ocultos"}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "conectado"}
+              </span>
+              {(withKey.has(provider) || signed.has(provider)) && (
+                <button type="button" className={`linkbtn team-forget${forgetting === provider ? " is-armed" : ""}`} onClick={() => void forget(provider, p.title)} onBlur={() => setForgetting(null)}>
+                  {signed.has(provider)
+                    ? forgetting === provider
+                      ? "¿Cerrar sesión? Clic otra vez"
+                      : "Cerrar sesión"
+                    : forgetting === provider
+                      ? "¿Quitar la llave? Clic otra vez"
+                      : "Quitar llave"}
+                </button>
+              )}
+            </div>
+            <div className="surface team-card">
+              {provider === "claude-code" && <ClaudeUpdateRow />}
+              {cli[provider]?.state === "login" && (
+                <div className="lm-now" role="status">
+                  <Icon name="alert" small />
+                  <span className="txt">Sin sesión, sus tareas van a fallar. {cli[provider].hint}</span>
+                  <Button size="sm" onClick={askCli}>
+                    Buscar otra vez
+                  </Button>
+                </div>
+              )}
+              {dups.length > 0 && (
+                <div className="lm-now quiet">
+                  <Icon name="info" small />
+                  <span className="txt">
+                    {dups.length === models.length ? `Los ${dups.length} son` : `${dups.length} son`} los mismos modelos que ya corren arriba sin LM Studio; estos solo funcionan con LM Studio abierto.
+                  </span>
+                  <Button size="sm" onClick={() => void hideAll(dups, dups.length === 1 ? "repetido" : "repetidos")}>
+                    Ocultar {dups.length === 1 ? "el repetido" : `los ${dups.length}`}
+                  </Button>
+                </div>
+              )}
+              {rows.map((m) => {
+                const k = key(m);
+                const on = shown.has(k);
+                const n = tasksOf.get(k) ?? 0;
+                const role = k === c.defaultModel ? "predeterminado" : k === cheapModel ? "barato" : null;
+                return (
+                  <div className={`m-row${on ? "" : " off"}`} key={k}>
+                    <button
+                      type="button"
+                      className="sw"
+                      role="switch"
+                      aria-checked={on}
+                      aria-label={`Mostrar ${modelName(key(m))} en los selectores`}
+                      title={on ? "Aparece en los selectores (clic: ocultar)" : "Oculto (clic: mostrar en los selectores)"}
+                      onClick={() => void toggle(m)}
+                    />
+                    <span className="m-name">
+                      <b>
+                        <span title={provider === "claude-code" ? m.id : undefined}>{modelName(key(m))}</span>
+                        {role && <Tag small tone="on">{role}</Tag>}
+                        {m.images && <Tag small>imágenes</Tag>}
+                      </b>
+                      {m.thinking && m.thinking.levels.length > 1 && <ModelThinking m={m} />}
+                    </span>
+                    <span className="m-num">
+                      {ctxLabel(m.context)}
+                      <small>contexto</small>
+                    </span>
+                    <span className={`m-use${n ? "" : " idle"}`}>{usage === null ? "" : n ? `${n} ${n === 1 ? "tarea" : "tareas"} en 30 días` : "sin uso en 30 días"}</span>
+                  </div>
+                );
+              })}
+              {rows.length === 0 && <div className="team-note">Todos ocultos. «Ver ocultos» para encender alguno.</div>}
+              {p.note && <div className="team-note"><Inline text={p.note} /></div>}
+            </div>
+          </div>
+          </Fragment>
+        );
+      })}
+      {localOwn && !groups.some(([pv]) => isChip(pv) && pv !== "local") && (
+        <LocalGroup local={local} catalog={c.models} shown={shown} onToggle={(m) => void toggle(m)} useText={useText} />
+      )}
+      {hasCloud && providersBlock}
+
+    </ViewBody>
   );
 }
+
+/** Lo que se sabe de un CLI que ya está en la lista (o sea, instalado): mientras se pregunta, y si no se pudo. */
+const cliText = (r: FoundRow) => (r.state === "checking" ? "revisando la sesión…" : r.state === "unknown" ? "instalado" : r.sub);
 
 /** Razonamiento con el que arranca este modelo (docs/UX-RAZONAMIENTO.md): `modelThinkingLevels` de Pi, que
  *  lo aplica en cada tarea nueva y al cambiar de modelo; cada tarea puede pedir otro. Solo los niveles que
@@ -390,7 +414,7 @@ function ModelThinking({ m }: { m: ModelInfo }) {
     try {
       await setModelThinking(k, v || null);
       await reloadModels();
-      notify(`${nameOf(m)}: ${v ? thinkingLabel(v, t) : "razonamiento automático"} en las tareas nuevas y al cambiar a este modelo`);
+      notify(`${modelName(key(m))}: ${v ? thinkingLabel(v, t) : "razonamiento automático"} en las tareas nuevas y al cambiar a este modelo`);
     } catch (e) {
       notify(needsRestart(e) ? "Reinicia Pilas para elegir el razonamiento de cada modelo" : String(e), { tone: "error" });
     }
@@ -401,7 +425,7 @@ function ModelThinking({ m }: { m: ModelInfo }) {
       size="sm"
       align="start"
       className="m-think"
-      ariaLabel={`Razonamiento de ${nameOf(m)}`}
+      ariaLabel={`Razonamiento de ${modelName(key(m))}`}
       title="Con cuánto razonamiento empiezan las tareas con este modelo (cada tarea puede cambiarlo junto al modelo)"
       value={t.start ?? ""}
       options={options}

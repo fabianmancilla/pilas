@@ -1,12 +1,9 @@
 /*
  * «Nuevo proyecto» (views/NewProject.tsx): las dos maneras de empezar, lado a lado. Solo tokens.
- * El encabezado (fijo) y el contenido (se desplaza) se arman igual: caja a todo lo ancho con el mismo
- * margen y el mismo lugar para la barra (`scrollbar-gutter`), y adentro una columna centrada de
- * `--np-max`. Así el título, el texto y las tarjetas empiezan en el mismo punto a cualquier ancho.
+ * El encabezado (fijo) y el contenido (se desplaza) usan la columna de todas las secciones (ui/view.css › `--col`).
  */
 .np {
-  --np-pad: 24px;
-  --np-max: 1040px;
+  container: vp / inline-size;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -17,16 +14,11 @@
   box-shadow: var(--sh-lienzo);
 }
 .np > .np-head {
-  padding-inline: var(--np-pad);
-  overflow: hidden;
-  scrollbar-gutter: stable both-edges;
-  /* El mismo ancho de barra que el contenido (.scroll es «thin»): si no, el título se corre. */
-  scrollbar-width: thin;
+  padding-inline: 0;
 }
 .np-head-in {
-  flex: 1;
-  min-width: 0;
-  max-width: var(--np-max);
+  flex: none;
+  width: var(--col);
   margin-inline: auto;
   display: flex;
   align-items: center;
@@ -38,12 +30,14 @@
   font: var(--w-hero) var(--fs-hero)/1.12 var(--display);
   letter-spacing: var(--ls-hero);
 }
+/* Empieza 14 px antes: ahí cae el difuminado de lo que se desplaza, no sobre el primer renglón. */
 .np > .np-scroll {
-  padding: 2px var(--np-pad) 60px;
+  margin-top: -14px;
+  padding: 16px 0 60px;
   scrollbar-gutter: stable both-edges;
 }
 .np-inner {
-  max-width: var(--np-max);
+  width: var(--col);
   margin-inline: auto;
 }
 .np-lead {
@@ -73,10 +67,6 @@
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--hairline);
-  border-radius: var(--r-m);
-  /* La misma superficie que las tarjetas de Inicio. */
-  background: var(--card);
-  box-shadow: var(--sh-card);
 }
 .np-card h2 {
   display: flex;

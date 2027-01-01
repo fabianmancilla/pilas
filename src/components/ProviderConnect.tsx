@@ -8,7 +8,9 @@ import { Button, notify, Segmented, StateBadge } from "../ui";
 import { needsRestart, providerKey, providerOAuth, providerOAuthAnswer, providerOAuthCancel } from "../work/api";
 import { reloadModels } from "../work/catalog";
 import { HIGHSPEED, ZAI_REGIONS, type Connectable, type ZaiRegion } from "../work/providers";
+import { modelName } from "../work/workers";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { errText } from "../views/localFormat";
 import "./ProviderConnect.css";
 import { focusHere } from "../ui/focus";
 import { QUIT_FROM } from "../ui/keys";
@@ -16,7 +18,6 @@ import { QUIT_FROM } from "../ui/keys";
 /** Inicio de sesión en curso en una fila de «Conectar». */
 type Signing = { id: string; name: string; url?: string; code?: string; manual?: boolean; paste?: boolean; finishing?: boolean; error?: string };
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /** Estado y acciones de «Conectar»: una sola fila abierta a la vez. */
 export function useProviderConnect() {
@@ -61,7 +62,7 @@ export function useProviderConnect() {
       const who = r.account ? ` como ${r.account}` : "";
       notify(
         r.becameDefault
-          ? `Sesión iniciada en ${name}${who}. Tus tareas nuevas usarán ${r.model}; los demás modelos quedan ocultos: enciende los que quieras.`
+          ? `Sesión iniciada en ${name}${who}. Tus tareas nuevas usarán ${modelName(r.model)}; los demás modelos quedan ocultos: enciende los que quieras.`
           : `Sesión iniciada en ${name}${who}: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`,
       );
     } catch (e) {
@@ -97,7 +98,7 @@ export function useProviderConnect() {
       await reloadModels(true);
       notify(
         (r.becameDefault
-          ? `${name} conectado. Tus tareas nuevas usarán ${r.model}; los demás modelos de ${name} quedan ocultos: enciende los que quieras.`
+          ? `${name} conectado. Tus tareas nuevas usarán ${modelName(r.model)}; los demás modelos de ${name} quedan ocultos: enciende los que quieras.`
           : `${name} conectado: ${r.models} modelo${r.models === 1 ? "" : "s"}, ocultos. Enciende los que quieras usar.`) + (r.warning ? ` Ojo: ${r.warning}.` : ""),
         r.warning ? { tone: "error" } : {},
       );
@@ -160,12 +161,12 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
           !sign && (
             <span className="prov-actions">
               {x.oauth && (
-                <Button size="sm" disabled={signingLive} onClick={() => void signIn(x.id, x.name)}>
+                <Button size="sm" disabled={signingLive} aria-label={`Iniciar sesión en ${x.name}`} onClick={() => void signIn(x.id, x.name)}>
                   Iniciar sesión
                 </Button>
               )}
               {x.oauth !== "only" && (
-                <Button size="sm" onClick={() => openJoin(x.id)}>
+                <Button size="sm" aria-label={x.oauth ? `Pegar llave de ${x.name}` : `Conectar ${x.name}`} onClick={() => openJoin(x.id)}>
                   {x.oauth ? "Pegar llave" : "Conectar"}
                 </Button>
               )}
@@ -227,7 +228,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
                 ? "Escribe este código en la página que se abrió en tu navegador y autoriza a Pilas."
                 : sign.url
                   ? "Inicia sesión y autoriza en la página que se abrió; Pilas sigue solo cuando termines."
-                  : "La sesión se guarda solo en esta PC, como lo hace Pi.")}
+                  : "La sesión se guarda solo en esta computadora, como lo hace Pi.")}
             {!sign.error && sign.url && (
               <>
                 {" "}
@@ -289,7 +290,7 @@ export function ProviderRow({ x, pc, connected }: { x: Connectable; pc: Provider
                 : x.note
                   ? `${x.note} `
                   : "") +
-                `Se guarda solo en esta PC (como lo hace Pi) y se prueba con una respuesta de una palabra. Sus modelos llegan ocultos: enciende los que quieras usar.`}
+                `Se guarda solo en esta computadora (como lo hace Pi) y se prueba con una respuesta de una palabra. Sus modelos llegan ocultos: enciende los que quieras usar.`}
             {!joinError && keysUrl && (
               <>
                 {" "}

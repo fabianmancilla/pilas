@@ -4,13 +4,14 @@
  * «Deshacer») y lo que corregiste tú. En un proyecto, solo lo que toca a ese proyecto.
  */
 import { useMemo, useState } from "react";
-import { Button, Icon, notify, StateBadge, type StateTone } from "../ui";
+import { Button, Empty, Inline, Icon, notify, StateBadge, type StateTone } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { retroNow, type SkillCandidate } from "../work/api";
 import { memoryImportUndo, retroWhy, type MemImport, type MemOverview, type MemRetro, type RetroFailure } from "../work/memory";
 import { useWork } from "../work/store";
 import { inScope, KIND_NAME, normKey } from "./Memory";
+import { dayLabel, hm } from "../ui/work/time";
 
 const VERDICT: Record<string, [StateTone, string]> = {
   useful: ["ok", "ayudó"],
@@ -20,16 +21,6 @@ const VERDICT: Record<string, [StateTone, string]> = {
 const LESSON: Record<string, string> = { saved: "Aprendió", updated: "Corrigió", duplicate: "Ya la sabía", similar: "Ya la sabía" };
 
 type Item = { at: number; key: string } & ({ type: "retro"; r: MemRetro } | { type: "import"; i: MemImport });
-
-function dayLabel(ms: number): string {
-  const d = new Date(ms);
-  const today = new Date();
-  const y = new Date(today);
-  y.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return "Hoy";
-  if (d.toDateString() === y.toDateString()) return "Ayer";
-  return d.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
-}
 
 export function LearnedTab({ data, scope, onChanged }: { data: MemOverview; scope: string; onChanged: () => void }) {
   const tasks = useWork((s) => s.tasks);
@@ -106,14 +97,16 @@ export function LearnedTab({ data, scope, onChanged }: { data: MemOverview; scop
               return (
                 <button key={e.id} type="button" className="mm-tl-line" onClick={() => navigate({ kind: "memory", tab: "know", scope, note: n.id })}>
                   <span className="mm-tl-when">{fmtAgo(e.at)}</span>
-                  <span className="mm-tl-text">{n.text}</span>
+                  <span className="mm-tl-text"><Inline text={n.text} /></span>
                 </button>
               );
             })}
           </section>
         )}
         {items.length === 0 ? (
-          <p className="mm-empty">{scope === "all" ? "Todavía no hay conversaciones revisadas ni importaciones." : "Nada de lo aprendido toca a este alcance todavía."}</p>
+          <Empty icon="mem" title={scope === "all" ? "Todavía no aprende nada" : "Nada de lo aprendido toca a este alcance"}>
+            Al terminar una tarea Pilas la repasa; aquí queda qué aprendió de cada una y lo que traigas de otro lado.
+          </Empty>
         ) : (
           <ol className="mm-tl">
             {shown.map((it) => {
@@ -192,7 +185,7 @@ function RetroEntry({ r, data }: { r: MemRetro; data: MemOverview }) {
   const byId = new Map(data.notes.map((n) => [n.id, n]));
   const open = (id: string) => navigate({ kind: "memory", tab: "know", scope: "all", note: id });
   return (
-    <div className="mm-tl-card">
+    <div className="surface mm-tl-card">
       <div className="mm-tl-head">
         <Icon name="mem" small />
         {r.task ? (
@@ -203,8 +196,8 @@ function RetroEntry({ r, data }: { r: MemRetro; data: MemOverview }) {
           <span className="mm-why">Conversación sin tarea</span>
         )}
         <span className="mm-why">
-          {new Date(r.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
-          {res.userTurns !== undefined && ` · ${res.userTurns} turnos`}
+          {hm(r.at)}
+          {res.userTurns !== undefined && ` · ${res.userTurns} ${res.userTurns === 1 ? "turno" : "turnos"}`}
           {res.frictions ? ` · ${res.frictions} ${res.frictions === 1 ? "tropiezo" : "tropiezos"}` : ""}
           {res.more && " · le falta una parte"}
         </span>
@@ -217,7 +210,7 @@ function RetroEntry({ r, data }: { r: MemRetro; data: MemOverview }) {
         <>
           {res.episode?.text && (
             <button type="button" className={`mm-tl-episode${full ? "" : " is-clamped"}`} onClick={() => setFull((v) => !v)} title={full ? undefined : "Ver completo"}>
-              <span>{res.episode.text}</span>
+              <span><Inline text={res.episode.text} /></span>
             </button>
           )}
           {lessons.map((l, i) => {
@@ -227,10 +220,10 @@ function RetroEntry({ r, data }: { r: MemRetro; data: MemOverview }) {
                 <span className="mm-tl-tag">{LESSON[l.status] ?? (l.status.startsWith("reforzada") ? LESSON.similar : l.status)}</span>
                 {n ? (
                   <button type="button" className="mm-tl-link" onClick={() => open(n.id)}>
-                    {n.text}
+                    <Inline text={n.text} />
                   </button>
                 ) : (
-                  <span className="mm-tl-gone">{l.text}</span>
+                  <span className="mm-tl-gone"><Inline text={l.text} /></span>
                 )}
                 {n && <span className="mm-why">{KIND_NAME[n.kind]}</span>}
               </div>
@@ -299,12 +292,12 @@ function ImportEntry({ i, notes, data, onChanged }: { i: MemImport; notes: strin
     }
   };
   return (
-    <div className="mm-tl-card">
+    <div className="surface mm-tl-card">
       <div className="mm-tl-head">
         <Icon name="download" small />
         <strong>Trajiste «{i.title}»</strong>
         <span className="mm-why">
-          {new Date(i.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })} · {FORMAT[i.format] ?? i.format}
+          {hm(i.at)} · {FORMAT[i.format] ?? i.format}
           {i.source ? ` · ${i.source}` : ""} · {i.count} {i.count === 1 ? "nota" : "notas"}
         </span>
       </div>

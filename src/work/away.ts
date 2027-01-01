@@ -33,12 +33,12 @@ export function dismissAway() {
   emit();
 }
 
-/** «3 entregaron · 1 falló · 2 te esperan · $0.12» */
+/** «3 entregaron · 1 falló · 2 nuevas te esperan · $0.12». «Nuevas»: junto a «Tu turno 5», «2 te esperan» no cuadraba. */
 export function awayText(a: AwaySummary): string {
   const parts: string[] = [];
   if (a.done) parts.push(a.done === 1 ? "1 entregó" : `${a.done} entregaron`);
   if (a.failed) parts.push(a.failed === 1 ? "1 falló" : `${a.failed} fallaron`);
-  if (a.waiting) parts.push(a.waiting === 1 ? "1 te espera" : `${a.waiting} te esperan`);
+  if (a.waiting) parts.push(a.waiting === 1 ? "1 nueva te espera" : `${a.waiting} nuevas te esperan`);
   if (a.routines) parts.push(a.routines === 1 ? "1 rutina corrió" : `${a.routines} rutinas corrieron`);
   if (a.cost > 0) parts.push(fmtUsd(a.cost));
   return parts.join(" · ");

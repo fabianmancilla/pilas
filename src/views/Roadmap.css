@@ -3,6 +3,7 @@
 
 .rm {
   display: grid;
+  grid-auto-rows: minmax(min-content, auto);
   gap: 14px;
   min-width: 0;
 }
@@ -66,9 +67,6 @@
   display: grid;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: var(--r-l);
-  background: var(--card);
-  box-shadow: var(--sh-card);
 }
 .rm-plan-head {
   display: grid;
@@ -157,11 +155,6 @@
   font-weight: var(--w-name);
   overflow-wrap: anywhere;
 }
-.rm-count {
-  font-size: var(--fs-meta);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
 .rm-progress {
   display: flex;
   align-items: center;
@@ -210,6 +203,7 @@
 /* Detalle del hito: sus tareas, agregar, columna, fecha, confianza, notas y acciones. */
 .rm-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--hairline);
@@ -217,23 +211,37 @@
 }
 .rm-tasks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.rm-tasks li {
+.rm-task {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   min-width: 0;
   padding: 4px 6px;
+  border: 0;
   border-radius: var(--r-s);
-  font-size: var(--fs-ui);
+  background: none;
+  color: inherit;
+  font: var(--fs-ui)/1.4 var(--font);
+  text-align: left;
   cursor: pointer;
 }
-.rm-tasks li:hover {
+.rm-task:hover {
   background: var(--sunken);
+}
+.rm-order {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.rm-order .is-up .ic {
+  transform: rotate(180deg);
 }
 .rm-tasks li.is-done .rm-task-title {
   color: var(--muted);

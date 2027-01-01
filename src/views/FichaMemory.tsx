@@ -9,8 +9,8 @@ import { runRetro, type MemoryNoteView, type MemorySnapshot, type RetroSnapshot 
 import { retroNow, retroOfRun, type RetroJobResult, type RetroView } from "../work/api";
 import { useWork } from "../work/store";
 import { KIND_LABEL, memoryRate, memoryUsed, retroWhy } from "../work/memory";
-import { fmtAgo } from "../components/ui";
-import { Button, Fold } from "../ui";
+import { fmtSince } from "../components/ui";
+import { Button, Inline, Fold } from "../ui";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -28,13 +28,7 @@ function storedRetroSummary(v: RetroView): string {
     fresh ? n(fresh, "lección nueva", "lecciones nuevas") : lessons.length ? "confirmó lo que ya sabía" : "sin lecciones nuevas",
     res.skills?.length ? `propuso ${n(res.skills.length, "skill", "skills")}` : null,
   ];
-  return `Repasada ${agoPhrase(v.at)}: ${parts.filter(Boolean).join(", ")}.`;
-}
-
-/** «hace un momento», «hace 5 min», «ayer», «el 8 dic». */
-function agoPhrase(ms: number): string {
-  const a = fmtAgo(ms);
-  return a === "ahora" ? "hace un momento" : /^\d+ (min|h)$/.test(a) ? `hace ${a}` : a === "ayer" ? "ayer" : `el ${a}`;
+  return `Repasada ${fmtSince(v.at)}: ${parts.filter(Boolean).join(", ")}.`;
 }
 
 /** Una línea con lo que hizo la última retrospectiva de Pilas (retro.rs). */
@@ -107,7 +101,8 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
   const same = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
   const raw = retro?.last;
   const last = raw && !(raw as { skipped?: string }).skipped && sessionFile && raw.sessionFile && same(raw.sessionFile, sessionFile) ? raw : null;
-  const fresh = (stored?.result?.lessons ?? []).filter((l) => l.status === "saved" || l.status === "updated").length;
+  const learned = (stored?.result?.lessons ?? []).filter((l) => l.status === "saved" || l.status === "updated");
+  const fresh = learned.length;
   const failed = !job && (!!done?.error || !!stored?.failed || !!stored?.result?.error);
   const said = [notes.length && plural(notes.length, "nota usada", "notas usadas"), fresh && plural(fresh, "lección nueva", "lecciones nuevas")].filter(Boolean).join(" · ");
   const value = job ? (job.state === "running" ? "repasando…" : "en cola") : failed ? "falló el repaso" : mem?.off ? "apagada" : said || "nada nuevo";
@@ -133,19 +128,19 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
             {n.kind === "claude" ? (
               <>
                 <button type="button" className="fmem-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: `project:${projectId}`, note: n.id })} title="Abrir en Memoria para leerla completa">
-                  {n.text}
+                  <Inline text={n.text} />
                 </button>
                 <span className="fmem-rate">
                   <span title={n.path}>
                     De Claude Code · {n.from}
-                    {n.at && `, ${agoPhrase(n.at)}`}
+                    {n.at && `, ${fmtSince(n.at)}`}
                   </span>
                 </span>
               </>
             ) : (
               <>
                 <button type="button" className="fmem-text" onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: n.id })} title="Abrir en Memoria para corregirla">
-                  {n.text}
+                  <Inline text={n.text} />
                 </button>
                 <span className="fmem-rate">
                   <span title={n.score === undefined ? undefined : `Qué tan cerca estuvo de lo que pediste: ${n.score.toFixed(2)}`}>
@@ -169,6 +164,21 @@ export function MemoryFold({ mem, retro, projectId, runId, sessionFile, onError 
             )}
           </div>
         ))}
+        {learned.map((l, i) => (
+          <div key={l.id ?? i} className="fmem-note">
+            <button type="button" className="fmem-text" disabled={!l.id} onClick={() => navigate({ kind: "memory", tab: "know", scope: "all", note: l.id! })} title="Abrir en Memoria para corregirla">
+              <Inline text={l.text} />
+            </button>
+            <span className="fmem-rate">
+              <span>{l.status === "updated" ? "corregida al repasarla" : "la aprendió aquí"}</span>
+            </span>
+          </div>
+        ))}
+        {!!mem?.notebook?.ids.length && (
+          <p>
+            Siempre lleva el cuaderno del proyecto: {plural(mem.notebook.ids.length, "nota", "notas")}.
+          </p>
+        )}
         {!!mem?.claude && <p>{plural(mem.claude, "nota", "notas")} de Claude Code a la mano, solo lectura.</p>}
         {status && <p>{status}</p>}
         {!!mem?.external && !mem.off && (

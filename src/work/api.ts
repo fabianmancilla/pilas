@@ -8,6 +8,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttachmentPayload } from "./attachments";
 import type { DesktopPermissions, PermKey } from "./desktop-perms";
 import type { BackgroundItem } from "./running";
+import { num } from "../ui/work/time";
 
 export type TaskStatus = "backlog" | "next" | "doing" | "review" | "done" | "archived";
 export type RunState = "queued" | "starting" | "working" | "waiting" | "needs_you" | "review" | "failed" | "stopped" | "closed";
@@ -18,7 +19,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
   next: "Siguiente",
   doing: "En curso",
-  review: "Revisión",
+  review: "Entregada",
   done: "Cerrada",
   archived: "Archivada",
 };
@@ -28,8 +29,8 @@ export const RUN_STATE_LABEL: Record<RunState, string> = {
   starting: "arrancando",
   working: "trabajando",
   waiting: "esperando turno",
-  needs_you: "te necesita",
-  review: "en revisión",
+  needs_you: "tu turno",
+  review: "entregada",
   failed: "falló",
   stopped: "detenida",
   closed: "cerrada",
@@ -311,7 +312,7 @@ export type ProposalBody = {
   archive: Array<{ id: string; why?: string | null }>;
   project?: string | null;
 };
-export type ApplyReport = { milestonesCreated: number; milestonesUpdated: number; tasksCreated: number; tasksUpdated: number; archived: string[]; skipped: string[] };
+export type ApplyReport = { milestonesCreated: number; milestonesUpdated: number; tasksCreated: number; tasksUpdated: number; archived: string[]; skipped: string[]; /** Lo que no aceptaste (roadmap.rs): no se vuelve a proponer. */ declined?: string[] };
 export type Proposal = {
   id: string;
   projectId: string;
@@ -390,7 +391,7 @@ export type Denied = { key: string; reason: string; detail: string };
 export const ownCost = (r: Run) => Math.max(0, r.cost - (r.costBase ?? 0)) + (r.extraCost ?? 0);
 export const ownTokens = (r: Run) => ({ in: Math.max(0, r.tokensIn - (r.tokensInBase ?? 0)), out: Math.max(0, r.tokensOut - (r.tokensOutBase ?? 0)) });
 /** $0.42 · $0.021 · $12.30: tres decimales solo para montos chicos. */
-export const fmtUsd = (usd: number) => (usd <= 0 ? "$0" : usd < 0.001 ? "<$0.001" : `$${usd.toFixed(usd >= 0.1 ? 2 : 3)}`);
+export const fmtUsd = (usd: number) => (usd <= 0 ? "$0" : usd < 0.001 ? "<$0.001" : `$${num(usd, usd >= 0.1 ? 2 : 3)}`);
 /** Inicio del mes local en ms. */
 export const monthStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), 1).getTime();
 

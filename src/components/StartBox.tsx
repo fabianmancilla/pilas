@@ -10,7 +10,7 @@ import { GENERAL, listTasks, permissionsGlobal, quickStart, searchConversations,
 import { seesImages } from "../work/attachments";
 import { useModels } from "../work/catalog";
 import { drafts } from "../work/drafts";
-import { ModelSelect } from "../work/models";
+import { useWho } from "../work/models";
 import { sayFirst } from "../work/sent";
 import { createTaskNoted, noteRun, useWork } from "../work/store";
 import { Button, Icon, notify, Select, refuse } from "../ui";
@@ -26,12 +26,24 @@ import "./StartBox.css";
 
 type Hit = { id: string; title: string; hint: string };
 
-export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la página de un proyecto: siempre ahí. */ projectId?: string; autoFocus?: boolean; /** Guardó en el backlog, o Esc con la caja vacía. */ onDone?: () => void }) {
+export function StartBox({
+  projectId: fixed,
+  autoFocus,
+  seed,
+  onDone,
+}: {
+  /** En la página de un proyecto: siempre ahí. */
+  projectId?: string;
+  autoFocus?: boolean;
+  /** Un ejemplo de «Para empezar» (Inicio): queda escrito, con lo que hay que cambiar ([así]) ya marcado. */
+  seed?: { text: string } | null;
+  /** Guardó en el backlog, o Esc con la caja vacía. */
+  onDone?: () => void;
+}) {
   const projects = useWork((s) => s.projects);
   const catalog = useModels();
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
-  const [model, setModel] = useState("");
   const [perm, setPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode>("seguro");
   /** Lo que va saliendo: la caja ya está libre para seguir escribiendo. */
@@ -46,6 +58,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
   const suggested = useMemo(() => (fixed ? null : suggestProject(shown, projects)), [fixed, shown, projects]);
   const projectId = fixed ?? chosen ?? suggested?.id ?? GENERAL;
   const project = projects.find((p) => p.id === projectId);
+  const who = useWho(project, projectId);
   const ready = !!q || att.items.length > 0;
   const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
 
@@ -57,15 +70,27 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!seed) return;
+    setText(seed.text);
+    const f = requestAnimationFrame(() => {
+      const gap = /\[[^\]]*\]/.exec(seed.text);
+      const from = gap?.index ?? seed.text.length;
+      box.current?.focus();
+      box.current?.setSelectionRange(from, from + (gap?.[0].length ?? 0));
+    });
+    return () => cancelAnimationFrame(f);
+  }, [seed]);
+
   // Por si ya la tenías: por título o notas, y por lo que se dijo adentro.
   useEffect(() => {
     if (fixed || q.length < 3 || q.length > 80) return setHits([]);
     let alive = true;
     const t = setTimeout(async () => {
-      const [tasks, said] = await Promise.all([listTasks({ query: q, limit: 4, includeArchived: false }).catch(() => [] as Task[]), searchConversations(q, 4).catch(() => [])]);
+      const [tasks, said] = await Promise.all([listTasks({ query: q, limit: 4, includeArchived: true }).catch(() => [] as Task[]), searchConversations(q, 4).catch(() => [])]);
       if (!alive) return;
       const name = (id: string) => projects.find((p) => p.id === id)?.name ?? "General";
-      const found: Hit[] = tasks.map((x) => ({ id: x.id, title: x.title, hint: name(x.projectId) }));
+      const found: Hit[] = tasks.map((x) => ({ id: x.id, title: x.title, hint: x.status === "archived" ? `${name(x.projectId)} · archivada` : name(x.projectId) }));
       for (const h of said) if (!found.some((f) => f.id === h.taskId)) found.push({ id: h.taskId, title: h.title, hint: `«${h.snippet}»` });
       setHits(found.slice(0, 4));
     }, 160);
@@ -95,7 +120,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
   }
   const start = () =>
     go(async ({ files, sent }) => {
-      const r = await quickStart({ message: q, projectId, model: model || undefined, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
+      const r = await quickStart({ message: q, projectId, ...who.sent, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
       adoptStarted(r.run);
       noteRun(r.run, r.task);
       sayFirst(r.task.id, q);
@@ -115,7 +140,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
   return (
     <div className="start">
       <div className={`start-box${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
-        <AttachChips attachments={att} blind={!seesImages(model || project?.defaultModel, catalog)} />
+        <AttachChips attachments={att} blind={!seesImages(who.effective, catalog)} />
         <textarea
           ref={box}
           rows={1}
@@ -141,20 +166,20 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p�
           {!fixed && (
             <Select variant="quiet" ariaLabel="Proyecto" title={!chosen && suggested ? "El proyecto que nombraste" : "Dónde se crea"} value={projectId} onChange={setChosen} options={projects.map((p) => ({ value: p.id, label: p.id === GENERAL ? "General" : p.name }))} />
           )}
-          <ModelSelect quiet value={model} onChange={setModel} fallback={project?.defaultModel} disabled={busy} projectId={projectId} />
+          {who.controls(busy)}
           <PermissionsControl mode={perm ?? (project?.permissionMode as PermMode | null) ?? globalPerm} perm={null} disabled={busy} onChange={setPerm} />
           <span className="start-tools">
             <ComposeTools attachments={att} disabled={busy} />
             <DictadoBoton target={box} value={text} onChange={setText} disabled={busy} />
-          </span>
-          {ready && (
-            <Button variant="ghost" data-kbd="Ctrl Enter" title="Guardarla para después" disabled={busy} onClick={() => void keep()}>
-              Al backlog
+            {ready && (
+              <Button variant="ghost" data-kbd="Ctrl Enter" title="Guardarla para después" disabled={busy} onClick={() => void keep()}>
+                Al backlog
+              </Button>
+            )}
+            <Button variant={q ? "primary" : "secondary"} data-kbd="Enter" title="Empezar ya" sending={busy} onClick={() => void start()}>
+              Empezar
             </Button>
-          )}
-          <Button variant={q ? "primary" : "secondary"} data-kbd="Enter" title="Empezar ya" sending={busy} onClick={() => void start()}>
-            Empezar
-          </Button>
+          </span>
         </div>
       </div>
       {hits.length > 0 && (

@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Icon, IconButton, Segmented, Select, refuse } from "../ui";
 import type { SchedulePreview } from "../work/api";
-import { addTime, clockOf, DAY_NAME, DEFAULTS, parseTime, phraseOf, planOf, runsOf, setTime, WEEK, type Plan } from "../work/schedule";
+import { addTime, clockOf, DAY_NAME, DEFAULTS, hourOf, parseTime, phraseOf, planOf, runsOf, setTime, WEEK, type Plan } from "../work/schedule";
 import { fmtWhen } from "../ui/work/time";
 
 const DAY = 1440;
@@ -105,7 +105,7 @@ function TimeField({ value, onChange }: { value: number; onChange: (min: number)
       className="well wh-clock"
       inputMode="numeric"
       aria-label="Hora"
-      value={text ?? clockOf(value)}
+      value={text ?? hourOf(value)}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
@@ -241,7 +241,7 @@ function WeekGrid({ plan, next, onChange }: { plan: Exclude<Plan, { kind: "month
               {on &&
                 runs.map((t, i) => {
                   const isNext = soon && day === nextDay && t === nextMin;
-                  if (!week) return <i key={t} className={`wk-tick${isNext ? " is-next" : ""}`} style={at(t)} title={clockOf(t)} />;
+                  if (!week) return <i key={t} className={`wk-tick${isNext ? " is-next" : ""}`} style={at(t)} title={hourOf(t)} />;
                   return (
                     <button
                       key={i}
@@ -256,21 +256,21 @@ function WeekGrid({ plan, next, onChange }: { plan: Exclude<Plan, { kind: "month
                       aria-valuemax={DAY - 1}
                       aria-valuenow={t}
                       aria-valuetext={clockOf(t)}
-                      title={isNext ? `${clockOf(t)} · la siguiente` : clockOf(t)}
+                      title={isNext ? `${hourOf(t)} · la siguiente` : hourOf(t)}
                       onPointerDown={(e) => grab(e, i)}
                       onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => keys(e, i)}
                     >
-                      {clockOf(t)}
+                      {hourOf(t)}
                     </button>
                   );
                 })}
               {on && ghostAt !== null && (
                 <span className="wk-run is-ghost" style={at(ghostAt)} aria-hidden="true">
-                  {clockOf(ghostAt)}
+                  {hourOf(ghostAt)}
                 </span>
               )}
-              {!on && ghost?.day === day && runs.map((t) => (week ? <span key={t} className="wk-run is-ghost" style={at(t)} aria-hidden="true">{clockOf(t)}</span> : <i key={t} className="wk-tick is-ghost" style={at(t)} />))}
+              {!on && ghost?.day === day && runs.map((t) => (week ? <span key={t} className="wk-run is-ghost" style={at(t)} aria-hidden="true">{hourOf(t)}</span> : <i key={t} className="wk-tick is-ghost" style={at(t)} />))}
             </div>
           </div>
         );
@@ -321,7 +321,7 @@ export function MiniWhen({ cron, text }: { cron: string; text: string }): ReactN
     const days = plan.days === "last" ? "último día" : `día ${plan.days.join(", ")}`;
     return (
       <span className="mw" title={text}>
-        <b>{days}</b> {plan.times.map(clockOf).join(", ")}
+        <b>{days}</b> {plan.times.map(hourOf).join(", ")}
       </span>
     );
   }
@@ -335,7 +335,7 @@ export function MiniWhen({ cron, text }: { cron: string; text: string }): ReactN
           </i>
         ))}
       </span>
-      {every || (plan.kind === "week" && plan.times.map(clockOf).join(", "))}
+      {every || (plan.kind === "week" && plan.times.map(hourOf).join(", "))}
     </span>
   );
 }

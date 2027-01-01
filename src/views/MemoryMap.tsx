@@ -4,8 +4,8 @@
  * parecen. A la derecha, los temas: al elegir uno se resalta, se puede llevar (exportar) o volver
  * etiqueta. Al elegir un punto, la nota con sus vecinas.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
-import { Button, cantRead, Empty, IconButton, notify, Segmented, StateBadge, useRetry } from "../ui";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
+import { Button, cantRead, Empty, glide, Inline, IconButton, notify, Segmented, StateBadge, useRetry } from "../ui";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { memoryGraph, memoryUpdate, SIMILAR_AT, useMemoryStamp, type MemGraph, type MemNote, type MemOverview } from "../work/memory";
@@ -107,6 +107,9 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
   const [colorBy, setColorBy] = useState<ColorBy>("topic");
   const [topic, setTopic] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // En una sola columna la nota abre debajo del mapa: se trae a la vista (al lado, ya se ve y no mueve nada).
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => void (selected && card.current?.scrollIntoView({ block: "nearest", behavior: glide() })), [selected]);
   const [carry, setCarry] = useState<{ ids: string[]; title: string } | null>(null);
   const [tagging, setTagging] = useState("");
   // Grafo local (doble clic en una nota): solo ella y sus vecinas a dos pasos. Pasar el ratón resalta vecinas.
@@ -209,7 +212,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
       }
       setTagging("");
       onChanged();
-      notify(`#${clean.toLowerCase().replace(/\s+/g, "-")} en ${ids.length} notas: ahora puedes filtrarlas y llevarlas por etiqueta`);
+      notify(`#${clean.toLowerCase().replace(/\s+/g, "-")} en ${ids.length === 1 ? "1 nota: ahora puedes filtrarla y llevarla" : `${ids.length} notas: ahora puedes filtrarlas y llevarlas`} por etiqueta`);
     } catch (e) {
       toastError(e);
     }
@@ -265,8 +268,9 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
           >
             Líneas
           </Button>
-          <span className="mm-why">Color por</span>
-          <Segmented
+          <span className="mm-colorby">
+            <span className="mm-why">Color por</span>
+            <Segmented
             label="Color por"
             value={colorBy}
             onChange={setColorBy}
@@ -274,7 +278,8 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
               { value: "topic", label: "Tema" },
               { value: "project", label: "Proyecto" },
             ]}
-          />
+            />
+          </span>
         </div>
         {carry && <CarryPanel data={data} ids={carry.ids} title={carry.title} onClose={() => setCarry(null)} />}
         {merging && (
@@ -289,11 +294,11 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
           />
         )}
         {placed.length < 3 ? (
-          <p className="mm-empty">
+          <Empty icon="mem" title={notes.length === 0 ? "Aún no hay notas en este alcance" : "Faltan notas para dibujar el mapa"}>
             {notes.length === 0
-              ? "Aún no hay notas en este alcance."
-              : "Hacen falta al menos 3 notas con vector para dibujar el mapa. Las notas sin vector se calculan cuando el modelo que busca por significado está listo."}
-          </p>
+              ? "El mapa junta las notas que se parecen: aparece cuando hay al menos tres."
+              : "Hacen falta al menos tres con su significado calculado; eso pasa solo, cuando el modelo que busca por significado está listo."}
+          </Empty>
         ) : (
           <div className="mm-map">
             {visible.length === 0 && <p className="mm-map-none">{only === "doubt" ? "Nada en duda aquí." : "Nada nuevo por revisar aquí."}</p>}
@@ -318,7 +323,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
             />
             <aside className="mm-map-side">
               {sel ? (
-                <div className="mm-map-note">
+                <div className="surface mm-map-note" ref={card}>
                   <div className="mm-card-head">
                     <span className={`mm-swatch c${(groupOf.get(sel.id) ?? 0) % PALETTE}`} aria-hidden="true" />
                     <span className="mm-why">
@@ -327,7 +332,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
                     <span className="rule" />
                     <IconButton icon="x" label="Soltar" onClick={() => setSelected(null)} />
                   </div>
-                  <p className="mm-map-text">{sel.text}</p>
+                  <p className="mm-map-text"><Inline text={sel.text} /></p>
                   <p className="mm-why">
                     {topics.find((t) => t.id === graph.assign[sel.id])?.label && <>Tema: {topics.find((t) => t.id === graph.assign[sel.id])!.label} · </>}
                     usada {sel.uses} {sel.uses === 1 ? "vez" : "veces"}
@@ -349,7 +354,7 @@ export function MapTab({ data, scope, onChanged }: { data: MemOverview; scope: s
                         {neighbors.slice(0, 8).map((x) => (
                           <li key={x.id}>
                             <button type="button" className="mm-tl-link" onClick={() => setSelected(x.id)}>
-                              {byId.get(x.id)?.text}
+                              <Inline text={byId.get(x.id)?.text ?? ""} />
                             </button>
                             <span className="mm-why">{Math.round(x.score * 100)} %</span>
                             {/* Casi lo mismo: unirlas desde aquí (con el texto que quede a la vista antes de guardar). */}
@@ -447,7 +452,8 @@ function Graph({
   onLocal: (id: string) => void;
 }) {
   const W = 1000;
-  const H = 640;
+  // El alto del dibujo sale de su caja: lo que arrastras va con el puntero.
+  const [H, setH] = useState(640);
   const pad = 40;
   // Coordenadas del acomodo → del dibujo.
   const box = useMemo(() => {
@@ -461,41 +467,59 @@ function Graph({
       x1 = Math.max(x1, p.x);
       y1 = Math.max(y1, p.y);
     }
-    const s = Math.min((W - pad * 2) / (x1 - x0 || 1), (H - pad * 2) / (y1 - y0 || 1));
-    return { x0, y0, s, ox: (W - (x1 - x0) * s) / 2, oy: (H - (y1 - y0) * s) / 2 };
-  }, [pos]);
+    // Llena el dibujo, estirándolo a lo más 1.6 veces de un lado: lo que dice el mapa es quién queda cerca de quién.
+    const kx = (W - pad * 2) / (x1 - x0 || 1), ky = (H - pad * 2) / (y1 - y0 || 1), top = Math.min(kx, ky) * 1.6;
+    const sx = Math.min(kx, top), sy = Math.min(ky, top);
+    return { x0, y0, sx, sy, ox: (W - (x1 - x0) * sx) / 2, oy: (H - (y1 - y0) * sy) / 2 };
+  }, [pos, H]);
   const at = (id: string) => {
     const p = pos.get(id)!;
-    return { x: (p.x - box.x0) * box.s + box.ox, y: (p.y - box.y0) * box.s + box.oy };
+    return { x: (p.x - box.x0) * box.sx + box.ox, y: (p.y - box.y0) * box.sy + box.oy };
   };
-  const [view, setView] = useState({ x: 0, y: 0, w: W, h: H });
+  const [view, setView] = useState({ x: 0, y: 0, w: W });
+  const tall = (view.w * H) / W;
   useEffect(() => {
-    setView({ x: 0, y: 0, w: W, h: H });
+    setView({ x: 0, y: 0, w: W });
   }, [pos]);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    const el = svg.current!;
+    const fit = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width) setH(Math.round((W * r.height) / r.width));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const toView = (clientX: number, clientY: number) => {
     const r = svg.current!.getBoundingClientRect();
-    return { x: view.x + ((clientX - r.left) / r.width) * view.w, y: view.y + ((clientY - r.top) / r.height) * view.h };
+    return { x: view.x + ((clientX - r.left) / r.width) * view.w, y: view.y + ((clientY - r.top) / r.height) * tall };
   };
   const onWheel = (e: RWheelEvent) => {
     const f = e.deltaY > 0 ? 1.15 : 1 / 1.15;
     const p = toView(e.clientX, e.clientY);
     const w = Math.min(W * 2, Math.max(W / 8, view.w * f));
-    const h = (w / W) * H;
-    setView({ x: p.x - ((p.x - view.x) / view.w) * w, y: p.y - ((p.y - view.y) / view.h) * h, w, h });
+    setView({ x: p.x - ((p.x - view.x) / view.w) * w, y: p.y - ((p.y - view.y) / view.w) * w, w });
   };
   const onDown = (e: RPointerEvent) => {
     drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
   const onMove = (e: RPointerEvent) => {
     const d = drag.current;
     if (!d) return;
+    if (!e.buttons) return void (drag.current = null); // soltó fuera, sin haber arrastrado
+    if (!d.moved) {
+      if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) <= 3) return;
+      d.moved = true;
+      // Se captura al arrastrar y no al apretar: con el puntero capturado, soltar ya no dice sobre qué punto fue.
+      svg.current!.setPointerCapture(e.pointerId);
+    }
     const r = svg.current!.getBoundingClientRect();
     const dx = ((e.clientX - d.x) / r.width) * view.w;
-    const dy = ((e.clientY - d.y) / r.height) * view.h;
-    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) d.moved = true;
+    const dy = ((e.clientY - d.y) / r.height) * tall;
     setView((v) => ({ ...v, x: d.vx - dx, y: d.vy - dy }));
   };
   const onUp = (e: RPointerEvent) => {
@@ -515,9 +539,9 @@ function Graph({
     <div className="mm-graph">
       <svg
         ref={svg}
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        viewBox={`${view.x} ${view.y} ${view.w} ${tall}`}
         role="img"
-        aria-label={`Mapa de ${notes.length} notas`}
+        aria-label={`Mapa de ${notes.length} ${notes.length === 1 ? "nota" : "notas"}`}
         onWheel={onWheel}
         onPointerDown={onDown}
         onPointerMove={onMove}
@@ -582,7 +606,7 @@ function Graph({
         <span>tamaño = cuánto se usa</span>
         <span>rueda = acercar · arrastrar = mover · doble clic = solo sus vecinas</span>
         {(view.w !== W || view.x !== 0 || view.y !== 0) && (
-          <button type="button" className="linkbtn" onClick={() => setView({ x: 0, y: 0, w: W, h: H })}>
+          <button type="button" className="linkbtn" onClick={() => setView({ x: 0, y: 0, w: W })}>
             ver todo
           </button>
         )}

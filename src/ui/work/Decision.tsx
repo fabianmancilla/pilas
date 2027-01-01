@@ -88,7 +88,7 @@ export function Decision({
     rows[to].focus();
   };
   return (
-    <div ref={root} className={`dec${kind === "perm" ? " dec--perm" : ""}`} data-need={need} role="group" aria-label={LABEL[kind]} onKeyDown={onKeyDown}>
+    <div ref={root} className={`surface dec${kind === "perm" ? " dec--perm" : ""}`} data-need={need} role="group" aria-label={LABEL[kind]} onKeyDown={onKeyDown}>
       <div className="dec-head">
         <StateBadge tone="need" icon={kind === "perm" ? "lock" : "ask"}>
           {LABEL[kind]}

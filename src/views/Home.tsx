@@ -34,12 +34,15 @@ import {
 import { ACTIVE_STATES, dialogAnswered } from "../pi/runViews";
 import { bumpRoutines, ensureTasks, noteRun, noteTask, useWork } from "../work/store";
 import { fmtAgo, fmtDue, runLine, toastError, useTick } from "../components/ui";
-import { combo, kbd } from "../ui/keys";
+import { kbd } from "../ui/keys";
 import { DictadoBoton } from "../ui/Dictado";
 import type { Conversations } from "../work/conversations";
 import type { Conv } from "../work/menu";
+import { awayText, dismissAway, fmtSpan, useAway } from "../work/away";
 import { minutes } from "../work/running";
 import { markSeen } from "../work/seen";
+import { workingSince } from "../work/since";
+import type { Opt } from "../ui/blocks/spec";
 import { Button, Counter, Icon, IconButton, ms, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone, glide, refuse } from "../ui";
 import { busyLayer } from "../ui/focus";
 import { allowOptions } from "../ui/work/Permit";
@@ -48,13 +51,14 @@ import { StartBox } from "../components/StartBox";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { needsPiModel } from "../work/onboarding";
 import "./Home.css";
+import { num } from "../ui/work/time";
 
 // ─────────────────────── Qué es cada aviso ───────────────────────
 
 type Kind = "permission" | "question" | "review" | "failure" | "routine-review" | "routine-denied" | "routine-failed" | "routine" | "info";
 
 const KIND: Record<Kind, { tone: StateTone; label: string; icon: IconName }> = {
-  permission: { tone: "need", label: "Te necesita", icon: "alert" },
+  permission: { tone: "need", label: "Permiso", icon: "alert" },
   question: { tone: "need", label: "Pregunta", icon: "alert" },
   review: { tone: "review", label: "Para revisar", icon: "eye" },
   failure: { tone: "fail", label: "Falló", icon: "fail" },
@@ -83,7 +87,13 @@ const OUTCOME = {
 type OutcomeKey = keyof typeof OUTCOME;
 
 
-type DialogPayload = { dialogId?: string; method?: string; request?: { options?: string[]; title?: string; message?: string; placeholder?: string } };
+type DialogPayload = {
+  dialogId?: string;
+  method?: string;
+  request?: { options?: string[]; title?: string; message?: string; placeholder?: string };
+  /** Las opciones con las que terminó su respuesta (pool.rs › finish_turn). */
+  options?: Opt[];
+};
 
 function parsePayload(p: string | null): DialogPayload {
   if (!p) return {};
@@ -115,6 +125,8 @@ type Model = {
   routine: RoutineOutcome | null;
   /** Se contesta escribiendo (caja de respuesta en lugar de botones). */
   reply: "dialog" | "prompt" | null;
+  /** Las opciones con las que terminó su respuesta («:::opciones»). */
+  choices: Opt[];
 };
 
 function describe(item: InboxItem, task: Task | undefined): Model {
@@ -130,6 +142,7 @@ function describe(item: InboxItem, task: Task | undefined): Model {
   let title = taskTitle || item.title;
   let full = plain(item.body ?? "");
   let reply: Model["reply"] = null;
+  let choices: Opt[] = [];
   if (item.kind === "permission") {
     kind = "permission";
     // «Pi quiere escribir un archivo fuera del proyecto:» + el comando o la ruta.
@@ -146,6 +159,7 @@ function describe(item: InboxItem, task: Task | undefined): Model {
       if (dialog.method === "input" || dialog.method === "editor") reply = "dialog";
     } else {
       reply = item.runId ? "prompt" : null;
+      choices = (reply && payload.options) || [];
     }
   } else if (item.kind === "review") {
     kind = "review";
@@ -170,7 +184,7 @@ function describe(item: InboxItem, task: Task | undefined): Model {
     kind = "info";
   }
   if (!full && item.title && item.title !== title) full = item.title;
-  return { kind, title, full, tags, dialog, routine, reply };
+  return { kind, title, full, tags, dialog, routine, reply, choices };
 }
 
 // ─────────────────────── Resolver una tarjeta ───────────────────────
@@ -435,7 +449,7 @@ function Actions({ item, model, ctx, project }: { item: InboxItem; model: Model;
 }
 
 /** Caja de respuesta: crece con el texto; Enter envía. Vacía, tiembla en lugar de avisar. */
-function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void }) {
+function ReplyBox({ label, placeholder, onSend, onOpen }: { label: string; placeholder: string; onSend: (text: string) => Promise<boolean>; onOpen?: () => void }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -454,6 +468,7 @@ function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend
       <textarea
         ref={ta}
         rows={1}
+        aria-label={label}
         placeholder={placeholder}
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -538,7 +553,7 @@ function AttCard({
   const gone = fx?.phase === "gone";
   return (
     <div className={`att-card is-calm${gone ? " gone" : ""}`} data-id={item.id} data-flip={item.id}>
-        <article ref={box} className={`att-box${model.kind === "permission" ? " is-need" : ""}`} tabIndex={-1} data-card={item.id}>
+        <article ref={box} className={`surface att-box${model.kind === "permission" ? " is-need" : ""}`} tabIndex={-1} data-card={item.id}>
           <div className="card-hd">
             <StateBadge tone={k.tone} icon={k.icon}>
               {k.label}
@@ -565,8 +580,26 @@ function AttCard({
                   <Tags model={model} />
                 </div>
               )}
+              {model.choices.length > 0 && (
+                <div className="card-choices" role="group" aria-label={model.full}>
+                  {model.choices.map((o) => (
+                    <button key={o.label} type="button" className="card-choice" title={plain(o.hint)} onClick={() => void replyHandler(item, model, ctx.resolve)(o.label)}>
+                      <span className="radio" aria-hidden="true" />
+                      <b>{o.label}</b>
+                      <span>{plain(o.hint)}</span>
+                      {o.rec && (
+                        <span className="rec">
+                          <Icon name="check" small />
+                          Recomendada
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
               <ReplyBox
-                placeholder={model.dialog?.placeholder || "Respóndele aquí (Enter envía)"}
+                label={`Responder a «${model.full}»`}
+                placeholder={model.dialog?.placeholder || (model.choices.length ? "O escribe otra respuesta…" : "Respóndele aquí (Enter envía)")}
                 onSend={replyHandler(item, model, ctx.resolve)}
                 onOpen={item.taskId ? () => ctx.open(item) : undefined}
               />
@@ -592,15 +625,17 @@ function AttCard({
   );
 }
 
-function GroupLabel({ project, count }: { project: Project | undefined; count: number }) {
+function GroupLabel({ project, count }: { project: Project | undefined; /** Con un solo grupo no se repite: ya lo dice el título. */ count: number | null }) {
   const n = useBump<HTMLSpanElement>(count);
   return (
     <h2 className="att-group-label" data-flip={`g:${project?.id ?? GENERAL}`}>
       <Icon name={!project || project.id === GENERAL ? "tray" : "folder"} small />
       <span className="name">{project?.name ?? "General"}</span>
-      <span ref={n} className="n">
-        {count}
-      </span>
+      {count !== null && (
+        <span ref={n} className="n">
+          {count}
+        </span>
+      )}
     </h2>
   );
 }
@@ -678,7 +713,7 @@ function ImportNotice() {
 function ConvLine({ c, project, time, focus, children }: { c: Conv; project?: Project; time: string; focus?: "delivery"; children?: ReactNode }) {
   return (
     <button type="button" className={`now-row is-${c.st}${c.quiet ? " is-quiet" : ""}`} data-flip={c.task.id} title={c.task.title} onClick={() => navigate({ kind: "task", id: c.task.id, focus })}>
-      <StateIcon st={c.st === "new" ? "done" : c.st === "queue" ? "queued" : "working"} />
+      <StateIcon st={c.st === "new" ? "review" : c.st === "queue" ? "queued" : "working"} />
       <span className="now-t">{c.task.title}</span>
       <span className="now-tm">{time}</span>
       <span className="now-s">
@@ -693,9 +728,10 @@ type Changed = { n: number; added: number; removed: number };
 
 function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<string, Project> }) {
   const version = useWork((s) => s.tasksVersion);
-  const working = convs.all.filter((c) => c.st === "work" || c.st === "queue").sort((a, b) => Number(a.st === "queue") - Number(b.st === "queue") || (a.run?.startedAt ?? 0) - (b.run?.startedAt ?? 0));
+  const working = convs.all.filter((c) => c.st === "work" || c.st === "queue").sort((a, b) => Number(a.st === "queue") - Number(b.st === "queue") || (a.run ? workingSince(a.run) : 0) - (b.run ? workingSince(b.run) : 0));
   const delivered = convs.all.filter((c) => c.st === "new").sort((a, b) => b.at - a.at);
   const list = useRef<HTMLElement>(null);
+  const away = useAway();
   useTick(15_000, working.length > 0);
 
   // Cuánto cambió cada entrega (una consulta por intento).
@@ -728,25 +764,31 @@ function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<st
       <h2 className="ini-h" data-flip="h:trabajando">
         Trabajando {working.length > 0 && <span className="n">{working.length}</span>}
       </h2>
-      {working.length === 0 && <p className="ini-none">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</p>}
+      {working.length === 0 && <p className="ini-none">Nada por ahora: aquí ves lo que esté en marcha.</p>}
       {working.map((c) => {
         const run = c.run;
-        const line = c.st === "queue" ? "en cola" : run && ACTIVE_STATES.has(run.state) ? runLine(run) : null;
+        // En cola dice por qué espera: «esperando turno de Opus 5.6 (lugar 1 en la fila)».
+        const line = c.st === "queue" ? (run?.activity ?? "en cola") : run && ACTIVE_STATES.has(run.state) ? runLine(run) : null;
         return (
-          <ConvLine key={c.task.id} c={c} project={projectOf[c.task.projectId]} time={run && c.st === "work" ? minutes(Date.now() - (run.startedAt ?? run.createdAt)) : ""}>
-            {line && ` · ${line}`}
+          <ConvLine key={c.task.id} c={c} project={projectOf[c.task.projectId]} time={run && c.st === "work" ? minutes(Date.now() - workingSince(run)) : ""}>
             {c.extra && <b className={c.quiet ? "quiet" : undefined}> · {c.extra}</b>}
+            {line && <span className="now-do">{line}</span>}
           </ConvLine>
         );
       })}
-      {delivered.length > 0 && (
+      {(delivered.length > 0 || away) && (
         <>
-          <h2 className="ini-h">
-            Entregó mientras no estabas <span className="n">{delivered.length}</span>
-            <button type="button" className="linkbtn" onClick={() => delivered.forEach((c) => markSeen(c.task.id))}>
-              Marcar vistas
+          <h2 className="ini-h" id="mientras-no-estabas" tabIndex={-1} data-flip="h:entregado">
+            Mientras no estabas {delivered.length > 0 && <span className="n">{delivered.length}</span>}
+            <button type="button" className="linkbtn" onClick={() => (dismissAway(), delivered.forEach((c) => markSeen(c.task.id)))}>
+              {delivered.length ? "Marcar vistas" : "Entendido"}
             </button>
           </h2>
+          {away && (
+            <p className="ini-none is-away">
+              En {fmtSpan(away.until - away.since)}: {awayText(away)}
+            </p>
+          )}
           {delivered.map((c) => {
             const f = changed[c.run!.id];
             return (
@@ -755,8 +797,8 @@ function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<st
                   <>
                     {` · ${f.n === 1 ? "1 archivo" : `${f.n} archivos`} `}
                     <span className="lines-delta">
-                      <span className="plus">+{f.added}</span>
-                      <span className="minus">−{f.removed}</span>
+                      <span className="plus">+{num(f.added)}</span>
+                      <span className="minus">−{num(f.removed)}</span>
                     </span>
                   </>
                 )}
@@ -1024,6 +1066,8 @@ export function HomeView({ convs }: { convs: Conversations }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [focusCard]);
+  const [seed, setSeed] = useState<{ text: string } | null>(null);
+  const first = useFirst(!groups.length);
   const displayedRef = useRef(displayed);
   displayedRef.current = displayed;
   const ctxRef = useRef(ctx);
@@ -1035,29 +1079,26 @@ export function HomeView({ convs }: { convs: Conversations }) {
         <div className="ini-in">
           <NoProviderNotice />
           <ImportNotice />
-          <StartBox />
+          <StartBox seed={seed} />
+          <AwayTop />
           <div className="ini-cols">
-            <section className="ini-turn" aria-label="Tu turno">
+            <section ref={turn} className="ini-turn" aria-label={first ? "Para empezar" : "Tu turno"}>
               <h1 className="ini-h">
-                Tu turno {total > 0 && <Counter value={total} />}
+                {first ? "Para empezar" : "Tu turno"} {total > 0 && <Counter value={total} />}
               </h1>
               {groups.length ? (
-                <>
-                  {groups.map(([pid, items]) => (
+                groups.map(([pid, items]) => (
                     <section key={pid} className="att-group">
-                      <GroupLabel project={projectOf[pid]} count={items.filter((i) => !fxs.current.get(i.id)?.outcome).length} />
+                      <GroupLabel project={projectOf[pid]} count={groups.length > 1 ? items.filter((i) => !fxs.current.get(i.id)?.outcome).length : null} />
                       <div className="att-cards">
                         {items.map((i) => (
                           <AttCard key={i.id} item={i} model={models[i.id]} fx={fxs.current.get(i.id)} flashSeq={flashes[i.id] ?? 0} ctx={ctx} project={projectOf[pid]} />
                         ))}
                       </div>
                     </section>
-                  ))}
-                  <p className="kb-hint">
-                    <kbd>↑</kbd>
-                    <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl J")}</kbd> siguiente que te espera
-                  </p>
-                </>
+                )).concat(<KeyHint key="teclas" />)
+              ) : first ? (
+                <FirstSteps onTry={(text) => setSeed({ text })} />
               ) : (
                 <AllClear />
               )}
@@ -1072,12 +1113,81 @@ export function HomeView({ convs }: { convs: Conversations }) {
   );
 }
 
+/** Las teclas de las tarjetas. Con la ventana angosta no salen (shell.css). */
+function KeyHint() {
+  return (
+    <p className="kb-hint">
+      <kbd>↑</kbd>
+      <kbd>↓</kbd> para moverte · <kbd>{kbd("Enter")}</kbd> abre · <kbd>{kbd("Supr")}</kbd> quita · <kbd>{kbd("Ctrl Z")}</kbd> deshace · <kbd>{kbd("Ctrl J")}</kbd> siguiente que te espera
+    </p>
+  );
+}
+
+/** En una sola columna, «Mientras no estabas» queda debajo de todas las tarjetas: su resumen sale aquí arriba y lleva allá. */
+function AwayTop() {
+  const away = useAway();
+  if (!away) return null;
+  const go = () => {
+    const h = document.getElementById("mientras-no-estabas");
+    h?.scrollIntoView({ block: "start", behavior: glide() });
+    h?.focus({ preventScroll: true });
+  };
+  return (
+    <p className="ini-away">
+      <Icon name="clock" small />
+      <span>
+        En {fmtSpan(away.until - away.since)}: {awayText(away)}
+      </span>
+      <button type="button" className="linkbtn" onClick={go}>
+        Ver
+      </button>
+    </p>
+  );
+}
+
+/** Todavía no hay una sola conversación. Solo se pregunta cuando no hay nada en tu turno. */
+function useFirst(quiet: boolean) {
+  const version = useWork((s) => s.tasksVersion);
+  const [first, setFirst] = useState(false);
+  useEffect(() => {
+    if (!quiet) return setFirst(false);
+    let alive = true;
+    void listTasks({ limit: 1, includeArchived: true }).then((t) => alive && setFirst(!t.length), () => undefined);
+    return () => void (alive = false);
+  }, [quiet, version]);
+  return first;
+}
+
+const STARTERS: { icon: IconName; title: string; why: string; text?: string; go?: Route }[] = [
+  { icon: "file", title: "Entender un documento", why: "Adjúntalo y pide lo importante", text: "Lee el documento que adjunto y dime en palabras sencillas: qué dice, qué me conviene revisar y qué falta." },
+  { icon: "search", title: "Comparar opciones", why: "Con precios y cuál te conviene", text: "Compara tres opciones de [qué buscas] con precio, lo bueno, lo malo y cuál me conviene." },
+  { icon: "folderPlus", title: "Trabajar en una carpeta", why: "Abre un proyecto: ahí lee, cambia y prueba", go: { kind: "new-project", focus: "open" } },
+  { icon: "clock", title: "Que se haga solo", why: "Una rutina corre aunque cierres la ventana", go: { kind: "routines", id: "new" } },
+];
+/** Recién instalada: cuatro formas de empezar. Las que son un mensaje llenan la caja de arriba. */
+function FirstSteps({ onTry }: { onTry: (text: string) => void }) {
+  return (
+    <div className="first-steps">
+      {STARTERS.map((s) => (
+        <button key={s.title} type="button" className="first-step" onClick={() => (s.go ? navigate(s.go) : onTry(s.text!))}>
+          <Icon name={s.icon} />
+          <span>
+            <b>{s.title}</b>
+            {s.why}
+          </span>
+          <Icon name="chevr" small />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AllClear(): ReactNode {
   return (
     <div className="allclear">
       <Icon name="check" drawn />
       <b>Todo al día</b>
-      <span>Nada te necesita. Lo que termine o pregunte aparecerá aquí.</span>
+      <span>Nada te espera. Lo que termine o pregunte aparecerá aquí.</span>
     </div>
   );
 }

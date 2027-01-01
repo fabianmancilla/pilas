@@ -1,7 +1,8 @@
 /**
  * Una conversación nueva en un proyecto (el «+» de su fila en el menú): la misma hoja y la misma caja que cualquier
  * conversación, vacía y con el cursor puesto. Enter la crea y la empieza ahí mismo. Hasta entonces no existe en la base:
- * si te vas sin escribir, no queda una tarea vacía. Lo que escribiste se conserva mientras Pilas siga abierta.
+ * si te vas sin escribir, no queda una tarea vacía. Lo que escribiste se conserva mientras Pilas siga abierta, y lo que sigas
+ * escribiendo mientras empieza te espera en su caja.
  */
 import { useEffect, useRef, useState } from "react";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
@@ -17,17 +18,17 @@ import { useAtFiles } from "../ui/work/AtFiles";
 import { GENERAL, permissionsGlobal, quickStart } from "../work/api";
 import { seesImages } from "../work/attachments";
 import { useModels } from "../work/catalog";
-import { ModelSelect, ThinkingSelect, thinkingFor } from "../work/models";
+import { useWho } from "../work/models";
 import { noteRun, useWork } from "../work/store";
 import { drafts, useDraft } from "../work/drafts";
+import "./Task.css";
 
 export function NewTaskView({ projectId }: { projectId: string }) {
   const project = useWork((s) => s.projects.find((p) => p.id === projectId));
   const catalog = useModels();
   const slot = `nueva:${projectId}`;
   const [text, setText] = useDraft(slot);
-  const [model, setModel] = useState("");
-  const [thinking, setThinking] = useState<string | null>(null);
+  const who = useWho(project, projectId);
   const [perm, setPerm] = useState<PermMode | null>(null);
   const [globalPerm, setGlobalPerm] = useState<PermMode>("seguro");
   const [busy, setBusy] = useState(false);
@@ -35,9 +36,6 @@ export function NewTaskView({ projectId }: { projectId: string }) {
   const att = useAttachments(slot);
   const at = useAtFiles({ box, value: text, onChange: setText, cwd: project?.folder });
   const name = !project || project.id === GENERAL ? "General" : project.name;
-  // Igual que en una conversación (Task.tsx): el nivel del proyecto vale para su modelo.
-  const effective = model || project?.defaultModel || catalog?.defaultModel || "";
-  const projectThinking = !model || model === project?.defaultModel ? (project?.defaultThinking ?? "") : "";
 
   useEffect(() => {
     void permissionsGlobal()
@@ -58,7 +56,7 @@ export function NewTaskView({ projectId }: { projectId: string }) {
     setText("");
     try {
       const { files, sent } = await att.take();
-      const r = await quickStart({ message, projectId, model: model || undefined, thinking: thinking ?? undefined, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
+      const r = await quickStart({ message, projectId, ...who.sent, permissionMode: perm ?? undefined, ...(files.length ? { attachments: files } : {}) });
       launchFrom(box.current?.closest(".compose"));
       adoptStarted(r.run);
       noteRun(r.run, r.task);
@@ -97,7 +95,7 @@ export function NewTaskView({ projectId }: { projectId: string }) {
               <p className="new-ask">¿Qué hacemos en {name}?</p>
               <div className="conv-dock">
                 <div className="conv-dock-in">
-                  <AttachChips attachments={att} blind={!seesImages(model || project?.defaultModel, catalog)} />
+                  <AttachChips attachments={att} blind={!seesImages(who.effective, catalog)} />
                   <div className={`compose${att.dragging ? " is-drop" : ""}`} {...att.dropProps}>
                     <textarea
                       ref={box}
@@ -122,15 +120,7 @@ export function NewTaskView({ projectId }: { projectId: string }) {
                     </div>
                   </div>
                   <div className="compose-foot">
-                    <ModelSelect quiet value={model} onChange={(v) => (setThinking(null), setModel(v))} fallback={project?.defaultModel} disabled={busy} projectId={projectId} />
-                    <ThinkingSelect
-                      quiet
-                      compact
-                      model={effective}
-                      value={thinking ?? projectThinking}
-                      onChange={(v) => setThinking(v === "" && projectThinking ? (thinkingFor(catalog, effective)?.start ?? v) : v)}
-                      disabled={busy}
-                    />
+                    {who.controls(busy)}
                     <PermissionsControl mode={perm ?? (project?.permissionMode as PermMode | null) ?? globalPerm} perm={null} disabled={busy} onChange={setPerm} />
                   </div>
                 </div>

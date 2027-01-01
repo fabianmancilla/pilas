@@ -32,7 +32,7 @@ assert.equal(mainNow([said("", true)], "working")[0].text, "Piensa");
 assert.equal(mainNow([said("Listo, ya", true)], "working")[0].text, "Escribe la respuesta");
 
 // Estados sin trabajo propio y tareas que no corren.
-assert.equal(mainNow([], "needs_you")[0].text, "Te necesita: espera tu respuesta");
+assert.equal(mainNow([], "needs_you")[0].text, "Tu turno: espera tu respuesta");
 assert.equal(mainNow([], "queued")[0].since, 0);
 assert.deepEqual(mainNow(items, "review"), [], "terminada: nada corre");
 assert.deepEqual(mainNow(items, null), []);

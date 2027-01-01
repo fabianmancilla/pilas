@@ -2,7 +2,7 @@
  * Ctrl+K (F1.10): captura rápida desde cualquier lugar (y con el atajo global aunque Pilas esté
  * oculta, F3.6). Escribes → *Hazlo ahora* (tarea nueva que corre ya), *Al backlog* o *Programar…*
  * (una rutina nueva con ese texto, F3), en el proyecto sugerido por el texto o por donde estás; o
- * *Ir a…* un proyecto o una tarea.
+ * *Ir a…* un proyecto o una tarea. *Hacer*: lo que se puede con lo que tienes abierto; con `>` al principio, solo eso.
  */
 import { Icon } from "../ui/icons";
 import { useLeave } from "../ui/motion";
@@ -12,10 +12,15 @@ import { currentRoute, navigate } from "../nav";
 import { listTasks, quickStart, searchConversations, GENERAL, TASK_STATUS_LABEL, type ConversationHit, type Task } from "../work/api";
 import { adoptStarted } from "../pi/runViews";
 import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
+import { useNeeds } from "../work/needs";
 import { toast, toastError } from "./ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { Select } from "../ui/Select";
 import { memorySearch, type MemHit } from "../work/memory";
+import { projectAt } from "../work/connectors";
+import { dayShort } from "../ui/work/time";
+import { kbd } from "../ui/keys";
+import { actionsHere, everywhere, findActions, isAsking } from "../work/actions";
 import { Over } from "../ui/Over";
 import { useModal } from "../ui/Dialog";
 import { sayFirst } from "../work/sent";
@@ -47,8 +52,11 @@ function contextProject(): string | null {
   return null;
 }
 
-export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | "backlog"; onClose: () => void }) {
+export function CommandPalette({ byKey, onClose }: { byKey?: boolean; onClose: () => void }) {
   const projects = useWork((s) => s.projects);
+  // Lo que dice el menú de la misma conversación.
+  const pending = useNeeds();
+  const needs = new Map(pending.map((n) => [n.taskId, n.kind === "failure" ? "falló" : "tu turno"]));
   const veil = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useLeave(veil);
@@ -66,13 +74,18 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const suggested = useMemo(() => suggestProject(text, projects), [text, projects]);
   const projectId = chosen ?? suggested?.id ?? ctx.current ?? GENERAL;
   const project = projects.find((p) => p.id === projectId);
-  const q = text.trim();
+  // Con «>» al principio, solo acciones.
+  const only = text.startsWith(">");
+  const q = text.replace(/^>/, "").trim();
+  const acts = useRef<ReturnType<typeof actionsHere>>(null!);
+  acts.current ??= [...actionsHere(), ...everywhere()];
+  const doing = useMemo(() => findActions(acts.current, q, only), [q, only]);
 
   // "Ir a…": tareas que coinciden (o las recientes si no hay texto).
   useEffect(() => {
     let alive = true;
     const t = setTimeout(() => {
-      void listTasks(q ? { query: q, limit: 8, includeArchived: false } : { recent: true, limit: 6 })
+      void listTasks(q ? { query: q, limit: 8, includeArchived: true } : { recent: true, limit: 6 })
         .then((list) => alive && setFound(list))
         .catch(() => undefined);
       // También dentro de las conversaciones (lo que dijeron tú y Pilas). Una Pilas abierta desde antes
@@ -132,7 +145,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
     }
   }
 
-  const create = q
+  const create = q && !only
     ? [
         <Command.Item key="now" value="crear-ahora" onSelect={() => void doNow()} disabled={busy}>
           <span className="cmd-icon"><Icon name="play" small /></span>
@@ -146,9 +159,8 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
         </Command.Item>,
       ]
     : [];
-  if (initialMode === "backlog") create.reverse();
-  // Siempre al final: Enter sigue siendo «Hazlo ahora» / «Al backlog».
-  if (q)
+  // Siempre al final: Enter sigue siendo «Hazlo ahora».
+  if (q && !only)
     create.push(
       <Command.Item
         key="routine"
@@ -165,9 +177,29 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
       </Command.Item>,
     );
 
+  const todo = doing.length > 0 && (
+    <Command.Group heading={q || only ? "Hacer" : "Hacer aquí"}>
+      {doing.map((a) => (
+        <Command.Item
+          key={a.key}
+          value={`a-${a.key}`}
+          onSelect={() => {
+            onClose();
+            a.run();
+          }}
+        >
+          <span className="cmd-icon"><Icon name={a.icon} small /></span>
+          <span className="cmd-main">{a.label}</span>
+          {a.hint && <span className="cmd-hint">{a.hint}</span>}
+          {a.keys && <kbd className="cmd-at">{kbd(a.keys)}</kbd>}
+        </Command.Item>
+      ))}
+    </Command.Group>
+  );
+
   return (
     <Over>
-    <div ref={veil} className="palette-overlay" onMouseDown={onClose}>
+    <div ref={veil} className={`palette-overlay${byKey ? " by-key" : ""}`} onMouseDown={onClose}>
       <div ref={box} className="palette" role="dialog" aria-modal="true" aria-label="Captura rápida" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
         <Command
           shouldFilter={false}
@@ -179,7 +211,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
             autoFocus
             value={text}
             onValueChange={setText}
-            placeholder={initialMode === "backlog" ? "¿Qué tarea agregamos?" : "Escribe qué hacer, o busca un proyecto o tarea…"}
+            placeholder="Escribe qué hacer, o busca un proyecto o tarea…"
           />
           <div className="palette-project">
             <span className="muted">Proyecto</span>
@@ -191,8 +223,10 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
             <DictadoBoton target={input} value={text} onChange={setText} disabled={busy} className="dictado--abajo" />
           </div>
           <Command.List>
+            {isAsking(doing[0], q) && todo}
             {create.length > 0 && <Command.Group heading="Crear">{create}</Command.Group>}
-            {(matchingProjects.length > 0 || found.length > 0) && (
+            {!isAsking(doing[0], q) && todo}
+            {!only && (matchingProjects.length > 0 || found.length > 0) && (
               <Command.Group heading="Ir a…">
                 {matchingProjects.map((p) => (
                   <Command.Item
@@ -222,15 +256,20 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                     >
                       <span className="cmd-icon"><Icon name="chevr" small /></span>
                       <span className="cmd-main">{t.title}</span>
-                      <span className="cmd-hint" title={where ?? undefined}>
-                        {where ? `«${where}» · ${projectName}` : `${projectName} · ${TASK_STATUS_LABEL[t.status].toLowerCase()}`}
+                      {where && (
+                        <span className="cmd-hint" title={where}>
+                          «{where}»
+                        </span>
+                      )}
+                      <span className="cmd-at">
+                        {projectName} · {needs.get(t.id) ?? TASK_STATUS_LABEL[t.status].toLowerCase()}
                       </span>
                     </Command.Item>
                   );
                 })}
               </Command.Group>
             )}
-            {convHits.length > 0 && (
+            {!only && convHits.length > 0 && (
               <Command.Group heading="En conversaciones">
                 {convHits.map((h) => (
                   <Command.Item
@@ -244,13 +283,14 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                     <span className="cmd-icon"><Icon name="search" small /></span>
                     <span className="cmd-main">{h.title}</span>
                     <span className="cmd-hint" title={h.snippet}>
-                      «{h.snippet}» · {h.role === "user" ? "tú" : "Pilas"}
+                      {h.role === "user" ? "tú" : "Pilas"}: «{h.snippet}»
                     </span>
+                    <span className="cmd-at">{[projects.find((p) => p.id === h.projectId)?.name ?? "General", h.at && dayShort(h.at)].filter(Boolean).join(" · ")}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
             )}
-            {mem.length > 0 && (
+            {!only && mem.length > 0 && (
               <Command.Group heading="En la memoria">
                 {mem.map((h) => (
                   <Command.Item
@@ -263,15 +303,17 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
                   >
                     <span className="cmd-icon"><Icon name="mem" small /></span>
                     <span className="cmd-main">{h.text.length > 90 ? `${h.text.slice(0, 90)}…` : h.text}</span>
-                    <span className="cmd-hint">{h.kind === "lesson" ? "lección" : "dato"}</span>
+                    <span className="cmd-at">
+                      {h.scope === "global" ? "General" : (projectAt(h.project ?? undefined, projects)?.name ?? "un proyecto")} · {h.kind === "lesson" ? "lección" : "dato"}
+                    </span>
                   </Command.Item>
                 ))}
               </Command.Group>
             )}
-            {!q && matchingProjects.length === 0 && found.length === 0 && <Command.Empty>Escribe para crear una tarea.</Command.Empty>}
+            {only ? !doing.length && <Command.Empty>Nada se llama así aquí.</Command.Empty> : !q && matchingProjects.length === 0 && found.length === 0 && <Command.Empty>Escribe para crear una tarea.</Command.Empty>}
           </Command.List>
           <div className="palette-foot muted small">
-            Enter: {q ? (initialMode === "backlog" ? "al backlog" : "hazlo ahora") : "abrir"} · ↑↓ elegir · Esc cerrar
+            Enter: {isAsking(doing[0], q) || only ? "hacerlo" : q ? "hazlo ahora" : "elegir"} · ↑↓ moverte · {only ? "borra" : "escribe"} &gt; {only ? "para buscar todo" : "para ver solo acciones"} · Esc cerrar
           </div>
         </Command>
       </div>

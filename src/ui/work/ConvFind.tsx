@@ -6,7 +6,7 @@
  */
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Item } from "../../pi/store";
-import { shortWithAttachments } from "../../work/attachments";
+import { saidShort } from "../../work/said";
 import { IconButton } from "../Button";
 import { Icon } from "../icons";
 import { useLeave } from "../motion";
@@ -88,7 +88,7 @@ export function ConvFind({ items, turns, reading, focus, onTurn, onHit, onQuery,
 
   const row = (i: number) => ({ id: `find-${i}`, role: "option", "aria-selected": i === at, className: `find-row${i === at ? " is-at" : ""}`, onClick: () => go(i) });
   const byId = useMemo(() => new Map(turns.map((t) => [t.id, t])), [turns]);
-  const said = (t: TurnSpan) => shortWithAttachments(t.text);
+  const said = (t: TurnSpan) => saidShort(t.text);
   const total = hits.length >= MAX_HITS ? `${MAX_HITS}+` : hits.length;
 
   return (

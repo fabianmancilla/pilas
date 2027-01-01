@@ -348,21 +348,16 @@ export async function teclas({ raiz, limite, solo }) {
   const url = await sirve(raiz), casos = Object.keys(GUIONES).filter((n) => n.includes(solo)), motores = MAC ? ["webkit", "chrome"] : ["chrome"];
   const R = (await Promise.all(motores.map(async (motor) => (await reparte(url, motor, 6, casos, async (v, n) => {
     const mal = [], es = (que, vale, espera) => { if (JSON.stringify(vale) !== JSON.stringify(espera)) mal.push(`${que}: ${JSON.stringify(vale)} y debía ser ${JSON.stringify(espera)}`); };
-    // Lo que ya no se pudo picar también es una respuesta: la interfaz de hoy no tiene todo lo que llega con la propuesta.
+    // Lo que ya no se pudo picar también es una respuesta.
     try { await GUIONES[n](manos(v), es); } catch (e) { if (e instanceof Atorado) throw e; mal.push(e.message); }
     return { mal };
   })).map((r, i) => ({ n: casos[i], motor, mal: r.mal ?? [r.falla] }))))).flat();
-  const fallan = [...new Set(R.filter((r) => r.mal.length).map((r) => r.n))], nuevas = fallan.filter((n) => !limite.todavia.includes(n)), yaPasan = limite.todavia.filter((n) => casos.includes(n) && !fallan.includes(n));
+  const fallan = R.filter((r) => r.mal.length);
   return {
     cifras: [
-      ["guiones que fallan", nuevas.length, 0],
-      ["guiones que todavía no pasan (limites.mjs)", fallan.length - nuevas.length],
-      ...(yaPasan.length ? [["de esa lista, los que ya pasan: quítalos", yaPasan.length]] : []),
+      ["guiones que fallan", new Set(fallan.map((r) => r.n)).size, limite.fallan],
       [`guiones corridos, cada uno en ${motores.join(" y en ")}`, casos.length],
     ],
-    detalle: [
-      ...R.filter((r) => r.mal.length).flatMap((r) => [`${nuevas.includes(r.n) ? "FALLA" : "todavía no"}: ${r.n} (${r.motor})`, ...r.mal.map((m) => `    ${m}`)]),
-      ...yaPasan.map((n) => `YA PASA, quítalo de limites.mjs: ${n}`),
-    ],
+    detalle: fallan.flatMap((r) => [`FALLA: ${r.n} (${r.motor})`, ...r.mal.map((m) => `    ${m}`)]),
   };
 }

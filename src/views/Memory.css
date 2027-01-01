@@ -21,6 +21,8 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
+  /* El ícono de cada alcance queda bajo el título. */
+  padding-inline-start: calc((100cqi - var(--col)) / 2 - 14px);
 }
 .mm-main {
   min-width: 0;
@@ -35,8 +37,7 @@
 .mm-scopes {
   min-height: 0;
   overflow: auto;
-  padding: 12px 8px 16px 12px;
-  border-right: 1px solid var(--hairline);
+  padding: 12px 8px 16px 6px;
 }
 .mm-scopes-list {
   display: grid;
@@ -192,7 +193,8 @@
   color: var(--text);
 }
 .mm-count {
-  font: var(--w-read) var(--fs-meta) var(--mono);
+  font: var(--w-read) var(--fs-meta) var(--font);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .mm .rule {
@@ -236,10 +238,6 @@
   font-size: var(--fs-meta);
   color: var(--muted);
 }
-.mm-engine-r {
-  font: var(--w-name) var(--fs-meta) var(--mono);
-  color: var(--muted);
-}
 .mm-dot {
   width: 8px;
   height: 8px;
@@ -267,9 +265,6 @@
 .mm-fresh,
 .mm-tl-card {
   grid-template-columns: minmax(0, 1fr);
-  background: var(--card);
-  border-radius: var(--r-m);
-  box-shadow: var(--sh-card);
 }
 .mm-card {
   padding: 10px 14px 12px;
@@ -281,6 +276,9 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
+}
+.mm-card-head > .select:first-child {
+  flex: none;
 }
 .mm-card-head h3 {
   margin: 0;
@@ -411,6 +409,7 @@
 .mm-fresh {
   padding: 8px 14px 10px;
   display: grid;
+  grid-auto-rows: minmax(min-content, auto);
   gap: 2px;
 }
 .mm-fresh-head {
@@ -452,6 +451,7 @@
 .mm-move-text {
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: none;
   text-align: left;
   font: var(--w-read) var(--fs-ui)/1.45 var(--font);
@@ -470,6 +470,7 @@
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: none;
   text-align: left;
   font: var(--w-read) var(--fs-ui)/1.4 var(--font);
@@ -502,6 +503,15 @@
   font: var(--w-read) var(--fs-ui)/1.55 var(--font);
   white-space: pre-wrap;
   color: var(--text);
+}
+ul.mm-core {
+  display: grid;
+  gap: 2px;
+  padding-left: 26px;
+  white-space: normal;
+}
+ul.mm-core > li::marker {
+  color: var(--muted);
 }
 .mm-core-edit {
   display: grid;
@@ -685,7 +695,9 @@
   flex: 1;
   min-width: 160px;
   height: 24px;
+  padding: 0 6px;
   border: 0;
+  border-radius: var(--r-xs);
   background: none;
   font: var(--w-read) var(--fs-ui) var(--font);
   color: var(--text);
@@ -987,7 +999,6 @@
   margin: 8px 0 2px;
   font: var(--w-name) var(--fs-meta) var(--font);
   color: var(--muted);
-  text-transform: capitalize;
 }
 .mm-tl-card {
   padding: 10px 14px;
@@ -1074,18 +1085,7 @@
   gap: 6px;
   font-size: var(--fs-ui);
 }
-.mm-tl-skill {
-  display: grid;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hairline);
-}
-.mm-tl-draft {
-  padding: 8px 12px;
-  border-radius: var(--r-s);
-  background: var(--well-bg);
-  font-size: var(--fs-ui);
-}
+
 .mm-tl-line {
   display: flex;
   gap: 10px;
@@ -1138,6 +1138,7 @@
   font-size: var(--fs-meta);
   color: var(--text);
 }
+/* El mapa llega hasta el pie de la ventana, sin pasar de un décimo más alto que ancho. */
 .mm-map {
   position: relative;
   display: grid;
@@ -1158,7 +1159,13 @@
   color: var(--muted);
   pointer-events: none;
 }
+.mm-colorby {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .mm-graph {
+  container-type: inline-size;
   position: relative;
   border-radius: var(--r-m);
   background: var(--sunken);
@@ -1168,8 +1175,7 @@
 .mm-graph > svg {
   display: block;
   width: 100%;
-  height: auto;
-  aspect-ratio: 1000 / 640;
+  height: clamp(220px, calc(100vh - 375px), 110cqw);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1240,12 +1246,10 @@
   align-content: start;
 }
 .mm-map-note {
+  scroll-margin-block: 24px;
   display: grid;
   gap: 8px;
   padding: 8px 12px 12px;
-  border-radius: var(--r-m);
-  background: var(--card);
-  box-shadow: var(--sh-card);
 }
 .mm-map-text {
   margin: 0;
@@ -1362,7 +1366,6 @@ button.mm-topic:hover {
     grid-template-rows: auto minmax(0, 1fr);
   }
   .mm-scopes {
-    border-right: 0;
     padding: 8px 20px 0;
     overflow: visible;
   }

@@ -42,9 +42,11 @@ import { runningName, type BackgroundItem } from "./running";
 import { reloadModels } from "./catalog";
 import { giveBack } from "./drafts";
 import { folderDropped } from "./drop";
+import { noteSince } from "./since";
 // El aviso viene directo de su módulo (no de ../components/ui ni de ../ui): así editar un botón o una
 // ayuda no vuelve a ejecutar esta tienda en caliente.
 import { notify } from "../ui/toast";
+import type { MenuOption } from "../ui/Button";
 import type { AttachmentPayload } from "./attachments";
 
 /** Peticiones esperando turno (de modelo, modelo local o escritorio) en todo Pilas. */
@@ -309,6 +311,7 @@ export function noteTask(t: Task) {
 
 /** La UI creó o cambió una ejecución (▶ Ejecutar, otro intento): no esperar al evento. */
 export function noteRun(run: Run, task: Task) {
+  noteSince(state.runs[run.id]?.run, run);
   if (run.state === "closed") {
     const runs = { ...state.runs };
     delete runs[run.id];
@@ -382,6 +385,25 @@ export async function putAway(list: Task[], to: "done" | "archived", after?: () 
   if (moved.length) notify(to === "done" ? `Cerraste ${what}.` : `Archivaste ${what}. ${one ? "Sale de las listas; su conversación se conserva." : "Salen de las listas; sus conversaciones se conservan."}`, { undo });
   tell();
   return moved.length;
+}
+
+/** Pasar una o varias conversaciones a otro proyecto, con su «Deshacer». `after`: ya se movieron. */
+export function moveToProject(list: Task[], projects: Project[], after?: () => void): MenuOption | null {
+  const others = projects.filter((p) => list.some((t) => t.projectId !== p.id));
+  if (!others.length) return null;
+  const go = async (p: Project) => {
+    const { each, tell } = oneByOne();
+    const moved: { task: Task }[] = [];
+    await each(list.filter((t) => t.projectId !== p.id).map((task) => ({ task })), async (x) => {
+      await updateTaskNoted(x.task.id, { projectId: p.id });
+      moved.push(x);
+    });
+    after?.();
+    const undo = () => void each(moved, ({ task }) => updateTaskNoted(task.id, { projectId: task.projectId, ...(task.milestoneId ? { milestoneId: task.milestoneId } : {}) })).then(tell);
+    if (moved.length) notify(`${nameThem(moved)} ahora ${moved.length === 1 ? "es" : "son"} de ${p.name}.`, { undo });
+    tell();
+  };
+  return { key: "project", label: "Mover a otro proyecto", onSelect: () => undefined, sub: others.map((p) => ({ key: p.id, label: p.name, onSelect: () => void go(p) })) };
 }
 
 /** La tarea ya no existe (la eliminaste aquí o llegó `taskDeleted`): fuera de las listas y de lo abierto. */
@@ -496,6 +518,7 @@ function onEvent(ev: AppEvent) {
       routeRunEvent(ev);
       const run = ev.run;
       const prev = state.runs[run.id];
+      noteSince(prev?.run, run);
       if (!prev || prev.run.state !== run.state || prev.run.activity !== run.activity) touchRun(run.id);
       if (run.routineId && prev?.run.state !== run.state) bumpRoutines();
       if (run.state === "closed") {

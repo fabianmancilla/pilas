@@ -34,13 +34,15 @@
 }
 
 /* ----- Sugeridas: nombre, lo que sirve para decidir y la ruta completa ----- */
+/* El relleno del renglón sale a los lados: lo escrito queda en la orilla de su título. */
 .fc-sugs {
   display: grid;
   gap: 1px;
+  margin-inline: -8px;
 }
 .fc-sug {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(160px, 1fr) minmax(0, auto);
   column-gap: 8px;
   row-gap: 1px;
   align-items: center;
