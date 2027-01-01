@@ -9,7 +9,7 @@ import { ConnectorsSection } from "./Connectors";
 import { PiSection } from "./PiSection";
 import { TelegramSection } from "./Telegram";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { PERM_HELP, type PermMode } from "../components/chat";
+import { PERM_HELP, type PermMode } from "../components/permissions";
 import { Section, toast, toastError } from "../components/ui";
 import { Select } from "../ui/Select";
 import { cantRead, Choices, Empty, Button, Icon, Segmented, SettingRow, Switch, useMarker, useRetry, ViewBody, ViewPanel } from "../ui";

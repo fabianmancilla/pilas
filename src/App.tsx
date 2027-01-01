@@ -6,22 +6,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
-import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HomeView } from "./views/Home";
-import { RunningPanel } from "./ui/work/Running";
-import { ProjectView } from "./views/Project";
-import { TaskView } from "./views/Task";
-import { SettingsView } from "./views/Settings";
-import { TeamView } from "./views/Team";
-import { MemoryView } from "./views/Memory";
-import { RoutinesView } from "./views/Routines";
-import { SkillsView } from "./views/Skills";
-import { closeNewProject, NewProjectView } from "./views/NewProject";
-import { NewTaskView } from "./views/NewTask";
-import { WelcomeView } from "./views/Welcome";
-import { folderLeaf } from "./components/FolderChooser";
-import { activeTask, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, showNeedHere, useBeside, useRoute, type Pane, type Route } from "./nav";
+import { bringViews, CommandPalette, MemoryView, NewProjectView, NewTaskView, ProjectView, RoutinesView, RunningPanel, SettingsView, SkillsView, TaskView, TeamView, WelcomeView } from "./views/lazy";
+import { activeTask, closeNewProject, currentRoute, focusPane, goBack, goForward, navigate, noteBesideShown, pressPane, showNeedHere, useBeside, useRoute, type Pane, type Route } from "./nav";
 import { answerQuit, startWork, useWork } from "./work/store";
 import { markBack } from "./work/away";
 import { appInfo } from "./work/api";
@@ -39,6 +27,7 @@ import { GlassCanvas } from "./ui/GlassCanvas";
 import { MAC, TRAY } from "./ui/keys";
 import { ShortcutHost } from "./ui/ShortcutSheet";
 import { setPair } from "./ui/panels";
+import { leafOf } from "./ui/work/mentions";
 import "./App.css";
 
 type Palette = { mode: "now" | "backlog" } | null;
@@ -151,12 +140,18 @@ export default function App() {
         notify(`${files === 1 ? "Eso es un archivo" : "Eso son archivos"}: suelta una carpeta para abrirla como proyecto.`);
         return;
       }
-      if (folders.length > 1) notify(`Elegí «${folderLeaf(folders[0])}»: suelta una carpeta a la vez.`);
+      if (folders.length > 1) notify(`Elegí «${leafOf(folders[0])}»: suelta una carpeta a la vez.`);
       closeOverlay();
       navigate({ kind: "new-project", focus: "open", chosen: folders[0] });
     });
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
+    // Las demás vistas: al acercarte al menú, o un momento después de abrir.
+    const soon = setTimeout(() => void bringViews(), 1200);
+    const near = (e: PointerEvent) => (e.target as Element | null)?.closest?.(".nav-panel") && void bringViews();
+    window.addEventListener("pointerover", near, { passive: true });
     return () => {
+      clearTimeout(soon);
+      window.removeEventListener("pointerover", near);
       off();
       offFocus();
       offDrop();

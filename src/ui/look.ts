@@ -6,6 +6,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { setSetting } from "../work/api";
 
 export type Look = {
   theme: "system" | "day" | "night";
@@ -73,9 +74,13 @@ function native() {
   }
 }
 
+/** Rust pinta con esto el fondo de la ventana mientras la página carga (system.rs › desk). */
+const tell = () => void setSetting("look:theme", look.theme).catch(() => undefined);
+
 /** Una sola vez, antes de pintar (main.tsx). */
 export function startLook() {
   apply();
+  tell(); // también al abrir: pudo elegirse antes de que Rust lo guardara
   if (look.theme !== "system") native();
   window.addEventListener("storage", (e) => {
     if (e.key !== KEY) return;
@@ -93,7 +98,10 @@ export function setLook(patch: Partial<Look>, from?: Element | null) {
   } catch {
     /* sin almacenamiento: vale para esta sesión */
   }
-  if (patch.theme) native();
+  if (patch.theme) {
+    native();
+    tell();
+  }
   if (isNight() === before || isStill() || !from || !document.startViewTransition) return apply();
   const r = from.getBoundingClientRect();
   const x = r.left + r.width / 2;

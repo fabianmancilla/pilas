@@ -154,6 +154,12 @@ export const currentRoute = () => current;
 /** Hay a dónde volver (cerrar una vista que se abrió encima de otra). */
 export const canGoBack = () => back.length > 0;
 
+/** Cerrar «Nuevo proyecto»: regresa a donde estabas (o a Inicio si abriste Pilas aquí). */
+export function closeNewProject() {
+  if (canGoBack()) goBack();
+  else navigate({ kind: "home" });
+}
+
 /** Dónde estás, para volver igual si la ventana se tiene que recargar (work/rescue.ts). */
 export type NavState = { route: Route; beside: Beside };
 export const navState = (): NavState => ({ route: current, beside });

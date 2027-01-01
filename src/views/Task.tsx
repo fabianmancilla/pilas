@@ -36,14 +36,15 @@ import {
 import type { Dialog, Item } from "../pi/store";
 import { setCurrentRun } from "../pi/bridge";
 import { ACTIVE_STATES, adoptStarted, dispatchTo, reread, useRunView } from "../pi/runViews";
-import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, putAway, updateTaskNoted, useWork, getWork } from "../work/store";
+import { cacheTask, deleteTasksNoted, moveTaskNoted, noteRun, putAway, updateTaskNoted, useWork, getWork, type RunEntry } from "../work/store";
 import { progressOf, type Conv } from "../work/menu";
 import { silenceText, useRunSilence } from "../work/presence";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect, thinkingFor, thinkingLabel } from "../work/models";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
 import { seesImages, splitAttachments } from "../work/attachments";
-import { ChatWindow, DialogCard, PermissionsControl, type PermMode } from "../components/chat";
+import { ChatWindow, DialogCard } from "../components/chat";
+import { PermissionsControl, type PermMode } from "../components/permissions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { EditableText, toast, toastError } from "../components/ui";
 import { useAsks } from "../work/needs";
@@ -239,7 +240,13 @@ export function TaskView({ id, focus, pane, on, others }: {
     return () => clearInterval(t);
   }, [focus, id]);
   const projects = useWork((s) => s.projects);
-  const openRuns = useWork((s) => s.runs);
+  // Solo las suyas: con todas, cada paso de otra tarea volvía a pintar esta conversación.
+  const own = useRef<Record<string, RunEntry>>({});
+  const openRuns = useWork((s) => {
+    const now = Object.values(s.runs).filter((e) => e.task.id === id), was = own.current;
+    if (now.length === Object.keys(was).length && now.every((e) => was[e.run.id] === e)) return was;
+    return (own.current = Object.fromEntries(now.map((e) => [e.run.id, e])));
+  });
   const [task, setTask] = useState<Task | null>(cached ?? null);
   const [missing, setMissing] = useState(false);
   /** Mientras llegan todos sus intentos, el que la app ya conoce: la conversación se arma desde el primer cuadro. */
@@ -351,7 +358,7 @@ export function TaskView({ id, focus, pane, on, others }: {
   const isLast = !shown || shown.id === last?.id; // sin intentos también se escribe (▶ Ejecutar)
   const view = useRunView(shown ?? null);
   const project = projects.find((p) => p.id === task?.projectId);
-  const files = useRunChanges(shown?.id ?? null);
+  const { files, error: filesError, retry: retryFiles } = useRunChanges(shown?.id ?? null);
   // Mencionar archivos con @: los de su carpeta, primero los que ya cambió.
   const cwd = shown?.cwd ?? project?.folder;
   const touched = useMemo(() => (files && cwd ? files.map((f) => relTo(f.path, cwd)).filter((p): p is string => !!p) : undefined), [files, cwd]);
@@ -1114,9 +1121,9 @@ export function TaskView({ id, focus, pane, on, others }: {
         {vencida}
       </div>
       <div className="cab-acts">
-        {(tab === "results" || !!files?.length) && (
-          <button type="button" className="cab-btn" aria-pressed={tab === "results"} title={tab === "results" ? "Volver a la conversación" : "Los archivos que cambió, con su diferencia"} onClick={() => setTab(tab === "results" ? "chat" : "results")}>
-            <Icon name="edit" small />
+        {(tab === "results" || !!files?.length || filesError) && (
+          <button type="button" className="cab-btn" aria-pressed={tab === "results"} title={tab === "results" ? "Volver a la conversación" : (filesError ?? "Los archivos que cambió, con su diferencia")} onClick={() => setTab(tab === "results" ? "chat" : "results")}>
+            <Icon name={filesError ? "alert" : "edit"} small />
             <span className="w">Cambios</span>
             {files?.length ? <span className="n">{files.length}</span> : null}
           </button>
@@ -1164,9 +1171,9 @@ export function TaskView({ id, focus, pane, on, others }: {
       <div className="task-body is-conv">
         <section className="chat conv">
           {tab === "results" && shown ? (
-            <div className="stream results-stream" ref={resultsRef}>
-              <ErrorBoundary name="Resultados">
-                <Results run={shown} title={task.title} runs={runs} files={files} items={view?.items ?? []} onShowChat={() => setTab("chat")} comments={composerDisabled ? undefined : { ...comments, draft }} />
+            <div className="stream results-stream" ref={resultsRef} tabIndex={-1} aria-label="Cambios" role="region">
+              <ErrorBoundary name="Cambios">
+                <Results run={shown} title={task.title} runs={runs} files={files} error={filesError} onRetry={retryFiles} items={view?.items ?? []} comments={boxOff ? undefined : comments} draft={draft} />
               </ErrorBoundary>
             </div>
           ) : (

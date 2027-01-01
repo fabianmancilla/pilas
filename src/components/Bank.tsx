@@ -4,10 +4,10 @@
  */
 import type { CSSProperties } from "react";
 import { navigate } from "../nav";
-import { useQuietCount } from "../ui/work/Running";
 import { kbd } from "../ui/keys";
 import { useTick } from "../ui/work/tick";
 import { clock } from "../ui/work/time";
+import { countRunning } from "../work/running";
 import { turnsTitle, useWork, waitingTurns } from "../work/store";
 import type { Conv } from "../work/menu";
 
@@ -15,6 +15,15 @@ const BUSY = new Set(["starting", "working", "waiting", "needs_you"]);
 
 /** Lo que lleva, en lo que cabe en un lugar: «12 min», «3 h». Completo, al pasar el cursor. */
 const short = (ms: number) => (ms < 3_600_000 ? `${Math.max(1, Math.floor(ms / 60_000))} min` : `${Math.floor(ms / 3_600_000)} h`);
+
+/** Cuántos subagentes callados hay en total (se dice aquí aunque no estés en su tarea). */
+function useQuietCount(): number {
+  const runs = useWork((s) => s.runs);
+  const background = useWork((s) => s.background);
+  useTick(Object.keys(background).length > 0);
+  const now = Date.now();
+  return Object.entries(background).reduce((n, [id, items]) => n + countRunning(items, now, runs[id]?.run.state === "needs_you").quiet, 0);
+}
 
 export function Bank({ convs, open, onOpen, onNext }: { convs: Conv[]; /** «En marcha» abierta. */ open: boolean; onOpen: () => void; /** Ir a la siguiente que te espera. */ onNext: () => void }) {
   const pool = useWork((s) => s.pool);

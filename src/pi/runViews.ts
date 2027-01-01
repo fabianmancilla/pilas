@@ -49,8 +49,19 @@ class RunView {
     this.attached = false;
     this.fresh = false;
     void runDetach(this.id).catch(() => undefined);
+    resting = [...resting.filter((v) => v !== this), this];
+    if (resting.length > KEEP) resting.shift()!.forget();
+  }
+
+  /** Suelta lo leído; si la abres otra vez, se lee de su archivo. */
+  forget() {
+    if (!this.attached) this.state = initialState;
   }
 }
+
+/** Volver a una de las últimas es inmediato; de las demás no se guarda nada (una larga ocupa más de 1 MB). */
+const KEEP = 4;
+let resting: RunView[] = [];
 
 const views = new Map<string, RunView>();
 

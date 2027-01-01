@@ -7,7 +7,7 @@
  */
 import { MAC, TRAY } from "../ui/keys";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { canGoBack, currentRoute, goBack, navigate } from "../nav";
+import { closeNewProject, currentRoute, navigate } from "../nav";
 import {
   archiveProject,
   createProject,
@@ -25,12 +25,6 @@ import { FolderChooser, FolderDropZone, FolderFacts, folderLeaf as leaf } from "
 import { toastError } from "../components/ui";
 import { Button, Icon, IconButton, notify, replay } from "../ui";
 import "./NewProject.css";
-
-/** Cerrar la vista: regresa a donde estabas (o a Inicio si abriste Pilas aquí). */
-export function closeNewProject() {
-  if (canGoBack()) goBack();
-  else navigate({ kind: "home" });
-}
 
 /** Deshacer: se quita el proyecto (si aún no tiene nada) y, si Pilas le hizo la carpeta, también ella si sigue vacía. */
 async function undoCreate(p: Project, made: boolean) {

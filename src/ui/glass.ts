@@ -45,7 +45,7 @@ export const PIECES: Array<[Material, string]> = [
   // Tarjetas y lo demás.
   [
     "clear",
-    ".att-box, .wcard, .sa-group, .dopt, .lane-card, .vf-card, .say .blk, .handoff, .mr-tray, .fork-note, .ini-side > .now-row:is(.is-work, .is-queue, .is-new, .is-turn, .is-fail), .segmented, .nav-scroll > .ind.is-set, .nav-tool[aria-current=\"page\"], .bank-slot, .sw, .team-card, .ag-cap, .sk-card, .mm-card, .mm-rcard, .mm-fresh, .mm-tl-card, .con-card, .con-form, .git-card, .pf, .np-card, .rm-plan, .rt-editor, .proposal, .history-entry, .file-card, .results-summary",
+    ".att-box, .wcard, .sa-group, .dopt, .lane-card, .vf-card, .say .blk, .handoff, .mr-tray, .fork-note, .ini-side > .now-row:is(.is-work, .is-queue, .is-new, .is-turn, .is-fail), .segmented, .nav-scroll > .ind.is-set, .nav-tool[aria-current=\"page\"], .bank-slot, .sw, .team-card, .ag-cap, .sk-card, .mm-card, .mm-rcard, .mm-fresh, .mm-tl-card, .con-card, .con-form, .git-card, .pf, .np-card, .rm-plan, .rt-editor, .proposal, .history-entry, .file-list, .mm-map-note, .tg-pair",
   ],
 ];
 const ALL = PIECES.map(([, s]) => s).join(", ");

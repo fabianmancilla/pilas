@@ -24,7 +24,7 @@ Hace falta Node 22.18 o más nuevo, `npm install` y Chrome, Edge, Brave o Chromi
 
 ## El tope de peso
 
-`npm run build` se detiene si lo que se pide al abrir no cabe en `TOPES`, en `vite.config.ts`. `META`, junto, es adonde se llega al partir las vistas: ese paso baja `TOPES` a esos números.
+`npm run build` se detiene si lo que se pide al abrir no cabe en `TOPES`, en `vite.config.ts`.
 
 ## Cuando un paso mejora algo
 

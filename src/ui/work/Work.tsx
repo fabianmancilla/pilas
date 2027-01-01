@@ -19,7 +19,6 @@ import { growing, useBump } from "../motion";
 import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "./permission";
 import { useTick } from "./tick";
 import { clock, hms, span } from "./time";
-import "./work.css";
 
 /** Texto con `código` y **negritas** (lo único que llevan los títulos de los pasos). */
 export function Inline({ text }: { text: string }) {

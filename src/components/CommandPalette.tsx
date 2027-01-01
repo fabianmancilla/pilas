@@ -9,7 +9,7 @@ import { useFogOut } from "../ui/motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { currentRoute, navigate } from "../nav";
-import { listTasks, quickStart, searchConversations, GENERAL, TASK_STATUS_LABEL, type ConversationHit, type Project, type Task } from "../work/api";
+import { listTasks, quickStart, searchConversations, GENERAL, TASK_STATUS_LABEL, type ConversationHit, type Task } from "../work/api";
 import { adoptStarted } from "../pi/runViews";
 import { createTaskNoted, getWork, noteRun, useWork } from "../work/store";
 import { toast, toastError } from "./ui";
@@ -19,13 +19,7 @@ import { memorySearch, type MemHit } from "../work/memory";
 import { Over } from "../ui/Over";
 import { useModal } from "../ui/Dialog";
 import { sayFirst } from "../work/sent";
-
-const norm = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+import { norm, suggestProject } from "../work/suggest";
 
 /** Si la tarea salió por sus notas o su «hecho cuando» y no por el título (la búsqueda mira los tres,
  *  F4.5): el pedazo donde aparece, para que se vea por qué salió. */
@@ -43,24 +37,6 @@ function whereFound(t: Task, q: string): string | null {
     return `${start > 0 ? "…" : ""}${text.slice(start, end).replace(/\s+/g, " ").trim()}${end < text.length ? "…" : ""}`;
   }
   return null;
-}
-
-/** Proyecto que el texto menciona (nombre completo o una palabra de 5+ letras del nombre). */
-export function suggestProject(text: string, projects: Project[]): Project | null {
-  const t = norm(text);
-  let best: { p: Project; score: number } | null = null;
-  for (const p of projects) {
-    if (p.id === GENERAL) continue;
-    const name = norm(p.name).trim();
-    const words = [name, ...name.split(/\s+/).filter((w) => w.length >= 5)];
-    for (const w of words) {
-      if (w.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(w)}($|[^\\p{L}\\p{N}])`, "u").test(t)) {
-        const score = w === name ? 100 + w.length : w.length;
-        if (!best || score > best.score) best = { p, score };
-      }
-    }
-  }
-  return best?.p ?? null;
 }
 
 /** Proyecto de la pantalla actual (proyecto abierto o el de la tarea abierta). */

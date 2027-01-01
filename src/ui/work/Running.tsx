@@ -238,15 +238,6 @@ export function useRunningTasks(): { entry: RunEntry; items: BackgroundItem[] }[
   }, [runs, background]);
 }
 
-/** Cuántos subagentes callados hay en total (el pie del menú lo dice aunque no estés en su tarea). */
-export function useQuietCount(): number {
-  const runs = useWork((s) => s.runs);
-  const background = useWork((s) => s.background);
-  useTick(Object.keys(background).length > 0);
-  const now = Date.now();
-  return Object.entries(background).reduce((n, [id, items]) => n + countRunning(items, now, runs[id]?.run.state === "needs_you").quiet, 0);
-}
-
 function TaskBlock({ entry, items, onClose }: { entry: RunEntry; items: BackgroundItem[]; onClose: () => void }) {
   const { run, task } = entry;
   const active = ACTIVE_STATES.has(run.state);

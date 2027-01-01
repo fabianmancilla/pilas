@@ -4,10 +4,8 @@ import react from "@vitejs/plugin-react";
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
-/** Lo más que la ventana puede pedir al abrir, en KB de 1000 y sin comprimir. Hoy pide 1,373 y 254. */
-export const TOPES = { js: 1400, css: 260 };
-/** Adonde vamos: al partir las vistas, TOPES baja a esto. */
-export const META = { js: 560, css: 150 };
+/** Lo más que la ventana puede pedir al abrir, en KB de 1000 y sin comprimir. */
+export const TOPES = { js: 560, css: 150 };
 
 /** Lo que se descarga al pedir estos archivos: ellos y lo que importan sin esperar, con su CSS (archivo → KB). */
 export function pide(todo: Rolldown.OutputBundle, archivos: string[], van = new Map<string, number>()) {

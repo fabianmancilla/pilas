@@ -412,6 +412,7 @@
 .vf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-name); color: var(--text); }
 .vf-kind { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .md a.md-file, .md code.md-file { cursor: pointer; }
+.md :is(a, .md-noimg) > .ic { vertical-align: -2px; }
 .md code.md-file { text-decoration: underline dotted; text-underline-offset: 3px; }
 .md code.md-file:hover { color: var(--text); }
 

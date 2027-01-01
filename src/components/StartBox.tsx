@@ -18,8 +18,8 @@ import { DictadoBoton } from "../ui/Dictado";
 import { focusHere } from "../ui/focus";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { AttachChips, ComposeTools, useAttachments } from "./Attachments";
-import { PermissionsControl, type PermMode } from "./chat";
-import { suggestProject } from "./CommandPalette";
+import { PermissionsControl, type PermMode } from "./permissions";
+import { suggestProject } from "../work/suggest";
 import { toastError } from "./ui";
 import "./StartBox.css";
 

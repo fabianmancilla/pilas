@@ -8,7 +8,7 @@ import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, IconButton, reducedMotion, replay, Select, StateBadge } from "../ui";
+import { Button, Icon, IconButton, reducedMotion, replay, StateBadge } from "../ui";
 import { BrandMark } from "../ui/Brand";
 import { GROWS, landMessage } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
@@ -28,18 +28,10 @@ import { splitBlocks } from "../ui/blocks/spec";
 import { Markdown } from "./Markdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import type { SubagentView } from "../pi/bridge";
-import type { Dialog, Item, PermissionsSnapshot, SubagentRecord } from "../pi/store";
+import type { Dialog, Item, SubagentRecord } from "../pi/store";
 import type { RunState } from "../work/api";
 
-export type PermMode = "seguro" | "estricto" | "auto" | "mirar";
 export const ACTIVE: RunState[] = ["queued", "starting", "working", "waiting", "needs_you"];
-
-export const PERM_HELP = {
-  seguro: "Pregunta solo lo riesgoso: borrar en masa, git push/destructivo, instalar, secretos, escribir fuera del proyecto, herramientas externas (escritorio).",
-  estricto: "Pregunta toda escritura, comando y herramienta externa.",
-  auto: "No pregunta nada (como Pi sin Pilas).",
-  mirar: "Solo mira: lee, busca y corre comandos que no cambian nada; todo lo demás pregunta (las rutinas sin supervisión lo niegan y lo dejan pendiente).",
-} as const;
 
 /**
  * Diálogo pedido por Pi (permisos, preguntas de extensiones). No bloquea la ventana: va al final de la
@@ -103,51 +95,6 @@ export function DialogCard({ d, onReply }: { d: Dialog; onReply: (reply: Record<
         )}
       </div>
     </div>
-  );
-}
-
-/** Modo de permisos de la tarea abierta (o de la tarea nueva) y el candado del modelo local. */
-export function PermissionsControl({
-  mode,
-  perm,
-  disabled,
-  onChange,
-}: {
-  mode: PermMode;
-  perm: PermissionsSnapshot | null;
-  disabled: boolean;
-  onChange: (m: PermMode) => void;
-}) {
-  return (
-    <>
-      <Select<PermMode>
-        variant="quiet"
-        align="start"
-        className="perm-mode"
-        ariaLabel="Permisos"
-        value={mode}
-        disabled={disabled}
-        title={`Permisos · ${PERM_HELP[mode]}${perm?.codex ? `\n${perm.codex}` : ""}${perm?.allows.length ? `\nPermitido en esta sesión: ${perm.allows.join(", ")}` : ""}`}
-        onChange={onChange}
-        options={[
-          { value: "seguro", label: "seguro", icon: "lock" },
-          { value: "estricto", label: "estricto", icon: "shield" },
-          { value: "auto", label: "auto", icon: "agent" },
-          { value: "mirar", label: "solo mirar", icon: "eye" },
-        ]}
-      />
-      {perm?.codex && (
-        <span className="local-badge" title={perm.codex}>
-          sandbox de Codex
-        </span>
-      )}
-      {perm?.local.model && (
-        <span className="local-badge" title="Modelo local en uso. Pilas permite uno a la vez para no saturar la memoria.">
-          🖥 {perm.local.model.split("/").slice(1).join("/")}
-          {perm.local.waiting > 0 && ` · ${perm.local.waiting} en espera`}
-        </span>
-      )}
-    </>
   );
 }
 

@@ -314,7 +314,9 @@ button.link { border: none; background: none; padding: 0; color: var(--text); fo
 .results-summary { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-m); padding: 8px 14px; max-height: 260px; overflow: hidden; position: relative; font-size: var(--fs-body); }
 .results-summary.full { max-height: none; }
 .results-sec > .link { align-self: flex-start; font-size: var(--fs-meta); }
-.file-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; }
+/* Una placa con sus renglones; abierto, el archivo se hunde en ella. */
+.file-list { border-radius: var(--r-m); background: var(--card); box-shadow: var(--sh-card); overflow: clip; }
+.file-card + .file-card { border-top: 1px solid var(--hairline); }
 .file-card.fs-undone .file-toggle .mono { text-decoration: line-through; text-decoration-color: var(--faint); }
 .file-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; font-size: var(--fs-ui); }
 .file-head .delta { font-family: var(--mono); color: var(--muted); font-size: var(--fs-meta); }
@@ -339,8 +341,10 @@ table.diff tr.del { background: var(--del-bg); }
 table.diff tr.del td.sg { color: var(--err); }
 /* Comentar una línea (views/Results.tsx): el botón sale sobre su número al pasar el cursor. */
 table.diff td.ln { position: relative; }
-.line-add { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 20px; height: 100%; max-height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: var(--pop); color: var(--text); box-shadow: var(--sh-key); opacity: 0; cursor: pointer; }
-table.diff tr:hover > td > .line-add, .line-add:focus-visible { opacity: 1; }
+.line-add { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 20px; height: 100%; max-height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: var(--pop); color: var(--text); box-shadow: var(--sh-key); opacity: 0; pointer-events: none; cursor: pointer; }
+table.diff tr:hover > td > .line-add, .line-add:focus-visible { opacity: 1; pointer-events: auto; }
+/* La zona de toque, solo en el renglón que señalas: una por renglón eran 2,000 cajas más al abrir un archivo largo. */
+table.diff tr:hover > td > .line-add::after { content: ""; position: absolute; inset: -2px; }
 table.diff tr.line-note > td { padding: 6px 10px 8px; background: var(--card); font-family: var(--font); font-size: var(--fs-ui); }
 .line-note > td > div { display: flex; align-items: center; gap: 8px; }
 .line-note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

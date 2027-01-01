@@ -1,12 +1,14 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { Icon } from "../ui/icons";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeHighlight from "rehype-highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { navigate, routeOf } from "../nav";
+import { languageOf, useColored } from "./highlight";
 import { Mermaid } from "./Mermaid";
 import { isViewablePath, useVisor } from "../ui/work/Visor";
 import { leafOf, linkPath } from "../ui/work/mentions";
+import { splitMarkdown } from "../work/markdown";
 
 /** Texto plano de los hijos de un nodo (para copiar el contenido de un bloque de código). */
 function plainText(node: ReactNode): string {
@@ -19,11 +21,21 @@ function plainText(node: ReactNode): string {
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [copied, setCopied] = useState(false);
-  // El hijo es <code class="language-xxx hljs">
+  // El hijo es <code class="language-xxx">
   const child = Array.isArray(children) ? children[0] : children;
   const className: string = (child as { props?: { className?: string } })?.props?.className ?? "";
-  const lang = /language-([\w+-]+)/.exec(className)?.[1];
-  const text = plainText(children).replace(/\n$/, "");
+  const lang = /language-(\S+)/.exec(className)?.[1];
+  const raw = plainText(children);
+  const text = raw.replace(/\n$/, "");
+  const known = languageOf(lang);
+  const colors = useColored(raw, known);
+  // WebKit mide la caja antes de ponerle su barra al <pre>, y se la corta: que la mida otra vez, también cuando llegan los colores.
+  const box = useRef<HTMLDivElement>(null);
+  const painted = typeof colors !== "string";
+  useEffect(() => {
+    let id = requestAnimationFrame(() => (id = requestAnimationFrame(() => box.current?.style.setProperty("padding-bottom", painted ? "0.02px" : "0.04px"))));
+    return () => cancelAnimationFrame(id);
+  }, [painted]);
 
   async function copy() {
     try {
@@ -36,12 +48,12 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   }
 
   const block = (
-    <div className="md-code">
+    <div className="md-code" ref={box}>
       <div className="md-code-bar">
         <span>{lang ?? "texto"}</span>
-        <button onClick={() => void copy()}>{copied ? "copiado ✓" : "copiar"}</button>
+        <button type="button" onClick={() => void copy()}>{copied ? <><Icon name="check" small /> copiado</> : "copiar"}</button>
       </div>
-      <pre>{children}</pre>
+      <pre>{known ? <code className={`hljs ${className}`}>{colors}</code> : children}</pre>
     </div>
   );
   // Los diagramas se dibujan; si no se puede (a medias, con errores), se ve su código.
@@ -96,10 +108,10 @@ const localImg = (src: string, alt: string, open: (p: string) => void) => {
   const p = linkPath(src);
   return p ? (
     <a href={src} className="md-file" title={`Abrir en el visor · ${p}`} onClick={(e) => (e.preventDefault(), open(p))}>
-      🖼 {alt || leafOf(p)}
+      <Icon name="preview" small /> {alt || leafOf(p)}
     </a>
   ) : (
-    <span>🖼 {alt || "imagen"}</span>
+    <span className="md-noimg"><Icon name="preview" small /> {alt || "imagen"}</span>
   );
 };
 
@@ -125,7 +137,7 @@ const components: Components = {
           if (typeof src === "string" && /^https?:/i.test(src)) void openUrl(src);
         }}
       >
-        🖼 {alt || "imagen"}
+        <Icon name="preview" small /> {alt || "imagen"}
       </a>
     );
   },
@@ -144,7 +156,7 @@ function componentsFor(base: string): Components {
       } catch {
         url = "";
       }
-      return url ? <img className="md-img" src={url} alt={alt ?? ""} loading="lazy" /> : <span>🖼 {alt || "imagen"}</span>;
+      return url ? <img className="md-img" src={url} alt={alt ?? ""} loading="lazy" /> : <span className="md-noimg"><Icon name="preview" small /> {alt || "imagen"}</span>;
     },
   };
 }
@@ -152,7 +164,6 @@ function componentsFor(base: string): Components {
 /** react-markdown quita los enlaces que no conoce; los de Pilas se quedan. */
 const urls = (u: string) => (routeOf(u) ? u : defaultUrlTransform(u));
 const remarkPlugins = [remarkGfm];
-const rehypePlugins = [[rehypeHighlight, { detect: false }]] as never;
 
 /**
  * Markdown de los mensajes (GFM: tablas, listas de tareas, tachado; código con resaltado; diagramas
@@ -161,11 +172,24 @@ const rehypePlugins = [[rehypeHighlight, { detect: false }]] as never;
  */
 export const Markdown = memo(function Markdown({ text, base }: { text: string; base?: string }) {
   const comps = useMemo(() => (base ? componentsFor(base) : components), [base]);
+  const blocks = useMemo(() => splitMarkdown(text), [text]);
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={comps} urlTransform={urls}>
-        {text}
-      </ReactMarkdown>
+      {blocks.map((t, i) => (
+        <Fragment key={i}>
+          {i > 0 && "\n"}
+          <Block text={t} comps={comps} />
+        </Fragment>
+      ))}
     </div>
+  );
+});
+
+/** Un bloque: si no cambió, no se vuelve a leer. */
+const Block = memo(function Block({ text, comps }: { text: string; comps: Components }) {
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={comps} urlTransform={urls}>
+      {text}
+    </ReactMarkdown>
   );
 });

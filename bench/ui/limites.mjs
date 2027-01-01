@@ -1,8 +1,8 @@
 // Hasta dónde puede llegar cada cifra. `hoy`: lo que no se puede empeorar mientras se lleva la propuesta al repo; cada paso que
 // mejora algo, baja aquí su límite. `final`: adonde se llega (`medir.mjs … --final`). De dónde sale cada uno: LEEME.md.
-import { META, TOPES } from "../../vite.config.ts";
+import { TOPES } from "../../vite.config.ts";
 
-/** Lo que suma cada vista cuando va aparte, en KB. Mientras todo venga al abrir, no se usa. */
+/** Lo que suma cada vista al pedirla, en KB. */
 const vistas = { Task: [480, 55], Project: [390, 50], Team: [340, 27], Memory: [320, 22], Settings: [290, 9], Skills: [235, 5], CommandPalette: [70, 0], Running: [50, 6], Routines: [35, 13], Welcome: [20, 16], NewProject: [20, 7], NewTask: [20, 6] };
 
 /** Los guiones de teclas que la interfaz de hoy no pasa: cosas que llegan con la propuesta. El paso que trae una, quita aquí su renglón. */
@@ -30,7 +30,7 @@ export const LIMITES = {
     movimiento: { cuadro: [20, 18], anchos: [22, 30], brinco: [145, 400], turno: 1450, renglon: [260, 550], renglonReducido: [300, 650], renglonOtros: [10, 285], empuje: 120, pesadas: 15, quietas: 0, fallas: 3 },
   },
   final: {
-    peso: { ...META, letras: 70, todo: 2050, vistas },
+    peso: { ...TOPES, letras: 70, todo: 2050, vistas },
     contraste: { bajos: 0, decima: 29 },
     desbordes: { con: [0, 0], sin: 0 },
     teclas: { todavia: [] },

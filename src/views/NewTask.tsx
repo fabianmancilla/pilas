@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { AttachChips, ComposeTools, useAttachments } from "../components/Attachments";
-import { PermissionsControl, type PermMode } from "../components/chat";
+import { PermissionsControl, type PermMode } from "../components/permissions";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { adoptStarted } from "../pi/runViews";

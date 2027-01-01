@@ -8,7 +8,7 @@
 import { cantRead, Dialog, Empty, useRetry } from "../ui";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { navigate } from "../nav";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../work/api";
 import { GitSection } from "./GitSection";
 import { lineComment } from "../work/at";
+import { inReadingOrder } from "../work/reading";
 import { useWork } from "../work/store";
 import { useModels } from "../work/catalog";
 import { ModelSelect, ThinkingSelect } from "../work/models";
@@ -37,7 +38,6 @@ import { workerLabel } from "../work/workers";
 import { ACTIVE_STATES } from "../pi/runViews";
 import type { Item } from "../pi/store";
 import { Markdown } from "../components/Markdown";
-import { AssistantText } from "../components/chat";
 import { toast, toastError } from "../components/ui";
 
 export const shortPath = (p: string) => p.replace(/^C:\\Users\\[^\\]+/i, "~");
@@ -56,21 +56,27 @@ export const whoDid = (r: Run) => {
 };
 
 /** Archivos que cambió una ejecución, al día (mientras edita llegan varios avisos: se pide una vez). */
-export function useRunChanges(runId: string | null): FileChange[] | null {
+export function useRunChanges(runId: string | null): { files: FileChange[] | null; error: string | null; retry: () => void } {
   const rev = useWork((s) => (runId ? (s.changesRev[runId] ?? 0) : 0));
   const [got, setGot] = useState<{ runId: string; files: FileChange[] } | null>(null);
+  const { error, setError, n, retry } = useRetry();
   useEffect(() => {
     if (!runId) return;
     let alive = true;
-    // Si falla (p. ej. una Pilas abierta de antes que no tiene el comando), como si no hubiera cambios.
-    const load = () => runChanges(runId).catch(() => [] as FileChange[]);
-    const t = setTimeout(() => void load().then((files) => alive && setGot({ runId, files })), rev ? 300 : 0);
+    // «Sin cambios» cuando sí los hay puede costar trabajo: si no se pudo leer, se dice.
+    const load = () =>
+      runChanges(runId).then(
+        (files) => alive && (setError(null), setGot({ runId, files })),
+        (e) => alive && setError(cantRead("los cambios", e)),
+      );
+    const t = setTimeout(() => void load(), rev ? 300 : 0);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [runId, rev]);
-  return got && got.runId === runId ? got.files : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId, rev, n]);
+  return { files: got && got.runId === runId ? got.files : null, error, retry };
 }
 
 /** Cuántos archivos tienen hoy cambios de algún intento de la tarea (aplicados, aunque sea en parte). Si no se pudo saber, falla: quien
@@ -115,8 +121,10 @@ export function ChangesSummary({ files, onOpen }: { files: FileChange[] | null; 
 let touched: string | null = null;
 export const onFile = () => touched !== null;
 
-/** Comentar una línea: a dónde va (la caja de abajo) y qué lleva ya. */
-type Comments = { draft: string; add: (text: string) => void; remove: (text: string) => void };
+/** Comentar una línea: va a la caja de abajo. */
+type Comments = { add: (text: string) => void; remove: (text: string) => void };
+/** Lo que lleva la caja. Solo lo leen las notas ya puestas: así ni cada letra ni cada pedazo de respuesta vuelven a pintar las diferencias. */
+const Draft = createContext("");
 
 /** Escribirlo, justo debajo de su línea. */
 function CommentForm({ onAdd, onClose }: { onAdd: (said: string) => void; onClose: () => void }) {
@@ -158,8 +166,27 @@ function CommentForm({ onAdd, onClose }: { onAdd: (said: string) => void; onClos
   );
 }
 
-function HunkView({ h, path, comments }: { h: Hunk; path: string; comments?: Comments }) {
-  /** La línea que comentas, y lo que ya sumaste a tu mensaje: se ve mientras siga ahí (al mandarlo se va). */
+/** Lo que ya sumaste a tu mensaje: se ve mientras siga ahí (al mandarlo se va). */
+function LineNote({ said, text, onRemove }: { said: string; text: string; onRemove: (text: string) => void }) {
+  if (!useContext(Draft).includes(text)) return null;
+  return (
+    <tr className="line-note">
+      <td colSpan={4}>
+        <div>
+          <span>
+            <small>En tu mensaje</small> {said}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => onRemove(text)}>
+            Quitar
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+const HunkView = memo(function HunkView({ h, path, comments }: { h: Hunk; path: string; comments?: Comments }) {
+  /** La línea que comentas, y las notas que ya sumaste a tu mensaje. */
   const [at, setAt] = useState<number | null>(null);
   const [added, setAdded] = useState<{ row: number; said: string; text: string }[]>([]);
   let o = h.oldStart;
@@ -192,22 +219,7 @@ function HunkView({ h, path, comments }: { h: Hunk; path: string; comments?: Com
                 <td className="sg">{r.t === "+" ? "+" : r.t === "-" ? "−" : ""}</td>
                 <td className="code">{r.s || " "}</td>
               </tr>
-              {added
-                .filter((c) => c.row === i && comments?.draft.includes(c.text))
-                .map((c) => (
-                  <tr key={c.text} className="line-note">
-                    <td colSpan={4}>
-                      <div>
-                        <span>
-                          <small>En tu mensaje</small> {c.said}
-                        </span>
-                        <Button size="sm" variant="ghost" onClick={() => comments!.remove(c.text)}>
-                          Quitar
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+              {comments && added.filter((c) => c.row === i).map((c) => <LineNote key={c.text} said={c.said} text={c.text} onRemove={comments.remove} />)}
               {comments && at === i && (
                 <tr className="line-note">
                   <td colSpan={4}>
@@ -229,7 +241,7 @@ function HunkView({ h, path, comments }: { h: Hunk; path: string; comments?: Com
       </table>
     </div>
   );
-}
+});
 
 function DiffView({ review, path, comments }: { review: FileReview; path: string; comments?: Comments }) {
   const doc = review.created && review.text != null;
@@ -349,18 +361,14 @@ function FileCard({
   );
 }
 
-export function Results({ run, title, runs, files, items, onShowChat, comments }: { run: Run; title: string; runs: Run[]; files: FileChange[] | null; items: Item[]; onShowChat: () => void; /** Sin caja donde escribir, no se ofrece. */ comments?: Comments }) {
+export function Results({ run, title, runs, files, error, onRetry, items, comments, draft }: { run: Run; title: string; runs: Run[]; files: FileChange[] | null; error: string | null; onRetry: () => void; items: Item[]; /** Sin caja donde escribir, no se ofrece. */ comments?: Comments; draft: string }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [fullSummary, setFullSummary] = useState(false);
-  const summary = useMemo(
-    () => [...items].reverse().find((it): it is Extract<Item, { kind: "assistant" }> => it.kind === "assistant" && !!it.text.trim())?.text ?? null,
-    [items],
-  );
   const shots = useMemo(() => items.filter((it): it is Extract<Item, { kind: "tool" }> => it.kind === "tool" && !!it.image), [items]);
   const active = ACTIVE_STATES.has(run.state);
   const anyActive = runs.some((r) => ACTIVE_STATES.has(r.state));
   const c = files ? counts(files) : null;
+  const list = useMemo(() => files && inReadingOrder(files, (f) => relPath(f.path, run.cwd).replace(/\\/g, "/")), [files, run.cwd]);
   const defaultOpen = (files?.length ?? 0) <= 6;
   const isOpen = (f: FileChange) => open[f.key] ?? defaultOpen;
 
@@ -423,25 +431,6 @@ export function Results({ run, title, runs, files, items, onShowChat, comments }
         </div>
       </div>
 
-      {summary && (
-        <section className="results-sec">
-          <div className="results-sec-head">
-            <h3>Resumen</h3>
-            <button className="link" onClick={onShowChat}>
-              ver la conversación
-            </button>
-          </div>
-          <div className={`results-summary${fullSummary ? " full" : ""}`}>
-            <AssistantText text={summary} streaming={false} />
-          </div>
-          {summary.length > 700 && (
-            <button className="link" onClick={() => setFullSummary((v) => !v)}>
-              {fullSummary ? "ver menos" : "ver todo"}
-            </button>
-          )}
-        </section>
-      )}
-
       <GitSection runId={run.id} title={title} active={anyActive} onAsk={comments?.add} />
 
       <section className="results-sec">
@@ -450,11 +439,13 @@ export function Results({ run, title, runs, files, items, onShowChat, comments }
           {active && <span className="muted small">trabajando: aparecen conforme los cambia</span>}
         </div>
         {files === null ? (
-          <p className="muted small">Cargando…</p>
+          <Empty line loading error={error} onRetry={onRetry} />
         ) : files.length === 0 ? (
-          <p className="muted small">Este intento no cambió archivos (o cambió alguno con comandos, que no quedan en el diario).</p>
+          <Empty line>Este intento no cambió archivos (o cambió alguno con comandos, que no quedan en el diario).</Empty>
         ) : (
-          files.map((f) => (
+          <Draft.Provider value={draft}>
+          <div className="file-list">
+            {list!.map((f) => (
             <FileCard
               key={f.key}
               run={run}
@@ -466,7 +457,9 @@ export function Results({ run, title, runs, files, items, onShowChat, comments }
               comments={comments}
               onRevert={(redo) => void act(() => runRevert(run.id, { keys: [f.key], redo }), redo ? "Volví a aplicar" : "Deshice")}
             />
-          ))
+            ))}
+          </div>
+          </Draft.Provider>
         )}
       </section>
 
