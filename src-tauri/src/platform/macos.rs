@@ -17,6 +17,33 @@ pub fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str, body: &
     app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())
 }
 
+/// Un cuadro del sistema con un botón, para lo que no deja abrir Pilas cuando todavía no hay ventana que lo diga. Espera a que
+/// lo cierren. Lo pinta macOS por su cuenta: no necesita la ventana ni el ciclo de eventos.
+pub fn alert(title: &str, text: &str) {
+    use objc2_foundation::NSString;
+    use std::{ffi::c_void, ptr::null};
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFUserNotificationDisplayAlert(
+            timeout: f64,
+            flags: usize,
+            icon: *const c_void,
+            sound: *const c_void,
+            localization: *const c_void,
+            header: *const NSString,
+            message: *const NSString,
+            ok: *const c_void,
+            alternate: *const c_void,
+            other: *const c_void,
+            response: *mut usize,
+        ) -> i32;
+    }
+    let (title, text, mut response) = (NSString::from_str(title), NSString::from_str(text), 0);
+    // SAFETY: NSString y CFString son el mismo objeto; los dos textos y `response` viven hasta que regresa. Sin límite de
+    // tiempo (0), con el ícono de alto (kCFUserNotificationStopAlertLevel = 0) y el botón «OK» del sistema.
+    unsafe { CFUserNotificationDisplayAlert(0.0, 0, null(), null(), null(), &*title, &*text, null(), null(), null(), &mut response) };
+}
+
 /// «Mostrar en carpeta»: Finder con el archivo marcado.
 pub fn reveal(p: &Path) -> Result<(), String> {
     std::process::Command::new("open").arg("-R").arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())

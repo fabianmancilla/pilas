@@ -54,7 +54,7 @@ Reglas:
 
 ## 3. Modelo de datos (`~/.pilas/pilas.db`)
 
-SQLite con WAL, migraciones numeradas (`PRAGMA user_version`) y respaldo diario con `VACUUM INTO` (7 copias en `~/.pilas/backups/`). Un solo escritor: Rust.
+SQLite con WAL, migraciones numeradas (`PRAGMA user_version`) y respaldo con `VACUUM INTO` en `~/.pilas/backups/`: uno diario y otro antes de cada migración (7 de cada uno). Un solo escritor: Rust.
 
 ```sql
 -- F1
@@ -485,7 +485,7 @@ Todas son dependencias del proyecto: nada se instala en el sistema.
 | Conflictos al integrar | revisión con conflicto + "pide a Pilas que lo resuelva" | F2 |
 | Retro duplicada entre procesos | la dispara Rust, una a la vez, con reclamo | F2 |
 | Notificaciones de Windows sin clic confiable | probar en F2.5; si falla, la notificación solo avisa y Pilas abre en Inicio | F2 — ✅ ambas cosas: el aviso lleva el clic a Inicio (evento `Activated` mientras Pilas vive; falta probarlo con la mano) y abrir Pilas desde la bandeja después de un aviso también abre en Inicio (probado) |
-| Perder la planeación | respaldo diario (7 copias) | F1 |
+| Perder la planeación | respaldo diario y antes de cada migración (7 copias de cada uno) | F1 |
 | 4 chats transmitiendo a la vez vuelven lenta la UI | eventos crudos solo de la tarea abierta, resúmenes limitados, store por ejecución, virtualización | F1–F2 |
 | El prompt crece | contexto en el primer mensaje; herramientas solo donde se usan; medir en cada fase | todas |
 

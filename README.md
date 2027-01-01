@@ -107,6 +107,8 @@ tarea, en el proyecto o en una rutina.
 
 - Pilas guarda todo en tu computadora, en la carpeta `.pilas` de tu usuario: proyectos, conversaciones,
   memoria y llaves.
+- Tus proyectos y tareas se respaldan solos en `.pilas/backups`: una copia del día al abrir Pilas y otra antes de
+  que una versión nueva cambie cómo se guardan.
 - Lo que escribes en una tarea solo viaja a los proveedores de IA que tú conectaste. Si solo usas modelos en
   tu computadora, nada sale de tu equipo.
 - Un **guardián** revisa cada acción antes de hacerla. En el modo normal (*seguro*) te pide permiso para lo

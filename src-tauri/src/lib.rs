@@ -111,8 +111,19 @@ pub fn run() {
             // Build de desarrollo: la interfaz viene de Vite. Si no corría (p. ej. tras reiniciar la PC),
             // arrancarlo y volver a cargar la ventana antes de mostrarla (devserver.rs).
             devserver::ensure_for(app);
-            // Base de trabajo (~/.pilas/pilas.db). Sin ella no hay proyectos ni tareas: error claro.
-            let db = Arc::new(db::Db::open_default().map_err(|e| format!("pilas.db: {e}"))?);
+            // Base de trabajo (~/.pilas/pilas.db). Sin ella no hay proyectos ni tareas: se dice por qué y Pilas se cierra.
+            // Devolver el error no basta: Tauri tumba la app y quien la abrió solo ve que no abre.
+            let db = match db::Db::open_default() {
+                Ok(db) => Arc::new(db),
+                Err(e) => {
+                    eprintln!("[pilas] pilas.db: {e}");
+                    // A una instancia de prueba la espera un programa: no hay quien cierre el cuadro.
+                    if !tray::is_test_instance() {
+                        platform::alert("Pilas no pudo abrir tus datos", &e);
+                    }
+                    std::process::exit(1);
+                }
+            };
             app.manage(db.clone());
 
             // Pool de procesos Pi: sus eventos van al canal de la ventana (si hay una suscrita).

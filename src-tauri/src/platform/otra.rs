@@ -15,6 +15,9 @@ pub fn notify<R: tauri::Runtime>(_app: &tauri::AppHandle<R>, _title: &str, _body
     Ok(())
 }
 
+/// Sin cuadro del sistema: el motivo sale por la terminal (lib.rs).
+pub fn alert(_title: &str, _text: &str) {}
+
 /// «Mostrar en carpeta»: abre la carpeta (sin marcar el archivo).
 pub fn reveal(p: &Path) -> Result<(), String> {
     let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };

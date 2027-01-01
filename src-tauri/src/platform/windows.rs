@@ -29,6 +29,18 @@ pub fn idle() -> Option<std::time::Duration> {
     ok.then(|| std::time::Duration::from_millis(unsafe { GetTickCount() }.wrapping_sub(info.tick) as u64))
 }
 
+/// Un cuadro del sistema con un botón, para lo que no deja abrir Pilas cuando todavía no hay ventana que lo diga. Espera a que
+/// lo cierren. Va en su propio hilo: el cuadro atiende los mensajes del hilo que lo abre, y el principal está a medio arrancar.
+pub fn alert(title: &str, text: &str) {
+    use windows::{
+        core::HSTRING,
+        Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND},
+    };
+    let (title, text) = (HSTRING::from(title), HSTRING::from(text));
+    // SAFETY: sin ventana dueña; los dos textos viven hasta que regresa.
+    let _ = std::thread::spawn(move || unsafe { MessageBoxW(None, &text, &title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND) }).join();
+}
+
 // ── Procesos hijos ─────────────────────────────────────────────────────────────────────────────────────
 //
 // Job Object con `KILL_ON_JOB_CLOSE` (la forma estándar en Windows, como cargo o Chromium): el sistema

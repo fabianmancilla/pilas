@@ -2,7 +2,7 @@
 //!
 //! - Un solo escritor: este proceso (Rust). Las extensiones de Pi no la tocan.
 //! - WAL + `busy_timeout`; migraciones numeradas con `PRAGMA user_version`.
-//! - Respaldo diario con `VACUUM INTO` (7 copias).
+//! - Copias completas en `backups/`, con `VACUUM INTO`: la del día y una antes de subir la base de esquema (7 de cada una).
 //! - Las reglas de estado viven en `model.rs`; aquí solo se aplican dentro de una transacción.
 
 use std::{
@@ -37,6 +37,10 @@ pub fn now_ms() -> i64 {
 /// Proyecto que existe siempre: tareas sueltas y conversaciones rápidas.
 pub const GENERAL: &str = "general";
 const BACKUPS_KEPT: usize = 7;
+/// Así empiezan las copias del día y las de antes de actualizar. Éstas no con `pilas-`: una Pilas anterior, que solo conoce las
+/// del día, las contaría entre sus 7.
+const DAILY: &str = "pilas-";
+const BEFORE_UPDATE: &str = "antes-de-actualizar-";
 
 /// Cada entrada se aplica una sola vez y en orden; nunca editar una ya publicada.
 const MIGRATIONS: &[&str] = &[
@@ -948,7 +952,7 @@ impl Db {
              PRAGMA foreign_keys = ON;",
         )
         .map_err(err)?;
-        migrate(&mut conn)?;
+        migrate(&mut conn, paths.backups_dir.as_deref())?;
         let db = Db { conn: Mutex::new(conn), paths };
         db.ensure_general()?;
         Ok(db)
@@ -988,16 +992,13 @@ impl Db {
     /// Copia del día con `VACUUM INTO` (si aún no existe) y deja solo las 7 más recientes.
     pub fn backup_daily(&self) -> R<Option<PathBuf>> {
         let Some(dir) = &self.paths.backups_dir else { return Ok(None) };
-        std::fs::create_dir_all(dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
-        let target = dir.join(format!("pilas-{}.db", utc_date(now_ms())));
-        if target.exists() {
+        let name = format!("{DAILY}{}.db", utc_date(now_ms()));
+        if dir.join(&name).exists() {
             return Ok(None);
         }
-        self.lock()
-            .execute("VACUUM INTO ?1", [path_string(&target)])
-            .map_err(|e| format!("respaldo fallido: {e}"))?;
-        prune_backups(dir, BACKUPS_KEPT)?;
-        Ok(Some(target))
+        let made = copy_base(&self.lock(), dir, &name).map_err(|e| format!("respaldo fallido: {e}"))?;
+        prune_backups(dir, DAILY, BACKUPS_KEPT)?;
+        Ok(Some(made))
     }
 
     // ─────────────────────── Proyectos ───────────────────────
@@ -2518,19 +2519,33 @@ impl Db {
 
 // ─────────────────────────── Ayudas ───────────────────────────
 
-fn migrate(conn: &mut Connection) -> R<()> {
+/// Sube la base al esquema de esta versión. Una Pilas anterior ya no abre lo que sale de aquí: antes se guarda una copia como
+/// estaba en `backups`, y sin copia no se cambia nada.
+fn migrate(conn: &mut Connection, backups: Option<&Path>) -> R<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(err)?;
     let target = MIGRATIONS.len() as i64;
     if current > target {
+        let copies = backups.map(|d| format!(" Las copias que guarda Pilas están en {}.", d.display())).unwrap_or_default();
         return Err(format!(
-            "pilas.db es de una versión más nueva de Pilas (esquema {current}, esta versión conoce {target})"
+            "pilas.db es de una versión más nueva de Pilas (esquema {current}, esta versión conoce {target}).{copies}"
         ));
+    }
+    // El esquema 0 es una base recién creada: no hay nada que guardar.
+    let backups = backups.filter(|_| (1..target).contains(&current));
+    if let Some(dir) = backups {
+        let name = format!("{BEFORE_UPDATE}{}-esquema-{current}.db", chrono::Local::now().format("%Y-%m-%d-%H%M%S"));
+        copy_base(conn, dir, &name).map_err(|e| {
+            format!("No pude guardar una copia de tus datos antes de actualizarlos, así que no los cambié. Revisa que haya espacio en el disco y vuelve a abrir Pilas. ({e})")
+        })?;
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
         let tx = conn.transaction().map_err(err)?;
         tx.execute_batch(sql).map_err(|e| format!("migración {}: {e}", i + 1))?;
         tx.pragma_update(None, "user_version", (i + 1) as i64).map_err(err)?;
         tx.commit().map_err(err)?;
+    }
+    if let Some(Err(e)) = backups.map(|dir| prune_backups(dir, BEFORE_UPDATE, BACKUPS_KEPT)) {
+        eprintln!("[pilas] {e}");
     }
     Ok(())
 }
@@ -2771,14 +2786,29 @@ pub fn utc_date(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn prune_backups(dir: &Path, keep: usize) -> R<()> {
+/// Copia la base completa a un solo archivo de `dir`, con lo que siga en el WAL. Toma su nombre hasta que está terminada: si
+/// Pilas se cierra a la mitad, no queda una copia rota que parezca buena.
+fn copy_base(conn: &Connection, dir: &Path, name: &str) -> R<PathBuf> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("no pude crear {}: {e}", dir.display()))?;
+    let (part, file) = (dir.join("copia.parte"), dir.join(name));
+    // `VACUUM INTO` no escribe sobre lo que ya existe: fuera la que se haya quedado a medias.
+    let _ = std::fs::remove_file(&part);
+    let made = conn.execute("VACUUM INTO ?1", [path_string(&part)]).map_err(err).and_then(|_| std::fs::rename(&part, &file).map_err(err));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    made.map(|_| file)
+}
+
+/// Deja solo las `keep` copias más nuevas de las que empiezan con `prefix` (llevan la fecha en el nombre).
+fn prune_backups(dir: &Path, prefix: &str, keep: usize) -> R<()> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(err)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("pilas-") && n.ends_with(".db"))
+                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".db"))
         })
         .collect();
     files.sort();
@@ -3431,6 +3461,104 @@ mod tests {
         let copy = Connection::open(&made).unwrap();
         let n: i64 = copy.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    /// Los archivos de una carpeta, por nombre y en orden.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn with_backups(tmp: &TempDir) -> Paths {
+        Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: Some(tmp.0.join("backups")) }
+    }
+
+    /// Una base del esquema 11 con una tarea que todavía está solo en el WAL, como la deja Pilas al cerrarse. Su conexión
+    /// queda abierta para que SQLite no lo vacíe.
+    fn base_11_with_wal(tmp: &TempDir) -> Connection {
+        let file = tmp.0.join("pilas.db");
+        let old = old_base(&file, 11);
+        old.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA wal_checkpoint(TRUNCATE);
+             INSERT INTO projects (id, name, goal, folder, position, created_at) VALUES ('general', 'General', '', '.', 0, 0);
+             INSERT INTO tasks (id, project_id, title, status, position, created_at, updated_at) VALUES ('t', 'general', 'Lo último que hice', 'done', 1, 0, 0);",
+        )
+        .unwrap();
+        assert!(std::fs::metadata(tmp.0.join("pilas.db-wal")).unwrap().len() > 0, "lo último sigue en el WAL");
+        old
+    }
+
+    fn version_and_tasks(file: &Path) -> (i64, Vec<String>) {
+        let c = Connection::open(file).unwrap();
+        let titles = c.prepare("SELECT title FROM tasks").unwrap().query_map([], |r| r.get(0)).unwrap().map(|t| t.unwrap()).collect();
+        (c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap(), titles)
+    }
+
+    /// Una Pilas anterior no abre la base que ya subió de esquema: antes de subirla queda una copia que sí abre, con todo.
+    #[test]
+    fn antes_de_subir_la_base_guarda_una_copia() {
+        let tmp = TempDir::new();
+        let backups = tmp.0.join("backups");
+        // Una que se quedó a medias la vez pasada no estorba.
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("copia.parte"), b"a medias").unwrap();
+        let _old = base_11_with_wal(&tmp);
+        let db = Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        let names = names_in(&backups);
+        assert_eq!(names.len(), 1, "una sola, y sin pedazos: {names:?}");
+        assert!(names[0].starts_with("antes-de-actualizar-") && names[0].ends_with("-esquema-11.db"), "{names:?}");
+        assert_eq!(version_and_tasks(&backups.join(&names[0])), (11, vec!["Lo último que hice".to_string()]));
+        drop(db);
+        // Al volver a abrir ya no hay nada que subir: ni otra copia ni cambios en ésa.
+        Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap();
+        assert_eq!(names_in(&backups), names);
+    }
+
+    #[test]
+    fn una_base_nueva_no_deja_copia() {
+        let tmp = TempDir::new();
+        Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap();
+        assert_eq!(names_in(&tmp.0.join("backups")), Vec::<String>::new());
+    }
+
+    /// Sin copia no se toca la base: se queda como estaba, con lo suyo, y dice por qué. Arreglado el motivo, sube.
+    #[test]
+    fn si_no_se_puede_copiar_la_base_no_cambia() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("pilas.db");
+        let _old = base_11_with_wal(&tmp);
+        // Donde va la carpeta de los respaldos hay un archivo.
+        std::fs::write(tmp.0.join("backups"), b"estorbo").unwrap();
+        let e = Db::open(&file, with_backups(&tmp)).err().unwrap();
+        assert!(e.contains("copia") && e.contains("backups"), "{e}");
+        assert_eq!(version_and_tasks(&file), (11, vec!["Lo último que hice".to_string()]));
+        std::fs::remove_file(tmp.0.join("backups")).unwrap();
+        assert_eq!(Db::open(&file, with_backups(&tmp)).unwrap().schema_version().unwrap(), MIGRATIONS.len() as i64);
+        assert_eq!(names_in(&tmp.0.join("backups")).len(), 1);
+    }
+
+    /// Cada tipo de copia guarda sus 7 más nuevas y no cuenta ni borra las del otro.
+    #[test]
+    fn las_copias_de_antes_de_actualizar_y_las_del_dia_no_se_estorban() {
+        let tmp = TempDir::new();
+        let backups = tmp.0.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        for day in 1..=9 {
+            std::fs::write(backups.join(format!("antes-de-actualizar-2026-11-{day:02}-120000-esquema-{day}.db")), b"viejo").unwrap();
+            std::fs::write(backups.join(format!("pilas-2026-11-{day:02}.db")), b"viejo").unwrap();
+        }
+        let _old = base_11_with_wal(&tmp);
+        let count = |prefix: &str| names_in(&backups).into_iter().filter(|n| n.starts_with(prefix)).collect::<Vec<_>>();
+        let db = Db::open(&tmp.0.join("pilas.db"), with_backups(&tmp)).unwrap();
+        let before = count("antes-de-actualizar-");
+        assert_eq!((before.len(), count("pilas-").len()), (7, 9), "{before:?}");
+        assert!(before[0].starts_with("antes-de-actualizar-2026-11-04"), "se van las más viejas: {before:?}");
+        assert!(before[6].ends_with("-esquema-11.db"), "y queda la de hoy: {before:?}");
+        db.backup_daily().unwrap().expect("la del día");
+        assert_eq!((count("antes-de-actualizar-"), count("pilas-").len()), (before, 7));
     }
 
     #[test]
