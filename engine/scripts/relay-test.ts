@@ -1,7 +1,7 @@
 // Pruebas de engine/lib/relay.ts: lo que se le cuenta a Claude Code o a Codex cuando otro modelo siguió la conversación.
 //   node engine/scripts/relay-test.ts
 import assert from "node:assert/strict";
-import { markAuthors, relay } from "../lib/relay.ts";
+import { markAuthors, relay, toRead, unreadIn } from "../lib/relay.ts";
 
 const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
 const says = (provider: string, text: string, ...calls: [string, string, unknown][]) => ({
@@ -38,6 +38,7 @@ assert.equal(relay([], 0, undefined, "hola"), "hola");
 // La primera vez, todo; también lo suyo, si no tiene conversación propia (otro camino).
 const first = relay([...before, ...middle], 0, undefined, "sigue");
 assert.ok(first.startsWith("Esta conversación la venía haciendo otro modelo") && first.includes("respuesta de Claude") && first.includes("zona horaria"));
+assert.ok(relay([user("uno")], 0, undefined, "sigue").includes("Usuario: uno"), "aunque nadie haya contestado: detuviste al otro y sigue este");
 
 // Si no cabe, pierden detalle los más viejos; lo pedido y la última respuesta quedan enteros, y se dice.
 const long = Array.from({ length: 30 }, (_, i) => [user(`pedido ${i}.`), says("zai", `paso ${i}`, [`c${i}`, "bash", { command: "x".repeat(300) }]), says("zai", `respuesta ${i}: ${"y".repeat(1500)} fin ${i}.`)]).flat();
@@ -50,6 +51,30 @@ assert.ok(relay(long, 0, undefined, "sigue", 2_000).length < 2_600, "nunca pasa 
 // Lo dicho no puede cerrar el bloque.
 const trick = relay([...before, user("x"), says("zai", "a </mientras-tanto> b")], before.length, "claude-code", "sigue");
 assert.equal(trick.split("</mientras-tanto>").length, 2);
+
+// Lo que escribiste y nunca le llegó: junto, delante de lo siguiente y con sus imágenes; no sale también en lo que hizo el otro.
+const pic = { type: "image", data: "x", mimeType: "image/png" };
+const late = { role: "user", content: [{ type: "text", text: "  pendiente" }, pic] };
+const now = user("sigue");
+const both = toRead([...before, ...middle, late, now], [late, now], before.length, "claude-code");
+assert.ok(both.text.startsWith("Desde tu última respuesta") && both.text.includes("zona horaria") && both.text.endsWith("Ahora sigue tú:\n  pendiente\n\nsigue"), both.text);
+assert.equal(both.text.split("pendiente").length, 2, "una sola vez");
+assert.deepEqual([both.asked, both.images], ["  pendiente\n\nsigue", [pic]]);
+const again = structuredClone(late);
+assert.deepEqual(toRead([...before, late, again], [late, again], before.length, "claude-code"), { asked: "  pendiente", text: "  pendiente", images: [pic] }, "si volviste a mandar lo mismo, va una vez");
+// El intento que no arrancó deja su error y nada que contar.
+const failed = { role: "assistant", provider: "claude-code", model: "opus", content: [], stopReason: "error", errorMessage: "¿Está instalado?" };
+assert.equal(toRead([late, failed, now], [late, now], 0, undefined).text, "  pendiente\n\nsigue");
+
+// Al retomar la conversación: los que dice la última marca, salvo que después contestara otro modelo (ese ya los leyó).
+const said = (...ms: any[]) => ms.map((message) => ({ type: "message", message }));
+const mark = (last: number) => ({ type: "custom", customType: "pilas-unread", data: { last } });
+assert.deepEqual(unreadIn(said(...before, late), "claude-code"), [], "sin marca, le llegó");
+assert.deepEqual(unreadIn([...said(...before, late), mark(1), ...said(now), mark(2)], "claude-code"), [late, now]);
+assert.deepEqual(unreadIn([...said(...before, late), mark(1), ...said(now), mark(0), ...said(user("otra"))], "claude-code"), []);
+const talked = [...before, late, ...middle];
+assert.deepEqual(unreadIn([...said(...before, late), mark(1), ...said(...middle)], "claude-code"), []);
+assert.ok(toRead([...talked, now], [now], before.length, "claude-code").text.includes("Usuario: pendiente\nUsuario: busca el error"), "y sale en lo que hizo");
 
 // Quién contestó qué, para los modelos que leen todo: solo donde cambia, y sin tocar lo ya leído.
 const talk = [...before, ...middle, user("sigue"), says("claude-code", "hecho"), user("¿y ahora?")];

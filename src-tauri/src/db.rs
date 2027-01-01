@@ -288,6 +288,14 @@ const MIGRATIONS: &[&str] = &[
       created_at INTEGER NOT NULL
     );
     ",
+    // 12 — Deshacer el cierre (`run_reopen`): cómo estaba la ejecución al cerrarse, la cierre quien la cierre.
+    //      NULL: se cerró antes de esta versión.
+    "
+    ALTER TABLE runs ADD COLUMN closed_from TEXT;
+    CREATE TRIGGER runs_closed AFTER UPDATE OF state ON runs WHEN new.state = 'closed' AND old.state <> 'closed' BEGIN
+      UPDATE runs SET closed_from = old.state WHERE id = new.id;
+    END;
+    ",
 ];
 
 /// Un nivel de razonamiento (`off` … `max` de Pi; Codex trae alguno más, como `ultra`): `""` = ninguno.
@@ -1610,8 +1618,9 @@ impl Db {
         Ok((run, task))
     }
 
-    /// Deshacer «Marcar hecha» (Inicio): la ejecución cerrada vuelve a revisión y su tarea, de hecha a
-    /// revisión, juntas. Solo el último intento de la tarea (si ya hay otro, no hay nada que deshacer).
+    /// Deshacer el cierre: la ejecución vuelve a como estaba y su tarea, de hecha a donde le toca, juntas. Lo cerrado antes
+    /// de la migración 12 no dice cómo estaba: a revisión. Solo el último intento de la tarea (si ya hay otro, no hay nada
+    /// que deshacer).
     pub fn run_reopen(&self, run_id: &str) -> R<(Run, Task)> {
         let mut conn = self.lock();
         let tx = conn.transaction().map_err(err)?;
@@ -1623,9 +1632,10 @@ impl Db {
         if last.as_deref() != Some(run_id) {
             return Err("la tarea ya tiene otro intento".into());
         }
-        let to = run_transition(run.state, RunEvent::Reopen).map_err(|e| e.to_string())?;
+        let was: Option<RunState> = tx.query_row("SELECT closed_from FROM runs WHERE id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
+        let to = run_transition(run.state, RunEvent::Reopen { was: was.unwrap_or(RunState::Review) }).map_err(|e| e.to_string())?;
         tx.execute("UPDATE runs SET state = ?2 WHERE id = ?1", params![run_id, to]).map_err(err)?;
-        let task = apply_task_event(&tx, &run.task_id, TaskEvent::Reopen, None)?;
+        let task = apply_task_event(&tx, &run.task_id, TaskEvent::Reopen { delivered: to == RunState::Review }, None)?;
         let run = get_run(&tx, run_id)?.ok_or("la ejecución no existe")?;
         tx.commit().map_err(err)?;
         Ok((run, task))
@@ -2786,6 +2796,16 @@ mod tests {
             .unwrap();
     }
 
+    /// Una base como la dejó la Pilas de ese esquema.
+    fn old_base(file: &Path, version: usize) -> Connection {
+        let conn = Connection::open(file).unwrap();
+        for sql in &MIGRATIONS[..version] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version as i64).unwrap();
+        conn
+    }
+
     /// Una base de la Fase 3 (esquema 6) con tareas sube a la 7: hitos, `kind` y la búsqueda con lo que
     /// ya había (así migra tu `pilas.db` al abrir la Pilas nueva).
     #[test]
@@ -2793,13 +2813,7 @@ mod tests {
         let tmp = TempDir::new();
         let file = tmp.0.join("v6.db");
         {
-            let mut conn = Connection::open(&file).unwrap();
-            for (i, sql) in MIGRATIONS[..6].iter().enumerate() {
-                let tx = conn.transaction().unwrap();
-                tx.execute_batch(sql).unwrap();
-                tx.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
-                tx.commit().unwrap();
-            }
+            let conn = old_base(&file, 6);
             conn.execute(
                 "INSERT INTO projects (id, name, goal, folder, position, created_at) VALUES ('general', 'General', '', ?1, 0, 0)",
                 [tmp.0.to_string_lossy()],
@@ -2826,6 +2840,30 @@ mod tests {
         assert_eq!(hits("ruta"), 1);
         db.task_update(&nueva.id, &TaskPatch { title: Some("Exportar el mapa".into()), ..Default::default() }).unwrap();
         assert_eq!((hits("ruta"), hits("mapa")), (0, 1));
+    }
+
+    /// Lo que se cerró antes de que se recordara cómo estaba vuelve a revisión, como entonces; lo que cierres después, a lo suyo.
+    #[test]
+    fn migracion_12_sobre_ejecuciones_ya_cerradas() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("v11.db");
+        old_base(&file, 11)
+            .execute_batch(
+                "INSERT INTO projects (id, name, goal, folder, position, created_at) VALUES ('general', 'General', '', '.', 0, 0);
+                 INSERT INTO tasks (id, project_id, title, status, position, created_at, updated_at) VALUES ('t', 'general', 'Vieja', 'done', 1, 0, 0);
+                 INSERT INTO runs (id, task_id, attempt, state, cwd, created_at) VALUES ('r', 't', 1, 'closed', '.', 0);",
+            )
+            .unwrap();
+        let db = Db::open(&file, Paths { projects_dir: tmp.0.join("Pilas"), backups_dir: None }).unwrap();
+        let (run, task) = db.run_reopen("r").unwrap();
+        assert_eq!((run.state, task.status), (RunState::Review, TaskStatus::Review));
+        for ev in [RunEvent::Continue, RunEvent::Stop] {
+            db.run_apply("r", ev).unwrap();
+        }
+        db.task_move("t", TaskStatus::Done, None).unwrap();
+        db.run_close_only("r").unwrap();
+        let (run, task) = db.run_reopen("r").unwrap();
+        assert_eq!((run.state, task.status), (RunState::Stopped, TaskStatus::Doing));
     }
 
     fn new_task(db: &Db, project: Option<&str>, title: &str) -> Task {
@@ -3492,6 +3530,60 @@ mod tests {
         assert!(db.inbox_reopen(&item.id).unwrap());
         assert!(!db.inbox_reopen(&item.id).unwrap());
         assert_eq!(db.inbox_list(true, None).unwrap().len(), 1);
+    }
+
+    /// Deshacer regresa la conversación a como estaba, se cerrara como se cerrara: en revisión si entregó; si falló o la
+    /// detuviste, así mismo y con su tarea en curso.
+    #[test]
+    fn deshacer_la_regresa_a_como_estaba() {
+        let tmp = TempDir::new();
+        let db = db(&tmp);
+        let to = |r: &Run, st: TaskStatus| db.task_move(&r.task_id, st, None).unwrap();
+        type Way<'a> = &'a dyn Fn(&Run);
+        let ways: [(&str, Way); 4] = [
+            ("la cierras", &|r| {
+                to(r, TaskStatus::Done);
+                db.run_close_only(&r.id).unwrap();
+            }),
+            ("la archivas", &|r| {
+                to(r, TaskStatus::Archived);
+                db.run_close_only(&r.id).unwrap();
+                to(r, TaskStatus::Done);
+            }),
+            ("otro intento que no arrancó", &|r| {
+                db.task_new_attempt(&r.task_id).unwrap();
+                to(r, TaskStatus::Done);
+            }),
+            ("corrida de rutina", &|r| {
+                db.routine_run_finish(&r.id).unwrap();
+                to(r, TaskStatus::Done);
+            }),
+        ];
+        let ends = [
+            (RunEvent::TurnEnded, RunState::Review, TaskStatus::Review),
+            (RunEvent::Failed, RunState::Failed, TaskStatus::Doing),
+            (RunEvent::Stop, RunState::Stopped, TaskStatus::Doing),
+        ];
+        let mut wrong = Vec::new();
+        for (way, close) in ways {
+            for (end, state, status) in ends {
+                let t = new_task(&db, None, way);
+                let (run, _) = db.run_create(&NewRun { task_id: t.id, ..Default::default() }).unwrap();
+                for ev in [RunEvent::Admitted, RunEvent::Ready, end] {
+                    db.run_apply(&run.id, ev).unwrap();
+                }
+                // Dos veces: la segunda no se queda con lo de la primera.
+                for _ in 0..2 {
+                    close(&run);
+                    assert_eq!(db.run_get(&run.id).unwrap().unwrap().state, RunState::Closed);
+                    let (r, t) = db.run_reopen(&run.id).unwrap();
+                    if (r.state, t.status) != (state, status) {
+                        wrong.push(format!("{way}: estaba {} y volvió {} con su tarea en {}", state.label(), r.state.label(), t.status.label()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

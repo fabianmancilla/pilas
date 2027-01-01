@@ -11,6 +11,7 @@
 //! - Los procesos de Pi del pool no hacen su propia puesta al día (`PILAS_RETRO_CATCHUP=0`): al abrir
 //!   Pilas y cada rato, esta cola revisa las conversaciones terminadas que siguen sin retrospectiva,
 //!   también las que fallaron (`retro_failures` en la memoria: Memoria las dice), cada vez más espaciadas.
+//! - Una tarea sin memoria no se repasa (`memory_off`): por aquí pasa todo lo que va al ayudante.
 //! - `PILAS_RETRO=0` la apaga (y las pruebas la apagan salvo la suya: no tocan la memoria real).
 
 use std::{
@@ -27,7 +28,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::{
-    db::Db,
+    db::{Db, Task},
     embed::EmbedService,
     helpers,
     pool::{AppEvent, Sink},
@@ -197,7 +198,7 @@ impl RetroQueue {
         let mut n = 0;
         for run in runs {
             let Some(f) = run.session_file.as_deref() else { continue };
-            if run.ended_at.is_some_and(|t| now - t < min_age.as_millis() as i64) || !memory.pending(f, now) {
+            if run.ended_at.is_some_and(|t| now - t < min_age.as_millis() as i64) || !memory.pending(f, now) || self.memory_off(&run.id) {
                 continue;
             }
             self.push(&run.id, f, false);
@@ -231,7 +232,21 @@ impl RetroQueue {
         }
     }
 
+    fn task_of(&self, run_id: &str) -> Option<Task> {
+        let run = self.db.run_get(run_id).ok()??;
+        self.db.task_get(&run.task_id).ok()?
+    }
+
+    /// Su tarea va sin memoria. La marca que deja el motor en la conversación (la que mira el ayudante) no basta: no todos la dejan.
+    pub fn memory_off(&self, run_id: &str) -> bool {
+        self.task_of(run_id).is_some_and(|t| t.memory_off)
+    }
+
     async fn run_one(&self, job: &RetroJob) -> Result<Value, String> {
+        // Aquí y no al encolar: también vale para la que ya hacía cola cuando la apagaste.
+        if self.memory_off(&job.run_id) {
+            return Ok(json!({ "status": "omitida", "reason": "sin memoria" }));
+        }
         // Lo más común en la puesta al día: ya está al día. Se sabe sin lanzar el ayudante ni arrancar
         // el servicio de embeddings (~640 MB) para nada.
         if !job.force && Memory::open(&self.agent_dir).up_to_date(&job.session_file) {
@@ -253,7 +268,7 @@ impl RetroQueue {
     }
 
     fn emit(&self, job: &RetroJob, state: &str, result: Option<Value>, error: Option<String>) {
-        let task = self.db.run_get(&job.run_id).ok().flatten().and_then(|r| self.db.task_get(&r.task_id).ok().flatten());
+        let task = self.task_of(&job.run_id);
         (self.sink)(AppEvent::RetroChanged {
             run_id: job.run_id.clone(),
             task_id: task.as_ref().map(|t| t.id.clone()),

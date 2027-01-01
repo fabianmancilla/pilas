@@ -20,6 +20,10 @@
  *   (engine/lib/policy.ts) y te pregunta con la misma tarjeta 🔐; si Pilas no responde, se niega. Si
  *   aun así una herramienta corre sin pasar por gate, se detiene todo y se avisa.
  * - Cola de cambios: sus Edit/Write toman el turno del archivo y van al diario (como `claude_code`).
+ * - Lo que escribes mientras trabaja se le manda en el momento (lo lee al acabar el paso en que va) y espera en la fila, con el
+ *   mismo contrato que Pi (`queue_update`, `clear_queue`): entra a la conversación cuando Claude Code lo repite al leerlo
+ *   (`--replay-user-messages`) y, mientras no, se le puede quitar (`cancel_async_message`). Un `result` puede contestar varios
+ *   mensajes: el turno cierra con los que dice (`user_message_uuids`), no contando.
  * - Trabajo de fondo: Claude Code sigue después de su `result` (comandos y subagentes en segundo plano,
  *   turnos que abre solo al terminar algo). Lo de fondo se publica como los subagentes de Pi (widget
  *   `pilas:subagents`, con sus pasos en `<sesión>.tareas/`); cada turno que abre solo es un turno más
@@ -41,7 +45,7 @@
  * El CLI: PILAS_CLAUDE_BIN (Rust pone la ruta que encontró; en pruebas, un `.mjs` falso) o `claude`.
  */
 import type { ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -57,14 +61,14 @@ import { PiSubagents, SUBAGENT_LABEL, subagentModels, subagentPiArgs } from "../
 import { killTree, spawnTree } from "../lib/process-tree.ts";
 import { projectRoot } from "../lib/project.ts";
 import { memoryRuntime } from "../lib/memory-runtime.ts";
-import { externalInSession, externalSources, memoryOff, noteExternal, restoreMemoryMode, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
+import { externalInSession, externalSources, memoryCommand, memoryOff, noteExternal, persistExternal, restoreMemoryMode } from "../lib/memory-taint.ts";
 import { type Core, Delivered, lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallMark, recallOf, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
 import { claudeIsolation } from "../lib/claude-config.ts";
 import { blocksEnabled } from "../extensions/blocks.ts";
 import { pilasRules } from "../extensions/rules.ts";
 import { ownBlock } from "../lib/propio.ts";
 import { promptText } from "../lib/blocks-spec.ts";
-import { relay } from "../lib/relay.ts";
+import { received, toRead, unreadIn } from "../lib/relay.ts";
 import { queryPilas, setTurnUI } from "../lib/turns.ts";
 import { fileKey, resolveLikePi } from "../guard/files.ts";
 import { readScripts } from "../guard/scripts.ts";
@@ -352,7 +356,7 @@ async function gate(ev: GateEvent, gone?: AbortSignal, hints?: { readOnly?: bool
   else gateWithoutIds = true;
   // Lo que va a leer de fuera (también un subagente suyo) deja marcada la conversación antes de correr.
   noteExternal(externalSources(name, args, { cwd: where }));
-  persistExternal();
+  persistExternal(custom);
   if (ev.tool_name === PILAS_SUBAGENT_TOOL && ev.tool_use_id) subCalls.push({ key: subKey(ev.tool_input), toolUseId: String(ev.tool_use_id) });
   return { allow: true };
 }
@@ -374,6 +378,8 @@ let forkOf: { sessionId: string; at: string } | undefined;
 const messages: any[] = [];
 /** Cuántos de ellos ya tiene Claude en su conversación: los demás los hizo otro modelo (engine/lib/relay.ts). */
 let seen = 0;
+/** Los tuyos que Claude aún no recibe, en orden (engine/lib/relay.ts). */
+let unread: any[] = [];
 /** Costo que no se pudo poner en un mensaje (turno sin texto final): entradas `custom`. */
 let looseCost = 0;
 
@@ -425,6 +431,7 @@ function openSession() {
       }
       if (e.type === "custom" && e.customType === "pilas-compact") compacted(Date.parse(e.timestamp) || 0);
     }
+    unread = unreadIn(chain, PROVIDER);
     return;
   }
   mkdirSync(sessionDir, { recursive: true });
@@ -441,11 +448,6 @@ function openSession() {
 const custom = (customType: string, data: Record<string, unknown>) => writeEntry({ type: "custom", customType, data });
 /** Lo que salió mal o corregiste, para la retrospectiva (igual que con Pi). */
 const friction = (f: Friction) => custom("pilas-friction", f);
-/** Lo leído de fuera, a la sesión: lo que se aprenda desde ahí espera tu visto bueno (como con Pi). */
-function persistExternal() {
-  const fresh = unsavedExternal();
-  if (fresh.length) custom("pilas-external", { sources: fresh });
-}
 
 const delivered = new Delivered();
 /** Cuándo se resumió por última vez: lo que recibió antes ya no lo tiene a la vista. */
@@ -575,7 +577,7 @@ const skillTool = { name: SKILL_TOOL, description: SKILL_SPEC.description, input
 const memoryTools = {
   specs: MEMORY_TOOLS.map((name) => ({ name, description: MEMORY_SPECS[name].description, inputSchema: MEMORY_SPECS[name].parameters })),
   run: async (name: string, args: unknown) => {
-    persistExternal();
+    persistExternal(custom);
     const r = await runMemoryTool(name as MemoryTool, args, { store: mem!.store, claude: mem!.claude, project: mem!.project, session: sessionFile });
     if (name !== "memory_search") publishMemory();
     return { text: r.text };
@@ -615,25 +617,34 @@ function totals() {
 // ─────────────────────────── Claude Code ───────────────────────────
 
 /** Un proceso de Claude Code (uno por conversación; otro al cambiar de modelo o tras detenerlo). */
-type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean; /** Arrancó sin memoria. */ noMemory: boolean; /** Claude Code ya borró la conversación que se le pidió seguir. */ gone?: boolean };
+type Proc = { c?: ChildProcess; changes: ClaudeChanges; stop: AbortController; ended: boolean; lastCost: number; ready: Promise<void>; why?: string; initialized?: boolean; /** Arrancó sin memoria. */ noMemory: boolean; /** Claude Code ya borró la conversación que se le pidió seguir. */ gone?: boolean; /** Tu último mensaje que se le escribió. */ last?: any };
 type Turn = {
   abort: AbortController;
   /** Permisos que esperan respuesta; se abandonan al interrumpir (Claude Code ya rechazó esas herramientas). */
   asks: AbortController;
-  /** Mensajes escritos a Claude que aún no tienen su `result`. */
-  outstanding: number;
+  /** Lo que ningún `result` ha contestado: el `uuid` de cada mensaje que le mandas (u `OWN`). Sin nada aquí, el turno cierra. */
+  waiting: Set<string>;
   /** Interrupciones mandadas cuyo `result` (con error) aún no llega: ese error no cuenta. */
   interrupts: number;
   aborted: boolean;
   error?: string;
   proc?: Proc;
-  /** Manda tu mensaje, con lo que Claude no haya visto. */
-  start: () => void;
-  /** Veces que se volvió a mandar: el envío anterior ya no cuenta. */
-  restarts: number;
+  /** Manda tu mensaje, con lo que Claude no haya visto, y detrás lo que siga en la fila. Otra vez = lo anterior ya no cuenta. */
+  start?: () => void;
+  /** Se cumple cuando el turno ya cerró para Pilas (`agent_settled`). */
+  closed: PromiseWithResolvers<void>;
 };
+/** En `waiting`: el turno que Claude Code abrió por su cuenta, que no contesta ningún mensaje tuyo. */
+const OWN = "propio";
 let proc: Proc | undefined;
 let turn: Turn | undefined;
+/** Lo que escribiste mientras trabaja y Claude aún no lee, en orden. Si el turno se corta o se cae sigue aquí, hasta que lo saques
+ *  (`clear_queue`) o, como con Pi, vaya detrás de tu siguiente mensaje. */
+type Queued = { text: string; images: PiImage[]; /** El del último envío. */ uuid: string; /** Está en la fila de Claude Code. */ sent: boolean };
+let queue: Queued[] = [];
+const sayQueue = () => send({ type: "queue_update", steering: [], followUp: queue.map((q) => q.text) });
+/** ¿Claude Code repite cada mensaje al leerlo? Uno viejo no conoce esa opción (procEnded). */
+let replay = true;
 let lastText = "";
 /** Escrituras a Claude en orden, aunque el proceso aún esté arrancando. */
 let writes: Promise<void> = Promise.resolve();
@@ -850,7 +861,7 @@ const subs = new PiSubagents({
   ended: (v) => {
     // Corrió en otro proceso: lo que leyó de fuera llega aquí con su resultado.
     if (v.sessionFile) noteExternal(externalInSession(v.sessionFile));
-    persistExternal();
+    persistExternal(custom);
     writeEntry({
       type: "custom",
       customType: "subagents:record",
@@ -945,21 +956,22 @@ function onSystem(p: Proc, ev: any) {
 
 /** Claude Code abrió un turno por su cuenta (terminó algo de fondo): para Pilas es un turno más —con
  *  `agent_start`, sus mensajes, herramientas con la política normal y `agent_settled` con su `result`—
- *  y la tarea vuelve a «trabajando». Si la detuviste, no retoma: se le interrumpe. */
+ *  y la tarea vuelve a «trabajando». Si la detuviste, no retoma (ni con una corrección que no alcanzó a leer): se le interrumpe. */
 function autoTurn(p: Proc, init = false) {
-  if (turn || p !== proc || p.ended) return;
-  if (stoppedByUser) {
+  if (p !== proc || p.ended) return;
+  if (halted()) {
     if (init) void control(p, { subtype: "interrupt" });
     return;
   }
-  turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 1, interrupts: 0, aborted: false, proc: p };
+  if (turn) return;
+  turn = { abort: new AbortController(), asks: new AbortController(), waiting: new Set([OWN]), interrupts: 0, aborted: false, proc: p, closed: Promise.withResolvers() };
   send({ type: "agent_start" });
 }
 
 /** Pedidos de control a Claude Code (`control_request`) que esperan su `control_response`. */
 const pendingCtl = new Map<string, (r: any) => void>();
 let ctlSeq = 0;
-function control(p: Proc, request: Record<string, unknown>, timeoutMs = 10_000): Promise<{ ok: boolean; error?: string }> {
+function control(p: Proc, request: Record<string, unknown>, timeoutMs = 10_000): Promise<{ ok: boolean; error?: string; data?: any }> {
   if (p.ended || !p.c?.stdin?.writable) return Promise.resolve({ ok: false, error: "Claude Code no está corriendo" });
   const request_id = `pilas-${++ctlSeq}`;
   return new Promise((resolve) => {
@@ -970,7 +982,7 @@ function control(p: Proc, request: Record<string, unknown>, timeoutMs = 10_000):
     pendingCtl.set(request_id, (r) => {
       clearTimeout(timer);
       pendingCtl.delete(request_id);
-      resolve(r?.subtype === "success" ? { ok: true } : { ok: false, error: String(r?.error ?? "Claude Code no pudo") });
+      resolve(r?.subtype === "success" ? { ok: true, data: r.response } : { ok: false, error: String(r?.error ?? "Claude Code no pudo") });
     });
     p.c!.stdin!.write(`${JSON.stringify({ type: "control_request", request_id, request })}\n`);
   });
@@ -1004,9 +1016,12 @@ function command(args: string[]): { bin: string; argv: string[]; shell: boolean 
 function procEnded(p: Proc, why?: string) {
   if (p.ended) return;
   p.ended = true;
+  // Uno viejo no sabe repetir lo que lee: sin esa opción, se le vuelve a mandar (abajo).
+  const old = replay && !!why?.includes("unknown option '--replay-user-messages'");
+  if (old) replay = false;
   // No pudo abrir el punto de donde sale este camino (borró esa conversación, o cambió la opción del CLI): al
   // mandarlo otra vez va con la transcripción.
-  if (forkOf && !claudeSession) {
+  if (forkOf && !claudeSession && !old) {
     forkOf = undefined;
     seen = 0;
     delivered.clear(); // la transcripción no trae las notas
@@ -1034,10 +1049,10 @@ function procEnded(p: Proc, why?: string) {
     claudeSession = undefined;
     seen = 0;
     delivered.clear();
-    if (turn && turn.proc === p && !turn.aborted) {
-      notify("Claude Code ya no guardaba su parte de esta conversación: sigue con lo que Pilas tiene de ella.", "info");
-      return turn.start();
-    }
+  }
+  if ((p.gone || old) && turn?.proc === p && !turn.aborted) {
+    if (p.gone) notify("Claude Code ya no guardaba su parte de esta conversación: sigue con lo que Pilas tiene de ella.", "info");
+    return turn.start?.();
   }
   if (turn && turn.proc === p) endTurn(turn.aborted ? undefined : why);
 }
@@ -1060,7 +1075,7 @@ function startProc(): Proc {
   p.ready = (async () => {
     const extra = await changes.start();
     const iso = claudeIsolation(cwd);
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", system, ...skillArgs(), ...extra];
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", ...(replay ? ["--replay-user-messages"] : []), "--permission-mode", "dontAsk", ...iso.args, "--model", model, ...(effort ? ["--effort", effort] : []), "--append-system-prompt", system, ...skillArgs(), ...extra];
     if (claudeSession) args.push("--resume", claudeSession);
     else if (forkOf) args.push("--resume", forkOf.sessionId, "--fork-session", "--resume-session-at", forkOf.at);
     const { bin, argv, shell } = command(args);
@@ -1103,13 +1118,14 @@ function startProc(): Proc {
 }
 
 /** Escribe a Claude Code (arrancándolo si hace falta), en orden. `false` si no se pudo.
- *  `control`: una orden de control (interrumpir) para el proceso que ya corre: llega aunque el turno ya
- *  esté detenido (Detener marca el turno antes de interrumpir) y nunca arranca un proceso nuevo.
+ *  `uuid`: el mensaje que va; si el turno ya no lo espera (la detuviste, lo sacaste de la fila), no se escribe. Sin él, es una
+ *  orden de control (interrumpir) para el proceso que ya corre: llega aunque el turno ya esté detenido (Detener marca el turno
+ *  antes de interrumpir) y nunca arranca un proceso nuevo.
  *  `line` puede ser una función: se arma en su lugar de la fila, con el proceso ya arrancando. */
-function deliver(line: Record<string, unknown> | (() => Promise<Record<string, unknown>>), t: Turn, control = false): Promise<boolean> {
+function deliver(line: Record<string, unknown> | (() => Promise<Record<string, unknown>>), t: Turn, uuid?: string): Promise<boolean> {
+  const wanted = () => turn === t && (!uuid || (!t.aborted && t.waiting.has(uuid)));
   const job = writes.then(async () => {
-    if ((t.aborted && !control) || turn !== t) return false;
-    if (control && (!proc || proc.ended)) return false;
+    if (!wanted() || (!uuid && (!proc || proc.ended))) return false;
     if (!proc || proc.ended) proc = startProc();
     const p = proc;
     t.proc = p;
@@ -1120,7 +1136,7 @@ function deliver(line: Record<string, unknown> | (() => Promise<Record<string, u
     } catch {
       return false;
     }
-    if (p.ended || !p.c?.stdin?.writable || (t.aborted && !control) || turn !== t) return false;
+    if (p.ended || !p.c?.stdin?.writable || !wanted()) return false;
     if (!p.initialized) {
       // Lo primero que recibe: Pilas pinta un «Detener» por tarea de fondo (`stop_task`). Con eso,
       // corregir el rumbo (interrumpir) ya no se lleva los subagentes de fondo; detener la tarea los
@@ -1142,8 +1158,9 @@ const imagesOf = (c: any): PiImage[] =>
 
 /** Mensaje del usuario para el stream-json de Claude Code: con imágenes o notas de la memoria, en bloques de
  *  la API de Anthropic (lo tuyo primero: es como se llama la conversación en el propio Claude Code). */
-const userLine = (text: string, images: PiImage[] = [], block?: string) => ({
+const userLine = (uuid: string, text: string, images: PiImage[] = [], block?: string) => ({
   type: "user",
+  uuid,
   message: {
     role: "user",
     content:
@@ -1223,6 +1240,8 @@ function bypassed(p: Proc, name: string) {
 
 function onClaude(p: Proc, ev: any) {
   if (p !== proc && p.ended) return;
+  // Dice algo: lo que se le escribió ya le llegó, salvo que sea que no pudo abrir la conversación.
+  if (!ev.startup_failure_reason) received(unread, p.last, custom);
   p.changes.onStreamEvent(ev);
   if (ev.session_id && ev.session_id !== claudeSession) claudeSession = ev.session_id;
   const parent = ev.parent_tool_use_id;
@@ -1315,6 +1334,10 @@ function onClaude(p: Proc, ev: any) {
     }
     case "user": {
       endMessage();
+      if (ev.isReplay) {
+        took(ev.uuid);
+        break;
+      }
       const content = ev.message?.content;
       if (!Array.isArray(content)) break;
       for (const b of content) {
@@ -1351,10 +1374,7 @@ function onClaude(p: Proc, ev: any) {
       if (ev.startup_failure_reason === "resume_target_not_found" && claudeSession) {
         // Claude Code borra lo que lleva semanas sin usarse. Sale enseguida: sigue en procEnded.
         p.gone = true;
-        if (turn?.proc === p) {
-          turn.restarts++;
-          turn.outstanding = 0;
-        }
+        if (turn?.proc === p) turn.waiting.clear();
         break;
       }
       endMessage();
@@ -1378,13 +1398,16 @@ function onClaude(p: Proc, ev: any) {
       void p.changes.settleAll();
       const t = turn;
       if (!t || t.proc !== p) break;
-      t.outstanding = Math.max(0, t.outstanding - 1);
       const interrupted = t.interrupts > 0;
       if (interrupted) t.interrupts--;
       if (ev.is_error && !t.aborted && !interrupted) {
         t.error = typeof ev.result === "string" && ev.result ? ev.result : `Claude Code terminó con error (${ev.subtype ?? "sin detalle"})`;
       } else if (!ev.is_error && !interrupted) t.error = undefined;
-      if (t.outstanding === 0) endTurn(t.error);
+      // Qué contestó lo dice él; el turno que abrió solo, nada tuyo. Una versión vieja no lo dice: va un mensaje por `result`.
+      const said: string[] = ev.user_message_uuids ?? (ev.origin?.kind === "task-notification" ? [] : [...t.waiting].slice(0, 1));
+      if (replay) ev.user_message_uuids?.forEach(took); // por si alguno no lo repitió
+      else if (!t.aborted) took(queue.find((q) => q.sent)?.uuid); // el que sigue lo lee ahora
+      answered(t, [OWN, ...said]);
       break;
     }
     default:
@@ -1413,12 +1436,21 @@ function endTurn(error?: string) {
   openTools.clear();
   toolArgs.clear();
   if (t.aborted) friction(stopped());
+  if (unread.length) custom("pilas-unread", { last: unread.length });
   subProgress.clear();
   t.abort.abort();
   // La foto de lo de fondo, antes del fin del turno: Rust cuenta con ella al asentarlo (runs.rs).
   if (bgTimer) flushBg();
+  for (const q of queue) q.sent = false; // se le quitó, o se cerró el proceso que lo tenía
   send({ type: "agent_end", messages: [] });
   send({ type: "agent_settled", aborted: t.aborted });
+  t.closed.resolve();
+}
+
+/** El turno ya no espera estos mensajes (contestados, retirados o que no salieron). Si eran los últimos, cierra. */
+function answered(t: Turn, uuids: string[], error = t.error) {
+  const some = uuids.filter((u) => t.waiting.delete(u)).length > 0;
+  if (some && !t.waiting.size && turn === t) endTurn(t.aborted ? undefined : error);
 }
 
 function recordUser(text: string, images: PiImage[] = []) {
@@ -1427,36 +1459,59 @@ function recordUser(text: string, images: PiImage[] = []) {
   send({ type: "message_start", message: user });
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
+  return user;
+}
+
+/** Claude leyó este mensaje. Si esperaba en la fila, sale de ella y entra a la conversación, en su lugar (los demás ya están). */
+function took(uuid?: string) {
+  const at = queue.findIndex((q) => q.uuid === uuid);
+  if (at < 0) return;
+  const [q] = queue.splice(at, 1);
+  sayQueue();
+  recordUser(q.text, q.images);
+}
+
+/** Le quita a Claude un mensaje de la fila que aún no lee (`sent` dice si se quedó con él). `false`: este Claude Code no sabe. */
+async function withdraw(p: Proc, q: Queued): Promise<boolean> {
+  const r = await control(p, { subtype: "cancel_async_message", message_uuid: q.uuid }, 3000);
+  if (r.data?.cancelled) q.sent = false;
+  return r.ok;
 }
 
 /** Manda un mensaje dentro del turno `t`; si no se pudo escribir, el turno no lo espera. `ask`: lo que
  *  escribiste y a qué responde, para buscar en la memoria (los que corrigen o esperan en la fila, no). */
-async function push(t: Turn, text: string, images: PiImage[] = [], ask?: { text: string; previous: string }) {
-  t.outstanding++;
-  const { restarts } = t;
+async function push(t: Turn, text: string, images: PiImage[], { ask, queued }: { ask?: { text: string; previous: string }; queued?: Queued } = {}) {
+  const uuid = randomUUID(); // uno por envío: Claude Code no lee dos veces el mismo
+  const last = unread.at(-1);
+  t.waiting.add(uuid);
+  if (queued) queued.uuid = uuid;
   let extra: Awaited<ReturnType<typeof besides>> = {};
   const ok = await deliver(async () => {
     if (ask) extra = await besides(ask.text, ask.previous);
-    return userLine(text, images, extra.block);
-  }, t);
-  if (ok) extra.sent?.();
-  if (ok || turn !== t || t.restarts !== restarts) return;
-  t.outstanding = Math.max(0, t.outstanding - 1);
-  if (t.outstanding === 0) endTurn(t.aborted ? undefined : (t.proc?.why ?? "No pude hablar con Claude Code."));
+    return userLine(uuid, text, images, extra.block);
+  }, t, uuid);
+  if (!ok) return answered(t, [uuid], t.proc?.why ?? "No pude hablar con Claude Code.");
+  t.proc!.last = last;
+  extra.sent?.();
+  if (queued) queued.sent = true;
 }
 
 function startTurn(text: string, images: PiImage[] = []) {
-  // Lo que hizo otro modelo, Claude Code no lo vio: toda la conversación si no tiene una suya, o lo de en medio.
-  const before = messages.slice();
-  const start = () => void push(t, relay(before, seen, claudeSession || forkOf ? PROVIDER : undefined, text), images, ask);
-  const t: Turn = { abort: new AbortController(), asks: new AbortController(), outstanding: 0, interrupts: 0, aborted: false, start, restarts: 0 };
+  const start = () => {
+    t.waiting.clear();
+    t.interrupts = 0;
+    // Lo que hizo otro modelo, Claude Code no lo vio: toda la conversación si no tiene una suya, o lo de en medio.
+    const next = toRead(messages, unread, seen, claudeSession || forkOf ? PROVIDER : undefined);
+    void push(t, next.text, next.images, { ask: { text: next.asked, previous: lastAnswer(messages) } });
+    for (const queued of queue) void push(t, queued.text, queued.images, { queued });
+  };
+  const t: Turn = { abort: new AbortController(), asks: new AbortController(), waiting: new Set(), interrupts: 0, aborted: false, start, closed: Promise.withResolvers() };
   turn = t;
   // Cambiaste con o sin memoria: otro proceso, salvo que este tenga algo trabajando en segundo plano.
   if (proc && proc.noMemory !== memoryOff() && !liveBg().length && !subs.live().length) releaseProc();
-  const ask = { text, previous: lastAnswer(messages) };
   send({ type: "agent_start" });
-  recordUser(text, images);
-  t.start();
+  unread.push(recordUser(text, images));
+  start();
 }
 
 /** Interrumpe lo que hace Claude Code (si hay algo corriendo). */
@@ -1464,9 +1519,26 @@ function interrupt(t: Turn) {
   t.interrupts++;
   t.asks.abort();
   t.asks = new AbortController();
-  void deliver({ type: "control_request", request_id: `int-${Date.now()}`, request: { subtype: "interrupt" } }, t, true).then((ok) => {
+  void deliver({ type: "control_request", request_id: `int-${Date.now()}`, request: { subtype: "interrupt" } }, t).then((ok) => {
     if (!ok) t.interrupts = Math.max(0, t.interrupts - 1);
   });
+}
+
+/** Cierra el programa ya, sin esperar a que muera: lo que alcance a decir no cuenta. El siguiente mensaje retoma con --resume. */
+function closeProc(p: Proc) {
+  killTree(p.c);
+  procEnded(p);
+}
+
+/** Detiene el turno: le quita a Claude lo que no ha leído (si no, seguiría con eso) y lo interrumpe. Si no hace caso, se cierra
+ *  el programa: Pilas espera 10 s a que «Detener» conteste. */
+async function halt(t: Turn, p: Proc) {
+  setTimeout(() => turn === t && closeProc(p), 5000);
+  const sent = queue.filter((q) => q.sent);
+  const known = Promise.all(sent.map((q) => withdraw(p, q)));
+  interrupt(t);
+  if ((await known).every(Boolean)) answered(t, sent.filter((q) => !q.sent).map((q) => q.uuid));
+  else if (turn === t) closeProc(p); // no sabe quitarlos: seguiría con ellos
 }
 
 // ─────────────────────────── Comandos de Pilas ───────────────────────────
@@ -1490,13 +1562,9 @@ async function slash(message: string): Promise<string | undefined> {
   if (cmd === "pilas-memory") {
     // Con o sin memoria. El proceso que corre ya la recibió en su prompt: el siguiente mensaje arranca otro
     // (startTurn); mientras tanto, las herramientas no hacen nada.
-    const want = rest[0];
-    if (want !== "on" && want !== "off") return void notify(`Memoria ${memoryOff() ? "apagada" : "encendida"} en esta tarea (/pilas-memory on|off)`, "info");
-    if ((want === "off") !== memoryOff()) {
-      custom("pilas-no-memory", { off: want === "off" });
-      setMemoryOff(want === "off");
-      recall = undefined;
-    }
+    const how = memoryCommand(rest[0], custom);
+    if (how) return void notify(how);
+    recall = undefined;
     publishMemory();
     return;
   }
@@ -1515,9 +1583,7 @@ async function slash(message: string): Promise<string | undefined> {
     stoppedByUser = true;
     if (turn) turn.aborted = true;
     subs.stopAll("Forzaste el cierre.");
-    const p = proc;
-    if (p?.c) killTree(p.c);
-    if (p) procEnded(p);
+    if (proc) closeProc(proc);
     return;
   }
   notify(`/${cmd} no está disponible cuando la tarea la hace Claude Code.`, "warning");
@@ -1545,7 +1611,7 @@ async function onCommand(c: any) {
         sessionId,
         sessionName: title,
         messageCount: messages.length,
-        pendingMessageCount: 0,
+        pendingMessageCount: queue.length,
       });
     case "set_thinking_level": {
       const next = effortOf(c.level);
@@ -1572,6 +1638,8 @@ async function onCommand(c: any) {
         const error = await slash(message);
         return error ? respond(id, type, undefined, error) : respond(id, type, { disposition: "handled" });
       }
+      // Si se está deteniendo, esto abre el siguiente turno en cuanto cierre.
+      while (turn?.aborted) await turn.closed.promise;
       // Le escribes: vuelve a poder hacer cosas (también por su cuenta) tras haberla detenido.
       stoppedByUser = false;
       const images = imagesOf(c);
@@ -1580,13 +1648,19 @@ async function onCommand(c: any) {
         startTurn(message, images);
         return;
       }
-      // Trabajando: «steer» corrige ya (interrumpe y sigue con esto); si no, va en cola.
-      const t = turn;
-      recordUser(message, images);
-      if (c.streamingBehavior === "steer") friction(correction(message));
-      if (c.streamingBehavior === "steer" && (current || openTools.size > 0 || t.outstanding > 0)) interrupt(t);
-      void push(t, message, images);
-      return respond(id, type, { disposition: c.streamingBehavior === "steer" ? "steered" : "queued" });
+      // Trabajando: «steer» corrige ya (interrumpe y sigue con esto); si no, a la fila: entra a la conversación cuando lo lea.
+      if (c.streamingBehavior === "steer") {
+        unread.push(recordUser(message, images));
+        friction(correction(message));
+        interrupt(turn);
+        void push(turn, message, images);
+        return respond(id, type, { disposition: "steered" });
+      }
+      const queued: Queued = { text: message, images, uuid: "", sent: false };
+      queue.push(queued);
+      sayQueue();
+      void push(turn, message, images, { queued });
+      return respond(id, type, { disposition: "queued" });
     }
     case "abort": {
       // Detenerla detiene también lo de fondo, y nada más corre hasta que le escribas.
@@ -1595,20 +1669,13 @@ async function onCommand(c: any) {
       const n = subs.stopAll("Detuviste la tarea.");
       if (n) notify(`Se ${n === 1 ? "detuvo" : "detuvieron"} ${plural(n, "subagente de Pilas", "subagentes de Pilas")}.`, "warning");
       const t = turn;
-      if (t) {
+      if (t && !t.aborted) {
         t.aborted = true;
         t.abort.abort();
-        const p = t.proc;
-        if (!p || p.ended || !p.c) endTurn();
-        else if (t.outstanding > 1) killTree(p.c); // los mensajes en cola no se pueden sacar: se corta todo
-        else {
-          interrupt(t);
-          // Si Claude no contesta la interrupción, se cierra el proceso (se reanuda con --resume).
-          setTimeout(() => {
-            if (turn === t) killTree(p.c);
-          }, 10_000);
-        }
+        if (t.proc?.c && !t.proc.ended) void halt(t, t.proc);
+        else endTurn();
       }
+      await t?.closed.promise; // Pilas da por detenida la tarea con esta respuesta
       return respond(id, type);
     }
     case "get_session_stats": {
@@ -1633,8 +1700,16 @@ async function onCommand(c: any) {
     }
     case "get_messages":
       return respond(id, type, { messages });
-    case "clear_queue":
-      return respond(id, type, { steering: [], followUp: [] });
+    case "clear_queue": {
+      // Lo que Claude ya tiene se le quita; si ya lo tomó, no se devuelve: está por entrar a la conversación.
+      const p = turn?.proc;
+      await Promise.all(queue.map((q) => q.sent && p && withdraw(p, q)));
+      const out = queue.filter((q) => !q.sent);
+      queue = queue.filter((q) => q.sent);
+      if (out.length) sayQueue();
+      if (turn) answered(turn, out.map((q) => q.uuid));
+      return respond(id, type, { steering: [], followUp: out.map((q) => q.text) });
+    }
     case "extension_ui_response": {
       if (subs.answer(c)) return; // de un subagente de Pilas: va a su Pi
       const fn = pendingUI.get(String(c.id));

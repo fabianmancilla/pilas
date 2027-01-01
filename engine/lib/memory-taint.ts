@@ -7,7 +7,8 @@
  * conversación, la conversación queda marcada y no se desmarca; lo que guarde en la memoria desde ahí
  * espera tu visto bueno, con el porqué («leyó api.github.com»). Lo detecta el guardián en la sesión
  * principal y en cada subagente (mismo proceso: el registro vive en globalThis) y la extensión de
- * memoria lo deja en la sesión (`pilas-external`) para la retrospectiva y para retomarla.
+ * memoria lo deja en la sesión (`pilas-external`) para la retrospectiva y para retomarla. Con Claude
+ * Code y Codex, las dos cosas las hace su trabajador (engine/workers/).
  *
  * Aparte, lo que parece veneno por sí mismo (memory-scan.ts › scanIncoming: descarga y ejecuta,
  * «ignora las instrucciones», quitar permisos, llaves) espera tu visto bueno venga de donde venga.
@@ -125,6 +126,14 @@ export function unsavedExternal(): string[] {
   return out;
 }
 
+type Append = (customType: string, data: Record<string, unknown>) => void;
+
+/** Deja en la sesión lo anotado que le falte (`pilas-external`): lo que se aprenda desde ahí espera tu visto bueno. */
+export function persistExternal(append: Append) {
+  const fresh = unsavedExternal();
+  if (fresh.length) append("pilas-external", { sources: fresh });
+}
+
 /** Al empezar o retomar una conversación: lo que su sesión ya dice que leyó. */
 export function resetExternal(fromSession: string[] = []) {
   const r = registry();
@@ -163,13 +172,22 @@ export function externalInSession(file: string): string[] {
  * Al empezar o retomar una conversación: lo que ya leyó de fuera y si va sin memoria. Lo dice Pilas
  * (`PILAS_MEMORY`); sin Pilas, lo último que se pidió en ella. `append` deja la marca que falte.
  */
-export function restoreMemoryMode(entries: Array<{ type?: string; customType?: string; data?: any }>, append: (customType: string, data: Record<string, unknown>) => void) {
+export function restoreMemoryMode(entries: Array<{ type?: string; customType?: string; data?: any }>, append: Append) {
   resetExternal(externalOf(entries));
   const marks = entries.filter((e) => e.type === "custom" && e.customType === "pilas-no-memory");
   const last = marks[marks.length - 1];
   const off = process.env.PILAS_MEMORY !== undefined ? process.env.PILAS_MEMORY === "0" : !!last && last.data?.off !== false;
   setMemoryOff(off);
   if (off && last?.data?.off !== true) append("pilas-no-memory", { off: true });
+}
+
+/** `/pilas-memory on|off`, con cualquier motor: con o sin memoria desde ya, con su marca. Si no pides ninguna, devuelve cómo va. */
+export function memoryCommand(want: string | undefined, append: Append): string | undefined {
+  const mode = want?.trim().toLowerCase();
+  if (mode !== "on" && mode !== "off") return `Memoria ${memoryOff() ? "apagada" : "encendida"} en esta tarea (/pilas-memory on|off)`;
+  const off = mode === "off";
+  if (off !== memoryOff()) append("pilas-no-memory", { off });
+  setMemoryOff(off);
 }
 
 /** ¿La conversación pidió no usar ni crear memoria? (`pilas-no-memory`, la última dice). Una vez apagada, nada de ella se aprende. */

@@ -1,7 +1,8 @@
 //! Texto del modelo → mensajes de Telegram (telegram.rs): Markdown y los bloques de Pilas (la misma
 //! gramática que engine/lib/blocks-spec.ts) en HTML de Telegram, partidos en mensajes de menos de 4,096
 //! caracteres. Puro (las pruebas van abajo). Si Telegram no entiende el resultado, telegram.rs lo manda
-//! como texto plano: una respuesta nunca se pierde por el formato.
+//! como texto plano: una respuesta nunca se pierde por el formato. También la parte en oraciones sin marcas
+//! (`sentences`), para encontrar la pregunta con que termina (runs.rs › `asked`).
 
 /// Caracteres visibles por mensaje; Telegram corta en 4,096 (se cuenta sin etiquetas).
 pub const LIMIT: usize = 3500;
@@ -16,7 +17,7 @@ pub struct Rendered {
     pub options: Vec<Opt>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Opt {
     /// Lo que se manda de vuelta al elegirla (sin «| efecto» ni «(recomendada)»).
     pub label: String,
@@ -78,11 +79,16 @@ pub fn messages(text: &str) -> Vec<Rendered> {
     out
 }
 
-/// Las opciones del bloque «:::opciones» con que termina el texto (lo mismo que `runs::trailing_question`),
-/// para hacerlas botones. `None` si no termina así o el bloque no valida.
+/// Las opciones del bloque «:::opciones» con que termina el texto, para hacerlas botones. `None` si no termina así o el
+/// bloque no valida.
 pub fn trailing_options(text: &str) -> Option<Vec<Opt>> {
-    match segment(text).last()? {
-        Seg::Block { ty, title, lines } if *ty == "opciones" => block(ty, title, lines).map(|(_, o)| o),
+    options(segment(text).last()?).map(|(_, o)| o)
+}
+
+/// La pregunta (sin marcas) y las opciones de un bloque «:::opciones» que valida.
+pub fn options(seg: &Seg) -> Option<(String, Vec<Opt>)> {
+    match seg {
+        Seg::Block { ty: "opciones", title, lines } => block("opciones", title, lines).map(|(_, o)| (visible(&inline(title)), o)),
         _ => None,
     }
 }
@@ -124,13 +130,13 @@ fn find_ci(s: &str, pat: &str) -> Option<usize> {
 // ─────────────────────────── Trozos ───────────────────────────
 
 #[derive(Clone, Debug)]
-enum Seg {
+pub enum Seg {
     Md(String),
     Code { lang: String, body: String },
     Block { ty: &'static str, title: String, lines: Vec<String> },
 }
 
-/// `:::tipo título` → (tipo, título) si es un bloque conocido (como `runs.rs › block_open`).
+/// `:::tipo título` → (tipo, título) si es un bloque conocido.
 fn block_open(line: &str) -> Option<(&'static str, String)> {
     let rest = line.trim().strip_prefix(":::")?.trim_start();
     let lower = rest.to_lowercase();
@@ -140,7 +146,7 @@ fn block_open(line: &str) -> Option<(&'static str, String)> {
 
 /// El texto en sus trozos: Markdown, cercados de código y bloques de Pilas ya cerrados. Un bloque sin
 /// cerrar queda como texto (en Telegram la respuesta ya terminó).
-fn segment(text: &str) -> Vec<Seg> {
+pub fn segment(text: &str) -> Vec<Seg> {
     let mut out = Vec::new();
     let mut md: Vec<&str> = Vec::new();
     let flush = |out: &mut Vec<Seg>, md: &mut Vec<&str>| {
@@ -220,6 +226,112 @@ fn atoms(s: &str, limit: usize) -> Vec<(String, bool)> {
 fn ends_para(p: &str) -> bool {
     let tail = &p[p.trim_end().len()..];
     tail.contains('\n') && (tail.matches('\n').count() >= 2 || tail.contains(|c: char| c.is_whitespace() && c != '\n'))
+}
+
+// ─────────────────────────── Oraciones ───────────────────────────
+
+/// Una oración de una respuesta, sin marcas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sentence {
+    /// Vacía si ahí va código, una tabla o una cita.
+    pub text: String,
+    /// Texto corrido: ni título, ni renglón de una lista, ni parte de un bloque (salvo lo que dice un «:::aviso»).
+    pub prose: bool,
+    /// Pregunta algo: su `?` no es de una cita, de código ni de una dirección.
+    pub asks: bool,
+    /// El número de su párrafo.
+    pub para: usize,
+}
+
+/// La `?` y la `¿` de una cita o de código, apartadas mientras se busca la que sí pregunta.
+const MUTED: [(char, char); 2] = [('?', '\u{E000}'), ('¿', '\u{E001}')];
+
+pub fn sentences(segs: &[Seg]) -> Vec<Sentence> {
+    let mut out = Vec::new();
+    let mut para = 0;
+    let apart = |para| Sentence { text: String::new(), prose: false, asks: false, para };
+    for seg in segs {
+        para += 1;
+        let (md, flows) = match seg {
+            Seg::Md(s) => (s.clone(), true),
+            Seg::Block { ty, title, lines } => (format!(":::{ty} {title}\n{}", lines.join("\n")), *ty == "aviso"),
+            Seg::Code { .. } => {
+                out.push(apart(para));
+                continue;
+            }
+        };
+        // Un renglón que empieza en minúscula sigue al de antes: venía cortado a cierto ancho.
+        let mut lines: Vec<String> = Vec::new();
+        for l in md.lines().map(str::trim) {
+            match lines.last_mut().filter(|p| !p.is_empty() && l.starts_with(char::is_lowercase)) {
+                Some(prev) => *prev = format!("{prev} {l}"),
+                None => lines.push(l.to_string()),
+            }
+        }
+        for l in &lines {
+            if l.starts_with(['|', '>']) {
+                out.push(apart(para));
+                continue;
+            }
+            para += usize::from(l.is_empty());
+            let title = block_open(l).map(|(_, t)| t).or_else(|| heading(l).map(String::from));
+            let item = if is_bullet(l) { Some(strip_bullet(l)) } else { l.split_once(char::is_whitespace).filter(|_| is_num_item(l)).map(|(_, s)| s) };
+            let prose = flows && title.is_none() && item.is_none();
+            let plain = visible(&inline(&mute(title.as_deref().or(item).unwrap_or(l))));
+            for s in cut(&plain).into_iter().filter(|s| s.contains(char::is_alphanumeric)) {
+                let text = MUTED.iter().fold(s.trim().to_string(), |t, (c, m)| t.replace(*m, &c.to_string()));
+                out.push(Sentence { text, prose, asks: asks(s), para });
+            }
+        }
+    }
+    out
+}
+
+/// Aparta la `?` y la `¿` de lo que va entre comillas o como `código`.
+fn mute(line: &str) -> String {
+    let mut close = None;
+    line.char_indices()
+        .map(|(i, c)| {
+            if close.is_some() {
+                close = close.filter(|q| *q != c);
+            } else {
+                let pair = match c {
+                    '`' | '"' => Some(c),
+                    '«' => Some('»'),
+                    '“' => Some('”'),
+                    _ => None,
+                };
+                close = pair.filter(|q| line[i + c.len_utf8()..].contains(*q));
+            }
+            MUTED.iter().find(|(m, _)| close.is_some() && *m == c).map_or(c, |(_, m)| *m)
+        })
+        .collect()
+}
+
+/// Corta donde acaba cada oración. Dentro de «¿…?» no, ni en el punto de una abreviatura (sigue en minúscula).
+fn cut(plain: &str) -> Vec<&str> {
+    let (mut out, mut from, mut open) = (Vec::new(), 0, false);
+    for (i, c) in plain.char_indices() {
+        open = c == '¿' || (open && c != '?');
+        if open || !c.is_whitespace() {
+            continue;
+        }
+        let said = plain[from..i].trim_end_matches([')', ']', '»', '”', '"', '*', '_']);
+        if said.ends_with(['?', '!']) || (said.ends_with(['.', '…']) && !plain[i..].trim_start().starts_with(char::is_lowercase)) {
+            out.push(&plain[from..i]);
+            from = i;
+        }
+    }
+    out.push(&plain[from..]);
+    out
+}
+
+/// ¿Acaba preguntando? Puede seguirle un cierre, un emoji o un punto.
+fn asks(s: &str) -> bool {
+    let end = s.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '?' && !MUTED.iter().any(|(_, m)| *m == c));
+    let q = end.trim_end_matches('?');
+    let link = !s.contains('¿') && q.split_whitespace().last().is_some_and(|w| w.contains("://"));
+    q.len() < end.len() && !link && !q.ends_with(|c: char| c.is_whitespace() || c == '¿' || c == '(')
 }
 
 // ─────────────────────────── Markdown ───────────────────────────

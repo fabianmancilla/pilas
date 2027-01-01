@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::telegram_render::{options as render_options, segment, sentences, Opt, Sentence};
+
 /// Título del diálogo con que el guardián pide turno y clave del widget con que lo suelta
 /// (broker.rs; protocolo probado en bench/turnos). Nunca llegan a la UI.
 pub const TURN_KEY: &str = "pilas:turno";
@@ -112,6 +114,24 @@ impl BackgroundItem {
     }
 }
 
+/// Un mensaje que el motor tiene en su fila y todavía no lee, tal como se le mandó.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    /// Corrige el rumbo (`steer`); si no, es para cuando termine.
+    pub steer: bool,
+}
+
+/// La fila del motor (`{steering, followUp}`: `queue_update` y la respuesta a `clear_queue`), en el orden en que la lee.
+pub fn queued_of(v: &Value) -> Vec<Queued> {
+    let mut out = Vec::new();
+    for (key, steer) in [("steering", true), ("followUp", false)] {
+        let texts = v.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        out.extend(texts.map(|t| Queued { text: t.to_string(), steer }));
+    }
+    out
+}
+
 /// Widget con que pilas-bridge.ts publica los subagentes (con `totalCostUsd` del proceso).
 pub const SUBAGENTS_KEY: &str = "pilas:subagents";
 /// Aviso de un diálogo abandonado por quien lo abrió (`{"closed": id}`).
@@ -158,6 +178,8 @@ pub struct Tracker {
     idle_snapshot: bool,
     /// Herramientas trabajando en este turno (`tool_execution_start` sin su `_end`).
     tools_running: usize,
+    /// Lo que falta que lea, según el motor: si el proceso se cae, es lo único que queda de esos mensajes.
+    pub queue: Vec<Queued>,
     /// Modelo local: antes del primer token procesa el contexto en esta máquina (se dice «leyendo»);
     /// uno remoto puede generar sin mandar nada hasta el final (glm-5.4 manda la herramienta de golpe).
     pub local: bool,
@@ -308,6 +330,7 @@ impl Tracker {
                     self.last_error = None;
                 }
             }
+            "queue_update" => self.queue = queued_of(v),
             "auto_retry_start" => {
                 let attempt = v.get("attempt").and_then(Value::as_i64).unwrap_or(0);
                 let max = v.get("maxAttempts").and_then(Value::as_i64).unwrap_or(0);
@@ -479,42 +502,101 @@ pub fn clip(s: &str, max: usize) -> String {
     out
 }
 
-/// Tipos de bloque que la ventana pinta (F5.3b; la lista vive en `src/ui/blocks/spec.ts`).
-const BLOCK_TYPES: [&str; 6] = ["resultado", "opciones", "comparar", "aviso", "pasos", "datos"];
+/// Lo que cabe en un aviso del sistema (inbox.rs).
+pub const NOTICE: usize = 200;
+/// Hasta aquí, lo que va después de la pregunta la acompaña; con más, la respuesta siguió con otra cosa.
+const AFTER: usize = 120;
 
-/// `:::tipo título` → (tipo, título) si es un bloque conocido.
-fn block_open(line: &str) -> Option<(&'static str, &str)> {
-    let rest = line.trim().strip_prefix(":::")?.trim_start();
-    let lower = rest.to_lowercase();
-    let ty = BLOCK_TYPES.iter().find(|t| lower.starts_with(*t) && !lower[t.len()..].starts_with(|c: char| c.is_alphanumeric()))?;
-    Some((ty, rest[ty.len()..].trim()))
+/// La pregunta con que terminó una respuesta: te espera con ella. Así va en el `payload` de su aviso.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Asked {
+    pub question: String,
+    /// Las de su bloque «:::opciones», con los nombres con que las conoce la ventana (src/ui/blocks/spec.ts › `Opt`).
+    pub options: Vec<Opt>,
+    /// El cuerpo del aviso: la pregunta con lo que la sigue y lo que venía diciendo, si cabe.
+    #[serde(skip)]
+    pub notice: String,
 }
 
-/// La pregunta de un bloque «:::opciones» al final de la respuesta (cerrado, con 2–4 opciones): la
-/// tarea te espera con esa pregunta. Igual que `trailingQuestion` de la ventana.
-pub fn trailing_question(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text.trim_end().lines().collect();
-    if lines.last()?.trim() != ":::" {
-        return None;
+/// ¿Terminó preguntándote algo? Con un bloque «:::opciones», o con una pregunta en el texto: también en negritas, y
+/// también si la sigue una frase corta («¿Lo publico? Dime y lo subo.», «¿Cuál prefieres? (A o B)»).
+pub fn asked(text: &str) -> Option<Asked> {
+    let len = |s: &str| s.chars().count();
+    let join = |s: &[Sentence]| s.iter().map(|s| s.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+    let segs = segment(text);
+    let block = segs.iter().enumerate().rev().find_map(|(n, s)| {
+        let (question, options) = render_options(s)?;
+        Some((sentences(&segs[..n]), question, options, join(&sentences(&segs[n + 1..]))))
+    });
+    let (before, question, options, after) = match block.filter(|b| len(&b.3) <= AFTER) {
+        Some(b) => b,
+        None => {
+            let mut said = sentences(&segs);
+            let rest = said.split_off(said.iter().rposition(|s| s.asks)? + 1);
+            let after = join(&rest);
+            if rest.first().is_some_and(|r| len(&after) > AFTER || rhetorical(&said[said.len() - 1].text, if r.prose { &after } else { "" })) {
+                return None;
+            }
+            // Varias seguidas van juntas: «¿Lo publico hoy? ¿O prefieres esperar?».
+            let question = said.split_off(said.iter().rposition(|s| !s.asks).map_or(0, |n| n + 1));
+            (said, join(&question), Vec::new(), after)
+        }
+    };
+    // Una oración larguísima se queda en lo que pregunta.
+    let start = question.rfind('¿').filter(|_| len(&question) > NOTICE).unwrap_or(0);
+    let mut notice = question[start..].to_string();
+    let fits = |a: &str, b: &str| len(a) + 1 + len(b) <= NOTICE;
+    if !after.is_empty() && fits(&notice, &after) {
+        notice = format!("{notice} {after}");
     }
-    let body = &lines[..lines.len() - 1];
-    let open = body.iter().rposition(|l| l.trim().starts_with(":::"))?;
-    let (ty, title) = block_open(body[open])?;
-    let opts = body[open + 1..].iter().filter(|l| l.trim_start().starts_with("- ")).count();
-    (ty == "opciones" && !title.is_empty() && (2..=4).contains(&opts)).then(|| title.to_string())
+    // Lo de su párrafo; si lo abre, el de antes.
+    let near = before.last().map(|s| s.para);
+    for s in before.iter().rev().take_while(|s| s.prose && Some(s.para) == near) {
+        if !fits(&s.text, &notice) {
+            break;
+        }
+        notice = format!("{} {notice}", s.text);
+    }
+    Some(Asked { question, options, notice })
 }
 
-/// El texto sin las marcas de los bloques (para avisos de Inicio y de Windows, que son texto): el
-/// encabezado `:::tipo título` queda como su título y el cierre `:::` se quita.
-pub fn without_block_marks(text: &str) -> String {
-    text.lines()
-        .filter_map(|l| match block_open(l) {
-            Some((_, title)) => (!title.is_empty()).then(|| title.to_string()),
-            None if l.trim() == ":::" => None,
-            None => Some(l.to_string()),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// ¿La pregunta solo presentaba lo que sigue? «¿Por qué fallaba? Faltaba una coma.», «The catch? It needs Node 22.»
+fn rhetorical(question: &str, after: &str) -> bool {
+    const LINKS: [&str; 9] = ["y", "e", "pero", "entonces", "por", "para", "so", "and", "but"];
+    const EXPLAINS: [&str; 16] =
+        ["qué", "cómo", "cuándo", "dónde", "cuánto", "cuánta", "cuántos", "cuántas", "quién", "si", "why", "what", "how", "when", "where", "who"];
+    const ARTICLES: [&str; 9] = ["el", "la", "los", "las", "lo", "un", "una", "the", "a"];
+    // Con esto te pregunta a ti, aunque empiece igual: «¿Qué hago con…?», «¿Cómo la ves?», «What should I…?».
+    const TO_YOU: [&str; 29] = [
+        "te", "tú", "tu", "tus", "ti", "ves", "quieres", "prefieres", "eliges", "necesitas", "ocupas", "tienes", "puedes", "sabes", "opinas",
+        "piensas", "dices", "hago", "dejo", "debo", "pongo", "uso", "sigo", "empiezo", "procedo", "you", "your", "should", "shall",
+    ];
+    const INVITES: [&str; 16] = [
+        "dime", "avísame", "confírmame", "tú decides", "me dices", "me digas", "si quieres", "si prefieres", "si te ", "necesito", "let me know",
+        "tell me", "your call", "up to you", "if you", "i need",
+    ];
+    // Se contesta sola, o te dice cómo hacerlo tú: «¿Quieres verlo? Abre la página.».
+    const SETTLES: [&str; 20] = [
+        "sí", "nada", "casi", "claro", "porque", "abre", "corre", "ejecuta", "entra", "usa", "yes", "nope", "none", "nothing", "almost", "because",
+        "open", "run", "use", "try",
+    ];
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+    let is = |w: Option<&String>, list: &[&str]| w.is_some_and(|w| list.contains(&w.as_str()));
+
+    if is(words(after).first(), &SETTLES) || ["no,", "no.", "no:"].iter().any(|no| after.to_lowercase().starts_with(no)) {
+        return true;
+    }
+    let q: Vec<String> = words(question.rsplit('¿').next().unwrap_or(question)).into_iter().skip_while(|w| LINKS.contains(&w.as_str())).collect();
+    let explains = is(q.first(), &EXPLAINS)
+        || (is(q.first(), &["cuál", "cuáles", "which"]) && is(q.get(1), &["es", "son", "is", "are"]))
+        || (is(q.first(), &ARTICLES) && q.len() <= 4);
+    // «¿Lo publico?», «¿Dónde la guardo?»: lo haría él, y te lo pregunta.
+    let offers = q.windows(2).any(|w| {
+        ["lo", "la", "los", "las", "le", "les"].contains(&w[0].as_str()) && w[1].ends_with('o') && !["malo", "bueno", "nuevo", "único"].contains(&w[1].as_str())
+    });
+    let whole = format!("{question} {after}").to_lowercase();
+    let invites = after.starts_with('(') || INVITES.iter().any(|i| whole.contains(i));
+    explains && !offers && !invites && !q.iter().any(|w| TO_YOU.contains(&w.as_str()))
 }
 
 #[cfg(test)]
@@ -768,6 +850,18 @@ mod tests {
     }
 
     #[test]
+    fn la_fila_del_motor() {
+        let mut t = Tracker::default();
+        let q = |text: &str, steer| Queued { text: text.into(), steer };
+        assert!(t.on_record(&json!({"type": "queue_update", "steering": ["corrige"], "followUp": ["luego", "y esto"]})).is_empty());
+        assert_eq!(t.queue, [q("corrige", true), q("luego", false), q("y esto", false)]);
+        // Siempre viene completa: lo que ya leyó no está.
+        t.on_record(&json!({"type": "queue_update", "steering": [], "followUp": ["y esto"]}));
+        assert_eq!(t.queue, [q("y esto", false)]);
+        assert!(queued_of(&Value::Null).is_empty());
+    }
+
+    #[test]
     fn dialogos_de_permiso_y_pregunta() {
         let mut t = Tracker::default();
         let fx = feed(
@@ -841,17 +935,108 @@ mod tests {
         assert_eq!(describe_tool("claude_code", &json!({"task": "x".repeat(80)})).chars().count(), "Claude Code: ".len() + 48);
         assert_eq!(clip("ñandú", 3), "ña…");
     }
+    /// Con qué pregunta termina cada respuesta (`None`: entregó y ya).
     #[test]
-    fn pregunta_con_opciones_al_final() {
-        let q = "Comparé las tres.\n:::opciones ¿Cuál compro?\n- ThinkPad | 32 GB (recomendada)\n- MacBook | 16 GB\n:::\n";
-        assert_eq!(trailing_question(q).as_deref(), Some("¿Cuál compro?"));
-        assert_eq!(trailing_question(":::opciones ¿Sigo?\n- Sí\n:::"), None, "una sola opción no es pregunta");
-        assert_eq!(trailing_question(":::resultado Listo\n- a\n:::"), None);
-        assert_eq!(trailing_question(":::opciones ¿X?\n- a\n- b\n:::\nY algo más."), None, "no está al final");
-        assert_eq!(trailing_question(":::opcionesx ¿X?\n- a\n- b\n:::"), None);
-        assert_eq!(
-            without_block_marks("Listo.\n:::resultado Quedó al día\n- 3 commits\n:::\n:::aviso riesgo\nOjo.\n:::"),
-            "Listo.\nQuedó al día\n- 3 commits\nriesgo\nOjo."
-        );
+    fn la_pregunta_con_que_termina() {
+        let tail = "Lo demás quedó igual que antes. ".repeat(5);
+        let yes = [
+            ("¿Sigo?", "¿Sigo?"),
+            ("Listo.\n\n**¿Quieres que siga con la ventana de reportes?**", "¿Quieres que siga con la ventana de reportes?"),
+            ("**Listo. ¿Quieres que siga?**", "¿Quieres que siga?"),
+            ("Ya quedó la rama. ¿Lo publico? Dime y lo subo.", "¿Lo publico?"),
+            ("¿Lo publico? La rama ya está lista.", "¿Lo publico?"),
+            ("¿Cuál prefieres? (A o B)", "¿Cuál prefieres?"),
+            (
+                "Los tres correos ya usan el diseño nuevo.\n\nMe falta un dato para dejarlos listos: ¿el correo sale a nombre de la tienda o de una persona del equipo? Con nombre de persona suelen abrirlo más; con el de la tienda se reconoce mejor.",
+                "Me falta un dato para dejarlos listos: ¿el correo sale a nombre de la tienda o de una persona del equipo?",
+            ),
+            ("¿Lo publico hoy? ¿O prefieres esperar?", "¿Lo publico hoy? ¿O prefieres esperar?"),
+            ("Dos dudas:\n1. ¿Lo publico hoy?\n2. ¿Aviso al cliente?", "¿Lo publico hoy? ¿Aviso al cliente?"),
+            ("¿Subo `main`? 🚀", "¿Subo main?"),
+            ("Quedó (¿lo subo?)", "Quedó (¿lo subo?)"),
+            ("¿Qué hago con los viejos? Los dejé donde estaban.", "¿Qué hago con los viejos?"),
+            ("¿Cómo la ves? Puedo cambiar los colores.", "¿Cómo la ves?"),
+            ("¿Dónde lo guardo? Hay dos carpetas parecidas.", "¿Dónde lo guardo?"),
+            ("¿Qué opinas? Puedo cambiar el tono.", "¿Qué opinas?"),
+            ("¿Cuál es el dominio? Lo necesito para los registros.", "¿Cuál es el dominio?"),
+            ("Necesito un dato: ¿cuál es el dominio? Sin eso no sigo.", "Necesito un dato: ¿cuál es el dominio?"),
+            ("¿Qué sigue? Dime y arranco.", "¿Qué sigue?"),
+            ("¿Qué sigue?", "¿Qué sigue?"),
+            ("¿Le mando el correo al Sr. López? Está en copia.", "¿Le mando el correo al Sr. López?"),
+            ("¿Le pongo «¿Qué es Pilas?» de título?", "¿Le pongo «¿Qué es Pilas?» de título?"),
+            ("¿Reviso https://x.com/a?", "¿Reviso https://x.com/a?"),
+            ("Hay que migrar la base. ¿Quieres que lo\ncorra hoy?", "¿Quieres que lo corra hoy?"),
+            ("¿Lo corro?\n\n```bash\nnpm run migrar\n```", "¿Lo corro?"),
+            ("Tests pass. Should I ship it?", "Should I ship it?"),
+            ("Do you want me to open the PR? The branch is ready.", "Do you want me to open the PR?"),
+            ("Which one do you prefer? I'd go with A.", "Which one do you prefer?"),
+            ("What should I do with the old files? I left them in place.", "What should I do with the old files?"),
+            // Con opciones; si el bloque no valida, es una pregunta como cualquiera.
+            ("Comparé las tres.\n:::opciones ¿Cuál compro?\n- ThinkPad | 32 GB (recomendada)\n- MacBook | 16 GB\n:::\n", "¿Cuál compro?"),
+            (":::opciones Elige el proveedor\n- Ágil\n- Del Valle\n:::\n\nCon eso lo aparto.", "Elige el proveedor"),
+            (":::opciones ¿Sigo?\n- Sí\n:::", "¿Sigo?"),
+        ];
+        for (text, question) in yes {
+            assert_eq!(asked(text).map(|a| a.question).as_deref(), Some(question), "{text}");
+        }
+        let no = [
+            "",
+            "Listo, ya quedó.",
+            // Se la contesta sola.
+            "¿Por qué falla? Porque el puerto está ocupado. Ya lo cambié.",
+            "Ya quedó. ¿Por qué fallaba? Faltaba una coma.",
+            "¿Qué cambió? Solo el encabezado.",
+            "Ya quedó. ¿La causa? Una coma de más.",
+            "¿Funciona en Windows? Sí, lo probé.",
+            "¿Se rompe algo? No: las 128 pruebas pasan.",
+            "¿Se perdió algo? Nada importante.",
+            "¿Cuál es mejor? La ThinkPad, por mucho.",
+            "¿Y si se cae? Se levanta sola.",
+            "¿Quieres verla? Abre http://localhost:3000.",
+            "¿Cómo se prueba?\n\n```bash\nnpm test\n```",
+            "What changed? Only the header.",
+            "The catch? It needs Node 22.",
+            "Does it work? Yes, on both.",
+            // A media respuesta.
+            &format!("¿Quieres probarlo? {tail}"),
+            &format!(":::opciones ¿Cuál compro?\n- A\n- B\n:::\n{tail}"),
+            // Una dirección, código o una cita.
+            "Quedó en https://x.com/buscar?q=hola",
+            "It's live at https://x.com/buscar?",
+            "```js\n// ¿funciona?\nconst a = b ? c : d;\n```",
+            "El patrón es `colou?r?`",
+            "El botón ahora dice «¿Quieres salir?»",
+            "El botón ahora dice \"¿Quieres salir?\".",
+            "The dialog says “Are you sure?”",
+            "Tu mensaje de ayer:\n\n> ¿Cuándo sale?",
+            "| ¿Qué? | ¿Cuánto? |\n|---|---|\n| Flete | ¿$300? |",
+            ":::resultado Listo\n- hecho\n:::",
+            "Queda pendiente (?)",
+            "El operador nuevo es ??",
+        ];
+        for text in no {
+            assert_eq!(asked(text), None, "{text}");
+        }
+    }
+
+    /// El aviso: la pregunta con lo que le da sentido, en lo que cabe en uno del sistema.
+    #[test]
+    fn el_aviso_de_una_pregunta() {
+        let long = "Revisé los precios de esta semana y los apunté en la tabla. ".repeat(8);
+        let lead = "Antes de mandar el correo a toda la lista de clientes conviene que alguien más lo lea completo, ".repeat(2);
+        for (text, notice) in [
+            (format!("{long}\n\nEl borrador está listo. ¿Lo mando? Dime y sale."), "El borrador está listo. ¿Lo mando? Dime y sale."),
+            ("Va lo de ayer.\n\nDejé el archivo viejo. No borré nada más.\n\n**¿Lo quito?**".into(), "Dejé el archivo viejo. No borré nada más. ¿Lo quito?"),
+            ("Cambié tres cosas:\n- el pie\n- los colores\n\n¿Lo publico?".into(), "¿Lo publico?"),
+            ("Corre esto:\n```\nnpm test\n```\n¿Lo hago yo?".into(), "¿Lo hago yo?"),
+            ("## Resultado\nTodo pasa.\n\n¿Lo publico?".into(), "Todo pasa. ¿Lo publico?"),
+            (":::datos\nCommits: 3\nPruebas: 128\n:::\n\n:::opciones ¿Lo subo?\n- Sí\n- No\n:::".into(), "¿Lo subo?"),
+            (":::aviso riesgo\nEsto borra 3 tablas.\n:::\n\n¿Sigo?".into(), "Esto borra 3 tablas. ¿Sigo?"),
+            (format!("{lead}así que ¿se lo paso a Ana?"), "¿se lo paso a Ana?"),
+        ] {
+            let got = asked(&text).unwrap().notice;
+            assert_eq!(got, notice);
+            assert!(got.chars().count() <= NOTICE);
+        }
     }
 }

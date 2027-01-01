@@ -40,6 +40,8 @@ mod platform;
 mod pool;
 #[cfg(test)]
 mod pool_real_test;
+#[cfg(test)]
+mod pool_test;
 mod presence;
 mod preview;
 mod proc;

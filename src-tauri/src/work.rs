@@ -576,9 +576,11 @@ pub async fn attachment_open(app: tauri::AppHandle, pool: PoolState<'_>, path: S
     app.opener().open_path(&path, None::<&str>).map_err(|e| format!("no pude abrir {path}: {e}"))
 }
 
+/// Detener. `resume`: el botón de la conversación, que sigue de inmediato con lo que no había leído; sin él se detiene de
+/// verdad y eso vuelve a la caja (`AppEvent::Unread`).
 #[tauri::command]
-pub async fn run_stop(pool: PoolState<'_>, run_id: String) -> Result<Run, String> {
-    pool.stop(&run_id).await
+pub async fn run_stop(pool: PoolState<'_>, run_id: String, resume: Option<bool>) -> Result<Run, String> {
+    pool.stop_with(&run_id, resume.unwrap_or(false)).await.map(|(run, _)| run)
 }
 
 /// «Forzar»: cierra solo el proceso de esta tarea (con lo que lanzó) y conserva la conversación.
@@ -638,7 +640,8 @@ pub async fn run_accept(pool: PoolState<'_>, run_id: String) -> Result<RunAndTas
     pool.close(&run_id, true).map(|(run, task)| RunAndTask { run, task, reverted: None })
 }
 
-/// Deshacer «Marcar hecha» (Inicio): la tarea vuelve a revisión con su aviso.
+/// Deshacer el cierre: la conversación vuelve a como estaba (entregó, falló o la detuviste) y con sus avisos. Una archivada
+/// pasa antes por Hecha (`task_move`).
 #[tauri::command]
 pub async fn run_reopen(pool: PoolState<'_>, run_id: String) -> Result<RunAndTask, String> {
     pool.reopen(&run_id).map(|(run, task)| RunAndTask { run, task, reverted: None })

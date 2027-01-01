@@ -199,6 +199,37 @@ pub fn sees_images(state: &Value) -> bool {
     }
 }
 
+/// Un mensaje ya armado, otra vez con las imágenes que nombran sus bloques: así viajan también las de uno que volvió de la
+/// fila del motor o que mandas de nuevo, que son solo texto. Solo archivos de la carpeta de adjuntos.
+pub fn revive(root: &Path, text: &str) -> Outgoing {
+    let text = without_notes(text);
+    let mut images = vec![];
+    let mut in_block = false;
+    for line in text.lines().map(str::trim_end) {
+        let path = line.strip_prefix("- ").filter(|_| in_block).map(Path::new);
+        in_block = line == HEAD || path.is_some();
+        images.extend(path.and_then(|p| Some((p.to_path_buf(), inline_mime(root, p)?))));
+    }
+    Outgoing { text, images }
+}
+
+/// `image/png`… si esa ruta es un adjunto de Pilas que puede ir dentro del mensaje.
+fn inline_mime(root: &Path, path: &Path) -> Option<&'static str> {
+    let real = inside(root, path).ok()?;
+    if std::fs::metadata(&real).ok()?.len() > MAX_INLINE_IMAGE {
+        return None;
+    }
+    image_mime(&std::fs::read(&real).ok()?)
+}
+
+/// El mensaje sin las notas que `prompt_command` le agrega para el modelo.
+pub fn without_notes(text: &str) -> String {
+    if !text.contains(HEAD) {
+        return text.to_string();
+    }
+    text.lines().filter(|l| ![NOTE_SEEN, NOTE_BLIND].contains(l)).collect::<Vec<_>>().join("\n")
+}
+
 /// El `prompt` del RPC de Pi: con las imágenes dentro si el modelo las ve (y la nota que corresponda en
 /// el bloque). Una imagen que ya no se puede leer simplemente no va (la ruta sigue en el texto).
 pub fn prompt_command(out: &Outgoing, vision: bool, streaming: Option<&str>) -> Value {
@@ -212,8 +243,12 @@ pub fn prompt_command(out: &Outgoing, vision: bool, streaming: Option<&str>) -> 
                 }
             }
         }
-        text.push('\n');
-        text.push_str(if images.is_empty() { NOTE_BLIND } else { NOTE_SEEN });
+        // Va con el último bloque, no al final: si son varios mensajes juntos y sigue texto, la ventana la enseñaría.
+        let mut lines: Vec<&str> = text.lines().collect();
+        let head = lines.iter().rposition(|l| *l == HEAD).map_or(lines.len(), |i| i + 1);
+        let end = head + lines[head..].iter().take_while(|l| l.starts_with("- ")).count();
+        lines.insert(end, if images.is_empty() { NOTE_BLIND } else { NOTE_SEEN });
+        text = lines.join("\n");
     }
     let mut cmd = json!({"type": "prompt", "message": text});
     if !images.is_empty() {
@@ -354,6 +389,38 @@ mod tests {
         assert!(compose("", &saved[1..]).text.starts_with(HEAD));
         // Sin adjuntos: el mensaje de siempre.
         assert_eq!(prompt_command(&Outgoing::from("hola"), true, None), json!({"type": "prompt", "message": "hola"}));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn las_imagenes_se_recuperan_del_propio_texto() {
+        let root = tmp("revive");
+        let png = |name: &str| save(&root, "t7", &[Attachment { name: name.into(), data: b64(PNG) }]).unwrap();
+        let a = compose("mira esto", &png("a.png"));
+        let mut both = png("b.png");
+        both.extend(save(&root, "t7", &[Attachment { name: "datos.csv".into(), data: b64(b"a,b") }]).unwrap());
+        let b = compose("y estos dos", &both);
+        // Dos mensajes de la fila, juntos y como los tenía el motor (cada uno con su nota), y uno más sin adjuntos.
+        let sent = |o: &Outgoing, vision: bool| prompt_command(o, vision, None)["message"].as_str().unwrap().to_string();
+        let joined = format!("{}\n\n{}\n\nurge", sent(&a, true), sent(&b, false));
+        let back = revive(&root, &joined);
+        assert_eq!(back.text, format!("{}\n\n{}\n\nurge", a.text, b.text), "sin las notas");
+        assert_eq!(back.images, [a.images.clone(), b.images.clone()].concat());
+        // Al mandarlo, la nota va con el último bloque: así la ventana la reconoce y no la enseña.
+        let cmd = prompt_command(&back, true, None);
+        assert_eq!(cmd["message"], format!("{}\n\n{}\n{NOTE_SEEN}\n\nurge", a.text, b.text));
+        assert_eq!(cmd["images"].as_array().unwrap().len(), 2);
+        // Solo lo de la carpeta de adjuntos, que quepa y que esté en un bloque.
+        let outside = std::env::temp_dir().join(format!("fuera-{}.png", crate::ids::new_id("f")));
+        std::fs::write(&outside, PNG).unwrap();
+        let big = root.join("t7").join("grande.png");
+        std::fs::write(&big, [PNG, &vec![0; MAX_INLINE_IMAGE as usize]].concat()).unwrap();
+        for path in [&outside, &big, &root.join("t7").join("no-existe.png")] {
+            assert!(revive(&root, &format!("{HEAD}\n- {}", path.display())).images.is_empty(), "{}", path.display());
+        }
+        let list = format!("- {}", a.images[0].0.display());
+        assert_eq!(revive(&root, &list), Outgoing::from(list.as_str()));
+        let _ = std::fs::remove_file(&outside);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -24,6 +24,10 @@
  *   diario, como los Edit/Write de Claude Code.
  * - Detener: se mata el árbol del proceso de Codex (engine/lib/cli-proc.ts); el hilo queda guardado y el
  *   siguiente mensaje lo retoma. Corregir («steer») = detener y retomar con el mensaje nuevo.
+ * - Lo que escribes mientras trabaja espera en la fila, con el mismo contrato que Pi (`queue_update`,
+ *   `clear_queue`): entra a la conversación cuando le toca su proceso, no antes.
+ * - Memoria: no recibe notas, pero la conversación lleva las mismas marcas que con Pi y Claude Code (si va sin
+ *   memoria y qué leyó de fuera), que son las que respeta el repaso (engine/lib/memory-taint.ts).
  *
  * Argumentos (los de Pi que no usa se ignoran): --agent-dir, --session-dir, --session <archivo> |
  * --session-id <id> [--name <título>], --codex-model <slug | predeterminado>.
@@ -51,8 +55,9 @@ import { ConnectorNews, enabledNames, variablesOf } from "../lib/conectores.ts";
 import { ownBlock } from "../lib/propio.ts";
 import { inPilas } from "../extensions/rules.ts";
 import { readScripts } from "../guard/scripts.ts";
+import { externalSources, memoryCommand, noteExternal, persistExternal, restoreMemoryMode } from "../lib/memory-taint.ts";
 import { projectRoot } from "../lib/project.ts";
-import { relay } from "../lib/relay.ts";
+import { received, toRead, unreadIn } from "../lib/relay.ts";
 import { acquireTurn, changesEnabled, queryPilas, releaseTurn, setTurnUI } from "../lib/turns.ts";
 import { fileKey, lineDelta, resolveLikePi, saveCopy, sha } from "../guard/files.ts";
 
@@ -232,6 +237,9 @@ async function gate(p: Proc, ev: any, gone?: AbortSignal): Promise<Verdict> {
     if (block) return deny(tool, calls, block);
   }
   if (turn !== t || t.aborted || p.ended) return { allow: false, reason: "La tarea se detuvo." };
+  // Lo que va a leer de fuera deja marcada la conversación antes de correr.
+  for (const c of calls) noteExternal(externalSources(c.name, c.args, { cwd: where }));
+  persistExternal(custom);
   if (kind) p.allowed[kind]++;
   if (kind === "patch") p.patches.push(patchShown(calls));
   return { allow: true };
@@ -385,6 +393,8 @@ let threadUsage: CodexUsage | undefined;
 const messages: any[] = [];
 /** Cuántos de ellos ya tiene Codex en su hilo: los demás los hizo otro modelo (engine/lib/relay.ts). */
 let seen = 0;
+/** Los tuyos que Codex aún no recibe, en orden (engine/lib/relay.ts): el siguiente proceso los lleva todos. */
+let unread: any[] = [];
 /** Tokens que no se pudieron poner en un mensaje (turno sin texto final). */
 const loose = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -394,6 +404,7 @@ function writeEntry(e: Record<string, unknown>) {
   lastEntry = entry.id as string;
   if (e.type === "message") messages.push(e.message);
 }
+const custom = (customType: string, data: Record<string, unknown>) => writeEntry({ type: "custom", customType, data });
 
 function openSession() {
   if (resumeFile && existsSync(resumeFile)) {
@@ -418,6 +429,7 @@ function openSession() {
     }
     chain.reverse();
     lastEntry = chain.length ? chain[chain.length - 1].id : null;
+    restoreMemoryMode(chain, custom);
     for (const e of chain) {
       if (e.type === "message") messages.push(e.message);
       if (e.type === "custom" && e.customType === "pilas-codex") {
@@ -427,6 +439,7 @@ function openSession() {
         for (const k of Object.keys(loose) as (keyof typeof loose)[]) loose[k] += Number(e.data?.loose?.[k]) || 0;
       }
     }
+    unread = unreadIn(chain, PROVIDER);
     return;
   }
   mkdirSync(sessionDir, { recursive: true });
@@ -435,6 +448,7 @@ function openSession() {
   appendFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: new Date().toISOString(), cwd })}\n`);
   if (title) writeEntry({ type: "session_info", name: title });
   writeEntry({ type: "model_change", provider: PROVIDER, modelId: model });
+  restoreMemoryMode([], custom);
 }
 
 function totals() {
@@ -456,6 +470,8 @@ function totals() {
 /** Un proceso de `codex exec` (uno por mensaje). */
 type Proc = {
   c?: ChildProcess;
+  /** Tu último mensaje de los que lleva. */
+  last: any;
   /** Los conectores que recibió, y cuáles de sus herramientas solo leen. */
   news: ConnectorNews;
   server: HookServer;
@@ -473,6 +489,8 @@ type Proc = {
   interrupted?: boolean;
   failed?: string;
   stderr: string;
+  /** Lo da por terminado sin esperar a que cierre. */
+  finish?: () => void;
 };
 /** Imagen del RPC de Pi (`prompt.images`), la que pegaste o adjuntaste en Pilas. */
 type PiImage = { type: "image"; data: string; mimeType: string };
@@ -508,14 +526,20 @@ export function execArgs(base: string[], thread: string | undefined, images: str
 
 type Turn = {
   abort: AbortController;
-  /** Mensajes del usuario que esperan su proceso (en orden). */
-  queue: Queued[];
+  /** Codex ya recibió algo de este turno: lo demás va tal cual. */
+  got?: boolean;
   aborted: boolean;
   error?: string;
   proc?: Proc;
+  /** Se cumple cuando el turno ya cerró para Pilas (`agent_settled`). */
+  closed: PromiseWithResolvers<void>;
 };
 let proc: Proc | undefined;
 let turn: Turn | undefined;
+/** Lo que escribiste mientras trabaja y aún no le toca, en orden. Si el turno se corta o falla sigue aquí, hasta que lo saques
+ *  (`clear_queue`) o, como con Pi, vaya detrás de tu siguiente mensaje. */
+const queue: Queued[] = [];
+const sayQueue = () => send({ type: "queue_update", steering: [], followUp: queue.map((q) => q.text) });
 let lastText = "";
 /** El último mensaje con texto final: espera `turn.completed` para llevar el uso del turno. */
 let held: any | undefined;
@@ -524,7 +548,7 @@ const openTools = new Map<string, string>();
 /** Con qué se llamó cada herramienta que corre: si falla, para saber qué fue (friction.ts). */
 const toolArgs = new Map<string, unknown>();
 /** Lo que salió mal o corregiste, para la retrospectiva (igual que con Pi). */
-const friction = (f: Friction) => writeEntry({ type: "custom", customType: "pilas-friction", data: f });
+const friction = (f: Friction) => custom("pilas-friction", f);
 
 function piMessage(blocks: any[], stopReason: string, error?: string) {
   return {
@@ -608,6 +632,9 @@ const TOOL_ITEMS = new Set(["command_execution", "file_change", "mcp_tool_call"]
 
 function onCodex(p: Proc, ev: any) {
   if (p !== proc) return;
+  // Lo primero que dice es que abrió el hilo: lo que lleva ya le llegó.
+  received(unread, p.last, custom);
+  turn!.got = true;
   switch (ev?.type) {
     case "thread.started":
       if (ev.thread_id && ev.thread_id !== codexThread) codexThread = String(ev.thread_id);
@@ -709,6 +736,8 @@ function onItem(p: Proc, phase: string, type: string, item: any) {
     case "web_search": {
       // Herramienta de OpenAI (no corre en tu equipo; no pasa por hooks).
       if (!openTools.has(id)) toolCallMessage(id, "web_search", { query: item.query ?? "" });
+      noteExternal(externalSources("WebSearch", {}));
+      persistExternal(custom);
       if (phase === "item.completed") finishTool(id, "web_search", String(item.query ?? ""), false);
       break;
     }
@@ -754,13 +783,16 @@ function connectorProblem(name: string, kind: "auth" | "error", detail: string) 
   notify(kind === "auth" ? `El conector «${name}» pide iniciar sesión: Ajustes › Conectores.` : `El conector «${name}» no se conectó: ${detail.split("\n")[0].slice(0, 200)}`, "warning");
 }
 
-/** Lanza `codex exec` con un mensaje. */
-async function runProc(t: Turn, item: Queued): Promise<void> {
-  const text = item.text;
-  const pics = writeImages(item.images);
+/** Lanza `codex exec` con lo que Codex no ha recibido. */
+async function runProc(t: Turn): Promise<void> {
+  // Lo que hizo otro modelo, Codex no lo vio: toda la conversación si no tiene hilo, o lo de en medio.
+  const next = toRead(messages, unread, t.got ? messages.length : seen, codexThread ? PROVIDER : undefined);
+  // El contexto de Pilas va al principio del primer mensaje del hilo (Codex exec no tiene «system prompt» de más).
+  const text = codexThread ? next.text : `<pilas>\n${CONTEXT}\n</pilas>\n\n${next.text}`;
+  const pics = writeImages(next.images);
   const stop = new AbortController();
   const news = new ConnectorNews(agentDir ? enabledNames(agentDir, process.env.PILAS_PROJECT_ID) : [], connectorProblem);
-  const p: Proc = { news, server: undefined as unknown as HookServer, changes: new PatchChanges(stop.signal), stop, ended: false, canary: false, allowed: { command: 0, patch: 0, mcp: 0 }, patches: [], completed: false, stderr: "" };
+  const p: Proc = { last: unread.at(-1), news, server: undefined as unknown as HookServer, changes: new PatchChanges(stop.signal), stop, ended: false, canary: false, allowed: { command: 0, patch: 0, mcp: 0 }, patches: [], completed: false, stderr: "" };
   p.server = new HookServer(p);
   proc = p;
   t.proc = p;
@@ -792,6 +824,8 @@ async function runProc(t: Turn, item: Queued): Promise<void> {
       if (!t.aborted && !t.error && !(p.interrupted && !p.failed)) t.error = procError(p, code);
       resolve();
     };
+    p.finish = () => done(null);
+    if (t.aborted || p.interrupted) return done(null); // la detuviste o corregiste antes de que arrancara
     try {
       c = spawnTree(bin, argv, { cwd, env: { ...process.env, PILAS_CX_URL: p.server.url, PILAS_CC_URL: p.server.url, ...(TOOLS ? { PILAS_TOOLS: TOOLS } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell });
     } catch (e) {
@@ -845,12 +879,21 @@ function windowsSandbox(): string | undefined {
   return "unelevated";
 }
 
-/** Corre los mensajes del turno uno tras otro (cada uno retoma el hilo) y lo cierra. */
+/** Corre tu mensaje y los que sigan, uno tras otro (cada uno retoma el hilo), y cierra el turno. */
 async function drive(t: Turn) {
-  while (turn === t && !t.aborted && !t.error && t.queue.length) {
-    await runProc(t, t.queue.shift()!);
+  do await runProc(t);
+  while (!t.aborted && !t.error && more());
+  endTurn(t.aborted ? undefined : t.error);
+}
+
+/** ¿Le falta leer algo? Una corrección o, si no, el primero de la fila, que entra a la conversación ahora que le toca. */
+function more(): boolean {
+  if (!unread.length && queue.length) {
+    const q = queue.shift()!;
+    sayQueue();
+    recordUser(q.text, q.images);
   }
-  if (turn === t) endTurn(t.aborted ? undefined : t.error);
+  return unread.length > 0;
 }
 
 function endTurn(error?: string) {
@@ -867,9 +910,11 @@ function endTurn(error?: string) {
   flushHeld();
   for (const [id, name] of [...openTools]) finishTool(id, name, INTERRUPTED, true);
   if (t.aborted) friction(stopped());
+  if (unread.length) custom("pilas-unread", { last: unread.length });
   t.abort.abort();
   send({ type: "agent_end", messages: [] });
   send({ type: "agent_settled", aborted: t.aborted });
+  t.closed.resolve();
 }
 
 function recordUser(text: string, images: PiImage[] = []) {
@@ -878,14 +923,11 @@ function recordUser(text: string, images: PiImage[] = []) {
   send({ type: "message_start", message: user });
   send({ type: "message_end", message: user });
   writeEntry({ type: "message", message: user });
+  unread.push(user);
 }
 
 function startTurn(text: string, images: PiImage[] = []) {
-  // Lo que hizo otro modelo, Codex no lo vio: toda la conversación si no tiene hilo, o lo de en medio.
-  const body = relay(messages, seen, codexThread ? PROVIDER : undefined, text);
-  // El contexto de Pilas va al principio del primer mensaje del hilo (Codex exec no tiene «system prompt» de más).
-  const first = !codexThread ? `<pilas>\n${CONTEXT}\n</pilas>\n\n` : "";
-  const t: Turn = { abort: new AbortController(), queue: [{ text: first + body, images }], aborted: false };
+  const t: Turn = { abort: new AbortController(), aborted: false, closed: Promise.withResolvers() };
   turn = t;
   send({ type: "agent_start" });
   recordUser(text, images);
@@ -908,6 +950,11 @@ function slash(message: string) {
     rt.changed();
     return;
   }
+  if (cmd === "pilas-memory") {
+    const how = memoryCommand(rest[0], custom);
+    if (how) notify(how);
+    return;
+  }
   notify(`/${cmd} no está disponible cuando la tarea la hace Codex.`, "warning");
 }
 
@@ -924,7 +971,7 @@ async function onCommand(c: any) {
         sessionId,
         sessionName: title,
         messageCount: messages.length,
-        pendingMessageCount: turn?.queue.length ?? 0,
+        pendingMessageCount: queue.length,
       });
     case "set_thinking_level":
       // Un proceso por mensaje: el nivel nuevo vale desde el siguiente.
@@ -945,33 +992,38 @@ async function onCommand(c: any) {
         slash(message);
         return respond(id, type, { disposition: "handled" });
       }
+      // Si se está deteniendo, esto abre el siguiente turno en cuanto cierre.
+      while (turn?.aborted) await turn.closed.promise;
       const images = imagesOf(c);
       if (!turn) {
         respond(id, type, { disposition: "started" });
         startTurn(message, images);
         return;
       }
-      // Trabajando: «steer» corta lo que hace y sigue con esto (retomando el hilo); si no, va en cola.
-      const t = turn;
-      recordUser(message, images);
-      t.queue.push({ text: message, images });
-      if (c.streamingBehavior === "steer") friction(correction(message));
-      if (c.streamingBehavior === "steer" && t.proc && !t.proc.ended) {
-        t.proc.interrupted = true;
-        killTree(t.proc.c);
+      // Trabajando: «steer» corta lo que hace y sigue con esto (retomando el hilo); si no, a la fila.
+      if (c.streamingBehavior === "steer") {
+        recordUser(message, images);
+        friction(correction(message));
+        if (turn.proc && !turn.proc.ended) {
+          turn.proc.interrupted = true;
+          killTree(turn.proc.c);
+        }
+        return respond(id, type, { disposition: "steered" });
       }
-      return respond(id, type, { disposition: c.streamingBehavior === "steer" ? "steered" : "queued" });
+      queue.push({ text: message, images });
+      sayQueue();
+      return respond(id, type, { disposition: "queued" });
     }
     case "abort": {
       const t = turn;
-      if (t) {
+      if (t && !t.aborted) {
         t.aborted = true;
-        t.queue.length = 0;
         t.abort.abort();
-        const p = t.proc;
-        if (p && !p.ended && p.c) killTree(p.c);
-        else endTurn();
+        killTree(t.proc?.c);
+        // Si no acaba de cerrar, se da por cerrado: Pilas espera 10 s a que «Detener» conteste.
+        setTimeout(() => t.proc?.finish?.(), 5000);
       }
+      await t?.closed.promise; // Pilas da por detenida la tarea con esta respuesta
       return respond(id, type);
     }
     case "get_session_stats": {
@@ -997,7 +1049,8 @@ async function onCommand(c: any) {
     case "get_messages":
       return respond(id, type, { messages });
     case "clear_queue": {
-      const followUp = turn ? turn.queue.splice(0).map((q) => q.text) : [];
+      const followUp = queue.splice(0).map((q) => q.text);
+      if (followUp.length) sayQueue();
       return respond(id, type, { steering: [], followUp });
     }
     case "extension_ui_response": {

@@ -27,8 +27,9 @@ use crate::{
     embed::EmbedService,
     model::{RunEvent, RunState, TaskEvent, TaskStatus},
     retro::{RetroDeps, RetroJobView, RetroQueue, SWEEP_EVERY, SWEEP_MIN_AGE},
-    proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec},
-    runs::{clip, is_turn_record, BackgroundItem, Dialog, Effect, Tracker, SUBAGENTS_KEY},
+    proc::{ok_or_error, Handlers, PiProc, SessionArg, SpawnSpec, GONE},
+    runs::{asked, clip, is_turn_record, queued_of, BackgroundItem, Dialog, Effect, Queued, Tracker, SUBAGENTS_KEY},
+    telegram::FROM_PHONE,
 };
 
 /// Red de seguridad del repartidor: un turno que el guardián nunca soltó se libera solo.
@@ -36,6 +37,11 @@ const TURN_TTL_MODEL: Duration = Duration::from_secs(15 * 60);
 const TURN_TTL_DESKTOP: Duration = Duration::from_secs(60 * 60);
 /// Un archivo se toma solo mientras se escribe (milisegundos): más de esto es un proceso trabado.
 const TURN_TTL_FILE: Duration = Duration::from_secs(2 * 60);
+/// Cuánto se espera a que el motor suelte su fila (`clear_queue`, contesta al momento si está vivo).
+const QUEUE_WAIT: Duration = Duration::from_secs(5);
+
+/// Con esto empieza un mensaje a una conversación de planeación si la ruta cambió desde lo último que vio.
+const ROUTE_NEWS: &str = "(Pilas: la ruta cambió desde lo último que viste; así está ahora)\n";
 
 /// Lo que se le manda a Pi tras recuperar una caída a mitad de turno.
 pub const RECOVERY_PROMPT: &str = "[Pilas] El proceso se reinició por una falla. Continúa la tarea desde donde \
@@ -90,6 +96,8 @@ pub struct PoolConfig {
     pub quiet_notice: Duration,
     /// Cuánto se espera a que algo de fondo se detenga de verdad antes de ofrecer «Forzar».
     pub stop_grace: Duration,
+    /// Cuánto se espera a que el motor cierre el turno que se corta (lo hace en menos de 10 s) antes de cerrar su proceso.
+    pub cut_timeout: Duration,
     /// Los permisos no vencen: una tarea que lleva este rato esperando tu respuesta, sin nada corriendo, le
     /// presta su lugar a las que hacen cola. Al contestar sigue de inmediato, aunque pase del límite.
     pub ask_grace: Duration,
@@ -123,6 +131,7 @@ impl PoolConfig {
             stall_timeout_local: Duration::from_secs(15 * 60),
             quiet_notice: Duration::from_secs(10 * 60),
             stop_grace: Duration::from_secs(8),
+            cut_timeout: Duration::from_secs(12),
             ask_grace: Duration::from_secs(5 * 60),
         }
     }
@@ -143,6 +152,9 @@ pub enum AppEvent {
     RunStderr { run_id: String, line: String },
     RunProcess { run_id: String, pid: u32, alive: bool, code: Option<i32> },
     RunChanged { run: Run },
+    /// Lo que una ejecución no alcanzó a leer (la detuviste, falló, se cayó, la sacaste de la cola): vuelve a la caja de su
+    /// conversación, como lo escribiste y con su bloque de adjuntos.
+    Unread { run_id: String, task_id: String, texts: Vec<String> },
     TaskChanged { task: Task },
     /// Eliminaste una tarea (`task_delete`): la ventana la quita de todas partes.
     TaskDeleted { task_id: String, project_id: String },
@@ -221,6 +233,10 @@ struct Live {
     stalled: bool,
     /// Lo apagamos nosotros (inactividad, cierre): su salida no es una caída.
     stopping: bool,
+    /// Se está cortando su turno: ese cierre no cuenta, y lo que le escribas mientras tanto espera a que acabe.
+    cutting: bool,
+    /// Va en camino el mensaje con que arranca: si se cae antes de aceptarlo, se encarga `launch`.
+    handing: bool,
     stderr_tail: VecDeque<String>,
     /// Desde cuándo espera tu respuesta (`None`: no te pide nada).
     asking_since: Option<Instant>,
@@ -228,11 +244,28 @@ struct Live {
     priority: u8,
 }
 
+/// El mensaje con que trabaja una ejecución que espera lugar, arranca o se recupera: el motor todavía no lo tiene.
+struct Turn {
+    message: Outgoing,
+    /// Continúa una conversación que ya existía: si no llega, vuelve a ti. El primero de una tarea lo conserva la tarea.
+    yours: bool,
+    /// Tras una caída: lo que no había leído, para dárselo en cuanto trabaje.
+    after: Vec<Queued>,
+}
+
+impl Turn {
+    /// Lo tuyo que lleva.
+    fn unread(self) -> Vec<String> {
+        let first = self.yours.then_some(self.message.text);
+        first.into_iter().chain(self.after.into_iter().map(|q| q.text)).collect()
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     live: HashMap<String, Live>,
     queue: VecDeque<String>,
-    messages: HashMap<String, Outgoing>,
+    messages: HashMap<String, Turn>,
     /// Ejecuciones que ocupan un lugar (arrancando, trabajando, esperando, y te necesita hasta `ask_grace`).
     admitted: HashSet<String>,
     attached: HashSet<String>,
@@ -347,7 +380,7 @@ impl Pool {
         }
         self.emit(AppEvent::TaskChanged { task });
         self.emit(AppEvent::RunChanged { run: run.clone() });
-        self.enqueue(&run.id, message);
+        self.enqueue(&run.id, Turn { message, yours: input.session_file.is_some(), after: vec![] });
         self.pump();
         Ok(self.db.run_get(&run.id)?.unwrap_or(run))
     }
@@ -369,7 +402,7 @@ impl Pool {
         if self.lock().plan_seen.insert(task.id.clone(), hash) == Some(hash) {
             return message.to_string();
         }
-        format!("(Pilas: la ruta cambió desde lo último que viste; así está ahora)\n{digest}\n\n{message}")
+        format!("{ROUTE_NEWS}{digest}\n\n{message}")
     }
 
     /// Escribirle a una ejecución: corrige o encola si está trabajando; si terminó, la continúa.
@@ -377,14 +410,15 @@ impl Pool {
         self.prompt_with(run_id, Outgoing::from(message), mode).await
     }
 
-    /// `prompt` con adjuntos (attachments.rs).
+    /// `prompt` con adjuntos (attachments.rs). Las imágenes salen de los bloques del texto y no de `message.images`: el que
+    /// volvió de la fila del motor es solo texto, y puede llevar uno de antes y uno nuevo.
     pub async fn prompt_with(&self, run_id: &str, message: Outgoing, mode: PromptMode) -> R<Run> {
         let text = message.text.trim();
         if text.is_empty() {
             return Err("el mensaje está vacío".into());
         }
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
-        let message = Outgoing { text: self.with_route_update(&run, text), images: message.images };
+        let message = attachments::revive(&self.cfg.attachments_dir, &self.with_route_update(&run, text));
         match run.state {
             RunState::Working | RunState::Waiting | RunState::NeedsYou => {
                 let proc = self.proc_of(run_id).ok_or("el proceso de esta ejecución no está vivo")?;
@@ -409,7 +443,7 @@ impl Pool {
                     self.emit(AppEvent::InboxChanged { item: None });
                 }
                 self.emit(AppEvent::RunChanged { run: run.clone() });
-                self.enqueue(run_id, message);
+                self.enqueue(run_id, Turn { message, yours: true, after: vec![] });
                 self.pump();
                 Ok(self.db.run_get(run_id)?.unwrap_or(run))
             }
@@ -417,54 +451,149 @@ impl Pool {
         }
     }
 
-    /// Detener: sale de la cola o aborta el turno. El proceso queda vivo (se apaga por inactividad).
+    /// Detener de verdad: sale de la cola o corta el turno, y lo que no había leído vuelve a su caja (`Unread`). El proceso
+    /// queda vivo (se apaga por inactividad).
     pub async fn stop(&self, run_id: &str) -> R<Run> {
-        let was_queued = {
-            let mut i = self.lock();
-            match i.queue.iter().position(|id| id == run_id) {
-                Some(pos) => {
-                    i.queue.remove(pos);
-                    i.messages.remove(run_id);
-                    i.slots.remove(run_id);
-                    true
-                }
-                None => false,
-            }
-        };
+        Ok(self.stop_with(run_id, false).await?.0)
+    }
+
+    /// Detener. Con `resume` (el botón de la conversación) corta y sigue de inmediato con lo que no había leído, junto en un
+    /// mensaje (docs/UX-CONVERSACION.md §16). Devuelve también lo que volvió a la caja.
+    pub async fn stop_with(&self, run_id: &str, resume: bool) -> R<(Run, Vec<String>)> {
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
         if !run.state.is_active() {
-            return Ok(run);
+            return Ok((run, vec![]));
         }
-        let (run, _) = self.db.run_apply(run_id, RunEvent::Stop)?;
-        self.db.run_update(run_id, &RunPatch { activity: Some(None), ..Default::default() })?;
+        let (waiting, proc) = self.halt(run_id)?;
+        // Si todavía no trabajaba no hay con qué seguir: darle otra vez el mismo mensaje sería no detenerla.
+        let may_go_on = resume && waiting.is_none();
+        if !may_go_on {
+            self.let_go(run_id);
+        }
+        let mut unread = waiting.map(Turn::unread).unwrap_or_default();
+        if let Some(proc) = &proc {
+            unread.extend(self.take_unread(run_id, proc).await);
+        }
+        let go_on = may_go_on && !unread.is_empty();
+        if !go_on {
+            self.let_go(run_id);
+            unread = self.give_back(run_id, unread);
+        }
+        if let Some(proc) = &proc {
+            self.cut(run_id, proc).await;
+            // Con Pi, abortar no toca a los subagentes de fondo (Claude Code sí los detiene): quedarían
+            // trabajando en una tarea que ya detuviste.
+            for it in self.background_of(run_id) {
+                let _ = proc.request(stop_command(&it.id), Duration::from_secs(5)).await;
+            }
+        }
+        if go_on {
+            if let Ok(run) = self.prompt(run_id, &unread.join("\n\n"), PromptMode::Prompt).await {
+                return Ok((run, vec![]));
+            }
+            // Mientras cortaba le escribiste otra cosa, o la cerraste.
+            self.let_go(run_id);
+            unread = self.give_back(run_id, unread);
+        }
+        let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        if run.origin == "routine" && run.state == RunState::Closed {
+            self.retire(run_id);
+        }
+        self.emit_pool();
+        Ok((run, unread))
+    }
+
+    /// «Detenida», ya: lo demás espera al motor. Sale de la cola y devuelve el mensaje que todavía no recibía y el proceso al
+    /// que hay que cortarle el turno (ninguno si apenas esperaba lugar: si vive, es de antes).
+    fn halt(&self, run_id: &str) -> R<(Option<Turn>, Option<Arc<PiProc>>)> {
+        let left = {
+            let mut guard = self.lock();
+            // Con el candado: lo que le escribas en cuanto diga «Detenida» ya no es de lo que se detuvo.
+            self.db.run_apply(run_id, RunEvent::Stop)?;
+            let i = &mut *guard;
+            let queued = i.queue.iter().position(|id| id == run_id).and_then(|k| i.queue.remove(k)).is_some();
+            let proc = i.live.get_mut(run_id).filter(|l| !queued && !l.stopping).map(|l| {
+                l.cutting = true;
+                l.proc.clone()
+            });
+            (i.messages.remove(run_id), proc)
+        };
+        let run = self.db.run_update(run_id, &RunPatch { activity: Some(None), ..Default::default() })?;
         self.expire_dialogs(run_id, "detenida");
-        self.emit(AppEvent::RunChanged { run: run.clone() });
+        self.emit(AppEvent::RunChanged { run });
+        Ok(left)
+    }
+
+    /// Ya no trabaja: suelta su lugar y, si era de una rutina, se cierra sin aviso (la detuviste tú; su tarea no se lista).
+    fn let_go(&self, run_id: &str) {
+        let Ok(Some(run)) = self.db.run_get(run_id) else { return };
         self.after_state(&run);
-        if run.origin == "routine" {
-            // La detuviste tú: se cierra sin aviso (su tarea no se lista).
+        if run.origin == "routine" && run.state == RunState::Stopped {
             if let Ok((run, task)) = self.db.routine_run_finish(run_id) {
                 self.emit(AppEvent::TaskChanged { task });
                 self.emit(AppEvent::RunChanged { run });
             }
-            if was_queued {
-                return self.db.run_get(run_id)?.ok_or_else(|| "la ejecución no existe".into());
+        }
+    }
+
+    /// Corta el turno en curso y espera a que el motor lo cierre. Si no contesta, cierra su proceso: la conversación se
+    /// conserva y el siguiente mensaje arranca otro.
+    async fn cut(&self, run_id: &str, proc: &PiProc) {
+        if proc.request(json!({"type": "abort"}), self.cfg.cut_timeout).await.is_err() {
+            if let Some(l) = self.lock().live.get_mut(run_id).filter(|l| l.proc.pid == proc.pid) {
+                l.stopping = true;
+            }
+            proc.kill();
+            self.wait_exit(run_id).await;
+        }
+        if let Some(l) = self.lock().live.get_mut(run_id) {
+            l.cutting = false;
+        }
+    }
+
+    /// El proceso recibió la orden de cerrarse: hasta 5 s para que salga.
+    async fn wait_exit(&self, run_id: &str) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.lock().live.contains_key(run_id) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    // ─────────────────────── Lo que no alcanzó a leer ───────────────────────
+
+    /// Saca de la fila del motor lo que no ha leído. Si no contesta, lo último que dijo tener.
+    async fn take_unread(&self, run_id: &str, proc: &PiProc) -> Vec<String> {
+        let resp = proc.request(json!({"type": "clear_queue"}), QUEUE_WAIT.min(self.cfg.cut_timeout)).await;
+        // Se toma siempre: si se cae ahora, `on_exit` no debe devolverlo otra vez.
+        let known = self.lock().live.get_mut(run_id).map(|l| std::mem::take(&mut l.tracker.queue)).unwrap_or_default();
+        let queue = match resp.as_ref().map(ok_or_error) {
+            Ok(Ok(q)) => queued_of(q),
+            _ => known,
+        };
+        queue.into_iter().map(|q| q.text).collect()
+    }
+
+    /// Lo no leído vuelve a la caja de su conversación. Devuelve los textos como los escribiste.
+    fn give_back(&self, run_id: &str, texts: Vec<String>) -> Vec<String> {
+        let texts: Vec<String> = texts.iter().map(|t| as_written(t)).filter(|t| !t.is_empty()).collect();
+        let Some(run) = self.db.run_get(run_id).ok().flatten().filter(|_| !texts.is_empty()) else { return vec![] };
+        // Si alguno llevaba la ruta de su proyecto, no la vio: que la lleve el siguiente.
+        self.lock().plan_seen.remove(&run.task_id);
+        self.emit(AppEvent::Unread { run_id: run.id, task_id: run.task_id, texts: texts.clone() });
+        texts
+    }
+
+    /// Tras una caída, lo que no había leído vuelve a su fila. Si mientras tanto la detuviste, o no lo acepta, vuelve a ti.
+    async fn requeue(&self, run_id: &str, unread: Vec<Queued>) {
+        let mut back = Vec::new();
+        for q in unread {
+            let works = self.db.run_get(run_id).ok().flatten().is_some_and(|r| r.state.is_active());
+            let mode = if q.steer { PromptMode::Steer } else { PromptMode::FollowUp };
+            if !works || self.prompt(run_id, &q.text, mode).await.is_err() {
+                back.push(q.text);
             }
         }
-        if !was_queued {
-            if let Some(p) = self.proc_of(run_id) {
-                let _ = p.request(json!({"type": "abort"}), Duration::from_secs(10)).await;
-                // Con Pi, abortar no toca a los subagentes de fondo (Claude Code sí los detiene): quedarían
-                // trabajando en una tarea que ya detuviste.
-                for it in self.background_of(run_id) {
-                    let _ = p.request(stop_command(&it.id), Duration::from_secs(5)).await;
-                }
-            }
-            if run.origin == "routine" {
-                self.retire(run_id);
-            }
-        }
-        self.emit_pool();
-        Ok(run)
+        self.give_back(run_id, back);
     }
 
     /// Aceptar (→ tarea hecha) o descartar (→ siguiente): cierra la ejecución y apaga su proceso.
@@ -482,11 +611,11 @@ impl Pool {
         Ok((run, task))
     }
 
-    /// Deshacer «Marcar hecha» (Inicio): la ejecución y su tarea vuelven a revisión y su aviso se abre
-    /// otra vez. El proceso ya se apagó; se reanuda solo si le escribes.
+    /// Deshacer el cierre (`close`, o mover la tarea a Hecha o a Archivadas): la ejecución y su tarea vuelven a como estaban
+    /// y sus avisos se abren otra vez. El proceso ya se apagó; se reanuda solo si le escribes.
     pub fn reopen(&self, run_id: &str) -> R<(Run, Task)> {
         let (run, task) = self.db.run_reopen(run_id)?;
-        let n = self.db.inbox_reopen_for_run(run_id, "aceptada")?;
+        let n = self.db.inbox_reopen_for_run(run_id, "aceptada")? + self.db.inbox_reopen_for_run(run_id, "tarea movida")?;
         self.emit(AppEvent::TaskChanged { task: task.clone() });
         self.emit(AppEvent::RunChanged { run: run.clone() });
         if n > 0 {
@@ -876,13 +1005,7 @@ impl Pool {
     pub async fn force(&self, run_id: &str) -> R<Run> {
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
         let Some(proc) = self.proc_of(run_id) else { return self.stop(run_id).await };
-        let run = if run.state.is_active() {
-            let (run, _) = self.db.run_apply(run_id, RunEvent::Stop)?;
-            self.expire_dialogs(run_id, "detenida");
-            run
-        } else {
-            run
-        };
+        let waiting = if run.state.is_active() { self.halt(run_id)?.0 } else { None };
         let _ = proc.request(json!({"type": "prompt", "message": "/pilas-forzar"}), Duration::from_secs(3)).await;
         if let Some(l) = self.lock().live.get_mut(run_id) {
             l.stopping = true;
@@ -892,10 +1015,10 @@ impl Pool {
         let run = self.db.run_update(&run.id, &RunPatch { activity: Some(None), ..Default::default() })?;
         self.emit(AppEvent::RunChanged { run: run.clone() });
         self.after_state(&run);
-        let until = Instant::now() + Duration::from_secs(5);
-        while self.lock().live.contains_key(run_id) && Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Some(t) = waiting {
+            self.give_back(run_id, t.unread());
         }
+        self.wait_exit(run_id).await;
         self.emit_pool();
         Ok(run)
     }
@@ -1216,6 +1339,9 @@ impl Pool {
             return Err("las retrospectivas están apagadas (PILAS_RETRO=0)".into());
         }
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
+        if self.retro.memory_off(run_id) {
+            return Err("esta tarea va sin memoria: su conversación no se repasa".into());
+        }
         let file = run.session_file.filter(|f| Path::new(f).is_file()).ok_or("la ejecución todavía no tiene conversación")?;
         self.retro.push(&run.id, &file, true);
         Ok(())
@@ -1265,13 +1391,16 @@ impl Pool {
 
     // ─────────────────────── Cola ───────────────────────
 
-    fn enqueue(&self, run_id: &str, message: Outgoing) {
+    fn enqueue(&self, run_id: &str, turn: Turn) {
         let slot = self.slot_for(run_id);
         let mut i = self.lock();
+        // «Detener» que sigue con lo que no había leído: no soltó su lugar, así que va antes que las que esperan.
+        let kept = i.admitted.remove(run_id);
         if !i.queue.iter().any(|id| id == run_id) {
-            i.queue.push_back(run_id.to_string());
+            let at = if kept { 0 } else { i.queue.len() };
+            i.queue.insert(at, run_id.to_string());
         }
-        i.messages.insert(run_id.to_string(), message);
+        i.messages.insert(run_id.to_string(), turn);
         i.slots.insert(run_id.to_string(), slot);
     }
 
@@ -1319,13 +1448,11 @@ impl Pool {
                     let queued: Vec<&Slot> = i.queue.iter().map(|id| i.slots.get(id).unwrap_or(&none)).collect();
                     admission::next(&queued, &active, i.max_active, gpu_free)
                 };
-                pick.and_then(|k| i.queue.remove(k)).map(|id| {
+                pick.and_then(|k| i.queue.remove(k)).inspect(|id| {
                     i.admitted.insert(id.clone());
-                    let msg = i.messages.remove(&id).unwrap_or_default();
-                    (id, msg)
                 })
             };
-            let Some((run_id, message)) = next else { break };
+            let Some(run_id) = next else { break };
             match self.db.run_apply(&run_id, RunEvent::Admitted) {
                 Ok(_) => {
                     // Lo que decía mientras esperaba («en cola: …») ya no vale.
@@ -1333,11 +1460,15 @@ impl Pool {
                         self.emit(AppEvent::RunChanged { run });
                     }
                     let me = self.arc();
-                    tauri::async_runtime::spawn(async move { me.launch(run_id, message).await });
+                    tauri::async_runtime::spawn(async move { me.launch(run_id).await });
                 }
                 Err(e) => {
+                    // La detuviste justo al escribirle: su mensaje vuelve.
                     eprintln!("[pool] no pude admitir {run_id}: {e}");
                     self.lock().admitted.remove(&run_id);
+                    if let Some(t) = self.take_turn(&run_id, |state| !state.is_active()) {
+                        self.give_back(&run_id, t.unread());
+                    }
                 }
             }
         }
@@ -1390,14 +1521,15 @@ impl Pool {
 
     // ─────────────────────── Arranque ───────────────────────
 
-    async fn launch(self: Arc<Self>, run_id: String, message: Outgoing) {
+    async fn launch(self: Arc<Self>, run_id: String) {
+        // Su mensaje, desde que lo toma para dárselo hasta que el motor lo acepta.
+        let mut turn = None;
         let mut tries = 0u64;
-        loop {
+        while let Err(e) = self.launch_inner(&run_id, &mut turn).await {
             tries += 1;
-            let Err(e) = self.launch_inner(&run_id, &message).await else { return };
             // El vigilante del proceso suelta las respuestas pendientes antes de avisar la salida:
             // esperar a que `on_exit` lo retire para saber si murió.
-            if e.starts_with("Pi terminó antes de responder") {
+            if e.starts_with(GONE) {
                 for _ in 0..40 {
                     if self.proc_of(&run_id).is_none() {
                         break;
@@ -1405,14 +1537,22 @@ impl Pool {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
             }
-            // ¿Pi murió mientras arrancaba (sin haber recibido el mensaje)? Se reintenta con el MISMO
-            // mensaje (no con el de recuperación: la conversación aún no tiene nada).
+            if let Some(l) = self.lock().live.get_mut(&run_id) {
+                l.handing = false;
+            }
+            // ¿Pi murió antes de aceptar su mensaje? Se reintenta con el MISMO (no con el de recuperación: no lo
+            // tiene en su conversación), que mientras tanto espera donde lo busca quien la detenga.
             let died = self.proc_of(&run_id).is_none();
-            let starting = self.db.run_get(&run_id).ok().flatten().is_some_and(|r| r.state == RunState::Starting);
-            if died && starting && tries < 3 {
-                eprintln!("[pool] {run_id}: Pi no arrancó ({e}); reintento {tries} de 2");
-                tokio::time::sleep(Duration::from_millis(400 * tries)).await;
-                continue;
+            if died && tries < 3 {
+                if let Some(t) = turn.take() {
+                    self.lock().messages.insert(run_id.clone(), t);
+                }
+                if let Some(run) = self.restart(&run_id) {
+                    eprintln!("[pool] {run_id}: Pi no arrancó ({e}); reintento {tries} de 2");
+                    self.emit(AppEvent::RunChanged { run });
+                    tokio::time::sleep(Duration::from_millis(400 * tries)).await;
+                    continue;
+                }
             }
             // Las últimas líneas de stderr pueden llegar un instante después de la salida.
             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1431,11 +1571,30 @@ impl Pool {
                 }
             };
             self.fail(&run_id, &detail);
-            return;
+            break;
+        }
+        // Lo que ya no va a recibir vuelve a ti.
+        let left = turn.or_else(|| self.take_turn(&run_id, |state| !state.is_active()));
+        if let Some(t) = left {
+            self.give_back(&run_id, t.unread());
         }
     }
 
-    async fn launch_inner(&self, run_id: &str, message: &Outgoing) -> R<()> {
+    /// El mensaje que espera a que la ejecución trabaje, si su estado es el que se busca (visto con el candado puesto: así no
+    /// se lleva uno que acabas de escribir).
+    fn take_turn(&self, run_id: &str, wanted: impl Fn(RunState) -> bool) -> Option<Turn> {
+        let mut i = self.lock();
+        let state = self.db.run_get(run_id).ok().flatten()?.state;
+        wanted(state).then(|| i.messages.remove(run_id)).flatten()
+    }
+
+    /// Su proceso se cayó: vuelve a arrancar. `None` si ya no toca (la detuviste).
+    fn restart(&self, run_id: &str) -> Option<Run> {
+        let (run, _) = self.db.run_apply(run_id, RunEvent::Crashed { recoverable: true }).ok()?;
+        (run.state == RunState::Starting).then_some(run)
+    }
+
+    async fn launch_inner(&self, run_id: &str, turn: &mut Option<Turn>) -> R<()> {
         let run = self.db.run_get(run_id)?.ok_or("la ejecución no existe")?;
         if run.state != RunState::Starting {
             return Ok(()); // la detuvieron mientras esperaba
@@ -1485,16 +1644,29 @@ impl Pool {
                 }
             }
         }
+        // Le escribiste mientras el motor cerraba el turno que detuviste: hasta entonces lo rechazaría.
+        while self.lock().live.get(run_id).is_some_and(|l| l.cutting) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // El mensaje se toma hasta ahora: si la detuviste mientras arrancaba, ya no está.
+        *turn = self.take_turn(run_id, |state| state == RunState::Starting);
+        let Some(message) = turn.as_ref().map(|t| &t.message) else { return Ok(()) };
+        let vision = self.vision_of(&proc, message).await;
+        let cmd = attachments::prompt_command(message, vision, None);
+        self.lock().live.get_mut(run_id).ok_or(GONE)?.handing = true;
         // Trabajando ANTES de mandar el mensaje: un turno muy rápido no debe adelantarse al estado.
         let (run, _) = self.db.run_apply(run_id, RunEvent::Ready)?;
         self.emit(AppEvent::RunChanged { run });
-        let vision = self.vision_of(&proc, message).await;
-        let resp = proc.request(attachments::prompt_command(message, vision, None), Duration::from_secs(60)).await?;
+        let resp = proc.request(cmd, Duration::from_secs(60)).await?;
         let data = ok_or_error(&resp)?;
+        // Ya lo tiene. Si se cayó en este instante, `on_exit` lo dejó en manos de este arranque.
+        self.lock().live.get_mut(run_id).ok_or(GONE)?.handing = false;
+        let unread = turn.take().map(|t| t.after).unwrap_or_default();
         if data.get("disposition").and_then(Value::as_str) == Some("handled") {
             // Comando de extensión (/algo): no hay turno del agente.
             self.settle(run_id, false, None);
         }
+        self.requeue(run_id, unread).await;
         Ok(())
     }
 
@@ -1688,6 +1860,8 @@ impl Pool {
                 last_pulse: Instant::now(),
                 stalled: false,
                 stopping: false,
+                cutting: false,
+                handing: false,
                 stderr_tail: VecDeque::new(),
                 asking_since: None,
                 priority: if run.origin == "routine" { 1 } else { 0 },
@@ -2147,6 +2321,9 @@ impl Pool {
 
     /// Fin de turno: revisión, falla o detenida. Después trae resumen y costo.
     fn settle(&self, run_id: &str, aborted: bool, error: Option<String>) {
+        if self.lock().live.get(run_id).is_some_and(|l| l.cutting) {
+            return; // el turno que detuviste: lo que le hayas escrito después todavía no empieza
+        }
         self.expire_dialogs(run_id, "caducó");
         let Ok(Some(run)) = self.db.run_get(run_id) else { return };
         if !run.state.is_active() {
@@ -2200,6 +2377,11 @@ impl Pool {
             }
             return;
         };
+        if state != RunState::Review {
+            // Falló o se cortó: lo que no leyó sigue en la fila del motor y se colaría con tu siguiente mensaje.
+            let unread = self.take_unread(&run_id, &proc).await;
+            self.give_back(&run_id, unread);
+        }
         let text = proc
             .request(json!({"type": "get_last_assistant_text"}), Duration::from_secs(15))
             .await
@@ -2223,25 +2405,19 @@ impl Pool {
             self.routine_finished(&run_id, state, text);
             return;
         }
-        if state == RunState::Review {
-            let summary = text.unwrap_or_default();
-            // Terminó con un bloque «:::opciones» (F5.3b): te espera con esa pregunta. Los avisos son
-            // texto, así que van sin las marcas de los bloques. Un turno que terminó sin pregunta es una
-            // entrega, no algo «para revisar»: no crea aviso (se ve en el menú, en Inicio y en la conversación).
-            let question = crate::runs::trailing_question(&summary);
-            if question.is_some() || summary.trim_end().ends_with('?') {
-                let body = question.unwrap_or_else(|| crate::runs::without_block_marks(&summary));
-                self.add_inbox("question", &run_id, &clip(&body, 280));
-            }
+        // Terminó preguntándote algo: te espera con eso. Un turno que terminó sin pregunta es una entrega, no algo «para
+        // revisar»: no crea aviso (se ve en el menú, en Inicio y en la conversación).
+        if let Some(q) = text.as_deref().filter(|_| state == RunState::Review).and_then(asked) {
+            self.add_inbox_with("question", &run_id, &clip(&q.notice, 600), Some(json!(q)));
         }
     }
 
     fn on_exit(&self, run_id: &str, generation: u64, code: Option<i32>) {
-        let (was_stopping, pid, background) = {
+        let (was_stopping, handing, pid, background, unread) = {
             let mut i = self.lock();
-            match i.live.get(run_id) {
+            match i.live.get_mut(run_id) {
                 Some(l) if l.generation == generation => {
-                    let r = (l.stopping, l.proc.pid, l.tracker.background());
+                    let r = (l.stopping, l.handing, l.proc.pid, l.tracker.background(), std::mem::take(&mut l.tracker.queue));
                     if let Some(l) = i.live.remove(run_id) {
                         i.last_exit.insert(run_id.to_string(), (code, l.stderr_tail));
                     }
@@ -2274,16 +2450,15 @@ impl Pool {
                 self.retro.push(&r.id, f, false);
             }
         }
-        if was_stopping {
+        let give_back = |q: Vec<Queued>| self.give_back(run_id, q.into_iter().map(|q| q.text).collect());
+        // Sin trabajo se reanuda cuando haga falta; lo que no leyó no se queda esperando a eso.
+        let Some(run) = run.filter(|r| !was_stopping && r.state.is_active()) else {
+            give_back(unread);
             self.pump();
             return;
-        }
-        let Some(run) = run else { return };
-        if !run.state.is_active() {
-            return; // se cayó sin trabajo: se reanuda cuando haga falta
-        }
-        if run.state == RunState::Starting {
-            // Murió mientras arrancaba (aún sin el mensaje): lo reintenta `launch` con el mismo mensaje.
+        };
+        if run.state == RunState::Starting || handing {
+            // Murió sin aceptar su mensaje: lo reintenta `launch` con el mismo.
             self.pump();
             return;
         }
@@ -2296,20 +2471,20 @@ impl Pool {
             v.len()
         };
         if crashes <= self.cfg.recover_max {
-            match self.db.run_apply(run_id, RunEvent::Crashed { recoverable: true }) {
-                Ok((run, _)) => {
-                    self.back_to_work(run_id);
-                    let _ = self.db.run_update(
-                        run_id,
-                        &RunPatch { activity: Some(Some(format!("recuperándose de una caída ({crashes}/{})", self.cfg.recover_max))), ..Default::default() },
-                    );
-                    self.emit(AppEvent::RunChanged { run });
-                    let me = self.arc();
-                    let rid = run_id.to_string();
-                    tauri::async_runtime::spawn(async move { me.launch(rid, Outgoing::from(RECOVERY_PROMPT)).await });
-                }
-                Err(e) => eprintln!("[pool] recuperar {run_id}: {e}"),
+            // Antes de cambiar el estado: si la detienes en este instante, se lo lleva quien la detiene.
+            let turn = Turn { message: Outgoing::from(RECOVERY_PROMPT), yours: false, after: unread };
+            self.lock().messages.insert(run_id.to_string(), turn);
+            if let Some(run) = self.restart(run_id) {
+                self.back_to_work(run_id);
+                let _ = self.db.run_update(
+                    run_id,
+                    &RunPatch { activity: Some(Some(format!("recuperándose de una caída ({crashes}/{})", self.cfg.recover_max))), ..Default::default() },
+                );
+                self.emit(AppEvent::RunChanged { run });
             }
+            let me = self.arc();
+            let rid = run_id.to_string();
+            tauri::async_runtime::spawn(async move { me.launch(rid).await });
         } else {
             let why = format!("Pi se cayó {crashes} veces en {} s (último código: {code:?})", self.cfg.recover_window.as_secs());
             if let Ok((run, _)) = self.db.run_apply(run_id, RunEvent::Crashed { recoverable: false }) {
@@ -2318,6 +2493,7 @@ impl Pool {
                 self.emit(AppEvent::RunChanged { run: run.clone() });
                 self.after_state(&run);
             }
+            give_back(unread);
         }
         self.pump();
     }
@@ -2496,6 +2672,7 @@ impl Pool {
                 match i.live.get_mut(&id).filter(|l| l.generation == generation && !l.stalled) {
                     Some(l) => {
                         l.stalled = true;
+                        l.cutting = true;
                         l.proc.clone()
                     }
                     None => continue,
@@ -2504,12 +2681,9 @@ impl Pool {
             self.fail_stalled(&id, limit.as_secs().div_ceil(60));
             let me = self.arc();
             tauri::async_runtime::spawn(async move {
-                if proc.request(json!({"type": "abort"}), Duration::from_secs(20)).await.is_err() {
-                    if let Some(l) = me.lock().live.get_mut(&id).filter(|l| l.generation == generation) {
-                        l.stopping = true;
-                    }
-                    proc.kill();
-                }
+                let unread = me.take_unread(&id, &proc).await;
+                me.give_back(&id, unread);
+                me.cut(&id, &proc).await;
             });
         }
     }
@@ -2626,8 +2800,12 @@ impl Pool {
     }
 
     fn add_inbox(&self, kind: &str, run_id: &str, body: &str) {
+        self.add_inbox_with(kind, run_id, body, None);
+    }
+
+    fn add_inbox_with(&self, kind: &str, run_id: &str, body: &str, payload: Option<Value>) {
         let title = self.task_title(run_id).unwrap_or_else(|| "Ejecución".into());
-        match self.db.inbox_add(&NewInbox { kind: kind.into(), run_id: Some(run_id.into()), title, body: body.into(), payload: None }) {
+        match self.db.inbox_add(&NewInbox { kind: kind.into(), run_id: Some(run_id.into()), title, body: body.into(), payload }) {
             Ok(item) => self.emit(AppEvent::InboxChanged { item: Some(item) }),
             Err(e) => eprintln!("[pool] aviso: {e}"),
         }
@@ -2725,6 +2903,13 @@ fn idle_reapable(stopping: bool, asking: bool, background: usize, idle: Duration
 /// Con un modelo local no: solo cabe uno cargado, y al contestarle lo necesitaría de vuelta.
 fn lends_place(asking: Option<Duration>, background: usize, local: bool, grace: Duration) -> bool {
     asking.is_some_and(|t| t >= grace) && background == 0 && !local
+}
+
+/// Un mensaje que no se leyó, como lo escribiste: sin lo que Pilas le agrega para el modelo.
+fn as_written(text: &str) -> String {
+    let text = text.strip_prefix(ROUTE_NEWS).and_then(|t| t.split_once("\n\n")).map_or(text, |(_, yours)| yours);
+    let text = attachments::without_notes(text).replace(&format!("\n\n{FROM_PHONE}"), "");
+    text.trim_start_matches(FROM_PHONE).trim().to_string()
 }
 
 /// «Detener» un subagente o comando: el mismo comando en Pi (pilas-bridge.ts) y en Claude Code (claude-rpc.ts).

@@ -6,7 +6,8 @@
 //   cada herramienta (un «deny» hace que NO corra y que no salga ningún evento de ella, como el real);
 //   PostToolUse después de cada parche. Con FAKE_CODEX_NO_HOOKS=1, como si los hooks no se cargaran.
 // - Pasos de FAKE_CODEX_PLAN (JSON): {tool: "Bash", command} | {tool: "apply_patch", patch} |
-//   {tool: "sleep", ms} (lanza un hijo que duerme y anota su pid en FAKE_CODEX_PIDFILE).
+//   {tool: "sleep", ms} (lanza un hijo que duerme y anota su pid en FAKE_CODEX_PIDFILE; con `dies`, Codex se muere al
+//   acabar) | {tool: "web_search", query} (la hace OpenAI: no pasa por el hook). `once`: solo en el primer mensaje del hilo.
 //   Con `sandbox_mode="read-only"` los parches se rechazan (sin evento, como el real).
 // - {tool: "mcp__<servidor>__<herramienta>", input}: llama al servidor de `-c mcp_servers.<servidor>.*`. Como el
 //   real, los arranca todos y les pide sus herramientas antes del primer paso.
@@ -15,6 +16,9 @@
 //   40 de caché y 10 de salida por turno), como el real.
 // - `--image`: como el real (ver abajo); FAKE_CODEX_IMAGES_LOG anota lo que recibió.
 // - FAKE_CODEX_FAIL=login: sin sesión (mensaje a stderr, código 1). FAKE_CODEX_FAIL=api: error de la API.
+// - FAKE_CODEX_ASLEEP=<archivo>: mientras exista, no abre el hilo. FAKE_CODEX_PROMPTS_LOG anota lo que recibió, ya abierto.
+// - FAKE_CODEX_STRAY=1: al abrir el hilo deja suelto un proceso (sin padre y en otro grupo) que se queda con su salida: matar a
+//   Codex no la cierra.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,6 +89,8 @@ function runHook(event, input) {
   return decision;
 }
 
+while (process.env.FAKE_CODEX_ASLEEP && existsSync(process.env.FAKE_CODEX_ASLEEP)) await new Promise((r) => setTimeout(r, 50));
+if (process.env.FAKE_CODEX_PROMPTS_LOG) appendFileSync(process.env.FAKE_CODEX_PROMPTS_LOG, `${JSON.stringify(prompt + " [image]".repeat(images.length))}\n`);
 out({ type: "thread.started", thread_id: thread });
 out({ type: "item.completed", item: { id: "item_0", type: "error", message: "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation." } });
 out({ type: "turn.started" });
@@ -138,10 +144,21 @@ async function mcpTool(step, id) {
   out({ type: "item.completed", item: { ...item, result: { content: r.result?.content ?? [], structured_content: null }, error: null, status: r.result?.isError ? "failed" : "completed" } });
 }
 
+if (process.env.FAKE_CODEX_STRAY === "1" && !resume) {
+  // Fuera de la carpeta de la prueba: Windows no deja borrarla mientras un proceso esté en ella.
+  const stray = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 12000)"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref()';
+  spawnSync(process.execPath, ["-e", stray], { cwd: tmpdir(), stdio: ["ignore", "inherit", "ignore"] });
+}
+
 let n = 1;
 const plan = JSON.parse(process.env.FAKE_CODEX_PLAN || "[]");
 for (const step of plan) {
+  if (step.once && resume) continue;
   const id = `item_${n++}`;
+  if (step.tool === "web_search") {
+    for (const type of ["item.started", "item.completed"]) out({ type, item: { id, type: "web_search", query: step.query } });
+    continue;
+  }
   if (step.tool.startsWith("mcp__")) {
     await mcpTool(step, id);
     continue;
@@ -170,6 +187,8 @@ for (const step of plan) {
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
     if (process.env.FAKE_CODEX_PIDFILE) writeFileSync(process.env.FAKE_CODEX_PIDFILE, String(child.pid));
     await new Promise((r) => setTimeout(r, step.ms));
+    child.kill();
+    if (step.dies) process.exit(1);
   }
   out({ type: "item.completed", item: { id, type: "command_execution", command: shown, aggregated_output: `(simulado) ${command}\n`, exit_code: 0, status: "completed" } });
 }

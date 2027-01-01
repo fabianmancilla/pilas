@@ -6,6 +6,10 @@
  *
  * Lo que pediste y la respuesta final de cada mensaje van siempre que quepan; si no, pierden detalle primero los
  * mensajes más viejos, y se dice.
+ *
+ * Y lo que escribiste y nunca les llegó (lo detuviste o corregiste antes, o no arrancaron): en la conversación ya está, en su
+ * lugar, así que va delante de lo siguiente que se les mande. El trabajador lo lleva en `unread`; si el turno cierra con algo
+ * ahí, la sesión dice cuántos de tus últimos mensajes son (`pilas-unread`), para el proceso que la retome.
  */
 type Message = { role?: string; content?: unknown; provider?: string; model?: string; toolCallId?: string; isError?: boolean };
 /** `steps`, en orden; la respuesta final es su último texto. */
@@ -17,7 +21,8 @@ const ASKED = 6_000;
 const ANSWER = 8_000;
 
 const blocks = (m: Message): any[] => (Array.isArray(m.content) ? m.content : [{ type: "text", text: String(m.content ?? "") }]);
-const textOf = (m: Message) => blocks(m).filter((b) => b?.type === "text").map((b) => b.text ?? "").join("").trim();
+const said = (m: Message) => blocks(m).filter((b) => b?.type === "text").map((b) => b.text ?? "").join("");
+const textOf = (m: Message) => said(m).trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n).trimEnd()}… (recortado)` : s);
 const line = (s: string, n: number) => cut(s.replace(/\s+/g, " ").trim(), n);
 /** Que nada de lo dicho pueda cerrar el bloque antes de tiempo. */
@@ -79,8 +84,8 @@ export function digest(messages: Message[], limit = LIMIT): { text: string; shor
 export function relay(messages: Message[], seen: number, own: string | undefined, text: string, limit = LIMIT): string {
   const missed = messages.slice(seen);
   const others = missed.filter((m) => m.role === "assistant" && (!own || m.provider !== own));
-  if (!others.length) return text;
   const told = digest(missed, limit);
+  if ((own && !others.length) || !told.text) return text;
   const models = [...new Set(others.flatMap((m) => (m.model ? [m.model] : [])))].join(", ");
   const files = filesOf(missed);
   const tag = seen ? "mientras-tanto" : "conversacion";
@@ -94,6 +99,28 @@ export function relay(messages: Message[], seen: number, own: string | undefined
     "",
     `Ahora sigue tú:\n${text}`,
   ].join("\n");
+}
+
+/** Lo que le toca leer: `unread` junto, como Rust junta la fila, con sus imágenes; delante, lo que hizo otro modelo. */
+export function toRead(messages: Message[], unread: Message[], seen: number, own: string | undefined) {
+  const once = [...new Map(unread.map((m) => [JSON.stringify(m.content), m])).values()]; // si volviste a mandar lo mismo, va una vez
+  const asked = once.map(said).join("\n\n");
+  const text = relay(messages.filter((m) => !unread.includes(m)), seen, own, asked);
+  return { asked, text, images: once.flatMap(blocks).filter((b) => b?.type === "image") };
+}
+
+/** Ya recibió `last` y lo de antes: el programa dijo algo después de que se lo mandaron. */
+export function received(unread: Message[], last: Message | undefined, append: (customType: string, data: Record<string, unknown>) => void) {
+  // Más de uno: quizá la sesión aún dice que le falta alguno.
+  if (unread.splice(0, unread.indexOf(last!) + 1).length > 1) append("pilas-unread", { last: 0 });
+}
+
+/** Al retomar la conversación: lo que no recibió. Si después contestó otro modelo, ese ya lo leyó. */
+export function unreadIn(chain: { customType?: string; data?: any; message?: any }[], own: string): Message[] {
+  const i = chain.findLastIndex((e) => e.customType === "pilas-unread");
+  const n = chain[i]?.data?.last;
+  if (!n || chain.slice(i).some(({ message: m }) => m?.role === "assistant" && m.provider !== own)) return [];
+  return chain.slice(0, i).flatMap(({ message: m }) => (m?.role === "user" ? [m] : [])).slice(-n);
 }
 
 const author = (m: Message) => `${m.provider}/${m.model}`;

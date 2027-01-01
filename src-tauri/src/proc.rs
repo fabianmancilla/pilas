@@ -54,6 +54,9 @@ pub struct Handlers {
     pub on_exit: Box<dyn FnOnce(Option<i32>) + Send>,
 }
 
+/// Lo que contesta `request` si el proceso muere con la respuesta pendiente.
+pub const GONE: &str = "Pi terminó antes de responder";
+
 type Pending = Arc<StdMutex<HashMap<String, oneshot::Sender<Value>>>>;
 
 pub struct PiProc {
@@ -207,7 +210,7 @@ impl PiProc {
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(resp)) => Ok(resp),
-            Ok(Err(_)) => Err("Pi terminó antes de responder".into()),
+            Ok(Err(_)) => Err(GONE.into()),
             Err(_) => {
                 self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
                 Err(format!("Pi no respondió en {} s", timeout.as_secs()))

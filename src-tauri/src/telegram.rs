@@ -679,8 +679,8 @@ impl Telegram {
         let run = chat.run_id.as_deref().and_then(|r| self.db.run_get(r).ok().flatten());
         if let Some(r) = run.filter(|r| r.state.is_active()) {
             let title = self.db.task_get(&r.task_id).ok().flatten().map(|t| t.title).unwrap_or_default();
-            return match self.pool.stop(&r.id).await {
-                Ok(_) => self.say(bot, chat.chat_id, &format!("Detuve «{}».", render::escape(&title))).await,
+            return match self.pool.stop_with(&r.id, false).await {
+                Ok((_, unread)) => self.say(bot, chat.chat_id, &render::escape(&format!("Detuve «{title}».{}", missed(&unread)))).await,
                 Err(e) => self.say(bot, chat.chat_id, &format!("No pude detenerla: {}", render::escape(&clip(&e, 300)))).await,
             };
         }
@@ -730,8 +730,8 @@ impl Telegram {
                 }
                 None => "Ese proyecto ya no existe.".into(),
             },
-            "s" => match self.pool.stop(&a).await {
-                Ok(_) => "Detenida.".into(),
+            "s" => match self.pool.stop_with(&a, false).await {
+                Ok((_, unread)) => clip(&format!("Detenida.{}", missed(&unread)), 190),
                 Err(e) => clip(&e, 190),
             },
             "o" => self.on_option(bot, &a, &b).await,
@@ -1159,13 +1159,14 @@ impl Telegram {
             let mut i = self.lock();
             let p = i.seen.insert(run.id.clone(), run.state);
             if run.state == RunState::Closed {
-                i.seen.remove(&run.id);
-                i.sent.remove(&run.id);
                 i.labels.remove(&run.id);
                 i.watch.remove(&run.id);
             }
             p
         };
+        if prev == Some(RunState::Closed) {
+            return; // deshiciste el cierre: cómo quedó ya se dijo
+        }
         // `held` es de la conversación del chat; quien solo sigue un reintento no tiene nada guardado para ella.
         let own = self.chats_for_run(&run.id);
         let chats = self.followers(&run.id);
@@ -1550,6 +1551,15 @@ fn from_phone(text: &str) -> String {
     format!("{}\n\n{FROM_PHONE}", text.trim()).trim().to_string()
 }
 
+/// « No alcanzó a leer: «…».», para decirlo al detener: lo que escribiste, sin las rutas de los adjuntos.
+fn missed(unread: &[String]) -> String {
+    let what = |t: &String| match t.split(attachments::HEAD).next().unwrap_or("").trim() {
+        "" => "un archivo".to_string(),
+        said => format!("«{}»", clip(said, 80)),
+    };
+    if unread.is_empty() { String::new() } else { format!(" No alcanzó a leer: {}.", unread.iter().map(what).collect::<Vec<_>>().join(", ")) }
+}
+
 fn retry_button(run_id: &str) -> Vec<Vec<Button>> {
     vec![vec![("🔁 Reintentar".into(), format!("r:{run_id}"))]]
 }
@@ -1852,6 +1862,7 @@ mod tests {
         let db = Arc::new(Db::open_in_memory(Paths { projects_dir: dir.0.join("Pilas"), backups_dir: None }).unwrap());
         let mut cfg = PoolConfig::new(dir.0.join("engine"), dir.0.join("agent"));
         cfg.shared_embeddings = false;
+        cfg.extra_env = vec![("PILAS_CODEX_BIN".into(), "falso".into())];
         let pool = Pool::new(db.clone(), cfg, Arc::new(|_| {}));
         let fake = fake::Fake::start().await;
         let bot = Bot::new("123456:AAEjemplo_de_token_con_mas_de_veinte_caracteres").unwrap().with_base(&fake.base);
@@ -2128,6 +2139,54 @@ mod tests {
         f.tg.on_update(&f.bot, &msg(2, 10, 7, "reinténtalo")).await;
         assert_eq!(f.db.tasks_list(&Default::default()).unwrap().len(), 1);
         assert_eq!(f.db.telegram_chat_get(10).unwrap().unwrap().run_id.as_deref(), Some(run.id.as_str()));
+    }
+
+    /// Cerraste la conversación en la ventana y lo deshiciste: ni repite lo que ya había dicho ni vuelve a avisar que falló.
+    #[tokio::test]
+    async fn deshacer_el_cierre_no_repite_nada() {
+        let f = fixture().await;
+        paired(&f, 10);
+        let run = Run { summary: Some("Ya quedó.".into()), ..reviewed(&f, "Ya quedó.") };
+        f.db.telegram_chat_set_run(10, Some(&run.id)).unwrap();
+        let mut said = Vec::new();
+        for state in [RunState::Review, RunState::Failed, RunState::Stopped] {
+            let sent = f.fake.sent("sendMessage").len();
+            // Como estaba, cerrada, como estaba, y un cambio que no es de estado.
+            for s in [state, RunState::Closed, state, state] {
+                f.tg.on_event(AppEvent::RunChanged { run: Run { state: s, ..run.clone() } }).await;
+            }
+            said.push(f.fake.sent("sendMessage").len() - sent);
+        }
+        assert_eq!(said, [1, 1, 1]);
+    }
+
+    /// Detener desde el celular (`/parar` o el botón) dice qué quedó sin leer; en la ventana vuelve a la caja.
+    #[tokio::test]
+    async fn parar_dice_lo_que_no_alcanzo_a_leer() {
+        assert_eq!(missed(&[]), "");
+        let image = format!("{}\n- /x/a.png", attachments::HEAD);
+        assert_eq!(missed(&["hazlo <ya>".into(), format!("mira\n\n{image}"), image]), " No alcanzó a leer: «hazlo <ya>», «mira», un archivo.");
+
+        let f = fixture().await;
+        crate::pool_test::fake_engine(&f.dir.0);
+        std::fs::create_dir_all(f.dir.0.join("agent")).unwrap();
+        paired(&f, 10);
+        let t = f.db.task_create(&NewTask { title: "Reporte <1>".into(), ..Default::default() }).unwrap();
+        let run = NewRun { task_id: t.id, model: Some(crate::pool_test::FAKE_MODEL.into()), ..Default::default() };
+        let run = f.tg.pool.start(run, "uno", false).unwrap();
+        f.db.telegram_chat_set_run(10, Some(&run.id)).unwrap();
+        let works = || f.db.run_get(&run.id).unwrap().unwrap().activity.as_deref() == Some(crate::runs::WAITING);
+        until("que trabaje", works).await;
+        f.tg.on_update(&f.bot, &msg(1, 10, 7, "corrige <esto>")).await;
+        f.tg.on_update(&f.bot, &msg(2, 10, 7, "/parar")).await;
+        assert_eq!(f.fake.last_text(), "Detuve «Reporte &lt;1&gt;». No alcanzó a leer: «corrige &lt;esto&gt;».");
+        // Con el botón, en su respuesta.
+        f.tg.on_update(&f.bot, &msg(3, 10, 7, "dos")).await;
+        until("que trabaje", works).await;
+        f.tg.on_update(&f.bot, &msg(4, 10, 7, "tres")).await;
+        f.tg.on_update(&f.bot, &cb(5, 10, 7, &format!("s:{}", run.id))).await;
+        assert_eq!(f.fake.sent("answerCallbackQuery").last().unwrap()["text"], "Detenida. No alcanzó a leer: «tres».");
+        f.tg.pool.shutdown();
     }
 
     #[tokio::test]

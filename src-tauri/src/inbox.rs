@@ -26,7 +26,7 @@ use tauri::{AppHandle, Manager};
 use crate::{
     db::{Db, InboxItem},
     pool::{AppEvent, Sink},
-    runs::clip,
+    runs::{clip, NOTICE},
 };
 
 /// Los únicos que llegan como aviso de Windows (más el resultado de una rutina que falló o se quedó
@@ -113,7 +113,7 @@ pub fn compose(batch: &[Pending]) -> Option<ToastText> {
         };
         return Some(ToastText {
             title: format!("{} {}", who(first), verb(it)),
-            body: clip(detail.trim(), 200),
+            body: clip(detail.trim(), NOTICE),
             attribution: first.project.clone(),
         });
     }
@@ -462,8 +462,10 @@ mod tests {
         assert_eq!(t.body, "bash quiere ejecutar un comando que borra en masa: rm -rf build");
         assert_eq!(t.attribution.as_deref(), Some("Tesis"));
 
-        let q = item("i2", "question", "b", "Tarea b", "¿Uso la tabla nueva o migro la vieja?", None);
-        assert_eq!(compose(&[q]).unwrap().title, "«Tarea b» te pregunta algo");
+        // La pregunta con que terminó: su cuerpo ya lo dice todo; las opciones que guarda son para Inicio.
+        let q = item("i2", "question", "b", "Tarea b", "Quedan dos. ¿Cuál contrato?", Some(r#"{"question":"¿Cuál contrato?","options":[]}"#));
+        let t = compose(&[q]).unwrap();
+        assert_eq!((t.title.as_str(), t.body.as_str()), ("«Tarea b» te pregunta algo", "Quedan dos. ¿Cuál contrato?"));
         let dq = item("i3", "question", "b", "¿Qué base uso?", "Opciones: nueva · vieja", Some(r#"{"dialogId":"d2"}"#));
         assert_eq!(compose(&[dq]).unwrap().body, "¿Qué base uso?\nOpciones: nueva · vieja");
         let f = item("i4", "failure", "c", "Tarea c", "Pi se cayó 4 veces en 120 s", None);

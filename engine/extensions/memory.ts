@@ -27,7 +27,7 @@ import { projectRoot } from "../lib/project.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lessonsFor } from "../lib/lessons.ts";
 import { MEMORY_CHANGED, memoryRuntime } from "../lib/memory-runtime.ts";
-import { externalSources, memoryOff, noteExternal, restoreMemoryMode, setMemoryOff, unsavedExternal } from "../lib/memory-taint.ts";
+import { externalSources, memoryCommand, memoryOff, noteExternal, persistExternal, restoreMemoryMode } from "../lib/memory-taint.ts";
 import { lastAnswer, MEMORY_SPECS, MEMORY_TOOLS, MEMORY_WIDGET, memorySnapshot, type MemoryTool, NO_NOTEBOOK, notebookOf, readCore, type Recall, recallBlock, recallMark, recallTurn, runMemoryTool, SAVE_GUIDELINE } from "../lib/memory-turn.ts";
 
 type UI = { setWidget: (key: string, lines: string[] | undefined) => void };
@@ -50,12 +50,9 @@ export default function (pi: ExtensionAPI) {
 
   const project = () => projectRoot(cwd);
 
-  // Lo leído de fuera (aquí o en un subagente, que anota el guardián) se deja en la sesión: la
-  // retrospectiva lo ve y, al retomar la conversación, sigue marcada.
-  const persistExternal = () => {
-    const fresh = unsavedExternal();
-    if (fresh.length) pi.appendEntry("pilas-external", { sources: fresh });
-  };
+  // Las marcas de la memoria (lo leído de fuera, aquí o en un subagente, que anota el guardián; con o sin memoria)
+  // se dejan en la sesión: la retrospectiva las ve y, al retomar la conversación, sigue marcada.
+  const mark = (type: string, data: Record<string, unknown>) => pi.appendEntry(type, data);
 
   // Sin memoria: fuera las herramientas de memoria (el modelo ni las ve); con memoria, de vuelta.
   const applyMode = () => {
@@ -91,7 +88,7 @@ export default function (pi: ExtensionAPI) {
     cwd = ctx.cwd;
     sessionFile = ctx.sessionManager.getSessionFile() ?? null;
     recall = undefined;
-    restoreMemoryMode(ctx.sessionManager.getEntries() as any[], (type, data) => pi.appendEntry(type, data));
+    restoreMemoryMode(ctx.sessionManager.getEntries() as any[], mark);
     applyMode();
     publish();
     void embedder
@@ -106,9 +103,9 @@ export default function (pi: ExtensionAPI) {
   // se sabe con el resultado (lo que Claude Code leyó).
   pi.on("tool_result", async (event: any, ctx) => {
     noteExternal(externalSources(event.toolName, event.input, { cwd: ctx.cwd, details: event.details }));
-    persistExternal();
+    persistExternal(mark);
   });
-  pi.on("turn_end", async () => persistExternal());
+  pi.on("turn_end", async () => persistExternal(mark));
 
   pi.on("before_agent_start", async (event, ctx) => {
     cwd = ctx.cwd;
@@ -211,7 +208,7 @@ export default function (pi: ExtensionAPI) {
       parameters: MEMORY_SPECS[name].parameters,
       async execute(_id: string, params: any, _signal: unknown, _onUpdate: unknown, ctx: any) {
         cwd = ctx.cwd;
-        persistExternal();
+        persistExternal(mark);
         const r = await runMemoryTool(name, params, { store, claude, project: project(), session: sessionFile ?? ctx.sessionManager.getSessionFile() ?? null });
         if (name !== "memory_search") publish();
         return { content: [{ type: "text", text: r.text }], details: r.details };
@@ -223,14 +220,8 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("pilas-memory", {
     description: "Pilas: esta tarea usa la memoria o no (/pilas-memory on|off)",
     handler: async (args, ctx) => {
-      const want = (args ?? "").trim().toLowerCase();
-      if (want !== "on" && want !== "off") {
-        ctx.ui.notify(`Memoria ${memoryOff() ? "apagada" : "encendida"} en esta tarea (/pilas-memory on|off)`, "info");
-        return;
-      }
-      const off = want === "off";
-      if (off !== memoryOff()) pi.appendEntry("pilas-no-memory", { off });
-      setMemoryOff(off);
+      const how = memoryCommand(args, mark);
+      if (how) return ctx.ui.notify(how, "info");
       recall = undefined;
       applyMode();
       publish();

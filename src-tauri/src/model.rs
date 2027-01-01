@@ -77,8 +77,8 @@ pub enum TaskEvent {
     NewAttempt,
     /// Revisión (o en curso sin ejecución activa) → siguiente.
     Discard,
-    /// Deshacer «Marcar hecha» (Inicio): hecha → revisión.
-    Reopen,
+    /// Deshacer el cierre: hecha → revisión si su ejecución entregó; en curso si falló o la detuviste.
+    Reopen { delivered: bool },
     // Sistema
     /// Una ejecución de la tarea arrancó (o se reanudó con un mensaje nuevo).
     RunStarted,
@@ -94,7 +94,7 @@ impl fmt::Display for TaskEvent {
             TaskEvent::RequestChanges => f.write_str("pedir cambios"),
             TaskEvent::NewAttempt => f.write_str("lanzar otro intento"),
             TaskEvent::Discard => f.write_str("descartar"),
-            TaskEvent::Reopen => f.write_str("deshacer «hecha»"),
+            TaskEvent::Reopen { .. } => f.write_str("deshacer «hecha»"),
             TaskEvent::RunStarted => f.write_str("ejecutar"),
             TaskEvent::RunReachedReview => f.write_str("pasar a revisión"),
         }
@@ -173,9 +173,10 @@ pub fn task_transition(
             Review | Doing => return Err(TransitionError::ActiveRun),
             _ => return Err(no()),
         },
-        TaskEvent::Reopen => match from {
-            Done if !ctx.active_run => Review,
-            Done => return Err(TransitionError::ActiveRun),
+        TaskEvent::Reopen { delivered } => match from {
+            Done if ctx.active_run => return Err(TransitionError::ActiveRun),
+            Done if delivered => Review,
+            Done => Doing,
             _ => return Err(no()),
         },
         TaskEvent::RunStarted => match from {
@@ -297,8 +298,8 @@ pub enum RunEvent {
     Continue,
     /// La tarea se aceptó o se descartó.
     Close,
-    /// Deshacer el cierre de «Marcar hecha»: vuelve a revisión.
-    Reopen,
+    /// Deshacer el cierre: vuelve a como estaba.
+    Reopen { was: RunState },
     /// El proceso murió sin que se lo pidieran; `recoverable` = quedan intentos de recuperación.
     Crashed { recoverable: bool },
     /// El agente retomó por su cuenta (sin mensaje tuyo) en una ejecución ya terminada: Claude Code
@@ -321,7 +322,7 @@ impl fmt::Display for RunEvent {
             RunEvent::Stop => "detener",
             RunEvent::Continue => "continuar",
             RunEvent::Close => "cerrar",
-            RunEvent::Reopen => "reabrir",
+            RunEvent::Reopen { .. } => "reabrir",
             RunEvent::Crashed { .. } => "recuperarse de una caída",
             RunEvent::SelfStarted => "retomar por su cuenta",
         };
@@ -344,7 +345,7 @@ pub fn run_transition(from: RunState, ev: RunEvent) -> Result<RunState, Transiti
         (S::Queued | S::Starting | S::Working | S::Waiting | S::NeedsYou, E::Stop) => S::Stopped,
         (S::Review | S::Failed | S::Stopped, E::Continue) => S::Queued,
         (S::Review | S::Failed | S::Stopped, E::Close) => S::Closed,
-        (S::Closed, E::Reopen) => S::Review,
+        (S::Closed, E::Reopen { was: was @ (S::Review | S::Failed | S::Stopped) }) => was,
         (S::Review | S::Failed, E::SelfStarted) => S::Working,
         (S::Starting | S::Working | S::Waiting | S::NeedsYou, E::Crashed { recoverable: true }) => S::Starting,
         (S::Starting | S::Working | S::Waiting | S::NeedsYou, E::Crashed { recoverable: false }) => S::Failed,
@@ -373,10 +374,10 @@ mod tests {
         review:    continue=queued close=closed crash+=review crash-=review self=working
         failed:    continue=queued close=closed crash+=failed crash-=failed self=working
         stopped:   continue=queued close=closed crash+=stopped crash-=stopped
-        closed:    reopen=review
+        closed:    reopen_review=review reopen_failed=failed reopen_stopped=stopped
     ";
 
-    const RUN_EVENTS: [(&str, RunEvent); 15] = [
+    const RUN_EVENTS: [(&str, RunEvent); 18] = [
         ("admitted", RunEvent::Admitted),
         ("ready", RunEvent::Ready),
         ("wait", RunEvent::Wait),
@@ -388,7 +389,11 @@ mod tests {
         ("stop", RunEvent::Stop),
         ("continue", RunEvent::Continue),
         ("close", RunEvent::Close),
-        ("reopen", RunEvent::Reopen),
+        ("reopen_review", RunEvent::Reopen { was: RunState::Review }),
+        ("reopen_failed", RunEvent::Reopen { was: RunState::Failed }),
+        ("reopen_stopped", RunEvent::Reopen { was: RunState::Stopped }),
+        // Nada se cierra mientras trabaja: no hay a qué volver.
+        ("reopen_working", RunEvent::Reopen { was: RunState::Working }),
         ("crash+", RunEvent::Crashed { recoverable: true }),
         ("crash-", RunEvent::Crashed { recoverable: false }),
         ("self", RunEvent::SelfStarted),
@@ -425,7 +430,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 9 * 15);
+        assert_eq!(checked, 9 * 18);
         // Todo lo de la tabla existe como estado.
         for (state, _) in spec.keys() {
             assert!(RunState::parse(state).is_some(), "estado desconocido en la tabla: {state}");
@@ -455,7 +460,7 @@ mod tests {
         next:     to_backlog=backlog to_doing=doing to_done=done to_archived=archived run_started=doing review_reached=ignore
         doing:    to_backlog=backlog to_next=next to_done=done to_archived=archived new_attempt=doing discard=next run_started=ignore review_reached=review
         review:   to_backlog=backlog to_next=next to_doing=doing to_done=done to_archived=archived accept=done request_changes=doing new_attempt=doing discard=next run_started=doing review_reached=ignore
-        done:     to_backlog=backlog to_next=next to_doing=doing to_archived=archived reopen=review run_started=doing review_reached=ignore
+        done:     to_backlog=backlog to_next=next to_doing=doing to_archived=archived reopen+=review reopen-=doing run_started=doing review_reached=ignore
         archived: to_backlog=backlog to_next=next to_doing=doing to_done=done review_reached=ignore
     ";
 
@@ -469,7 +474,8 @@ mod tests {
             ("request_changes".to_string(), TaskEvent::RequestChanges),
             ("new_attempt".to_string(), TaskEvent::NewAttempt),
             ("discard".to_string(), TaskEvent::Discard),
-            ("reopen".to_string(), TaskEvent::Reopen),
+            ("reopen+".to_string(), TaskEvent::Reopen { delivered: true }),
+            ("reopen-".to_string(), TaskEvent::Reopen { delivered: false }),
             ("run_started".to_string(), TaskEvent::RunStarted),
             ("review_reached".to_string(), TaskEvent::RunReachedReview),
         ]);
@@ -506,6 +512,7 @@ mod tests {
         assert_eq!(task_transition(TaskStatus::Review, TaskEvent::Accept, ctx), Err(TransitionError::ActiveRun));
         assert_eq!(task_transition(TaskStatus::Doing, TaskEvent::Discard, ctx), Err(TransitionError::ActiveRun));
         assert_eq!(task_transition(TaskStatus::Doing, TaskEvent::NewAttempt, ctx), Err(TransitionError::ActiveRun));
+        assert_eq!(task_transition(TaskStatus::Done, TaskEvent::Reopen { delivered: true }, ctx), Err(TransitionError::ActiveRun));
         // Lo que hace el sistema no depende de eso.
         assert_eq!(task_transition(TaskStatus::Doing, TaskEvent::RunReachedReview, ctx), Ok(Outcome::To(TaskStatus::Review)));
         assert_eq!(task_transition(TaskStatus::Review, TaskEvent::RequestChanges, ctx), Ok(Outcome::To(TaskStatus::Doing)));

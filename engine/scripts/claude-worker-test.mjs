@@ -4,9 +4,9 @@
 // Cubre: el protocolo RPC de Pi (get_state, prompt, stats, último texto), eventos traducidos (bash,
 // write, edit), permisos con la política de Pilas (lo riesgoso pregunta con 🔐; «Rechazar» lo niega y
 // Claude ve el motivo), dontAsk sin respuesta = no corre, archivo de sesión con formato de Pi,
-// reanudar la conversación (--resume y costo acumulado) y /pilas-permissions; el trabajo de fondo; y el
-// «Subagente de Pilas» (Claude lanza un Pi real con un modelo falso en localhost: permisos, turnos,
-// tarjeta, costo, detenerlo y modelo no disponible).
+// reanudar la conversación (--resume y costo acumulado) y /pilas-permissions; lo que escribes mientras
+// trabaja (la fila); el trabajo de fondo; y el «Subagente de Pilas» (Claude lanza un Pi real con un modelo
+// falso en localhost: permisos, turnos, tarjeta, costo, detenerlo y modelo no disponible).
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -81,7 +81,222 @@ function start(extraArgs, plan, answer, env = {}) {
   return { p, events, req, turn, stop };
 }
 
+const waitFor = (fn, ms = 15_000) =>
+  new Promise((r) => {
+    const t0 = Date.now();
+    const iv = setInterval(() => (fn() || Date.now() - t0 > ms) && (clearInterval(iv), r(fn())), 50);
+  });
+const count = (w, type) => w.events.filter((e) => e.type === type).length;
+/** Órdenes que llegan juntas: el trabajador las lee de un jalón, sin que alcance a pasar nada en medio. */
+const together = (w, orders) => {
+  w.p.stdin.cork();
+  const all = Promise.all(orders());
+  w.p.stdin.uncork();
+  return all;
+};
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+/** Lo que escribes mientras trabaja: el mismo contrato que Pi. Cada caso es su propia conversación, todas a la vez. */
+async function queueTests() {
+  const step = (command, ms, more = {}) => ({ tool: "Bash", command, ms, ...more });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const open = async (id, plan, env = {}, args = ["--session-id", `r-fila-${id}`]) => {
+    const w = start(args, plan, () => null, { FAKE_CLAUDE_LOG: join(dir, `fila-${id}.log`), FAKE_CLAUDE_ARGS_LOG: join(dir, `fila-${id}-args.log`), ...env });
+    w.state = async () => (await w.req({ type: "get_state" })).data;
+    w.say = async (message, how = "followUp", images) => (await w.req({ type: "prompt", message, streamingBehavior: how, images })).data.disposition;
+    w.clear = async () => (await w.req({ type: "clear_queue" })).data;
+    w.settled = (n = 1) => waitFor(() => count(w, "agent_settled") >= n, 20_000);
+    w.queue = () => w.events.filter((e) => e.type === "queue_update").map((e) => e.followUp);
+    w.file = (await w.state()).sessionFile;
+    /** Lo que quedó en la conversación, en orden. */
+    w.told = () =>
+      readLines(w.file)
+        .filter((e) => e.type === "message")
+        .map(({ message: m }) => (m.role === "toolResult" ? "(paso)" : m.content.map((b) => b.text ?? (b.type === "toolCall" ? `→ ${b.arguments.command}` : `[${b.type}]`)).join(" ")));
+    /** Lo que recibió Claude, en orden: tus mensajes y las órdenes. */
+    w.got = () => readLines(join(dir, `fila-${id}.log`)).map((l) => (l.type === "user" ? l.message.content : l.request.subtype));
+    /** Solo tus mensajes. */
+    w.heard = () => readLines(join(dir, `fila-${id}.log`)).flatMap((l) => (l.type === "user" ? [[l.message.content].flat().map((b) => b.text ?? (b.type ? `[${b.type}]` : b)).join(" ")] : []));
+    return w;
+  };
+  /** Una conversación que ya trabaja en «A» (`until`: el evento que lo dice). */
+  const working = async (id, plan, env, until = "tool_execution_start") => {
+    const w = await open(id, plan, env);
+    await w.say("A", undefined);
+    await waitFor(() => count(w, until) > 0);
+    return w;
+  };
+  /** Detener en cuanto lo mandas: no alcanza a llegarle. */
+  const tooSoon = (w, message, images) => together(w, () => [w.say(message, undefined, images), w.req({ type: "abort" })]);
+  await Promise.all([
+    (async () => {
+      const w = await working("lee", [step("echo uno", 1500), step("echo dos")]);
+      const said = [await w.say("igual"), await w.say("igual", "followUp", [{ type: "image", data: PNG, mimeType: "image/png" }])];
+      check("fila: escribir mientras trabaja contesta «queued» y dice qué falta por leer", same(said, ["queued", "queued"]) && same(w.queue(), [["igual"], ["igual", "igual"]]) && (await w.state()).pendingMessageCount === 2, { said, queue: w.queue() });
+      check("fila: no entra a la conversación hasta que lo lee", !w.told().includes("igual") && !w.events.some((e) => e.message?.role === "user" && e.message.content[0].text === "igual"), w.told());
+      check("fila: la tarea termina aunque un solo `result` conteste los tres", await w.settled());
+      check("fila: dos iguales (uno con imagen) entran una vez cada uno, en su lugar", same(w.told().slice(0, 7), ["A", "→ echo uno", "(paso)", "igual", "igual [image]", "→ echo dos", "(paso)"]) && w.told().length === 8, w.told());
+      const at = (type, i) => w.events.map((e, k) => (e.type === type ? k : -1)).filter((k) => k >= 0)[i];
+      check("fila: sale de la fila antes de entrar a la conversación", same(w.queue().slice(2), [["igual"], []]) && at("queue_update", 2) < w.events.findIndex((e) => e.type === "message_start" && e.message.content?.[0]?.text === "igual"), w.queue());
+      check("fila: lo que ya leyó no se devuelve", same(await w.clear(), { steering: [], followUp: [] }) && w.queue().length === 4 && (await w.state()).pendingMessageCount === 0, w.queue());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("redacta", [], { FAKE_CLAUDE_REPLY_MS: "1500" }, "message_update");
+      await w.say("B");
+      await w.settled();
+      check("fila: escrito mientras redacta su respuesta, abre su propio turno y la tarea termina una vez", same(w.told(), ["A", "listo: A", "B", "listo: B"]) && count(w, "agent_settled") === 1, w.told());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("saca", [step("echo uno", 1500)]);
+      await w.say("B");
+      await w.say("C con\n  su  texto tal cual ");
+      const out = await w.clear();
+      check("sacar de la fila: devuelve lo que no ha leído, en orden y tal como llegó", same(out, { steering: [], followUp: ["B", "C con\n  su  texto tal cual "] }) && same(w.queue().at(-1), []), { out, queue: w.queue() });
+      await w.settled();
+      check("sacar de la fila: ya no lo lee ni queda en la conversación", same(w.told(), ["A", "→ echo uno", "(paso)", "listo: A"]) && (await w.state()).pendingMessageCount === 0, w.told());
+      // Recién escrito, antes de que le llegue: tampoco lo lee.
+      const [, , early] = await together(w, () => [w.say("D", undefined), w.say("E"), w.clear()]);
+      await w.settled(2);
+      check("sacar de la fila algo que aún no le llegaba: no se le manda", same(early.followUp, ["E"]) && !w.got().includes("E"), { early, got: w.got() });
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("detiene", [step("echo uno", 6000, { once: true })]);
+      await w.say("B");
+      const t0 = Date.now();
+      await w.req({ type: "abort" });
+      const took = Date.now() - t0;
+      check("detener: contesta cuando el turno ya cerró, sin esperar al paso", w.events.at(-1)?.type === "agent_settled" && w.events.at(-1).aborted === true && took < 4000, { took, last: w.events.at(-1) });
+      await new Promise((r) => setTimeout(r, 300));
+      check("detener: lo que no leyó sigue en la fila y no se manda solo", count(w, "agent_start") === 1 && (await w.state()).pendingMessageCount === 1 && !w.told().includes("B"), w.told());
+      check("detener: se le quita a Claude, sin cerrar el programa", w.got().includes("cancel_async_message") && readLines(join(dir, "fila-detiene-args.log")).length === 1, w.got());
+      // Si no lo sacas, va después de lo que escribas (como con Pi).
+      const next = await w.say("C", undefined);
+      await w.settled(2);
+      check("detener: si no lo sacas, lo lee después de tu siguiente mensaje", next === "started" && w.told().indexOf("C") > 0 && w.told().indexOf("B") > w.told().indexOf("C") && w.told().filter((x) => x === "B").length === 1 && (await w.state()).pendingMessageCount === 0, w.told());
+      check("detener sin nada corriendo contesta", (await w.req({ type: "abort" })).success === true);
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("vuelve", [step("echo uno", 6000, { once: true })]);
+      await w.say("B");
+      await w.req({ type: "abort" });
+      const [out] = await together(w, () => [w.clear(), w.say("C", undefined)]);
+      await w.settled(2);
+      check("detener: sacarlo después lo devuelve y ya no lo lee, aunque escribas otra cosa a la vez", same(out.followUp, ["B"]) && same(w.queue().at(-1), []) && !w.told().includes("B") && w.told().at(-1) === "listo: C", { out, told: w.told() });
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("cae", [step("echo uno", 1500, { once: true, dies: true })]);
+      await w.say("B");
+      await w.settled();
+      const error = readLines(w.file).find((e) => e.message?.errorMessage)?.message.errorMessage;
+      check("si Claude Code se cae: la tarea falla y lo que no leyó no se pierde", /se cerró/.test(error) && !w.told().includes("B") && same((await w.clear()).followUp, ["B"]), { error, told: w.told() });
+      await w.say("C", undefined);
+      await w.settled(2);
+      check("y el siguiente mensaje sigue normal", w.told().at(-1) === "listo: C", w.told());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("cierra", [step("echo uno", 6000, { once: true })]);
+      const [, said] = await together(w, () => [w.req({ type: "abort" }), w.say("D", "steer")]);
+      await w.settled(2);
+      check("lo que escribes mientras se detiene abre el siguiente turno: no se pierde", said === "started" && w.told().at(-1) === "listo: D" && w.told().filter((x) => x === "D").length === 1, { said, told: w.told() });
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("corrige", [step("echo uno", 6000, { once: true })]);
+      await w.say("B");
+      const said = await w.say("C", "steer");
+      await w.settled();
+      check("corregir con algo en la fila: los dos entran una vez, se contestan y la tarea termina", said === "steered" && ["B", "C"].every((x) => w.told().filter((y) => y === x).length === 1) && /^listo: B\n(listo: )?C$/.test(w.told().filter((x) => x.startsWith("listo")).join("\n")) && count(w, "agent_settled") === 1, { said, told: w.told() });
+      await w.stop();
+    })(),
+    (async () => {
+      // El turno que Claude abre solo lee uno a medio paso («B») y otro llega cuando ya redacta («C»).
+      const w = await working("fondo", [step("npm test", 300, { background: true, once: true, then: [step("echo uno", 1500)] })], { FAKE_CLAUDE_REPLY_MS: "1500", FAKE_CLAUDE_TMP: dir });
+      await w.settled();
+      await waitFor(() => count(w, "tool_execution_start") === 2);
+      await w.say("B");
+      await waitFor(() => w.events.some((e) => e.assistantMessageEvent?.delta?.startsWith("terminó")));
+      await w.say("C");
+      await w.settled(2);
+      check("fila en el turno que Claude abre solo: los lee y la tarea termina", same(w.told().slice(-6), ["→ echo uno", "(paso)", "B", "terminó: npm test · listo: B", "C", "listo: C"]) && count(w, "agent_settled") === 2, w.told());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("viejo", [step("echo uno", 1500)], { FAKE_CLAUDE_OLD: "1" });
+      await w.say("B");
+      await w.settled();
+      check("un Claude Code viejo (no repite lo que lee ni dice qué contestó): contesta los dos y termina", same(w.told(), ["A", "→ echo uno", "(paso)", "listo: A", "B", "→ echo uno", "(paso)", "listo: B"]) && same(w.queue(), [["B"], []]), w.told());
+      await w.say("C", undefined);
+      await waitFor(() => count(w, "tool_execution_start") === 3);
+      await w.say("D");
+      await w.req({ type: "abort" });
+      check("y al detenerlo, lo que no se le puede quitar tampoco se pierde ni corre", w.events.at(-1)?.type === "agent_settled" && same((await w.clear()).followUp, ["D"]) && !w.told().includes("D"), w.told());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("sordo", [], { FAKE_CLAUDE_DEAF: "1", FAKE_CLAUDE_REPLY_MS: "60000" }, "message_update");
+      await w.say("B");
+      const t0 = Date.now();
+      await w.req({ type: "abort" });
+      const took = Date.now() - t0;
+      check("si Claude Code no hace caso, se cierra y «detener» contesta en menos de los 10 s que espera Pilas", w.events.at(-1)?.type === "agent_settled" && took < 9000 && same((await w.clear()).followUp, ["B"]), { took, last: w.events.at(-1) });
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await open("tarde", []);
+      await tooSoon(w, "A", [{ type: "image", data: PNG, mimeType: "image/png" }]);
+      await tooSoon(w, "B");
+      await w.say("C", undefined);
+      await w.settled(3);
+      await tooSoon(w, "D"); // ya con el programa abierto
+      await w.say("E", undefined);
+      await w.settled(5);
+      check("lo que detuviste antes de que le llegara va delante de lo siguiente, una vez y con su imagen", same(w.heard(), ["A\n\nB\n\nC [image]", "D\n\nE"]), w.heard());
+      check("y en la conversación cada uno sigue en su lugar, una vez", same(w.told().filter((x) => !x.startsWith("listo")), ["A [image]", "B", "C", "D", "E"]) && w.told().at(-1) === "listo: D\n\nE", w.told());
+      await w.stop();
+    })(),
+    (async () => {
+      let w = await open("retoma", [], { PILAS_CLAUDE_BIN: join(dir, "no-existe.mjs") });
+      const again = async () => (await w.stop(), (w = await open("retoma", [], {}, ["--session", w.file])));
+      await w.say("A", undefined, [{ type: "image", data: PNG, mimeType: "image/png" }]); // se cierra sin decir nada
+      await w.settled();
+      await again();
+      await tooSoon(w, "B");
+      await again();
+      await w.say("C", undefined);
+      await w.settled();
+      await again();
+      await w.say("D", undefined);
+      await w.settled();
+      check("lo que no le llegó va delante de lo siguiente aunque la conversación la retome otro proceso, y ya no se repite", same(w.heard(), ["A\n\nB\n\nC [image]", "D"]), w.heard());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await open("relanza", [], { FAKE_CLAUDE_OLD: "1" });
+      await together(w, () => [w.say("A", undefined), w.say("X", "steer")]);
+      await w.settled();
+      check("si hay que volver a lanzarlo, lleva todo lo que no le llegó: también la corrección", same(w.heard(), ["A\n\nX"]), w.heard());
+      await w.stop();
+    })(),
+    (async () => {
+      const w = await working("junto", [step("echo uno", 6000, { once: true })]);
+      await together(w, () => [w.say("X", "steer"), w.req({ type: "abort" })]);
+      await w.say("C", undefined);
+      await w.settled(2);
+      check("corregir y detener a la vez: la corrección va delante de lo siguiente, y lo que sí le llegó no se repite", same(w.heard(), ["A", "X\n\nC"]) && w.told().filter((x) => x === "X").length === 1, { heard: w.heard(), told: w.told() });
+      await w.stop();
+    })(),
+  ]);
+}
+
 try {
+  const queue = queueTests();
+
   // 1. Un turno con permisos: git status pasa, escribir dentro del proyecto pasa (modo seguro), borrar
   //    pregunta y lo rechazamos.
   const plan = [
@@ -343,7 +558,8 @@ try {
     const why = w12.events.filter((e) => e.type === "message_end").at(-1)?.message.errorMessage ?? "";
     check("si no puede abrir ese punto, lo dice claro", /Mándalo otra vez/.test(why), { why, lost });
     await w12.turn("VERDE");
-    check("y al mandarlo otra vez lleva la transcripción", /^listo: Esta conversación la venía haciendo/.test((await w12.req({ type: "get_last_assistant_text" })).data.text));
+    const told = (await w12.req({ type: "get_last_assistant_text" })).data.text;
+    check("y al mandarlo otra vez lleva la transcripción, y tu mensaje una vez", /^listo: Esta conversación la venía haciendo[^]+Ahora sigue tú:\nVERDE$/.test(told) && told.split("VERDE").length === 2, told);
     await w12.stop();
   }
 
@@ -355,16 +571,10 @@ try {
   await w3.stop();
 
   // ─── Trabajo de fondo de Claude Code (sigue después de su `result`) ───
-  const waitFor = (fn, ms = 15_000) =>
-    new Promise((r) => {
-      const t0 = Date.now();
-      const iv = setInterval(() => (fn() || Date.now() - t0 > ms) && (clearInterval(iv), r(fn())), 50);
-    });
   const widgetOf = (w) => {
     const e = [...w.events].reverse().find((x) => x.method === "setWidget" && x.widgetKey === "pilas:subagents");
     return e ? JSON.parse(e.widgetLines[0]) : null;
   };
-  const count = (w, type) => w.events.filter((e) => e.type === type).length;
   const stoppedDenials = (w) => w.events.filter((e) => e.type === "tool_execution_end" && /se detuvo/.test(e.result?.content?.[0]?.text ?? "")).length;
 
   // 10. Comando y subagente de fondo: el turno se asienta igual; el subagente usa una herramienta fuera
@@ -642,7 +852,6 @@ try {
 
   // 18. Adjuntos (src-tauri/src/attachments.rs): la imagen que pegaste llega a Claude Code como bloque
   //     `image` (base64) en el mismo mensaje del usuario; get_state dice que ve imágenes y la conversación guarda la imagen en el formato de Pi.
-  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
   const log18 = join(dir, "stdin18.log");
   const w18 = start(["--session-id", "r-18"], [], () => ({ value: "Rechazar" }), { FAKE_CLAUDE_LOG: log18 });
   const st18 = await w18.req({ type: "get_state" });
@@ -667,6 +876,7 @@ try {
   await w18.stop();
   const saved18 = readLines(file18).filter((e) => e.type === "message" && e.message.role === "user").map((e) => e.message.content);
   check("adjuntos: la conversación guarda la imagen como la guarda Pi", saved18.some((c) => c.length === 2 && c[1].type === "image" && c[1].data === PNG && c[1].mimeType === "image/png"), saved18);
+  await queue;
 } catch (e) {
   console.log("FALLA  excepción:", e?.stack ?? e);
   fail++;

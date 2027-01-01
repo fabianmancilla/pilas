@@ -1175,6 +1175,78 @@ fn detener_con_un_permiso_abierto_en_pi() {
     });
 }
 
+/// Detener con mensajes en la fila, con el motor de verdad: siguiendo (`resume`) los lee juntos y con su imagen; sin seguir,
+/// vuelven a ti y no se cuelan con lo próximo que le escribas. El primer paso de `model` dura más que la prueba.
+/// `cargo test --lib -- --ignored detener_con_fila --nocapture`.
+async fn stop_with_queue(model: &str, env: &[(&str, String)]) {
+    use crate::attachments::{self, Attachment, NOTE_SEEN};
+    let tmp = TempDir(std::env::temp_dir().join(format!("pilas-confila-{}", new_id("d"))));
+    let repo = tmp.0.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let script: Script = Arc::new(|body: &Value| match body["messages"].as_array().and_then(|m| m.iter().rfind(|m| m["role"] == "user")) {
+        Some(last) if text_of(last).contains("Empieza") => Reply::Hang,
+        _ => Reply::Text("listo".into()),
+    });
+    let fake = fake_server_with(Duration::from_millis(30), script);
+    let agent = fake_agent(&tmp, "falso-remoto", &format!("http://127.1:{}/v1", fake.port), &[]);
+    let sees = std::fs::read_to_string(agent.join("models.json")).unwrap().replace(r#""id":"m1""#, r#""id":"m1","input":["text","image"]"#);
+    std::fs::write(agent.join("models.json"), sees).unwrap();
+    let (db, events, pool) = test_pool_env(&tmp, agent, 1, env);
+    for resume in [true, false] {
+        let task = db.task_create(&NewTask { title: "Con fila".into(), ..Default::default() }).unwrap();
+        let new_run = NewRun { task_id: task.id.clone(), model: Some(model.into()), cwd: Some(repo.to_string_lossy().into_owned()), ..Default::default() };
+        let id = pool.start(new_run, "Empieza", false).unwrap().id;
+        wait_run(&db, &id, "que trabaje", |r| r.state == RunState::Working && r.activity.is_some(), 30).await;
+        let png = Attachment { name: "captura.png".into(), data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==".into() };
+        let look = attachments::prepare(&pool.attachments_dir(), &task.id, "mira", Some(&[png])).unwrap();
+        let queued = ["y esto".to_string(), look.text.clone()];
+        pool.prompt(&id, "y esto", PromptMode::FollowUp).await.unwrap();
+        pool.prompt_with(&id, look, PromptMode::FollowUp).await.unwrap();
+
+        pool.stop_with(&id, resume).await.unwrap();
+        let next = if resume {
+            (format!("{}\n{NOTE_SEEN}", queued.join("\n\n")), 1)
+        } else {
+            assert_eq!(db.run_get(&id).unwrap().unwrap().state, RunState::Stopped);
+            pool.prompt(&id, "otra cosa", PromptMode::Prompt).await.unwrap();
+            ("otra cosa".to_string(), 0)
+        };
+        let run = wait_run(&db, &id, "que termine", |r| matches!(r.state, RunState::Review | RunState::Failed), 60).await;
+        assert_eq!(run.state, RunState::Review, "{run:?}");
+        let view = crate::sessions::read_session(std::path::Path::new(run.session_file.as_deref().unwrap())).unwrap();
+        let images = |m: &Value| m["content"].as_array().map_or(0, |c| c.iter().filter(|b| b["type"] == "image").count());
+        let read: Vec<(String, usize)> = view.messages.iter().filter(|m| m["role"] == "user").map(|m| (text_of(m), images(m))).collect();
+        assert_eq!(read, [("Empieza".to_string(), 0), next], "{model}, siguiendo: {resume}");
+        let back: Vec<String> = events.lock().unwrap().iter().filter_map(|e| match e { AppEvent::Unread { run_id, texts, .. } if *run_id == id => Some(texts.clone()), _ => None }).flatten().collect();
+        assert_eq!(back, if resume { vec![] } else { queued.to_vec() }, "{model}, siguiendo: {resume}");
+    }
+    pool.shutdown();
+}
+
+#[test]
+#[ignore = "usa Pi real con un modelo falso"]
+fn detener_con_fila_en_pi() {
+    tauri::async_runtime::block_on(stop_with_queue("falso-remoto/m1", &[]));
+}
+
+#[test]
+#[ignore = "lanza Node con un Claude Code falso"]
+fn detener_con_fila_en_claude_code() {
+    let fake = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-claude-stream.mjs");
+    let plan = json!([{"tool": "Bash", "command": "npm test", "ms": 30_000, "once": true}]);
+    let env = [("PILAS_CLAUDE_BIN", fake.to_string_lossy().into_owned()), ("FAKE_CLAUDE_PLAN", plan.to_string())];
+    tauri::async_runtime::block_on(stop_with_queue("claude-code/sonnet", &env));
+}
+
+#[test]
+#[ignore = "lanza Node con un Codex falso"]
+fn detener_con_fila_en_codex() {
+    let fake = crate::pi::engine_dir().join("scripts").join("fixtures").join("fake-codex.mjs");
+    let plan = json!([{"tool": "sleep", "ms": 30_000, "once": true}]);
+    let env = [("PILAS_CODEX_BIN", fake.to_string_lossy().into_owned()), ("FAKE_CODEX_PLAN", plan.to_string())];
+    tauri::async_runtime::block_on(stop_with_queue("codex-cli/predeterminado", &env));
+}
+
 /// «Subagente de Pilas» por el pool: Claude Code (falso) llama `mcp__pilas__subagente` con un modelo de
 /// Pi (el servidor falso); Rust le pasó al trabajador cómo lanzar Pi y los modelos (pi.rs › subagent_env),
 /// el Pi del subagente pide su turno al repartidor, contesta, Claude recibe el texto y lo que costó el
