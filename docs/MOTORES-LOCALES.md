@@ -353,7 +353,7 @@ Lo que antes hacía a mano en §5–§8, ahora en Equipo › Modelos › «Dar d
 1. **De dónde viene**: organización o cuenta personal en Hugging Face (cuenta personal = pregunta) y SHA-256 de cada parte contra el `lfs.oid` publicado (`sha2` optimizado también en el build de desarrollo: 5 GB en ~5 s).
 2. **Leer el archivo**: arquitectura, contexto de entrenamiento, plantilla (herramientas, razonamiento), lector de imágenes al lado, capas MTP (`<arq>.nextn_predict_layers`).
 3. **Ajustes recomendados**: `general.sampling.*` del GGUF o `generation_config.json` del modelo base.
-4. **Medir**: memoria real (contadores de GPU por proceso) a 8K y 32K → contexto más grande que cabe en 3/4 de la GPU; referencia sin acelerar con probabilidades; n-gramas, MTP 1–3 (si trae capas) y el borrador que ya tenga; se elige la más rápida que escribe lo mismo (o difiere solo en casi empates) y gana ≥5 %.
+4. **Medir**: memoria real (contadores de GPU por proceso) a 8K y 32K → contexto más grande que cabe en 3/4 de la GPU; referencia sin acelerar con probabilidades (la primera vuelta de un servidor recién abierto, igual que cada aceleración: en la segunda, Qwen4 redondea distinto); n-gramas (su rapidez, en otro servidor recién abierto: su caché guarda la respuesta anterior y acierta de más), MTP 1–3 (si trae capas) y el borrador que tenga o haya tenido (a su profundidad y, si escribe lo mismo, a 3 y a 7); se elige la más rápida que escribe lo mismo (o difiere solo en casi empates, token por token) y gana ≥5 %.
 5. **Una tarea corta**: llamada a una herramienta y respuesta con lo que devolvió.
 
 Primeras mediciones con el flujo (ROCm b1404):

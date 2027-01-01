@@ -32,6 +32,22 @@ pub fn children(pid: u32) -> Vec<u32> {
     out
 }
 
+/// Cuánta memoria le queda a Windows por prometer, en MB: la RAM más el archivo de paginación, menos lo que ya
+/// pidieron los programas (también lo que va a la GPU). En cero, cualquier programa que pida más falla o se congela,
+/// aunque quede RAM libre. `None` fuera de Windows: macOS no tiene ese tope.
+pub fn commit_free_mb() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: la estructura es propia y lleva su tamaño.
+        unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+        Some(m.ullAvailPageFile >> 20)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Memoria de GPU (dedicada, compartida) en MB que suman esos procesos; `None` si no se pudo leer.
 #[cfg(windows)]
 pub fn usage_mb(pids: &[u32]) -> Option<(u64, u64)> {

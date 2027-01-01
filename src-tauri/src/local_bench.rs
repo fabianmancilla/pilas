@@ -9,9 +9,11 @@
 //! 3. **Ajustes recomendados**: los que trae el GGUF (`general.sampling.*`) o el
 //!    `generation_config.json` del modelo base; si no, los de llama.cpp.
 //! 4. **Medir**: cuánto contexto cabe (memoria real de la GPU a dos tamaños) y cada aceleración que
-//!    aplica (n-gramas, MTP del propio archivo, borrador si ya tiene uno), comparando el texto con el de
-//!    sin acelerar en modo determinista: solo se elige una que escribe lo mismo (o difiere únicamente
-//!    donde dos tokens eran casi igual de probables).
+//!    aplica (n-gramas, MTP del propio archivo a 1–3 por paso, el borrador que tiene o que tuvo —a su
+//!    profundidad y, si escribe lo mismo, a 3 y a 7—), comparando el texto con el de sin acelerar en modo
+//!    determinista: solo se elige una que escribe lo mismo (o difiere únicamente donde dos tokens eran casi
+//!    igual de probables). Sin acelerar y cada aceleración se comparan en la primera vuelta de un servidor
+//!    recién abierto: en la segunda, con la pregunta ya leída, algunos modelos (Qwen4) redondean distinto.
 //! 5. **Una tarea corta**: pide usar una herramienta y responder con lo que devolvió.
 //!
 //! Los que corren en un motor para ellos solos no comparan aceleraciones: se encienden como van a correr y se mide
@@ -23,7 +25,7 @@
 //! descarga lo que tenga el router): un solo modelo pesado a la vez.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io::{BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -333,6 +335,7 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
     let file_mb = files.iter().map(|f| crate::gguf::in_memory_bytes(f)).sum::<u64>() * 11 / 10 >> 20;
     let _turn = take_turn(job, pool, &engine, file_mb)?;
     let _ = engine.unload_all();
+    wait_commit(job, file_mb)?;
     // Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada); en Mac,
     // el tope de Metal (platform/macos.rs). Los 16 GB solo si el sistema no lo dice.
     let total_mb = crate::gpumem::main_gpu().map(|g| g.dedicated_mb + g.shared_mb).or_else(crate::gpumem::dedicated_total_mb).unwrap_or(16 * 1024);
@@ -367,12 +370,17 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         s.memory_mb()
     };
     job.check()?;
-    job.set(3, "corriendo", Some(format!("sin acelerar, {}K de contexto: escribiendo 3 respuestas de prueba…", c_ref / 1024)));
+    job.set(3, "corriendo", Some(format!("sin acelerar, {}K de contexto: escribiendo dos veces 3 respuestas de prueba…", c_ref / 1024)));
     let ref_server = Server::start(&base, c_ref, &BTreeMap::new(), None, &log_dir, job)?;
     let m_ref = ref_server.memory_mb();
-    let ref_run = ref_server.generate(job, false)?;
-    // Las probabilidades de cada token (para juzgar si una diferencia es un casi empate).
+    // La referencia con la que se juzga cada aceleración es la primera vuelta de un servidor recién abierto,
+    // como la de cada aceleración. En la segunda vuelta la pregunta ya está leída y algunos modelos redondean
+    // distinto (Qwen4 cambia una respuesta donde dudaba 0.78: sin acelerar no pasaba su propia prueba; con
+    // `"cache_prompt": false` pasa igual). Pedir probabilidades no cambia el texto, pero baja la rapidez
+    // medida (un 10 %): la de escribir sale de la segunda vuelta, sin ellas; la de leer, de la primera,
+    // porque la segunda reutiliza lo leído.
     let ref_probs = ref_server.generate(job, true)?;
+    let ref_run = ref_server.generate(job, false)?;
     drop(ref_server);
     job.push(Prueba { nombre: format!("Sin acelerar · {}K", c_ref / 1024), escribe: Some(ref_run.speed), memoria_mb: Some(m_ref), texto: "referencia".into(), contexto: Some(c_ref), ..Default::default() });
     let per_token = (m_ref.saturating_sub(m_small)) as f64 / (c_ref.saturating_sub(c_small)).max(1) as f64;
@@ -398,12 +406,15 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         if mem > budget {
             return Err(format!("con {}K de contexto ocupa {}: no deja memoria para {}", context / 1024, gb(mem), crate::platform::NAME));
         }
-        let r = s.generate(job, false)?;
         let probs = s.generate(job, true)?;
-        job.push(Prueba { nombre: format!("Contexto de {}K", context / 1024), escribe: Some(r.speed), memoria_mb: Some(mem), texto: compare(&ref_run, &probs.texts_as_run()), contexto: Some(context), ..Default::default() });
-        (probs, r.speed, mem, r.read)
+        let r = s.generate(job, false)?;
+        let read = probs.read;
+        // Contra la primera vuelta de 32K: la segunda redondea distinto.
+        job.push(Prueba { nombre: format!("Contexto de {}K", context / 1024), escribe: Some(r.speed), memoria_mb: Some(mem), texto: compare_with_probs(&ref_probs, &probs), contexto: Some(context), ..Default::default() });
+        (probs, r.speed, mem, read)
     } else {
-        (ref_probs, ref_run.speed, m_ref, ref_run.read)
+        let read = ref_probs.read;
+        (ref_probs, ref_run.speed, m_ref, read)
     };
 
     // Aceleraciones que aplican a este modelo.
@@ -415,33 +426,47 @@ fn run(job: &Job, pool: &Arc<crate::pool::Pool>, path: &Path, existing: Option<L
         }
     }
     if let Some(m) = &existing {
-        if let Some(draft) = &m.borrador {
-            let mut a: BTreeMap<String, Value> = m.ajustes.iter().filter(|(k, _)| k.starts_with("spec-")).map(|(k, v)| (k.clone(), v.clone())).collect();
-            a.entry("spec-type".into()).or_insert(json!("draft"));
-            candidates.push(("Borrador".into(), a, Some(draft.clone())));
+        if let Some((draft, a)) = draft_to_try(m) {
+            candidates.push(("Borrador".into(), a, Some(draft)));
         }
     }
     let mut best: (String, BTreeMap<String, Value>, Option<String>, f64, u64) = ("Sin acelerar".into(), BTreeMap::new(), None, base_speed, base_mem);
-    for (name, args, draft) in candidates {
+    let mut queue: VecDeque<_> = candidates.into();
+    while let Some((name, args, draft)) = queue.pop_front() {
         job.check()?;
         job.set(3, "corriendo", Some(format!("probando {name}…")));
-        let server = match Server::start(&base, context, &args, draft.as_deref(), &log_dir, job) {
-            Ok(s) => s,
+        // Las n-gramas proponen a partir de lo que el servidor ya leyó: en la segunda vuelta su caché tiene
+        // la respuesta anterior y aciertan de más (Qwen4: 50 → 62 → 110 t/s; `cache_prompt: false` no la
+        // limpia). Su rapidez se mide en un servidor recién abierto; los borradores no dependen de eso.
+        let reopen = args.get("spec-type").and_then(Value::as_str).is_some_and(|t| t.contains("ngram"));
+        let start = || Server::start(&base, context, &args, draft.as_deref(), &log_dir, job);
+        let (mem, probs, r) = match two_passes(reopen, start, Server::memory_mb, |s, probs| s.generate(job, probs))? {
+            Ok(measured) => measured,
             Err(e) => {
                 if job.stopped() {
                     return Err(e);
                 }
-                job.push(Prueba { nombre: name, texto: "no_hay".into(), nota: Some(short(&e)), ..Default::default() });
+                job.push(did_not_open(name, &e, args, draft));
                 continue;
             }
         };
-        let mem = server.memory_mb();
-        let r = server.generate(job, false)?;
-        drop(server);
-        let verdict = compare_with_probs(&reference, &r);
+        let verdict = compare_with_probs(&reference, &probs);
         let ok = matches!(verdict.as_str(), "identico" | "empate");
         let nota = (!ok).then(|| "escribe distinto: se descarta".to_string());
         job.push(Prueba { nombre: name.clone(), escribe: Some(r.speed), memoria_mb: Some(mem), texto: verdict, nota, contexto: Some(context), ajustes: Some(args.clone()), borrador: draft.clone(), ..Default::default() });
+        // Con el borrador aceptado, otras dos profundidades: la que más rinde depende del borrador y del equipo
+        // (DFlash2 propone como máximo 7). Cada una se juzga por su texto y solo desplaza a la elegida si es
+        // 5 % más rápida.
+        if ok && name == "Borrador" {
+            let n = args.get("spec-draft-n-max").and_then(Value::as_u64).unwrap_or(0);
+            for other in [3u64, 7] {
+                if other != n {
+                    let mut a = args.clone();
+                    a.insert("spec-draft-n-max".into(), json!(other));
+                    queue.push_back((format!("Borrador, {other} por paso"), a, draft.clone()));
+                }
+            }
+        }
         if ok && r.speed > best.3 * 1.05 && mem <= budget {
             best = (name, args, draft, r.speed, mem);
         }
@@ -698,7 +723,7 @@ fn measure_as_it_runs(job: &Job, pool: &Arc<crate::pool::Pool>, model: &LocalMod
         (Some(n), Thinking::ReasoningEffort) if !n.is_empty() => n[0].clone(),
         _ => "none".into(),
     };
-    let server = Server::launch(cmd, port, thinking, effort, &std::env::temp_dir(), job)?;
+    let server = Server::launch(cmd, port, thinking, effort, &std::env::temp_dir(), job, false)?;
     let took = t0.elapsed().as_secs();
     job.set(3, "corriendo", Some(format!("encendió en {took} s; escribiendo 3 respuestas de prueba…")));
     let result = server.generate(job, false)?;
@@ -734,6 +759,9 @@ fn today() -> String {
 
 /// Espera el turno de modelo local: que quepa y que ninguna tarea ni prueba use otro.
 fn take_turn(job: &Job, pool: &Arc<crate::pool::Pool>, engine: &crate::local::LocalEngine, need_mb: u64) -> Result<Turn, String> {
+    if let Some(e) = never_fits(need_mb, crate::local::gpu_room_mb()) {
+        return Err(e);
+    }
     loop {
         job.check()?;
         let users = pool.local_users();
@@ -750,6 +778,81 @@ fn take_turn(job: &Job, pool: &Arc<crate::pool::Pool>, engine: &crate::local::Lo
         job.set(3, "corriendo", Some(format!("esperando a que termine {who} (un modelo local a la vez)…")));
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// El borrador que hay que probar y sus ajustes `spec-*`: el que tiene el modelo, o el que tuvo. Si una medición anterior
+/// lo descartó o no pudo abrirlo, «Medir otra vez» vuelve a probarlo con lo que anotó su renglón de aquella medición.
+fn draft_to_try(m: &LocalModel) -> Option<(String, BTreeMap<String, Value>)> {
+    let spec = |a: &BTreeMap<String, Value>| a.iter().filter(|(k, _)| k.starts_with("spec-")).map(|(k, v)| (k.clone(), v.clone())).collect::<BTreeMap<_, _>>();
+    let (draft, mut a) = match &m.borrador {
+        Some(d) => (d.clone(), spec(&m.ajustes)),
+        None => {
+            let had = m.medicion.as_ref()?.pruebas.iter().find(|p| p.borrador.is_some())?;
+            (had.borrador.clone()?, had.ajustes.as_ref().map(spec).unwrap_or_default())
+        }
+    };
+    a.entry("spec-type".into()).or_insert(json!("draft"));
+    Some((draft, a))
+}
+
+/// El renglón de una aceleración que no abrió. Guarda con qué se intentó: pudo faltar memoria solo en ese momento, y sin
+/// eso `draft_to_try` no sabría qué borrador volver a probar.
+fn did_not_open(name: String, why: &str, args: BTreeMap<String, Value>, draft: Option<String>) -> Prueba {
+    Prueba { nombre: name, texto: "no_hay".into(), nota: Some(short(why)), ajustes: Some(args), borrador: draft, ..Default::default() }
+}
+
+/// Las dos vueltas de una aceleración: memoria, respuestas de la primera (con probabilidades, para comparar token por token
+/// con la referencia, que también es una primera vuelta) y de la segunda (sin ellas: pedirlas baja un 10 % la rapidez).
+/// `reopen`: la segunda, en otro servidor recién abierto. `Ok(Err(…))`: alguno no abrió; se descarta esta aceleración y lo
+/// ya medido sigue valiendo.
+#[allow(clippy::type_complexity)]
+fn two_passes<S>(reopen: bool, start: impl Fn() -> Result<S, String>, memory: impl Fn(&S) -> u64, generate: impl Fn(&S, bool) -> Result<RunResult, String>) -> Result<Result<(u64, RunResult, RunResult), String>, String> {
+    let mut server = match start() {
+        Ok(s) => s,
+        Err(e) => return Ok(Err(e)),
+    };
+    let mem = memory(&server);
+    let probs = generate(&server, true)?;
+    if reopen {
+        // Primero se cierra: dos a la vez no caben.
+        drop(server);
+        server = match start() {
+            Ok(s) => s,
+            Err(e) => return Ok(Err(e)),
+        };
+    }
+    let speed = generate(&server, false)?;
+    Ok(Ok((mem, probs, speed)))
+}
+
+/// Por qué no tiene caso esperar: ni con la GPU desocupada cabría (`room_mb`; `None` = no se sabe).
+fn never_fits(need_mb: u64, room_mb: Option<u64>) -> Option<String> {
+    let room = room_mb.filter(|room| need_mb > *room)?;
+    Some(format!("no cabe en este equipo: necesita unos {} y la GPU, desocupada, le deja {} a un modelo. Prueba una versión más comprimida", gb(need_mb), gb(room)))
+}
+
+/// Lo que se le deja a Windows por repartir al cargar un modelo (lo mismo que pide bench/motores/banco.mjs).
+const COMMIT_ROOM_MB: u64 = 8 * 1024;
+/// Con menos que esto mientras carga, se apaga: la ventana de Pilas ya se congeló con 0 (31 dic, Flash-Next de 39 GB).
+const COMMIT_MIN_MB: u64 = 2 * 1024;
+
+/// Por qué no se carga un modelo de `need_mb` con `free_mb` por repartir (`None` = sí se puede, o no se sabe).
+fn commit_short(need_mb: u64, free_mb: Option<u64>) -> Option<String> {
+    let free = free_mb.filter(|free| *free < need_mb + COMMIT_ROOM_MB)?;
+    Some(format!("no lo cargo porque {name} se quedaría sin memoria y Pilas podría congelarse: con su margen hacen falta {} y quedan {} (RAM más archivo de paginación). Cierra programas, amplía el archivo de paginación o prueba una versión más comprimida", gb(need_mb + COMMIT_ROOM_MB), gb(free), name = crate::platform::NAME))
+}
+
+/// Revisa `commit_short`, con unos segundos para que se suelte el modelo que se acaba de descargar.
+fn wait_commit(job: &Job, need_mb: u64) -> Result<(), String> {
+    let t0 = Instant::now();
+    while let Some(e) = commit_short(need_mb, crate::gpumem::commit_free_mb()) {
+        job.check()?;
+        if t0.elapsed() > Duration::from_secs(15) {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Ok(())
 }
 
 /// Suelta el turno de modelo local al terminar (también si falla o se detiene).
@@ -960,12 +1063,6 @@ struct RunResult {
     tokens: Vec<Vec<(String, f64)>>,
 }
 
-impl RunResult {
-    fn texts_as_run(&self) -> RunResult {
-        RunResult { speed: self.speed, read: self.read, texts: self.texts.clone(), tokens: vec![] }
-    }
-}
-
 const PROMPTS: [&str; 3] = [
     "Agrega validación de entradas y comentarios breves en español a este archivo. Devuelve el archivo completo, sin explicar nada más.\n\n```js\nexport function total(items) {\n  let sum = 0;\n  for (const item of items) {\n    sum += item.precio * item.cantidad;\n  }\n  return Math.round(sum * 100) / 100;\n}\n\nexport function descuento(total, codigo) {\n  if (codigo === \"HOLA10\") return total * 0.9;\n  if (codigo === \"HOLA20\") return total * 0.8;\n  return total;\n}\n\nexport function envio(total, destino) {\n  if (destino === \"local\") return total >= 500 ? 0 : 49;\n  if (destino === \"nacional\") return total >= 1000 ? 0 : 129;\n  return 349;\n}\n\nexport function resumen(items, codigo, destino) {\n  const t = total(items);\n  const d = descuento(t, codigo);\n  const e = envio(d, destino);\n  return { subtotal: t, conDescuento: d, envio: e, total: d + e };\n}\n```",
     "Explica en cinco viñetas qué es una condición de carrera y cómo evitarla en Node.js.",
@@ -991,11 +1088,11 @@ impl Server {
         }
         cmd.current_dir(base.exe.parent().unwrap_or(Path::new(".")));
         let effort = base.niveles.as_ref().and_then(|n| n.first().cloned()).unwrap_or_else(|| "none".into());
-        Self::launch(cmd, port, base.thinking, effort, log_dir, job)
+        Self::launch(cmd, port, base.thinking, effort, log_dir, job, true)
     }
 
-    /// Enciende `cmd` y espera a que conteste.
-    fn launch(mut cmd: Command, port: u16, thinking: Thinking, effort: String, log_dir: &Path, job: &Job) -> Result<Server, String> {
+    /// Enciende `cmd` y espera a que conteste. `guard`: lo apaga si deja a Windows sin memoria mientras carga.
+    fn launch(mut cmd: Command, port: u16, thinking: Thinking, effort: String, log_dir: &Path, job: &Job, guard: bool) -> Result<Server, String> {
         let log = std::fs::File::create(log_dir.join(format!("pilas-medir-{port}.log"))).map_err(|e| e.to_string())?;
         let log2 = log.try_clone().map_err(|e| e.to_string())?;
         cmd.stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log2));
@@ -1018,6 +1115,9 @@ impl Server {
             }
             if t0.elapsed() > Duration::from_secs(600) {
                 return Err("el modelo tardó más de 10 min en cargar".into());
+            }
+            if let Some(free) = crate::gpumem::commit_free_mb().filter(|free| guard && *free < COMMIT_MIN_MB) {
+                return Err(format!("detuve la carga: dejaba a {} con {} de memoria por repartir, y así se congelan los programas. Prueba una versión más comprimida", crate::platform::NAME, gb(free)));
             }
             std::thread::sleep(Duration::from_millis(400));
         }
@@ -1135,45 +1235,38 @@ fn why_failed(log: &str) -> String {
     line.rsplit("error: ").next().unwrap_or(line).trim().to_string()
 }
 
-/// Compara textos: `identico` o `cambia` (sin probabilidades).
-fn compare(reference: &RunResult, other: &RunResult) -> String {
-    if reference.texts == other.texts {
-        "identico".into()
-    } else {
-        "cambia".into()
+/// Casi empate: el 1.º y el 2.º token estaban a menos de esto (logprob) en la referencia. Es lo que
+/// docs/MOTORES-LOCALES.md («Calidad») da por ruido del motor al activar MTP o cambiar de ROCm a Vulkan:
+/// ahí las divergencias midieron hasta 0.24 (IQ4) y solo en IQ3_XXS llegaron a 0.63. Con 0.15, « un»
+/// contra « una» (0.27) salía «cambia».
+const NEAR_TIE: f64 = 0.3;
+
+/// En qué token se separan dos respuestas y cuánto dudaba la referencia ahí (su 1.º token contra su 2.º).
+/// `None` si escribieron lo mismo; si una se queda al inicio de la otra, se separa donde una acaba (duda
+/// infinita: cambia).
+fn divergence(reference: &[(String, f64)], other: &[(String, f64)]) -> Option<(usize, f64)> {
+    for (i, (r, o)) in reference.iter().zip(other).enumerate() {
+        if r.0 != o.0 {
+            return Some((i, r.1));
+        }
     }
+    (reference.len() != other.len()).then_some((reference.len().min(other.len()), f64::INFINITY))
 }
 
-/// Casi empate: el 1.º y el 2.º token estaban a menos de esto (logprob) en la referencia.
-const NEAR_TIE: f64 = 0.15;
-
-/// `identico`, `empate` (se separa justo donde la referencia dudaba entre dos tokens) o `cambia`.
+/// `identico`, `empate` (se separa justo donde la referencia dudaba entre dos tokens) o `cambia`. Compara token
+/// por token, con los tokens de las dos: por letras, « un» + « archivo» contra « una» + « …» parece que
+/// cambió « archivo» (donde la referencia estaba segura), cuando quien cambió fue « un».
 fn compare_with_probs(reference: &RunResult, other: &RunResult) -> String {
     let mut tie = false;
     for (i, (a, b)) in reference.texts.iter().zip(&other.texts).enumerate() {
-        // Lo primero que cambia: lo que sigue es consecuencia.
-        let Some((a, b)) = a.iter().zip(b).find(|(a, b)| a != b) else { continue };
-        let Some(tokens) = reference.tokens.get(i) else { return "cambia".into() };
-        // Los tokens traen también las marcas del modelo («<|channel|>…») y, antes de la respuesta, el razonamiento.
-        let raw: String = tokens.iter().map(|(t, _)| t.as_str()).collect();
-        let head: String = a.chars().take(24).collect();
-        let start = raw.find(&head).map(|n| raw[..n].chars().count()).unwrap_or(0);
-        let at = start + a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
-        // El token de la referencia donde empieza la diferencia.
-        let mut pos = 0usize;
-        let mut margin = f64::INFINITY;
-        for (tok, m) in tokens {
-            let len = tok.chars().count();
-            if pos + len > at {
-                margin = *m;
-                break;
-            }
-            pos += len;
+        if a == b {
+            continue;
         }
-        if margin < NEAR_TIE {
-            tie = true;
-        } else {
-            return "cambia".into();
+        let (Some(ra), Some(rb)) = (reference.tokens.get(i), other.tokens.get(i)) else { return "cambia".into() };
+        // Lo primero que cambia: lo que sigue es consecuencia.
+        match divergence(ra, rb) {
+            Some((_, m)) if m < NEAR_TIE => tie = true,
+            _ => return "cambia".into(),
         }
     }
     if tie {
@@ -1191,18 +1284,89 @@ mod tests {
         RunResult { speed: 1.0, read: 1.0, texts: texts.iter().map(|s| s.split_once('|').map(|(r, c)| [r.to_string(), c.to_string()]).unwrap_or_else(|| [String::new(), s.to_string()])).collect(), tokens: tokens.into_iter().map(|v| v.into_iter().map(|(t, m)| (t.to_string(), m)).collect()).collect() }
     }
 
+    /// Un borrador que no abrió (pudo faltar memoria en ese momento) se vuelve a probar al medir otra vez, aunque hayas
+    /// aceptado la medición y el modelo ya no lo tenga.
+    #[test]
+    fn un_borrador_que_no_abrio_se_vuelve_a_probar() {
+        let spec = BTreeMap::from([("spec-type".to_string(), json!("draft-dflash2")), ("spec-draft-n-max".into(), json!(5))]);
+        let mut m = LocalModel { borrador: Some("C:/m/d.gguf".into()), ajustes: spec.clone(), ..Default::default() };
+        m.ajustes.insert("temp".into(), json!(0.7));
+        let (draft, args) = draft_to_try(&m).expect("el que tiene");
+        assert_eq!((draft.as_str(), &args), ("C:/m/d.gguf", &spec), "solo sus ajustes spec-*");
+
+        let row = did_not_open("Borrador".into(), "detuve la carga", args, Some(draft));
+        assert_eq!((row.texto.as_str(), row.nota.as_deref(), row.elegida), ("no_hay", Some("detuve la carga"), false));
+        let after = LocalModel { medicion: Some(Medicion { pruebas: vec![did_not_open("n-gramas".into(), "x", BTreeMap::new(), None), row], ..Default::default() }), ..Default::default() };
+        // Como queda en modelos.json.
+        let after: LocalModel = serde_json::from_str(&serde_json::to_string(&after).unwrap()).unwrap();
+        assert_eq!(draft_to_try(&after), Some(("C:/m/d.gguf".into(), spec)));
+        assert_eq!(draft_to_try(&LocalModel::default()), None);
+    }
+
+    /// Si un servidor no abre, sea el primero o el segundo, se descarta esa aceleración y la medición sigue.
+    #[test]
+    fn si_no_reabre_la_medicion_sigue() {
+        use std::cell::{Cell, RefCell};
+        /// Abre hasta `limit` servidores y apunta cada vuelta: en qué servidor y si pidió probabilidades.
+        fn go(reopen: bool, limit: u32) -> (Result<Result<u64, String>, String>, Vec<(u32, bool)>) {
+            let (opened, passes) = (Cell::new(0), RefCell::new(vec![]));
+            let start = || {
+                if opened.get() == limit {
+                    return Err("sin memoria".to_string());
+                }
+                opened.set(opened.get() + 1);
+                Ok(opened.get())
+            };
+            let r = two_passes(reopen, start, |_| 7, |s, probs| {
+                passes.borrow_mut().push((*s, probs));
+                Ok(run(&["hola"], vec![]))
+            });
+            (r.map(|r| r.map(|(mem, _, _)| mem)), passes.into_inner())
+        }
+        assert_eq!(go(true, 2), (Ok(Ok(7)), vec![(1, true), (2, false)]), "n-gramas: cada vuelta en su servidor");
+        assert_eq!(go(false, 1), (Ok(Ok(7)), vec![(1, true), (1, false)]), "las demás, en el mismo");
+        assert_eq!(go(true, 0), (Ok(Err("sin memoria".into())), vec![]));
+        assert_eq!(go(true, 1), (Ok(Err("sin memoria".into())), vec![(1, true)]), "no reabrió: no tira lo ya medido");
+    }
+
+    #[test]
+    fn lo_que_nunca_cabe_no_espera() {
+        assert_eq!(never_fits(41_000, Some(46_000)), None, "cabe: si está ocupada, espera");
+        assert_eq!(never_fits(71_000, None), None, "sin medición de la GPU no se rechaza");
+        let e = never_fits(71_000, Some(46_000)).expect("ni desocupada");
+        assert!(e.starts_with("no cabe en este equipo") && e.contains("69.3 GB") && e.contains("44.9 GB"), "{e}");
+    }
+
+    #[test]
+    fn no_deja_a_windows_sin_memoria() {
+        assert!(commit_short(41_150, Some(44_184)).is_some_and(|e| e.contains("48.2 GB") && e.contains("43.1 GB")), "lo que congeló a Pilas");
+        assert_eq!(commit_short(26_074, Some(44_184)), None, "Qwen4 cabe con margen");
+        assert_eq!(commit_short(41_150, None), None, "donde no hay tope no se rechaza");
+        assert_eq!(crate::gpumem::commit_free_mb().is_some(), cfg!(windows));
+    }
+
     #[test]
     fn juzgar_diferencias() {
         let reference = run(&["hola mundo", "dos"], vec![vec![("hola", 5.0), (" mundo", 0.05)], vec![("dos", 3.0)]]);
         assert_eq!(compare_with_probs(&reference, &run(&["hola mundo", "dos"], vec![])), "identico");
-        assert_eq!(compare_with_probs(&reference, &run(&["hola gente", "dos"], vec![])), "empate", "difiere donde la referencia dudaba");
-        assert_eq!(compare_with_probs(&reference, &run(&["adios", "dos"], vec![])), "cambia", "difiere donde estaba segura");
-        // Con razonamiento y marcas del modelo: la posición se busca en lo que de verdad escribió.
+        assert_eq!(compare_with_probs(&reference, &run(&["hola gente", "dos"], vec![vec![("hola", 5.0), (" gente", 0.02)], vec![("dos", 3.0)]])), "empate", "difiere donde la referencia dudaba");
+        assert_eq!(compare_with_probs(&reference, &run(&["adios", "dos"], vec![vec![("adios", 6.0)], vec![("dos", 3.0)]])), "cambia", "difiere donde estaba segura");
+        // Con razonamiento y marcas del modelo: se comparan los tokens, no las letras.
         let thinks = run(&["pienso algo|digo esto"], vec![vec![("<|channel|>", 9.0), ("pienso", 5.0), (" algo", 0.05), ("<|message|>", 9.0), ("digo", 4.0), (" esto", 0.02)]]);
         assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|digo esto"], vec![])), "identico");
-        assert_eq!(compare_with_probs(&thinks, &run(&["pienso mucho|digo otra cosa"], vec![])), "empate", "dudaba al razonar");
-        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|digo aquello"], vec![])), "empate", "dudaba al contestar");
-        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|callo"], vec![])), "cambia");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso mucho|digo otra cosa"], vec![vec![("<|channel|>", 9.0), ("pienso", 5.0), (" mucho", 0.02), ("<|message|>", 9.0), ("digo", 4.0), (" otra", 0.02), (" cosa", 0.03)]])), "empate", "dudaba al razonar");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|digo aquello"], vec![vec![("<|channel|>", 9.0), ("pienso", 5.0), (" algo", 0.05), ("<|message|>", 9.0), ("digo", 4.0), (" aquello", 0.02)]])), "empate", "dudaba al contestar");
+        assert_eq!(compare_with_probs(&thinks, &run(&["pienso algo|callo"], vec![vec![("<|channel|>", 9.0), ("pienso", 5.0), (" algo", 0.05), ("<|message|>", 9.0), ("callo", 4.0)]])), "cambia");
+        // « un» contra « una»: una es el comienzo de la otra. Por letras la diferencia caía en « archivo»
+        // (segura, 8.35); por token cae en « un», donde dudaba (0.27).
+        let un = run(&["busca un archivo"], vec![vec![("busca", 5.0), (" un", 0.27), (" archivo", 8.35)]]);
+        let una = run(&["busca una carpeta"], vec![vec![("busca", 5.0), (" una", 0.27), (" carpeta", 8.35)]]);
+        assert_eq!(divergence(&un.tokens[0], &una.tokens[0]), Some((1, 0.27)));
+        assert_eq!(compare_with_probs(&un, &una), "empate");
+        // Que el token anterior dudara no disculpa que cambie el siguiente, donde estaba segura.
+        assert_eq!(compare_with_probs(&un, &run(&["busca un carpeta"], vec![vec![("busca", 5.0), (" un", 0.27), (" carpeta", 8.35)]])), "cambia");
+        // Una respuesta que se queda corta donde la otra sigue: cambia.
+        assert_eq!(compare_with_probs(&un, &run(&["busca un"], vec![vec![("busca", 5.0), (" un", 0.27)]])), "cambia");
     }
 
     #[test]
@@ -1318,6 +1482,90 @@ mod tests {
                 http(port, &key, "POST", "/v1/chat/completions", Some(&body), Duration::from_secs(400)).unwrap();
                 assert!(crate::local::tests::own_engines() > 0);
             }
+            eng.stop();
+            let t0 = Instant::now();
+            while eng.running() || crate::local::tests::own_engines() > 0 {
+                assert!(t0.elapsed() < Duration::from_secs(25), "quedó un motor encendido");
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        });
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// «Medir otra vez» con el motor real y un modelo ya dado de alta (`PILAS_PRUEBA_MODELO`: su id en el registro).
+    /// Copia el registro de `PILAS_MOTORES_DIR` (o `~/.pilas/motores`) a una carpeta temporal: el de verdad no
+    /// cambia. Escribe la propuesta a `PILAS_PRUEBA_SALIDA/<id>.json`, con sus renglones. Comprueba que un
+    /// borrador que la medición guardada probó (aunque el modelo ya no lo tenga) se vuelve a probar, que se elige
+    /// si escribe lo mismo, y que ningún renglón de contexto sale «cambia».
+    /// `PILAS_PRUEBA_MODELO=… PILAS_PRUEBA_SALIDA=… cargo test --lib -- --ignored remedir_real --nocapture`
+    #[test]
+    #[ignore = "usa el motor real y un modelo (PILAS_PRUEBA_MODELO)"]
+    fn remedir_real() {
+        use crate::db::{Db, Paths};
+        use crate::pool::{Pool, PoolConfig, Sink};
+        let id = std::env::var("PILAS_PRUEBA_MODELO").expect("falta PILAS_PRUEBA_MODELO");
+        let motores = crate::local::motores_dir().expect("falta la carpeta de motores");
+        assert_eq!(crate::local::tests::llama_servers(), 0, "cierra los llama-server que estén corriendo antes de la prueba");
+        let tmp = std::env::temp_dir().join(format!("pilas-remide-{}", std::process::id()));
+        let (agent, registry) = (tmp.join("agent"), tmp.join("registro"));
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(&registry).unwrap();
+        for f in ["modelos.json", "manifiesto.json", "actual.json"] {
+            std::fs::copy(motores.join(f), registry.join(f)).unwrap_or_else(|e| panic!("copiar {f}: {e}"));
+        }
+        tauri::async_runtime::block_on(async {
+            let eng = crate::local::prepare_with(&agent, &registry, &motores);
+            assert!(eng.exe().is_some(), "falta el motor en {}", motores.display());
+            crate::local::set_global(eng.clone());
+            let existing = eng.registry().modelos.into_iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} no está dado de alta"));
+            let had = existing.medicion.as_ref().and_then(|c| c.pruebas.iter().find(|p| p.borrador.is_some())).expect("la medición guardada no tiene borrador que volver a probar");
+            let fecha = existing.medicion.as_ref().map(|c| c.fecha.as_str()).unwrap_or("?");
+            eprintln!("{}: hoy {} borrador; la medición del {} probó {}", existing.nombre, if existing.borrador.is_some() { "tiene" } else { "no tiene" }, fecha, had.borrador.as_deref().unwrap_or("?"));
+            let db = Arc::new(Db::open_in_memory(Paths { projects_dir: tmp.join("Pilas"), backups_dir: None }).unwrap());
+            let sink: Sink = Arc::new(|_| {});
+            let pool = Pool::new(db, PoolConfig::new(crate::pi::engine_dir(), agent.clone()), sink);
+            let job = Arc::new(Job {
+                view: Mutex::new(JobView {
+                    ruta: existing.archivo.clone(),
+                    nombre: existing.nombre.clone(),
+                    remide: Some(id.clone()),
+                    estado: "corriendo".into(),
+                    pasos: TITLES.iter().map(|t| Step { titulo: (*t).into(), estado: "espera".into(), detalle: None }).collect(),
+                    pruebas: vec![],
+                    propuesta: None,
+                    inicio: 0,
+                }),
+                stop: AtomicBool::new(false),
+                answer: Mutex::new(None),
+            });
+            let t0 = Instant::now();
+            let (j, p, m) = (job.clone(), pool.clone(), existing.clone());
+            let path = PathBuf::from(&m.archivo);
+            let result = tokio::task::spawn_blocking(move || super::run_in_its_engine(&j, &p, &path, Some(m))).await.unwrap();
+            let v = job.view.lock().unwrap().clone();
+            for s in &v.pasos {
+                eprintln!("[{}] {}: {}", s.estado, s.titulo, s.detalle.as_deref().unwrap_or(""));
+            }
+            for t in &v.pruebas {
+                eprintln!("  prueba: {} · {:?} t/s · {:?} MB · {}{}{}", t.nombre, t.escribe.map(|x| (x * 10.0).round() / 10.0), t.memoria_mb, t.texto, if t.elegida { " (elegida)" } else { "" }, t.ajustes.as_ref().map(|a| format!(" {}", a.iter().map(|(k, v)| format!("{k}={}", crate::local::ini_value(v))).collect::<Vec<_>>().join(" "))).unwrap_or_default());
+            }
+            eprintln!("midió en {:.0} s", t0.elapsed().as_secs_f64());
+            result.unwrap();
+            assert!(v.pasos[..4].iter().all(|s| s.estado == "ok"), "los cuatro primeros pasos, bien: {:?}", v.pasos);
+            let model = v.propuesta.clone().expect("propuesta");
+            if let Some(out) = std::env::var_os("PILAS_PRUEBA_SALIDA") {
+                std::fs::write(PathBuf::from(out).join(format!("{}.json", model.id)), serde_json::to_string_pretty(&model).unwrap()).unwrap();
+            }
+            let pruebas = model.medicion.as_ref().expect("medición").pruebas.clone();
+            let borrador = pruebas.iter().find(|p| p.nombre == "Borrador").expect("volvió a probar el borrador");
+            assert!(matches!(borrador.texto.as_str(), "identico" | "empate"), "el borrador escribe distinto: {}", borrador.texto);
+            assert!(borrador.elegida, "no eligió el borrador: {:?}", pruebas.iter().map(|p| (&p.nombre, &p.texto, p.elegida)).collect::<Vec<_>>());
+            assert!(model.borrador.is_some() && model.ajustes.contains_key("spec-type"), "la propuesta no conserva el borrador y sus ajustes");
+            for p in pruebas.iter().filter(|p| p.nombre.starts_with("Contexto de")) {
+                assert_ne!(p.texto, "cambia", "{} salió «cambia»", p.nombre);
+            }
+            eprintln!("propuesta: {} · {}K · {:?} t/s · {:?}", model.id, model.contexto / 1024, model.medicion.as_ref().and_then(|m| m.escribe), model.medicion.as_ref().and_then(|m| m.resumen.clone()));
+            assert_eq!(crate::local::tests::llama_servers() + crate::local::tests::own_engines(), 0, "no quedó ningún motor midiendo");
             eng.stop();
             let t0 = Instant::now();
             while eng.running() || crate::local::tests::own_engines() > 0 {

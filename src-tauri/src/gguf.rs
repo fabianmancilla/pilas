@@ -106,10 +106,11 @@ pub fn on_disk_bytes(path: &Path) -> u64 {
     n
 }
 
-/// Lo que ocupa en memoria un archivo de modelo. En Windows cuenta entero: ahí no se ha medido.
+/// Lo que ocupa en memoria un archivo de modelo, sin la tabla que se queda en el disco. Medido también en Windows:
+/// Qwen4 (20.5 GB, su tabla de 11.5 y el lector de imágenes de 1.8) ocupa 22.5 GB de la GPU con 32K de contexto.
 pub fn in_memory_bytes(path: &Path) -> u64 {
     let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    if cfg!(target_os = "macos") { len.saturating_sub(on_disk_bytes(path)) } else { len }
+    len.saturating_sub(on_disk_bytes(path))
 }
 
 /// Tras las claves viene la lista de tensores: nombre, dimensiones, tipo y dónde empieza. Lo que mide uno es la
@@ -353,6 +354,14 @@ pub(crate) mod tests {
         kv_u32(&mut b, "general.file_type", 30);
         kv_str(&mut b, "tokenizer.chat_template", template);
         b
+    }
+
+    /// PILAS_GGUF=<archivo>: cuánto de un GGUF de verdad ocupa memoria y cuánto se queda en el disco.
+    #[test]
+    #[ignore = "necesita un GGUF de verdad"]
+    fn memoria_de_un_archivo_real() {
+        let p = PathBuf::from(std::env::var("PILAS_GGUF").expect("PILAS_GGUF"));
+        eprintln!("{}: {} bytes en memoria, {} en el disco", p.display(), in_memory_bytes(&p), on_disk_bytes(&p));
     }
 
     #[test]

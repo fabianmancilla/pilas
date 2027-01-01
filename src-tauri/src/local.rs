@@ -1413,6 +1413,11 @@ fn free_mb(total: u64, in_use: u64, mine: u64) -> u64 {
     total.saturating_sub(in_use.saturating_sub(mine)).saturating_sub(GPU_MARGIN_MB)
 }
 
+/// El modelo más grande que cabría con la GPU desocupada. Uno que pide más no cabe nunca: esperar no sirve.
+pub fn gpu_room_mb() -> Option<u64> {
+    gpu_total_mb().map(|total| free_mb(total, 0, 0))
+}
+
 /// Lo que la GPU puede usar: dedicada + la compartida que Windows le deja (memoria unificada); en Mac, el
 /// tope de Metal.
 fn gpu_total_mb() -> Option<u64> {
