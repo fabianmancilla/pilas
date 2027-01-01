@@ -15,7 +15,7 @@ import { useVisor, type Visor } from "./Visor";
 import { shotFile } from "./mentions";
 import { editDiff, isQuiet, stepTimes, type Step, type ToolItem } from "./group";
 import { SeekContext } from "./mark";
-import { growing, useBump } from "../motion";
+import { growing, ms, reflow, useBump, useLeave } from "../motion";
 import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "./permission";
 import { useTick } from "./tick";
 import { clock, hms, span } from "./time";
@@ -262,7 +262,7 @@ export function StepGroup({ steps, tip, onView }: { steps: Step[]; tip?: boolean
   const [live, setLive] = useState(alive);
   if (alive !== live && (alive || listed)) setLive(alive);
   useLayoutEffect(() => {
-    if (alive) growing(box.current, 320);
+    if (alive) growing(box.current, ms("panel"));
   }, [alive, group]);
   const count = useBump<HTMLSpanElement>(work.length);
   const done = tools.filter((s) => s.item.status === "done");
@@ -293,7 +293,7 @@ export function StepGroup({ steps, tip, onView }: { steps: Step[]; tip?: boolean
       )}
       {group && !open && failed.map((s) => <StepRow key={`f:${s.id}`} step={s} onView={onView} />)}
       {live && !listed && (
-        <div key="live" className={`live-step${alive ? "" : " is-off"}`} inert={!alive} onTransitionEnd={(e) => e.target === e.currentTarget && !alive && setLive(false)}>
+        <div key="live" className={`live-step${alive ? "" : " is-off"}`} inert={!alive} onTransitionEnd={(e) => e.target === e.currentTarget && !alive && reflow(e.currentTarget, () => setLive(false))}>
           <div>
             {now ? (
               <StepRow key={now.id} step={now} onView={onView} />
@@ -516,7 +516,7 @@ export function StatusLine({ tone, label, since, k, actions, children }: { tone:
   const [prev, setPrev] = useState(tone);
   const arrive = prev !== tone && (tone === "need" || tone === "fail" || tone === "review");
   useEffect(() => {
-    const t = setTimeout(() => setPrev(tone), 900);
+    const t = setTimeout(() => setPrev(tone), ms("slow"));
     return () => clearTimeout(t);
   }, [tone]);
   return (
@@ -549,6 +549,7 @@ export function PlanDots({ total, done }: { total: number; done: number }) {
 export function OutputViewer({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const out = useRef<HTMLPreElement>(null);
+  useLeave(box);
   // Las flechas lo recorren desde que abre; al cerrar, sigues donde estabas.
   useEffect(() => {
     const from = document.activeElement as HTMLElement | null;

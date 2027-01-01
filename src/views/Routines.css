@@ -289,7 +289,7 @@
   background: var(--pop);
   box-shadow: var(--sh-xs);
   opacity: 0;
-  transition: opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .wh-time > .iconbtn .ic {
   width: 11px;
@@ -340,7 +340,7 @@
 }
 .wk.shake,
 .mo.shake {
-  animation: shake 320ms var(--ease-out);
+  animation: shake var(--t-panel) var(--ease-out);
 }
 .wk-row {
   display: grid;
@@ -375,7 +375,7 @@
     repeating-linear-gradient(to right, var(--hairline) 0 1px, transparent 1px 25%);
   opacity: 0.5;
   cursor: pointer;
-  transition: opacity var(--t-quick), background var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .wk-row.is-on .wk-track {
   opacity: 1;
@@ -515,7 +515,7 @@
   font: var(--w-read) var(--fs-ui)/1 var(--font);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background var(--t-quick), color var(--t-quick), transform var(--t-press);
+  transition: transform var(--t-press) var(--ease-out);
 }
 .mo > button:hover {
   background: var(--pick);

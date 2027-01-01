@@ -193,27 +193,14 @@
   gap: 18px;
 }
 
-/* Tarjeta: se cierra en su lugar y vuelve a abrirse donde estaba. Solo recorta mientras se abre o se
-   cierra (si recortara siempre, cortaría su propia sombra y las esquinas se verían «encimadas»). */
+/* Tarjeta: al irse se apaga donde está; las demás suben a su lugar (motion.ts › useFlip). */
 .att-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr;
-  transition: grid-template-rows var(--t-move) var(--ease-out), opacity var(--t-move) var(--ease-out), margin var(--t-move) var(--ease-out);
-}
-.att-card > .in {
-  min-height: 0;
-}
-.att-card.clip > .in {
-  overflow: hidden;
-}
-.att-card:is(.gone, .entering) {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  margin-bottom: -18px;
+  min-width: 0;
+  transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in);
 }
 .att-card.gone {
-  transition-timing-function: var(--ease-in);
+  opacity: 0;
+  transform: scale(0.985);
 }
 /* Anatomía: encabezado · lo que dice, completo · etiquetas y acciones abajo a la derecha. */
 .att-box {

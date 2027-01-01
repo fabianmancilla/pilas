@@ -50,7 +50,7 @@
   border-radius: 2px;
   background: var(--err);
   transform-origin: 0 50%;
-  transition: transform 80ms linear;
+  transition: transform var(--t-press) linear;
 }
 
 /* El aviso: sale arriba del botón, alineado a su derecha. */
@@ -88,15 +88,15 @@
 .dictado-barra {
   height: 4px;
   margin: 0 0 8px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--sunken);
   overflow: hidden;
 }
 .dictado-barra span {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--accent);
-  transform-origin: 0 50%;
   transition: transform var(--t-move) var(--ease-out);
 }
 

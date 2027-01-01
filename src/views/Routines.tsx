@@ -6,9 +6,9 @@
  * Global (barra lateral › Rutinas) y por proyecto (Proyecto › Rutinas).
  */
 import { Icon, type IconName } from "../ui/icons";
-import { cantRead, Empty, useRetry, Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
+import { cantRead, Empty, useFlip, useRetry, Button, IconButton, Segmented, Select, StateBadge, Tag, ViewBody, ViewPanel } from "../ui";
 import "./Routines.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode, useRef } from "react";
 import { navigate } from "../nav";
 import {
   allowAndRetry,
@@ -82,7 +82,7 @@ export async function enableReview(): Promise<RoutineView> {
 function ReviewSuggestion({ onEnabled }: { onEnabled: (r: RoutineView) => void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="rt-suggest" title="Cada viernes repasa todos los proyectos y propone qué subir a Ahora y qué archivar">
+    <div className="rt-suggest" data-flip="sugerencia" title="Cada viernes repasa todos los proyectos y propone qué subir a Ahora y qué archivar">
       <span className="rt-main">
         <span className="rt-title">
           Revisión semanal
@@ -226,18 +226,21 @@ export function RoutinesPane({
   }, [projectId, rev, fail.n]);
   const projectOf = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p])), [projects]);
 
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [list?.map((r) => r.id).join(), paused], { ready: !!list });
+
   if (!list) return <Empty loading error={fail.error} onRetry={fail.retry} />;
   const current = selected && selected !== "new" ? list.find((r) => r.id === selected) : !selected ? list[0] : undefined;
   const creating = selected === "new" || list.length === 0 || !current;
 
   return (
     <div className="rt">
-      <div className="rt-list">
+      <div className="rt-list" ref={box}>
         <Button size="sm" icon="plus" className={creating ? "is-pressed rt-new" : "rt-new"} aria-pressed={creating} onClick={() => (setStarter(undefined), onSelect("new"))}>
           Nueva rutina
         </Button>
         {paused && (
-          <div className="rt-paused" role="status">
+          <div className="rt-paused" role="status" data-flip="pausa">
             En pausa: no corren a su hora.
             <button
               type="button"
@@ -257,7 +260,7 @@ export function RoutinesPane({
         ))}
         {!projectId && !list.some((r) => r.kind === "review") && <ReviewSuggestion onEnabled={(r) => onSelect(r.id)} />}
         {creating && !prompt && (
-          <div className="rt-starters">
+          <div className="rt-starters" data-flip="empezar">
             <span className="rt-label">Para empezar</span>
             {STARTERS.map((s) => (
               <button key={s.title} type="button" className="rt-row" aria-pressed={starter === s} onClick={() => (setStarter(s), onSelect("new"))}>
@@ -291,7 +294,7 @@ function RoutineRow({ r, on, project, onClick }: { r: RoutineView; on: boolean; 
   const bad = o && (o.cls === "failed" || o.cls === "denied");
   const status = r.running ? "corriendo…" : bad ? `${o.label} ${fmtWhen(r.last!.createdAt)}` : !r.enabled ? "en pausa" : r.next[0] ? fmtWhen(r.next[0]) : "";
   return (
-    <button type="button" className={`rt-row${on ? " is-on" : ""}${r.enabled ? "" : " is-off"}`} onClick={onClick} aria-current={on ? "true" : undefined}>
+    <button type="button" className={`rt-row${on ? " is-on" : ""}${r.enabled ? "" : " is-off"}`} data-flip={r.id} onClick={onClick} aria-current={on ? "true" : undefined}>
       <span className="rt-title">{r.title}</span>
       <MiniWhen cron={r.schedule} text={r.scheduleText || r.schedule} />
       <span className="rt-sub">

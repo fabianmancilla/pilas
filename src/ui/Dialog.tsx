@@ -5,6 +5,7 @@
  */
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { focused } from "./focus";
+import { useLeave } from "./motion";
 import { Over } from "./Over";
 
 /** Las capas abiertas, de abajo hacia arriba: las teclas son de la última. */
@@ -40,6 +41,7 @@ export function useModal(box: RefObject<HTMLElement | null>, onClose: () => void
 export function Dialog({ label, alert, className, onClose, children }: { label: string; alert?: boolean; className?: string; onClose: () => void; children: ReactNode }) {
   const veil = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  useLeave(veil);
   useModal(box, onClose);
   return (
     <Over>

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Section, toastError } from "../components/ui";
-import { cantRead, Empty, Button, Icon, notify, Segmented, SelectMany, useRetry, type MenuOption } from "../ui";
+import { cantRead, Empty, Button, Icon, notify, Segmented, SelectMany, useFlip, useRetry, type MenuOption } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import { addConnector, bringConnectors, cancelConnectorLogin, checkConnectors, enableConnector, foundConnectors, listConnectors, loginConnector, logoutConnector, removeConnector, scopeConnector, GENERAL } from "../work/api";
 import { connectorLabel, projectAt, readEnv, toggleWhere, whereLabel, whereNames, type Connector, type ConnectorCheck, type FoundConnector } from "../work/connectors";
@@ -113,6 +113,8 @@ export function ConnectorsSection() {
       brought.forEach((n) => void check(n));
     })();
 
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [list?.map((c) => c.name).join(), found, adding], { ready: !!list });
   if (!list)
     return (
       <Section title="Conectores">
@@ -121,7 +123,7 @@ export function ConnectorsSection() {
     );
   const usable = found.filter((f) => !f.why);
   return (
-    <>
+    <div className="set-group" ref={box}>
       <Section title="Conectores" extra={
           <Button size="sm" aria-expanded={adding} className={adding ? "is-pressed" : undefined} onClick={() => setAdding((v) => !v)}>
             Agregar
@@ -171,7 +173,7 @@ export function ConnectorsSection() {
           <p className="muted small">Se copian a Pilas con sus llaves; allá no cambia nada. El que allá es de un solo proyecto, aquí también. La sesión se inicia otra vez aquí.</p>
           <div className="con-card">
             {found.map((f) => (
-              <div key={f.name} className="con-row is-found">
+              <div key={f.name} className="con-row is-found" data-flip={`f:${f.name}`}>
                 <span className="con-what">
                   <b>{connectorLabel(f.name)}</b>
                   <small>
@@ -190,7 +192,7 @@ export function ConnectorsSection() {
           </div>
         </Section>
       )}
-    </>
+    </div>
   );
 }
 
@@ -220,7 +222,7 @@ function Row({ c, check, signing, busy, onSignIn, onCancel, onToggle, onScope, o
     { key: "remove", label: "Quitar…", onSelect: () => setSure(true) },
   ];
   return (
-    <div className={`con-row is-${st}`}>
+    <div className={`con-row is-${st}`} data-flip={c.name}>
       <span className="con-what">
         <b>{label}</b>
         <small className="mono" title={c.where}>

@@ -4,13 +4,13 @@
  * Skills (memoria, skills y retrospectivas) e Historial; Ruta (F4.2), Artifacts y Rutinas aparecen cuando las usas.
  */
 import { StartBox } from "../components/StartBox";
-import { cantRead, Empty, useRetry, Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
+import { cantRead, Empty, landFrom, useFlip, useRetry, Button, Icon, IconButton, PopMenu, Segmented, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs, type ViewTab } from "../ui";
 import { MoreMenu } from "../ui/work/Work";
 import "./Project.css";
 import { workerLabel } from "../work/workers";
 import { busyLayer, useRows } from "../ui/focus";
 import { combo } from "../ui/keys";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { navigate, type ProjectTab } from "../nav";
 import { RoutinesPane } from "./Routines";
 import { ProjectArtifacts, useProjectArtifacts } from "./ProjectArtifacts";
@@ -345,6 +345,7 @@ function ListView({ tasks, done, archived, runFor, today, msName, whole, onMore 
   const picked = [...tasks, ...done].filter((t) => sel.has(t.id));
   const box = useRef<HTMLDivElement>(null);
   const onRowKey = useRows(box, ".pj-open");
+  useFlip(box, [groups.map(([label, items]) => `${label}:${(label === "Cerradas" ? done : items).map((t) => t.id)}`).join(";"), archived.map((t) => t.id).join()]);
   return (
     <div className="pj-list" ref={box} onKeyDown={onRowKey}>
       {groups.map(([label, items, count]) =>
@@ -407,7 +408,9 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
     return m;
   }, [tasks, done]);
 
-  function drop(status: TaskStatus, beforeId: string | null) {
+  useFlip(box, [BOARD.map(([s]) => cols[s].map((t) => t.id).join()).join(";")]);
+
+  function drop(e: DragEvent, status: TaskStatus, beforeId: string | null) {
     const t = drag;
     setDrag(null);
     setOver(null);
@@ -424,6 +427,7 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
       if (position === undefined) return;
     }
     if (status === "done") position = undefined; // las hechas se ordenan por fecha
+    landFrom(t.id, e);
     void moveTaskNoted(t.id, status, position).catch(toastError);
   }
 
@@ -444,7 +448,7 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
             }}
             onDrop={(e) => {
               e.preventDefault();
-              if (canDrop) drop(status, null);
+              if (canDrop) drop(e, status, null);
             }}
           >
             <div className="lane-head">
@@ -481,7 +485,7 @@ function BoardView({ tasks, done, onMore, runFor, today, msName }: { tasks: Task
                   onDrop={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    if (canDrop) drop(status, t.id);
+                    if (canDrop) drop(e, status, t.id);
                   }}
                   onClick={() => navigate({ kind: "task", id: t.id })}
                 >

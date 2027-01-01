@@ -30,6 +30,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     title: "En una conversación",
     items: [
       { keys: ["Ctrl F"], what: "Buscar en ella y ver sus turnos" },
+      { keys: ["RePág", "AvPág"], what: "Subir y bajar, con la caja vacía" },
       { keys: ["Ctrl Alt B"], what: "Abrir o guardar la Ficha" },
       { keys: ["Ctrl Shift Enter"], what: "Cerrarla (queda en Cerradas)" },
       { keys: ["1–9"], what: "En la caja, elegir una respuesta (Enter la manda)" },

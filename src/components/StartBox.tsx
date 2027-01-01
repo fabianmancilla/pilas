@@ -13,9 +13,10 @@ import { drafts } from "../work/drafts";
 import { ModelSelect } from "../work/models";
 import { sayFirst } from "../work/sent";
 import { createTaskNoted, noteRun, useWork } from "../work/store";
-import { Button, Icon, notify, replay, Select } from "../ui";
+import { Button, Icon, notify, Select, refuse } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { focusHere } from "../ui/focus";
+import { launchFrom } from "../ui/motion";
 import { useAtFiles } from "../ui/work/AtFiles";
 import { AttachChips, ComposeTools, useAttachments } from "./Attachments";
 import { PermissionsControl, type PermMode } from "./permissions";
@@ -77,7 +78,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p√
   async function go(run: (out: Awaited<ReturnType<typeof att.take>>) => Promise<void>) {
     if (busy) return;
     if (!ready) {
-      replay(box.current, "shake");
+      refuse(box.current);
       box.current?.focus();
       return;
     }
@@ -98,6 +99,7 @@ export function StartBox({ projectId: fixed, autoFocus, onDone }: { /** En la p√
       adoptStarted(r.run);
       noteRun(r.run, r.task);
       sayFirst(r.task.id, q);
+      launchFrom(box.current?.closest(".start-box"));
       drafts.set(r.task.id, rest.current);
       sent(r.task.id);
       navigate({ kind: "task", id: r.task.id });

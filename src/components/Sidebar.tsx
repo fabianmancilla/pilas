@@ -211,7 +211,7 @@ export function Sidebar({
   const routineRunning = useMemo(() => Object.values(runs).some((e) => e.run.origin === "routine" && ACTIVE_STATES.has(e.run.state)), [runs]);
   const memoryReview = useMemoryReview();
   const skillsReview = useSkillsReview();
-  useFlip(list, [groups.map((g) => `${g.project.id}:${g.convs.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`)}`).join(), hold], convs.ready);
+  useFlip(list, [groups.map((g) => `${g.project.id}:${g.convs.map((c) => `${c.task.id}${c.st === "idle" ? "" : "!"}`)}`).join(), hold], { ready: convs.ready });
 
   // Un solo marcador viaja a lo elegido.
   useMarker(scroll, '.nav-link[aria-current="page"], .conv-row[aria-current="page"]');

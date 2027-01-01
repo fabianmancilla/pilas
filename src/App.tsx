@@ -23,6 +23,7 @@ import { markOnboardingChecked, onboardingChecked, onboardingDismissed, shouldAu
 import { installFolderDrop, onFolderDrop, useDropping } from "./work/drop";
 import { Button, cantRead, closeOverlay, Dialog, Empty, installTooltips, isPanelOpen, notify, panelClasses, ToastHost, togglePanel, usePanels } from "./ui";
 import { isField, keepFocus, park } from "./ui/focus";
+import { glidePanels, installFolds, markPanels, ms, reducedMotion } from "./ui/motion";
 import { GlassCanvas } from "./ui/GlassCanvas";
 import { MAC, TRAY } from "./ui/keys";
 import { ShortcutHost } from "./ui/ShortcutSheet";
@@ -57,12 +58,12 @@ function QuitDialog({ active }: { active: number }) {
 /** Menos de esto (px) y dos conversaciones no se leen: se ve solo la que usas. */
 const PAIR_MIN = 840;
 
-/** Una conversación con su encabezado. Lo que tocas o enfocas la vuelve la que usas. */
-function ConvPane({ pane, on, id, focus, others }: { pane: Pane; on: boolean; id: string; focus?: Extract<Route, { kind: "task" }>["focus"]; others: Conv[] }) {
+/** Una conversación con su encabezado. Lo que tocas o enfocas la vuelve la que usas. `leaving`: ya se cerró y va saliendo. */
+function ConvPane({ pane, on, id, focus, others, leaving }: { pane: Pane; on: boolean; id: string; focus?: Extract<Route, { kind: "task" }>["focus"]; others: Conv[]; leaving?: boolean }) {
   return (
-    <section className={`pane${on ? " is-on" : ""}`} onPointerDownCapture={() => pressPane(pane)} onFocusCapture={() => focusPane(pane)}>
+    <section className={`pane${on ? " is-on" : ""}${leaving ? " is-leaving" : ""}`} inert={leaving} onPointerDownCapture={() => pressPane(pane)} onFocusCapture={() => focusPane(pane)}>
       {/* El encabezado lo llena Task.tsx con un portal y flota, esmerilado, sobre ella. */}
-      <header className="cab-bar" id={`tb-slot-${pane}`} data-tauri-drag-region="deep" />
+      <header className="cab-bar" id={leaving ? undefined : `tb-slot-${pane}`} data-tauri-drag-region="deep" />
       <ErrorBoundary name="vista">
         <TaskView id={id} focus={focus} pane={pane} on={on} others={others} />
       </ErrorBoundary>
@@ -77,6 +78,8 @@ export default function App() {
   const quitAsk = useWork((s) => s.quitAsk);
   const returned = useWork((s) => s.returned);
   const panels = usePanels();
+  // Un panel se abrió o se recogió: lo que cambió de lugar viaja hasta ahí.
+  useLayoutEffect(glidePanels);
   const dropping = useDropping();
   const [palette, setPalette] = useState<Palette>(null);
   /** «En marcha»: lo que corre en todas las tareas (se abre en el pie del menú). */
@@ -102,6 +105,20 @@ export default function App() {
   const second = route.kind === "task" && beside.id !== route.id ? beside.id : null;
   const pair = !!second && room;
   const left = !second || pair || beside.on === "main";
+  // Entra o sale la de al lado: se mide antes de acomodar, y la que ya estaba viaja a su lugar. La que se cierra sigue
+  // montada mientras sale por su orilla.
+  const duo = useRef<[string, string] | null>(null);
+  const [out, setOut] = useState<{ id: string; pane: Pane } | null>(null);
+  if (!!duo.current !== pair) {
+    markPanels();
+    const here = route.kind !== "task" ? null : left ? route.id : second, i = duo.current?.indexOf(here ?? "") ?? -1;
+    setOut(i < 0 || reducedMotion() ? null : { id: duo.current![1 - i], pane: i ? "main" : "beside" });
+  }
+  duo.current = pair ? [(route as { id: string }).id, second!] : null;
+  useEffect(() => {
+    const t = out && setTimeout(() => setOut(null), ms("travel") + 40);
+    return () => void (t && clearTimeout(t));
+  }, [out]);
   const right = !!second && (pair || beside.on === "beside");
   useEffect(() => noteBesideShown(right), [right]);
   useEffect(() => setPair(!!second), [second]);
@@ -131,6 +148,7 @@ export default function App() {
     void appInfo()
       .then((i) => setTestInstance(i.test))
       .catch(() => undefined);
+    const offFolds = installFolds();
     const off = installTooltips();
     // Soltar algo del Explorador sobre la ventana. Si ninguna vista espera una carpeta (la del proyecto
     // que estás cambiando, «Nuevo proyecto» ya abierta), se abre «Nuevo proyecto» con ella.
@@ -153,6 +171,7 @@ export default function App() {
       clearTimeout(soon);
       window.removeEventListener("pointerover", near);
       off();
+      offFolds();
       offFocus();
       offDrop();
       offDefault();
@@ -299,8 +318,10 @@ export default function App() {
         )}
         {ready && !error && route.kind === "task" && (
           <div className={`panes${pair ? " is-pair" : ""}`}>
+            {out?.pane === "main" && <ConvPane key={out.id} {...out} on={false} leaving others={convs.all} />}
             {left && <ConvPane key={route.id} pane="main" on={!right || beside.on === "main"} id={route.id} focus={route.focus} others={convs.all} />}
             {right && <ConvPane key={second} pane="beside" on={!left || beside.on === "beside"} id={second!} focus={beside.focus} others={convs.all} />}
+            {out?.pane === "beside" && <ConvPane key={out.id} {...out} on={false} leaving others={convs.all} />}
           </div>
         )}
         {ready && !error && route.kind !== "task" && (

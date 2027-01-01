@@ -563,8 +563,7 @@ export function SettingsView({ section = "general" }: { section?: SettingsSectio
 /** Aspecto: cómo se ve Pilas en esta computadora. Cambia al momento; «Sistema» sigue a macOS o Windows. */
 function LookSection() {
   const look = useLook();
-  // La luz del tema se abre desde el botón que se tocó.
-  const pick = (patch: Partial<Look>) => setLook(patch, document.activeElement);
+  const pick = (patch: Partial<Look>) => setLook(patch);
   return (
     <Section title="Aspecto">
       <SettingRow id="look-theme" label="Tema" help={`«Sistema» sigue a ${SYSTEM}.`}>

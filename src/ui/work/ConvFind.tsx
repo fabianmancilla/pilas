@@ -9,6 +9,7 @@ import type { Item } from "../../pi/store";
 import { shortWithAttachments } from "../../work/attachments";
 import { IconButton } from "../Button";
 import { Icon } from "../icons";
+import { useLeave } from "../motion";
 import { findIn, firstFrom, MAX_HITS, type Hit } from "./find";
 import { span, whenAt } from "./time";
 import type { TurnSpan } from "./turns";
@@ -34,6 +35,8 @@ export function ConvFind({ items, turns, reading, focus, onTurn, onHit, onQuery,
   // El renglón marcado y si ya te llevó ahí: el primer Enter va al marcado; los demás, al que sigue.
   const [cur, setCur] = useState({ i: 0, went: false });
   const [shown, setList] = useState(true);
+  const bar = useRef<HTMLDivElement>(null);
+  useLeave(bar);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -89,7 +92,7 @@ export function ConvFind({ items, turns, reading, focus, onTurn, onHit, onQuery,
   const total = hits.length >= MAX_HITS ? `${MAX_HITS}+` : hits.length;
 
   return (
-    <div className="find" role="search" aria-label="Buscar en esta conversación" onKeyDown={onKey}>
+    <div className="find" ref={bar} role="search" aria-label="Buscar en esta conversación" onKeyDown={onKey}>
       <div className="find-top">
         <Icon name="search" small />
         <input

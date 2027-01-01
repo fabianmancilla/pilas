@@ -5,7 +5,7 @@
  * *Ir a…* un proyecto o una tarea.
  */
 import { Icon } from "../ui/icons";
-import { useFogOut } from "../ui/motion";
+import { useLeave } from "../ui/motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { currentRoute, navigate } from "../nav";
@@ -51,7 +51,7 @@ export function CommandPalette({ initialMode, onClose }: { initialMode: "now" | 
   const projects = useWork((s) => s.projects);
   const veil = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  useFogOut(veil);
+  useLeave(veil);
   // Esc cierra desde cualquier parte de adentro, Tab no se sale y el foco vuelve a donde estaba.
   useModal(box, onClose);
   const [text, setText] = useState("");

@@ -17,6 +17,7 @@
  */
 import { FINAL, GLASS, SCENE, VS } from "./glass-shaders";
 import { isNight, isStill, onLook } from "./look";
+import { clipped, current, dueIn, MOVES, ms as time, stretched, tick } from "./motion";
 
 export type Material = "slab" | "clear" | "matte" | "campo" | "gota" | "violet" | "teal" | "solid" | "aqua" | "aura";
 
@@ -102,7 +103,7 @@ const DAY: Look = {
 // ───────────── Arranque ─────────────
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
 type Clip = { el: Element; top: number; bottom: number; x: boolean };
-type Item = { el: HTMLElement; kind: Material; work: boolean; relief: number; z: number; r: number; id: number; clips: Clip[]; w: number; born: number; hover: number; level: number };
+type Item = { el: HTMLElement; kind: Material; work: boolean; relief: number; z: number; r: number; id: number; clips: Clip[]; w: number; born: number; hover: number; level: number; /** Desde cuándo se está yendo (0 = se queda). */ out: number; /** Su acomodo en el cuadro anterior y, si cambió de alto, desde cuál crece. */ was: DOMRect | null; grow: { from: DOMRect; ride: Readonly<{ left: number }>; up: boolean } | null };
 /** Una pieza a la vista: dónde está (`b`) y qué parte deja ver su desplazable (`k`). */
 type Spot = { i: Item; b: DOMRect; k: number[] };
 
@@ -207,10 +208,11 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         if (c) clips.push(c);
       }
       let it = known.get(el);
-      if (!it) known.set(el, (it = { el, kind, work: false, relief: 0, z, r: 0, id: (uid++ % 97) + 1, clips, w: 0, born: 0, hover: 0, level: 0 }));
+      if (!it) known.set(el, (it = { el, kind, work: false, relief: 0, z, r: 0, id: (uid++ % 97) + 1, clips, w: 0, born: 0, hover: 0, level: 0, out: 0, was: null, grow: null }));
       const work = el.classList.contains("is-work");
       const relief = kind === "campo" ? RELIEF.campo : kind === "gota" ? RELIEF.gota : kind === "slab" ? RELIEF.placa : el.matches(BUTTON) || el.closest("button") ? RELIEF.boton : RELIEF.tarjeta;
       const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      it.out = el.closest(".gone, .ghost") ? it.out || t : 0;
       if (!tagged.has(el) || it.kind !== kind || it.work !== work || it.relief !== relief || it.z !== z || it.r !== r) changed = true;
       Object.assign(it, { kind, work, relief, z, r, clips });
       if (el.dataset.gl !== kind) el.dataset.gl = kind;
@@ -230,16 +232,35 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   }
 
   // ───────────── Dónde está cada una ─────────────
+  /**
+   * Lo que cambia de tamaño: el acomodo ya está listo y el vidrio llega hasta ahí en su lienzo (dibujarlo así no cuesta
+   * acomodo), al paso de lo que viaja a su alrededor (motion.ts). Una hoja y la caja, de lado, al abrir o recoger un panel; una
+   * tarjeta, de alto. Si nada viaja, se ve como quedó: lo de al lado ya está en su lugar.
+   */
+  const settle = (i: Item, b: DOMRect): DOMRect => {
+    const was = i.was, side = stretched(i.el, b);
+    i.was = b;
+    if (side) return side;
+    const ride = current();
+    if (was && ride && (i.relief === RELIEF.tarjeta || i.relief === RELIEF.campo) && Math.abs(b.height - was.height) > 3 && Math.abs(b.width - was.width) < 1)
+      i.grow = { from: i.grow ? tall(i.grow, was) : was, ride, up: Math.abs(b.bottom - was.bottom) < Math.abs(b.top - was.top) };
+    if (i.grow && !i.grow.ride.left) i.grow = null;
+    return i.grow ? tall(i.grow, b) : b;
+  };
+  const tall = (g: NonNullable<Item["grow"]>, b: DOMRect) => {
+    const h = b.height + (g.from.height - b.height) * g.ride.left;
+    return new DOMRect(b.left, g.up ? b.bottom - h : b.top, b.width, h);
+  };
   let spots: Spot[] = []; // lo que se dibujó la última vez
   function place(): Spot[] {
-    const w = innerWidth, h = innerHeight, rects = new Map<Element, DOMRect>(), out: Spot[] = [];
+    const w = innerWidth, h = innerHeight, rects = new Map<Element, DOMRect>(), out: Spot[] = [], rides = !!current();
     const rect = (e: Element) => {
       let r = rects.get(e);
       if (!r) rects.set(e, (r = e.getBoundingClientRect()));
       return r;
     };
     for (const i of items) {
-      const b = rect(i.el);
+      const b = settle(i, rect(i.el));
       if (b.width < 2 || b.height < 2) {
         i.w = 0;
         continue;
@@ -253,6 +274,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         k[1] = Math.max(k[1], q.top + c.top);
         k[3] = Math.min(k[3], q.bottom - c.bottom);
       }
+      if (rides) for (const [c, side] of clipped(i.el)) side === "left" ? (k[0] = Math.max(k[0], rect(c).left)) : (k[2] = Math.min(k[2], rect(c).right));
       if (b.bottom < Math.max(-60, k[1] - 60) || b.top > Math.min(h + 60, k[3]) || b.right < Math.max(-60, k[0] - 60) || b.left > Math.min(w, k[2])) continue;
       out.push({ i, b, k });
     }
@@ -337,8 +359,12 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
     set(glass, { ...U, X: 0.7, rp: [rip.x, rip.y, Math.min(9, t - rip.t)] });
 
     live = fade = stale = false;
+    const born = (time("panel") || 1) / 1000, out = (time("out") || 1) / 1000;
     for (const { i, b } of seen) {
-      if (!i.w) i.born = t + (frames < 5 ? 0 : Math.min(0.16, b.top / 4800));
+      // La hoja que releva a otra al cambiar de sección nace entera: aparecer poco a poco se veía como recarga. La copia de
+      // lo que se va también, para apagarse desde donde estaba.
+      // Lo que trae un panel que entra ya viene con él.
+      if (!i.w) i.born = (i.kind === "slab" && total > 60) || i.out || (current() && i.el.closest(".now-panel")) ? t - 1 : t + Math.max(frames < 5 ? 0 : Math.min(0.16, b.top / 4800), dueIn(i.el) / 1000);
       i.w = b.width;
     }
     for (const z of [...new Set(seen.map((s) => s.i.z))].sort((x, y) => x - y)) {
@@ -354,8 +380,9 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
         if (i.z !== z) continue;
         const c = look.k[i.kind], hw = b.width / 2, hh = b.height / 2, mn = Math.min(hw, hh);
         const q = Math.min(1, mn / 19), th = c[23] * q * i.relief;
-        const ap = still ? 1 : Math.min(1, Math.max(0, (t - i.born) / 0.3));
-        if (ap < 1) fade = true;
+        let ap = still ? 1 : Math.min(1, Math.max(0, (t - i.born) / born));
+        if (i.out) ap *= Math.max(0, 1 - (t - i.out) / out);
+        if (ap < 1 || i.grow) fade = true;
         i.hover += ((i.el === over ? 1 : 0) - i.hover) * (1 - Math.exp(-dt * 12));
         let lv = -1, ag = 0;
         if (i.kind === "gota") {
@@ -399,7 +426,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   const pace = () => (fade ? 16 : isStill() ? 0 : document.hasFocus() ? (live ? 40 : 80) : live ? 100 : 0);
   const plan = () => {
     if (dead || raf || document.hidden) return;
-    if (fade || performance.now() < Math.max(until, watch)) return void (raf = requestAnimationFrame(frame));
+    if (fade || current() || performance.now() < Math.max(until, watch)) return void (raf = requestAnimationFrame(frame));
     drew = false;
     clearTimeout(timer);
     const ms = pace();
@@ -408,6 +435,7 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   function frame(ms: number) {
     raf = 0;
     if (dead) return;
+    tick(ms);
     if (dirty && collect()) stale = true;
     const row = drew, every = pace(), now = place();
     // La luz tras el cursor es suave: con 60–80 cuadros basta, aunque el monitor dé más. Lo que se mueve de lugar va a todos.
@@ -439,6 +467,8 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   on(window, "focus blur", () => wake(200));
   on(document, "visibilitychange", () => wake(200));
   on(document, "transitionrun animationstart", () => follow(520), true);
+  // Lo que mueve `el.animate` no avisa solo (motion.ts).
+  on(document, MOVES, (e: CustomEvent<number>) => follow(e.detail + 60));
   on(window, "pointermove", (e: PointerEvent) => {
     [ptr.x, ptr.y, ptr.on] = [e.clientX, e.clientY, true];
     const el = e.target as Element | null;
@@ -463,14 +493,21 @@ export function startGlass(cv: HTMLCanvasElement): (() => void) | null {
   // Lo que mueve piezas sin desplazar ni cambiar clases: una imagen o la letra que llega, un campo que crece.
   on(document, "load input toggle", () => follow(300), true);
   void document.fonts?.ready.then(() => follow(300));
+  /** ¿Pudo llegar, irse o cambiar una pieza? No con puro texto (cada letra que escribes), ni con la misma clase puesta otra vez, ni dentro de un mensaje. */
+  const matters = (m: MutationRecord) => {
+    const el = m.target as Element;
+    if (m.attributeName === "style") return el.classList.contains("task") && !current();
+    if (m.type === "attributes" ? m.oldValue === el.getAttribute(m.attributeName!) : [...m.addedNodes, ...m.removedNodes].every((n) => n.nodeType !== 1)) return false;
+    return !el.closest(".md");
+  };
   const mo = new MutationObserver((ms) => {
     // Antes de pintar: una pieza nueva nunca se ve con el fondo que le quitamos.
-    if (ms.some((m) => m.attributeName !== "style" || (m.target as Element).classList.contains("task")) && collect()) stale = true;
+    if (ms.some(matters) && collect()) stale = true;
     // El nivel de una gota va en su estilo: cambia sin que nada se mueva.
     if (ms.some((m) => m.attributeName === "style" && (m.target as HTMLElement).dataset.gl === "gota")) stale = true;
     follow(420);
   });
-  mo.observe(app, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "disabled", "aria-current", "aria-checked", "aria-selected"] });
+  mo.observe(app, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "disabled", "aria-current", "aria-checked", "aria-selected"] });
   // El tema cambia con el lienzo ya pintado: la transición toma los dos juntos.
   const offLook = onLook(() => {
     dirty = true;

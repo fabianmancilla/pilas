@@ -10,7 +10,7 @@ import { previewUrl, type Creation } from "../ui/work/creations";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/icons";
 import { kbd } from "../ui/keys";
-import { useFogOut, useGrow, glide } from "../ui/motion";
+import { useLeave, useGrow, glide } from "../ui/motion";
 import { Over } from "../ui/Over";
 import "./Viewer.css";
 import { onTop, useModal } from "../ui/Dialog";
@@ -149,7 +149,7 @@ export function Viewer({ runId, taskId, creations, selected, onSelect, onAsk, on
   // Nace en la miniatura (o el botón) que tocaste y se va empañándose.
   const veil = useRef<HTMLDivElement>(null);
   useGrow(box);
-  useFogOut(veil);
+  useLeave(veil);
   useModal(box, onClose);
 
   if (!cur) return null;

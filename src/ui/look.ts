@@ -89,8 +89,8 @@ export function startLook() {
   });
 }
 
-/** Cambia algo del aspecto. Con `from` (el botón que tocaste), la luz del tema se abre desde ahí. */
-export function setLook(patch: Partial<Look>, from?: Element | null) {
+/** Cambia algo del aspecto; entre claro y oscuro, lo de antes se funde con lo nuevo (tokens.css). */
+export function setLook(patch: Partial<Look>) {
   const before = isNight();
   look = { ...look, ...patch };
   try {
@@ -102,19 +102,12 @@ export function setLook(patch: Partial<Look>, from?: Element | null) {
     native();
     tell();
   }
-  if (isNight() === before || isStill() || !from || !document.startViewTransition) return apply();
-  const r = from.getBoundingClientRect();
-  const x = r.left + r.width / 2;
-  const y = r.top + r.height / 2;
-  const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-  const vt = document.startViewTransition(apply);
-  void vt.ready
-    .then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", pseudoElement: "::view-transition-new(root)" }))
-    .catch(() => undefined);
+  if (isNight() === before || isStill() || !document.startViewTransition) return apply();
+  document.startViewTransition(apply);
 }
 
-/** Del oscuro al claro y de regreso, desde el botón que tocaste. */
-export const toggleTheme = (from?: Element | null) => setLook({ theme: isNight() ? "day" : "night" }, from);
+/** Del oscuro al claro y de regreso. */
+export const toggleTheme = () => setLook({ theme: isNight() ? "day" : "night" });
 
 /** Avisa cuando cambia el aspecto, ya aplicado a la raíz (glass.ts). */
 export function onLook(fn: () => void) {

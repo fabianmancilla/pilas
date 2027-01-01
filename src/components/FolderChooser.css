@@ -83,7 +83,7 @@
 /* ----- Explorador: dónde estás, sus carpetas (un pozo con su propia barra) y usar la abierta ----- */
 .fc-browser {
   gap: 8px;
-  animation: rise-in 200ms var(--ease-out);
+  animation: rise-in var(--t-move) var(--ease-out);
 }
 .fc-crumbs {
   display: flex;
@@ -136,7 +136,7 @@
   background: var(--well-bg);
   box-shadow: var(--sh-well);
   scrollbar-width: thin;
-  transition: opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .fc-browser[aria-busy] .fc-dirs {
   opacity: 0.55;

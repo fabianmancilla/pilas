@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { place } from "./place";
 import { Icon, type IconName } from "./icons";
+import { useLeave } from "./motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -83,6 +84,7 @@ export function PopMenu({ options, onClose, below, empty, listbox, many, align =
   const [mouse, setMouse] = useState(() => !document.activeElement?.matches("button:focus-visible, [tabindex]:focus-visible"));
   const list = inside?.sub?.map((o) => ({ ...o, group: String(inside.label) })) ?? options;
   const back = () => ref.current?.parentElement?.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
+  useLeave(ref);
   useLayoutEffect(() => {
     if (ref.current) place(ref.current, !!below);
   }, [below]);

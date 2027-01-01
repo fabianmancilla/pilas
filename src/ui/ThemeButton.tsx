@@ -4,5 +4,5 @@ import { toggleTheme, useNight } from "./look";
 
 export function ThemeButton() {
   const night = useNight();
-  return <IconButton icon={night ? "sun" : "moon"} className="theme-btn" label={night ? "Pasar a claro" : "Pasar a oscuro"} onClick={(e) => toggleTheme(e.currentTarget)} />;
+  return <IconButton icon={night ? "sun" : "moon"} className="theme-btn" label={night ? "Pasar a claro" : "Pasar a oscuro"} onClick={toggleTheme} />;
 }

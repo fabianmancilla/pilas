@@ -5,7 +5,7 @@
  * flechas mueven la hora (15 min; con Mayús, 5) y Supr la quita.
  */
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { Icon, IconButton, replay, Segmented, Select } from "../ui";
+import { Icon, IconButton, Segmented, Select, refuse } from "../ui";
 import type { SchedulePreview } from "../work/api";
 import { addTime, clockOf, DAY_NAME, DEFAULTS, parseTime, phraseOf, planOf, runsOf, setTime, WEEK, type Plan } from "../work/schedule";
 import { fmtWhen } from "../ui/work/time";
@@ -95,7 +95,7 @@ function TimeField({ value, onChange }: { value: number; onChange: (min: number)
   const commit = () => {
     if (text === null) return;
     const v = parseTime(text);
-    if (v === null) replay(ref.current, "shake");
+    if (v === null) refuse(ref.current);
     else if (v !== value) onChange(v);
     setText(null);
   };
@@ -169,7 +169,7 @@ function WeekGrid({ plan, next, onChange }: { plan: Exclude<Plan, { kind: "month
   const toggle = (day: number) => {
     const days = plan.days.includes(day) ? plan.days.filter((d) => d !== day) : [...plan.days, day];
     // Al menos un día: el último no se quita.
-    if (!days.length) return replay(box.current, "shake");
+    if (!days.length) return refuse(box.current);
     onChange({ ...plan, days });
   };
   const grab = (e: PointerEvent<HTMLElement>, i: number) => {
@@ -294,7 +294,7 @@ function MonthGrid({ plan, next, onChange }: { plan: Extract<Plan, { kind: "mont
   const nextDay = next === undefined ? 0 : new Date(next).getDate();
   const toggle = (d: number) => {
     const to = days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort((a, b) => a - b);
-    if (!to.length) return replay(box.current, "shake");
+    if (!to.length) return refuse(box.current);
     onChange({ ...plan, days: to });
   };
   return (

@@ -78,7 +78,7 @@
   background: var(--pick);
 }
 .con-tools > .ic {
-  transition: transform var(--t-quick);
+  transition: transform var(--t-quick) var(--ease-out);
 }
 .con-tools[aria-expanded="true"] > .ic {
   transform: rotate(180deg);

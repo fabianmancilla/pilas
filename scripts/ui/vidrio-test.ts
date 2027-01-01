@@ -4,6 +4,7 @@
  * simulado y una pantalla de 165 Hz, sin navegador ni gráfica.
  *   node scripts/ui/vidrio-test.ts
  */
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { resolveTs } from "./ts-resolve.mjs";
 
@@ -15,6 +16,9 @@ registerHooks({
     return url.endsWith("/src/ui/glass.ts") ? { ...r, source: `import.meta.env = { DEV: false }; ${Buffer.from(r.source as Buffer)}` } : r;
   },
 });
+
+/** Los tiempos con que entra y se va una pieza, como están en tokens.css. */
+const TIMES = Object.fromEntries([...readFileSync(new URL("../../src/ui/tokens.css", import.meta.url), "utf8").matchAll(/(--t-[a-z]+):\s*([\d.]+m?s);/g)].map(([, k, v]) => [k, v]));
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra?: unknown) => {
@@ -43,6 +47,9 @@ class El extends EventTarget {
   closest() {
     return null;
   }
+  getAttribute() {
+    return "ahora";
+  }
   getBoundingClientRect() {
     const [left, top, width, height] = this.rect;
     return { left, top, width, height, right: left + width, bottom: top + height };
@@ -56,7 +63,9 @@ const card = new El(".say .blk", [400, 300, 600, 120], chat);
 const compose = new El(".compose", [400, 700, 600, 48], sheet);
 const drop = new El(".filo.is-work", [300, 740, 12, 12], sheet);
 let pieces = [sheet, card, compose];
-Object.assign(app, { querySelectorAll: () => pieces });
+/** Cuántas veces buscó piezas en toda la página. */
+let looks = 0;
+Object.assign(app, { querySelectorAll: () => (looks++, pieces) });
 
 // ───────────── Reloj, pantalla y gráfica ─────────────
 const FRAME = 1000 / 165;
@@ -85,7 +94,7 @@ const globals = {
   window: win, document: doc, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1.5,
   localStorage: { getItem: () => null },
   matchMedia: (q: string) => (q.includes("reduced-motion") ? still : { matches: false, addEventListener() {} }),
-  getComputedStyle: (e: El) => ({ overflowY: e.scrolls ? "auto" : "visible", overflowX: "visible", borderTopLeftRadius: "14px", getPropertyValue: () => "" }),
+  getComputedStyle: (e: El) => ({ overflowY: e.scrolls ? "auto" : "visible", overflowX: "visible", borderTopLeftRadius: "14px", getPropertyValue: (k: string) => TIMES[k] ?? "" }),
   requestAnimationFrame: (f: (ms: number) => void) => (rafs.set(++uid, f), uid),
   cancelAnimationFrame: (n: number) => rafs.delete(n),
   clearTimeout: (n: number) => timers.delete(n),
@@ -120,8 +129,8 @@ function run(ms: number, every = 0, each: (n: number) => void = () => {}) {
   }
   return { fps: Math.round((frames / ms) * 10000) / 10, frames, loose: Math.round(loose * 10) / 10 };
 }
-const text = () => mutate([{ type: "childList", attributeName: null, target: card }]);
-const attr = (target: El, attributeName: string) => mutate([{ type: "attributes", attributeName, target }]);
+const text = () => mutate([{ type: "childList", attributeName: null, target: card, addedNodes: [{ nodeType: 3 }], removedNodes: [] }]);
+const attr = (target: El, attributeName: string, oldValue = "antes") => mutate([{ type: "attributes", attributeName, target, oldValue }]);
 const pointer = (type: string, clientX = 0, clientY = 0) => win.dispatchEvent(Object.assign(new Event(type), { clientX, clientY }));
 
 const { startGlass } = await import("../../src/ui/glass.ts");
@@ -131,7 +140,11 @@ run(3000); // que termine de entrar
 // ───────────── Lo que gasta ─────────────
 const rest = run(4000);
 check("en reposo, la luz avanza a 12 cuadros por segundo", rest.fps >= 11 && rest.fps <= 13.5, rest);
+looks = 0;
 let r = run(4000, 60, text);
+check("con puro texto no vuelve a buscar piezas en toda la página", looks === 0, looks);
+attr(card, "class", "ahora");
+check("ni con la misma clase puesta otra vez", looks === 0, looks);
 check("llega texto y ninguna pieza se mueve: los mismos que en reposo", r.fps <= rest.fps + 1, r);
 r = run(4000, 60, () => (text(), win.dispatchEvent(new Event("scroll")), doc.dispatchEvent(new Event("animationstart"))));
 check("aunque además se desplace o entre animado", r.fps <= rest.fps + 1, r);
@@ -163,7 +176,7 @@ check("al desplazarse, igual", r.fps > 160 && r.loose < 0.2, r);
 run(1000);
 const fresh = new El(".say .blk", [400, 460, 600, 80], chat);
 pieces = [...pieces, fresh];
-text();
+mutate([{ type: "childList", attributeName: null, target: chat, addedNodes: [{ nodeType: 1 }], removedNodes: [] }]);
 r = run(FRAME);
 check("una pieza nueva sale en el cuadro siguiente", r.frames === 1 && r.loose < 0.2, r);
 r = run(300);

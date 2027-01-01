@@ -75,7 +75,7 @@ kbd {
   margin-left: 2px;
   background: var(--accent);
   vertical-align: text-bottom;
-  animation: pulse 0.8s infinite;
+  animation: pulse var(--loop-fast) infinite;
 }
 .thinking { margin-bottom: 6px; font-size: var(--fs-meta); color: var(--muted); }
 .thinking pre { white-space: pre-wrap; font-family: inherit; margin: 4px 0 0; max-height: 180px; overflow: auto; }
@@ -415,6 +415,8 @@ h1 .editable-input { font-size: inherit; font-weight: var(--w-title); letter-spa
 .set-index > button:hover:not([aria-current]) { background: var(--hover); color: var(--text); }
 .set-index > button[aria-current] { color: var(--text); font-weight: var(--w-name); }
 .set-index > button:focus-visible { outline-offset: -2px; }
+/* Varias secciones seguidas cuyas listas se acomodan juntas (motion.ts › useFlip): la caja no ocupa lugar. */
+.set-group { display: contents; }
 .set-page { display: grid; gap: 28px; align-content: start; min-width: 0; max-width: 680px; animation: rise-in var(--t-move) var(--ease-out); }
 @container vp (max-width: 720px) {
   .set-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
@@ -557,7 +559,7 @@ button.link.attn { color: var(--warn); font-weight: var(--w-name); }
 .pi-check.ok .mark { color: var(--ok); }
 .pi-check.fail .mark, .pi-check.fail .detail { color: var(--err); }
 .pi-check.wait { color: var(--muted); }
-.pi-check.run .mark::before { content: ""; display: inline-block; width: 9px; height: 9px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.pi-check.run .mark::before { content: ""; display: inline-block; width: 9px; height: 9px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin var(--loop-fast) linear infinite; }
 .pi-check .detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-notes summary { cursor: pointer; font-size: var(--fs-ui); color: var(--text-2, inherit); }
 .pi-notes-body { max-height: 320px; overflow: auto; font-size: var(--fs-ui); }

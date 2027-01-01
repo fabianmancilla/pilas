@@ -7,13 +7,15 @@ import { SentAttachments } from "./Attachments";
 import { FileCards, useVisor } from "../ui/work/Visor";
 import { mentionsInCommand, mentionsInText } from "../ui/work/mentions";
 import { splitAttachments } from "../work/attachments";
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Icon, IconButton, reducedMotion, replay, StateBadge } from "../ui";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type WheelEvent as Wheel } from "react";
+import { Button, glide, Icon, IconButton, reducedMotion, replay, StateBadge } from "../ui";
 import { BrandMark } from "../ui/Brand";
-import { GROWS, landMessage } from "../ui/motion";
+import { isField } from "../ui/focus";
+import { BRINGS, GROWS, landMessage, launching, MEASURED, REFLOWS } from "../ui/motion";
 import { groupItems, type Part } from "../ui/work/group";
 import { Decision } from "../ui/work/Decision";
 import { Turn, TurnLine } from "../ui/work/Turn";
+import { usePaced } from "../ui/work/pace";
 import { ConvFind } from "../ui/work/ConvFind";
 import type { Hit } from "../ui/work/find";
 import { paintFound, rangesOf, SeekContext } from "../ui/work/mark";
@@ -116,12 +118,13 @@ export function useElapsed(running: boolean) {
  * sistema de diseño. Durante el streaming se re-renderiza con prioridad baja.
  */
 export function AssistantText({ text, streaming, reply, onChoose }: { text: string; streaming: boolean; reply?: string; onChoose?: (label: string) => void }) {
-  const deferred = useDeferredValue(text);
+  const paced = usePaced(text, streaming);
+  const deferred = useDeferredValue(paced);
   const shown = streaming ? deferred : text;
   const segs = useMemo(() => splitBlocks(shown), [shown]);
   if (segs.length === 1 && segs[0].kind === "md") {
     return (
-      <div className="say">
+      <div className={streaming ? "say is-live" : "say"}>
         <Markdown text={shown} />
         {streaming && <span className="cv-caret" />}
       </div>
@@ -131,7 +134,7 @@ export function AssistantText({ text, streaming, reply, onChoose }: { text: stri
     <>
       {segs.map((s, i) =>
         s.kind === "md" ? (
-          <div key={i} className="say">
+          <div key={i} className={streaming && i === segs.length - 1 ? "say is-live" : "say"}>
             <Markdown text={s.text} />
             {streaming && i === segs.length - 1 && <span className="cv-caret" />}
           </div>
@@ -381,11 +384,93 @@ export function ChatWindow({
   // conversación (rueda, teclado, arrastrar): en una conversación corta la marca queda cerca del final
   // y seguirlo la taparía.
   const pinned = useRef(false);
+  /** La estás moviendo tú (rueda, barra, teclado): con poco que la subas deja de seguir el final. Si la movió otra cosa (un salto de
+   *  Pilas, VoiceOver), solo cuando quedó lejos: que algo crezca o se quite también la aleja un poco. */
+  const hand = useRef({ until: 0, drag: false, lift: 0 });
+  const byHand = () => hand.current.drag || performance.now() < hand.current.until;
+  /** Recién abierta y sin tocar: lo que llega tarde (la tarjeta de un archivo, una imagen) no deja la vista a medio camino. */
+  const fresh = useRef(true);
+  const last = useRef(0);
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el && !pinned.current) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+    if (el) {
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const up = el.scrollTop < last.current - 1, down = el.scrollTop > last.current + 1;
+      if (!pinned.current && !gliding.current) {
+        if (!up && (gap < 2 || (down && gap < STICK_PX))) stick.current = true;
+        else if (up && gap > (byHand() ? 24 : STICK_PX)) stick.current = false;
+      }
+      // Ya lees otro renglón. Si el texto se acortó (se guardó un panel), el navegador sube la vista hasta el nuevo final: ése no eres tú.
+      if ((down || (up && gap >= 2)) && Math.abs(drift(el.getBoundingClientRect().top) ?? 0) >= 1) anchor.current = [];
+      last.current = el.scrollTop;
+    }
+    noteSoon();
     checkNeed();
     checkReading();
+  };
+  /** El renglón a un tercio de la vista y a qué altura se ve, y su bloque, por si a otro ancho esa letra no se pinta. Si cambia el
+   *  ancho (un panel, otra conversación al lado, la ventana), el texto se parte distinto: se queda ahí, o al final si estabas al final. */
+  const anchor = useRef<{ at: Range | Element; top: number }[]>([]);
+  const anchorTimer = useRef(0);
+  /** Cuánto se movió dentro de la vista. */
+  const drift = (view: number) => {
+    for (const a of anchor.current) {
+      const b = a.at.getBoundingClientRect();
+      if (b.height) return b.top - view - a.top;
+    }
+    return null;
+  };
+  const noteLine = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const v = el.getBoundingClientRect(), left = el.querySelector(".conv-col")?.getBoundingClientRect().left ?? v.left;
+    // Si la letra sigue en su lugar, es la misma: solo cambió el ancho, y al regresar el panel todo vuelve exacto.
+    const a = anchor.current[0], was = a?.at.getBoundingClientRect();
+    if (was?.height && Math.abs(was.top - v.top - a.top) < 1) return;
+    /** La letra, el botón o el ícono que va ahí, o lo más cercano; si no hay nada (una imagen), el bloque que sigue. */
+    const spot = () => {
+      for (const y of [0, 20, -20, 40, 60].map((d) => v.top + v.height / 3 + d))
+        for (const x of [64, 160, 320]) {
+          const r = document.caretRangeFromPoint(left + x, y), n = r?.startContainer;
+          if (!r || !n || !el.contains(n)) continue;
+          if (n instanceof Text) r.setStart(n, Math.max(0, Math.min(r.startOffset, n.length - 1))), r.setEnd(n, Math.min(r.startOffset + 1, n.length));
+          const at = n instanceof Element ? n : r, b = at.getBoundingClientRect();
+          if (b.height && b.height < 48 && b.top < y + 12 && b.bottom > y - 12) return at;
+        }
+    };
+    const blocks = "p, li, pre, tr, .steps-head, [data-item], [data-turn]";
+    const at = spot() ?? [...el.querySelectorAll(blocks)].find((x) => x.getBoundingClientRect().top >= v.top + v.height / 3);
+    const block = at && (at instanceof Range ? at.startContainer.parentElement! : at).closest(blocks);
+    anchor.current = [at, block].flatMap((at) => (at ? { at, top: at.getBoundingClientRect().top - v.top } : []));
+  };
+  /** Cuando la vista se queda quieta y lo que se abre o se cierra ya llegó a su lugar (lo que gira sin fin no cuenta). */
+  const noteSoon = () => {
+    clearTimeout(anchorTimer.current);
+    const quiet = (tries: number) => {
+      const slides = tries > 0 && scrollRef.current?.getAnimations({ subtree: true }).some((a) => a.playState === "running" && Number(a.effect?.getComputedTiming().endTime) < 2000);
+      if (slides) anchorTimer.current = window.setTimeout(quiet, 60, tries - 1);
+      else noteLine();
+    };
+    const el = scrollRef.current;
+    if (el && (!stick.current || el.scrollHeight - el.scrollTop - el.clientHeight >= 24)) anchorTimer.current = window.setTimeout(quiet, 80, 8);
+  };
+  /** Lo que abres se queda donde lo tocaste: el final deja de seguirse. Al cerrarlo, si quedas al final, se vuelve a seguir. */
+  const onToggle = (e: { target: EventTarget }) => {
+    const b = (e.target as Element).closest(".conv-col [aria-expanded]:not([aria-haspopup])");
+    if (!b) return;
+    pinned.current = true;
+    stick.current = fresh.current = false;
+    if (b.ariaExpanded === "true")
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 2) stick.current = !(pinned.current = false);
+      });
+  };
+  const keepLine = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop += drift(el.getBoundingClientRect().top) ?? 0;
+    last.current = el.scrollTop; // no lo moviste tú
   };
   /** Qué turno se está leyendo: el último que ya pasó el primer cuarto de la vista (al final, el último). */
   const checkReading = () => {
@@ -452,9 +537,76 @@ export function ChatWindow({
       }),
     [onFold],
   );
+  /** La vista se acerca al final un poco en cada cuadro en vez de brincar un renglón; en cuanto tú la mueves, se suelta. */
+  const gliding = useRef(0);
+  const toEnd = useCallback((jump = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (jump || reducedMotion()) {
+      cancelAnimationFrame(gliding.current);
+      gliding.current = 0;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (gliding.current) return;
+    let last = performance.now();
+    let at = el.scrollTop;
+    const step = (now: number) => {
+      const gap = el.scrollHeight - el.clientHeight - at;
+      if (!stick.current || gap < 0.5) {
+        if (stick.current) el.scrollTop = el.scrollHeight;
+        gliding.current = 0;
+        return;
+      }
+      at += gap * (1 - Math.exp(-(now - last) / 70));
+      last = now;
+      el.scrollTop = at;
+      gliding.current = requestAnimationFrame(step);
+    };
+    gliding.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(gliding.current), []);
   const unpin = () => {
+    hand.current.until = performance.now() + 800;
     pinned.current = false;
+    fresh.current = false;
+    cancelAnimationFrame(gliding.current);
+    gliding.current = 0;
   };
+  /** Subir poco a poco también suelta el final, aunque el texto que llega la siga bajando. */
+  const onWheel = (e: Wheel) => {
+    const el = scrollRef.current;
+    for (let n = e.target as HTMLElement | null; n && n !== el; n = n.parentElement) if (n.scrollTop > 0) return; // la salida de un paso, por dentro
+    unpin();
+    hand.current.lift = e.deltaY < 0 ? hand.current.lift - e.deltaY : 0;
+    if (hand.current.lift > 24) stick.current = false;
+  };
+  useEffect(() => {
+    const el = scrollRef.current, conv = el?.closest(".conv");
+    if (!el || !conv) return;
+    const press = (e: PointerEvent) => void ((hand.current.drag = el.contains(e.target as Node)) && unpin());
+    const free = (e: PointerEvent) => void (e.buttons || (hand.current.drag = false)); // la barra no avisa cuando la sueltas
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement, page = e.key === "PageUp" ? -0.7 : e.key === "PageDown" ? 0.7 : 0;
+      if (e.defaultPrevented || !(t === document.body || conv.contains(t))) return;
+      if (!isField(t)) return unpin();
+      // RePág y AvPág también la recorren desde la caja vacía.
+      if (!page || !(t instanceof HTMLTextAreaElement) || t.value || el.contains(t)) return;
+      e.preventDefault();
+      unpin();
+      el.scrollBy({ top: page * el.clientHeight, behavior: e.repeat ? "auto" : glide() });
+    };
+    const hold = () => void ((pinned.current = true), (stick.current = false));
+    const mend = () => queueMicrotask(() => stick.current && el.scrollTop < last.current && (el.scrollTop = last.current));
+    const off = new AbortController(), o = { signal: off.signal, passive: true };
+    window.addEventListener("pointerdown", press, o);
+    window.addEventListener("pointermove", free, o);
+    window.addEventListener("pointerup", free, o);
+    window.addEventListener("keydown", key, { signal: off.signal });
+    el.addEventListener(BRINGS, hold, o);
+    document.addEventListener(MEASURED, mend, o);
+    return () => off.abort();
+  }, []);
   const toMarker = (smooth: boolean) => {
     const el = scrollRef.current;
     const m = el?.querySelector<HTMLElement>(".away-sep");
@@ -462,7 +614,7 @@ export function ChatWindow({
     // Debajo del aviso de arriba (que se queda fijo), con un poco de lo de antes a la vista.
     const top = m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 54 - padTop(el);
     pinned.current = true;
-    el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+    el.scrollTo({ top: Math.max(0, top), behavior: smooth ? glide() : "auto" });
     stick.current = false;
     return true;
   };
@@ -472,7 +624,7 @@ export function ChatWindow({
     const target = jump.current ? el.querySelector<HTMLElement>(`[data-turn="${CSS.escape(jump.current)}"]`) : null;
     if (target) {
       jump.current = null;
-      el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20 - padTop(el)), behavior: reducedMotion() ? "auto" : "smooth" });
+      el.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 20 - padTop(el)), behavior: glide() });
       replay(target, "is-flash");
     } else if (seek.current && itemEl(el, seek.current.itemId)) {
       const { itemId, nth, query: q } = seek.current;
@@ -486,26 +638,51 @@ export function ChatWindow({
       const v = el.getBoundingClientRect();
       const dock = el.parentElement?.querySelector<HTMLElement>(".conv-dock")?.offsetHeight ?? 0;
       if (to.top < v.top + padTop(el) + 8 || to.bottom > v.bottom - dock - 8)
-        el.scrollTo({ top: Math.max(0, to.top - v.top + el.scrollTop - padTop(el) - (el.clientHeight - padTop(el) - dock) / 3), behavior: reducedMotion() ? "auto" : "smooth" });
+        el.scrollTo({ top: Math.max(0, to.top - v.top + el.scrollTop - padTop(el) - (el.clientHeight - padTop(el) - dock) / 3), behavior: glide() });
       // Lo que se encontró no siempre está escrito igual en la pantalla (una liga, un comando recortado).
       if (!r) replay(box, "is-flash");
     } else if (keepFromBottom.current !== null) {
       el.scrollTop = el.scrollHeight - keepFromBottom.current; // lo que leías se queda donde estaba
       keepFromBottom.current = null;
-    } else if (openedKey.current !== resetKey && items.length) {
-      openedKey.current = resetKey;
-      stick.current = true;
+    } else if (openedKey.current !== key && items.length) {
+      openedKey.current = key;
+      stick.current = fresh.current = true;
       // Al volver, abre donde la dejaste («Desde que te fuiste»), no hasta abajo.
       if (!toMarker(false)) el.scrollTop = el.scrollHeight;
     } else if (stick.current) {
       if (items.length - from > CHAT_WINDOW + CHAT_SLACK) setWin((w) => ({ ...w, from: start(items.length) }));
       if (turns.length - OPEN_TURNS > folded) setKeep((k) => ({ ...k, n: turns.length - OPEN_TURNS }));
-      el.scrollTop = el.scrollHeight;
+      toEnd(!working || launching());
     }
     checkNeed();
     checkReading();
     landMessage();
   });
+  // El texto sigue saliendo entre un mensaje del motor y el siguiente (pace.ts): lo que crece se sigue.
+  useEffect(() => {
+    const col = scrollRef.current?.querySelector(".conv-col");
+    if (!col) return;
+    let size = "";
+    const fit = () => {
+      const was = size;
+      // En una ventana ancha la columna ya no crece, pero la letra sí: también acomoda distinto el texto.
+      size = `${Math.round(col.getBoundingClientRect().width)} ${getComputedStyle(col).fontSize}`;
+      const rewrapped = was !== "" && size !== was;
+      // Estabas cerca del final, no en él: te quedas en tu renglón y deja de seguirlo hasta que bajes.
+      if (rewrapped && anchor.current.length) stick.current = false;
+      if (stick.current) return void ((rewrapped || working || fresh.current) && toEnd(rewrapped || !working));
+      if (rewrapped) keepLine();
+      noteSoon();
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(col);
+    // Un panel se movió: se acomoda antes de que el vidrio se mida, no un cuadro después.
+    document.addEventListener(REFLOWS, fit);
+    return () => {
+      ro.disconnect();
+      document.removeEventListener(REFLOWS, fit);
+    };
+  }, [working, toEnd]);
   // Algo crece con movimiento (motion.ts › growing): si se seguía el final, se sigue mientras crece. Solo eso: lo que
   // abres tú no mueve la conversación.
   useEffect(() => {
@@ -674,7 +851,7 @@ export function ChatWindow({
 
   return (
     <>
-      <div className="stream conv-scroll" ref={scrollRef} onScroll={onScroll} onWheel={unpin} onPointerDown={unpin} onKeyDown={unpin}>
+      <div className="stream conv-scroll" ref={scrollRef} onScroll={onScroll} onClickCapture={onToggle} onWheel={onWheel}>
         {showAway && (
           <AwayBar
             since={since!}
@@ -685,7 +862,7 @@ export function ChatWindow({
             onEnd={() => {
               unpin();
               stick.current = true;
-              scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
+              scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: glide() });
             }}
             onClose={() => setAwayOff(since)}
           />

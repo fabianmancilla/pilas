@@ -9,7 +9,7 @@
  * riesgoso → eliges a dónde va cada parte → entra como «nueva» (lo riesgoso, en espera) → Deshacer.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Icon, IconButton, notify, Segmented, Select, StateBadge } from "../ui";
+import { Button, Icon, IconButton, notify, Segmented, Select, StateBadge, glide } from "../ui";
 import { usePanel } from "../ui/focus";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
@@ -52,7 +52,7 @@ export function CarryPanel({ data, ids, title: initialTitle, onClose }: { data: 
   usePanel(ref, onClose);
   // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
   useEffect(() => {
-    void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    void ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
   }, []);
   // Revisión previa (sin escribir nada): qué se queda fuera y qué avisar.
   useEffect(() => {
@@ -217,7 +217,7 @@ export function BringPanel({ data, scope, onClose, onDone }: { data: MemOverview
   usePanel(ref, onClose);
   // Llaves: en Chromium nuevo scrollIntoView devuelve una promesa, y un efecto no puede devolver eso.
   useEffect(() => {
-    void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    void ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
   }, []);
   const here = scope !== "all" && scope !== "global" && scope !== "trash" ? (data?.places.find((p) => normKey(p.key) === normKey(scope))?.key ?? scope) : null;
 

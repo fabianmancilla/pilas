@@ -2,10 +2,11 @@
  * Mencionar archivos con `@` en una caja de escribir (la de la conversación y la de empezar): al escribirlo sale
  * la lista de la carpeta; ↑ ↓ eligen, Enter o Tab lo ponen, Esc la cierra. El foco nunca sale de la caja.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { projectFiles } from "../../work/api";
 import { atQuery, insertAt, leafAt, rankFiles, type AtQuery } from "../../work/at";
 import { Icon } from "../icons";
+import { leaves } from "../motion";
 import { place } from "../place";
 
 /** La lista de cada carpeta, un rato: escribir no la vuelve a pedir, y lo que crea el agente aparece pronto. */
@@ -41,6 +42,10 @@ export function useAtFiles({ box, value, onChange, cwd, recent }: {
   /** El `@` que cerraste con Esc: no vuelve a abrirse solo. */
   const quit = useRef<number | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const menu = useCallback((el: HTMLDivElement | null) => {
+    const gone = leaves((list.current = el));
+    return () => ((list.current = null), gone?.());
+  }, []);
 
   const look = () => {
     const el = box.current;
@@ -103,7 +108,7 @@ export function useAtFiles({ box, value, onChange, cwd, recent }: {
       return true;
     },
     menu: shown ? (
-      <div ref={list} id={id} className="pop-menu is-list is-start at-menu" role="listbox" aria-label="Archivos de la carpeta">
+      <div ref={menu} id={id} className="pop-menu is-list is-start at-menu" role="listbox" aria-label="Archivos de la carpeta">
         {rows.length === 0 && <div className="pop-empty">Ningún archivo con «{at!.q}».</div>}
         {rows.map((path, i) => {
           const folder = path.endsWith("/");

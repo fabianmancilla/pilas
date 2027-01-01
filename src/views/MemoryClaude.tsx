@@ -4,7 +4,7 @@
  * memoria es de Claude Code y también se usa fuera de Pilas.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, cantRead, Empty, Icon, IconButton, Select, useRetry } from "../ui";
+import { Button, cantRead, Empty, Icon, IconButton, Select, useRetry, glide } from "../ui";
 import { fmtAgo } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { memoryClaude, memoryClaudeNote, memoryClaudeSearch, useMemoryStamp, type ClaudeFolder, type ClaudeNote, type MemClaude, type MemOverview } from "../work/memory";
@@ -179,7 +179,7 @@ function ClaudeCard({ n, onClose }: { n: ClaudeNote; onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.path, n.updatedAt, again]);
   useLayoutEffect(() => {
-    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    ref.current?.scrollIntoView({ block: "nearest", behavior: glide() });
   }, []);
   return (
     <div className="mm-card" ref={ref} data-note={n.id}>

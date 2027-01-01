@@ -5,6 +5,7 @@
  * dejaste; en angostas salen encima y se recogen solos.
  */
 import { useSyncExternalStore } from "react";
+import { markPanels, ms } from "./motion";
 
 export type PanelId = "side" | "now";
 type Dock = Record<PanelId, boolean>;
@@ -49,6 +50,7 @@ let state: PanelState = { dock: load(), open: null, overlay: !!narrow?.matches, 
 const listeners = new Set<() => void>();
 function set(patch: Partial<PanelState>) {
   const was = state;
+  markPanels();
   state = { ...state, ...patch };
   // El panel de la derecha tarda en irse y se llevaría el foco: antes, regresa al botón que lo abrió.
   if (((was.art && !state.art) || (isPanelOpen("now", was) && !isPanelOpen("now"))) && document.activeElement?.closest(".now-panel"))
@@ -78,7 +80,7 @@ export function setPanel(p: PanelId, open: boolean) {
   if (state.overlay) {
     if (!open && state.open === p) {
       clearTimeout(scrimTimer);
-      scrimTimer = window.setTimeout(() => set({ scrimOut: false }), 340);
+      scrimTimer = window.setTimeout(() => set({ scrimOut: false }), ms("panel") + 40);
       set({ open: null, scrimOut: true });
     } else if (open) {
       set({ open: p });
@@ -118,7 +120,7 @@ export function closeOverlay(): PanelId | null {
   return p;
 }
 
-/** Clases de la raíz `.app` (el CSS hace todo el movimiento con --side-k y --now-k). */
+/** Clases de la raíz `.app`: con ellas el acomodo cambia de una vez y `glidePanels` (motion.ts) lleva cada cosa a su lugar. */
 export function panelClasses(s: PanelState, hasNow: boolean): string {
   const sideOpen = isPanelOpen("side", s);
   return [

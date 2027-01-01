@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { cantRead, Empty, Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, ViewPanel, ViewTabs, type StateTone, glide } from "../ui";
+import { cantRead, Empty, Button, Icon, IconButton, notify, PopMenu, Segmented, Select, StateBadge, useFlip, ViewPanel, ViewTabs, type StateTone, glide } from "../ui";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
 import {
@@ -362,16 +362,19 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
     return c;
   }, [base]);
 
+  // Archivar, confirmar o abrir «Enseñar» mueve lo de alrededor a la vista; buscar y filtrar, no.
+  const inner = useRef<HTMLDivElement>(null);
+  useFlip(inner, [data, open, merging, carry, teaching], { scope: [scope, source, kind, tag, sort, query, hits?.size].join("|") });
   return (
     <div className="mm-scroll scroll">
-      <div className="mm-inner">
+      <div className="mm-inner" ref={inner}>
         {!trash && (
           <EngineLine
             data={data}
             claude={claudeCount(folders)}
             onClaude={() => {
-              setPicked("claude");
-              secRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+              flushSync(() => setPicked("claude"));
+              secRef.current?.scrollIntoView({ block: "start", behavior: glide() });
             }}
             onChanged={onChanged}
           />
@@ -383,7 +386,7 @@ function KnowTab({ data, claude, scope, openId, teach, onChanged }: { data: MemO
         {carry && <CarryPanel data={data} ids={carry} onClose={() => setCarry(null)} />}
         {teaching && !trash && <TeachCard data={data} scope={scope} onClose={() => setTeaching(false)} onChanged={onChanged} onOpen={setOpen} />}
 
-        <section className="mm-sec mm-know" aria-labelledby="mm-know-h" ref={secRef}>
+        <section className="mm-sec mm-know" aria-labelledby="mm-know-h" ref={secRef} data-flip="s:know">
           <div className="mm-sec-head">
             <h2 id="mm-know-h">{trash ? "En la Papelera" : "Lo que sabe"}</h2>
             {hasClaude ? (
@@ -680,7 +683,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
   const shownNew = allNew ? fresh : fresh.slice(0, 3);
 
   return (
-    <section className="mm-sec mm-review" aria-labelledby="mm-review-h">
+    <section className="mm-sec mm-review" aria-labelledby="mm-review-h" data-flip="s:review">
       <div className="mm-sec-head">
         <h2 id="mm-review-h">Por revisar</h2>
         <span className="mm-count">{total}</span>
@@ -763,7 +766,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         />
       ))}
       {close.map((p) => (
-        <div key={`${p.a}|${p.b}`} className="mm-rcard is-calm">
+        <div key={`${p.a}|${p.b}`} className="mm-rcard is-calm" data-flip={`${p.a}|${p.b}`}>
           <div className="mm-rcard-head">
             <StateBadge tone="review" icon="merge">
               Se parecen
@@ -782,7 +785,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
         </div>
       ))}
       {fresh.length > 0 && (
-        <div className="mm-fresh">
+        <div className="mm-fresh" data-flip="nuevas">
           <div className="mm-fresh-head">
             <StateBadge tone="review">Nuevas</StateBadge>
             <span className="mm-why">ya se usan; confírmalas o archívalas</span>
@@ -792,7 +795,7 @@ function ReviewSection({ data, scope, onOpen, onMerge, onChanged }: { data: MemO
             </Button>
           </div>
           {shownNew.map((n) => (
-            <div key={n.id} className="mm-fresh-row">
+            <div key={n.id} className="mm-fresh-row" data-flip={`r:${n.id}`}>
               <button type="button" className="mm-fresh-text" onClick={() => onOpen(n.id)} title="Abrir para corregir">
                 {n.text}
               </button>
@@ -903,7 +906,7 @@ function Proposals({ list, data, onOpen, onChanged }: { list: MemSuggestion[]; d
   };
   return (
     <>
-      <div className="mm-fresh mm-props">
+      <div className="mm-fresh mm-props" data-flip="propone">
         <div className="mm-fresh-head">
           <StateBadge tone="review">Pilas propone</StateBadge>
           <span className="mm-why">nada cambia hasta que lo aplicas</span>
@@ -918,7 +921,7 @@ function Proposals({ list, data, onOpen, onChanged }: { list: MemSuggestion[]; d
           const n = data.notes.find((x) => x.id === s.notes[0]);
           if (!n) return null;
           return (
-            <div key={s.id} className="mm-move">
+            <div key={s.id} className="mm-move" data-flip={`p:${s.id}`}>
               <div className="mm-move-what">
                 <span className="mm-move-to">
                   {moveTo(s, data)}
@@ -1010,7 +1013,7 @@ function SuggestionCard({ s, data, onOpen, onChanged }: { s: MemSuggestion; data
     }
   };
   return (
-    <div className="mm-rcard is-calm mm-prop">
+    <div className="mm-rcard is-calm mm-prop" data-flip={`p:${s.id}`}>
       <div className="mm-rcard-head">
         <StateBadge tone="review" icon={meta.icon}>
           Pilas propone · {meta.label}
@@ -1110,7 +1113,7 @@ function pendingWhy(n: MemNote, data: MemOverview): string {
 
 function ReviewCard({ n, data, tone, label, why, actions, onOpen }: { n: MemNote; data: MemOverview; tone: StateTone; label: string; why: string; actions: ReactNode; onOpen: () => void }) {
   return (
-    <div className="mm-rcard is-calm">
+    <div className="mm-rcard is-calm" data-flip={`r:${n.id}`}>
       <div className="mm-rcard-head">
         <StateBadge tone={tone}>{label}</StateBadge>
         <span className="mm-why">
@@ -1169,7 +1172,7 @@ function NotebookSection({ data, scope, onOpen, onChanged }: { data: MemOverview
     </div>
   );
   return (
-    <section className="mm-sec" aria-labelledby="mm-nb-h">
+    <section className="mm-sec" aria-labelledby="mm-nb-h" data-flip="s:nb">
       <div className="mm-sec-head">
         <h2 id="mm-nb-h">Cuaderno del proyecto</h2>
         <span className="mm-count" title="Lo que cuesta en cada tarea de este proyecto">
@@ -1231,7 +1234,7 @@ function CoreSection({ core, onChanged }: { core: MemOverview["core"]; onChanged
     }
   };
   return (
-    <section className="mm-sec" aria-labelledby="mm-core-h">
+    <section className="mm-sec" aria-labelledby="mm-core-h" data-flip="s:core">
       <div className="mm-sec-head">
         <h2 id="mm-core-h">Siempre presente</h2>
         <span className={`mm-count${over ? " is-over" : ""}`} title="Lo que cuesta en cada conversación">
@@ -1826,7 +1829,7 @@ export function MergeCard({ data, ids, onClose, onChanged }: { data: MemOverview
     }
   };
   return (
-    <div className="mm-card mm-merge">
+    <div className="mm-card mm-merge" data-flip="merge">
       <div className="mm-card-head">
         <h3>Unir {notes.length} notas</h3>
         <span className="rule" />

@@ -5,7 +5,7 @@
  * tarea). Clic en un hito: sus tareas, fecha, confianza y notas. Abajo, las tareas sin hito y los
  * hitos cerrados.
  */
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { navigate } from "../nav";
 import {
   HORIZONS,
@@ -28,7 +28,7 @@ import {
 } from "../work/api";
 import { bumpRoadmap, createTaskNoted, noteRun, openRunOfTask, updateTaskNoted, useWork } from "../work/store";
 import { EditableText, fmtDue, Glyph, toast, toastError } from "../components/ui";
-import { cantRead, Empty, useRetry, Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
+import { cantRead, Empty, landFrom, useFlip, useRetry, Button, Icon, IconButton, PopMenu, Select, Tag } from "../ui";
 import "./Roadmap.css";
 import { focusHere } from "../ui/focus";
 import { combo, modKey } from "../ui/keys";
@@ -192,20 +192,22 @@ export function RoadmapView({ project }: { project: Project }) {
       return n;
     });
 
-  function dropMilestone(horizon: Horizon, beforeId: string | null) {
+  function dropMilestone(e: DragEvent, horizon: Horizon, beforeId: string | null) {
     const d = drag;
     endDrag();
     if (d?.kind !== "milestone" || beforeId === d.m.id) return;
     const column = openMs.filter((m) => m.horizon === horizon);
     const position = positionIn(column, d.m.id, beforeId);
     if (horizon === d.m.horizon && !beforeId && column[column.length - 1]?.id === d.m.id) return;
+    landFrom(d.m.id, e);
     void changeMilestone(d.m.id, { horizon, position });
   }
 
-  function dropTask(milestoneId: string) {
+  function dropTask(e: DragEvent, milestoneId: string) {
     const d = drag;
     endDrag();
     if (d?.kind !== "task" || (d.t.milestoneId ?? "") === milestoneId) return;
+    landFrom(d.t.id, e);
     void updateTaskNoted(d.t.id, { milestoneId }).catch(toastError);
   }
 
@@ -235,6 +237,8 @@ export function RoadmapView({ project }: { project: Project }) {
     }
   }
 
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [ms, tasks, planning, review?.dismissed, proposals?.length], { ready: ms !== null && tasks !== null });
   if (ms === null || tasks === null) return <Empty loading error={hitos.error ?? fail.error} onRetry={() => (hitos.retry(), fail.retry())} />;
   const empty = ms.length === 0;
   const planningTasks = tasks.filter((t) => t.kind === "planning");
@@ -242,7 +246,7 @@ export function RoadmapView({ project }: { project: Project }) {
   const showPlanStart = planning || (empty && !proposals?.length);
 
   return (
-    <div className="rm">
+    <div className="rm" ref={box}>
       <div className="rm-tools">
         <span className="rm-note">
           {empty
@@ -285,7 +289,7 @@ export function RoadmapView({ project }: { project: Project }) {
 
       {/* F4.4: con una ruta ya hecha, la revisión semanal se sugiere aquí (una vez: «Ahora no» la quita). */}
       {!empty && review && !review.routine && !review.dismissed && (
-        <div className="rm-hint">
+        <div className="rm-hint" data-flip="revision">
           <Icon name="loop" />
           <span className="rm-hint-text">
             <b>¿Revisamos la ruta cada viernes?</b> A las 17:00 Pilas junta lo que pasó en la semana en tus proyectos y te propone qué subir a Ahora y qué
@@ -304,7 +308,7 @@ export function RoadmapView({ project }: { project: Project }) {
         <ProposalCard key={p.id} p={p} source={taskTitle(p.taskId)} collapsed />
       ))}
 
-      <div className="lanes rm-lanes">
+      <div className="lanes rm-lanes" data-flip="columnas">
         {HORIZONS.map(([h, label, hint]) => {
           const column = openMs.filter((m) => m.horizon === h);
           const canDrop = drag?.kind === "milestone";
@@ -320,7 +324,7 @@ export function RoadmapView({ project }: { project: Project }) {
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (canDrop) dropMilestone(h, null);
+                if (canDrop) dropMilestone(e, h, null);
               }}
             >
               <div className="lane-head" title={hint}>
@@ -360,8 +364,8 @@ export function RoadmapView({ project }: { project: Project }) {
                   onDrop={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    if (drag?.kind === "milestone") dropMilestone(h, m.id);
-                    else if (drag?.kind === "task") dropTask(m.id);
+                    if (drag?.kind === "milestone") dropMilestone(e, h, m.id);
+                    else if (drag?.kind === "task") dropTask(e, m.id);
                   }}
                 />
               ))}
@@ -373,6 +377,7 @@ export function RoadmapView({ project }: { project: Project }) {
       </div>
 
       <section
+        data-flip="sueltas"
         className={`lane rm-loose${drag?.kind === "task" && drag.t.milestoneId ? " can-drop" : ""}${over?.kind === "loose" ? " is-over" : ""}`}
         onDragOver={(e) => {
           if (drag?.kind !== "task" || !drag.t.milestoneId) return;
@@ -381,7 +386,7 @@ export function RoadmapView({ project }: { project: Project }) {
         }}
         onDrop={(e) => {
           e.preventDefault();
-          dropTask("");
+          dropTask(e, "");
         }}
       >
         <div className="lane-head">
@@ -393,6 +398,7 @@ export function RoadmapView({ project }: { project: Project }) {
             {(allLoose ? loose : loose.slice(0, 24)).map((t) => (
               <button
                 key={t.id}
+                data-flip={t.id}
                 type="button"
                 className={`rm-chip${drag?.kind === "task" && drag.t.id === t.id ? " is-dragging" : ""}`}
                 title={`${t.title}\nArrástrala a un hito · clic: abrir`}
@@ -413,7 +419,7 @@ export function RoadmapView({ project }: { project: Project }) {
       </section>
 
       {closed.length > 0 && (
-        <section className="lane rm-closed">
+        <section className="lane rm-closed" data-flip="hechos">
           <div className="lane-head">
             Hechos <span className="vsec-count">{closed.length}</span>
             <button type="button" className="linkbtn rm-closed-toggle" aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>
@@ -423,7 +429,7 @@ export function RoadmapView({ project }: { project: Project }) {
           {showClosed && (
             <div className="rm-closed-list">
               {closed.map((m) => (
-                <div key={m.id} className="rm-closed-row">
+                <div key={m.id} className="rm-closed-row" data-flip={m.id}>
                   <Icon name="check" small />
                   <span className="rm-title">{m.title}</span>
                   <span className="rm-dim">
@@ -557,6 +563,7 @@ function MilestoneCard({ m, tasks, open, toggle, today, runFor, taskDragProps, d
   const due = m.targetDate ? fmtDue(m.targetDate, today) : null;
   return (
     <div
+      data-flip={m.id}
       className={`lane-card rm-card${complete ? " is-complete" : ""}${dragging ? " is-dragging" : ""}${dropBefore ? " drop-before" : ""}${taskOver ? " is-task-over" : ""}${open ? " is-open" : ""}`}
       draggable={!open}
       title={open ? undefined : "Arrastra para moverlo · clic: sus tareas y datos"}

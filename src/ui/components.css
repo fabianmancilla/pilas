@@ -36,7 +36,7 @@
   background: linear-gradient(to top, var(--gota) calc(var(--k, 0.5) * 100%), transparent 0);
 }
 .filo.is-open > i {
-  animation: filo-sway 1.6s ease-in-out infinite alternate;
+  animation: filo-sway var(--loop-wait) ease-in-out infinite alternate;
 }
 .filo[data-gl] > i {
   display: none;
@@ -134,7 +134,8 @@
   z-index: 0;
   opacity: 0;
   pointer-events: none;
-  transition: transform var(--t-travel) var(--ease-spring), width var(--t-move) var(--ease-out), height var(--t-move) var(--ease-out), opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
+  transform-origin: 0 0;
 }
 .ind.is-set {
   opacity: 1;
@@ -470,6 +471,20 @@
   padding: 20px 24px 24px;
   outline: none;
 }
+.kb-hint {
+  margin: 18px 2px 0;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.kb-hint kbd {
+  margin-right: 2px;
+  padding: 1px 5px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--sunken);
+  color: var(--text-2);
+  font: var(--fs-micro) var(--mono);
+}
 .keys-sheet > header {
   display: flex;
   align-items: center;
@@ -728,7 +743,7 @@
   inset: -3px;
   border-radius: 50%;
   border: 1.5px solid var(--ring);
-  animation: ping 2.4s var(--ease-out) infinite;
+  animation: ping var(--loop-slow) var(--ease-out) infinite;
 }
 
 .spin {
@@ -739,7 +754,7 @@
   border-radius: 50%;
   border: 2px solid var(--accent-line);
   border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite;
+  animation: spin var(--loop-fast) linear infinite;
 }
 .spin.light {
   border-color: color-mix(in srgb, var(--on-accent) 35%, transparent);
@@ -804,7 +819,7 @@
   outline-offset: 2px;
 }
 .reply-box textarea.shake {
-  animation: shake 320ms var(--ease-out);
+  animation: shake var(--t-panel) var(--ease-out);
 }
 
 /* ----- Formularios: campo tallado de una línea, su etiqueta y un enlace dentro de un texto ----- */
@@ -826,7 +841,7 @@
   outline-offset: 2px;
 }
 .well.shake {
-  animation: shake 320ms var(--ease-out);
+  animation: shake var(--t-panel) var(--ease-out);
 }
 .form-field {
   display: grid;
@@ -900,7 +915,7 @@
 .outcome.info .oc {
   stroke-dasharray: none;
   stroke-dashoffset: 0;
-  animation: spin 0.9s linear infinite;
+  animation: spin var(--loop-fast) linear infinite;
 }
 /* Sin pendientes: una palomita que se dibuja. */
 .allclear {
@@ -911,7 +926,7 @@
   text-align: center;
   color: var(--muted);
   font-size: var(--fs-ui);
-  animation: rise-in 360ms var(--ease-out) both;
+  animation: rise-in var(--t-travel) var(--ease-out) both;
 }
 .allclear b {
   color: var(--text);
@@ -928,8 +943,29 @@
 }
 
 /* ----- Movimiento: utilidades ----- */
+/* Falta algo aquí (motion.ts › refuse) y no hay temblor que lo diga: su orilla, un momento. Es `outline` porque el vidrio le
+   quita borde y sombra a su pieza. */
+.is-no:not(.compose *),
+.compose:has(.is-no) {
+  outline: 2px solid var(--err);
+  outline-offset: 2px;
+}
 .bump {
   animation: bump var(--t-emph) var(--ease-spring);
+}
+/* La copia de lo que se va (motion.ts › `ghost`) se queda como se veía: lo de adentro no vuelve a entrar ni cambia de estado. */
+.se-va *,
+.se-va *::before,
+.se-va *::after,
+.ghost *,
+.ghost *::before,
+.ghost *::after,
+.se-va::before,
+.se-va::after,
+.ghost::before,
+.ghost::after {
+  animation: none !important;
+  transition: none !important;
 }
 /* Lo que acaba de llegar se enciende una vez y se apaga: una capa encima que solo cambia su opacidad. */
 .flash-bg,
@@ -953,23 +989,7 @@
   pointer-events: none;
   background: var(--hover);
   box-shadow: 0 0 0 2px var(--ring);
-  animation: flash-out 1600ms var(--ease-out) forwards;
-}
-
-/* Atajos al pie de una lista. */
-.kb-hint {
-  margin: 18px 2px 0;
-  font-size: var(--fs-meta);
-  color: var(--muted);
-}
-.kb-hint kbd {
-  margin-right: 2px;
-  padding: 1px 5px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: var(--sunken);
-  color: var(--text-2);
-  font: var(--fs-micro) var(--mono);
+  animation: flash-out var(--t-flash) var(--ease-out) forwards;
 }
 
 /* ----- Ayudas emergentes: a los 450 ms, con su atajo ----- */

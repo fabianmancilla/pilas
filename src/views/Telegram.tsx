@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Section, toastError } from "../components/ui";
-import { Button, notify, SettingRow, Switch } from "../ui";
+import { Button, notify, SettingRow, Switch, useFlip } from "../ui";
 import {
   setSetting,
   telegramClearToken,
@@ -154,6 +154,8 @@ export function TelegramSection() {
       }
     });
 
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [status?.chats.length], { ready: !!status });
   if (!status) {
     if (!loadError) return null;
     return (
@@ -166,7 +168,7 @@ export function TelegramSection() {
   }
   const st = STATE[status.configured ? status.state : "off"];
   return (
-    <>
+    <div className="set-group" ref={box}>
       <Section title="Telegram" extra={<span className={`pill ${st.pill}`}>{st.label}</span>}>
         <p className="muted small">
           Escríbele a Pilas desde Telegram: pides algo, respondes preguntas y das permisos sin abrir la Mac. Cada chat tiene un proyecto y una conversación, igual que en la ventana.
@@ -260,7 +262,7 @@ export function TelegramSection() {
         {status.chats.length ? (
           <div className="con-card">
             {status.chats.map((c) => (
-              <div key={c.chatId} className="con-row">
+              <div key={c.chatId} className="con-row" data-flip={String(c.chatId)}>
                 <span className="con-what">
                   <b>{c.firstName}</b>
                   <small>
@@ -329,6 +331,6 @@ export function TelegramSection() {
         </ul>
         <p className="muted small tg-note">Las respuestas del agente pasan por los servidores de Telegram. Los grupos no se atienden. Para las notas de voz hace falta el motor de dictado, que se baja la primera vez que usas el micrófono de la caja de escribir.</p>
       </Section>
-    </>
+    </div>
   );
 }

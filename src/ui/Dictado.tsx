@@ -12,6 +12,7 @@ import { Button } from "./Button";
 import { usePanel } from "./focus";
 import { Icon } from "./icons";
 import { MAC } from "./keys";
+import { leaves, useLeave } from "./motion";
 import {
   atajoLabel,
   clock,
@@ -68,6 +69,7 @@ function installKeys() {
 function Ask({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   usePanel(box, onClose);
+  useLeave(box);
   return (
     <div ref={box} className="dictado-pop" role="dialog" aria-label="Dictado local" tabIndex={-1}>
       {children}
@@ -209,7 +211,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
         <Icon name="mic" />
       </button>
       {f === "error" && vista.error && (
-        <div className="dictado-pop" role="alert">
+        <div ref={leaves} className="dictado-pop" role="alert">
           <p>{vista.error}</p>
           <div className="dictado-acc">
             <Button size="sm" variant="ghost" onClick={() => dictador.current!.clear()}>
@@ -244,7 +246,7 @@ export function DictadoBoton({ target, value, onChange, disabled, className }: {
             <>
               <p>{d.detalle}</p>
               <div className="dictado-barra" aria-hidden="true">
-                <span style={{ transform: `scaleX(${d.totalMb ? Math.min(1, d.hechoMb / d.totalMb) : 0})` }} />
+                <span style={{ transform: `translateX(${d.totalMb ? Math.min(0, (d.hechoMb / d.totalMb - 1) * 100) : -100}%)` }} />
               </div>
               <div className="dictado-acc">
                 <span className="muted small">{d.totalMb ? `${d.hechoMb} de ${d.totalMb} MB` : ""}</span>

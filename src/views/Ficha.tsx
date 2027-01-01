@@ -4,7 +4,7 @@
  * abre ahí mismo; y al pie, el intento. Lo que no hay no se anuncia. Se guarda con Ctrl+Alt+B.
  */
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { DateField, Filo, Fold, Icon, IconButton, replay, Select, Tag } from "../ui";
+import { DateField, Filo, Fold, Icon, IconButton, replay, Select, Tag, glide } from "../ui";
 import { leaf } from "../ui/work/describe";
 import { agentInfos, useFace, type AgentInfo } from "../ui/work/Agents";
 import { isAgentCall, type ToolItem } from "../ui/work/group";
@@ -368,7 +368,7 @@ function AgentRow({ a }: { a: AgentInfo }) {
     const scroller = card?.closest<HTMLElement>(".conv-scroll");
     if (!card || !scroller) return;
     const top = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 72;
-    scroller.scrollTo({ top, behavior: "smooth" });
+    scroller.scrollTo({ top, behavior: glide() });
     replay(card, "is-flash");
   };
   return (

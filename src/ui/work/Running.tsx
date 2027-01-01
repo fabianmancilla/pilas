@@ -18,7 +18,7 @@ import { stopBackground, useWork, waitBackground, type RunEntry } from "../../wo
 import { Filo, type FiloState } from "../Badge";
 import { Button, IconButton } from "../Button";
 import { Icon } from "../icons";
-import { collapse, useBump, useFlip, useFogOut } from "../motion";
+import { useBump, useFlip, useLeave } from "../motion";
 import { notify } from "../toast";
 import { stepsOf } from "./Agents";
 import { useSubagentSteps } from "./subagentSteps";
@@ -60,21 +60,16 @@ function Detail({ it }: { it: BackgroundItem }) {
 
 export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run: Run; title: string; asking: boolean }) {
   const [open, setOpen] = useState(false);
-  const detail = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const stop = useWork((s) => s.stopping[`${run.id}/${it.id}`]);
   const [forcing, setForcing] = useState(false);
   const now = Date.now();
   const st = runningState(it, now, asking);
   const name = runningName(it);
-  const toggle = async () => {
-    if (open && detail.current) await collapse(detail.current, false);
-    setOpen(!open);
-    if (!open) requestAnimationFrame(() => detail.current && void collapse(detail.current, true));
-  };
   return (
-    <div className={`mr-row is-${st}`} data-flip={it.id} data-running={it.id}>
+    <div ref={row} className={`mr-row is-${st}`} data-flip={it.id} data-running={it.id}>
       <div className="mr-line">
-        <button type="button" className="mr-main" aria-expanded={open} onClick={() => void toggle()} title={open ? "Ocultar" : "Ver qué está haciendo"}>
+        <button type="button" className="mr-main" aria-expanded={open} onClick={() => setOpen((o) => !o)} title={open ? "Ocultar" : "Ver qué está haciendo"}>
           <Filo st={FILO[st]} />
           <span className="mr-txt">
             <span className="mr-name">{name}</span>
@@ -109,7 +104,7 @@ export function RunningRow({ it, run, title, asking }: { it: BackgroundItem; run
         </div>
       )}
       {open && (
-        <div ref={detail} className="mr-detail">
+        <div className="mr-detail">
           <Detail it={it} />
         </div>
       )}
@@ -155,7 +150,6 @@ export const openTray = (runId: string) => window.dispatchEvent(new CustomEvent(
 export function RunningTray({ run, title }: { run: Run; title: string }) {
   const items = useWork((s) => s.background[run.id]) ?? NONE;
   const [open, setOpen] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
   const asking = run.state === "needs_you";
   const n = countRunning(items, Date.now(), asking);
   const count = useBump<HTMLSpanElement>(n.alive);
@@ -193,27 +187,23 @@ export function RunningTray({ run, title }: { run: Run; title: string }) {
   if (!n.alive) return null;
   const now = Date.now();
   const quiet = n.quiet ? steadyOrder([], items, now, false, asking)[0] : null;
-  const toggle = async () => {
-    if (open && body.current) await collapse(body.current, false);
-    setOpen(!open);
-    if (!open) requestAnimationFrame(() => body.current && void collapse(body.current, true));
-  };
+  const toggle = () => setOpen((o) => !o);
   return (
     <section ref={box} className={`mr-tray${quiet ? " is-quiet" : ""}`} aria-label="En marcha">
       <header>
-        <button type="button" className="mr-head" aria-expanded={open} onClick={() => void toggle()}>
+        <button type="button" className="mr-head" aria-expanded={open} onClick={toggle}>
           <Filo st={quiet ? "turn" : n.run ? "work" : "queue"} />
           <b>
             En marcha <span ref={count}>{n.alive}</span>
           </b>
           <span className="mr-sum">{quiet && !open ? `${runningName(quiet)}: ${runningWhen(quiet, now, asking)}` : countText(n)}</span>
         </button>
-        <button type="button" className="linkbtn" onClick={() => void toggle()}>
+        <button type="button" className="linkbtn" aria-expanded={open} onClick={toggle}>
           {open ? "Plegar" : "Ver"}
         </button>
       </header>
       {open && (
-        <div ref={body} className="mr-body">
+        <div className="mr-body">
           <RunningList run={run} title={title} />
         </div>
       )}
@@ -277,7 +267,7 @@ export function RunningPanel({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useFogOut(ref);
+  useLeave(ref);
   useTick(true);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;

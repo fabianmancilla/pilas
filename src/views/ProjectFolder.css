@@ -58,7 +58,7 @@
   gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--hairline);
-  animation: rise-in 200ms var(--ease-out);
+  animation: rise-in var(--t-move) var(--ease-out);
 }
 .pf-note {
   margin: 0;

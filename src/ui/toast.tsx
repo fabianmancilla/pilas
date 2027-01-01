@@ -5,6 +5,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { followBack, isField } from "./focus";
 import { Over } from "./Over";
+import { useFlip } from "./motion";
 
 export type ToastTone = "info" | "error";
 export type ToastAction = { label: string; run: () => void };
@@ -146,6 +147,7 @@ export function ToastHost() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [list.map((t) => t.id).join()], { own: true });
   // La región está siempre, aunque vacía: un lector de pantalla solo avisa de lo que llega a una que ya existía.
   return (
     <Over>

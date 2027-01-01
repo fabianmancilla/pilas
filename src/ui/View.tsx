@@ -216,7 +216,7 @@ export function ViewSection({
   id?: string;
 }) {
   return (
-    <section className={["vsec", className].filter(Boolean).join(" ")} aria-labelledby={id}>
+    <section className={["vsec", className].filter(Boolean).join(" ")} aria-labelledby={id} data-flip={typeof title === "string" ? `h:${title}` : undefined}>
       <div className="vsec-head">
         <h2 id={id}>
           {title}

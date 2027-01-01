@@ -15,7 +15,7 @@
 
 /* El borde que se arrastra */
 .pv-resize { position: absolute; left: -5px; top: 0; bottom: 0; z-index: 4; width: 9px; cursor: col-resize; }
-.pv-resize::after { content: ""; position: absolute; left: 3px; top: 50%; width: 3px; height: 36px; margin-top: -18px; border-radius: 2px; background: var(--border-strong); opacity: 0; transition: opacity var(--t-quick); }
+.pv-resize::after { content: ""; position: absolute; left: 3px; top: 50%; width: 3px; height: 36px; margin-top: -18px; border-radius: 2px; background: var(--border-strong); opacity: 0; transition: opacity var(--t-quick) var(--ease-out); }
 .pv-resize:hover::after, .pv-dragging .pv-resize::after { opacity: 1; }
 
 /* Al lado de la conversación: «Artifacts» y sus acciones · una pestaña por archivo · la barra. */
@@ -66,7 +66,7 @@
 .pv-code { margin: 0; font: var(--fs-ui)/1.7 var(--mono); color: var(--text-2); white-space: pre; }
 .pv-code .ln { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
 .pv-code .ln i { padding-right: 14px; font-style: normal; text-align: right; color: var(--faint); user-select: none; }
-.pv-code .caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 48px; background: var(--accent); opacity: 0.7; animation: caret-blink 1s steps(1) infinite; }
+.pv-code .caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 48px; background: var(--accent); opacity: 0.7; animation: caret-blink var(--loop-caret) steps(1) infinite; }
 
 /* Pie: qué pasa con ella */
 .pv-foot { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 14px 10px; font-size: var(--fs-ui); color: var(--muted); }
@@ -84,7 +84,7 @@
 .wview .pv-thumb:hover > img { transform: scale(1.03); }
 .wview .pv-thumb:hover > iframe { transform: scale(0.338); }
 .wview .pv-thumb img { width: 100%; height: 100%; object-fit: contain; background: var(--page); }
-.wview .pv-thumb-cta { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-m); background: var(--label-bg); color: var(--note-ink); font: var(--w-name) var(--fs-ui) var(--font); opacity: 0; transform: translateY(4px); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out); }
+.wview .pv-thumb-cta { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-m); background: var(--label-bg); color: var(--note-ink); font: var(--w-name) var(--fs-ui) var(--font); opacity: 0; transform: translateY(4px); transition: opacity var(--t-quick) var(--ease-out), transform var(--t-quick) var(--ease-out); }
 .wview .pv-thumb:hover .pv-thumb-cta, .wview .pv-thumb:focus-visible .pv-thumb-cta { opacity: 1; transform: none; }
 /* Archivos de Office: las páginas que dibujó el Office instalado */
 .pv-pages { display: grid; gap: 14px; justify-items: center; width: 100%; }

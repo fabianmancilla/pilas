@@ -40,7 +40,7 @@ import type { Conversations } from "../work/conversations";
 import type { Conv } from "../work/menu";
 import { minutes } from "../work/running";
 import { markSeen } from "../work/seen";
-import { Button, Counter, Icon, IconButton, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone } from "../ui";
+import { Button, Counter, Icon, IconButton, ms, notify, reducedMotion, replay, SplitButton, StateBadge, StateIcon, Tag, useBump, useFlip, type IconName, type StateTone, glide, refuse } from "../ui";
 import { busyLayer } from "../ui/focus";
 import { allowOptions } from "../ui/work/Permit";
 import { useModels } from "../work/catalog";
@@ -442,7 +442,7 @@ function ReplyBox({ placeholder, onSend, onOpen }: { placeholder: string; onSend
   const send = async () => {
     if (sending) return;
     if (!text.trim()) {
-      replay(ta.current, "shake");
+      refuse(ta.current);
       ta.current?.focus();
       return;
     }
@@ -518,7 +518,6 @@ function AttCard({
   item,
   model,
   fx,
-  entering,
   flashSeq,
   ctx,
   project,
@@ -526,44 +525,19 @@ function AttCard({
   item: InboxItem;
   model: Model;
   fx: Fx | undefined;
-  entering: boolean;
   flashSeq: number;
   ctx: Ctx;
   project?: Project;
 }) {
   const k = KIND[model.kind];
   const box = useRef<HTMLElement>(null);
-  // Lo nuevo (o lo que vuelve con Deshacer) se abre en su lugar: sin altura, recortado, y crece. Solo al aparecer.
-  const [enter, setEnter] = useState(entering);
-  const [clip, setClip] = useState(entering);
-  useLayoutEffect(() => {
-    if (!enter) return;
-    if (reducedMotion()) {
-      setEnter(false);
-      setClip(false);
-      return;
-    }
-    let t = 0;
-    const raf = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        setEnter(false);
-        t = window.setTimeout(() => setClip(false), 420);
-      }),
-    );
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(t);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   useEffect(() => {
     if (flashSeq > 0) replay(box.current, "is-flash");
   }, [flashSeq]);
   const outcome = fx?.outcome ? OUTCOME[fx.outcome] : null;
   const gone = fx?.phase === "gone";
   return (
-    <div className={`att-card is-calm${gone ? " gone" : ""}${enter ? " entering" : ""}${clip || gone ? " clip" : ""}`} data-id={item.id}>
-      <div className="in">
+    <div className={`att-card is-calm${gone ? " gone" : ""}`} data-id={item.id} data-flip={item.id}>
         <article ref={box} className={`att-box${model.kind === "permission" ? " is-need" : ""}`} tabIndex={-1} data-card={item.id}>
           <div className="card-hd">
             <StateBadge tone={k.tone} icon={k.icon}>
@@ -614,7 +588,6 @@ function AttCard({
             </div>
           )}
         </article>
-      </div>
     </div>
   );
 }
@@ -622,7 +595,7 @@ function AttCard({
 function GroupLabel({ project, count }: { project: Project | undefined; count: number }) {
   const n = useBump<HTMLSpanElement>(count);
   return (
-    <h2 className="att-group-label">
+    <h2 className="att-group-label" data-flip={`g:${project?.id ?? GENERAL}`}>
       <Icon name={!project || project.id === GENERAL ? "tray" : "folder"} small />
       <span className="name">{project?.name ?? "General"}</span>
       <span ref={n} className="n">
@@ -752,7 +725,7 @@ function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<st
   useFlip(list, [working.map((c) => c.task.id).join(), delivered.map((c) => c.task.id).join(), forToday.map((t) => t.id).join()]);
   return (
     <section className="ini-side" ref={list} aria-label="Lo demás">
-      <h2 className="ini-h">
+      <h2 className="ini-h" data-flip="h:trabajando">
         Trabajando {working.length > 0 && <span className="n">{working.length}</span>}
       </h2>
       {working.length === 0 && <p className="ini-none">{combo("Nada trabajando. Ctrl+K para empezar algo.")}</p>}
@@ -794,7 +767,7 @@ function Side({ convs, projectOf }: { convs: Conversations; projectOf: Record<st
       )}
       {forToday.length > 0 && (
         <>
-          <h2 className="ini-h">
+          <h2 className="ini-h" data-flip="h:hoy">
             Para hoy <span className="n">{forToday.length}</span>
           </h2>
           {(allToday ? forToday : forToday.slice(0, 5)).map((t) => (
@@ -905,6 +878,9 @@ export function HomeView({ convs }: { convs: Conversations }) {
     for (const i of displayed) m[i.id] = describe(i, i.taskId ? tasks[i.taskId] : undefined);
     return m;
   }, [displayed, tasks]);
+  // Al llegar o irse una, las demás se deslizan a su lugar.
+  const turn = useRef<HTMLElement>(null);
+  useFlip(turn, [displayed.map((i) => i.id).join()]);
   const total = inbox.filter((i) => i.kind !== "review").length - [...fxs.current.values()].filter((f) => f.phase !== "back" && f.item.kind !== "review" && inbox.some((i) => i.id === f.item.id)).length;
 
   const order = () => [...(scroll.current?.querySelectorAll<HTMLElement>(".att-card:not(.gone)") ?? [])].map((c) => c.dataset.id!);
@@ -914,9 +890,11 @@ export function HomeView({ convs }: { convs: Conversations }) {
     if (!box) return;
     box.focus({ preventScroll: true });
     const sc = scroll.current!.getBoundingClientRect();
-    const r = box.getBoundingClientRect();
-    const d = r.top < sc.top + 12 ? r.top - sc.top - 12 : r.bottom > sc.bottom - 12 ? r.bottom - sc.bottom + 12 : 0;
-    if (d) scroll.current!.scrollBy({ top: d, behavior: reducedMotion() ? "auto" : "smooth" });
+    // La tarjeta puede ir de camino a su lugar (useFlip): cuenta dónde queda, no dónde va.
+    const r = box.getBoundingClientRect(), dy = parseFloat(getComputedStyle(box.closest(".att-card")!).translate.split(" ")[1] ?? "") || 0;
+    const top = r.top - dy, bottom = r.bottom - dy;
+    const d = top < sc.top + 12 ? top - sc.top - 12 : bottom > sc.bottom - 12 ? bottom - sc.bottom + 12 : 0;
+    if (d) scroll.current!.scrollBy({ top: d, behavior: glide() });
   }, []);
   /** A cuál le toca el foco cuando se vaya la que atendiste: con la lista ya sin ella, para medir dónde queda. */
   const upNext = useRef<string | null>(null);
@@ -976,7 +954,7 @@ export function HomeView({ convs }: { convs: Conversations }) {
               // Por si Rust nunca lo quita (no debería): vuelve a mostrarse en 10 s.
               window.setTimeout(() => live() && setFx(item.id, null), 10_000);
             },
-            quick ? 0 : 260,
+            quick ? 0 : ms("out"),
           );
         },
         Math.max(0, (quick ? 450 : 750) - (opts.after ? 0 : performance.now() - t0)),
@@ -1005,7 +983,7 @@ export function HomeView({ convs }: { convs: Conversations }) {
     const id = attention.itemId;
     requestAnimationFrame(() => {
       const card = scroll.current?.querySelector<HTMLElement>(`.att-card[data-id="${CSS.escape(id)}"]`);
-      card?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+      card?.scrollIntoView({ block: "center", behavior: glide() });
       flash(id);
     });
   }, [attention?.seq, attention?.itemId, flash]);
@@ -1070,7 +1048,7 @@ export function HomeView({ convs }: { convs: Conversations }) {
                       <GroupLabel project={projectOf[pid]} count={items.filter((i) => !fxs.current.get(i.id)?.outcome).length} />
                       <div className="att-cards">
                         {items.map((i) => (
-                          <AttCard key={i.id} item={i} model={models[i.id]} fx={fxs.current.get(i.id)} entering={entering.current.has(i.id)} flashSeq={flashes[i.id] ?? 0} ctx={ctx} project={projectOf[pid]} />
+                          <AttCard key={i.id} item={i} model={models[i.id]} fx={fxs.current.get(i.id)} flashSeq={flashes[i.id] ?? 0} ctx={ctx} project={projectOf[pid]} />
                         ))}
                       </div>
                     </section>

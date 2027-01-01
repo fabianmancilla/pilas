@@ -3,12 +3,12 @@
  * Un solo lugar para decidir: lo que propone crear, mejorar o retirar espera en «Por revisar», y lo decidido se
  * puede deshacer. Proyecto › Skills enseña los suyos con las mismas piezas.
  */
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { fmtAgo, toastError } from "../components/ui";
 import { navigate } from "../nav";
-import { Button, cantRead, Empty, IconButton, notify, Select, Tag, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
+import { Button, cantRead, Empty, IconButton, notify, Select, Tag, useFlip, ViewBody, ViewPanel, ViewSection, ViewTabs } from "../ui";
 import { Icon } from "../ui/icons";
 import { GENERAL, type Project } from "../work/api";
 import { useWork } from "../work/store";
@@ -101,8 +101,10 @@ export function SkillsView({ tab = "review" }: { tab?: SkillsTab }) {
 // ─────────────────────────────── Por revisar ───────────────────────────────
 
 function Review({ data, reload }: { data: SkillsOverview; reload: () => Promise<void> }) {
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [data]);
   return (
-    <div className="sk-list">
+    <div className="sk-list" ref={box}>
       {data.drafts.length === 0 && (
         <p className="sk-hint">
           {data.waiting
@@ -113,7 +115,7 @@ function Review({ data, reload }: { data: SkillsOverview; reload: () => Promise<
       {data.drafts.map((d) => (
         <DraftCard key={d.id} d={d} reload={reload} />
       ))}
-      {data.drafts.length > 0 && data.waiting > 0 && <p className="sk-hint">{plural(data.waiting, "idea más espera", "ideas más esperan")} a que Pilas la escriba.</p>}
+      {data.drafts.length > 0 && data.waiting > 0 && <p className="sk-hint" data-flip="espera">{plural(data.waiting, "idea más espera", "ideas más esperan")} a que Pilas la escriba.</p>}
     </div>
   );
 }
@@ -140,7 +142,7 @@ export function DraftCard({ d, reload }: { d: SkillDraft; reload: () => Promise<
   };
   const newDescription = d.action === "improve" && d.description && d.description !== d.beforeDescription ? d.description : null;
   return (
-    <article className="sk-card is-calm" aria-label={`${kind.tag}: ${d.name}`}>
+    <article className="sk-card is-calm" data-flip={d.id} aria-label={`${kind.tag}: ${d.name}`}>
       <header className="sk-card-head">
         <span className="sk-kind">{kind.tag}</span>
         <h3>{d.name}</h3>
@@ -272,7 +274,7 @@ export function SkillRow({ s, reload }: { s: Skill; reload: () => Promise<void> 
       () => skillPlace(s.name, to, project),
     );
   return (
-    <div className="sk-row">
+    <div className="sk-row" data-flip={s.file}>
       <div className="sk-row-main">
         <div className="sk-row-name">
           <span>{s.name}</span>
@@ -340,8 +342,10 @@ function Have({ data, reload }: { data: SkillsOverview; reload: () => Promise<vo
   const general = data.skills.filter((s) => s.scope === "global");
   const projects = new Map<string, Skill[]>();
   for (const s of data.skills) if (s.project) projects.set(s.project.name, [...(projects.get(s.project.name) ?? []), s]);
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [data]);
   return (
-    <div className="sk-groups">
+    <div className="sk-groups" ref={box}>
       <Group
         title="Para todo"
         skills={general}
@@ -384,8 +388,10 @@ const DECIDED: Record<string, string> = { "applied:create": "Creado", "applied:i
 const GONE: Record<string, string> = { deleted: "lo quitaste", retired: "se retiró", undone: "deshiciste su creación" };
 
 function Decided({ data, reload }: { data: SkillsOverview; reload: () => Promise<void> }) {
+  const box = useRef<HTMLDivElement>(null);
+  useFlip(box, [data]);
   return (
-    <div className="sk-groups">
+    <div className="sk-groups" ref={box}>
       {data.gone.length > 0 && (
         <ViewSection title="Se pueden recuperar" count={data.gone.length}>
           {data.gone.map((g) => (
@@ -396,7 +402,7 @@ function Decided({ data, reload }: { data: SkillsOverview; reload: () => Promise
       <ViewSection title="Lo que se propuso" count={data.decided.length}>
         {data.decided.length === 0 && <p className="sk-hint">Aquí queda lo que aceptaste, lo que descartaste y lo que Pilas prefirió no proponerte, con su porqué.</p>}
         {data.decided.map((d) => (
-          <div key={d.id} className="sk-row">
+          <div key={d.id} className="sk-row" data-flip={d.id}>
             <div className="sk-row-main">
               <div className="sk-row-name">
                 <span>{d.name}</span>
@@ -423,7 +429,7 @@ function Decided({ data, reload }: { data: SkillsOverview; reload: () => Promise
 
 function GoneRow({ g, reload }: { g: GoneSkill; reload: () => Promise<void> }) {
   return (
-    <div className="sk-row">
+    <div className="sk-row" data-flip={g.dir}>
       <div className="sk-row-main">
         <div className="sk-row-name">
           <span>{g.name}</span>

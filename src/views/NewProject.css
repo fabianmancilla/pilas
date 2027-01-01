@@ -117,7 +117,7 @@
   padding: 10px 12px;
   border-radius: var(--r-m);
   background: var(--pick);
-  animation: rise-in 200ms var(--ease-out);
+  animation: rise-in var(--t-move) var(--ease-out);
 }
 .np-chosen > .ic {
   width: 24px;

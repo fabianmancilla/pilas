@@ -1,9 +1,10 @@
 /*
  * Estructura de la ventana (docs/DESIGN.md › Ventana): sobre la luz del fondo flotan el menú y la hoja, dos placas de
  * vidrio, con `--gap` alrededor; en una conversación se suma la orilla derecha (Ficha o Artifacts).
- * El menú se recoge hasta sus íconos; la orilla derecha sale de la pantalla. Cada panel se mueve con UNA variable
- * registrada (--side-k, --now-k: 1 = afuera, 0 = recogido) y todo sale de ella: el ancho de su columna, la
- * posición de lo que lleva y qué tanto se ve cada cosa.
+ * El menú se recoge hasta sus íconos; la orilla derecha sale de la pantalla. Cada panel tiene UNA variable (--side-k,
+ * --now-k: 1 = afuera, 0 = recogido) y todo sale de ella: el ancho de su columna, la posición de lo que lleva y qué se ve.
+ * Al abrir o recoger pasa de 0 a 1 de una vez y lo que se ve viaja con `transform` (motion.ts › glidePanels); solo al
+ * jalar el asa toma valores intermedios.
  */
 .app {
   --rail: 62px;
@@ -26,7 +27,6 @@
   padding: var(--gap);
   overflow: clip;
   background: var(--desk);
-  transition: --side-k var(--t-panel) var(--ease-panel), --now-k var(--t-panel) var(--ease-panel);
 }
 /* macOS: la ventana no tiene barra propia (tauri.macos.conf.json › Overlay): los semáforos viven en la cabecera
    del menú y la marca empieza después de ellos. */
@@ -46,13 +46,22 @@
 .app.now-closed {
   --now-k: 0;
 }
-.app:is(.no-anim, .dragging) {
-  transition: none;
-}
 .app.dragging,
 .app.dragging * {
   cursor: grabbing !important;
   user-select: none;
+}
+/* El menú que se recoge: sus nombres se apagan detrás de la orilla que avanza (motion.ts). */
+.nav-bye {
+  position: fixed;
+  z-index: 3;
+  overflow: clip;
+  border-radius: var(--r-l);
+  pointer-events: none;
+}
+.nav-bye .glow,
+.nav-bye :is(.theme-btn, .edge-handle, .newtask > .ic, .nav > .nav-link > .ic) {
+  visibility: hidden;
 }
 .drag-edge {
   position: absolute;
@@ -95,8 +104,16 @@
   box-shadow: var(--sh-lienzo);
 }
 
+/* Sin lienzo, lo que le falta a una hoja que se angosta mientras llega su orilla (motion.ts › `glidePanels`). */
+.sheet-back {
+  position: absolute;
+  border-radius: var(--r-l);
+  background: var(--lienzo-bg);
+}
+
 /* ----- Una conversación o dos al lado (App.tsx › ConvPane) ----- */
 .panes {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: 100%;
@@ -110,14 +127,22 @@
   min-width: 0;
   min-height: 0;
 }
-.panes.is-pair > .pane:last-child {
-  animation: pane-in var(--t-panel) var(--ease-panel);
+/* La que se cierra sale por su orilla mientras la otra toma su lugar (motion.ts › `glidePanels`). */
+.pane.is-leaving {
+  position: absolute;
+  inset-block: 0;
+  left: calc(100% + var(--gap));
+  width: calc(50% - var(--gap) / 2);
 }
-@keyframes pane-in {
-  from {
-    opacity: 0;
-    transform: translateX(28px);
-  }
+.pane.is-leaving:first-child {
+  right: calc(100% + var(--gap));
+  left: auto;
+}
+
+/* ----- Cambiar de pantalla: lo de adentro aparece en su lugar. Pasa decenas de veces al día, así que nada se desliza; y la
+   hoja es la misma, con su vidrio puesto ----- */
+.main :is(.view-panel > .vp-head, .view-panel > .vp-tabs, .vp-scroll > .vp-head, .vp-scroll > .vp-tabs, .vp-body > .vp-inner, .ini-in, .task .conv-scroll) {
+  animation: fade-in var(--t-quick) var(--ease-out) backwards;
 }
 /* La que no usas baja la voz: su título y su botón de mandar, en gris. */
 .panes.is-pair > .pane:not(.is-on) .cab h1 {
@@ -318,6 +343,7 @@
   transform-box: fill-box;
   transform-origin: center;
   transform: rotate(calc(var(--t) * 180deg));
+  transition: transform var(--t-move) var(--ease-out);
 }
 .edge-handle:hover {
   color: var(--text);
@@ -611,6 +637,11 @@
   .app > .now-panel {
     right: var(--gap);
     transform: translateX(calc((1 - var(--now-k)) * (100% + 2 * var(--gap))));
+    /* Al guardarse se apaga hasta que ya salió. */
+    transition: transform var(--t-panel) var(--ease-panel), opacity 0s calc((1 - var(--now-k)) * var(--t-panel));
+  }
+  .app.dragging > .now-panel {
+    transition: none;
   }
   .app > .main {
     grid-column: 2;
@@ -624,6 +655,10 @@
     background: var(--scrim);
     opacity: 0;
     pointer-events: none;
+    transition: opacity var(--t-panel) var(--ease-panel);
+  }
+  .app.dragging::after {
+    transition: none;
   }
   .app:is(.side-open, .now-open, .scrim-out, .dragging)::after {
     opacity: max(var(--side-k), var(--now-k));
@@ -906,7 +941,7 @@
   opacity: 0.16;
   transform: scaleX(var(--k));
   transform-origin: 0 50%;
-  transition: transform 700ms var(--ease-out), background 300ms, opacity var(--t-quick);
+  transition: transform var(--t-emph) var(--ease-out), opacity var(--t-quick) var(--ease-out);
 }
 .bank-slot > span {
   position: relative;
@@ -923,7 +958,11 @@
 .bank-slot.is-on.is-open > i::before {
   width: 42%;
   transform: none;
-  animation: slot-sweep 1.9s ease-in-out infinite alternate;
+  animation: slot-sweep var(--loop-wait) ease-in-out infinite alternate;
+}
+/* Quieta, a medias se leería como un avance. */
+:root[data-motion="reduced"] .bank-slot.is-on.is-open > i::before {
+  width: 100%;
 }
 @keyframes slot-sweep {
   to {

@@ -131,7 +131,7 @@
 /* El estado ocupa lo mismo que la casilla que lo releva: el título no se corre. */
 .pj-row > .filo {
   margin: 0 -1px;
-  transition: opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .pj-row:is(:hover, :focus-within, .is-selecting) > .pj-check {
   opacity: 1;
@@ -188,7 +188,7 @@
   color: var(--text);
 }
 .pj-act.is-done {
-  transition: opacity var(--t-quick), color var(--t-quick), transform var(--t-press);
+  transition: opacity var(--t-quick) var(--ease-out), transform var(--t-press) var(--ease-out);
 }
 .pj-act.is-done:hover {
   color: var(--ok);
@@ -205,7 +205,7 @@
   font-size: var(--fs-ui);
   color: var(--muted);
   white-space: nowrap;
-  transition: opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .pj-when {
   min-width: 52px;
@@ -227,7 +227,7 @@
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .pj-row:is(:hover, :focus-within) > .pj-acts {
   opacity: 1;

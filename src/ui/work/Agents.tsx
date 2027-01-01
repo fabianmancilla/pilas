@@ -8,12 +8,13 @@
  * foto en vivo de `pilas-bridge.ts` (estado, tokens, archivo de su conversación) y lo que pi-subagents
  * guardó al terminar (`subagents:record`, leído con la sesión). Los pasos salen de su propio archivo.
  */
-import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Button } from "../Button";
 import { AgentFigure } from "../AgentFigure";
 import { Filo } from "../Badge";
 import { Icon, type IconName } from "../icons";
-import { replay, useSmoothHeight } from "../motion";
+import { useSmoothHeight, refuse } from "../motion";
+import { focusHere } from "../focus";
 import { steerSubagent, stopSubagent, type SubagentView } from "../../pi/bridge";
 import type { Item, SubagentRecord } from "../../pi/store";
 import { agentFace, type Figure } from "../../work/figures";
@@ -188,6 +189,48 @@ export function useFace(a: AgentInfo): { name: string; figure: Figure | IconName
   return { name: f.label, figure: f.figure };
 }
 
+/** Corregir a un subagente mientras trabaja: lo lee en su siguiente paso. */
+export function Steer({ name, send, onDone }: { name: string; send: (text: string) => Promise<{ success: boolean; error?: string }>; onDone: () => void }) {
+  const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => focusHere(box.current), []);
+  const go = async () => {
+    const said = text.trim();
+    if (!said) return refuse(box.current), box.current?.focus();
+    const r = await send(said).catch((e) => ({ success: false, error: String(e) }));
+    if (!r.success) return notify(`No pude corregir a ${name}: ${r.error}`, { tone: "error" });
+    onDone();
+    notify(`${name} recibe tu corrección en su siguiente paso.`);
+  };
+  return (
+    <div className="sa-steer">
+      <textarea
+        ref={box}
+        rows={1}
+        value={text}
+        aria-label={`Corregir a ${name}`}
+        placeholder={`Qué debe cambiar ${name}…`}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void go();
+          } else if (e.key === "Escape") {
+            e.stopPropagation();
+            onDone();
+          }
+        }}
+      />
+      <Button size="sm" variant="primary" icon="send" onClick={() => void go()}>
+        Enviar
+      </Button>
+      <Button size="sm" onClick={onDone}>
+        Cancelar
+      </Button>
+    </div>
+  );
+}
+
 export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; onView: (title: string, text: string) => void }) {
   const live = a.state === "run";
   useTick(live);
@@ -196,8 +239,6 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   const steps = useMemo(() => stepsOf(data?.items ?? []), [data]);
   const [open, setOpen] = useState(false);
   const [steering, setSteering] = useState(false);
-  const [draft, setDraft] = useState("");
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useSmoothHeight(box, a.state);
   // Solo lo que cambió a la vista llega con movimiento; una conversación que abres ya está quieta.
@@ -212,20 +253,6 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
   const cut = useCut(resultRef, result);
   const corner = live ? <Filo st="work" at={a.pulse} /> : a.state === "done" ? <Filo st="done" /> : a.state === "fail" ? <Icon name="fail" /> : a.state === "stop" ? <Icon name="stop" /> : null;
 
-  const send = async () => {
-    const msg = draft.trim();
-    if (!msg) {
-      if (fieldRef.current) replay(fieldRef.current, "shake");
-      fieldRef.current?.focus();
-      return;
-    }
-    if (!a.id) return notify(`${name} todavía no tiene id: intenta en un momento.`, { tone: "error" });
-    const r = await steerSubagent(a.id, msg).catch((e) => ({ success: false, error: String(e) }));
-    if (!r.success) return notify(`No pude corregir a ${name}: ${r.error}`, { tone: "error" });
-    setSteering(false);
-    setDraft("");
-    notify(`${name} recibe tu corrección en su siguiente paso.`);
-  };
   const stop = async () => {
     if (!a.id) return;
     const r = await stopSubagent(a.id).catch((e) => ({ success: false, error: String(e) }));
@@ -308,33 +335,7 @@ export const AgentCard = memo(function AgentCard({ a, onView }: { a: AgentInfo; 
           <span>Le corregiste: «{a.lastSteer}»</span>
         </div>
       )}
-      {steering && (
-        <div className="sa-steer">
-          <textarea
-            ref={fieldRef}
-            rows={1}
-            autoFocus
-            value={draft}
-            placeholder={`Qué debe cambiar ${name}…`}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send();
-              } else if (e.key === "Escape") {
-                e.stopPropagation();
-                setSteering(false);
-              }
-            }}
-          />
-          <Button size="sm" variant="primary" icon="send" onClick={() => void send()}>
-            Enviar
-          </Button>
-          <Button size="sm" onClick={() => setSteering(false)}>
-            Cancelar
-          </Button>
-        </div>
-      )}
+      {steering && <Steer name={name} send={(text) => steerSubagent(a.id!, text)} onDone={() => setSteering(false)} />}
       {open && (
         <div className="sa-steps">
           {(a.model || a.end) && <div className="sa-meta">{[a.model, a.end ? fromTo(a.start, a.end) : `empezó a las ${hm(a.start)}`].filter(Boolean).join(" · ")}</div>}

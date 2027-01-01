@@ -23,7 +23,7 @@ import { refreshProjects } from "../work/store";
 import { onFolderDrop } from "../work/drop";
 import { FolderChooser, FolderDropZone, FolderFacts, folderLeaf as leaf } from "../components/FolderChooser";
 import { toastError } from "../components/ui";
-import { Button, Icon, IconButton, notify, replay } from "../ui";
+import { Button, Icon, IconButton, notify, replay, refuse } from "../ui";
 import "./NewProject.css";
 
 /** Deshacer: se quita el proyecto (si aún no tiene nada) y, si Pilas le hizo la carpeta, también ella si sigue vacía. */
@@ -122,7 +122,7 @@ export function NewProjectView({ focus, chosen: dropped, name: initialName }: { 
   async function createNew() {
     const n = name.trim();
     if (!n) {
-      if (nameField.current) replay(nameField.current, "shake");
+      if (nameField.current) refuse(nameField.current);
       nameField.current?.focus();
       return;
     }

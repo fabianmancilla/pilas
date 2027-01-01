@@ -13,6 +13,7 @@ import { Button, SplitButton, type MenuOption } from "../Button";
 import { Icon } from "../icons";
 import { busyLayer, isControl } from "../focus";
 import { kbd, MAC } from "../keys";
+import { useLeave } from "../motion";
 import { getPanels } from "../panels";
 import { parsePermission, PERM_DENY, PERM_ONCE, PERM_SESSION } from "./permission";
 import { useTick } from "./tick";
@@ -42,6 +43,7 @@ export function Permit({ d, of, keys, onReply }: { d: Dialog; /** Cuántos hay p
   }, [left, d.id, onReply]);
   const root = useRef<HTMLElement>(null);
   const since = useRef(0);
+  useLeave(root);
   useLayoutEffect(() => void (since.current = performance.now()), [d.id, keys]);
   useEffect(() => {
     if (!keys) return;

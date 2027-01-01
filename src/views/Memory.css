@@ -254,7 +254,7 @@
   background: var(--warn);
 }
 .mm-dot.is-wait {
-  animation: mm-wait 1.4s ease-in-out infinite;
+  animation: mm-wait var(--loop-wait) ease-in-out infinite;
 }
 @keyframes mm-wait {
   50% {

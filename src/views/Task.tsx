@@ -50,11 +50,11 @@ import { EditableText, toast, toastError } from "../components/ui";
 import { useAsks } from "../work/needs";
 import { DictadoBoton } from "../ui/Dictado";
 import { AttemptDialog, DiscardDialog, onFile, Results, appliedCount, useRunChanges } from "./Results";
-import { cantRead, Empty, Button, Icon, IconButton, notify, replay, type MenuOption, Select, Tag, useRetry } from "../ui";
+import { cantRead, Empty, Button, Icon, IconButton, notify, replay, type MenuOption, Select, Tag, useRetry, refuse } from "../ui";
 import { MAC, modKey } from "../ui/keys";
 import { PopMenu } from "../ui/Button";
 import { busyLayer, byMouse, give, isField, offerFocus } from "../ui/focus";
-import { bring, launchFrom } from "../ui/motion";
+import { bring, launchFrom, leaves, ms } from "../ui/motion";
 import { LoadMeter } from "../ui/work/LoadMeter";
 import { fullAt, HANDOFF_ASK, handoffMessage, handoffOf, windowFrom } from "../work/load";
 import { getPanels, isPanelOpen, setArt, setPanel, togglePanel, usePanels } from "../ui/panels";
@@ -459,7 +459,7 @@ export function TaskView({ id, focus, pane, on, others }: {
   const [artStays, setArtStays] = useState(false);
   useEffect(() => {
     if (artOpen) return setArtStays(true);
-    const t = setTimeout(() => setArtStays(false), isPanelOpen("now") ? 0 : 320);
+    const t = setTimeout(() => setArtStays(false), isPanelOpen("now") ? 0 : ms("travel"));
     return () => clearTimeout(t);
   }, [artOpen]);
   /** Lo que te necesita (permiso, pregunta) está a la vista en la conversación. */
@@ -1080,7 +1080,7 @@ export function TaskView({ id, focus, pane, on, others }: {
   /** Enter sin texto: la caja tiembla (ningún botón se ve apagado, §8 regla 6). */
   const shake = () => {
     const el = composerRef.current;
-    if (el) replay(el, "shake");
+    if (el) refuse(el);
     el?.focus();
   };
   const submit = (mode: PromptMode) => {
@@ -1234,7 +1234,7 @@ export function TaskView({ id, focus, pane, on, others }: {
 
           <div className="conv-dock">
             {sl.tone === "need" && !needVisible && tab === "chat" && (
-              <button type="button" className="jump" onClick={showNeed}>
+              <button ref={leaves} type="button" className="jump" onClick={showNeed}>
                 <Icon name="arrowDown" small />
                 {permDialog ? "Te pide permiso" : "Te pregunta algo"}
               </button>

@@ -304,7 +304,7 @@
   font: var(--fs-ui) var(--font);
   color: var(--text);
   cursor: grab;
-  transition: box-shadow var(--t-quick), opacity var(--t-quick);
+  transition: opacity var(--t-quick) var(--ease-out);
 }
 .rm-chip:hover {
   box-shadow: var(--sh-card);

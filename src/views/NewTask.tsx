@@ -9,7 +9,7 @@ import { PermissionsControl, type PermMode } from "../components/permissions";
 import { toastError } from "../components/ui";
 import { navigate } from "../nav";
 import { adoptStarted } from "../pi/runViews";
-import { IconButton, replay } from "../ui";
+import { IconButton, refuse } from "../ui";
 import { DictadoBoton } from "../ui/Dictado";
 import { launchFrom } from "../ui/motion";
 import { sayFirst } from "../work/sent";
@@ -50,7 +50,7 @@ export function NewTaskView({ projectId }: { projectId: string }) {
     if (busy) return;
     const message = text.trim();
     if (!message && !att.items.length) {
-      replay(box.current, "shake");
+      refuse(box.current);
       box.current?.focus();
       return;
     }

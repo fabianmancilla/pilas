@@ -10,7 +10,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "../components/Markdown";
 import { currentRoute, navigate } from "../nav";
 import { filterModels } from "../pi/bridge";
-import { AgentFigure, Button, Icon, notify, rovingKeys, Segmented, Select, tabStop, ViewTabs } from "../ui";
+import { AgentFigure, Button, Icon, leaves, notify, rovingKeys, Segmented, Select, tabStop, ViewTabs } from "../ui";
 import { describeTool } from "../ui/work/describe";
 import { MoreMenu } from "../ui/work/Work";
 import {
@@ -461,7 +461,7 @@ function FigureButton({ def, onPick }: { def: AgentDef; onPick: (f: Figure) => v
         <AgentFigure figure={f} size={36} />
       </button>
       {open && (
-        <div className="fig-pop" role="dialog" aria-label="Figura del agente">
+        <div ref={leaves} className="fig-pop" role="dialog" aria-label="Figura del agente">
           <h3 id="fig-shape">Silueta</h3>
           <div className="fig-grid" role="radiogroup" aria-labelledby="fig-shape" onKeyDown={rovingKeys}>
             {SHAPES.map((s) => (

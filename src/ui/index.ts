@@ -12,7 +12,7 @@ export { Counter, Filo, FILO_OF, StateBadge, StateIcon, Tag, type FiloState, typ
 export { EdgeHandle } from "./EdgeHandle";
 export { ThemeButton } from "./ThemeButton";
 export { closeOverlay, getPanels, isPanelOpen, panelClasses, setPanel, togglePanel, usePanels, type PanelId } from "./panels";
-export { collapse, EASE_IN, EASE_OUT, glide, reducedMotion, replay, useBump, useFlip, useFogOut, useGrow, useMarker } from "./motion";
+export { ease, glide, landFrom, leaves, ms, reducedMotion, reflow, refuse, replay, useBump, useFlip, useLeave, useGrow, useMarker } from "./motion";
 export { dismissToast, notify, ToastHost, undoLast } from "./toast";
 export { installTooltips } from "./tooltip";
 export { rovingKeys, tabStop } from "./roving";

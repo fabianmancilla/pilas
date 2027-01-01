@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconButton } from "./Button";
 import { addDays, addMonths, dayWord, fromIso, MONTHS, nextMonday, toIso, weeksOf } from "./calendar";
+import { useLeave } from "./motion";
 import { place } from "./place";
 
 export function DateField({ value, onChange, label, placeholder = "Agregar", className }: { /** «AAAA-MM-DD»; vacío = sin fecha. */ value: string; onChange: (iso: string) => void; label: string; placeholder?: string; className?: string }) {
@@ -60,6 +61,7 @@ function Calendar({ value, today, label, onPick, onClose }: { value: string; tod
   }, [at]);
   const close = useRef(onClose);
   close.current = onClose;
+  useLeave(box);
   useEffect(() => {
     const away = (e: PointerEvent) => {
       if (!box.current?.parentElement?.contains(e.target as Node)) close.current(false);
