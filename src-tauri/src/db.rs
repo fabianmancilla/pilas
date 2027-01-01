@@ -2793,7 +2793,9 @@ fn copy_base(conn: &Connection, dir: &Path, name: &str) -> R<PathBuf> {
     let (part, file) = (dir.join("copia.parte"), dir.join(name));
     // `VACUUM INTO` no escribe sobre lo que ya existe: fuera la que se haya quedado a medias.
     let _ = std::fs::remove_file(&part);
-    let made = conn.execute("VACUUM INTO ?1", [path_string(&part)]).map_err(err).and_then(|_| std::fs::rename(&part, &file).map_err(err));
+    let made = conn.execute("VACUUM INTO ?1", [path_string(&part)]).map_err(err);
+    // Hasta un segundo: por un antivirus que la está revisando no vale la pena dejar de abrir Pilas.
+    let made = made.and_then(|_| crate::pi::rename_retry(&part, &file, 50).map_err(err));
     if made.is_err() {
         let _ = std::fs::remove_file(&part);
     }

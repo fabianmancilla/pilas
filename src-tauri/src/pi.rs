@@ -127,19 +127,22 @@ static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension(format!("tmp-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
     std::fs::write(&tmp, text).map_err(|e| format!("no pude escribir {}: {e}", tmp.display()))?;
-    let mut last = None;
-    for _ in 0..10 {
-        match std::fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            // En Windows un antivirus o un lector sin FILE_SHARE_DELETE pueden trabarlo un instante.
-            Err(e) => {
-                last = Some(e);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+    rename_retry(&tmp, path, 10).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("no pude escribir {}: {e}", path.display())
+    })
+}
+
+/// `rename` con paciencia, un intento cada 20 ms: en Windows, un antivirus o un lector sin FILE_SHARE_DELETE pueden trabar el
+/// archivo un instante.
+pub(crate) fn rename_retry(from: &Path, to: &Path, tries: u32) -> std::io::Result<()> {
+    for _ in 1..tries {
+        if std::fs::rename(from, to).is_ok() {
+            return Ok(());
         }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let _ = std::fs::remove_file(&tmp);
-    Err(format!("no pude escribir {}: {}", path.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+    std::fs::rename(from, to)
 }
 
 /// El guardián (`engine/guard/`) se registra en `settings.json → extensions` y no con `-e`:
@@ -1008,6 +1011,25 @@ mod tests {
         assert_eq!((m[0].provider.as_str(), m[0].id.as_str(), m[0].reasoning), ("lmstudio", "qwen/qwen4-35b-a3b", false));
         assert_eq!((m[1].id.as_str(), m[1].context.as_str(), m[1].reasoning, m[1].images), ("glm-5.4", "1M", true, true));
         assert!(parse_model_table("Error: no models").is_empty());
+    }
+
+    /// Lo que traba el archivo un instante no es una falla; lo que no se quita, sí.
+    #[test]
+    fn renombrar_espera_a_que_se_pueda() {
+        let tmp = std::env::temp_dir().join(format!("pilas-pi-renombrar-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let (from, to) = (tmp.join("copia.parte"), tmp.join("luego").join("copia.db"));
+        std::fs::write(&from, "completa").unwrap();
+        assert!(rename_retry(&from, &to, 2).is_err() && from.is_file(), "todavía no hay a dónde");
+        let dir = tmp.join("luego");
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            std::fs::create_dir(dir).unwrap();
+        });
+        rename_retry(&from, &to, 500).unwrap();
+        later.join().unwrap();
+        assert!(to.is_file() && !from.exists());
+        std::fs::remove_dir_all(&tmp).ok();
     }
 
     #[test]
